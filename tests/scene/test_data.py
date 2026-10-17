@@ -35,13 +35,36 @@ def corpus(tmp_path):
     return source,raw,review
 
 
-def test_split_by_original_before_extract_and_duplicate_rejection(corpus):
+def test_split_by_optional_source_group_before_extract_and_duplicate_rejection(corpus):
     source,_,_=corpus
     rows=recordings(source)
     assert sorted(r['split'] for r in rows)==['train','train','validation']
     value=json.loads(source.read_text());value['recordings'].append(dict(value['recordings'][0],id='duplicate'))
     write_json(source,value)
     with pytest.raises(ValueError,match='duplicate'):recordings(source)
+
+
+def test_clip_ids_are_assigned_and_behavior_tags_are_optional(corpus,tmp_path):
+    source,raw,review=corpus
+    manifest=json.loads(source.read_text())
+    for row in manifest['recordings']:
+        row.pop('source_recording')
+        row.pop('id')
+    write_json(source,manifest)
+    clips=recordings(source)
+    assert [row['id'] for row in clips]==['clip-0001','clip-0002','clip-0003']
+    assert [row['source_recording'] for row in clips]==[row['id'] for row in clips]
+    raw_data=json.loads(raw.read_text());raw_data['recordings']=clips
+    for episode,clip in zip(raw_data['episodes'],clips):
+        episode['recording']=clip['id']
+    write_json(raw,raw_data)
+    report=json.loads(review.read_text())
+    for row in report['episodes']:
+        row.pop('behavior')
+    write_json(review,report)
+    dataset=build_dataset(raw,review,tmp_path/'clip-data')
+    assert all(not row['behavior'] for row in dataset['coverage'])
+    assert {row['source_recording'] for row in dataset['episodes']}=={row['id'] for row in clips}
 
 
 def test_raw_and_assisted_are_separate_and_observations_causal(corpus,tmp_path):

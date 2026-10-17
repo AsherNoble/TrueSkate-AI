@@ -3,7 +3,8 @@ from trueskate_ai.model2.scene.reporting import summarize
 
 
 def test_separate_provenance_coverage_and_real_landings(tmp_path):
-    write_json(tmp_path/'dataset.json',dict(coverage=[dict(behavior='kickflip',included=True),dict(behavior='heelflip',included=False)]))
+    write_json(tmp_path/'dataset.json',dict(coverage=[dict(behavior='kickflip',included=True),
+        dict(behavior='heelflip',included=False),dict(included=True)]))
     for i,(provenance,behavior,landed,error) in enumerate([
             ('raw','kickflip',True,None),('assisted','heelflip',True,None),
             ('downstream_control','kickflip',True,None),('raw','heelflip',False,'bad path')]):
@@ -17,3 +18,4 @@ def test_separate_provenance_coverage_and_real_landings(tmp_path):
     assert report['results']['raw']['counts']['rejected_prediction']==1
     assert report['results']['raw']['behaviors']['heelflip']=={}
     assert report['coverage']['heelflip']['excluded']==1
+    assert report['coverage']['unlabelled']['included']==1

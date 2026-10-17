@@ -103,9 +103,9 @@ phone records the video, and the known gesture becomes the label.
 ## What's blocking the end-to-end loop
 
 1. **Expert recordings are not made yet** (operator, 2026-10-17). Approved sprint:
-   about ten minutes of mixed non-spin flatground Workshop play, repeated across
-   separate recordings. Complete attempt clips are fine; retain original recording
-   IDs so derived clips cannot cross training/validation. Keep lead-in and outcome.
+   about ten minutes of mixed non-spin flatground Workshop play. Each complete
+   attempt clip gets an intake ID and its own split. Model 2 sees six pre-touch
+   frames, including the board's starting motion; original session IDs aren't needed.
 2. **Trick Model 1 is rough.** Use MVP v0 128×288 epoch 46 for this sprint,
    without retraining. Join raw signals from 120-frame windows at stride 60 before
    decoding episodes. Flag out-of-support gestures; never shorten them to fit.
@@ -122,7 +122,8 @@ phone records the video, and the known gesture becomes the label.
 
 1. Shared timed-sequence interface, direct WDA compiler, one-shot runner and
    offline tests. Benchmark width 128/two layers; width 64/one layer only if needed.
-2. Label/review every demonstrated behavior; split original recordings first.
+2. Label/review every demonstrated behavior; split complete attempt clips before
+   extracting episodes. Board momentum is part of the scene input.
 3. Up to 20 replays across the repertoire. Compare raw and manual reconstructions
    for failures; use the existing known-good kickflip with its original scheduling
    as an execution control. Do not infer label failure when both reconstructions fail.

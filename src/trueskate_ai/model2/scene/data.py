@@ -39,11 +39,20 @@ def recordings(path):
     if manifest.get("schema") != RECORDINGS_SCHEMA:
         raise ValueError("scene_recordings_v1 required")
     rows = manifest["recordings"]
-    if not rows or len({r["id"] for r in rows}) != len(rows):
+    if not rows:
+        raise ValueError("at least one complete attempt clip required")
+    # User-supplied clips are the default split unit; no parent-session ID is
+    # required. The intake order assigns stable IDs in recordings.json.
+    for index, row in enumerate(rows):
+        if not row.get("id"):
+            row["id"] = f"clip-{index+1:04d}"
+        if not row.get("source_recording"):
+            row["source_recording"] = row["id"]
+    if len({r["id"] for r in rows}) != len(rows):
         raise ValueError("unique nonempty recording ids required")
     groups = sorted({r["source_recording"] for r in rows})
     if len(groups) < 2:
-        raise ValueError("at least two original recordings required for train/validation isolation")
+        raise ValueError("at least two clip groups required for train/validation isolation")
     random.Random(0).shuffle(groups)
     validation = set(groups[:max(1, round(len(groups)/3))])
     seen = []
@@ -76,8 +85,8 @@ def validate_review(raw, review):
     for row in review["episodes"]:
         if row.get("verdict") not in ("usable", "incorrect", "incomplete", "unsupported"):
             raise ValueError("every episode needs a label verdict")
-        if row.get("outcome") not in ("landed", "failed", "unclear") or not row.get("behavior", "").strip():
-            raise ValueError("every episode needs a behavior and observed outcome")
+        if row.get("outcome") not in ("landed", "failed", "unclear"):
+            raise ValueError("every episode needs an observed outcome")
         if row.get("boundaries_checked") is not True:
             raise ValueError("review complete attempt boundaries before export")
         if row.get("correction") is not None:
@@ -114,7 +123,8 @@ def build_dataset(raw_path, review_path, out, view="raw"):
     rows, coverage = [], []
     for episode in raw["episodes"]:
         source, review = sources[episode["recording"]], reviews[episode["id"]]
-        record = dict(id=episode["id"], behavior=review["behavior"], outcome=review["outcome"],
+        behavior = str(review.get("behavior") or "").strip()
+        record = dict(id=episode["id"], behavior=behavior, outcome=review["outcome"],
                       split=source["split"], verdict=review["verdict"], flags=episode["flags"], included=False)
         coverage.append(record)
         chosen, provenance = chosen_episode(episode, review, view)
@@ -147,7 +157,7 @@ def build_dataset(raw_path, review_path, out, view="raw"):
                              observation_times=times[indices].tolist(), first_touch_s=first_touch,
                              episode_end_s=chosen["end_s"],
                              sequence=sequence.to_dict(), provenance=provenance,
-                             behavior=review["behavior"], outcome=review["outcome"]))
+                             behavior=behavior, outcome=review["outcome"]))
             record.update(included=True, provenance=provenance)
         except (ValueError, OSError) as exc:
             record["excluded"] = str(exc)

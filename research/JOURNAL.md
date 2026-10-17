@@ -8,9 +8,9 @@ them. Link a record only when one exists. Current state lives in
 
 ## 2026-10-17 — Scene-policy integration foundation (SCENE-POLICY-20261017)
 
-- **Ran:** repository suite: 919 passed, 2 skipped. Rig CPU model-only benchmark at four threads; calibration WDA status check covered.
+- **Ran:** repository suite: 920 passed, 2 skipped. Rig CPU model-only benchmark at four threads; calibration WDA status check covered.
 - **Result:** width 128/two layers 177/196 ms median/p95; width 64/one layer 155/186 ms. Preprocessing and guards excluded.
-- **Decision:** keep the strict 250 ms freshness guard; live freshness is unknown. No footage, cloud training or landing results yet ([record](experiments/SCENE-POLICY-20261017.md)).
+- **Decision:** split by complete attempt clip; six pre-touch frames expose board momentum. Trick-name tags are optional; keep the 250 ms guard ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## 2026-10-16 — The kickflip lands with 2% position error, not 5%
 

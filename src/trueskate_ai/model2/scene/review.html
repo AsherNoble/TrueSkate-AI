@@ -5,14 +5,14 @@
 <main><section class="stage"><div class="screen-wrap"><canvas id="canvas"></canvas></div>
 <input id="timeline" type="range" min="0" value="0"><div class="transport"><button id="prev">Previous attempt [</button><button id="back">← Frame</button><button id="play">Play / pause</button><button id="forward">Frame →</button><button id="next">Next attempt ]</button></div><p id="stamp"></p>
 <p>Space: play · arrows: native frames · Shift + arrows: 10 frames · [ / ]: attempts</p></section>
-<aside class="panel"><h2 id="title"></h2><p id="flags"></p><label>Actual behavior <input id="behavior" placeholder="e.g. kickflip"></label>
+<aside class="panel"><h2 id="title"></h2><p id="flags"></p><label>Actual behavior (optional) <input id="behavior" placeholder="e.g. kickflip"></label>
 <label>Outcome <select id="outcome"><option value="">Choose…</option><option>landed</option><option>failed</option><option>unclear</option></select></label>
 <label>Raw gesture labels <select id="verdict"><option value="">Choose…</option><option>usable</option><option>incorrect</option><option>incomplete</option><option>unsupported</option></select></label>
 <label class="switch"><input id="boundaries" type="checkbox">Complete attempt boundaries checked</label>
 <label>Notes / correction reason<textarea id="reason"></textarea></label>
 <label class="switch"><input id="overlay" type="checkbox" checked>Show gesture overlay</label>
 <label class="switch"><input id="corrected" type="checkbox">Preview correction</label>
-<details><summary>Optional corrected sequence</summary><p>Separate sidecar: onset_s, end_s, sequence. Original predictions stay unchanged. Times are original recording seconds.</p><textarea id="correction" spellcheck="false"></textarea><button id="copy">Copy raw sequence for editing</button></details>
+<details><summary>Optional corrected sequence</summary><p>Separate sidecar: onset_s, end_s, sequence. Original predictions stay unchanged. Times are source-clip seconds.</p><textarea id="correction" spellcheck="false"></textarea><button id="copy">Copy raw sequence for editing</button></details>
 <p id="message" role="status"></p></aside></main>
 <script>
 const $=id=>document.getElementById(id);let data,rows,index=0,frame=0,playing=false,token=0,drawToken=0;

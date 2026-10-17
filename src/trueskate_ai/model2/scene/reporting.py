@@ -8,8 +8,9 @@ def summarize(dataset_path, attempts_root):
     dataset=read_json(dataset_path)
     coverage=defaultdict(Counter)
     for row in dataset["coverage"]:
-        coverage[row["behavior"]]["demonstrated"]+=1
-        coverage[row["behavior"]]["included" if row["included"] else "excluded"]+=1
+        behavior=row.get("behavior") or "unlabelled"
+        coverage[behavior]["demonstrated"]+=1
+        coverage[behavior]["included" if row["included"] else "excluded"]+=1
     outcomes={p:dict(counts=Counter(),behaviors=defaultdict(Counter)) for p in PROVENANCES}
     pending=[]
     for path in sorted(Path(attempts_root).glob("*/execution.json")):

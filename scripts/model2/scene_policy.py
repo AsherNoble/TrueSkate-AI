@@ -8,7 +8,7 @@ from trueskate_ai.model2.scene.data import recordings, read_json, write_json, bu
 
 def label(args):
     from trueskate_ai.model2.scene.labelling import infer_video, decode_recording, assemble_episodes, episode_from_gestures
-    rows=recordings(args.recordings)  # recording-level split assigned BEFORE any inference/episodes
+    rows=recordings(args.recordings)  # clip-group split assigned BEFORE inference/episodes
     args.out.mkdir(parents=True,exist_ok=False)
     result=dict(schema="scene_labels_v1",model1="MVP v0 128×288 epoch 46",checkpoint=str(args.checkpoint.resolve()),
                 recordings=rows,episodes=[])

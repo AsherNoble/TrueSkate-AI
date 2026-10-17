@@ -7,13 +7,18 @@ player. Expert recordings and reviewed phone outcomes are still required.
 
 ## Recording and import
 
-Aim for roughly ten minutes of 60 Hz Workshop footage across at least six original
-recordings, each at most one minute. Repeat the same several non-spin flatground
-behaviors across recordings. Include failures. Keep the touch trail visible.
-Complete attempt clips are welcome: retain about a second before the first touch,
-all preparation pushes, the whole attempt and the landing/failure context. Preserve
-the original recording ID for every derived clip. `single_attempt: true` keeps all
-predicted gestures in that clip together, without the automatic idle-gap grouping.
+Aim for roughly ten minutes of 60 Hz Workshop footage across at least six complete
+attempt clips, each at most one minute. Repeat the same several non-spin flatground
+behaviors across clips. Include failures. Keep the touch trail visible. One clip per
+attempt is the intended unit: retain about a second before the first gesture of any
+kind, all preparation pushes, the whole attempt and landing/failure context.
+You do not need to supply IDs. Intake assigns each clip an ID and uses it as the
+split group. Model 2 sees six frames over the 167 ms before the first gesture, so
+the board's starting position and visible momentum are part of the scene it learns
+to respond to. This clip-level split tests behavior across new attempts. Each clip
+must contain at least 120 native frames (two seconds total).
+`single_attempt: true` keeps all predicted gestures in a clip together, without
+automatic idle-gap grouping.
 
 Create an evidence-folder `recordings.json`:
 
@@ -21,8 +26,6 @@ Create an evidence-folder `recordings.json`:
 {
   "schema": "scene_recordings_v1",
   "recordings": [{
-    "id": "session-01-attempt-01",
-    "source_recording": "session-01",
     "video": "/absolute/evidence/session-01-attempt-01.mp4",
     "origin": "human",
     "park": "The Workshop",
@@ -33,10 +36,13 @@ Create an evidence-folder `recordings.json`:
 }
 ```
 
-Supply at least two original recordings; six or more is the target. Splits are
-assigned to original recording IDs before inference (~2/3 train, ~1/3 validation).
-Exact duplicate files are rejected. Give duplicate/re-encoded/derived clips their
-original recording ID; the importer cannot infer that identity from video content.
+No clip IDs or source-session IDs are required in the supplied manifest; when
+omitted, import assigns `clip-0001`, etc., and groups each attempt by its own ID.
+At least two clips are needed for a train/validation split; six or more is the
+target. The deterministic split is about 2/3 train and 1/3 validation, assigned
+before inference. Exact duplicate files are rejected; do not include duplicate
+copies of the same attempt. The six pre-gesture frames carry the scene state,
+including any momentum left by what happened before the clip.
 `trail_visible` and park/device provenance are operator statements, not inferred facts.
 
 Use the main checkout's `.venv/bin/python`, with `PYTHONPATH` set to this worktree's
@@ -50,10 +56,11 @@ python scripts/model2/scene_policy.py review --raw /absolute/evidence/labels/raw
 ```
 
 Run `review` as a background job. It serves native frames in Chrome, timed overlays,
-keyboard stepping, outcome/behavior labels and optional correction sidecars. Export
-validates the report, saves its path beside `raw.json` and stops the server. Preserve
+keyboard stepping, outcome labels, optional behavior tags and correction sidecars.
+Behavior names may be left blank: they are reporting metadata, never training inputs.
+Export validates the report, saves its path beside `raw.json` and stops the server. Preserve
 both the raw signals and exported review. Correction `onset_s`/`end_s` use the input
-file's original PTS; the sequence's integer-ms onsets start at its first touch.
+clip's PTS; the sequence's integer-ms onsets start at its first touch.
 
 The labeller joins all raw signals from 120-frame windows, stride 60, before decoding.
 The furthest-from-edge window wins each frame; ties favour the earlier window. A
@@ -74,9 +81,9 @@ python scripts/model2/scene_policy.py train --dataset /absolute/evidence/raw-dat
   --out /absolute/evidence/raw-training --small --epochs 100 --max-seconds 3600
 ```
 
-`scene_dataset_v1` stores original recording/split, provenance, six causal RGB frames
-at 207×448, selected PTS, complete sequence, behavior and outcome. Behavior/outcome
-are reporting fields, never model inputs. Both successful and failed demonstrations
+`scene_dataset_v1` stores clip/split, provenance, six causal RGB frames at 207×448,
+selected PTS, complete sequence, optional behavior tag and outcome. These labels are
+reporting fields, never model inputs. Both successful and failed demonstrations
 remain identifiable. Frames must precede both raw and corrected first-touch times.
 `.menu`, `.trace_mismatch` and `.contaminated` markers exclude sources and caches.
 Capacity comes from the reviewed corpus; more than 15 points per touch is rejected.
