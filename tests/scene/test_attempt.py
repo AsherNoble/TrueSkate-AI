@@ -167,3 +167,18 @@ def test_observation_finalization_write_error_is_technical_failure(tmp_path):
     data=json.loads((out/'execution.json').read_text())
     assert data['status']=='technical_failure'
     assert data['failures'][-1]['error']=='observation evidence write: OSError: disk full'
+
+
+def test_first_submission_guard_timing_survives_stale_abort(tmp_path):
+    c=Clock();out=tmp_path/'attempt';calls=[]
+    sequence=Sequence((Gesture(0,TimedWaypoints(((.5,.5),(.6,.6)),(0,100))),))
+    def guard():c.t+=.02
+    with pytest.raises(RuntimeError,match='stale'):
+        record_attempt(out,recorder=Recorder(c),timing=Timing(),perform=lambda p:{'value':None},
+                       submit=lambda *a:calls.append(a),guard=guard,
+                       choose=lambda d:(sequence,c.t-.24,{'sequence':sequence.to_dict()}),
+                       stream_error=lambda:None,metadata={},clock=c.now,sleep=c.sleep)
+    result=json.loads((out/'execution.json').read_text())
+    preparation=result['execution_preparation']
+    assert preparation['guard_returned_s']-preparation['guard_started_s']==pytest.approx(.02)
+    assert result['status']=='technical_failure' and calls==[] and result['gestures']==[]

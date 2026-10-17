@@ -127,7 +127,9 @@ def run(args):
                         raise
                 else: sequence,decision=replay,dict(candidate=None,probabilities=None)
                 decision.update(sequence=sequence.to_dict(),provenance=provenance,
-                                input_received_s=times.tolist(),inference_s=time.monotonic()-before)
+                                input_received_s=times.tolist(),observation_prepared_s=before,
+                                input_age_before_inference_ms=(before-times[-1])*1000,
+                                inference_s=time.monotonic()-before)
                 return sequence,float(times[-1]),decision
             def finalize_observation(directory):
                 if observation is not None:

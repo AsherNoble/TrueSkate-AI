@@ -33,6 +33,7 @@ def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, str
     events, execution, failures, video = [], [], [], None
     decision = None
     control_preparation = []
+    execution_preparation = {}
     started = False
     phase = "setup"
     status = "technical_failure"
@@ -65,8 +66,12 @@ def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, str
         sequence, received, decision=choose(out)
         if clock()>start+5: raise TimeoutError("observation/inference exceeded attempt lead time")
         phase = "execution"
+        def submission_guard():
+            execution_preparation["guard_started_s"] = clock()
+            try: guard()
+            finally: execution_preparation["guard_returned_s"] = clock()
         execute(sequence,submit=submit,frame_received_s=received,stream_error=stream_error,
-                guard=guard,clock=clock,sleep=sleep,events=execution)
+                guard=submission_guard,clock=clock,sleep=sleep,events=execution)
         phase = "calibration"
         control(controls[1]); control(controls[2])
         guard()
@@ -96,7 +101,7 @@ def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, str
                 failures.append(dict(error=f"decision evidence write: {type(exc).__name__}: {exc}"))
                 status = "technical_failure"
         write_json(out/"execution.json",dict(events=events,gestures=execution,video=video,failures=failures,
-                                            control_preparation=control_preparation,
+                                            control_preparation=control_preparation,execution_preparation=execution_preparation,
                                             status="technical_failure" if failures and status=="executed" else status,
                                             error=failures[0]["error"] if failures else None))
     if failures: raise RuntimeError(failures[0]["error"])

@@ -71,7 +71,7 @@ phone records the video, and the known gesture becomes the label.
     model-only median/p95 was
     177/196 ms at width 128/two layers and 155/186 ms at width 64/one layer.
     These exclude preprocessing, writes and foreground guards, so the 250 ms
-    live freshness is marginal: fused CPU encoder passed 9/12 no-touch probes. Thirty human clips are reviewed;
+    live freshness is marginal: fused CPU encoder passed 9/12 no-touch probes; live aborts at 252–301 ms persist. Thirty human clips are reviewed;
     21 raw examples train one model; a learned sequence executed without an identifiable trick ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## Executors
