@@ -17,8 +17,9 @@ def video_times(path):
                              "frame=best_effort_timestamp_time", "-of", "json", str(path)],
                             check=True, capture_output=True, text=True)
     times = np.array([float(f["best_effort_timestamp_time"]) for f in json.loads(result.stdout)["frames"]])
+    # ffprobe decimal PTS can subtract to 0.050000000000000266 for exactly 50 ms.
     if (len(times) < 2 or not np.isfinite(times).all() or np.any(np.diff(times) <= 0)
-            or not 58 <= 1/np.median(np.diff(times)) <= 62 or np.max(np.diff(times)) > .05):
+            or not 58 <= 1/np.median(np.diff(times)) <= 62 or np.max(np.diff(times)) > .05+1e-9):
         raise ValueError("need native ~60 Hz video, at least two frames, without large timing gaps")
     return times
 

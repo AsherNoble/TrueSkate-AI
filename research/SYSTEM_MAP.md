@@ -71,8 +71,8 @@ phone records the video, and the known gesture becomes the label.
     model-only median/p95 was
     177/196 ms at width 128/two layers and 155/186 ms at width 64/one layer.
     These exclude preprocessing, writes and foreground guards, so the 250 ms
-    live freshness is marginal: fused CPU encoder passed9/12 no-touch probes. Thirty human clips are reviewed;
-    21 raw examples train one model; raw replay executes but has not landed ([record](experiments/SCENE-POLICY-20261017.md)).
+    live freshness is marginal: fused CPU encoder passed 9/12 no-touch probes. Thirty human clips are reviewed;
+    21 raw examples train one model; a learned sequence executed without an identifiable trick ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## Executors
 
@@ -109,8 +109,8 @@ phone records the video, and the known gesture becomes the label.
 2. **Trick Model 1 is rough.** Use MVP v0 128×288 epoch 46 for this sprint,
    without retraining. Join raw signals from 120-frame windows at stride 60 before
    decoding episodes. Flag out-of-support gestures; never shorten them to fit.
-3. **Raw model trained; live test next.** Best epoch38/48;2/6 sampled validation sequences invalid,
-   probabilities almost constant. Raw/reference replays do not reproduce the source trick; control shows KICKFLIP.
+3. **First raw full-chain execution.** Learned 02 sent 3 gestures at 247 ms input age; no identified trick.
+   Best epoch 38/48; probabilities almost constant and 2/6 validation samples invalid. Raw/reference transfer still unresolved.
    At least two distinct landed behaviors is the initial multi-trick milestone.
 4. **WDA still delays separate gestures.** The one-shot scheduler starts its
    clock at first submission after inference; later requests wait for both their
@@ -132,7 +132,7 @@ phone records the video, and the known gesture becomes the label.
 5. Up to 20 learned attempts, manually reset/armed, one sampled complete sequence
    per arm, ≤20 s execution and no retry. Review actual behavior and outcome video.
 
-**Next:** run the raw checkpoint once per arm, keeping250ms freshness. Fused CPU encoder/late evidence writes reduce latency; in-process HTTP removes curl launch delay.
+**Next:** after the usage-window break, inspect remaining raw behaviors and learned samples; 7/20 replays and 2/20 learned slots used. Keep 250 ms freshness; diagnostic Appium stopped, WDA intact.
 No raw full-chain, assisted, or downstream-control landing result is established.
 The 1,000-clip batch, Model 1 retraining, spin, continuous play, mid-trick replanning
 and hardware development are outside this sprint. Curved v1's data-gate decision

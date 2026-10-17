@@ -88,3 +88,19 @@ def test_short_clip_inference_pads_context_not_emitted_frames(tmp_path,monkeypat
     assert len(signals['times'])==len(signals['xy'])==110
     assert signals['contact'][-1]==109
     assert signals['times'][-1]==pytest.approx(109/60,abs=1e-6)
+
+
+@pytest.mark.parametrize("gap,accepted",[(.05,True),(.050001,False)])
+def test_native_video_gap_limit_handles_float_roundoff_without_accepting_real_overrun(monkeypatch,gap,accepted):
+    import json
+    from types import SimpleNamespace
+    from trueskate_ai.model2.scene.labelling import video_times
+    start=3.718333
+    times=[start-.016667,start,start+gap,start+gap+.016667]
+    # The exactly50ms ffprobe decimal gap subtracts to .050000000000000266.
+    stdout=json.dumps({'frames':[{'best_effort_timestamp_time':f'{t:.6f}'} for t in times]})
+    monkeypatch.setattr('trueskate_ai.model2.scene.labelling.subprocess.run',lambda *a,**k:SimpleNamespace(stdout=stdout))
+    if accepted:
+        np.testing.assert_allclose(video_times('synthetic.mov'),times)
+    else:
+        with pytest.raises(ValueError,match='native ~60 Hz'):video_times('synthetic.mov')

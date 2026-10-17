@@ -6,9 +6,15 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-17 — First learned sequence executes; usage-window handoff (SCENE-POLICY-20261017)
+
+- **Ran:** raw016 replay through faster transport; two separately reset/armed learned attempts, both sampled candidate5 naturally.
+- **Result:** raw replay shows OLLIE, not source KICKFLIP; calibration accepted. Learned01 aborts at301ms input age; learned02 sends3 gestures at247ms, no identifiable trick. Full suite949passed/2skipped before two added boundary cases; labelling tests8passed.
+- **Decision:** preserve all evidence; no learned landing or multi-trick claim. Seven replay/two learned slots used. Stop owned Appium4725; recorder/session idle, healthy main services untouched. Continue transfer/scene-conditioning diagnosis next usage window ([record](experiments/SCENE-POLICY-20261017.md)).
+
 ## 2026-10-17 — First raw scene model and runtime bottlenecks (SCENE-POLICY-20261017)
 
-- **Ran:** approved Modal run on21 raw examples, width64/layer1, seed0;6, total replay slots; CPU/runtime/transport checks.
+- **Ran:** approved Modal run on21 raw examples, width64/layer1, seed0; six total replay slots; CPU/runtime/transport checks.
 - **Result:** best epoch38 of48;23/48 candidate outputs and2/6 sampled validation outputs invalid. Probabilities almost constant; blank inputs slightly better. Assisted017 returns upright but no double-heelflip HUD. Full suite936passed/2skipped before latest runtime changes.
 - **Decision:** raw checkpoint is a diagnostic prototype; no corrected training justified yet. Fuse existing CPU encoder (outputs within4e−7;9/12 live probes under250ms), defer decision writes and replace curl (142ms status vs36ms in-process). Keep every guard/deadline; reservationUS$0.69 ([record](experiments/SCENE-POLICY-20261017.md)).
 
@@ -345,10 +351,3 @@ them. Link a record only when one exists. Current state lives in
   false alarms in 157.5 s of no-touch footage; B had none. B rejected 12/60 mid
   markers (post-hoc cause: early upper-corner triggers). The blind 132-item
   viewer is ready. [Record](experiments/M1-DIE5-COMPARE-20260925.md).
-
-## 2026-09-25 — Five-touch die calibration pilot
-
-- Twelve markers across three bounded XR2 recordings lit all five requested
-  positions on the same first-visible frame. The single-centre detector also
-  succeeded in this stationary scene, so no improvement or calibration change
-  is claimed. [Record](experiments/M1-DIE5-20260925.md).

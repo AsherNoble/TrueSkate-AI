@@ -132,7 +132,9 @@
       "source_hud": "Kickflip",
       "included": true,
       "exclusion": null,
-      "raw_replays": [],
+      "raw_replays": [
+        "replay-07"
+      ],
       "exclusion_origin": null
     },
     {

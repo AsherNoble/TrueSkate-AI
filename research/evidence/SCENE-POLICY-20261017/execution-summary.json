@@ -1,6 +1,6 @@
 {
   "replay_cap": 20,
-  "replay_slots_used": 6,
+  "replay_slots_used": 7,
   "control": {
     "attempt": "replay-01",
     "provenance": "downstream_control",
@@ -51,6 +51,18 @@
       "trick_gestures_submitted": 5,
       "agent_observation": "Preparatory pushes and trick executed; board ends upside-down. Intended source HUD 360 FLIP not reproduced.",
       "operator_outcome_review": "pending"
+    },
+    {
+      "attempt": "replay-07",
+      "source": "workshop-attempt-016",
+      "provenance": "raw",
+      "category": "executed_pending_operator_review",
+      "calibration_accepted": true,
+      "native_frames": 3562,
+      "heldout_middle_error_s": -8.249176257280055e-05,
+      "trick_gestures_submitted": 3,
+      "agent_observation": "OLLIE HUD and upright return; source KICKFLIP not reproduced",
+      "operator_outcome_review": "pending"
     }
   ],
   "assisted_attempts": [
@@ -65,6 +77,37 @@
       "trick_gestures_submitted": 3,
       "agent_observation": "Agent visual reference: board returns upright, HUD FAKIE only; intended double heelflip not reproduced. Not instrumented touch truth.",
       "operator_outcome_review": "pending"
+    }
+  ],
+  "learned_cap": 20,
+  "learned_slots_used": 2,
+  "learned_attempts": [
+    {
+      "attempt": "learned-01",
+      "provenance": "raw",
+      "candidate": 5,
+      "status": "technical_failure",
+      "error": "RuntimeError: model input stale at first submission: 0.301s",
+      "trick_gestures_submitted": 0,
+      "inference_ms": 155.2757649915293,
+      "first_submission_receive_age_ms": null,
+      "agent_observation": "Aborted before trick touches on301ms input age",
+      "operator_outcome_review": "not_applicable"
+    },
+    {
+      "attempt": "learned-02",
+      "provenance": "raw",
+      "candidate": 5,
+      "status": "executed",
+      "error": null,
+      "trick_gestures_submitted": 3,
+      "inference_ms": 151.74912801012397,
+      "first_submission_receive_age_ms": 246.88417289871722,
+      "agent_observation": "No identifiable new trick HUD or flip; board remains upright and stationary",
+      "operator_outcome_review": "pending",
+      "calibration_accepted": true,
+      "native_frames": 3566,
+      "heldout_middle_error_s": -0.006283466136650873
     }
   ]
 }
