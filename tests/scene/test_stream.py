@@ -95,3 +95,13 @@ def test_fresh_acquisition_timeout_and_transport_error_never_use_old_valid_input
         with pytest.raises(RuntimeError,match='disconnected'):
             stream.wait_snapshot(1.,fresh=True)
     finally:thread.join(timeout=1.)
+
+
+def test_preparation_matches_cached_contiguous_layout_without_changing_rgb_values():
+    from trueskate_ai.model2.frame_prep import prep_frame_rgb
+    source=np.arange(17*9*3,dtype=np.uint8).reshape(17,9,3)
+    frames=[source.copy() for _ in range(6)]
+    expected=np.stack([prep_frame_rgb(f,448,207).transpose(2,0,1) for f in frames])
+    actual=prepare(frames)
+    assert actual.flags.c_contiguous
+    np.testing.assert_array_equal(actual,expected)

@@ -25,4 +25,7 @@ def sample_indices(times, end_s):
 def prepare(frames_bgr):
     if len(frames_bgr) != FRAME_COUNT:
         raise ValueError("six frames required")
-    return np.stack([prep_frame_rgb(f, HEIGHT, WIDTH).transpose(2, 0, 1) for f in frames_bgr])
+    # Match cached training arrays and the fused encoder's warm-up input layout.
+    # Stacking transposed HWC frames otherwise silently produces channels-last strides.
+    return np.ascontiguousarray(np.stack([
+        prep_frame_rgb(f, HEIGHT, WIDTH).transpose(2, 0, 1) for f in frames_bgr]))
