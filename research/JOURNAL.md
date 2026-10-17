@@ -6,11 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
-## 2026-10-17 — Thirty expert attempts imported (SCENE-POLICY-20261017)
+## 2026-10-17 — Thirty expert attempts imported and reviewed (SCENE-POLICY-20261017)
 
-- **Ran:** copied/renamed all 30 supplied clips unchanged into ignored session data; fixed epoch46 labelled ~100 s; full suite 925 passed, 2 skipped.
-- **Result:** 112 touches, 20 train/10 validation clips. Seven raw episodes fail path/history checks; all 30 need review.
-- **Decision:** keep source iPhone 11 provenance and padding flags for short clips 16/21. Source outcomes are not requested. Usable verdicts may admit warnings, subject to path/context checks; review before replay/training ([record](experiments/SCENE-POLICY-20261017.md)).
+- **Ran:** imported/labelled 30 human clips (~100 s, epoch46); operator reviewed all 30; full suite 925 passed, 2 skipped.
+- **Result:** 112 touches. Operator: 27 usable, two flawed source clips excluded, one incorrect. Path/context checks retain 21 raw examples: 15 train/6 validation.
+- **Decision:** prepare 21 raw replays; source outcomes not requested. One-export checkbox waiver is recorded, normal guard restored; XR1 needs manual reset/arm before replay ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## 2026-10-17 — Scene-policy integration foundation (SCENE-POLICY-20261017)
 

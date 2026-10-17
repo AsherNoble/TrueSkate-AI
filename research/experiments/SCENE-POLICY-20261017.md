@@ -1,9 +1,9 @@
 # Scene policy integration foundation
 
 **Question:** Can the mixed-trick scene-to-gesture path run offline, and what is its inference latency on the execution computer?
-**Result:** 30 operator clips (~100 s) imported; epoch46 predicts 112 touches. Seven sequences fail technical checks. Review, replay and training remain pending. Earlier suite: 922 passed, two skipped.
-**Decision:** Review raw action labels before replay/training. Keep strict guards and the 64-width, one-layer latency fallback. No phone attempts, training or landings yet.
-**Next:** Export the 30-clip review; replay usable raw examples across behaviors, then choose raw or explicitly corrected training labels.
+**Result:** 30 operator clips (~100 s) imported; epoch46 predicts 112 touches. Operator marks 27 usable, excludes two flawed sources, and marks one incorrect. Technical checks retain 21 raw examples. Replay/training pending. Earlier suite: 922 passed, two skipped.
+**Decision:** Prepare reviewed raw sequences for replay before training. Keep strict guards and the 64-width, one-layer latency fallback. No phone attempts, training or landings yet.
+**Next:** Manually reset/arm XR1 for the control and raw replay attempts, then select training labels from replay evidence.
 **Link:** [SYSTEM_MAP](../SYSTEM_MAP.md) · [scene policy workflow](../../docs/SCENE_POLICY.md)
 
 ## What ran
@@ -31,3 +31,9 @@ Technical precheck passes 23 episodes. Clips 1/21/28/29/30 lack history before t
 Intake regressions plus the full repository suite: 925 passed, two skipped, six existing warnings. Archive, public-safety and diff checks passed. The Luna max-effort intake audit confirmed timing, dimensions, no exact duplicates and the unreliable header counts. No phone gestures or cloud jobs ran.
 
 Operator correction: expert review rates Model 1 action recovery only. Removed the demonstration outcome field from UI, exports, validation and dataset generation. Legacy sidecars still load, with that unused field discarded. Browser draft identity and episode IDs remain unchanged so existing ratings survive a refresh. Runtime replay/learned outcome reporting remains a separate step.
+
+## Operator review and raw dataset
+
+Received the 30-row [action review](../evidence/SCENE-POLICY-20261017/action-review.json): 27 usable, one incorrect (025), two incomplete ratings whose notes explicitly exclude flawed source clips 004/011 from the experiment. Those two are source rejections, not evidence of Model 1 recovery failure. Source outcomes are absent. Operator requested the boundary checkbox requirement waived for this export only; the sidecar records that exception and unchanged checkbox values. The isolated server stopped after export and the normal validator remains strict.
+
+Imported that exact exported batch with its recorded checkbox exception; no checkbox values or gestures were edited. All other validation remained active. The [coverage export](../evidence/SCENE-POLICY-20261017/action-coverage.json) retains 21 raw examples (15 train, 6 validation), capacity six gestures/four segments. Six otherwise usable examples reject for unsafe paths, collapsed motion or insufficient pre-touch history. Every cached six-frame observation and split was loaded/checked. `raw-dataset-v1/` and 21 prepared `replay-sequences/` files remain in the ignored intake folder. No phone attempt or training ran.
