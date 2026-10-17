@@ -20,7 +20,8 @@ global.localStorage={setItem(key){draftKey=key}};
 """
     assertions="""
 data={draft_key:'unique-label-run',episodes:[{id:'a'},{id:'b'}]};
-rows=[{id:'a',correction:{sequence:'old'}},{id:'b'}];
+rows=[{id:'a',verdict:'usable',outcome:'landed',correction:{sequence:'old'}},{id:'b',verdict:'incorrect',outcome:''}];
+$('verdict').value='usable';
 $('correction').value='{invalid';
 assert.equal(save(),false);
 open(1);assert.equal(index,0);
@@ -28,6 +29,9 @@ open(1);assert.equal(index,0);
  await $('export').onclick();assert.equal(exported,0);assert.equal(draftKey,null);
  $('correction').value='';assert.equal(save(),true);assert.equal(draftKey,'unique-label-run');
  assert.equal(rows[0].correction,null);
+ assert.deepEqual(rows.map(r=>r.verdict),['usable','incorrect']);
+ assert.ok(rows.every(r=>!('outcome' in r)));
+ assert.ok(!elements.has('outcome'));
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run([node],input=harness+script+assertions,text=True,check=True,capture_output=True)

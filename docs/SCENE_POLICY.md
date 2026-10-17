@@ -58,7 +58,7 @@ python scripts/model2/scene_policy.py review --raw /absolute/evidence/labels/raw
 ```
 
 Run `review` as a background job. It serves native frames in Chrome, timed overlays,
-keyboard stepping, outcome labels, optional behavior tags and correction sidecars.
+keyboard stepping, raw gesture-label verdicts, optional behavior tags and correction sidecars.
 Behavior names may be left blank: they are reporting metadata, never training inputs.
 Export validates the report, saves its path beside `raw.json` and stops the server. Preserve
 both the raw signals and exported review. Browser drafts belong to the specific label
@@ -87,9 +87,9 @@ python scripts/model2/scene_policy.py train --dataset /absolute/evidence/raw-dat
 ```
 
 `scene_dataset_v1` stores clip/split, provenance, six causal RGB frames at 207×448,
-selected PTS, complete sequence, optional behavior tag and outcome. These labels are
-reporting fields, never model inputs. Both successful and failed demonstrations
-remain identifiable. Frames must precede both raw and corrected first-touch times.
+selected PTS, complete sequence, optional behavior tag. These labels are
+reporting fields, never model inputs. Demonstration outcomes are not requested or
+stored by this action-label review. Frames must precede both raw and corrected first-touch times.
 `.menu`, `.trace_mismatch` and `.contaminated` markers exclude sources and caches.
 Capacity comes from the reviewed corpus; more than 15 points per touch is rejected.
 

@@ -104,7 +104,7 @@ phone records the video, and the known gesture becomes the label.
 
 1. **Thirty human Workshop clips imported** (2026-10-17): ~100 s on iPhone 11.
    Model 1 proposes 112 touches; 20 clips train, 10 validate. Raw paths/context
-   pass technical checks in 23 clips; seven reject. All need gesture/outcome review.
+   pass technical checks in 23 clips; seven reject. All need action-label review; source outcomes are not requested.
    Short clips 16/21 pad only Model 1 context; real frames/timestamps stay intact.
 2. **Trick Model 1 is rough.** Use MVP v0 128×288 epoch 46 for this sprint,
    without retraining. Join raw signals from 120-frame windows at stride 60 before

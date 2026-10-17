@@ -31,7 +31,7 @@ def label(args):
         write_json(args.out/"raw.json",result)
         print(f"{row['id']}: {len(gestures)} touches, {len(groups)} proposed episodes, split={row['split']}",flush=True)
     write_json(args.out/"review-template.json",dict(schema="scene_review_v1",episodes=[
-        dict(id=e["id"],behavior="",outcome="",verdict="",boundaries_checked=False,reason="",correction=None)
+        dict(id=e["id"],behavior="",verdict="",boundaries_checked=False,reason="",correction=None)
         for e in result["episodes"]]))
     (args.out/"INDEX.md").write_text("# Scene-policy evidence\n\nSource paths: recordings.json. Original Model 1 signals: signals-*.npz.\n"
         "Decoded full-recording touches: gestures-*.json. Proposed episodes: raw.json.\n"

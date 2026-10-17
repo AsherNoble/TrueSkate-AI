@@ -2,7 +2,7 @@
 
 **Question:** Can the mixed-trick scene-to-gesture path run offline, and what is its inference latency on the execution computer?
 **Result:** 30 operator clips (~100 s) imported; epoch46 predicts 112 touches. Seven sequences fail technical checks. Review, replay and training remain pending. Earlier suite: 922 passed, two skipped.
-**Decision:** Review raw labels/outcomes before replay/training. Keep strict guards and the 64-width, one-layer latency fallback. No phone attempts, training or landings yet.
+**Decision:** Review raw action labels before replay/training. Keep strict guards and the 64-width, one-layer latency fallback. No phone attempts, training or landings yet.
 **Next:** Export the 30-clip review; replay usable raw examples across behaviors, then choose raw or explicitly corrected training labels.
 **Link:** [SYSTEM_MAP](../SYSTEM_MAP.md) · [scene policy workflow](../../docs/SCENE_POLICY.md)
 
@@ -29,3 +29,5 @@ Fixed epoch46 produces 112 touches, one complete proposed episode per clip, with
 Technical precheck passes 23 episodes. Clips 1/21/28/29/30 lack history before the predicted first touch; clips 24/25 violate usable bounds/protected controls; clip 28 also has a moving segment collapsed by quantization. No repairs were applied. `labels-v1/intake-summary.json` records details beside raw signals and predicted sequences. The temporary review viewer is the next step; no training or replay is justified from technical validity alone.
 
 Intake regressions plus the full repository suite: 925 passed, two skipped, six existing warnings. Archive, public-safety and diff checks passed. The Luna max-effort intake audit confirmed timing, dimensions, no exact duplicates and the unreliable header counts. No phone gestures or cloud jobs ran.
+
+Operator correction: expert review rates Model 1 action recovery only. Removed the demonstration outcome field from UI, exports, validation and dataset generation. Legacy sidecars still load, with that unused field discarded. Browser draft identity and episode IDs remain unchanged so existing ratings survive a refresh. Runtime replay/learned outcome reporting remains a separate step.

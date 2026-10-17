@@ -148,11 +148,13 @@ def test_review_server_native_frames_checked_export_and_shutdown(corpus,tmp_path
     assert frame.shape==(896,414,3)
     with pytest.raises(HTTPError):urlopen(Request(base+'/export',data=b'{}',method='POST'))
     assert thread.is_alive()
-    with urlopen(Request(base+'/export',data=review.read_bytes(),method='POST')) as response:
+    actions=json.loads(review.read_text())
+    for row in actions['episodes']:row.pop('outcome')
+    with urlopen(Request(base+'/export',data=json.dumps(actions).encode(),method='POST')) as response:
         saved=Path(json.load(response)['path'])
     thread.join(timeout=3)
     assert not thread.is_alive() and returned==[saved]
-    assert json.loads(saved.read_text())==json.loads(review.read_text())
+    assert json.loads(saved.read_text())==actions
 
 
 def test_reviewed_warnings_do_not_silently_veto_raw_examples(corpus,tmp_path):
@@ -166,3 +168,16 @@ def test_reviewed_warnings_do_not_silently_veto_raw_examples(corpus,tmp_path):
     assert data['episodes'][0]['provenance']=='raw'
     assert data['coverage'][0]['flags']==value['episodes'][0]['flags']
     assert raw.read_bytes()==original
+
+
+def test_action_review_and_training_do_not_require_demonstration_outcomes(corpus,tmp_path):
+    from trueskate_ai.model2.scene.data import validate_review
+    _,raw,review=corpus
+    value=json.loads(review.read_text())
+    legacy=validate_review(json.loads(raw.read_text()),value)
+    assert all('outcome' not in row for row in legacy['episodes'])
+    for row in value['episodes']:row.pop('outcome')
+    write_json(review,value)
+    data=build_dataset(raw,review,tmp_path/'actions-only')
+    assert len(data['episodes'])==3
+    assert all('outcome' not in row for row in data['episodes']+data['coverage'])

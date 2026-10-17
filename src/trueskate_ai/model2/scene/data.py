@@ -85,8 +85,6 @@ def validate_review(raw, review):
     for row in review["episodes"]:
         if row.get("verdict") not in ("usable", "incorrect", "incomplete", "unsupported"):
             raise ValueError("every episode needs a label verdict")
-        if row.get("outcome") not in ("landed", "failed", "unclear"):
-            raise ValueError("every episode needs an observed outcome")
         if row.get("boundaries_checked") is not True:
             raise ValueError("review complete attempt boundaries before export")
         if row.get("correction") is not None:
@@ -99,7 +97,10 @@ def validate_review(raw, review):
             last = max(g.onset_ms+g.path.times_ms[-1] for g in sequence.gestures)/1000
             if abs(correction["end_s"]-correction["onset_s"]-last) > .002:
                 raise ValueError("corrected end must match the complete timed sequence")
-    return review
+    # Legacy sidecars may contain demonstration outcomes; they are not part
+    # of action-label review or the policy training dataset.
+    return {**review, "episodes": [{k: v for k, v in row.items() if k != "outcome"}
+                                   for row in review["episodes"]]}
 
 
 def chosen_episode(raw_episode, review, view):
@@ -127,7 +128,7 @@ def build_dataset(raw_path, review_path, out, view="raw"):
     for episode in raw["episodes"]:
         source, review = sources[episode["recording"]], reviews[episode["id"]]
         behavior = str(review.get("behavior") or "").strip()
-        record = dict(id=episode["id"], behavior=behavior, outcome=review["outcome"],
+        record = dict(id=episode["id"], behavior=behavior,
                       split=source["split"], verdict=review["verdict"], flags=episode["flags"], included=False)
         coverage.append(record)
         chosen, provenance = chosen_episode(episode, review, view)
@@ -160,7 +161,7 @@ def build_dataset(raw_path, review_path, out, view="raw"):
                              observation_times=times[indices].tolist(), first_touch_s=first_touch,
                              episode_end_s=chosen["end_s"],
                              sequence=sequence.to_dict(), provenance=provenance,
-                             behavior=behavior, outcome=review["outcome"]))
+                             behavior=behavior))
             record.update(included=True, provenance=provenance)
         except (ValueError, OSError) as exc:
             record["excluded"] = str(exc)

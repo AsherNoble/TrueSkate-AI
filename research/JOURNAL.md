@@ -10,7 +10,7 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran:** copied/renamed all 30 supplied clips unchanged into ignored session data; fixed epoch46 labelled ~100 s; full suite 925 passed, 2 skipped.
 - **Result:** 112 touches, 20 train/10 validation clips. Seven raw episodes fail path/history checks; all 30 need review.
-- **Decision:** keep source iPhone 11 provenance and padding flags for short clips 16/21. Usable review verdicts may admit warnings, subject to path/context checks; review before replay/training ([record](experiments/SCENE-POLICY-20261017.md)).
+- **Decision:** keep source iPhone 11 provenance and padding flags for short clips 16/21. Source outcomes are not requested. Usable verdicts may admit warnings, subject to path/context checks; review before replay/training ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## 2026-10-17 — Scene-policy integration foundation (SCENE-POLICY-20261017)
 
