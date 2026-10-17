@@ -1,0 +1,167 @@
+"""Scene-conditioned mixture: one latent candidate explains the WHOLE episode."""
+from dataclasses import asdict, dataclass
+import math
+import numpy as np
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+from trueskate_ai.model2.policy import FrameEncoder
+from trueskate_ai.sim.timed_waypoints import TimedWaypoints
+from .sequence import Gesture, Sequence
+from .observation import FRAME_COUNT, HEIGHT, WIDTH
+
+CHECKPOINT_SCHEMA = "scene_policy_v1"
+
+
+@dataclass(frozen=True)
+class Config:
+    max_gestures: int
+    max_segments: int
+    candidates: int = 8
+    width: int = 128
+    layers: int = 2
+    coordinate_scale: float = .02
+    timing_scale_s: float = .05
+
+    def __post_init__(self):
+        if self.max_gestures < 1 or not 1 <= self.max_segments <= 14:
+            raise ValueError("positive corpus capacity; timed paths support at most 14 segments")
+        if self.candidates != 8 or (self.width, self.layers) not in ((128, 2), (64, 1)):
+            raise ValueError("use the approved eight-head architecture or its latency fallback")
+        if self.coordinate_scale <= 0 or self.timing_scale_s <= 0:
+            raise ValueError("positive likelihood scales required")
+
+
+class Policy(nn.Module):
+    def __init__(self, cfg: Config):
+        super().__init__()
+        self.cfg = cfg
+        d, k, g, s = cfg.width, cfg.candidates, cfg.max_gestures, cfg.max_segments
+        self.frame_encoder = FrameEncoder(3, d)
+        self.position = nn.Parameter(torch.randn(1, FRAME_COUNT+1, d)*.02)
+        self.query = nn.Parameter(torch.randn(1, 1, d)*.02)
+        layer = nn.TransformerEncoderLayer(d, 4, d*4, dropout=.1, batch_first=True, activation="gelu")
+        self.encoder = nn.TransformerEncoder(layer, cfg.layers, enable_nested_tensor=False)
+        self.readout = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, d), nn.GELU())
+        self.mixture = nn.Linear(d, k)
+        self.count = nn.Linear(d, k*g)
+        self.segments = nn.Linear(d, k*g*s)
+        self.moving = nn.Linear(d, k*g*s)
+        self.coordinates = nn.Linear(d, k*g*(s+1)*2)
+        self.duration = nn.Linear(d, k*g*s)
+        self.gaps = nn.Linear(d, k*max(0, g-1)) if g > 1 else None
+        nn.init.constant_(self.duration.bias, -2.3)  # ~96 ms; train in seconds
+
+    def forward(self, frames):
+        if frames.shape[1:] != (FRAME_COUNT, 3, HEIGHT, WIDTH):
+            raise ValueError("expected six RGB frames at 207×448")
+        b = len(frames)
+        k, g, s = self.cfg.candidates, self.cfg.max_gestures, self.cfg.max_segments
+        tokens = self.frame_encoder(frames.flatten(0, 1)).reshape(b, FRAME_COUNT, -1)
+        tokens = torch.cat((tokens, self.query.expand(b, -1, -1)), 1)+self.position
+        scene = self.readout(self.encoder(tokens)[:, -1])
+        return dict(mixture=self.mixture(scene), count=self.count(scene).reshape(b, k, g),
+                    segments=self.segments(scene).reshape(b, k, g, s),
+                    moving=self.moving(scene).reshape(b, k, g, s),
+                    coordinates=self.coordinates(scene).reshape(b, k, g, s+1, 2).sigmoid(),
+                    duration=F.softplus(self.duration(scene).reshape(b, k, g, s))+.001,
+                    gaps=(self.gaps(scene).reshape(b, k, g-1) if g > 1 else scene.new_empty(b, k, 0)))
+
+
+def encode(sequence, cfg):
+    """Padded native-unit targets. Motion is discrete so holds remain exact repeats."""
+    g, s = cfg.max_gestures, cfg.max_segments
+    if len(sequence.gestures) > g:
+        raise ValueError("sequence exceeds checkpoint gesture capacity; never truncate")
+    target = dict(count=np.array(len(sequence.gestures)-1, dtype=np.int64),
+                  segments=np.zeros(g, np.int64), moving=np.zeros((g, s), np.float32),
+                  coordinates=np.zeros((g, s+1, 2), np.float32), duration=np.zeros((g, s), np.float32),
+                  gaps=np.zeros(max(0, g-1), np.float32), gesture_mask=np.zeros(g, bool),
+                  segment_mask=np.zeros((g, s), bool), coordinate_mask=np.zeros((g, s+1), bool))
+    for i, gesture in enumerate(sequence.gestures):
+        path = gesture.path
+        n = len(path.points)-1
+        if n > s:
+            raise ValueError("path exceeds checkpoint segment capacity; never simplify")
+        target["segments"][i] = n-1
+        target["gesture_mask"][i] = True
+        target["segment_mask"][i, :n] = True
+        target["coordinates"][i, :n+1] = path.points
+        moving = [a != b for a, b in zip(path.points, path.points[1:])]
+        target["moving"][i, :n] = moving
+        target["coordinate_mask"][i, :n+1] = [True, *moving]
+        target["duration"][i, :n] = np.diff(path.times_ms)/1000
+        if i:
+            prev = sequence.gestures[i-1]
+            target["gaps"][i-1] = (gesture.onset_ms-prev.onset_ms-prev.path.times_ms[-1])/1000
+    return {key: torch.from_numpy(value) for key, value in target.items()}
+
+
+def component_log_prob(pred, target, cfg):
+    """Sum all masked terms BEFORE mixing candidates; padding contributes nothing."""
+    k = cfg.candidates
+    def category(logits, labels):
+        return logits.log_softmax(-1).gather(-1, labels[:, None, ..., None].expand(
+            -1, k, *labels.shape[1:], 1)).squeeze(-1)
+    result = category(pred["count"], target["count"])
+    gm, sm, cm = (target[name][:, None] for name in ("gesture_mask", "segment_mask", "coordinate_mask"))
+    result = result+(category(pred["segments"], target["segments"])*gm).sum(-1)
+    motion = -F.binary_cross_entropy_with_logits(pred["moving"], target["moving"][:, None].expand_as(
+        pred["moving"]), reduction="none")
+    result = result+(motion*sm).sum((-1, -2))
+    for key, scale, mask in (("coordinates", cfg.coordinate_scale, cm[..., None]),
+                             ("duration", cfg.timing_scale_s, sm),
+                             ("gaps", cfg.timing_scale_s, gm[..., 1:])):
+        # Constants matter: candidates predict different discrete sequence structures.
+        term = -.5*((pred[key]-target[key][:, None])/scale).square()-math.log(scale*math.sqrt(2*math.pi))
+        result = result+(term*mask).flatten(2).sum(-1)
+    return result
+
+
+def joint_loss(pred, target, cfg):
+    return -torch.logsumexp(pred["mixture"].log_softmax(-1)+component_log_prob(pred, target, cfg), -1).mean()
+
+
+def decode_candidate(pred, cfg, candidate, batch=0):
+    """Use only one candidate's structure and coordinates; reject invalid output downstream."""
+    def array(key):
+        return pred[key][batch, candidate].detach().cpu().numpy()
+    n = int(array("count").argmax())+1
+    segments, moving = array("segments").argmax(-1)+1, array("moving") >= 0
+    xy, durations, gaps = array("coordinates"), array("duration"), array("gaps")
+    gestures, onset = [], 0
+    for i in range(n):
+        count = int(segments[i])
+        points = [tuple(float(v) for v in xy[i, 0])]
+        for j in range(count):
+            points.append(tuple(float(v) for v in xy[i, j+1]) if moving[i, j] else points[-1])
+        # Do not rescue zero-duration, nonfinite, or unordered predictions by clipping.
+        times = [0, *np.rint(np.cumsum(durations[i, :count])*1000).astype(int).tolist()]
+        if i:
+            onset += gestures[-1].path.times_ms[-1]+round(float(gaps[i-1])*1000)
+        gestures.append(Gesture(onset, TimedWaypoints(tuple(points), tuple(times))))
+    return Sequence(tuple(gestures))
+
+
+def sample(pred, cfg, generator=None):
+    probabilities = pred["mixture"].softmax(-1)
+    selected = int(torch.multinomial(probabilities[0].cpu(), 1, generator=generator))
+    return selected, probabilities[0].detach().cpu().tolist(), decode_candidate(pred, cfg, selected)
+
+
+def save_checkpoint(path, model, *, epoch, validation, provenance):
+    torch.save(dict(schema=CHECKPOINT_SCHEMA, config=asdict(model.cfg), model=model.state_dict(),
+                    epoch=epoch, validation=validation, provenance=provenance,
+                    observation=dict(frames=FRAME_COUNT, hz=30, width=WIDTH, height=HEIGHT)), path)
+
+
+def load_checkpoint(path, device="cpu"):
+    data = torch.load(path, map_location="cpu", weights_only=True)
+    if data.get("schema") != CHECKPOINT_SCHEMA:
+        raise ValueError("not a scene_policy_v1 checkpoint; old Model 2 requires its legacy runner")
+    if data.get("observation") != dict(frames=FRAME_COUNT, hz=30, width=WIDTH, height=HEIGHT):
+        raise ValueError("checkpoint observation contract differs")
+    model = Policy(Config(**data["config"]))
+    model.load_state_dict(data["model"])
+    return model.to(device).eval(), data

@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-17 — Scene-policy integration foundation (SCENE-POLICY-20261017)
+
+- **Ran:** synthetic sequence/compiler/scheduler, global window joining and whole-sequence mixture tests on the laptop.
+- **Result:** 20 focused tests pass; curves, pauses, variable counts, stale input, late returns, unsafe paths and checkpoint reload covered.
+- **Decision:** continue the approved mixed-trick integration; no phone attempts or cloud spend. Expert recordings are not made yet.
+
 ## 2026-10-16 — The kickflip lands with 2% position error, not 5%
 
 - **Ran:** your approved kickflip (19/19) on XR1 in Workshop with its pop and flick moved a fixed distance in a random

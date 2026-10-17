@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-10-16. Read this page first: what we're building, how the parts
+Updated 2026-10-17. Read this page first: what we're building, how the parts
 connect, what's blocking and the decision in front of you. Numbers link to their
 records; `[unsure]` marks the unchecked; unmerged work is named in plain text.
 
@@ -13,7 +13,7 @@ intended trick lands through WDA or the robotic hand.
 1. **Expert video** of you playing.
 2. **Model 1**, offline, labels the touch gestures in that video.
 3. **Model 2** learns from those labels (behaviour cloning), then plays live:
-   recent screen frames plus its last gestures in, next gestures out.
+   six recent screen frames in, one complete gesture sequence out; no requested trick.
 4. An **executor** plays the gestures on the phone: WebDriverAgent (WDA)
    today. The robotic hand takes the same gestures through a WDA-shaped API; it
    is being built in parallel in the hardware repo.
@@ -57,12 +57,17 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Model 2** (September code, untrained; critical path for 2026-11-20).
-  - In: recent frames at 30 fps, quarter size (207×448), plus your last gestures.
-    Out: the next gestures.
-  - Trained on your play, labelled by Model 1 (`scripts/model2/`). The code
-    still uses the old 9-number gesture and a retired executor path, so it
-    needs adapting to timed multi-segment gestures and today's WDA path.
+- **Model 2 scene policy v1** (unmerged `codex/scene-policy`, not trained).
+  - In: six RGB frames at 207×448 and 30 Hz, spanning 167 ms, ending before
+    the first labelled touch. No requested-trick or past-gesture input.
+  - Out: eight possible complete sequences and scene-dependent probabilities.
+    Sample one candidate for the whole attempt; never combine heads. Gesture and
+    segment counts come from the reviewed corpus; paths retain curves and pauses.
+  - Loss scores each complete sequence jointly, including its counts and motion/
+    hold choices, then mixes candidates. Initial scales: 2% position and 50 ms.
+  - Separate versioned dataset/checkpoint formats; September Model 2 remains
+    available through its legacy entrypoints. Offline integration tests pass;
+    inference latency on the execution computer and real landings are unmeasured.
 
 ## Executors
 
@@ -92,59 +97,46 @@ phone records the video, and the known gesture becomes the label.
 
 ## What's blocking the end-to-end loop
 
-1. **Speed gap: trick-speed data is only in trial size.** Your kickflip's pop
-   takes 75 ms and its flick 100 ms
-   ([kickflip](experiments/KICKFLIP-REPEATABILITY-20261009.md)). Both
-   Model 1 training sets start at 0.30 s. Trick models read every 60 Hz
-   frame. The two 125-clip trials are in; the 1,000-clip batch is next.
-2. **Trick Model 1 is rough.** MVP v0 finds the gestures and times them, but
-   places them within the kickflip's 2% only 37% of the time (90% at 5%).
-3. **Model 2 is untrained.** Its live feed is measured: ~28 fps at quarter size.
-4. **Ground truth from your own play (parked).** A stock iPhone can't log
-   touches; an Android phone is a last resort (2026-10-15).
+1. **Expert recordings are not made yet** (operator, 2026-10-17). Approved sprint:
+   about ten minutes of mixed non-spin flatground Workshop play, repeated across
+   separate recordings. Complete attempt clips are fine; retain original recording
+   IDs so derived clips cannot cross training/validation. Keep lead-in and outcome.
+2. **Trick Model 1 is rough.** Use MVP v0 128×288 epoch 46 for this sprint,
+   without retraining. Join raw signals from 120-frame windows at stride 60 before
+   decoding episodes. Flag out-of-support gestures; never shorten them to fit.
+3. **Policy training and live outcomes await reviewed labels.** Keep raw human
+   labels, manually corrected labels and executor-generated controls separate.
+   At least two distinct landed behaviors is the initial multi-trick milestone.
+4. **WDA still delays separate gestures.** The one-shot scheduler starts its
+   clock at first submission after inference; later requests wait for both their
+   requested onset and the previous return. It records requested/actual times.
+   Reject unsafe/pixel-collapsed sequences before touching. Abort if newest model
+   input is over 250 ms old at first submission (receive age, not capture latency).
 
-## Open decisions
+## Approved five-day integration (2026-10-17)
 
-- **Curved v1's 95/100 data gate:** keep it, change it or drop it. You're
-  deciding this in a separate session; no recommendation here.
+1. Shared timed-sequence interface, direct WDA compiler, one-shot runner and
+   offline tests. Benchmark width 128/two layers; width 64/one layer only if needed.
+2. Label/review every demonstrated behavior; split original recordings first.
+3. Up to 20 replays across the repertoire. Compare raw and manual reconstructions
+   for failures; use the existing known-good kickflip with its original scheduling
+   as an execution control. Do not infer label failure when both reconstructions fail.
+4. Train one architecture/seed, batch 8, AdamW 3e-4, ≤100 epochs, patience 10;
+   select on validation joint likelihood. Cloud training spend ≤US$10 total.
+5. Up to 20 learned attempts, manually reset/armed, one sampled complete sequence
+   per arm, ≤20 s execution and no retry. Review actual behavior and outcome video.
 
-## Next experiments, ranked (approved 2026-10-16; a living list)
-
-Add or reorder items at any time; each comes to you as a short proposal first.
-Rough calendar: 1–3 by about Oct 24, 4–5 by Oct 31, 7 by Nov 10, 8 by Nov 17.
-
-1. **Kickflip position tolerance: done 2026-10-16** ([record](experiments/KICKFLIP-TOLERANCE-20261015.md)):
-   lands 8/10 at 2%, 1/9 at 5%, so the bar is ~2%.
-2. **Trick-speed 1,000 clips on XR1 + XR2** ([protocol](protocols/trick_speed_batch.md)).
-   You call the remaining faults minor → record; else → fix the cause and rerun
-   a 100-clip trial.
-3. **Record your own play** in Workshop (30–60 min, the rig's 60 fps
-   recorder) as Model 2's data. The trail shows clearly → keep it; else →
-   change the settings and record again.
-4. **Rough curved Model 1 MVP v0: done 2026-10-16** ([record](experiments/MODEL1-TRICK-MVP-20261016.md)):
-   90% of test gestures pass at 5%, 37% at 2%. Item 1 says 2%, so retrain on the
-   1,000 next; predicted ends fall short, most on pops (~13 pt).
-5. **Replay check of Model 1's labels:** your filmed kickflip, replayed by
-   WDA, 20 times. Lands in at least half → Model 1 can label Model 2's data;
-   else → fix the weakest link.
-6. **Live frames for Model 2: done.** WDA tops out at ~28 fps; live play asks
-   for 30 fps at 25% size, and Model 2 trains on 30 fps frames at 207×448.
-7. **Model 2 v0 on your labelled play** (Modal under $10). Sensible offline
-   predictions → item 8; else → more play, or a simpler "kickflip now / wait"
-   target.
-8. **Model 2 plays live** through WDA, with a hand-ready interface. It lands a
-   kickflip → north star met; else → fix the failing link.
-9. Speed after a bend, only if items 1, 5 or 8 point to it: re-time each segment.
-10. Dropped 2026-10-16 (your call): a pause at each pop's end to make the game
-    draw its whole trail. More data should teach Model 1 that mapping instead.
-11. Timing tolerance inside a gesture, only if item 5 fails with good positions.
+**Next:** complete offline plumbing, then obtain and review the expert recordings.
+No raw full-chain, assisted, or downstream-control landing result is established.
+The 1,000-clip batch, Model 1 retraining, spin, continuous play, mid-trick replanning
+and hardware development are outside this sprint. Curved v1's data-gate decision
+remains in its separate session. The hand interface remains normalized; XR testing
+will not establish hand compatibility.
 
 ## Parked
 
-- The Bluetooth mouse: a 15 ms radio interval and 3–5% late reports
-  ([HID-POINTER](experiments/HID-POINTER-20261004.md)).
-- Multi-finger and spin gestures.
-- More linear scaling: data still helps, but the kickflip slice doesn't need it.
-- Replay fine-tuning, after the MVP ([note](protocols/model1_replay_finetuning.md)).
-- WDA-side timestamps for direct gestures (needs a WDA rebuild); Pico touch
-  accuracy; other parks, until the Workshop kickflip works.
+- More linear scaling, simulation fitting and additional parks.
+- Instrumented human touch ground truth; Android as a last resort.
+- WDA-side direct-gesture timestamps and Pico contact accuracy.
+- Timing refinements unless failures point to them. The pop end-pause experiment
+  remains dropped by the operator (2026-10-16).
