@@ -1,9 +1,9 @@
 # Scene policy integration foundation
 
 **Question:** Can the mixed-trick scene-to-gesture path run offline, and what is its inference latency on the execution computer?
-**Result:** 30 operator clips (~100 s) imported; epoch46 predicts 112 touches. Operator marks 27 usable, excludes two flawed sources, and marks one incorrect. Technical checks retain 21 raw examples. Replay/training pending. Earlier suite: 922 passed, two skipped.
-**Decision:** Prepare reviewed raw sequences for replay before training. Keep strict guards and the 64-width, one-layer latency fallback. No phone attempts, training or landings yet.
-**Next:** Manually reset/arm XR1 for the control and raw replay attempts, then select training labels from replay evidence.
+**Result:** 30 operator clips (~100 s) imported; epoch46 predicts 112 touches. Operator marks 27 usable, excludes two flawed sources, and marks one incorrect. Technical checks retain 21 raw examples. Control shows KICKFLIP; raw replays execute but fail visually. Training pending.
+**Decision:** Compare a separate visual reference before blaming labels, then train the reviewed raw corpus. Use the approved 64-width/one-layer latency fallback. No raw landing established.
+**Next:** Operator authorized agent position resets/individual arms. Compare raw/reference transfer and train one bounded raw-label model.
 **Link:** [SYSTEM_MAP](../SYSTEM_MAP.md) · [scene policy workflow](../../docs/SCENE_POLICY.md)
 
 ## What ran
@@ -53,3 +53,9 @@ Acquisition now waits at most one second for an input history accepted by the un
 Post-fix scene suite: 50 passed. Synthetic six-frame preprocessing on the rig measured 9.44/36.72 ms median/p95 at default threads; forcing one OpenCV thread did not improve it (11.13/36.02 ms), so threading stays unchanged. Current [execution summary](../evidence/SCENE-POLICY-20261017/execution-summary.json) records consumed slots and distinguishes the frame-acquisition failure from label quality. Modal pricing was checked against https://modal.com/pricing and matches existing rate pins; no cloud job has started.
 
 Replay 03 (raw clip 008, laser-flip source) stopped before its first calibration marker and before any trick gestures: calibration marker deadline missed. Three replay slots are consumed. No-touch foreground probes took 40–77 ms; observation age after the check was 101–150 ms. The scene runner used plain time.sleep, unlike the original control's existing deadline_sleep, which addresses known macOS wake-up coalescing. It now reuses that helper for acquisition, sequence and marker scheduling. Marker guards begin 500 ms before the unchanged target instead of 200 ms; the 100 ms lateness gate remains. Guard/ready timestamps are saved even on failure. Tests cover a 350 ms marker guard without moving marker times; 63 scene/shared-sleeper tests passed. The new logs will distinguish guard duration from wake-up delay.
+
+Replay04 (raw source017, double-heelflip source HUD) executed three contacts and passed calibration:3,564 frames, held-out error+8.713ms. New logs show marker guards51–79ms and marker lateness27ms. First-input receive age200ms. WDA return forced gesture2 to start406ms late and gesture3 66ms late. Agent inspection: no intended trick HUD; board ends upside-down. Replay05 (raw source002, two preparatory pushes) also executed all five contacts and ends upside-down in preliminary inspection; calibration pending. These are not formal operator outcome verdicts. Each consumes one replay slot.
+
+A separate agent visual reconstruction of source017 is diagnostic assisted evidence, not instrumented touch truth or a replacement label. Native frames show an initial hold in the last contact, movement by frame105, then fading glow; the reference estimates release at108 rather than raw125 with roughly two-frame uncertainty. Raw signals/review/corpus stay unchanged. It runs through the same scheduler after its own reset.
+
+Observation NPZ persistence is deferred until both recording and timing have stopped. The exact selected frames/receive times remain in RAM and are written even after decode/execution rejection. Evidence-write failure is explicit technical failure. This removes a multi-megabyte write before first touch without changing guards, inputs, sampler or250ms freshness. Synthetic lifecycle tests cover successful and failed attempts, preserving evidence bytes and write failure; scene suite55passed.

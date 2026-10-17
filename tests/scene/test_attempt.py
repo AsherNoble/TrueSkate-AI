@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import numpy as np
 import pytest
 from trueskate_ai.model2.scene.attempt import record_attempt
 from trueskate_ai.model2.scene.sequence import Sequence,Gesture
@@ -89,3 +90,77 @@ def test_marker_guards_start_early_enough_without_moving_marker_deadlines(tmp_pa
     assert data['error'] is None
     assert [p['guard_returned_s']-p['guard_started_s'] for p in data['control_preparation']]==pytest.approx([.35]*3)
     assert rec.calls[-1][1]-rec.calls[0][1]<=60
+
+
+@pytest.mark.parametrize('mode',['ok','decode_error','execution_error'])
+def test_observation_finalizes_after_recorder_and_timing_on_success_and_failure(tmp_path,mode):
+    c=Clock();trace=[];out=tmp_path/'attempt'
+    frames=np.arange(2*3*4*5,dtype=np.uint8).reshape(2,3,4,5)
+    received=np.array([1.25,1.29],dtype=np.float64)
+    sequence=Sequence((Gesture(0,TimedWaypoints(((.5,.5),(.6,.6)),(0,100))),))
+
+    class LifecycleRecorder(Recorder):
+        def start(self):
+            trace.append('recorder.start')
+            super().start()
+        def stop_and_save(self,path):
+            trace.append('recorder.stop')
+            return super().stop_and_save(path)
+
+    class LifecycleTiming:
+        active=False
+        def start(self):
+            trace.append('timing.start')
+            self.active=True
+        def stop(self):
+            trace.append('timing.stop')
+            self.active=False
+            return {'records':[]}
+
+    def choose(directory):
+        assert not (directory/'observation.npz').exists()
+        if mode=='decode_error':raise ValueError('candidate decode failed')
+        return sequence,c.t,{'sequence':sequence.to_dict()}
+
+    def submit(payload,timeout):
+        assert not (out/'observation.npz').exists()
+        if mode=='execution_error':raise RuntimeError('gesture request failed')
+        return {'value':None}
+
+    def finalize(directory):
+        trace.append('observation.finalize')
+        assert not (directory/'execution.json').exists()
+        assert trace[-3:]==['recorder.stop','timing.stop','observation.finalize']
+        np.savez(directory/'observation.npz',frames=frames,received_s=received)
+
+    kwargs=dict(recorder=LifecycleRecorder(c),timing=LifecycleTiming(),perform=lambda p:{'value':None},
+                submit=submit,guard=lambda:None,choose=choose,finalize_observation=finalize,
+                stream_error=lambda:None,metadata={},clock=c.now,sleep=c.sleep)
+    if mode=='ok':record_attempt(out,**kwargs)
+    else:
+        with pytest.raises(RuntimeError):record_attempt(out,**kwargs)
+
+    with np.load(out/'observation.npz') as saved:
+        np.testing.assert_array_equal(saved['frames'],frames)
+        np.testing.assert_array_equal(saved['received_s'],received)
+    assert trace.count('observation.finalize')==1
+    data=json.loads((out/'execution.json').read_text())
+    assert data['status']==('executed' if mode=='ok' else 'rejected_prediction' if mode=='decode_error' else 'technical_failure')
+
+
+def test_observation_finalization_write_error_is_technical_failure(tmp_path):
+    c=Clock();out=tmp_path/'attempt'
+    sequence=Sequence((Gesture(0,TimedWaypoints(((.5,.5),(.6,.6)),(0,100))),))
+    def fail_finalize(directory):
+        assert not (directory/'execution.json').exists()
+        raise OSError('disk full')
+
+    with pytest.raises(RuntimeError,match='observation evidence write: OSError: disk full'):
+        record_attempt(out,recorder=Recorder(c),timing=Timing(),perform=lambda p:{'value':None},
+                       submit=lambda p,t:{'value':None},guard=lambda:None,
+                       choose=lambda d:(sequence,c.t,{'sequence':sequence.to_dict()}),
+                       finalize_observation=fail_finalize,stream_error=lambda:None,metadata={},
+                       clock=c.now,sleep=c.sleep)
+    data=json.loads((out/'execution.json').read_text())
+    assert data['status']=='technical_failure'
+    assert data['failures'][-1]['error']=='observation evidence write: OSError: disk full'

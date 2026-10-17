@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-17 — Raw sequences execute; outcomes still fail (SCENE-POLICY-20261017)
+
+- **Ran:** raw source017 and source002, separately reset/armed; deferred observation NPZ writing until recorder/timing stop.
+- **Result:** both execute but end upside-down (agent view). Source017 calibration accepted, 3,564 frames, +8.7 ms held-out error; second gesture 406 ms late from WDA return. Scene tests: 55 passed.
+- **Decision:** compare a separate visual reconstruction of017 before blaming labels; retain raw training provenance. Evidence writes cannot stale input; original sampler, foreground and250 ms checks stay ([record](experiments/SCENE-POLICY-20261017.md)).
+
 ## 2026-10-17 — XR1 control works; first raw replay stops on frame history (SCENE-POLICY-20261017)
 
 - **Ran:** verified Workshop screenshot, authorized position reset, exact approved kickflip control; raw heelflip/laser-flip attempts.
@@ -348,12 +354,3 @@ them. Link a record only when one exists. Current state lives in
   positions brightened each time. The sender and deployed WDA event builder
   retain all eight paths; the limiting downstream layer remains unknown.
   [Record](experiments/M1-MULTITAP8-20260925.md).
-
-## 2026-09-25 — Draft corpus timing screen
-
-- A per-clip anchor-error screen (opt-in in the cohort builder) keeps 12,628 or
-  12,517 of 13,592 replacement clips at rate thresholds 0.002 or 0.0008.
-  Red-team: 0.002 hides up to ~3-frame errors in 74 kept LA clips, so it is not
-  recommended. Los Angeles falls below its 1,261 target, so ~320 raw LA clips
-  must be recollected. A sealed LA-only blind mid-band check is prepared, not
-  labelled. [Record](experiments/M1-SCREEN-DRAFT-20260925.md).

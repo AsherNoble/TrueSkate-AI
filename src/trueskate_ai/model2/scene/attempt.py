@@ -18,11 +18,12 @@ def _wda_failed(response):
 
 
 def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, stream_error,
-                   metadata, clock=time.monotonic, sleep=deadline_sleep):
+                   metadata, finalize_observation=None, clock=time.monotonic, sleep=deadline_sleep):
     """One recorder start, ≤one minute, three calibration markers; no resets/retries.
 
     choose() runs ONCE and returns sequence, newest model-input receive timestamp,
-    and a serializable decision record. It also saves the observation in out.
+    and a serializable decision record. Optional observation evidence is finalized
+    after recording and timing stop, outside the execution lead-time path.
     """
     out = Path(out)
     out.mkdir(parents=True, exist_ok=False)
@@ -84,6 +85,11 @@ def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, str
         if timing.active:
             try: write_json(out/"wda-timing.json",timing.stop())
             except Exception as exc: failures.append(dict(error=f"timing stop: {exc}"))
+        if finalize_observation is not None:
+            try: finalize_observation(out)
+            except Exception as exc:
+                failures.append(dict(error=f"observation evidence write: {type(exc).__name__}: {exc}"))
+                status = "technical_failure"
         write_json(out/"execution.json",dict(events=events,gestures=execution,video=video,failures=failures,
                                             control_preparation=control_preparation,
                                             status="technical_failure" if failures and status=="executed" else status,

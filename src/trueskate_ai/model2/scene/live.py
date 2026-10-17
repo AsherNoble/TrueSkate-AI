@@ -106,13 +106,16 @@ def run(args):
             if any(actual.get(k)!=v for k,v in settings.items()): raise RuntimeError("MJPEG settings not applied")
             stream.start()
             stream.wait_snapshot(5.)
+            observation, observation_error, observation_failed = None, None, False
             def choose(directory):
+                nonlocal observation, observation_error, observation_failed
                 try:
                     frames,times,native=stream.wait_snapshot(1.)
                 except Exception:
-                    write_json(directory/"observation-error.json",stream.diagnostics())
+                    observation_failed=True
+                    observation_error=stream.diagnostics()
                     raise
-                np.savez(directory/"observation.npz",frames=frames,received_s=times)
+                observation=(frames,times)
                 before=time.monotonic()
                 if model:
                     with torch.inference_mode():
@@ -128,10 +131,17 @@ def run(args):
                 decision.update(sequence=sequence.to_dict(),provenance=provenance,
                                 input_received_s=times.tolist(),inference_s=time.monotonic()-before)
                 return sequence,float(times[-1]),decision
+            def finalize_observation(directory):
+                if observation is not None:
+                    frames,times=observation
+                    np.savez(directory/"observation.npz",frames=frames,received_s=times)
+                elif observation_failed:
+                    write_json(directory/"observation-error.json",observation_error)
             record_attempt(out,recorder=XCTestScreenRecorder(driver,fps=60),
                            timing=WDAActionTimingCapture(wda_port=cfg["wda_port"],expected_revision=live.WDA_REVISION),
                            perform=lambda p:driver.execute("actions",p),submit=lambda p,t:direct_submit(base,p,t),
-                           guard=guard,choose=choose,stream_error=lambda:stream.error,
+                           guard=guard,choose=choose,finalize_observation=finalize_observation,
+                           stream_error=lambda:stream.error,
                            metadata=dict(schema="scene_attempt_v1",stage=stage,park="The Workshop",device="iPhone_XR",
                                          arm_note=args.arm_note,settings_note=args.settings_note,provenance=provenance))
             ownership()

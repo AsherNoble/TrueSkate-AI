@@ -72,7 +72,7 @@ phone records the video, and the known gesture becomes the label.
     177/196 ms at width 128/two layers and 155/186 ms at width 64/one layer.
     These exclude preprocessing, writes and foreground guards, so the 250 ms
     live freshness limit remains unverified. Thirty human clips are reviewed;
-    21 raw examples are prepared, with replay/training/landings pending ([record](experiments/SCENE-POLICY-20261017.md)).
+    21 raw examples are prepared; raw replay executes but has not landed ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## Executors
 
@@ -110,7 +110,7 @@ phone records the video, and the known gesture becomes the label.
    without retraining. Join raw signals from 120-frame windows at stride 60 before
    decoding episodes. Flag out-of-support gestures; never shorten them to fit.
 3. **Policy training awaits useful raw replay.** Approved control calibrated and
-   showed KICKFLIP; two raw attempts stopped before trick touches (history/marker timing).
+   showed KICKFLIP; two raw attempts stopped technically and two executed but flipped over.
    At least two distinct landed behaviors is the initial multi-trick milestone.
 4. **WDA still delays separate gestures.** The one-shot scheduler starts its
    clock at first submission after inference; later requests wait for both their
@@ -132,7 +132,7 @@ phone records the video, and the known gesture becomes the label.
 5. Up to 20 learned attempts, manually reset/armed, one sampled complete sequence
    per arm, ≤20 s execution and no retry. Review actual behavior and outcome video.
 
-**Next:** run a new raw source with bounded acquisition and the existing precise sleeper; all freshness/lateness checks stay. Operator authorized WDA position resets.
+**Next:** compare a visual reconstruction of the failed source through the same scheduler, then train the reviewed raw labels. Observation-file saving now follows recorder stop; freshness/guards stay.
 No raw full-chain, assisted, or downstream-control landing result is established.
 The 1,000-clip batch, Model 1 retraining, spin, continuous play, mid-trick replanning
 and hardware development are outside this sprint. Curved v1's data-gate decision
