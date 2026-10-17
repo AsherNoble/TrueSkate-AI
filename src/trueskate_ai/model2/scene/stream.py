@@ -4,6 +4,7 @@ import re
 import socket
 import threading
 import time
+from trueskate_ai.research.linear_speed_probe import deadline_sleep
 import cv2
 import numpy as np
 from .observation import sample_indices, prepare
@@ -40,7 +41,7 @@ class Stream:
         raw = [frames[i][1] for i in indices]
         return prepare(raw), times[indices], raw
 
-    def wait_snapshot(self, timeout_s=1., *, clock=time.monotonic, sleep=time.sleep):
+    def wait_snapshot(self, timeout_s=1., *, clock=time.monotonic, sleep=deadline_sleep):
         """Acquire one valid history before prediction; never retry a prediction/touch.
 
         The temporal sampler and first-submission freshness limit remain strict.

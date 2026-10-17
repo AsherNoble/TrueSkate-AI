@@ -2,6 +2,7 @@
 from dataclasses import asdict
 from pathlib import Path
 import time
+from trueskate_ai.research.linear_speed_probe import deadline_sleep
 from .data import write_json
 from .execution import execute
 from trueskate_ai.model1.trick.schedule import marker_payload
@@ -17,7 +18,7 @@ def _wda_failed(response):
 
 
 def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, stream_error,
-                   metadata, clock=time.monotonic, sleep=time.sleep):
+                   metadata, clock=time.monotonic, sleep=deadline_sleep):
     """One recorder start, ≤one minute, three calibration markers; no resets/retries.
 
     choose() runs ONCE and returns sequence, newest model-input receive timestamp,
@@ -29,16 +30,22 @@ def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, str
                 for role,slot in (("start",.5),("middle",28.),("end",57.5))]
     write_json(out/"planned.json", dict(wda_revision=WDA_REVISION, commands=controls, **metadata))
     events, execution, failures, video = [], [], [], None
+    control_preparation = []
     started = False
     phase = "setup"
     status = "technical_failure"
     start = clock()
 
     def control(spec):
-        sleep(max(0.,start+spec["slot_s"]-.2-clock()))
+        sleep(max(0.,start+spec["slot_s"]-.5-clock()))
+        preparation = dict(role=spec["role"], requested_s=start+spec["slot_s"], guard_started_s=clock())
+        control_preparation.append(preparation)
         guard()
+        preparation["guard_returned_s"] = clock()
         sleep(max(0.,start+spec["slot_s"]-clock()))
-        if clock() > start+spec["slot_s"]+.1: raise TimeoutError("calibration marker deadline missed")
+        preparation["ready_s"] = clock()
+        if clock() > start+spec["slot_s"]+.1:
+            raise TimeoutError(f"{spec['role']} calibration marker deadline missed")
         event=dict(kind="control", role=spec["role"], instrumented=True,call_start_monotonic_s=clock())
         events.append(event)
         response=perform(spec["payload"])
@@ -78,6 +85,7 @@ def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, str
             try: write_json(out/"wda-timing.json",timing.stop())
             except Exception as exc: failures.append(dict(error=f"timing stop: {exc}"))
         write_json(out/"execution.json",dict(events=events,gestures=execution,video=video,failures=failures,
+                                            control_preparation=control_preparation,
                                             status="technical_failure" if failures and status=="executed" else status,
                                             error=failures[0]["error"] if failures else None))
     if failures: raise RuntimeError(failures[0]["error"])

@@ -71,3 +71,21 @@ def test_diagnostic_appium_routing_keeps_xr1_identity_and_wda_ports():
     assert (routed['logical_w'],routed['logical_h'])==(414,896)
     for invalid in [0,65536,True,'4725']:
         with pytest.raises(ValueError,match='Appium port'):xr1_config(invalid)
+
+
+def test_marker_guards_start_early_enough_without_moving_marker_deadlines(tmp_path):
+    c=Clock();rec=Recorder(c);guards=[];submitted=[]
+    def guard():
+        guards.append(c.t)
+        if len(guards) in (2,4,5):c.t+=.35
+    sequence=Sequence((Gesture(0,TimedWaypoints(((.5,.5),(.6,.6)),(0,100))),))
+    def choose(out):return sequence,c.t,{'sequence':sequence.to_dict()}
+    def marker(payload):submitted.append(c.t);return {'value':None}
+    record_attempt(tmp_path/'attempt',recorder=rec,timing=Timing(),perform=marker,
+                   submit=lambda p,t:{'value':None},guard=guard,choose=choose,stream_error=lambda:None,
+                   metadata={},clock=c.now,sleep=c.sleep)
+    assert submitted==pytest.approx([.5,28.,57.5])
+    data=json.loads((tmp_path/'attempt/execution.json').read_text())
+    assert data['error'] is None
+    assert [p['guard_returned_s']-p['guard_started_s'] for p in data['control_preparation']]==pytest.approx([.35]*3)
+    assert rec.calls[-1][1]-rec.calls[0][1]<=60

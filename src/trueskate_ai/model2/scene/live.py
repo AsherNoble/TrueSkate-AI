@@ -105,12 +105,7 @@ def run(args):
             actual=driver.get_settings()
             if any(actual.get(k)!=v for k,v in settings.items()): raise RuntimeError("MJPEG settings not applied")
             stream.start()
-            start=time.monotonic()
-            while True:
-                try: stream.snapshot();break
-                except ValueError:
-                    if time.monotonic()-start>5: raise RuntimeError("no complete live frame history")
-                    time.sleep(.02)
+            stream.wait_snapshot(5.)
             def choose(directory):
                 try:
                     frames,times,native=stream.wait_snapshot(1.)

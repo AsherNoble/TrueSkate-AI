@@ -1,6 +1,6 @@
 {
   "replay_cap": 20,
-  "replay_slots_used": 2,
+  "replay_slots_used": 3,
   "control": {
     "attempt": "replay-01",
     "provenance": "downstream_control",
@@ -18,6 +18,14 @@
       "category": "technical_failure",
       "original_status": "rejected_prediction",
       "reason": "ValueError: gap in observation stream",
+      "trick_gestures_submitted": 0
+    },
+    {
+      "attempt": "replay-03",
+      "source": "workshop-attempt-008",
+      "provenance": "raw",
+      "category": "technical_failure",
+      "reason": "First calibration marker deadline missed before any trick gesture",
       "trick_gestures_submitted": 0
     }
   ]

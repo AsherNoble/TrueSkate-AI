@@ -8,9 +8,9 @@ them. Link a record only when one exists. Current state lives in
 
 ## 2026-10-17 — XR1 control works; first raw replay stops on frame history (SCENE-POLICY-20261017)
 
-- **Ran:** verified Workshop screenshot, authorized position reset, exact approved kickflip control; one raw heelflip attempt.
-- **Result:** control: 3,536 frames, −2.4 ms calibration residual, HUD KICKFLIP and stable deck (agent observation). Raw replay 02 sent no trick gestures: observation gap. Read-only stream: ~25 fps, 43/51 ms median/p95 gaps.
-- **Decision:** keep the failed attempt; wait ≤1 s for valid frame history before one prediction, preserving sampler/250 ms limits. Two of 20 replay slots consumed; operator landing review pending ([record](experiments/SCENE-POLICY-20261017.md)).
+- **Ran:** verified Workshop screenshot, authorized position reset, exact approved kickflip control; raw heelflip/laser-flip attempts.
+- **Result:** control: 3,536 frames, −2.4 ms calibration residual, HUD KICKFLIP and stable deck (agent observation). Raw 02/03 sent no trick gestures: frame gap / first-marker deadline. Read-only stream: ~25 fps, 43/51 ms median/p95 gaps.
+- **Decision:** keep the failed attempt; wait ≤1 s for valid frame history before one prediction, preserving sampler/250 ms limits. Reuse existing deadline_sleep and prepare marker guards 500 ms early, preserving 100 ms lateness gate. Three of 20 replay slots consumed; operator landing review pending ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## 2026-10-17 — Thirty expert attempts imported and reviewed (SCENE-POLICY-20261017)
 

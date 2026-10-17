@@ -1,10 +1,11 @@
 """One arm, one sequence, no retry. The transport must honour its total timeout."""
 import time
+from trueskate_ai.research.linear_speed_probe import deadline_sleep
 from .sequence import MAX_EXECUTION_S, compile_sequence
 
 
 def execute(sequence, *, submit, frame_received_s, stream_error, guard,
-            clock=time.monotonic, sleep=time.sleep, size=(414, 896), events=None):
+            clock=time.monotonic, sleep=deadline_sleep, size=(414, 896), events=None):
     """Origin is first submission, after inference and the per-attempt guard.
 
     submit(payload, timeout_s) sends one request. No network polling is inserted
