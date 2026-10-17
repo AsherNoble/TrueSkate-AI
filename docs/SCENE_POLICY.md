@@ -167,5 +167,10 @@ A verified execution is not a landed trick. Review `original.mov` using the temp
 native-frame viewer; save `outcome.json` with `behavior`, `outcome` (landed/failed/unclear)
 and `reason`. Then `report --dataset FILE --attempts DIR --out FILE` reports every
 behavior and separates raw, assisted and executor-derived results. Two distinct
-reviewed landed behaviors within a provenance category establish that category's
+reviewed learned-stage landed behaviors within a provenance category establish that category's
 initial multi-trick milestone; heads, losses and trajectories do not.
+
+Reports separate `replay`, `learned`, and legacy `unknown` stages within each label
+provenance. Replay landings test label/executor transfer; only reviewed learned-stage
+landings count toward the Model 2 full-chain milestone. Missing stage is never
+assumed to mean learned.
