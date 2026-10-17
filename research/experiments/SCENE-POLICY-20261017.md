@@ -1,9 +1,9 @@
 # Workshop scene policy integration — 2026-10-17
 
 Question: can Model1 labels from mixed human attempts train Model2 to generate complete live trick sequences?
-Result: raw replays land Hard Flip and Varial Kickflip (operator confirmed); Model2 has no identified trick in ten arms.
+Result: raw replays land Hard Flip and Varial Kickflip (operator);20 learned arms yield no successful reproduction.
 Decision: the pipeline operates, but the learned multi-trick milestone remains unmet; preserve raw labels and all failed arms.
-Next: test the approved v2 checkpoint in the remaining ten learned slots; no further training run is authorized.
+Next: recommend preserving proven complete paths while first training scene selection; no further training tranche is authorized.
 Link: [execution evidence](../evidence/SCENE-POLICY-20261017/execution-summary.json), branch `codex/scene-policy`.
 
 ## Pipeline and contracts
@@ -96,4 +96,16 @@ Second run `scene-20261017-raw-02` completes27epochs, validation selects17 (join
 
 First v2 arm11 aborts at251ms receive age without touches. Moved the existing five zero-frame runtime warm-ups from before slow session setup to immediately before fresh acquisition. The actual scene is acquired after warm-up; no input is retained across it. Same sampler,250ms first-submission check, one prediction, guards and lead-time cap remain. Focused synthetic lifecycle tests cover warm-up-before-acquisition and the replay path without warm-up.
 
-V2 learned12/13/14 naturally sample heads1/2/3, execute3/4/5gestures with receive ages202.099/200.697/201.700ms and inference104.021/129.633/135.780ms. All recordings pass calibration (−6.244/−2.814/−5.394ms). Arms12/13 end underside-up by agent inspection. Head2's unchanged raw template005 also fails in replay15; head1's raw003 is now being checked in remaining replay slot16. No forced heads, extra scene prediction or relaxed freshness.
+V2 learned12/13/14 naturally sample heads1/2/3, execute3/4/5gestures with receive ages202.099/200.697/201.700ms and inference104.021/129.633/135.780ms. All recordings pass calibration (−6.244/−2.814/−5.394ms). Arms12/13 end underside-up by agent inspection. Head2's unchanged raw template005 also fails in replay15; head1's raw003 later lands in replay16 (operator confirmed). No forced heads, extra scene prediction or relaxed freshness.
+
+[Matched reconstruction comparisons](../evidence/SCENE-POLICY-20261017/reconstruction-comparison.json): learned12 vs source003 shifts points up to8.52%, requested catch100ms earlier, actual catch45ms earlier. Operator confirms exact raw003 replay16 landed Varial Kickflip91, whereas learned12 ends underside-up. Model2 drift away from an executable training initialization is therefore a strong suspect for this pair; compiled payloads match predictions. Learned13 drifts9.63%, but exact raw005 also fails. Learned14 drifts only0.11%, yet exact raw022 and learned14 both fail. Failures have multiple causes; do not infer Model1 label error from the shared failures.
+
+Operator rates learned15 (OLLIE43) as a failed Kickflip that became an Ollie; do not count it as successful source-behavior reproduction. [Saved verdict](../evidence/SCENE-POLICY-20261017/learned-15-outcome.json). Raw replay16 Varial Kickflip is operator-confirmed [here](../evidence/SCENE-POLICY-20261017/replay-16-outcome.json). Runtime observed behavior and failed demonstrated-behavior reproduction are retained separately.
+
+## Closeout
+
+[Final summary](../evidence/SCENE-POLICY-20261017/final-summary.json):16replays (13raw,2approximate assisted references,1original kickflip control) and all20learned arms. Raw operator-confirmed landings: HardFlip11, VarialKickflip12/16. Learned:11execute,6stale,3invalid; zero successful demonstrated-behavior reproductions observed. Final9 warm-runtime v2 arms all execute at195.538–202.444ms age,104.021–141.349ms inference; all25 executable recordings pass native timing/calibration. V2 naturally samples heads0/1/2/3/5/7; no forced diversity. V1/v2 checkpoints remain separate. HardFlip source019 was validation-only and never entered training or initialization.
+
+Verified recorder/session idle and released lock; stopped only owned Appium4725. Healthy WDA/primary services stay untouched. Two Modal reservations totalUS$1.371904, not billing. Full suite963passed/2skipped, followed by23passing focused tests for warm-up/acquisition/execution. Archive/public-safety/diff checks pass. Bulk artifacts copied with file-size checks to the canonical laptop `TrueSkate-evidence/SCENE-POLICY-20261017/`, with `INDEX.md` mapping repository paths; requested repo clip copies remain. Rig bulk evidence remains at its canonical same-ID folder.
+
+Recommendation: first preserve proven complete paths while learning scene-to-candidate selection, then measure coordinate adjustments against the outcome tolerance. This targets the working raw003→failed learned12 counterexample. Other raw/near-exact learned pairs both fail, so their setup/label-to-WDA transfer still needs diagnosis; no blanket Model1 conclusion or automatic mid-trick-feedback prescription. Another training tranche or architecture change needs a separate proposal.

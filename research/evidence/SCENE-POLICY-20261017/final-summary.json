@@ -1,0 +1,108 @@
+{
+  "replay_slots_used": 16,
+  "replay_cap": 20,
+  "learned_slots_used": 20,
+  "learned_cap": 20,
+  "raw_replay": {
+    "attempts": 13,
+    "technical_failures": 2,
+    "operator_reviewed_landings": [
+      {
+        "attempt": "replay-11",
+        "behavior": "Hard Flip"
+      },
+      {
+        "attempt": "replay-12",
+        "behavior": "Varial Kickflip"
+      },
+      {
+        "attempt": "replay-16",
+        "behavior": "Varial Kickflip"
+      }
+    ],
+    "distinct_landed_behaviors": [
+      "Hard Flip",
+      "Varial Kickflip"
+    ]
+  },
+  "assisted_replay": {
+    "attempts": 2,
+    "note": "Two approximate visual references, not touch ground truth; both fail intended source behavior by agent inspection. No assisted training."
+  },
+  "downstream_control": {
+    "attempts": 1,
+    "note": "Original kickflip recipe/scheduling, visually landed; operator verdict pending. No executor-generated training."
+  },
+  "raw_learned": {
+    "attempts": 20,
+    "statuses": {
+      "technical_failure": 6,
+      "executed": 11,
+      "rejected_prediction": 3
+    },
+    "versions": {
+      "v1": {
+        "attempts": 10,
+        "statuses": {
+          "technical_failure": 5,
+          "executed": 2,
+          "rejected_prediction": 3
+        },
+        "sampled_candidates": {
+          "5": 3,
+          "1": 3,
+          "0": 1,
+          "6": 2,
+          "4": 1
+        },
+        "operator_confirmed_successful_reproductions": 0
+      },
+      "v2": {
+        "attempts": 10,
+        "statuses": {
+          "technical_failure": 1,
+          "executed": 9
+        },
+        "sampled_candidates": {
+          "0": 2,
+          "1": 1,
+          "2": 1,
+          "3": 4,
+          "5": 1,
+          "7": 1
+        },
+        "operator_confirmed_successful_reproductions": 0
+      }
+    },
+    "warm_runtime": {
+      "attempts": 9,
+      "executed": 9,
+      "first_submission_age_range_ms": [
+        195.53830206859857,
+        202.44351006112993
+      ],
+      "inference_range_ms": [
+        104.02064491063356,
+        141.34942996315658
+      ]
+    },
+    "operator_confirmed_successful_reproductions": 0,
+    "multi_trick_milestone": false,
+    "note": "Observed flips end underside-up; learned15 Ollie was explicitly rated a failed Kickflip by operator. Other negative observations are agent assessments, not invented operator verdicts."
+  },
+  "training_reservation_usd": 1.371904,
+  "reservation_is_not_billing": true,
+  "verification": {
+    "full_suite_passed": 963,
+    "full_suite_skipped": 2,
+    "later_warmup_focused_tests_passed": 23,
+    "archive_check": "passed",
+    "public_safety_check": "passed"
+  },
+  "rig": {
+    "diagnostic_appium_4725": "stopped",
+    "recorder_and_sessions": "idle",
+    "healthy_wda_and_primary_services": "untouched"
+  },
+  "recommendation": "Preserve proven complete gesture paths while first training scene-to-candidate selection; then measure whether learned coordinate adjustments stay within outcome tolerance. This needs a separate proposal before another training tranche."
+}

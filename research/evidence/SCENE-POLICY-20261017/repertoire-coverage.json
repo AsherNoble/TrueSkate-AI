@@ -7,7 +7,8 @@
       "included": false,
       "exclusion": "insufficient 167 ms of observation history",
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "validation"
     },
     {
       "source": "workshop-attempt-002",
@@ -17,15 +18,19 @@
       "raw_replays": [
         "replay-05"
       ],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-003",
       "source_hud": null,
       "included": true,
       "exclusion": null,
-      "raw_replays": [],
-      "exclusion_origin": null
+      "raw_replays": [
+        "replay-16"
+      ],
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-004",
@@ -33,7 +38,8 @@
       "included": false,
       "exclusion": "Operator excluded flawed source clip from experiment",
       "raw_replays": [],
-      "exclusion_origin": "operator_source_rejection"
+      "exclusion_origin": "operator_source_rejection",
+      "split": "validation"
     },
     {
       "source": "workshop-attempt-005",
@@ -43,7 +49,8 @@
       "raw_replays": [
         "replay-15"
       ],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-006",
@@ -51,7 +58,8 @@
       "included": true,
       "exclusion": null,
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "validation"
     },
     {
       "source": "workshop-attempt-007",
@@ -61,7 +69,8 @@
       "raw_replays": [
         "replay-08"
       ],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-008",
@@ -72,7 +81,8 @@
         "replay-03",
         "replay-12"
       ],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "validation"
     },
     {
       "source": "workshop-attempt-009",
@@ -82,7 +92,8 @@
       "raw_replays": [
         "replay-02"
       ],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-010",
@@ -90,7 +101,8 @@
       "included": true,
       "exclusion": null,
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-011",
@@ -98,7 +110,8 @@
       "included": false,
       "exclusion": "Operator excluded flawed source clip from experiment",
       "raw_replays": [],
-      "exclusion_origin": "operator_source_rejection"
+      "exclusion_origin": "operator_source_rejection",
+      "split": "validation"
     },
     {
       "source": "workshop-attempt-012",
@@ -106,7 +119,8 @@
       "included": true,
       "exclusion": null,
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-013",
@@ -114,7 +128,8 @@
       "included": true,
       "exclusion": null,
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-014",
@@ -124,7 +139,8 @@
       "raw_replays": [
         "replay-09"
       ],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-015",
@@ -132,7 +148,8 @@
       "included": true,
       "exclusion": null,
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "validation"
     },
     {
       "source": "workshop-attempt-016",
@@ -142,7 +159,8 @@
       "raw_replays": [
         "replay-07"
       ],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-017",
@@ -152,7 +170,8 @@
       "raw_replays": [
         "replay-04"
       ],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-018",
@@ -160,7 +179,8 @@
       "included": true,
       "exclusion": null,
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "validation"
     },
     {
       "source": "workshop-attempt-019",
@@ -170,7 +190,8 @@
       "raw_replays": [
         "replay-11"
       ],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "validation"
     },
     {
       "source": "workshop-attempt-020",
@@ -180,7 +201,8 @@
       "raw_replays": [
         "replay-13"
       ],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-021",
@@ -188,7 +210,8 @@
       "included": false,
       "exclusion": "insufficient 167 ms of observation history",
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-022",
@@ -198,7 +221,8 @@
       "raw_replays": [
         "replay-14"
       ],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-023",
@@ -206,7 +230,8 @@
       "included": true,
       "exclusion": null,
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-024",
@@ -214,7 +239,8 @@
       "included": false,
       "exclusion": "path outside usable bounds",
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-025",
@@ -222,7 +248,8 @@
       "included": false,
       "exclusion": "raw labels not usable in this view",
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-026",
@@ -230,7 +257,8 @@
       "included": true,
       "exclusion": null,
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-027",
@@ -238,7 +266,8 @@
       "included": true,
       "exclusion": null,
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "validation"
     },
     {
       "source": "workshop-attempt-028",
@@ -246,7 +275,8 @@
       "included": false,
       "exclusion": "moving segment collapses after pixel quantization",
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-029",
@@ -254,7 +284,8 @@
       "included": false,
       "exclusion": "insufficient 167 ms of observation history",
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "train"
     },
     {
       "source": "workshop-attempt-030",
@@ -262,7 +293,8 @@
       "included": false,
       "exclusion": "insufficient 167 ms of observation history",
       "raw_replays": [],
-      "exclusion_origin": null
+      "exclusion_origin": null,
+      "split": "validation"
     }
   ]
 }

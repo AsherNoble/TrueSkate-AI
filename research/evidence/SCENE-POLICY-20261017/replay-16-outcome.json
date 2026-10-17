@@ -1,0 +1,9 @@
+{
+  "behavior": "Varial Kickflip",
+  "outcome": "landed",
+  "reviewer": "operator",
+  "confirmation": "Replay 16 is a varial kickflip",
+  "stage": "replay",
+  "provenance": "raw",
+  "source_recording": "workshop-attempt-003"
+}

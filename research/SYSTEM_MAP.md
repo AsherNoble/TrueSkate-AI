@@ -70,10 +70,10 @@ phone records the video, and the known gesture becomes the label.
   - Rig CPU model-only median/p95: width128/two layers177/196ms;
     width64/one155/186ms. Fused encoder and contiguous live input110/133ms.
     Warm-up now immediately precedes fresh acquisition; guards/preprocessing add latency. Learned05 executes at202ms;
-    five of first10 arms abort stale. V2 arms12–14 execute at201–202ms after warm-up relocation; The250ms receive-age limit stays.
+    five of first10 arms abort stale. After warm-up relocation all final9 arms execute at196–202ms; the250ms receive-age limit stays.
   - Thirty human clips reviewed;21 raw examples train one model. Of first10
-    learned arms, two execute without an identifiable trick, five stale, three
-    invalid; no learned landing ([record](experiments/SCENE-POLICY-20261017.md)).
+    learned arms, two execute, five stale, three invalid. Across20 arms,
+    11 execute and no successful source-behavior reproduction is observed ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## Executors
 
@@ -92,7 +92,7 @@ phone records the video, and the known gesture becomes the label.
 - Linear corpus: `model1_linear_good13100_20260927`, plus a doubling to 18,394
   training clips. Timing checks screened it, and blind 100-clip audits passed it
   ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
-- Collection is OFF. Rig release `189dfde`; this sprint uses isolated staging and loopback Appium 4725 with session discovery.
+- Collection is OFF. Rig release `189dfde`; this sprint used isolated staging; its temporary Appium4725 is stopped. WDA remains healthy.
 - The XR1 learn-replay pilot finished on 2026-10-15 (branch
   `codex/learn-replay-pilot-20261013`): 430 curved clips at 0.3–1.2 s; its curved
   Model 1 passed 25% of 80 test clips; replay skipped. Its session owns the record.
@@ -110,8 +110,8 @@ phone records the video, and the known gesture becomes the label.
 2. **Trick Model 1 is rough.** Use MVP v0 128×288 epoch 46 for this sprint,
    without retraining. Join raw signals from 120-frame windows at stride 60 before
    decoding episodes. Flag out-of-support gestures; never shorten them to fit.
-3. **Learned execution remains blocked.** Two of first10 learned arms execute without a trick; five stale and three invalid.
-   V2 epoch17/27:48/48 valid candidates and eight distinct outputs/scene, but poor validation fit/weak conditioning. V1 had23/48 invalid; a head averaged opposite flicks. Operator confirms raw Hard Flip/Varial Kickflip landings.
+3. **Learned reproduction remains blocked.** All20 arms used:11execute,6stale,3invalid; no successful reproduction observed.
+   V2 epoch17/27:48/48 valid candidates; weak conditioning and up to8.5% drift on a raw sequence confirmed landed. Other near-exact raw/learned pairs both fail. V1 had23/48 invalid; a head averaged opposite flicks. Operator confirms raw Hard Flip/Varial Kickflip landings.
    At least two distinct landed behaviors is the initial multi-trick milestone.
 4. **WDA still delays separate gestures.** The one-shot scheduler starts its
    clock at first submission after inference; later requests wait for both their
@@ -133,8 +133,8 @@ phone records the video, and the known gesture becomes the label.
 5. Up to 20 learned attempts, manually reset/armed, one sampled complete sequence
    per arm, ≤20 s execution and no retry. Review actual behavior and outcome video.
 
-**Next:** exercise the remaining ten learned slots on approved v2; validity/diversity improved, outcomes unproven. Raw replays land Hard Flip and Varial Kickflip (operator); other source transfers and learned modes remain weak. Keep 250 ms freshness; WDA intact.
-No learned landing is established. The original kickflip control awaits an operator verdict.
+**Next recommendation:** preserve proven complete paths while first learning scene selection; measure later coordinate adjustments against outcome tolerance. A new tranche needs approval. Raw replays land Hard Flip/Varial Kickflip; Model2 drifts up to8.5% from a working sequence.
+No learned milestone. The failed Kickflip becoming an Ollie is not credited. HardFlip source019 is validation-only, never used in training.
 The 1,000-clip batch, Model 1 retraining, spin, continuous play, mid-trick replanning
 and hardware development are outside this sprint. Curved v1's data-gate decision
 remains in its separate session. The hand interface remains normalized; XR testing

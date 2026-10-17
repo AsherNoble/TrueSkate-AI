@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-17 — Full pipeline exercised; learned reproduction still fails (SCENE-POLICY-20261017)
+
+- **Ran:**16replays and all20learned arms;2approved Modal runs; full963passed/2skipped, later focused23passed.
+- **Result:** operator confirms raw HardFlip/VarialKickflip. Learned11execute/6stale/3invalid; no successful reproduction. Final9 warm arms196–202ms; known-working raw003 moves8.5% under Model2 and fails.
+- **Decision:** preserve proven paths while first learning scene selection. Archive evidence; rig idle/owned Appium4725 stopped, WDA untouched. ReservationUS$1.371904, no further tranche authorized ([record](experiments/SCENE-POLICY-20261017.md)).
+
 ## 2026-10-17 — Repaired policy has valid complete candidates (SCENE-POLICY-20261017)
 
 - **Ran:** one approved v2 Modal run, same architecture/seed/data;27epochs, validation selects17; aggregate reservationUS$1.371904, not billing.
@@ -324,17 +330,3 @@ them. Link a record only when one exists. Current state lives in
   exact park counts.
 - A fresh blind 100-clip audit passed 100/100, all exact.
   [Record](experiments/M1-CORPUS-AUDIT-20260927.md).
-
-## 2026-09-26 — Five-touch comparisons scored; timing gate proposed
-
-- Blind labels scored for the 49.5 pt and 100 pt five-touch runs.
-  - 49.5 pt: A 1 vs B 0 gross Los Angeles start errors, p = 1.0.
-  - 100 pt, a heavy post-reset-motion session: A 12 vs B 3, 9 discordant for
-    B, p = 0.004. B's 3 errors fired before the command was sent, and it
-    rejected 45% of XR1 starts.
-  - Wider spacing cut post-swipe rejections from 12/60 to 4/60.
-- Multi-anchor fits cut leave-one-out gross errors from 36 to 9 and the worst
-  error from 26 to 2 frames.
-- All 120 labelled controls appeared 118–174 ms after WDA submission, and all
-  gross errors earlier. A latency gate is preregistered for a held-out corpus
-  test. [Record](experiments/M1-DIE5-R100-20260925.md).
