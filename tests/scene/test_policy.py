@@ -77,3 +77,27 @@ def test_reload_and_forward(tmp_path):
     torch.save({'config':{}},tmp_path/'legacy.pt')
     with pytest.raises(ValueError,match='legacy'):
         load_checkpoint(tmp_path/'legacy.pt')
+
+
+def test_train_ambiguous_scene_heads_without_averaging():
+    # Fit trainable candidate outputs for one identical scene with two incompatible
+    # valid demonstrations. This directly exercises the actual joint objective.
+    torch.manual_seed(4)
+    cfg=Config(2,2)
+    a,b=encode(sequence(.3),cfg),encode(sequence(.7),cfg)
+    target=stack(a,b)
+    base=predictions(cfg,[a,b])
+    means=torch.nn.Parameter(torch.rand(1,8,2,3,2)*.6+.2)
+    logits=torch.nn.Parameter(torch.zeros(1,8))
+    optimizer=torch.optim.Adam([means,logits],lr=.03)
+    for _ in range(180):
+        optimizer.zero_grad()
+        pred={**base,'coordinates':means.expand(2,-1,-1,-1,-1),'mixture':logits.expand(2,-1)}
+        loss=joint_loss(pred,target,cfg);loss.backward();optimizer.step()
+    winners=component_log_prob(pred,target,cfg).argmax(-1).tolist()
+    assert winners[0]!=winners[1]
+    for target_row,winner in zip((a,b),winners):
+        mask=target_row['coordinate_mask']
+        assert (means[0,winner][mask]-target_row['coordinates'][mask]).abs().max()<.01
+    probability=logits.softmax(-1)[0]
+    assert probability[winners].sum()>.95

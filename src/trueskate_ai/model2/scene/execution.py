@@ -36,9 +36,11 @@ def execute(sequence, *, submit, frame_received_s, stream_error, guard,
             response = submit(payload, remaining)
             row["returned_s"] = clock()
             value = response.get("value") if isinstance(response, dict) else None
-            if not isinstance(response, dict) or response.get("status", 0) != 0 or (
+            if not isinstance(response, dict) or response.get("status", 0) != 0 or response.get("error") or (
                     isinstance(value, dict) and value.get("error")):
                 raise RuntimeError(f"WDA execution error: {response!r}")
+            if stream_error() is not None:
+                raise RuntimeError(f"stream failed: {stream_error()}")
             if clock() > origin+MAX_EXECUTION_S:
                 raise TimeoutError("request exceeded attempt deadline; no retry")
         except Exception as exc:

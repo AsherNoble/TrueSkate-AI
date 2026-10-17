@@ -1,0 +1,84 @@
+"""Bounded one-shot recording. Rig preflight and observation/model are supplied by live.py."""
+from dataclasses import asdict
+from pathlib import Path
+import time
+from .data import write_json
+from .execution import execute
+from trueskate_ai.model1.trick.schedule import marker_payload
+from trueskate_ai.model1.trick.live import WDA_REVISION
+
+
+def _wda_failed(response):
+    if not isinstance(response, dict):
+        return True
+    value = response.get("value")
+    return bool(response.get("status", 0) != 0 or response.get("error") or
+                isinstance(value, dict) and value.get("error"))
+
+
+def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, stream_error,
+                   metadata, clock=time.monotonic, sleep=time.sleep):
+    """One recorder start, ≤one minute, three calibration markers; no resets/retries.
+
+    choose() runs ONCE and returns sequence, newest model-input receive timestamp,
+    and a serializable decision record. It also saves the observation in out.
+    """
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=False)
+    controls = [dict(kind="control", role=role, slot_s=slot, payload=marker_payload())
+                for role,slot in (("start",.5),("middle",28.),("end",57.5))]
+    write_json(out/"planned.json", dict(wda_revision=WDA_REVISION, commands=controls, **metadata))
+    events, execution, failures, video = [], [], [], None
+    started = False
+    phase = "setup"
+    status = "technical_failure"
+    start = clock()
+
+    def control(spec):
+        sleep(max(0.,start+spec["slot_s"]-.2-clock()))
+        guard()
+        sleep(max(0.,start+spec["slot_s"]-clock()))
+        if clock() > start+spec["slot_s"]+.1: raise TimeoutError("calibration marker deadline missed")
+        event=dict(kind="control", role=spec["role"], instrumented=True,call_start_monotonic_s=clock())
+        events.append(event)
+        response=perform(spec["payload"])
+        event["call_end_monotonic_s"]=clock()
+        if _wda_failed(response):
+            raise RuntimeError("calibration request failed")
+
+    try:
+        guard(); timing.start()
+        start_call=clock(); recorder.start(); started=True; start=clock()
+        if start-start_call>1: raise TimeoutError("recorder start exceeded one second; no retry")
+        control(controls[0])
+        sleep(max(0.,start+2-clock()))
+        phase = "prediction"
+        sequence, received, decision=choose(out)
+        write_json(out/"decision.json", decision)
+        if clock()>start+5: raise TimeoutError("observation/inference exceeded attempt lead time")
+        phase = "execution"
+        execute(sequence,submit=submit,frame_received_s=received,stream_error=stream_error,
+                guard=guard,clock=clock,sleep=sleep,events=execution)
+        phase = "calibration"
+        control(controls[1]); control(controls[2])
+        guard()
+        sleep(max(0.,start_call+59.5-clock()))
+        status = "executed"
+    except BaseException as exc:
+        if isinstance(exc, ValueError) and phase in ("prediction", "execution") and not execution:
+            status = "rejected_prediction"
+        failures.append(dict(phase=phase,error=f"{type(exc).__name__}: {exc}"))
+    finally:
+        if started:
+            try:
+                result=recorder.stop_and_save(out/"original.mov")
+                video={k:str(v) if isinstance(v,Path) else v for k,v in asdict(result).items()}
+            except Exception as exc: failures.append(dict(error=f"recorder stop: {exc}"))
+        if timing.active:
+            try: write_json(out/"wda-timing.json",timing.stop())
+            except Exception as exc: failures.append(dict(error=f"timing stop: {exc}"))
+        write_json(out/"execution.json",dict(events=events,gestures=execution,video=video,failures=failures,
+                                            status="technical_failure" if failures and status=="executed" else status,
+                                            error=failures[0]["error"] if failures else None))
+    if failures: raise RuntimeError(failures[0]["error"])
+    return out

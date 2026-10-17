@@ -8,9 +8,9 @@ them. Link a record only when one exists. Current state lives in
 
 ## 2026-10-17 — Scene-policy integration foundation (SCENE-POLICY-20261017)
 
-- **Ran:** synthetic sequence/compiler/scheduler, global window joining and whole-sequence mixture tests on the laptop.
-- **Result:** 20 focused tests pass; curves, pauses, variable counts, stale input, late returns, unsafe paths and checkpoint reload covered.
-- **Decision:** continue the approved mixed-trick integration; no phone attempts or cloud spend. Expert recordings are not made yet.
+- **Ran:** repository suite: 919 passed, 2 skipped. Rig CPU model-only benchmark at four threads; calibration WDA status check covered.
+- **Result:** width 128/two layers 177/196 ms median/p95; width 64/one layer 155/186 ms. Preprocessing and guards excluded.
+- **Decision:** keep the strict 250 ms freshness guard; live freshness is unknown. No footage, cloud training or landing results yet ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## 2026-10-16 — The kickflip lands with 2% position error, not 5%
 
@@ -365,11 +365,3 @@ them. Link a record only when one exists. Current state lives in
   two finite collectors started with separate targets of 1,150 and 860. Their
   first segments passed strict audits with 10 and 12 accepted clips.
   [Counts and audit](experiments/M1-RECOLLECT-20260922.md).
-
-## 2026-09-24 — Los Angeles originals retained on both XRs
-
-- A bounded four-attempt run per XR preserved seven original one-minute videos
-  with WDA reports and strict alignment. XR2 lost one attempt during save. Six
-  calibration fits were near 1.0; XR2 segment 3 was 1.001788 with a weak start
-  detection (score 10.82). The severe >1.004 case did not recur. All collectors
-  stopped at their bounds. [Record](experiments/M1-LA-ORIGINALS-20260924.md).

@@ -455,3 +455,22 @@ This path is diagnostic, not a curved training schema or model certification.
 spacing and visibility before any model recovery/generation tranche. Its primary
 0.01 normalized Euclidean metric is anisotropic: 4.14 horizontal or 8.96 vertical
 points on an XR. A pilot measurement floor determines whether it is measurable.
+
+### Scene-policy sequence (`scene_sequence_v1`)
+
+`model2/scene/sequence.py` adds a variable-length list of gestures, each with integer
+`onset_ms` relative to the first touch, normalized `points` and increasing integer
+`times_ms` starting at zero. Each path retains `TimedWaypoints`' 2–15-point capacity,
+including repeated points for holds/pauses; Model 1's training duration limits do
+not constrain this interface. Nominal onsets may overlap. This sprint's WDA adapter
+serializes them and records any lateness; simultaneous spin remains outside scope.
+
+`direct_payload()` explicitly emits `{"gestures":[{"waypoints":[...]}]}` for
+`/wda/perform_trick_gestures`, one request per touch. `TimedWaypoints.payload()`
+continues to emit W3C actions and is not interchangeable. The new compiler checks
+usable bounds and every complete segment before/after XR integer-point truncation,
+rejects collapsed moving segments, and preserves intentional repeated positions.
+No simplification or clipping repairs an invalid policy output. First submission
+starts the sequence clock after inference/guards; later submissions occur at the
+later of requested onset or previous return. Execution is capped at 20 s and never
+retries. See [the runnable workflow](docs/SCENE_POLICY.md).

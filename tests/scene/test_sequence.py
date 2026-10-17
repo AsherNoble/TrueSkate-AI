@@ -85,3 +85,25 @@ def test_stop_after_failure_no_retry(failure):
                 guard=lambda: None, clock=clock.now, sleep=clock.sleep, events=events)
     assert len(calls) == 1
     assert events[0]["submitted_s"] == 10
+
+
+def test_overlap_is_retained_in_representation_and_serialized_by_wda():
+    clock=Clock()
+    sequence=Sequence((Gesture(0,path()),Gesture(50,path())))
+    calls=[]
+    def submit(payload,timeout):
+        calls.append(clock.t);clock.t+=.4;return {'value':None}
+    events=execute(sequence,submit=submit,frame_received_s=10,stream_error=lambda:None,
+                   guard=lambda:None,clock=clock.now,sleep=clock.sleep)
+    assert sequence.gestures[1].onset_ms==50
+    assert events[1]['requested_s']==pytest.approx(10.05)
+    assert events[1]['submitted_s']==pytest.approx(10.4)
+
+
+def test_guard_failure_aborts_without_touch():
+    calls=[]
+    def guard():raise RuntimeError('foreground lost')
+    with pytest.raises(RuntimeError,match='foreground'):
+        execute(seq(),submit=lambda *a:calls.append(a),frame_received_s=10,
+                stream_error=lambda:None,guard=guard,clock=lambda:10)
+    assert calls==[]

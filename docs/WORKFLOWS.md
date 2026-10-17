@@ -221,3 +221,11 @@ replay findings in CURVE-AUDIT-20261003; none certifies curved/spin collection.
 Scheduled path starts are intended device offsets, not measured physical delivery.
 Every post-start exit attempts one retrieval, saving partial video, request/response
 and failure details before disconnecting. No recorder-start or stop retries occur.
+
+## Scene-driven Workshop policy
+
+The new versioned integration lives under `model2/scene`; the September fixed-token
+commands above remain legacy paths. See [the scene-policy workflow](SCENE_POLICY.md)
+for recording import, Model 1 windows, native-frame review, raw/assisted datasets,
+whole-sequence training, bounded Modal spend and one manually armed XR1 attempt.
+Run `python scripts/model2/scene_policy.py --help` for the command inventory.

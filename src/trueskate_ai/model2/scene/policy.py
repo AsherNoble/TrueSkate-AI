@@ -6,7 +6,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from trueskate_ai.model2.policy import FrameEncoder
+from trueskate_ai.model2.frame_encoder import FrameEncoder
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
 from .sequence import Gesture, Sequence
 from .observation import FRAME_COUNT, HEIGHT, WIDTH
@@ -127,6 +127,8 @@ def decode_candidate(pred, cfg, candidate, batch=0):
     """Use only one candidate's structure and coordinates; reject invalid output downstream."""
     def array(key):
         return pred[key][batch, candidate].detach().cpu().numpy()
+    if not all(np.isfinite(array(key)).all() for key in pred if key != "mixture"):
+        raise ValueError("nonfinite candidate output")
     n = int(array("count").argmax())+1
     segments, moving = array("segments").argmax(-1)+1, array("moving") >= 0
     xy, durations, gaps = array("coordinates"), array("duration"), array("gaps")

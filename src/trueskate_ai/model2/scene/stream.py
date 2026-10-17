@@ -1,0 +1,78 @@
+"""Bounded newest-frame reader, with receive timestamps and explicit stream failures."""
+from collections import deque
+import re
+import socket
+import threading
+import time
+import cv2
+import numpy as np
+from .observation import sample_indices, prepare
+
+PART = re.compile(br"Content-Length:\s*(\d+)\r\n\r\n", re.I)
+
+
+class Stream:
+    def __init__(self, port=9100):
+        self.port, self.error = port, None
+        self.frames = deque(maxlen=120)
+        self.lock, self.stop_event = threading.Lock(), threading.Event()
+        self.thread = None
+        self.socket = None
+
+    def start(self):
+        if self.thread is not None: raise RuntimeError("stream already started")
+        self.thread = threading.Thread(target=self._read, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+        if self.socket is not None:
+            try: self.socket.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+        if self.thread: self.thread.join(timeout=2)
+
+    def snapshot(self):
+        if self.error is not None: raise RuntimeError(f"stream failed: {self.error}")
+        with self.lock: frames = list(self.frames)
+        if not frames: raise ValueError("no live frames")
+        times = np.array([t for t, _ in frames])
+        indices = sample_indices(times, times[-1])
+        raw = [frames[i][1] for i in indices]
+        return prepare(raw), times[indices], raw
+
+    def _read(self):
+        try:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=2) as sock:
+                self.socket = sock
+                sock.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                buffer, header = bytearray(), False
+                while not self.stop_event.is_set():
+                    chunk = sock.recv(65536)
+                    arrived = time.monotonic()
+                    if not chunk: raise ConnectionError("MJPEG stream closed")
+                    buffer += chunk
+                    if not header:
+                        end = buffer.find(b"\r\n\r\n")
+                        if end < 0:
+                            if len(buffer) > 65536: raise ValueError("oversized HTTP header")
+                            continue
+                        if b" 200 " not in bytes(buffer[:end]).split(b"\r\n", 1)[0]+b" ":
+                            raise ConnectionError("MJPEG HTTP error")
+                        del buffer[:end+4]; header = True
+                    latest = None
+                    while (match := PART.search(buffer)):
+                        length = int(match.group(1))
+                        if not 0 < length <= 8_000_000: raise ValueError("invalid MJPEG part length")
+                        end = match.end()+length
+                        if len(buffer) < end: break
+                        latest = bytes(buffer[match.end():end]); del buffer[:end]
+                    # All complete backlog frames in this receive are discarded except newest.
+                    if latest is not None:
+                        frame = cv2.imdecode(np.frombuffer(latest,np.uint8),cv2.IMREAD_COLOR)
+                        if frame is None: raise ValueError("invalid MJPEG JPEG")
+                        with self.lock: self.frames.append((arrived,frame))
+                    if len(buffer)>8_000_000: raise ValueError("unbounded MJPEG input")
+        except Exception as exc:
+            if not self.stop_event.is_set(): self.error=exc
+        finally:
+            self.socket=None

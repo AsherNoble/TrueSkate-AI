@@ -66,8 +66,13 @@ phone records the video, and the known gesture becomes the label.
   - Loss scores each complete sequence jointly, including its counts and motion/
     hold choices, then mixes candidates. Initial scales: 2% position and 50 ms.
   - Separate versioned dataset/checkpoint formats; September Model 2 remains
-    available through its legacy entrypoints. Offline integration tests pass;
-    inference latency on the execution computer and real landings are unmeasured.
+    available through its legacy entrypoints. The repository suite passed 919
+    tests (two skipped). On the training server's x86 CPU (four threads),
+    model-only median/p95 was
+    177/196 ms at width 128/two layers and 155/186 ms at width 64/one layer.
+    These exclude preprocessing, writes and foreground guards, so the 250 ms
+    live freshness limit remains unverified. No mixed footage or landing result
+    exists yet ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## Executors
 

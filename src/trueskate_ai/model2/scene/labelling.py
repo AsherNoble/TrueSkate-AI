@@ -2,7 +2,7 @@
 from pathlib import Path
 import json
 import subprocess
-import cv2
+import tempfile
 import numpy as np
 import torch
 from trueskate_ai.model1.trick.decoder import fit_segments, refine, sample
@@ -61,15 +61,20 @@ def infer_video(path, checkpoint, device="cpu"):
     model = TrickModel(recipe["base_channels"]).to(device).eval()
     model.load_state_dict(data["model"])
     times = video_times(path)
-    cap = cv2.VideoCapture(str(path))
+    stderr = tempfile.TemporaryFile()
+    process = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0",
+                                "-vf", "scale=128:288:flags=area", "-fps_mode", "passthrough",
+                                "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+                               stdout=subprocess.PIPE, stderr=stderr)
+    frame_bytes = 128*288*3
     windows, buffer, decoded, base = [], [], 0, 0
     try:
         for start in window_starts(len(times)):
             while decoded < min(start+120, len(times)):
-                ok, frame = cap.read()
-                if not ok:
+                raw = process.stdout.read(frame_bytes)
+                if len(raw) != frame_bytes:
                     raise ValueError("decoded frame count differs from PTS")
-                buffer.append(cv2.cvtColor(cv2.resize(frame, (128, 288)), cv2.COLOR_BGR2RGB))
+                buffer.append(np.frombuffer(raw, np.uint8).reshape(288, 128, 3))
                 decoded += 1
             frames = buffer[start-base:start-base+120]
             n = len(frames)
@@ -82,10 +87,16 @@ def infer_video(path, checkpoint, device="cpu"):
             windows.append((start, {k: prediction[k][0].cpu().numpy() for k in SIGNALS}))
             remove = min(60, len(buffer))
             buffer, base = buffer[remove:], base+remove
-        if cap.read()[0]:
+        if process.stdout.read(1):
             raise ValueError("decoded video contains more frames than PTS")
+        if process.wait():
+            stderr.seek(0)
+            raise ValueError("FFmpeg decode failed: " + stderr.read().decode(errors="replace"))
     finally:
-        cap.release()
+        process.stdout.close()
+        if process.poll() is None:
+            process.kill(); process.wait()
+        stderr.close()
     return dict(times=times, **join_windows(windows, len(times)))
 
 
