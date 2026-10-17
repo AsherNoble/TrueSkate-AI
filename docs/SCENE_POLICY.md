@@ -1,6 +1,6 @@
 # Workshop scene-policy integration
 
-`scene_policy_v1` is a manually armed, scene-only policy. It samples one of eight
+`scene_policy_v2` is a manually armed, scene-only policy. It samples one of eight
 complete timed sequences; no requested trick, fixed gesture slots or independent
 coordinate noise. This is an integration prototype, not a demonstrated multi-trick
 player. Expert recordings and reviewed phone outcomes are still required.
@@ -96,11 +96,14 @@ Capacity comes from the reviewed corpus; more than 15 points per touch is reject
 The default architecture is width 128/two layers; `--small` is the approved width
 64/one-layer latency fallback. The rig CPU benchmark favours four threads and the
 fallback for margin. The 250 ms check still includes the actual foreground guard,
-preprocessing and writes; model-only timing does not establish live freshness.
+preprocessing; model-only timing does not establish live freshness. Evidence writes occur after recording.
 
 Training uses one seed, batch 8, AdamW 3e-4, at most 100 epochs, patience 10. Validation
 joint likelihood selects `best.pt`. Checkpoints include architecture, capacity,
-observation contract and label provenance. Legacy checkpoints fail explicitly.
+observation contract, timing parameterization, training-only initialization episode IDs and label provenance.
+V2 predicts nonnegative onset-to-onset intervals: overlaps remain possible when the interval is shorter than the preceding gesture.
+Training initializes eight whole heads from deterministic farthest-first complete training examples; no behavior names or validation examples enter initialization.
+V1 checkpoints retain their original unconstrained end-gap interpretation on reload. Older September checkpoints use the legacy entrypoints.
 `diagnostics.json` reports sampled/best-fitting head usage, invalid outputs, full
 sampled sequences and normal/blank/shuffled-scene likelihood. A one-example validation
 set cannot diagnose scene dependence; inspect repertoire coverage before training.
@@ -111,7 +114,7 @@ worst-case compute allowance plus $0.50/run against US$10, before launching anyt
 
 ```sh
 python scripts/model2/train_scene_modal.py --dataset /absolute/evidence/raw-data/dataset.json \
-  --sprint-root /absolute/evidence/SCENE-POLICY-20261017 --run raw-v1 --small --max-seconds 1800
+  --sprint-root /absolute/evidence/SCENE-POLICY-20261017 --run raw-v2 --small --max-seconds 600
 ```
 
 One L4, four CPUs, 16 GiB, no retries, a hard function timeout, and checkpoint commits

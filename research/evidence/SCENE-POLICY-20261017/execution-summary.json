@@ -1,8 +1,8 @@
 {
   "replay_cap": 20,
-  "replay_slots_used": 13,
+  "replay_slots_used": 15,
   "learned_cap": 20,
-  "learned_slots_used": 8,
+  "learned_slots_used": 10,
   "raw_attempts": [
     {
       "attempt": "replay-02",
@@ -171,6 +171,42 @@
       "calibration_error": null,
       "first_submission_receive_age_ms": 101.78035101853311,
       "foreground_guard_ms": 51.52111500501633
+    },
+    {
+      "attempt": "replay-14",
+      "stage": "replay",
+      "provenance": "raw",
+      "status": "executed",
+      "error": null,
+      "trick_gestures_submitted": 5,
+      "operator_outcome_review": "pending",
+      "category": "executed_pending_operator_review",
+      "source": "workshop-attempt-022",
+      "agent_observation": "Raw source022 Varial Kickflip replay: underside-up after flip, then automatic recovery around7s; no matching trick HUD.",
+      "calibration_accepted": true,
+      "native_frames": 3564,
+      "heldout_middle_error_s": -0.0032777195883824106,
+      "calibration_error": null,
+      "first_submission_receive_age_ms": 168.08068298269063,
+      "foreground_guard_ms": 116.92188703455031
+    },
+    {
+      "attempt": "replay-15",
+      "stage": "replay",
+      "provenance": "raw",
+      "status": "executed",
+      "error": null,
+      "trick_gestures_submitted": 4,
+      "operator_outcome_review": "pending",
+      "category": "executed_pending_operator_review",
+      "source": "workshop-attempt-005",
+      "agent_observation": "Raw source005 provisional360Flip replay: flip over, underside-up through7s, then automatic recovery; no identified trick HUD.",
+      "calibration_accepted": true,
+      "native_frames": 3565,
+      "heldout_middle_error_s": 0.00044409500957343084,
+      "calibration_error": null,
+      "first_submission_receive_age_ms": 101.20711999479681,
+      "foreground_guard_ms": 51.40692193526775
     }
   ],
   "assisted_attempts": [
@@ -328,6 +364,32 @@
       "operator_outcome_review": "not_applicable",
       "category": "rejected_prediction",
       "candidate": 6,
+      "inference_ms": null,
+      "input_age_before_inference_ms": null
+    },
+    {
+      "attempt": "learned-09",
+      "stage": "learned",
+      "provenance": "raw",
+      "status": "rejected_prediction",
+      "error": "ValueError: gesture onsets must be ordered",
+      "trick_gestures_submitted": 0,
+      "operator_outcome_review": "not_applicable",
+      "category": "rejected_prediction",
+      "candidate": 6,
+      "inference_ms": null,
+      "input_age_before_inference_ms": null
+    },
+    {
+      "attempt": "learned-10",
+      "stage": "learned",
+      "provenance": "raw",
+      "status": "rejected_prediction",
+      "error": "ValueError: nonnegative integer onset required",
+      "trick_gestures_submitted": 0,
+      "operator_outcome_review": "not_applicable",
+      "category": "rejected_prediction",
+      "candidate": 4,
       "inference_ms": null,
       "input_age_before_inference_ms": null
     }

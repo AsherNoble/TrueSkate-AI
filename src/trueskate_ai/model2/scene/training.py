@@ -7,8 +7,8 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 from .data import EpisodeDataset, write_json
-from .policy import Config, Policy, joint_loss, component_log_prob, decode_candidate, save_checkpoint, load_checkpoint
-from .sequence import compile_sequence
+from .policy import Config, Policy, joint_loss, component_log_prob, decode_candidate, save_checkpoint, load_checkpoint, initialize_from_sequences
+from .sequence import Sequence, compile_sequence
 
 
 def fit(dataset_path, out, *, device="cpu", epochs=100, small=False, max_seconds=3600, on_commit=lambda: None):
@@ -22,13 +22,16 @@ def fit(dataset_path, out, *, device="cpu", epochs=100, small=False, max_seconds
     out = Path(out)
     out.mkdir(parents=True, exist_ok=False)
     model = Policy(cfg).to(device)
+    seeds = initialize_from_sequences(model, [Sequence.from_dict(row["sequence"]) for row in train.rows])
     optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4)
     batches = DataLoader(train, batch_size=8, shuffle=True, generator=torch.Generator().manual_seed(0))
     val_batches = DataLoader(validation, batch_size=8)
     provenance = dict(counts=dict(Counter(r["provenance"] for r in train.rows)),
                       view=train.manifest["view"], dataset=str(Path(dataset_path).resolve()), seed=0,
                       source_recordings=sorted({r["source_recording"] for r in train.rows}),
-                      validation_recordings=sorted({r["source_recording"] for r in validation.rows}))
+                      validation_recordings=sorted({r["source_recording"] for r in validation.rows}),
+                      initialization=dict(method="farthest_complete_training_sequences_v1",
+                                          episodes=[train.rows[i]["id"] for i in seeds]))
     start, best, wait, history = time.monotonic(), float("inf"), 0, []
     for epoch in range(1, epochs+1):
         if time.monotonic()-start >= max_seconds:

@@ -6,6 +6,18 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-17 — Ordered onsets and intact training-example initialization (SCENE-POLICY-20261017)
+
+- **Ran:** approved v2 repair; eight initialized real-corpus heads compile; all21 unchanged observations load in both timing modes; full suite963passed/2skipped.
+- **Result:** v2 predicts ordered onset intervals, retaining overlaps/ties; deterministic initialization seeds eight complete training sequences. V1 checkpoint reload preserves exact old forward/decode behavior.
+- **Decision:** commit the repair and run the single approved600s Modal follow-up, same architecture/seed/data; retain ten learned slots and all original evidence ([record](experiments/SCENE-POLICY-20261017.md)).
+
+## 2026-10-17 — Two operator-confirmed raw replay behaviors; learned model still blocked (SCENE-POLICY-20261017)
+
+- **Ran:** replay11–14 and learned07–10; preserved the checkpoint and all failed arms.
+- **Result:** operator confirms Hard Flip and poor-quality Varial Kickflip landings. Two of first10 learned arms execute without an identifiable trick; five abort stale and three reject invalid onset ordering.
+- **Decision:** raw Model1-to-WDA transfer works for multiple behaviors; Model2 full-chain milestone remains unmet. Operator approves bounded ordered-onset/complete-example initialization repair and one600s run; not launched ([record](experiments/SCENE-POLICY-20261017.md)).
+
 ## 2026-10-17 — Raw Hard Flip matches; learned candidate averages incompatible examples (SCENE-POLICY-20261017)
 
 - **Ran:** raw heelflip/Dolphin Flip/Hard Flip and a visual kickflip reference; learned03–06; full suite959passed/2skipped, latest scene suite79passed.
@@ -329,20 +341,3 @@ them. Link a record only when one exists. Current state lives in
   XR2 originals, and the operator saw two simultaneous marks in each. No
   calibration method was adopted.
   [Record](experiments/M1-MULTITAP-20260925.md).
-
-## 2026-09-25 — Post-reset settle wait (smoke)
-
-- Los Angeles boards move for ~7–8 s after the pre-segment reset, and moving
-  starts coincided with weak start detections. An opt-in settle wait produced
-  still start controls in 17/17 bounded recordings (9/30 moving without).
-  Red-team: its effect on anchor errors is untested. A confirmatory interleaved
-  test is proposed, not run. [Record](experiments/M1-SETTLE-20260925.md).
-
-## 2026-09-25 — Multi-anchor consensus calibration (smoke)
-
-- An opt-in consensus fit over ≥3 single centre controls rejects anchors that
-  disagree. Offline over 44 LA segments it matched the label-free proxy.
-  Production-path smoke: 4/4 segments accepted, and one 17-frame mid outlier
-  rejected (not human-checked). Red-team: self-consistency only, accuracy
-  unproven; screen and fit gates tightened.
-  [Record](experiments/M1-MULTIANCHOR-20260925.md).

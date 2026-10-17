@@ -11,7 +11,7 @@ from trueskate_ai.sim.timed_waypoints import TimedWaypoints
 from .sequence import Gesture, Sequence
 from .observation import FRAME_COUNT, HEIGHT, WIDTH
 
-CHECKPOINT_SCHEMA = "scene_policy_v1"
+CHECKPOINT_SCHEMA = "scene_policy_v2"
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,7 @@ class Config:
     layers: int = 2
     coordinate_scale: float = .02
     timing_scale_s: float = .05
+    timing_mode: str = "onset_interval"
 
     def __post_init__(self):
         if self.max_gestures < 1 or not 1 <= self.max_segments <= 14:
@@ -31,6 +32,8 @@ class Config:
             raise ValueError("use the approved eight-head architecture or its latency fallback")
         if self.coordinate_scale <= 0 or self.timing_scale_s <= 0:
             raise ValueError("positive likelihood scales required")
+        if self.timing_mode not in ("onset_interval", "end_gap"):
+            raise ValueError("unknown timing parameterization")
 
 
 class Policy(nn.Module):
@@ -61,12 +64,15 @@ class Policy(nn.Module):
         tokens = self.frame_encoder(frames.flatten(0, 1)).reshape(b, FRAME_COUNT, -1)
         tokens = torch.cat((tokens, self.query.expand(b, -1, -1)), 1)+self.position
         scene = self.readout(self.encoder(tokens)[:, -1])
+        gaps = self.gaps(scene).reshape(b, k, g-1) if g > 1 else scene.new_empty(b, k, 0)
+        if self.cfg.timing_mode == "onset_interval":
+            gaps = F.softplus(gaps)
         return dict(mixture=self.mixture(scene), count=self.count(scene).reshape(b, k, g),
                     segments=self.segments(scene).reshape(b, k, g, s),
                     moving=self.moving(scene).reshape(b, k, g, s),
                     coordinates=self.coordinates(scene).reshape(b, k, g, s+1, 2).sigmoid(),
                     duration=F.softplus(self.duration(scene).reshape(b, k, g, s))+.001,
-                    gaps=(self.gaps(scene).reshape(b, k, g-1) if g > 1 else scene.new_empty(b, k, 0)))
+                    gaps=gaps)
 
 
 def encode(sequence, cfg):
@@ -94,8 +100,64 @@ def encode(sequence, cfg):
         target["duration"][i, :n] = np.diff(path.times_ms)/1000
         if i:
             prev = sequence.gestures[i-1]
-            target["gaps"][i-1] = (gesture.onset_ms-prev.onset_ms-prev.path.times_ms[-1])/1000
+            interval = gesture.onset_ms-prev.onset_ms
+            target["gaps"][i-1] = (interval if cfg.timing_mode == "onset_interval" else
+                                    interval-prev.path.times_ms[-1])/1000
     return {key: torch.from_numpy(value) for key, value in target.items()}
+
+
+@torch.no_grad()
+def initialize_from_sequences(model, sequences):
+    """Seed complete candidates from training episodes, without names or validation.
+
+    Deterministic farthest-first selection covers different whole trajectories and
+    structures. Each head begins as one intact episode; the joint objective still
+    trains every parameter normally. This is initialization, not a replay lookup.
+    """
+    from .sequence import compile_sequence
+    sequences = list(sequences)
+    if not sequences:
+        raise ValueError("nonempty training sequences required")
+    cfg = model.cfg
+    targets, vectors = [], []
+    for sequence in sequences:
+        compile_sequence(sequence)
+        target = encode(sequence, cfg)
+        targets.append(target)
+        vectors.append(torch.cat((
+            target["coordinates"].flatten()/cfg.coordinate_scale,
+            target["duration"].flatten()/cfg.timing_scale_s,
+            target["gaps"].flatten()/cfg.timing_scale_s,
+            F.one_hot(target["count"], cfg.max_gestures).float()*10,
+            (F.one_hot(target["segments"], cfg.max_segments)*target["gesture_mask"][:, None]).flatten().float()*10,
+            target["moving"].flatten()*10,
+        )))
+    vectors = torch.stack(vectors)
+    selected, nearest = [0], torch.full((len(targets),), float("inf"))
+    while len(selected) < min(cfg.candidates, len(targets)):
+        nearest = torch.minimum(nearest, (vectors-vectors[selected[-1]]).square().sum(-1))
+        nearest[selected] = -1
+        selected.append(int(nearest.argmax()))
+    selected = [selected[i % len(selected)] for i in range(cfg.candidates)]
+    chosen = {key: torch.stack([targets[i][key] for i in selected]) for key in targets[0]}
+
+    def bias(layer, value):
+        layer.weight.zero_()
+        layer.bias.copy_(value.flatten().to(layer.bias))
+
+    def inverse_softplus(value):
+        value = value.clamp_min(1e-8)
+        return value+torch.log(-torch.expm1(-value))
+
+    bias(model.mixture, torch.zeros(cfg.candidates))
+    bias(model.count, F.one_hot(chosen["count"], cfg.max_gestures).float()*8-4)
+    bias(model.segments, F.one_hot(chosen["segments"], cfg.max_segments).float()*8-4)
+    bias(model.moving, chosen["moving"]*8-4)
+    bias(model.coordinates, torch.logit(chosen["coordinates"].clamp(1e-6, 1-1e-6)))
+    bias(model.duration, inverse_softplus(chosen["duration"]-.001))
+    if model.gaps is not None:
+        bias(model.gaps, inverse_softplus(chosen["gaps"]) if cfg.timing_mode == "onset_interval" else chosen["gaps"])
+    return selected
 
 
 def component_log_prob(pred, target, cfg):
@@ -141,7 +203,9 @@ def decode_candidate(pred, cfg, candidate, batch=0):
         # Do not rescue zero-duration, nonfinite, or unordered predictions by clipping.
         times = [0, *np.rint(np.cumsum(durations[i, :count])*1000).astype(int).tolist()]
         if i:
-            onset += gestures[-1].path.times_ms[-1]+round(float(gaps[i-1])*1000)
+            onset += round(float(gaps[i-1])*1000)
+            if cfg.timing_mode == "end_gap":
+                onset += gestures[-1].path.times_ms[-1]
         gestures.append(Gesture(onset, TimedWaypoints(tuple(points), tuple(times))))
     return Sequence(tuple(gestures))
 
@@ -160,10 +224,16 @@ def save_checkpoint(path, model, *, epoch, validation, provenance):
 
 def load_checkpoint(path, device="cpu"):
     data = torch.load(path, map_location="cpu", weights_only=True)
-    if data.get("schema") != CHECKPOINT_SCHEMA:
-        raise ValueError("not a scene_policy_v1 checkpoint; old Model 2 requires its legacy runner")
+    schema = data.get("schema")
+    if schema not in ("scene_policy_v1", CHECKPOINT_SCHEMA):
+        raise ValueError("not a scene policy checkpoint; old Model 2 requires its legacy runner")
     if data.get("observation") != dict(frames=FRAME_COUNT, hz=30, width=WIDTH, height=HEIGHT):
         raise ValueError("checkpoint observation contract differs")
-    model = Policy(Config(**data["config"]))
+    config = dict(data["config"])
+    if schema == "scene_policy_v1":
+        config["timing_mode"] = "end_gap"
+    elif "timing_mode" not in config:
+        raise ValueError("v2 checkpoint must declare its timing parameterization")
+    model = Policy(Config(**config))
     model.load_state_dict(data["model"])
     return model.to(device).eval(), data

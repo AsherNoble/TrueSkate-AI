@@ -13,6 +13,7 @@ import re
 
 from trueskate_ai.model2.scene.data import EpisodeDataset, read_json, write_json
 from trueskate_ai.model1.curved.cloud import RATES
+from trueskate_ai.model2.scene.policy import CHECKPOINT_SCHEMA
 
 ROOT=Path(__file__).resolve().parents[2]
 CAP_USD=10.
@@ -48,7 +49,8 @@ def execute(args):
         ledger=reserve(args.sprint_root,args.run,args.max_seconds)
         import modal
         volume=modal.Volume.from_name('trueskate-models')
-        prefix=f'/scene-policy-v1/{args.run}'
+        namespace=CHECKPOINT_SCHEMA.replace('_','-')
+        prefix=f'/{namespace}/{args.run}'
         with volume.batch_upload(force=False) as upload:
             upload.put_file(str(args.dataset),prefix+'/data/dataset.json')
             for row in dataset.manifest['episodes']:
@@ -61,19 +63,19 @@ def execute(args):
                .add_local_dir(str(ROOT/'src/trueskate_ai'),remote_path='/root/src/trueskate_ai'))
         @app.function(image=image,gpu='L4',cpu=(4,4),memory=(16384,16384),timeout=args.max_seconds,
                       retries=0,max_containers=1,scaledown_window=2,volumes={'/models':volume},serialized=True)
-        def worker(run,seconds,small):
+        def worker(run,seconds,small,namespace):
             import torch
             from trueskate_ai.model2.scene.training import fit
             torch.set_num_threads(4)
             if not torch.cuda.is_available() or 'L4' not in torch.cuda.get_device_name():raise RuntimeError('expected L4')
-            base=Path('/models/scene-policy-v1')/run
+            base=Path('/models')/namespace/run
             try:
                 return fit(base/'data/dataset.json',base/'training',device='cuda',small=small,
                            max_seconds=max(1,seconds-60),on_commit=volume.commit)
             finally:volume.commit()
-        with app.run():result=worker.remote(args.run,args.max_seconds,args.small)
+        with app.run():result=worker.remote(args.run,args.max_seconds,args.small,namespace)
         write_json(args.sprint_root/f'{args.run}-result.json',dict(history=result[0],diagnostics=result[1]))
-        print(f"Reservation total: ${sum(r['reserved_usd'] for r in ledger['reservations']):.2f}; fetch scene-policy-v1/{args.run}/training from trueskate-models")
+        print(f"Reservation total: ${sum(r['reserved_usd'] for r in ledger['reservations']):.2f}; fetch {namespace}/{args.run}/training from trueskate-models")
     finally:lock.unlink()
 
 

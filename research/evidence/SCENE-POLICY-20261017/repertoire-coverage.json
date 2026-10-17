@@ -40,7 +40,9 @@
       "source_hud": "360 Flip",
       "included": true,
       "exclusion": null,
-      "raw_replays": [],
+      "raw_replays": [
+        "replay-15"
+      ],
       "exclusion_origin": null
     },
     {
@@ -193,7 +195,9 @@
       "source_hud": "Varial Kickflip",
       "included": true,
       "exclusion": null,
-      "raw_replays": [],
+      "raw_replays": [
+        "replay-14"
+      ],
       "exclusion_origin": null
     },
     {
