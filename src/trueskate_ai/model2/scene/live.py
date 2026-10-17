@@ -25,6 +25,13 @@ def direct_submit(base, payload, timeout):
     return json.loads(result.stdout)
 
 
+def xr1_config(appium_port=4723):
+    from trueskate_ai.sim.device import DEVICES
+    if type(appium_port) is not int or not 1 <= appium_port <= 65535:
+        raise ValueError("valid Appium port required")
+    return dict(next(d for d in DEVICES if d["name"] == "iPhone_XR"), appium_port=appium_port)
+
+
 def run(args):
     from dotenv import load_dotenv
     from trueskate_ai.model1.trick import live
@@ -48,7 +55,7 @@ def run(args):
         if provenance not in ("raw","assisted","downstream_control"):
             raise ValueError("replay must carry explicit provenance")
     load_dotenv(args.env_file,override=True)
-    cfg=next(d for d in DEVICES if d["name"]=="iPhone_XR")
+    cfg=xr1_config(args.appium_port)
     udid=os.environ.get(cfg["env_key"])
     if not udid: raise ValueError("XR1 UDID must come from rig .env")
     base=f"http://127.0.0.1:{cfg['wda_port']}"

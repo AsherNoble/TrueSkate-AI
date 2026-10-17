@@ -122,7 +122,10 @@ job has run for this integration. Existing Model 1 test splits are never read.
 ## One manually armed attempt on XR1
 
 Run on `training-server` from an isolated committed staging checkout, using its
-existing environment. Confirm Workshop, reset manually, then invoke once per arm:
+existing environment. Confirm Workshop, reset position, then invoke once per arm.
+The default Appium port is 4723 and must expose session discovery. Use
+`--appium-port 4725` for an isolated loopback diagnostic server with discovery;
+this changes neither XR1 identity nor WDA/MJPEG ports:
 
 ```sh
 python scripts/model2/scene_policy.py run --checkpoint /absolute/evidence/best.pt \

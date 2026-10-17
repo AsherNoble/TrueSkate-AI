@@ -57,3 +57,15 @@ def test_one_arm_one_prediction_recording_cap_and_no_retry(tmp_path,mode):
     data=json.loads((tmp_path/'attempt'/'execution.json').read_text())
     assert data['error'] is None if mode=='ok' else data['error'] is not None
     if mode=='invalid':assert data['status']=='rejected_prediction'
+
+
+def test_diagnostic_appium_routing_keeps_xr1_identity_and_wda_ports():
+    from trueskate_ai.model2.scene.live import xr1_config
+    original=xr1_config()
+    routed=xr1_config(4725)
+    assert original['appium_port']==4723 and routed['appium_port']==4725
+    assert {k:v for k,v in routed.items() if k!='appium_port'}=={k:v for k,v in original.items() if k!='appium_port'}
+    assert routed['name']=='iPhone_XR' and routed['wda_port']==8100
+    assert (routed['logical_w'],routed['logical_h'])==(414,896)
+    for invalid in [0,65536,True,'4725']:
+        with pytest.raises(ValueError,match='Appium port'):xr1_config(invalid)

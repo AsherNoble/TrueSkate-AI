@@ -91,7 +91,7 @@ phone records the video, and the known gesture becomes the label.
 - Linear corpus: `model1_linear_good13100_20260927`, plus a doubling to 18,394
   training clips. Timing checks screened it, and blind 100-clip audits passed it
   ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
-- Collection is OFF unless you authorise a bounded run. Rig release `189dfde`.
+- Collection is OFF. Rig release `189dfde`; this sprint uses isolated staging and loopback Appium 4725 with session discovery.
 - The XR1 learn-replay pilot finished on 2026-10-15 (branch
   `codex/learn-replay-pilot-20261013`): 430 curved clips at 0.3–1.2 s; its curved
   Model 1 passed 25% of 80 test clips; replay skipped. Its session owns the record.
@@ -132,7 +132,7 @@ phone records the video, and the known gesture becomes the label.
 5. Up to 20 learned attempts, manually reset/armed, one sampled complete sequence
    per arm, ≤20 s execution and no retry. Review actual behavior and outcome video.
 
-**Next:** manually reset/arm XR1; run the execution control, then replay the reviewed raw sequences.
+**Next:** verify the execution control, then replay reviewed raw sequences. Operator authorized WDA position resets; Workshop was verified by screenshot.
 No raw full-chain, assisted, or downstream-control landing result is established.
 The 1,000-clip batch, Model 1 retraining, spin, continuous play, mid-trick replanning
 and hardware development are outside this sprint. Curved v1's data-gate decision
