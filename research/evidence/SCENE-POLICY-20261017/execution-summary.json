@@ -1,8 +1,8 @@
 {
   "replay_cap": 20,
-  "replay_slots_used": 12,
+  "replay_slots_used": 13,
   "learned_cap": 20,
-  "learned_slots_used": 7,
+  "learned_slots_used": 8,
   "raw_attempts": [
     {
       "attempt": "replay-02",
@@ -140,16 +140,37 @@
       "status": "executed",
       "error": null,
       "trick_gestures_submitted": 3,
-      "operator_outcome_review": "pending",
-      "category": "executed_pending_operator_review",
+      "operator_outcome_review": "reviewed",
+      "category": "reviewed_landed",
       "source": "workshop-attempt-008",
-      "agent_observation": "Raw source008 (provisional Laser Flip HUD) yields VARIAL HEELFLIP, score124, upright stable return; operator review pending.",
+      "agent_observation": "Source008 replay: operator confirms landed Varial Kickflip, poor quality. Earlier agent HUD reading Varial Heelflip was provisional.",
       "calibration_accepted": true,
       "native_frames": 3563,
       "heldout_middle_error_s": 0.0003604034520670041,
       "calibration_error": null,
       "first_submission_receive_age_ms": 97.79983293265104,
-      "foreground_guard_ms": 50.440507009625435
+      "foreground_guard_ms": 50.440507009625435,
+      "behavior": "Varial Kickflip",
+      "outcome": "landed",
+      "reviewer": "operator"
+    },
+    {
+      "attempt": "replay-13",
+      "stage": "replay",
+      "provenance": "raw",
+      "status": "executed",
+      "error": null,
+      "trick_gestures_submitted": 3,
+      "operator_outcome_review": "pending",
+      "category": "executed_pending_operator_review",
+      "source": "workshop-attempt-020",
+      "agent_observation": "Raw source020 Double Kickflip replay yields KICKFLIP50 and upright stable return; intended double not reproduced; operator review pending.",
+      "calibration_accepted": true,
+      "native_frames": 3566,
+      "heldout_middle_error_s": 0.0034091722691513837,
+      "calibration_error": null,
+      "first_submission_receive_age_ms": 101.78035101853311,
+      "foreground_guard_ms": 51.52111500501633
     }
   ],
   "assisted_attempts": [
@@ -296,6 +317,19 @@
       "inference_ms": 154.62706610560417,
       "input_age_before_inference_ms": 19.178582937456667,
       "foreground_guard_ms": 50.152112962678075
+    },
+    {
+      "attempt": "learned-08",
+      "stage": "learned",
+      "provenance": "raw",
+      "status": "rejected_prediction",
+      "error": "ValueError: gesture onsets must be ordered",
+      "trick_gestures_submitted": 0,
+      "operator_outcome_review": "not_applicable",
+      "category": "rejected_prediction",
+      "candidate": 6,
+      "inference_ms": null,
+      "input_age_before_inference_ms": null
     }
   ],
   "control": {

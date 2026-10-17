@@ -110,7 +110,7 @@ phone records the video, and the known gesture becomes the label.
    without retraining. Join raw signals from 120-frame windows at stride 60 before
    decoding episodes. Flag out-of-support gestures; never shorten them to fit.
 3. **First raw full-chain execution.** Learned 02 sent 3 gestures at 247 ms input age; no identified trick.
-   Best epoch 38/48; probabilities almost constant and 2/6 validation samples invalid. One head averages opposite flicks (9/15 training examples). Raw Hard Flip replay is operator-confirmed landed.
+   Best epoch 38/48; probabilities almost constant and 2/6 validation samples invalid. One head averages opposite flicks (9/15 training examples). Operator confirms raw replay landings: Hard Flip and Varial Kickflip.
    At least two distinct landed behaviors is the initial multi-trick milestone.
 4. **WDA still delays separate gestures.** The one-shot scheduler starts its
    clock at first submission after inference; later requests wait for both their
@@ -132,7 +132,7 @@ phone records the video, and the known gesture becomes the label.
 5. Up to 20 learned attempts, manually reset/armed, one sampled complete sequence
    per arm, ≤20 s execution and no retry. Review actual behavior and outcome video.
 
-**Next:** continue remaining replay/learned arms. Raw Hard Flip replay is operator-confirmed landed; other source transfers and learned modes remain weak. Keep 250 ms freshness; WDA intact.
+**Next:** continue remaining replay/learned arms. Raw replays land Hard Flip and Varial Kickflip (operator); other source transfers and learned modes remain weak. Keep 250 ms freshness; WDA intact.
 No learned landing is established. The original kickflip control awaits an operator verdict.
 The 1,000-clip batch, Model 1 retraining, spin, continuous play, mid-trick replanning
 and hardware development are outside this sprint. Curved v1's data-gate decision

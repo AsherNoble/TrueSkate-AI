@@ -175,7 +175,9 @@
       "source_hud": "Double Kickflip",
       "included": true,
       "exclusion": null,
-      "raw_replays": [],
+      "raw_replays": [
+        "replay-13"
+      ],
       "exclusion_origin": null
     },
     {
