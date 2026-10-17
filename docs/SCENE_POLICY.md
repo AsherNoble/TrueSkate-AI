@@ -143,10 +143,17 @@ and scheduling, never translate them to the new scheduler.
 Each invocation owns one recording, sends calibration markers at 0.5/28/57.5 s,
 predicts once around 2 s, executes for at most 20 s, and stops recording before one
 minute. The start marker may affect the starting scene; observation comes afterward.
-No automatic reset, retry, continuous collection or service restart. Session/tunnel/
+Position resets may be delegated to the agent by operator instruction, with screenshot
+verification and one explicit arm per attempt. No automatic retry, continuous collection
+or healthy-WDA restart. Session/tunnel/
 recorder/foreground checks stay. All paths are checked before touching; each touch
 gets one direct WDA request. Nominal overlaps are retained but serialized by WDA's
 separate-request constraint, with the resulting delays logged. Spin is outside scope.
+
+Before the one prediction, acquisition may wait up to one second for a history
+that passes the unchanged temporal sampler. Transport errors stop immediately;
+no prediction or gesture is repeated. Failed acquisition is a technical failure.
+The 250 ms receive-age limit still applies at first submission.
 
 The attempt saves its observation, candidate probabilities/output, requested sequence,
 actual payloads/submission times and outcome video. `verify-attempt` checks every

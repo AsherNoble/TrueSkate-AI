@@ -112,7 +112,11 @@ def run(args):
                     if time.monotonic()-start>5: raise RuntimeError("no complete live frame history")
                     time.sleep(.02)
             def choose(directory):
-                frames,times,native=stream.snapshot()
+                try:
+                    frames,times,native=stream.wait_snapshot(1.)
+                except Exception:
+                    write_json(directory/"observation-error.json",stream.diagnostics())
+                    raise
                 np.savez(directory/"observation.npz",frames=frames,received_s=times)
                 before=time.monotonic()
                 if model:

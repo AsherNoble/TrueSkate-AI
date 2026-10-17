@@ -16,3 +16,44 @@ def test_live_snapshot_uses_same_sampler_and_rgb_conversion():
     assert actual[0,0,0,0]==pytest.approx(30/255)
     stream.error=OSError('disconnected')
     with pytest.raises(RuntimeError,match='disconnected'):stream.snapshot()
+
+
+class Clock:
+    def __init__(self):self.t=0.;self.waits=[]
+    def now(self):return self.t
+    def sleep(self,s):self.waits.append(s);self.t+=s
+
+
+def test_observation_acquisition_waits_for_valid_history_before_one_prediction(monkeypatch):
+    stream=Stream();clock=Clock();calls=[];expected=object()
+    def snapshot():
+        calls.append(clock.t)
+        if len(calls)<3:raise ValueError('gap in observation stream')
+        return expected
+    monkeypatch.setattr(stream,'snapshot',snapshot)
+    assert stream.wait_snapshot(.1,clock=clock.now,sleep=clock.sleep) is expected
+    assert len(calls)==3 and clock.waits==[.02,.02]
+
+
+def test_observation_timeout_is_technical_and_transport_errors_are_not_retried(monkeypatch):
+    stream=Stream();clock=Clock()
+    def gap():raise ValueError('gap in observation stream')
+    monkeypatch.setattr(stream,'snapshot',gap)
+    with pytest.raises(RuntimeError,match='no valid recent observation'):
+        stream.wait_snapshot(.05,clock=clock.now,sleep=clock.sleep)
+    assert clock.t==pytest.approx(.05)
+    clock=Clock()
+    def broken():raise RuntimeError('stream failed: disconnected')
+    monkeypatch.setattr(stream,'snapshot',broken)
+    with pytest.raises(RuntimeError,match='disconnected'):
+        stream.wait_snapshot(.05,clock=clock.now,sleep=clock.sleep)
+    assert clock.waits==[]
+
+
+def test_unexpected_observation_value_error_aborts_without_wait(monkeypatch):
+    stream=Stream();clock=Clock()
+    def bad():raise ValueError('invalid RGB frame')
+    monkeypatch.setattr(stream,'snapshot',bad)
+    with pytest.raises(RuntimeError,match='invalid observation'):
+        stream.wait_snapshot(.05,clock=clock.now,sleep=clock.sleep)
+    assert clock.waits==[]

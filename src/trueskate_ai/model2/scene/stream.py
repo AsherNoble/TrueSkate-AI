@@ -40,6 +40,38 @@ class Stream:
         raw = [frames[i][1] for i in indices]
         return prepare(raw), times[indices], raw
 
+    def wait_snapshot(self, timeout_s=1., *, clock=time.monotonic, sleep=time.sleep):
+        """Acquire one valid history before prediction; never retry a prediction/touch.
+
+        The temporal sampler and first-submission freshness limit remain strict.
+        Stream transport errors abort immediately; only incomplete history waits.
+        """
+        if not 0 < timeout_s <= 5:
+            raise ValueError("observation wait must be within five seconds")
+        deadline = clock()+timeout_s
+        transient = ("no live frames", "insufficient 167 ms of observation history",
+                     "missing recent observation frame", "gap in observation stream")
+        while True:
+            try:
+                result = self.snapshot()
+                if clock() > deadline:
+                    raise RuntimeError("observation acquisition exceeded its deadline")
+                return result
+            except ValueError as exc:
+                if str(exc) not in transient:
+                    raise RuntimeError(f"invalid observation: {exc}") from exc
+                remaining = deadline-clock()
+                if remaining <= 0:
+                    raise RuntimeError(f"no valid recent observation history: {exc}") from exc
+                sleep(min(.02, remaining))
+
+    def diagnostics(self):
+        with self.lock:
+            rows = list(self.frames)
+        return dict(receive_times_s=[t for t, _ in rows],
+                    frame_shapes=[list(frame.shape) for _, frame in rows],
+                    stream_error=str(self.error) if self.error is not None else None)
+
     def _read(self):
         try:
             with socket.create_connection(("127.0.0.1", self.port), timeout=2) as sock:

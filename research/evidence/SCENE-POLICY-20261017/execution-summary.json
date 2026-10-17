@@ -1,0 +1,24 @@
+{
+  "replay_cap": 20,
+  "replay_slots_used": 2,
+  "control": {
+    "attempt": "replay-01",
+    "provenance": "downstream_control",
+    "accepted": true,
+    "native_frames": 3536,
+    "heldout_middle_error_s": -0.002407149290100108,
+    "agent_observation": "HUD KICKFLIP and stable upright board after return",
+    "operator_outcome_review": "pending"
+  },
+  "raw_attempts": [
+    {
+      "attempt": "replay-02",
+      "source": "workshop-attempt-009",
+      "provenance": "raw",
+      "category": "technical_failure",
+      "original_status": "rejected_prediction",
+      "reason": "ValueError: gap in observation stream",
+      "trick_gestures_submitted": 0
+    }
+  ]
+}

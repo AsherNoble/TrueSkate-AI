@@ -31,12 +31,13 @@ class Timing:
     def stop(self):self.active=False;return {'records':[]}
 
 
-@pytest.mark.parametrize('mode',['ok','stale','error','marker_error','invalid','interrupt'])
+@pytest.mark.parametrize('mode',['ok','stale','error','marker_error','invalid','interrupt','observation'])
 def test_one_arm_one_prediction_recording_cap_and_no_retry(tmp_path,mode):
     c=Clock();rec=Recorder(c);calls=[];choose_calls=[]
     def choose(out):
         choose_calls.append(1)
         if mode=='interrupt':raise KeyboardInterrupt()
+        if mode=='observation':raise RuntimeError('no valid recent observation history')
         p=((.1,.1),(.2,.2)) if mode=='invalid' else ((.5,.5),(.6,.6))
         sequence=Sequence((Gesture(0,TimedWaypoints(p,(0,100))),Gesture(200,TimedWaypoints(p,(0,100)))))
         return sequence,c.t-(1 if mode=='stale' else 0),{'sequence':sequence.to_dict()}
@@ -57,6 +58,7 @@ def test_one_arm_one_prediction_recording_cap_and_no_retry(tmp_path,mode):
     data=json.loads((tmp_path/'attempt'/'execution.json').read_text())
     assert data['error'] is None if mode=='ok' else data['error'] is not None
     if mode=='invalid':assert data['status']=='rejected_prediction'
+    if mode=='observation':assert data['status']=='technical_failure'
 
 
 def test_diagnostic_appium_routing_keeps_xr1_identity_and_wda_ports():

@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-17 — XR1 control works; first raw replay stops on frame history (SCENE-POLICY-20261017)
+
+- **Ran:** verified Workshop screenshot, authorized position reset, exact approved kickflip control; one raw heelflip attempt.
+- **Result:** control: 3,536 frames, −2.4 ms calibration residual, HUD KICKFLIP and stable deck (agent observation). Raw replay 02 sent no trick gestures: observation gap. Read-only stream: ~25 fps, 43/51 ms median/p95 gaps.
+- **Decision:** keep the failed attempt; wait ≤1 s for valid frame history before one prediction, preserving sampler/250 ms limits. Two of 20 replay slots consumed; operator landing review pending ([record](experiments/SCENE-POLICY-20261017.md)).
+
 ## 2026-10-17 — Thirty expert attempts imported and reviewed (SCENE-POLICY-20261017)
 
 - **Ran:** imported/labelled 30 human clips (~100 s, epoch46); operator reviewed all 30; full suite 925 passed, 2 skipped.
@@ -351,11 +357,3 @@ them. Link a record only when one exists. Current state lives in
   recommended. Los Angeles falls below its 1,261 target, so ~320 raw LA clips
   must be recollected. A sealed LA-only blind mid-band check is prepared, not
   labelled. [Record](experiments/M1-SCREEN-DRAFT-20260925.md).
-
-## 2026-09-25 — 91-touch XR2 grid probe
-
-- Three isolated recordings captured a 7 × 13, 50-point grid command. WDA
-  returned success and gameplay remained visible, but a frame check found
-  only five requested positions brightening in each recording. The full grid
-  was not delivered visibly; command duration varied from 7.6 to 30.5 s.
-  [Record](experiments/M1-MULTITAP91-20260925.md).
