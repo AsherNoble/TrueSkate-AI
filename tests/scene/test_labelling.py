@@ -38,3 +38,16 @@ def test_causal_sampler_no_future_and_shared_cadence():
         sample_indices(times,times[2])
     with pytest.raises(ValueError,match='gap|recent'):
         sample_indices(np.r_[times[:15],times[25:]],times[27])
+
+
+def test_colliding_subframe_events_are_flagged_instead_of_aborting_import():
+    times=np.arange(6)/60
+    signals=dict(times=times,contact=np.array([-10.,-10.,10.,10.,-10.,-10.]),
+                 down=np.array([-9.,-9.,-1.,1.,1.,1.]),
+                 up=np.array([1.,1.,1.,-1.,-9.,-9.]),
+                 xy=np.tile([.5,.6],(6,1)))
+    gestures=decode_recording(signals)
+    assert len(gestures)==1
+    assert 'nonpositive_refined_duration' in gestures[0]['flags']
+    assert gestures[0]['times_ms'][-1]==17
+    assert gestures[0]['release_s']>gestures[0]['onset_s']

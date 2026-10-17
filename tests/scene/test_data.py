@@ -126,7 +126,11 @@ def test_review_server_native_frames_checked_export_and_shutdown(corpus,tmp_path
     with socket.socket() as probe:
         probe.bind(('127.0.0.1',0));port=probe.getsockname()[1]
     returned=[]
-    thread=threading.Thread(target=lambda:returned.append(serve(raw,port=port)),daemon=True)
+    # Sidecars may be ordered differently: reviews still belong to their IDs.
+    reversed_review=tmp_path/'reordered-review.json'
+    sidecar=json.loads(review.read_text());sidecar['episodes'].reverse()
+    write_json(reversed_review,sidecar)
+    thread=threading.Thread(target=lambda:returned.append(serve(raw,port=port,sidecar=reversed_review)),daemon=True)
     thread.start()
     base=f'http://127.0.0.1:{port}'
     for _ in range(100):
@@ -135,6 +139,9 @@ def test_review_server_native_frames_checked_export_and_shutdown(corpus,tmp_path
             break
         except URLError:time.sleep(.02)
     else:pytest.fail('review server not ready')
+    import hashlib
+    assert manifest['draft_key']=='scene-review-'+hashlib.sha256((str(raw.resolve())+'\n'+raw.read_text()).encode()).hexdigest()
+    assert [r['id'] for r in manifest['review']['episodes']]==[e['id'] for e in manifest['episodes']]
     with urlopen(base+'/style.css') as response:assert b'--bg:' in response.read()
     with urlopen(base+'/frame/0/60') as response:
         frame=cv2.imdecode(np.frombuffer(response.read(),np.uint8),cv2.IMREAD_COLOR)

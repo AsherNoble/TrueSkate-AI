@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 import datetime
+import hashlib
 import json
 import re
 import signal
@@ -57,8 +58,15 @@ def serve(raw_path, *, port=8767, open_browser=False, sidecar=None):
     raw = read_json(raw_path)
     sources = {r["id"]: dict(**r, times=video_times(r["video"]).tolist()) for r in raw["recordings"]}
     cache = NativeFrames(sources)
-    manifest = dict(episodes=raw["episodes"], sources=sources,
-                    review=read_json(sidecar) if sidecar else None)
+    review = validate_review(raw, read_json(sidecar)) if sidecar else None
+    if review is not None:
+        by_id = {row["id"]: row for row in review["episodes"]}
+        review = {**review, "episodes": [by_id[e["id"]] for e in raw["episodes"]]}
+    # Generated episode IDs repeat across imports. Bind browser drafts to the
+    # actual label run, and to its contents if raw.json is replaced in place.
+    identity = str(raw_path)+"\n"+raw_path.read_text()
+    draft_key = "scene-review-"+hashlib.sha256(identity.encode()).hexdigest()
+    manifest = dict(episodes=raw["episodes"], sources=sources, review=review, draft_key=draft_key)
     page = Path(__file__).with_name("review.html").read_bytes()
     template = Path(__file__).parents[2]/"model1"/"trick"/"review.html"
     style = re.search(r"<style>(.*?)</style>", template.read_text(), re.S).group(1).encode()

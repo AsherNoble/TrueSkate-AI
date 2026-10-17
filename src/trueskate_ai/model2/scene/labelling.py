@@ -129,6 +129,11 @@ def decode_recording(signals):
                                  flags=flags+["single_frame_contact"], sequence_gesture=None))
             continue
         onset, release = refine(times, signals["down"], a), refine(times, signals["up"], b)
+        if release <= onset:
+            # Opposing sub-frame refinements can meet for a two-frame run.
+            # Keep its observed span visible instead of crashing the whole import.
+            onset, release = float(times[a]), float(times[b])
+            flags.append("nonpositive_refined_duration")
         duration = release-onset
         if not .05 <= duration <= .6:
             flags.append("outside_model1_50_600ms_training")

@@ -59,7 +59,8 @@ Run `review` as a background job. It serves native frames in Chrome, timed overl
 keyboard stepping, outcome labels, optional behavior tags and correction sidecars.
 Behavior names may be left blank: they are reporting metadata, never training inputs.
 Export validates the report, saves its path beside `raw.json` and stops the server. Preserve
-both the raw signals and exported review. Correction `onset_s`/`end_s` use the input
+both the raw signals and exported review. Browser drafts belong to the specific label
+run; correction JSON must be valid before navigating or exporting. Correction `onset_s`/`end_s` use the input
 clip's PTS; the sequence's integer-ms onsets start at its first touch.
 
 The labeller joins all raw signals from 120-frame windows, stride 60, before decoding.
