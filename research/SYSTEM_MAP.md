@@ -70,7 +70,7 @@ phone records the video, and the known gesture becomes the label.
   - Rig CPU model-only median/p95: width128/two layers177/196ms;
     width64/one155/186ms. Fused encoder and contiguous live input110/133ms.
     Warm-up now immediately precedes fresh acquisition; guards/preprocessing add latency. Learned05 executes at202ms;
-    five of first10 arms abort stale. The250ms receive-age limit stays.
+    five of first10 arms abort stale. V2 arms12–14 execute at201–202ms after warm-up relocation; The250ms receive-age limit stays.
   - Thirty human clips reviewed;21 raw examples train one model. Of first10
     learned arms, two execute without an identifiable trick, five stale, three
     invalid; no learned landing ([record](experiments/SCENE-POLICY-20261017.md)).
