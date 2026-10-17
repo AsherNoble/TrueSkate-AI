@@ -1,0 +1,253 @@
+{
+  "note": "Agent-read source HUD inventory, no source landing judgement; HUD may persist from a preceding trick. Optional reporting only; not Model 2 inputs or classes. Unknown003/013/025/027 retained by source ID. Operator flawed source exclusions004/011 are not Model 1 failures.",
+  "sources": [
+    {
+      "source": "workshop-attempt-001",
+      "source_hud": "Kickflip",
+      "included": false,
+      "exclusion": "insufficient 167 ms of observation history",
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-002",
+      "source_hud": "360 Flip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [
+        "replay-05"
+      ],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-003",
+      "source_hud": null,
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-004",
+      "source_hud": "360 Double Flip",
+      "included": false,
+      "exclusion": "Operator excluded flawed source clip from experiment",
+      "raw_replays": [],
+      "exclusion_origin": "operator_source_rejection"
+    },
+    {
+      "source": "workshop-attempt-005",
+      "source_hud": "360 Flip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-006",
+      "source_hud": "Kickflip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-007",
+      "source_hud": "Heelflip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-008",
+      "source_hud": "Laser Flip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [
+        "replay-03"
+      ],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-009",
+      "source_hud": "Heelflip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [
+        "replay-02"
+      ],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-010",
+      "source_hud": "Kickflip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-011",
+      "source_hud": "Laser Flip",
+      "included": false,
+      "exclusion": "Operator excluded flawed source clip from experiment",
+      "raw_replays": [],
+      "exclusion_origin": "operator_source_rejection"
+    },
+    {
+      "source": "workshop-attempt-012",
+      "source_hud": "Heelflip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-013",
+      "source_hud": null,
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-014",
+      "source_hud": "Dolphin Flip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-015",
+      "source_hud": "Kickflip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-016",
+      "source_hud": "Kickflip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-017",
+      "source_hud": "Double Heelflip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [
+        "replay-04"
+      ],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-018",
+      "source_hud": "360 Flip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-019",
+      "source_hud": "Hard Flip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-020",
+      "source_hud": "Double Kickflip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-021",
+      "source_hud": "Heelflip",
+      "included": false,
+      "exclusion": "insufficient 167 ms of observation history",
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-022",
+      "source_hud": "Varial Kickflip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-023",
+      "source_hud": "Kickflip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-024",
+      "source_hud": "Kickflip",
+      "included": false,
+      "exclusion": "path outside usable bounds",
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-025",
+      "source_hud": null,
+      "included": false,
+      "exclusion": "raw labels not usable in this view",
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-026",
+      "source_hud": "Kickflip",
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-027",
+      "source_hud": null,
+      "included": true,
+      "exclusion": null,
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-028",
+      "source_hud": "Kickflip",
+      "included": false,
+      "exclusion": "moving segment collapses after pixel quantization",
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-029",
+      "source_hud": "360 Double Flip",
+      "included": false,
+      "exclusion": "insufficient 167 ms of observation history",
+      "raw_replays": [],
+      "exclusion_origin": null
+    },
+    {
+      "source": "workshop-attempt-030",
+      "source_hud": "Varial Kickflip",
+      "included": false,
+      "exclusion": "insufficient 167 ms of observation history",
+      "raw_replays": [],
+      "exclusion_origin": null
+    }
+  ]
+}

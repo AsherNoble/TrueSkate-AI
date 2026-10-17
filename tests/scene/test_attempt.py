@@ -124,6 +124,7 @@ def test_observation_finalizes_after_recorder_and_timing_on_success_and_failure(
 
     def submit(payload,timeout):
         assert not (out/'observation.npz').exists()
+        assert not (out/'decision.json').exists()
         if mode=='execution_error':raise RuntimeError('gesture request failed')
         return {'value':None}
 
@@ -144,6 +145,8 @@ def test_observation_finalizes_after_recorder_and_timing_on_success_and_failure(
         np.testing.assert_array_equal(saved['frames'],frames)
         np.testing.assert_array_equal(saved['received_s'],received)
     assert trace.count('observation.finalize')==1
+    if mode!='decode_error':
+        assert json.loads((out/'decision.json').read_text())['sequence']==json.loads(json.dumps(sequence.to_dict()))
     data=json.loads((out/'execution.json').read_text())
     assert data['status']==('executed' if mode=='ok' else 'rejected_prediction' if mode=='decode_error' else 'technical_failure')
 

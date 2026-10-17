@@ -101,3 +101,20 @@ def test_train_ambiguous_scene_heads_without_averaging():
         assert (means[0,winner][mask]-target_row['coordinates'][mask]).abs().max()<.01
     probability=logits.softmax(-1)[0]
     assert probability[winners].sum()>.95
+
+
+def test_cpu_runtime_fusion_preserves_predictions_and_portable_checkpoint(tmp_path):
+    from trueskate_ai.model2.scene.runtime import prepare_cpu_inference
+    torch.manual_seed(42)
+    model=Policy(Config(3,4,width=64,layers=1)).eval()
+    frames=torch.rand(1,6,3,448,207)
+    save_checkpoint(tmp_path/'portable.pt',model,epoch=1,validation=0.,provenance={'raw':2})
+    with torch.inference_mode(): expected=model(frames)
+    prepare_cpu_inference(model)
+    with torch.inference_mode(): actual=model(frames)
+    for key in expected:
+        torch.testing.assert_close(actual[key],expected[key],rtol=1e-5,atol=1e-6)
+    restored,_=load_checkpoint(tmp_path/'portable.pt')
+    with torch.inference_mode(): original=restored(frames)
+    for key in expected:
+        torch.testing.assert_close(original[key],expected[key],rtol=1e-5,atol=1e-6)

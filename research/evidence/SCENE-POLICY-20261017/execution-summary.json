@@ -1,6 +1,6 @@
 {
   "replay_cap": 20,
-  "replay_slots_used": 4,
+  "replay_slots_used": 6,
   "control": {
     "attempt": "replay-01",
     "provenance": "downstream_control",
@@ -38,6 +38,32 @@
       "heldout_middle_error_s": 0.00871281397528989,
       "trick_gestures_submitted": 3,
       "agent_observation": "No double-heelflip HUD in replay; board flips then rests upside-down by ~4.5 s. Provisional failed intended behavior.",
+      "operator_outcome_review": "pending"
+    },
+    {
+      "attempt": "replay-05",
+      "source": "workshop-attempt-002",
+      "provenance": "raw",
+      "category": "executed_pending_operator_review",
+      "calibration_accepted": true,
+      "native_frames": 3564,
+      "heldout_middle_error_s": 0.010331156462797253,
+      "trick_gestures_submitted": 5,
+      "agent_observation": "Preparatory pushes and trick executed; board ends upside-down. Intended source HUD 360 FLIP not reproduced.",
+      "operator_outcome_review": "pending"
+    }
+  ],
+  "assisted_attempts": [
+    {
+      "attempt": "replay-06",
+      "source": "workshop-attempt-017",
+      "provenance": "assisted",
+      "category": "executed_pending_operator_review",
+      "calibration_accepted": true,
+      "native_frames": 3566,
+      "heldout_middle_error_s": 0.001240357183284857,
+      "trick_gestures_submitted": 3,
+      "agent_observation": "Agent visual reference: board returns upright, HUD FAKIE only; intended double heelflip not reproduced. Not instrumented touch truth.",
       "operator_outcome_review": "pending"
     }
   ]

@@ -116,8 +116,8 @@ python scripts/model2/train_scene_modal.py --dataset /absolute/evidence/raw-data
 
 One L4, four CPUs, 16 GiB, no retries, a hard function timeout, and checkpoint commits
 each epoch. Reservations remain consumed on failure. Cloud storage/image overhead is
-an estimate, not a provider billing cap; check billing before the next run. No cloud
-job has run for this integration. Existing Model 1 test splits are never read.
+an estimate, not a provider billing cap; check billing before the next run. The first approved raw-label run and reservation are recorded in
+`research/evidence/SCENE-POLICY-20261017/training-summary.json`. Existing Model 1 test splits are never read.
 
 ## One manually armed attempt on XR1
 
@@ -153,7 +153,12 @@ separate-request constraint, with the resulting delays logged. Spin is outside s
 Before the one prediction, acquisition may wait up to one second for a history
 that passes the unchanged temporal sampler. Transport errors stop immediately;
 no prediction or gesture is repeated. Failed acquisition is a technical failure.
-The 250 ms receive-age limit still applies at first submission.
+The 250 ms receive-age limit still applies at first submission. CPU inference uses
+four threads and a fused copy of the existing visual encoder, warmed before acquiring
+frames. Portable checkpoints and training architecture stay unchanged. Observation
+and successful decision files are written after recording/timing stop; rejected
+decodes retain candidate output. Evidence-write errors are technical failures.
+Direct WDA requests run in process with a total connect/write/read deadline.
 
 The attempt saves its observation, candidate probabilities/output, requested sequence,
 actual payloads/submission times and outcome video. `verify-attempt` checks every

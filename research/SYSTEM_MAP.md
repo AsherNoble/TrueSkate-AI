@@ -57,7 +57,7 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Model 2 scene policy v1** (unmerged `codex/scene-policy`, not trained).
+- **Model 2 scene policy v1** (unmerged `codex/scene-policy`, first raw-label model trained).
   - In: six RGB frames at 207×448 and 30 Hz, spanning 167 ms, ending before
     the first labelled touch. No requested-trick or past-gesture input.
   - Out: eight possible complete sequences and scene-dependent probabilities.
@@ -71,8 +71,8 @@ phone records the video, and the known gesture becomes the label.
     model-only median/p95 was
     177/196 ms at width 128/two layers and 155/186 ms at width 64/one layer.
     These exclude preprocessing, writes and foreground guards, so the 250 ms
-    live freshness limit remains unverified. Thirty human clips are reviewed;
-    21 raw examples are prepared; raw replay executes but has not landed ([record](experiments/SCENE-POLICY-20261017.md)).
+    live freshness is marginal: fused CPU encoder passed9/12 no-touch probes. Thirty human clips are reviewed;
+    21 raw examples train one model; raw replay executes but has not landed ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## Executors
 
@@ -109,8 +109,8 @@ phone records the video, and the known gesture becomes the label.
 2. **Trick Model 1 is rough.** Use MVP v0 128×288 epoch 46 for this sprint,
    without retraining. Join raw signals from 120-frame windows at stride 60 before
    decoding episodes. Flag out-of-support gestures; never shorten them to fit.
-3. **Policy training awaits useful raw replay.** Approved control calibrated and
-   showed KICKFLIP; two raw attempts stopped technically and two executed but flipped over.
+3. **Raw model trained; live test next.** Best epoch38/48;2/6 sampled validation sequences invalid,
+   probabilities almost constant. Raw/reference replays do not reproduce the source trick; control shows KICKFLIP.
    At least two distinct landed behaviors is the initial multi-trick milestone.
 4. **WDA still delays separate gestures.** The one-shot scheduler starts its
    clock at first submission after inference; later requests wait for both their
@@ -132,7 +132,7 @@ phone records the video, and the known gesture becomes the label.
 5. Up to 20 learned attempts, manually reset/armed, one sampled complete sequence
    per arm, ≤20 s execution and no retry. Review actual behavior and outcome video.
 
-**Next:** compare a visual reconstruction of the failed source through the same scheduler, then train the reviewed raw labels. Observation-file saving now follows recorder stop; freshness/guards stay.
+**Next:** run the raw checkpoint once per arm, keeping250ms freshness. Fused CPU encoder/late evidence writes reduce latency; in-process HTTP removes curl launch delay.
 No raw full-chain, assisted, or downstream-control landing result is established.
 The 1,000-clip batch, Model 1 retraining, spin, continuous play, mid-trick replanning
 and hardware development are outside this sprint. Curved v1's data-gate decision

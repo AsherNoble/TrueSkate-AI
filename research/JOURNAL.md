@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-17 — First raw scene model and runtime bottlenecks (SCENE-POLICY-20261017)
+
+- **Ran:** approved Modal run on21 raw examples, width64/layer1, seed0;6, total replay slots; CPU/runtime/transport checks.
+- **Result:** best epoch38 of48;23/48 candidate outputs and2/6 sampled validation outputs invalid. Probabilities almost constant; blank inputs slightly better. Assisted017 returns upright but no double-heelflip HUD. Full suite936passed/2skipped before latest runtime changes.
+- **Decision:** raw checkpoint is a diagnostic prototype; no corrected training justified yet. Fuse existing CPU encoder (outputs within4e−7;9/12 live probes under250ms), defer decision writes and replace curl (142ms status vs36ms in-process). Keep every guard/deadline; reservationUS$0.69 ([record](experiments/SCENE-POLICY-20261017.md)).
+
 ## 2026-10-17 — Raw sequences execute; outcomes still fail (SCENE-POLICY-20261017)
 
 - **Ran:** raw source017 and source002, separately reset/armed; deferred observation NPZ writing until recorder/timing stop.
@@ -346,11 +352,3 @@ them. Link a record only when one exists. Current state lives in
   positions on the same first-visible frame. The single-centre detector also
   succeeded in this stationary scene, so no improvement or calibration change
   is claimed. [Record](experiments/M1-DIE5-20260925.md).
-
-## 2026-09-25 — Eight-touch XR2 limit probe
-
-- Unity documents five concurrent iPhone touches. Three XR2 recordings sent
-  eight distinct touch sources in different orders; exactly five requested
-  positions brightened each time. The sender and deployed WDA event builder
-  retain all eight paths; the limiting downstream layer remains unknown.
-  [Record](experiments/M1-MULTITAP8-20260925.md).

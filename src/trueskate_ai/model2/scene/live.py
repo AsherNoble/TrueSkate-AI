@@ -1,7 +1,6 @@
 """XR1-only manually armed prototype, using existing fleet/recording protections."""
 from collections import Counter
 from pathlib import Path
-import json
 import os
 import shutil
 import subprocess
@@ -13,16 +12,8 @@ from .data import read_json, write_json
 from .policy import load_checkpoint, decode_candidate
 from .sequence import Sequence, compile_sequence
 from .stream import Stream
-
-
-def direct_submit(base, payload, timeout):
-    # curl's total timeout covers connect, send, headers and body (no slow-read reset).
-    result = subprocess.run(["curl", "--silent", "--show-error", "--fail-with-body", "--max-time",
-                             str(timeout), "-H", "Content-Type: application/json", "--data-binary", "@-",
-                             base+"/wda/perform_trick_gestures"], input=json.dumps(payload),
-                            capture_output=True, text=True, timeout=timeout+.1)
-    if result.returncode: raise RuntimeError(f"direct WDA request failed ({result.returncode}): {result.stderr}")
-    return json.loads(result.stdout)
+from .wda_transport import direct_submit
+from .runtime import prepare_cpu_inference
 
 
 def xr1_config(appium_port=4723):
@@ -46,7 +37,9 @@ def run(args):
     if args.checkpoint:
         model, checkpoint = load_checkpoint(args.checkpoint,args.device)
         provenance=checkpoint["provenance"]
-        with torch.inference_mode(): model(torch.zeros(1,6,3,448,207,device=args.device))
+        prepare_cpu_inference(model)
+        with torch.inference_mode():
+            for _ in range(5): model(torch.zeros(1,6,3,448,207,device=args.device))
     else:
         payload=read_json(args.replay)
         replay=Sequence.from_dict(payload["sequence"])
@@ -125,8 +118,13 @@ def run(args):
                     decision=dict(candidate=selected,probabilities=probabilities.tolist(),
                                   candidate_output={k:v[0,selected].detach().cpu().tolist() for k,v in pred.items() if k!="mixture"},
                                   provenance=provenance,input_received_s=times.tolist())
-                    write_json(directory/"decision.json",decision)
-                    sequence=decode_candidate(pred,model.cfg,selected)
+                    try:
+                        sequence=decode_candidate(pred,model.cfg,selected)
+                    except Exception:
+                        # No touch can follow a rejected decode; retain the sampled
+                        # candidate even though choose never returned a decision.
+                        write_json(directory/"decision.json",decision)
+                        raise
                 else: sequence,decision=replay,dict(candidate=None,probabilities=None)
                 decision.update(sequence=sequence.to_dict(),provenance=provenance,
                                 input_received_s=times.tolist(),inference_s=time.monotonic()-before)

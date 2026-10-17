@@ -31,6 +31,7 @@ def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, str
                 for role,slot in (("start",.5),("middle",28.),("end",57.5))]
     write_json(out/"planned.json", dict(wda_revision=WDA_REVISION, commands=controls, **metadata))
     events, execution, failures, video = [], [], [], None
+    decision = None
     control_preparation = []
     started = False
     phase = "setup"
@@ -62,7 +63,6 @@ def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, str
         sleep(max(0.,start+2-clock()))
         phase = "prediction"
         sequence, received, decision=choose(out)
-        write_json(out/"decision.json", decision)
         if clock()>start+5: raise TimeoutError("observation/inference exceeded attempt lead time")
         phase = "execution"
         execute(sequence,submit=submit,frame_received_s=received,stream_error=stream_error,
@@ -89,6 +89,11 @@ def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, str
             try: finalize_observation(out)
             except Exception as exc:
                 failures.append(dict(error=f"observation evidence write: {type(exc).__name__}: {exc}"))
+                status = "technical_failure"
+        if decision is not None:
+            try: write_json(out/"decision.json", decision)
+            except Exception as exc:
+                failures.append(dict(error=f"decision evidence write: {type(exc).__name__}: {exc}"))
                 status = "technical_failure"
         write_json(out/"execution.json",dict(events=events,gestures=execution,video=video,failures=failures,
                                             control_preparation=control_preparation,
