@@ -17,6 +17,7 @@ class Stream:
         self.port, self.error = port, None
         self.frames = deque(maxlen=120)
         self.lock, self.stop_event = threading.Lock(), threading.Event()
+        self.changed = threading.Condition(self.lock)
         self.thread = None
         self.socket = None
 
@@ -27,6 +28,7 @@ class Stream:
 
     def stop(self):
         self.stop_event.set()
+        with self.changed: self.changed.notify_all()
         if self.socket is not None:
             try: self.socket.shutdown(socket.SHUT_RDWR)
             except OSError: pass
@@ -41,18 +43,32 @@ class Stream:
         raw = [frames[i][1] for i in indices]
         return prepare(raw), times[indices], raw
 
-    def wait_snapshot(self, timeout_s=1., *, clock=time.monotonic, sleep=deadline_sleep):
+    def wait_snapshot(self, timeout_s=1., *, fresh=False, clock=time.monotonic, sleep=deadline_sleep):
         """Acquire one valid history before prediction; never retry a prediction/touch.
 
         The temporal sampler and first-submission freshness limit remain strict.
         Stream transport errors abort immediately; only incomplete history waits.
+        fresh=True waits for a newly received frame before preparing the one input,
+        so CPU inference does not start from an already aged buffered observation.
         """
         if not 0 < timeout_s <= 5:
             raise ValueError("observation wait must be within five seconds")
         deadline = clock()+timeout_s
+        after = clock() if fresh else None
         transient = ("no live frames", "insufficient 167 ms of observation history",
                      "missing recent observation frame", "gap in observation stream")
         while True:
+            if fresh:
+                with self.changed:
+                    while not self.frames or self.frames[-1][0] <= after:
+                        if self.error is not None:
+                            raise RuntimeError(f"stream failed: {self.error}")
+                        if self.stop_event.is_set():
+                            raise RuntimeError("stream stopped during observation acquisition")
+                        remaining = deadline-clock()
+                        if remaining <= 0:
+                            raise RuntimeError("no newly received valid observation history before deadline")
+                        self.changed.wait(remaining)
             try:
                 result = self.snapshot()
                 if clock() > deadline:
@@ -64,7 +80,10 @@ class Stream:
                 remaining = deadline-clock()
                 if remaining <= 0:
                     raise RuntimeError(f"no valid recent observation history: {exc}") from exc
-                sleep(min(.02, remaining))
+                if fresh:
+                    after = clock()  # next history must include another received frame
+                else:
+                    sleep(min(.02, remaining))
 
     def diagnostics(self):
         with self.lock:
@@ -103,9 +122,14 @@ class Stream:
                     if latest is not None:
                         frame = cv2.imdecode(np.frombuffer(latest,np.uint8),cv2.IMREAD_COLOR)
                         if frame is None: raise ValueError("invalid MJPEG JPEG")
-                        with self.lock: self.frames.append((arrived,frame))
+                        with self.changed:
+                            self.frames.append((arrived,frame))
+                            self.changed.notify_all()
                     if len(buffer)>8_000_000: raise ValueError("unbounded MJPEG input")
         except Exception as exc:
-            if not self.stop_event.is_set(): self.error=exc
+            if not self.stop_event.is_set():
+                with self.changed:
+                    self.error=exc
+                    self.changed.notify_all()
         finally:
             self.socket=None

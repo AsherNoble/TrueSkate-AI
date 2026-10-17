@@ -57,3 +57,41 @@ def test_unexpected_observation_value_error_aborts_without_wait(monkeypatch):
     with pytest.raises(RuntimeError,match='invalid observation'):
         stream.wait_snapshot(.05,clock=clock.now,sleep=clock.sleep)
     assert clock.waits==[]
+
+
+def test_fresh_acquisition_waits_for_new_receive_and_keeps_shared_sampler():
+    import threading,time
+    stream=Stream();now=time.monotonic();frame=np.zeros((16,8,3),np.uint8)
+    stream.frames.extend((now-.25+i/60,frame) for i in range(15))
+    received=[]
+    def producer():
+        time.sleep(.01)
+        with stream.changed:
+            received.append(time.monotonic())
+            stream.frames.append((received[-1],frame))
+            stream.changed.notify_all()
+    thread=threading.Thread(target=producer);thread.start()
+    try:
+        actual,stamps,raw=stream.wait_snapshot(1.,fresh=True)
+    finally:thread.join(timeout=1.)
+    assert stamps[-1]==received[0]
+    assert np.array_equal(actual,prepare(raw))
+    assert len(stamps)==6
+
+
+def test_fresh_acquisition_timeout_and_transport_error_never_use_old_valid_input():
+    import threading,time
+    stream=Stream();now=time.monotonic();frame=np.zeros((16,8,3),np.uint8)
+    stream.frames.extend((now-.25+i/60,frame) for i in range(15))
+    with pytest.raises(RuntimeError,match='newly received'):
+        stream.wait_snapshot(.01,fresh=True)
+    def broken():
+        time.sleep(.01)
+        with stream.changed:
+            stream.error=ConnectionError('disconnected')
+            stream.changed.notify_all()
+    thread=threading.Thread(target=broken);thread.start()
+    try:
+        with pytest.raises(RuntimeError,match='disconnected'):
+            stream.wait_snapshot(1.,fresh=True)
+    finally:thread.join(timeout=1.)

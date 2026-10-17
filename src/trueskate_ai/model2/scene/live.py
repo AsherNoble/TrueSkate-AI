@@ -103,7 +103,7 @@ def run(args):
             def choose(directory):
                 nonlocal observation, observation_error, observation_failed
                 try:
-                    frames,times,native=stream.wait_snapshot(1.)
+                    frames,times,native=stream.wait_snapshot(1.,fresh=True)
                 except Exception:
                     observation_failed=True
                     observation_error=stream.diagnostics()

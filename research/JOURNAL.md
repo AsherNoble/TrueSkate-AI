@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-17 — Resume with newly received observations (SCENE-POLICY-20261017)
+
+- **Ran:** stream/attempt tests: 19 passed; resumed owned loopback Appium without restarting WDA; new raw heelflip source queued.
+- **Result:** acquisition now wakes on a newly decoded frame/error before the single prediction, instead of accepting an already aged buffered observation.
+- **Decision:** measure receive age live; keep the same sampler, one-second acquisition cap, 250 ms guard and no waits between gestures ([record](experiments/SCENE-POLICY-20261017.md)).
+
 ## 2026-10-17 — First learned sequence executes; usage-window handoff (SCENE-POLICY-20261017)
 
 - **Ran:** raw016 replay through faster transport; two separately reset/armed learned attempts, both sampled candidate5 naturally.
@@ -342,12 +348,3 @@ them. Link a record only when one exists. Current state lives in
   completed without leaving gameplay; four spots are visible in a preliminary
   frame review. Exact timing awaits operator inspection in the new viewer.
   [Record](experiments/M1-MULTITAP4-20260925.md).
-
-## 2026-09-25 — Five-touch vs single-touch calibration (labels pending)
-
-- Preregistered and red-teamed the comparison. 30 Los Angeles recordings were
-  captured (20 XR1, 10 XR2). XR1 had no start anomaly, so the gate pauses its
-  extension. One XR2 start anomaly (+6,056 ppm): B declined to anchor. A had 7
-  false alarms in 157.5 s of no-touch footage; B had none. B rejected 12/60 mid
-  markers (post-hoc cause: early upper-corner triggers). The blind 132-item
-  viewer is ready. [Record](experiments/M1-DIE5-COMPARE-20260925.md).
