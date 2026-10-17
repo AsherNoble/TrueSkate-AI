@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-17 — Repaired policy has valid complete candidates (SCENE-POLICY-20261017)
+
+- **Ran:** one approved v2 Modal run, same architecture/seed/data;27epochs, validation selects17; aggregate reservationUS$1.371904, not billing.
+- **Result:**48/48 candidate outputs valid, eight distinct complete sequences per scene; all8 heads best-fit some training episodes. Validation fit poorer and conditioning weak; no learned landing inferred.
+- **Decision:** use remaining ten learned slots on this separate checkpoint; preserve v1 and all previous failures. No further training run authorized ([record](experiments/SCENE-POLICY-20261017.md)).
+
 ## 2026-10-17 — Ordered onsets and intact training-example initialization (SCENE-POLICY-20261017)
 
 - **Ran:** approved v2 repair; eight initialized real-corpus heads compile; all21 unchanged observations load in both timing modes; full suite963passed/2skipped.
@@ -332,12 +338,3 @@ them. Link a record only when one exists. Current state lives in
 - All 120 labelled controls appeared 118–174 ms after WDA submission, and all
   gross errors earlier. A latency gate is preregistered for a held-out corpus
   test. [Record](experiments/M1-DIE5-R100-20260925.md).
-
-## 2026-09-25 — Two-finger XR2 visibility probe
-
-- The operator found no pair in the first viewer. Selenium `ActionChains` had
-  silently retained only the last pointer source, invalidating those recordings
-  as a two-finger test. A corrected two-source payload completed in three new
-  XR2 originals, and the operator saw two simultaneous marks in each. No
-  calibration method was adopted.
-  [Record](experiments/M1-MULTITAP-20260925.md).

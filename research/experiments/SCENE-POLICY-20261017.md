@@ -3,7 +3,7 @@
 Question: can Model1 labels from mixed human attempts train Model2 to generate complete live trick sequences?
 Result: raw replays land Hard Flip and Varial Kickflip (operator confirmed); Model2 has no identified trick in ten arms.
 Decision: the pipeline operates, but the learned multi-trick milestone remains unmet; preserve raw labels and all failed arms.
-Next: implement the approved ordered-onset/whole-example initialization repair, verify compatibility, then one bounded training run.
+Next: test the approved v2 checkpoint in the remaining ten learned slots; no further training run is authorized.
 Link: [execution evidence](../evidence/SCENE-POLICY-20261017/execution-summary.json), branch `codex/scene-policy`.
 
 ## Pipeline and contracts
@@ -62,7 +62,7 @@ Validation:23/48 candidate outputs invalid;2/6 sampled outputs invalid. Normal/b
 
 The unconstrained end-to-next-start gap can be more negative than the independently predicted duration, producing decreasing/negative onsets. Four of eight heads on a saved live scene are invalid, about35% probability mass. The decoder rejects them rather than clipping, reordering or resampling. Positive onset intervals could remove this structural failure while preserving overlapping gestures, but change timing targets/checkpoint semantics and require compatible version handling and retraining.
 
-## Live latency and ten learned arms
+## Live latency and v1 learned arms01–10
 
 | Learned result | Count | Evidence |
 |---|---:|---|
@@ -86,6 +86,10 @@ Full repository suite after v2:963passed,2skipped,11warnings. The initial sandbo
 
 Collection remains OFF. Isolated staging uses healthy WDA revision `ae50404aac12d9f8c41f6c3fa8776e97975eaef5` and an owned temporary loopback Appium4725. Main rig release189dfde and primary services stay untouched. Each replay/learned arm separately checks ownership, foreground, tunnel/attachments, recorder idle and XR1 geometry, then performs the operator-authorized reset with screenshot/menu/settle guards. XCTest recordings remain at most one minute.
 
-Operator approved the bounded follow-up: at most45minutes implementation plus one600s Modal run, same architecture/seed/data; ordered onset intervals and initialization from distinct complete training examples. Reserve approximately US$0.69 more (total≈US$1.38 ofUS$10). If valid distinct candidates improve, use remaining learned slots; otherwise stop new training and report. Implemented `scene_policy_v2`: positive onset intervals and deterministic farthest-first initialization of eight whole training sequences. All8 initialized real-corpus heads compile; old v1 checkpoint reload keeps original end-gap outputs. Three focused compatibility/initialization tests pass. Second training job has not launched. No corrected labels, split changes or silent checkpoint patching.
+Operator approved the bounded follow-up: at most45minutes implementation plus one600s Modal run, same architecture/seed/data; ordered onset intervals and initialization from distinct complete training examples. Reserve approximately US$0.69 more (total≈US$1.38 ofUS$10). If valid distinct candidates improve, use remaining learned slots; otherwise stop new training and report. Implemented `scene_policy_v2`: positive onset intervals and deterministic farthest-first initialization of eight whole training sequences. All8 initialized real-corpus heads compile; old v1 checkpoint reload keeps original end-gap outputs. Three focused compatibility/initialization tests pass. The single approved second training job completed; its result follows below. No corrected labels, split changes or silent checkpoint patching.
 
 Bulk originals, predictions, sidecars, caches, payloads, observations and videos stay ignored in `data/workshop-scene-demos-20261017/`, mirrored for rig attempts under `trueskate-evidence/SCENE-POLICY-20261017/`; their `INDEX.md` files identify artifacts. Human-confirmed verdicts and compact decision evidence are committed. No Model1 retraining, spin buttons, hardware work or continuous play was added.
+
+## Approved v2 result and next arms
+
+Second run `scene-20261017-raw-02` completes27epochs, validation selects17 (jointNLL1696.579; training258.809). [V2 summary](../evidence/SCENE-POLICY-20261017/training-summary-v2.json) records the same architecture/seed/raw data and explicit ordered-onset/whole-training-example initialization. All48 validation candidates compile, with eight distinct complete outputs per scene; training best-fit usage includes all8heads (largest6/15). This improves structural validity and available complete outputs; validation fit is poorer and normal/blank/shuffled NLL1696.579/1696.555/1696.583 shows weak scene dependence. No new landing claim. Aggregate reservationUS$1.371904, not billing. Proceed with the remaining ten individually reset/armed learned slots without forcing candidates; checkpoint v1 remains unchanged.

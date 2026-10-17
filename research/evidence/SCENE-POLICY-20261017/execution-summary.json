@@ -257,6 +257,7 @@
       "operator_outcome_review": "not_applicable",
       "category": "technical_failure",
       "agent_observation": "Aborted before trick touches on301ms input age",
+      "checkpoint": "scene-20261017-raw-01-training.pt",
       "candidate": 5,
       "inference_ms": 155.2757649915293,
       "input_age_before_inference_ms": null
@@ -275,6 +276,7 @@
       "native_frames": 3566,
       "heldout_middle_error_s": -0.006283466136650873,
       "calibration_error": null,
+      "checkpoint": "scene-20261017-raw-01-training.pt",
       "candidate": 5,
       "inference_ms": 151.74912801012397,
       "input_age_before_inference_ms": null,
@@ -289,6 +291,7 @@
       "trick_gestures_submitted": 0,
       "operator_outcome_review": "not_applicable",
       "category": "technical_failure",
+      "checkpoint": "scene-20261017-raw-01-training.pt",
       "candidate": 1,
       "inference_ms": 183.16998810041696,
       "input_age_before_inference_ms": null
@@ -302,6 +305,7 @@
       "trick_gestures_submitted": 0,
       "operator_outcome_review": "not_applicable",
       "category": "technical_failure",
+      "checkpoint": "scene-20261017-raw-01-training.pt",
       "candidate": 0,
       "inference_ms": 144.7518600616604,
       "input_age_before_inference_ms": null
@@ -320,6 +324,7 @@
       "native_frames": 3565,
       "heldout_middle_error_s": -0.001622923784321273,
       "calibration_error": null,
+      "checkpoint": "scene-20261017-raw-01-training.pt",
       "candidate": 5,
       "inference_ms": 143.9963859738782,
       "input_age_before_inference_ms": 21.26029902137816,
@@ -335,6 +340,7 @@
       "trick_gestures_submitted": 0,
       "operator_outcome_review": "not_applicable",
       "category": "technical_failure",
+      "checkpoint": "scene-20261017-raw-01-training.pt",
       "candidate": 1,
       "inference_ms": 177.9852210311219,
       "input_age_before_inference_ms": 21.803837968036532,
@@ -349,6 +355,7 @@
       "trick_gestures_submitted": 0,
       "operator_outcome_review": "not_applicable",
       "category": "technical_failure",
+      "checkpoint": "scene-20261017-raw-01-training.pt",
       "candidate": 1,
       "inference_ms": 154.62706610560417,
       "input_age_before_inference_ms": 19.178582937456667,
@@ -363,6 +370,7 @@
       "trick_gestures_submitted": 0,
       "operator_outcome_review": "not_applicable",
       "category": "rejected_prediction",
+      "checkpoint": "scene-20261017-raw-01-training.pt",
       "candidate": 6,
       "inference_ms": null,
       "input_age_before_inference_ms": null
@@ -376,6 +384,7 @@
       "trick_gestures_submitted": 0,
       "operator_outcome_review": "not_applicable",
       "category": "rejected_prediction",
+      "checkpoint": "scene-20261017-raw-01-training.pt",
       "candidate": 6,
       "inference_ms": null,
       "input_age_before_inference_ms": null
@@ -389,6 +398,7 @@
       "trick_gestures_submitted": 0,
       "operator_outcome_review": "not_applicable",
       "category": "rejected_prediction",
+      "checkpoint": "scene-20261017-raw-01-training.pt",
       "candidate": 4,
       "inference_ms": null,
       "input_age_before_inference_ms": null

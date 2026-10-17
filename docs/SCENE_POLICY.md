@@ -3,7 +3,7 @@
 `scene_policy_v2` is a manually armed, scene-only policy. It samples one of eight
 complete timed sequences; no requested trick, fixed gesture slots or independent
 coordinate noise. This is an integration prototype, not a demonstrated multi-trick
-player. Expert recordings and reviewed phone outcomes are still required.
+player. Thirty expert clips are integrated; learned multi-trick success remains unestablished.
 
 ## Recording and import
 

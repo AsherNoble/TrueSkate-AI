@@ -57,7 +57,7 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Model 2 scene policy** (unmerged `codex/scene-policy`, v1 trained; v2 ordered-onset/complete-example initialization implemented).
+- **Model 2 scene policy** (unmerged `codex/scene-policy`, v2 trained; v1 preserved).
   - In: six RGB frames at 207×448 and 30 Hz, spanning 167 ms, ending before
     the first labelled touch. No requested-trick or past-gesture input.
   - Out: eight possible complete sequences and scene-dependent probabilities.
@@ -111,7 +111,7 @@ phone records the video, and the known gesture becomes the label.
    without retraining. Join raw signals from 120-frame windows at stride 60 before
    decoding episodes. Flag out-of-support gestures; never shorten them to fit.
 3. **Learned execution remains blocked.** Two of first10 learned arms execute without a trick; five stale and three invalid.
-   Best epoch 38/48; probabilities almost constant and 2/6 validation samples invalid. One head averages opposite flicks (9/15 training examples). Operator confirms raw replay landings: Hard Flip and Varial Kickflip.
+   V2 epoch17/27:48/48 valid candidates and eight distinct outputs/scene, but poor validation fit/weak conditioning. V1 had23/48 invalid; a head averaged opposite flicks. Operator confirms raw Hard Flip/Varial Kickflip landings.
    At least two distinct landed behaviors is the initial multi-trick milestone.
 4. **WDA still delays separate gestures.** The one-shot scheduler starts its
    clock at first submission after inference; later requests wait for both their
@@ -133,7 +133,7 @@ phone records the video, and the known gesture becomes the label.
 5. Up to 20 learned attempts, manually reset/armed, one sampled complete sequence
    per arm, ≤20 s execution and no retry. Review actual behavior and outcome video.
 
-**Next:** finish bounded repertoire checks; retain ten learned slots for the approved ordered-onset/whole-example initialization repair. Raw replays land Hard Flip and Varial Kickflip (operator); other source transfers and learned modes remain weak. Keep 250 ms freshness; WDA intact.
+**Next:** exercise the remaining ten learned slots on approved v2; validity/diversity improved, outcomes unproven. Raw replays land Hard Flip and Varial Kickflip (operator); other source transfers and learned modes remain weak. Keep 250 ms freshness; WDA intact.
 No learned landing is established. The original kickflip control awaits an operator verdict.
 The 1,000-clip batch, Model 1 retraining, spin, continuous play, mid-trick replanning
 and hardware development are outside this sprint. Curved v1's data-gate decision
