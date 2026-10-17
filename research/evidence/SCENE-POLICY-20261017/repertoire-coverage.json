@@ -56,7 +56,9 @@
       "source_hud": "Heelflip",
       "included": true,
       "exclusion": null,
-      "raw_replays": [],
+      "raw_replays": [
+        "replay-08"
+      ],
       "exclusion_origin": null
     },
     {
@@ -116,7 +118,9 @@
       "source_hud": "Dolphin Flip",
       "included": true,
       "exclusion": null,
-      "raw_replays": [],
+      "raw_replays": [
+        "replay-09"
+      ],
       "exclusion_origin": null
     },
     {
@@ -160,7 +164,9 @@
       "source_hud": "Hard Flip",
       "included": true,
       "exclusion": null,
-      "raw_replays": [],
+      "raw_replays": [
+        "replay-11"
+      ],
       "exclusion_origin": null
     },
     {

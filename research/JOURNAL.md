@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-17 — Raw Hard Flip matches; learned candidate averages incompatible examples (SCENE-POLICY-20261017)
+
+- **Ran:** raw heelflip/Dolphin Flip/Hard Flip and a visual kickflip reference; learned03–06; full suite959passed/2skipped, latest scene suite79passed.
+- **Result:** raw Hard Flip HUD129 with stable upright return, calibration−7.7ms; operator verdict pending. Other references fail intended trick. Learned05 executes at202ms input age;03/04/06 abort stale. Candidate5 best-fits9/15 training examples including opposite flick directions.
+- **Decision:** keep replay separate from learned success. Matching live/cache memory layout saves~15ms; continue bounded repertoire checks. Do not blame Model1 for both raw/reference failures or claim multi-trick success ([record](experiments/SCENE-POLICY-20261017.md)).
+
 ## 2026-10-17 — Resume with newly received observations (SCENE-POLICY-20261017)
 
 - **Ran:** stream/attempt tests: 19 passed; resumed owned loopback Appium without restarting WDA; new raw heelflip source queued.
@@ -340,11 +346,3 @@ them. Link a record only when one exists. Current state lives in
   rejected (not human-checked). Red-team: self-consistency only, accuracy
   unproven; screen and fit gates tightened.
   [Record](experiments/M1-MULTIANCHOR-20260925.md).
-
-## 2026-09-25 — Four simultaneous XR2 touches
-
-- Removed the on-film single-touch control; sent four fingers at the corners
-  of a 66-logical-point square in three bounded recordings. All commands
-  completed without leaving gameplay; four spots are visible in a preliminary
-  frame review. Exact timing awaits operator inspection in the new viewer.
-  [Record](experiments/M1-MULTITAP4-20260925.md).
