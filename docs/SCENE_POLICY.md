@@ -157,8 +157,8 @@ Before the one prediction, acquisition may wait up to one second for a history
 that passes the unchanged temporal sampler. Transport errors stop immediately;
 no prediction or gesture is repeated. Failed acquisition is a technical failure.
 The 250 ms receive-age limit still applies at first submission. CPU inference uses
-four threads and a fused copy of the existing visual encoder, warmed before acquiring
-frames. Portable checkpoints and training architecture stay unchanged. Observation
+four threads and a fused copy of the existing visual encoder. Its five zero-frame
+warm-ups run immediately before fresh frame acquisition, after session setup. Portable checkpoints and training architecture stay unchanged. Observation
 and successful decision files are written after recording/timing stop; rejected
 decodes retain candidate output. Evidence-write errors are technical failures.
 Direct WDA requests run in process with a total connect/write/read deadline.

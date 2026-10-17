@@ -23,6 +23,19 @@ def xr1_config(appium_port=4723):
     return dict(next(d for d in DEVICES if d["name"] == "iPhone_XR"), appium_port=appium_port)
 
 
+def acquire_observation(stream, model, device):
+    """Warm before acquiring input, after potentially slow session setup.
+
+    These are the same five zero-frame warm-ups, not scene predictions. Waiting
+    for a newly received frame afterwards keeps all warm-up time out of input age.
+    """
+    if model is not None:
+        with torch.inference_mode():
+            for _ in range(5):
+                model(torch.zeros(1,6,3,448,207,device=device))
+    return stream.wait_snapshot(1., fresh=True)
+
+
 def run(args):
     from dotenv import load_dotenv
     from trueskate_ai.model1.trick import live
@@ -38,8 +51,6 @@ def run(args):
         model, checkpoint = load_checkpoint(args.checkpoint,args.device)
         provenance=checkpoint["provenance"]
         prepare_cpu_inference(model)
-        with torch.inference_mode():
-            for _ in range(5): model(torch.zeros(1,6,3,448,207,device=args.device))
     else:
         payload=read_json(args.replay)
         replay=Sequence.from_dict(payload["sequence"])
@@ -103,7 +114,7 @@ def run(args):
             def choose(directory):
                 nonlocal observation, observation_error, observation_failed
                 try:
-                    frames,times,native=stream.wait_snapshot(1.,fresh=True)
+                    frames,times,native=acquire_observation(stream,model,args.device)
                 except Exception:
                     observation_failed=True
                     observation_error=stream.diagnostics()

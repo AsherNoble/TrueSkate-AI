@@ -18,6 +18,26 @@ def test_live_snapshot_uses_same_sampler_and_rgb_conversion():
     with pytest.raises(RuntimeError,match='disconnected'):stream.snapshot()
 
 
+@pytest.mark.parametrize('learned', [True, False])
+def test_runtime_warmup_precedes_fresh_input_acquisition_without_consuming_scene(learned):
+    import torch
+    from trueskate_ai.model2.scene.live import acquire_observation
+    events=[];observation=object()
+    class Source:
+        def wait_snapshot(self, timeout, *, fresh):
+            assert (timeout,fresh)==(1.,True)
+            events.append('acquire')
+            return observation
+    def model(frames):
+        assert torch.is_inference_mode_enabled()
+        assert tuple(frames.shape)==(1,6,3,448,207)
+        assert not torch.count_nonzero(frames)
+        events.append('zero warmup')
+    actual=acquire_observation(Source(),model if learned else None,'cpu')
+    assert actual is observation
+    assert events==(['zero warmup']*5 if learned else [])+['acquire']
+
+
 class Clock:
     def __init__(self):self.t=0.;self.waits=[]
     def now(self):return self.t
