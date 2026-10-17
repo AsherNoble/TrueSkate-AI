@@ -51,3 +51,40 @@ def test_colliding_subframe_events_are_flagged_instead_of_aborting_import():
     assert 'nonpositive_refined_duration' in gestures[0]['flags']
     assert gestures[0]['times_ms'][-1]==17
     assert gestures[0]['release_s']>gestures[0]['onset_s']
+
+
+def test_short_clip_windows_emit_only_native_frames():
+    starts=window_starts(110)
+    assert starts==[0]
+    values={k:np.arange(120, dtype=float).reshape(120,1).repeat(2,axis=1)
+            if k=='xy' else np.arange(120,dtype=float)
+            for k in ('xy','contact','down','up')}
+    joined=join_windows([(0,values)],110)
+    assert len(joined['contact'])==110
+    assert joined['contact'][-1]==109
+    with pytest.raises(ValueError,match='two native frames'):
+        window_starts(1)
+
+
+def test_short_clip_inference_pads_context_not_emitted_frames(tmp_path,monkeypatch):
+    import cv2,torch
+    from trueskate_ai.model2.scene.labelling import infer_video
+    from trueskate_ai.model1.trick import model as trick_model
+    path=tmp_path/'short.mp4'
+    writer=cv2.VideoWriter(str(path),cv2.VideoWriter_fourcc(*'mp4v'),60,(32,64))
+    for i in range(110):writer.write(np.full((64,32,3),i,np.uint8))
+    writer.release()
+    class Model(torch.nn.Module):
+        def __init__(self,*args):super().__init__()
+        def forward(self,video,times):
+            assert video.shape==(1,120,3,288,128)
+            assert torch.equal(video[:,109:110].expand(-1,11,-1,-1,-1),video[:,109:])
+            assert torch.allclose(times[:,110:]-times[:,109:-1],torch.full((1,10),1/60),atol=1e-6)
+            values=torch.arange(120,dtype=torch.float32)[None]
+            return dict(xy=values[:,:,None].expand(-1,-1,2),contact=values,down=values,up=values)
+    monkeypatch.setattr(trick_model,'TrickModel',Model)
+    monkeypatch.setattr(torch,'load',lambda *args,**kwargs:dict(schema='model1_trick_v1',epoch=46,model={},config=dict(recipe=dict(base_channels=1),identity=dict(bundle='840aa6dba396c74100e79ff6274125b1972c8fe71c704c8c74a65f5a39de02ad'))))
+    signals=infer_video(path,tmp_path/'model.pt')
+    assert len(signals['times'])==len(signals['xy'])==110
+    assert signals['contact'][-1]==109
+    assert signals['times'][-1]==pytest.approx(109/60,abs=1e-6)

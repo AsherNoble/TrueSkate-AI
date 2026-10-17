@@ -106,7 +106,10 @@ def chosen_episode(raw_episode, review, view):
     correction = review.get("correction")
     if view == "assisted" and correction is not None:
         return {**raw_episode, **correction}, "assisted"
-    if review["verdict"] != "usable" or raw_episode["flags"]:
+    # Flags call for review; they are not unconditional vetoes after a
+    # reviewer has checked the complete attempt. Structural, safety and causal
+    # observation checks still run during dataset construction.
+    if review["verdict"] != "usable":
         return None, "raw"
     return raw_episode, "raw"
 

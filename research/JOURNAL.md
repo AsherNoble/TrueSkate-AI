@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-17 — Thirty expert attempts imported (SCENE-POLICY-20261017)
+
+- **Ran:** copied/renamed all 30 supplied clips unchanged into ignored session data; fixed epoch46 labelled ~100 s; full suite 925 passed, 2 skipped.
+- **Result:** 112 touches, 20 train/10 validation clips. Seven raw episodes fail path/history checks; all 30 need review.
+- **Decision:** keep source iPhone 11 provenance and padding flags for short clips 16/21. Usable review verdicts may admit warnings, subject to path/context checks; review before replay/training ([record](experiments/SCENE-POLICY-20261017.md)).
+
 ## 2026-10-17 — Scene-policy integration foundation (SCENE-POLICY-20261017)
 
 - **Ran:** repository suite: 922 passed, 2 skipped. Branch bug review plus rig CPU model-only benchmark at four threads.
@@ -353,15 +359,3 @@ them. Link a record only when one exists. Current state lives in
   only five requested positions brightening in each recording. The full grid
   was not delivered visibly; command duration varied from 7.6 to 30.5 s.
   [Record](experiments/M1-MULTITAP91-20260925.md).
-
-## 2026-09-24 — Replacement park top-up completed
-
-- The second bounded stage stopped at 4,052 XR1/Workshop and 3,809 XR2/Kansas
-  City strict clips. One operator-confirmed XR2/Skateboard GB segment added 12
-  audited clips, bringing that park to 2,020 including its 310-clip baseline.
-  Both recorders returned idle. The operator clarified that the
-  replacement should match aggregate park totals, not device-by-park cells;
-  Super Crown is the remaining park. After the operator loaded both XRs there,
-  two finite collectors started with separate targets of 1,150 and 860. Their
-  first segments passed strict audits with 10 and 12 accepted clips.
-  [Counts and audit](experiments/M1-RECOLLECT-20260922.md).

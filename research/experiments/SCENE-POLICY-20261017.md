@@ -1,9 +1,9 @@
 # Scene policy integration foundation
 
 **Question:** Can the mixed-trick scene-to-gesture path run offline, and what is its inference latency on the execution computer?
-**Result:** Repository suite: 922 passed, 2 skipped, 6 warnings, including optional clip IDs and behavior tags. The rig model-only latency fits under 250 ms, but the full freshness path has not been measured.
-**Decision:** Keep strict guards and use the 64-width, one-layer option as the live latency fallback. No phone attempts, footage, training or landings were run.
-**Next:** Import at least six complete Workshop attempt clips, assign clip IDs, review action labels/outcomes, then benchmark observation plus guard and start replay.
+**Result:** 30 operator clips (~100 s) imported; epoch46 predicts 112 touches. Seven sequences fail technical checks. Review, replay and training remain pending. Earlier suite: 922 passed, two skipped.
+**Decision:** Review raw labels/outcomes before replay/training. Keep strict guards and the 64-width, one-layer latency fallback. No phone attempts, training or landings yet.
+**Next:** Export the 30-clip review; replay usable raw examples across behaviors, then choose raw or explicitly corrected training labels.
 **Link:** [SYSTEM_MAP](../SYSTEM_MAP.md) · [scene policy workflow](../../docs/SCENE_POLICY.md)
 
 ## What ran
@@ -14,6 +14,18 @@ The intake assigns an ID to each complete attempt clip; a parent-session ID is o
 
 The execution host is an x86 CPU with MPS unavailable. With four CPU threads and six synthetic 207×448 RGB frames, width 128/two Transformer layers measured 176.55 ms median and 195.75 ms p95 over 20 runs. Width 64/one layer measured 155.26 ms median and 185.83 ms p95. These timings cover model inference only. They exclude frame decode/resizing, disk writes and the foreground guard; therefore they do not establish the end-to-end 250 ms receive-age check. The runtime aborts when that limit is exceeded.
 
-No footage was present. No Modal training spend, live phone attempt or trick outcome was recorded. The existing collection and rig protections remain active.
+At the foundation benchmark, no footage was present. No Modal training spend, live phone attempt or trick outcome was recorded. The existing collection and rig protections remain active.
 
 Branch bug review fixed browser drafts leaking between label runs with reused generated IDs, sidecar rows being applied by array order rather than episode ID, and malformed correction JSON silently exporting the previous correction. A JavaScript regression test exercises the shipped review page. Two-frame predicted contacts whose sub-frame endpoints coincide now keep their native observed span with explicit flags instead of crashing the import. No rig protections or model contracts changed.
+
+## Expert clip intake and labelling
+
+Operator supplied 30 clips from Downloads/Clips and requested copies inside the repository. Originals remain unchanged; ignored session folder `data/workshop-scene-demos-20261017/` contains `workshop-attempt-001.mp4` through `030.mp4`, with `intake.json` mapping every original filename and `INDEX.md` describing artifacts. Source confirmed by operator: iPhone 11, logical 375×812, exports 750×1624. This initial cohort totals 99.913 s; it does not meet the original ten-minute footage aim. No exact duplicate files; native PTS are monotonic at ~60 Hz, without >50 ms gaps. Header frame counts are unreliable; the decoder checks actual PTS counts.
+
+Clips 16 (110 native frames) and 21 (107) are shorter than the original two-second admission rule. Scene-only intake now accepts these via the existing end-frame padding used for inference windows. Only Model 1 context is padded; emitted signals, timestamps, review frames and Model 2 observations remain native. Both episodes carry `short_clip_padded_model1_context`. Model 1 training/loaders/artifacts and holdouts are untouched. Regression covers actual short-video decode and padded network input.
+
+Fixed epoch46 produces 112 touches, one complete proposed episode per clip, with 20 train and 10 validation clips. Every episode has a four-segment fit warning, six have a duration-support warning, and two have short-context warnings. These are review warnings, not quality approval. A reviewed usable verdict now admits unchanged raw sequences only after the existing structural/path/context checks; previously any flag vetoed the review decision. Regression verifies warnings stay in coverage and raw labels are unchanged.
+
+Technical precheck passes 23 episodes. Clips 1/21/28/29/30 lack history before the predicted first touch; clips 24/25 violate usable bounds/protected controls; clip 28 also has a moving segment collapsed by quantization. No repairs were applied. `labels-v1/intake-summary.json` records details beside raw signals and predicted sequences. The temporary review viewer is the next step; no training or replay is justified from technical validity alone.
+
+Intake regressions plus the full repository suite: 925 passed, two skipped, six existing warnings. Archive, public-safety and diff checks passed. The Luna max-effort intake audit confirmed timing, dimensions, no exact duplicates and the unreliable header counts. No phone gestures or cloud jobs ran.

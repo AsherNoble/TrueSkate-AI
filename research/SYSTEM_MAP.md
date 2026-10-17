@@ -66,13 +66,13 @@ phone records the video, and the known gesture becomes the label.
   - Loss scores each complete sequence jointly, including its counts and motion/
     hold choices, then mixes candidates. Initial scales: 2% position and 50 ms.
   - Separate versioned dataset/checkpoint formats; September Model 2 remains
-    available through its legacy entrypoints. The repository suite passed 922
+    available through its legacy entrypoints. The repository suite passed 925
     tests (two skipped). On the training server's x86 CPU (four threads),
     model-only median/p95 was
     177/196 ms at width 128/two layers and 155/186 ms at width 64/one layer.
     These exclude preprocessing, writes and foreground guards, so the 250 ms
-    live freshness limit remains unverified. No mixed footage or landing result
-    exists yet ([record](experiments/SCENE-POLICY-20261017.md)).
+    live freshness limit remains unverified. Thirty human clips are labelled;
+    review and landing results remain pending ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## Executors
 
@@ -102,10 +102,10 @@ phone records the video, and the known gesture becomes the label.
 
 ## What's blocking the end-to-end loop
 
-1. **Expert recordings are not made yet** (operator, 2026-10-17). Approved sprint:
-   about ten minutes of mixed non-spin flatground Workshop play. Each complete
-   attempt clip gets an intake ID and its own split. Model 2 sees six pre-touch
-   frames, including the board's starting motion; original session IDs aren't needed.
+1. **Thirty human Workshop clips imported** (2026-10-17): ~100 s on iPhone 11.
+   Model 1 proposes 112 touches; 20 clips train, 10 validate. Raw paths/context
+   pass technical checks in 23 clips; seven reject. All need gesture/outcome review.
+   Short clips 16/21 pad only Model 1 context; real frames/timestamps stay intact.
 2. **Trick Model 1 is rough.** Use MVP v0 128×288 epoch 46 for this sprint,
    without retraining. Join raw signals from 120-frame windows at stride 60 before
    decoding episodes. Flag out-of-support gestures; never shorten them to fit.
@@ -132,7 +132,7 @@ phone records the video, and the known gesture becomes the label.
 5. Up to 20 learned attempts, manually reset/armed, one sampled complete sequence
    per arm, ≤20 s execution and no retry. Review actual behavior and outcome video.
 
-**Next:** complete offline plumbing, then obtain and review the expert recordings.
+**Next:** review the 30 labelled attempts, then replay reviewed sequences across behaviors.
 No raw full-chain, assisted, or downstream-control landing result is established.
 The 1,000-clip batch, Model 1 retraining, spin, continuous play, mid-trick replanning
 and hardware development are outside this sprint. Curved v1's data-gate decision

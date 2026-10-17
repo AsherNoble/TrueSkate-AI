@@ -22,6 +22,9 @@ def label(args):
         if not groups:
             groups=[dict(onset_s=float(signals["times"][0]+1),end_s=float(signals["times"][-1]),sequence=None,
                          flags=["no_predicted_touches"])]
+        if len(signals["times"]) < 120:
+            for episode in groups:
+                episode["flags"].append("short_clip_padded_model1_context")
         for number,episode in enumerate(groups):
             episode.update(id=f"recording-{index:03d}-episode-{number:04d}",recording=row["id"])
             result["episodes"].append(episode)

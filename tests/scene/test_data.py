@@ -153,3 +153,16 @@ def test_review_server_native_frames_checked_export_and_shutdown(corpus,tmp_path
     thread.join(timeout=3)
     assert not thread.is_alive() and returned==[saved]
     assert json.loads(saved.read_text())==json.loads(review.read_text())
+
+
+def test_reviewed_warnings_do_not_silently_veto_raw_examples(corpus,tmp_path):
+    _,raw,review=corpus
+    value=json.loads(raw.read_text())
+    value['episodes'][0]['flags']=['short_clip_padded_model1_context','model1_four_segment_fit_inadequate']
+    write_json(raw,value)
+    original=raw.read_bytes()
+    data=build_dataset(raw,review,tmp_path/'reviewed-warnings')
+    assert len(data['episodes'])==3
+    assert data['episodes'][0]['provenance']=='raw'
+    assert data['coverage'][0]['flags']==value['episodes'][0]['flags']
+    assert raw.read_bytes()==original

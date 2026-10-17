@@ -15,8 +15,10 @@ kind, all preparation pushes, the whole attempt and landing/failure context.
 You do not need to supply IDs. Intake assigns each clip an ID and uses it as the
 split group. Model 2 sees six frames over the 167 ms before the first gesture, so
 the board's starting position and visible momentum are part of the scene it learns
-to respond to. This clip-level split tests behavior across new attempts. Each clip
-must contain at least 120 native frames (two seconds total).
+to respond to. This clip-level split tests behavior across new attempts. A second of lead-in is a useful buffer, not a hard requirement; Model 2 needs
+about 200 ms of real frames before the first touch. Prefer at least two seconds
+total; shorter clips repeat their last frame only for Model 1 inference context,
+with explicit review flags. Padding never becomes a real timestamp or Model 2 input.
 `single_attempt: true` keeps all predicted gestures in a clip together, without
 automatic idle-gap grouping.
 
@@ -70,6 +72,8 @@ emitted. Contact-run boundaries and >1 s idle-gap episode boundaries are review
 proposals. There is no four-gesture episode ceiling. Durations outside Model 1's
 50–600 ms support and inadequate four-segment fits remain flagged, never shortened.
 No detected touches produces an explicit unsupported review item, not a vanished clip.
+Flags remain in coverage. A checked usable verdict admits an unchanged raw prediction
+only if the sequence, path safety and causal observation checks also pass.
 
 ## Datasets, training and diagnostics
 

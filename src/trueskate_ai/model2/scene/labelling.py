@@ -17,15 +17,15 @@ def video_times(path):
                              "frame=best_effort_timestamp_time", "-of", "json", str(path)],
                             check=True, capture_output=True, text=True)
     times = np.array([float(f["best_effort_timestamp_time"]) for f in json.loads(result.stdout)["frames"]])
-    if (len(times) < 120 or not np.isfinite(times).all() or np.any(np.diff(times) <= 0)
+    if (len(times) < 2 or not np.isfinite(times).all() or np.any(np.diff(times) <= 0)
             or not 58 <= 1/np.median(np.diff(times)) <= 62 or np.max(np.diff(times)) > .05):
-        raise ValueError("need native ~60 Hz video, at least 120 frames, without large timing gaps")
+        raise ValueError("need native ~60 Hz video, at least two frames, without large timing gaps")
     return times
 
 
 def window_starts(length):
-    if length < 120:
-        raise ValueError("at least 120 native frames required")
+    if length < 2:
+        raise ValueError("at least two native frames required")
     # Final partial window is padded only for inference, never emitted as real data.
     return list(range(0, max(1, length-60), 60))
 
