@@ -1,8 +1,8 @@
 {
   "replay_cap": 20,
-  "replay_slots_used": 11,
+  "replay_slots_used": 12,
   "learned_cap": 20,
-  "learned_slots_used": 6,
+  "learned_slots_used": 7,
   "raw_attempts": [
     {
       "attempt": "replay-02",
@@ -119,16 +119,37 @@
       "status": "executed",
       "error": null,
       "trick_gestures_submitted": 3,
-      "operator_outcome_review": "pending",
-      "category": "executed_pending_operator_review",
+      "operator_outcome_review": "reviewed",
+      "category": "reviewed_landed",
       "source": "workshop-attempt-019",
-      "agent_observation": "Raw Hard Flip source: HARD FLIP HUD, score129, then upright stable board through8s; first visually matching raw source trick. Operator verdict pending.",
+      "agent_observation": "Raw Hard Flip source: HARD FLIP HUD, score129, then upright stable board through8s; first visually matching raw source trick. Operator confirms landed Hard Flip.",
       "calibration_accepted": true,
       "native_frames": 3566,
       "heldout_middle_error_s": -0.0077105035161508795,
       "calibration_error": null,
       "first_submission_receive_age_ms": 102.1743540186435,
-      "foreground_guard_ms": 78.6160679999739
+      "foreground_guard_ms": 78.6160679999739,
+      "behavior": "Hard Flip",
+      "outcome": "landed",
+      "reviewer": "operator"
+    },
+    {
+      "attempt": "replay-12",
+      "stage": "replay",
+      "provenance": "raw",
+      "status": "executed",
+      "error": null,
+      "trick_gestures_submitted": 3,
+      "operator_outcome_review": "pending",
+      "category": "executed_pending_operator_review",
+      "source": "workshop-attempt-008",
+      "agent_observation": "Raw source008 (provisional Laser Flip HUD) yields VARIAL HEELFLIP, score124, upright stable return; operator review pending.",
+      "calibration_accepted": true,
+      "native_frames": 3563,
+      "heldout_middle_error_s": 0.0003604034520670041,
+      "calibration_error": null,
+      "first_submission_receive_age_ms": 97.79983293265104,
+      "foreground_guard_ms": 50.440507009625435
     }
   ],
   "assisted_attempts": [
@@ -261,6 +282,20 @@
       "inference_ms": 177.9852210311219,
       "input_age_before_inference_ms": 21.803837968036532,
       "foreground_guard_ms": 49.592638039030135
+    },
+    {
+      "attempt": "learned-07",
+      "stage": "learned",
+      "provenance": "raw",
+      "status": "technical_failure",
+      "error": "RuntimeError: model input stale at first submission: 0.251s",
+      "trick_gestures_submitted": 0,
+      "operator_outcome_review": "not_applicable",
+      "category": "technical_failure",
+      "candidate": 1,
+      "inference_ms": 154.62706610560417,
+      "input_age_before_inference_ms": 19.178582937456667,
+      "foreground_guard_ms": 50.152112962678075
     }
   ],
   "control": {

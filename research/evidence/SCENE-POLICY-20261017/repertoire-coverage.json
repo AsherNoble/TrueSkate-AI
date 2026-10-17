@@ -67,7 +67,8 @@
       "included": true,
       "exclusion": null,
       "raw_replays": [
-        "replay-03"
+        "replay-03",
+        "replay-12"
       ],
       "exclusion_origin": null
     },

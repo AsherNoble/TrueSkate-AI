@@ -9,7 +9,7 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-10-17 — Raw Hard Flip matches; learned candidate averages incompatible examples (SCENE-POLICY-20261017)
 
 - **Ran:** raw heelflip/Dolphin Flip/Hard Flip and a visual kickflip reference; learned03–06; full suite959passed/2skipped, latest scene suite79passed.
-- **Result:** raw Hard Flip HUD129 with stable upright return, calibration−7.7ms; operator verdict pending. Other references fail intended trick. Learned05 executes at202ms input age;03/04/06 abort stale. Candidate5 best-fits9/15 training examples including opposite flick directions.
+- **Result:** raw Hard Flip HUD129 with stable upright return, calibration−7.7ms; operator confirms landed. Other references fail intended trick. Learned05 executes at202ms input age;03/04/06 abort stale. Candidate5 best-fits9/15 training examples including opposite flick directions.
 - **Decision:** keep replay separate from learned success. Matching live/cache memory layout saves~15ms; continue bounded repertoire checks. Do not blame Model1 for both raw/reference failures or claim multi-trick success ([record](experiments/SCENE-POLICY-20261017.md)).
 
 ## 2026-10-17 — Resume with newly received observations (SCENE-POLICY-20261017)
