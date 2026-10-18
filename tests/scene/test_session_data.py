@@ -133,3 +133,14 @@ def test_v2_review_server_edits_then_exports_without_erasing_old_rows(corpus,tmp
     saved=json.loads(__import__('pathlib').Path(exported['path']).read_text())
     assert saved['boundaries']==updated['boundaries']
     assert saved['prior_episodes']==updated['prior_episodes']
+
+
+def test_boundary_history_does_not_duplicate_unaffected_clip_reviews(corpus):
+    raw,prior=boundary_fixture(corpus)
+    report=template(raw,prior)
+    for _ in range(8):
+        report=edit_partition(raw,report,'ep-0',split_s=1.2)
+        first=next(e for e in effective_episodes(raw,report['boundaries']) if e['recording']=='0')
+        report=edit_partition(raw,report,first['id'],merge=True)
+    assert len(report['prior_episodes'])<12
+    assert sum(r['id']=='ep-1' for r in report['prior_episodes'])==1

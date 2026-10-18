@@ -111,8 +111,11 @@ def edit_partition(raw, review, episode_id, *, split_s=None, merge=False):
     if 'gesture_indices' not in ep: raise ValueError('no source gesture partition available')
     b=next(b for b in report['boundaries'] if b['recording']==ep['recording'])
     pos=b['groups'].index(ep['gesture_indices'])
+    affected={ep['id']}
     if merge:
         if pos+1>=len(b['groups']): raise ValueError('no following sequence in this clip')
+        following=next(e for e in episodes if e['recording']==ep['recording'] and e.get('gesture_indices')==b['groups'][pos+1])
+        affected.add(following['id'])
         b['groups'][pos:pos+2]=[b['groups'][pos]+b['groups'][pos+1]]
     else:
         values=gestures_for(raw)[ep['recording']]
@@ -121,5 +124,9 @@ def edit_partition(raw, review, episode_id, *, split_s=None, merge=False):
             raise ValueError('split must fall between complete gestures')
         group=b['groups'][pos];b['groups'][pos:pos+1]=[group[:cut],group[cut:]]
     # Membership changes produce new IDs and blank reviews; old rows stay retained.
-    report['prior_episodes']+=deepcopy(report['episodes'])
+    retained={json.dumps(r,sort_keys=True) for r in report['prior_episodes']}
+    for row in report['episodes']:
+        identity=json.dumps(row,sort_keys=True)
+        if row['id'] in affected and identity not in retained:
+            report['prior_episodes'].append(deepcopy(row));retained.add(identity)
     return template(raw,report)
