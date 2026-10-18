@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-18 — Repeating WDA player built; awaiting expanded clips (SCENE-PLAYER-20261018)
+
+- **Ran:** implemented persistent splits, cached labelling, whole-gesture review partitions, ACT/WAIT training and bounded session feedback;986passed/2skipped plus focused checks.
+- **Result:** v3 gate stays separate from eight complete sequence heads; WAIT has no touches/sequence loss. Calibration/error-stop/session tests pass; no new training or rig claim.
+- **Decision:** finish regression checks, then import the additional footage for the approved15min-total dataset and two-day/US$10 pass ([record](experiments/SCENE-PLAYER-20261018.md)).
+
 ## 2026-10-17 — Full pipeline exercised; learned reproduction still fails (SCENE-POLICY-20261017)
 
 - **Ran:**16replays and all20learned arms;2approved Modal runs; full963passed/2skipped, later focused23passed.
@@ -320,13 +326,4 @@ them. Link a record only when one exists. Current state lives in
 - A blind uniform 100-clip audit passed 100/100 within one displayed frame
   (97 exact), bounding bad clips below 3%.
 - Plan: top up ~1,480 good clips and audit a fresh 100.
-  [Record](experiments/M1-CORPUS-AUDIT-20260927.md).
-
-## 2026-09-27 — 13,100 good-label manifest passes final audit
-
-- A settle-wait top-up on release `080bb97` collected 722 clips (Los Angeles
-  331). All passed `corpus-screen-v1`, against 47% for Los Angeles before.
-- `park-mix` built `model1_linear_good13100_20260927` with the 80.05% corpus's
-  exact park counts.
-- A fresh blind 100-clip audit passed 100/100, all exact.
   [Record](experiments/M1-CORPUS-AUDIT-20260927.md).

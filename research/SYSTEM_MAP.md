@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-10-17. Read this page first: what we're building, how the parts
+Updated 2026-10-18. Read this page first: what we're building, how the parts
 connect, what's blocking and the decision in front of you. Numbers link to their
 records; `[unsure]` marks the unchecked; unmerged work is named in plain text.
 
@@ -57,10 +57,10 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Model 2 scene policy** (unmerged `codex/scene-policy`, v2 trained; v1 preserved).
+- **Model 2 scene policy** (unmerged `codex/scene-policy`: v2 trained, v3 built but untrained).
   - In: six RGB frames at 207×448 and 30 Hz, spanning 167 ms, ending before
     the first labelled touch. No requested-trick or past-gesture input.
-  - Out: eight possible complete sequences and scene-dependent probabilities.
+  - Out: eight possible complete sequences and scene-dependent probabilities; v3 adds ACT/WAIT.
     Sample one candidate for the whole attempt; never combine heads. Gesture and
     segment counts come from the reviewed corpus; paths retain curves and pauses.
   - Loss scores each complete sequence jointly, including its counts and motion/
@@ -119,26 +119,25 @@ phone records the video, and the known gesture becomes the label.
    Reject unsafe/pixel-collapsed sequences before touching. Abort if newest model
    input is over 250 ms old at first submission (receive age, not capture latency).
 
-## Approved five-day integration (2026-10-17)
+## Approved repeating WDA player (2026-10-18)
 
-1. Shared timed-sequence interface, direct WDA compiler, one-shot runner and
-   offline tests. Benchmark width 128/two layers; width 64/one layer only if needed.
-2. Label/review every demonstrated behavior; split complete attempt clips before
-   extracting episodes. Board momentum is part of the scene input.
-3. Up to 20 replays across the repertoire. Compare raw and manual reconstructions
-   for failures; use the existing known-good kickflip with its original scheduling
-   as an execution control. Do not infer label failure when both reconstructions fail.
-4. Train one architecture/seed, batch 8, AdamW 3e-4, ≤100 epochs, patience 10;
-   select on validation joint likelihood. Cloud training spend ≤US$10 total.
-5. Up to 20 learned attempts, manually reset/armed, one sampled complete sequence
-   per arm, ≤20 s execution and no retry. Review actual behavior and outcome video.
-
-**Next recommendation:** preserve proven complete paths while first learning scene selection; measure later coordinate adjustments against outcome tolerance. A new tranche needs approval. Raw replays land Hard Flip/Varial Kickflip; Model2 drifts up to8.5% from a working sequence.
-No learned milestone. The failed Kickflip becoming an Ollie is not credited. HardFlip source019 is validation-only, never used in training.
-The 1,000-clip batch, Model 1 retraining, spin, continuous play, mid-trick replanning
-and hardware development are outside this sprint. Curved v1's data-gate decision
-remains in its separate session. The hand interface remains normalized; XR testing
-will not establish hand compatibility.
+- Two-day refinement; 15 minutes of mixed human clips total, including the original30.
+  Up to US$10 additional cloud spend, at most two training runs; no new footage supplied yet.
+- Keep generated complete sequences and observe again between them. V3 adds ACT/WAIT;
+  six-frame input and eight-candidate joint likelihood stay. WAIT has no gesture loss.
+- Incremental import preserves old splits/reviews; cached Model1 loads once per job.
+  Whole-gesture split/merge sidecars and reviewed gameplay ranges support longer clips.
+  Flagged clips plus a deterministic10% clean sample require human review; provenance stays explicit.
+- Bounded session controller retains stream/model; resets initially, after three sequences,
+  or ten seconds of WAIT. Three calibration periods remain reserved; no retry after errors.
+  Each recording stays under one minute; the new tranche allows30minutes active rig time.
+- Implementation passes986repository tests/2skipped and later focused checks; no new training or rig result yet.
+  The next blocker is the additional expert footage, then training and real session verification.
+  [Build record](experiments/SCENE-PLAYER-20261018.md).
+- Raw HardFlip/VarialKickflip replay landings remain useful diagnostics. No learned milestone
+  is established. Model2 previously moved one working path8.5%; compare intact outputs and
+  try the approved lower coordinate/timing learning rate only if the first scaled run warrants it.
+- Model1 retraining, spin buttons, park navigation, mid-trick replanning and the hand are outside this pass.
 
 ## Parked
 

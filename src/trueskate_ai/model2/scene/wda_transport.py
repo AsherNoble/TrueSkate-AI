@@ -134,11 +134,11 @@ async def _response(reader):
     return status, body
 
 
-async def _exchange(port, body):
+async def _exchange(port, body, method="POST", path=_PATH):
     writer = None
     try:
         reader, writer = await asyncio.open_connection("127.0.0.1", port, limit=_HEADER_LIMIT)
-        request = (f"POST {_PATH} HTTP/1.1\r\n"
+        request = (f"{method} {path} HTTP/1.1\r\n"
                    f"Host: 127.0.0.1:{port}\r\n"
                    "Content-Type: application/json\r\n"
                    f"Content-Length: {len(body)}\r\n"
@@ -155,8 +155,8 @@ async def _exchange(port, body):
                 pass
 
 
-def direct_submit(base, payload, timeout):
-    """Send one WDA gesture POST with one total connect/write/read deadline."""
+def _json_request(base, body, timeout, *, method="POST", path=_PATH):
+    """One bounded loopback HTTP exchange; no retries."""
     port = _loopback_endpoint(base)
     if isinstance(timeout, bool):
         raise ValueError("positive finite total timeout required")
@@ -166,9 +166,8 @@ def direct_submit(base, payload, timeout):
         raise ValueError("positive finite total timeout required") from exc
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("positive finite total timeout required")
-    body = json.dumps(payload).encode("utf-8")
     try:
-        status, response_body = asyncio.run(asyncio.wait_for(_exchange(port, body), timeout=timeout))
+        status, response_body = asyncio.run(asyncio.wait_for(_exchange(port, body, method, path), timeout=timeout))
     except asyncio.TimeoutError as exc:
         raise TimeoutError(f"direct WDA request exceeded total timeout of {timeout:g}s") from exc
     if not 200 <= status < 300:
@@ -180,3 +179,15 @@ def direct_submit(base, payload, timeout):
     if not isinstance(response, dict):
         raise RuntimeError("direct WDA response JSON must be an object")
     return response
+
+
+def direct_submit(base, payload, timeout):
+    """Send one WDA gesture POST with one total connect/write/read deadline."""
+    return _json_request(base,json.dumps(payload).encode('utf-8'),timeout)
+
+
+def direct_get(base,path,timeout=.5):
+    """Bound session status checks so they cannot consume calibration reserves."""
+    if not isinstance(path,str) or not path.startswith('/') or not path.isascii() or any(ord(c)<=32 for c in path) or len(path)>512:
+        raise ValueError('safe absolute HTTP path required')
+    return _json_request(base,b'',timeout,method='GET',path=path)

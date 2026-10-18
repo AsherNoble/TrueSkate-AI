@@ -12,6 +12,7 @@ from .sequence import Gesture, Sequence
 from .observation import FRAME_COUNT, HEIGHT, WIDTH
 
 CHECKPOINT_SCHEMA = "scene_policy_v2"
+ACTION_CHECKPOINT_SCHEMA = "scene_policy_v3"
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class Config:
     coordinate_scale: float = .02
     timing_scale_s: float = .05
     timing_mode: str = "onset_interval"
+    action_gate: bool = False
 
     def __post_init__(self):
         if self.max_gestures < 1 or not 1 <= self.max_segments <= 14:
@@ -54,6 +56,7 @@ class Policy(nn.Module):
         self.coordinates = nn.Linear(d, k*g*(s+1)*2)
         self.duration = nn.Linear(d, k*g*s)
         self.gaps = nn.Linear(d, k*max(0, g-1)) if g > 1 else None
+        self.action_gate = nn.Linear(d, 1) if cfg.action_gate else None
         nn.init.constant_(self.duration.bias, -2.3)  # ~96 ms; train in seconds
 
     def forward(self, frames):
@@ -67,12 +70,16 @@ class Policy(nn.Module):
         gaps = self.gaps(scene).reshape(b, k, g-1) if g > 1 else scene.new_empty(b, k, 0)
         if self.cfg.timing_mode == "onset_interval":
             gaps = F.softplus(gaps)
-        return dict(mixture=self.mixture(scene), count=self.count(scene).reshape(b, k, g),
-                    segments=self.segments(scene).reshape(b, k, g, s),
-                    moving=self.moving(scene).reshape(b, k, g, s),
-                    coordinates=self.coordinates(scene).reshape(b, k, g, s+1, 2).sigmoid(),
-                    duration=F.softplus(self.duration(scene).reshape(b, k, g, s))+.001,
-                    gaps=gaps)
+        prediction = dict(mixture=self.mixture(scene), count=self.count(scene).reshape(b, k, g),
+                          segments=self.segments(scene).reshape(b, k, g, s),
+                          moving=self.moving(scene).reshape(b, k, g, s),
+                          coordinates=self.coordinates(scene).reshape(b, k, g, s+1, 2).sigmoid(),
+                          duration=F.softplus(self.duration(scene).reshape(b, k, g, s))+.001,
+                          gaps=gaps)
+        if self.action_gate is not None:
+            # One scene-level logit, separate from the per-candidate sequence outputs.
+            prediction["act_logit"] = self.action_gate(scene).squeeze(-1)
+        return prediction
 
 
 def encode(sequence, cfg):
@@ -182,14 +189,38 @@ def component_log_prob(pred, target, cfg):
 
 
 def joint_loss(pred, target, cfg):
+    # WAIT observations train the scene-level gate, but do not describe a sequence.
+    # Keep their padded/reference targets entirely out of the sequence likelihood.
+    if "act" in target:
+        active = target["act"].reshape(-1) >= .5
+        if not bool(active.any()):
+            return pred["mixture"].sum()*0
+        if not bool(active.all()):
+            indices = active.nonzero(as_tuple=False).flatten()
+            pred = {key: value.index_select(0, indices) for key, value in pred.items()}
+            target = {key: (value.index_select(0, indices)
+                            if torch.is_tensor(value) and value.ndim and value.shape[0] == len(active)
+                            else value)
+                      for key, value in target.items()}
     return -torch.logsumexp(pred["mixture"].log_softmax(-1)+component_log_prob(pred, target, cfg), -1).mean()
+
+
+def action_gate_loss(pred, target):
+    """Binary cross-entropy for the separate scene-level ACT/WAIT decision."""
+    if "act_logit" not in pred or "act" not in target:
+        raise ValueError("action-gated prediction and ACT/WAIT targets are required")
+    logits = pred["act_logit"].reshape(-1)
+    labels = target["act"].to(device=logits.device, dtype=logits.dtype).reshape(-1)
+    if logits.shape != labels.shape or not bool(torch.isfinite(labels).all()) or bool(((labels < 0) | (labels > 1)).any()):
+        raise ValueError("ACT/WAIT targets must be finite values in [0, 1]")
+    return F.binary_cross_entropy_with_logits(logits, labels)
 
 
 def decode_candidate(pred, cfg, candidate, batch=0):
     """Use only one candidate's structure and coordinates; reject invalid output downstream."""
     def array(key):
         return pred[key][batch, candidate].detach().cpu().numpy()
-    if not all(np.isfinite(array(key)).all() for key in pred if key != "mixture"):
+    if not all(np.isfinite(array(key)).all() for key in pred if key not in ("mixture", "act_logit")):
         raise ValueError("nonfinite candidate output")
     n = int(array("count").argmax())+1
     segments, moving = array("segments").argmax(-1)+1, array("moving") >= 0
@@ -216,8 +247,33 @@ def sample(pred, cfg, generator=None):
     return selected, probabilities[0].detach().cpu().tolist(), decode_candidate(pred, cfg, selected)
 
 
+def sample_action(pred, cfg, generator=None, *, threshold=.5):
+    """Return the ACT/WAIT decision separately from the sampled sequence candidate.
+
+    WAIT rows return no candidate or sequence. For ACT, the existing mixture
+    sampler supplies one complete sequence; the gate is never treated as a head.
+    """
+    if not cfg.action_gate or "act_logit" not in pred:
+        raise ValueError("sample_action requires an action-gated policy")
+    if not 0 <= threshold <= 1:
+        raise ValueError("action threshold must be in [0, 1]")
+    probability = float(pred["act_logit"][0].sigmoid().detach().cpu())
+    if not math.isfinite(probability): raise ValueError("nonfinite ACT probability")
+    if probability <= threshold:
+        return dict(act=False, act_probability=probability, candidate=None,
+                    candidate_probabilities=None, sequence=None)
+    candidate, probabilities, sequence = sample(pred, cfg, generator)
+    return dict(act=True, act_probability=probability, candidate=candidate,
+                candidate_probabilities=probabilities, sequence=sequence)
+
+
 def save_checkpoint(path, model, *, epoch, validation, provenance):
-    torch.save(dict(schema=CHECKPOINT_SCHEMA, config=asdict(model.cfg), model=model.state_dict(),
+    config = asdict(model.cfg)
+    schema = ACTION_CHECKPOINT_SCHEMA if model.cfg.action_gate else CHECKPOINT_SCHEMA
+    if not model.cfg.action_gate:
+        # Keep the serialized v2 config byte-for-byte in its old shape.
+        config.pop("action_gate", None)
+    torch.save(dict(schema=schema, config=config, model=model.state_dict(),
                     epoch=epoch, validation=validation, provenance=provenance,
                     observation=dict(frames=FRAME_COUNT, hz=30, width=WIDTH, height=HEIGHT)), path)
 
@@ -225,15 +281,22 @@ def save_checkpoint(path, model, *, epoch, validation, provenance):
 def load_checkpoint(path, device="cpu"):
     data = torch.load(path, map_location="cpu", weights_only=True)
     schema = data.get("schema")
-    if schema not in ("scene_policy_v1", CHECKPOINT_SCHEMA):
+    if schema not in ("scene_policy_v1", CHECKPOINT_SCHEMA, ACTION_CHECKPOINT_SCHEMA):
         raise ValueError("not a scene policy checkpoint; old Model 2 requires its legacy runner")
     if data.get("observation") != dict(frames=FRAME_COUNT, hz=30, width=WIDTH, height=HEIGHT):
         raise ValueError("checkpoint observation contract differs")
     config = dict(data["config"])
     if schema == "scene_policy_v1":
+        if config.get("action_gate", False):
+            raise ValueError("v1 checkpoint cannot declare an action gate")
         config["timing_mode"] = "end_gap"
     elif "timing_mode" not in config:
-        raise ValueError("v2 checkpoint must declare its timing parameterization")
+        raise ValueError("scene policy checkpoint must declare its timing parameterization")
+    if schema == ACTION_CHECKPOINT_SCHEMA:
+        if config.get("action_gate") is not True:
+            raise ValueError("v3 checkpoint must declare an action gate")
+    elif config.get("action_gate", False):
+        raise ValueError("v1/v2 checkpoint cannot declare an action gate")
     model = Policy(Config(**config))
     model.load_state_dict(data["model"])
     return model.to(device).eval(), data

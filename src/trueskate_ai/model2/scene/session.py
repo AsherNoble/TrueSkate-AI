@@ -1,0 +1,98 @@
+"""Finite feedback between complete sequences, never between their gestures."""
+from dataclasses import dataclass, field
+import time
+from .execution import execute
+from .sequence import compile_sequence, MAX_EXECUTION_S
+from trueskate_ai.research.linear_speed_probe import deadline_sleep
+
+
+@dataclass
+class Controller:
+    choose: object
+    submit: object
+    guard: object
+    reset: object
+    stream_error: object
+    clock: object = time.monotonic
+    sleep: object = deadline_sleep
+    decisions: list = field(default_factory=list)
+    resets: list = field(default_factory=list)
+    since_reset: int = 0
+    waiting_since: float | None = None
+
+    def play_window(self, directory, deadline, gestures):
+        """Reserve the full 20 s request budget before admitting any ACT.
+
+        A late/blocked prediction is retained as deferred, never resampled to fit.
+        Unexpected request overruns stop the session; calibration is never touched
+        while an execution is in progress.
+        """
+        self.waiting_since = None  # calibration interruption isn't learned WAIT
+        while self.clock() < deadline-5.:
+            if self.stream_error() is not None:
+                raise RuntimeError(f'stream failed: {self.stream_error()}')
+            if self.since_reset >= 3 or (self.waiting_since is not None and self.clock()-self.waiting_since >= 10):
+                if deadline-self.clock()<11: break
+                reason='three_sequences' if self.since_reset>=3 else 'ten_seconds_wait'
+                row=dict(reason=reason,started_s=self.clock());self.resets.append(row)
+                self.reset(directory, row)
+                row['returned_s']=self.clock();self.since_reset=0;self.waiting_since=None
+            if self.clock() >= deadline-5.: break
+            # choose acquires a fresh observation and checks ownership before inference.
+            try:
+                sequence,received,decision=self.choose(directory)
+            except BaseException as exc:
+                self.decisions.append(dict(status='rejected_prediction' if isinstance(exc,ValueError) else 'observation_error',
+                    decided_s=self.clock(),error=f'{type(exc).__name__}: {exc}'))
+                raise
+            row=dict(decision,decided_s=self.clock(),status='wait' if sequence is None else 'selected')
+            self.decisions.append(row)
+            if sequence is None:
+                if self.stream_error() is not None: raise RuntimeError('stream failed during WAIT')
+                if not 0 <= self.clock()-received <= .250: raise RuntimeError('WAIT input stale')
+                if self.waiting_since is None:self.waiting_since=self.clock()
+                self.sleep(min(.2,max(0.,deadline-self.clock())))
+                continue
+            compile_sequence(sequence)  # reject even when the selected ACT cannot fit
+            # Includes a half-second allowance for the final foreground guard.
+            if self.clock()+MAX_EXECUTION_S+.5 > deadline:
+                row['status']='deferred_for_calibration'
+                break
+            self.waiting_since=None
+            sequence_index=sum(d.get('status')=='executed' for d in self.decisions)
+            begin=len(gestures)
+            row.update(status='executing',sequence_index=sequence_index,gesture_start=begin)
+            try:
+                execute(sequence,submit=self.submit,frame_received_s=received,
+                    stream_error=self.stream_error,guard=self.guard,clock=self.clock,sleep=self.sleep,
+                    events=gestures,deadline_s=deadline)
+            except BaseException as exc:
+                row.update(status='execution_error',error=f'{type(exc).__name__}: {exc}')
+                raise
+            finally:
+                for event in gestures[begin:]:event['sequence_index']=sequence_index
+                row['gesture_end']=len(gestures)
+            row.update(status='executed',completed_s=self.clock())
+            self.since_reset+=1
+
+
+def time_allowance(root, *, clock=time.monotonic):
+    """Reserve setup/recording/retrieval time inside the already-held rig lock."""
+    from contextlib import contextmanager
+    from pathlib import Path
+    from .data import read_json,write_json
+    @contextmanager
+    def allowance():
+        path=Path(root)/'session-time-budget.json'
+        ledger=read_json(path) if path.exists() else dict(cap_s=1800.,reservations=[])
+        if ledger['cap_s']!=1800.:raise ValueError('approved session time cap must remain 30 minutes')
+        if sum(r['charged_s'] for r in ledger['reservations'])+90 > 1800:
+            raise ValueError('30-minute active rig budget exhausted')
+        row=dict(reserved_s=90.,charged_s=90.,status='started')
+        ledger['reservations'].append(row);write_json(path,ledger)
+        start=clock()
+        try:yield
+        finally:
+            row.update(elapsed_s=clock()-start,charged_s=max(90.,clock()-start),status='finished')
+            write_json(path,ledger)
+    return allowance()

@@ -177,3 +177,62 @@ Reports separate `replay`, `learned`, and legacy `unknown` stages within each la
 provenance. Replay landings test label/executor transfer; only reviewed learned-stage
 landings count toward the Model 2 full-chain milestone. Missing stage is never
 assumed to mean learned.
+
+## Repeating player refinement (v3, 2026-10-18)
+
+The approved next pass uses15minutes of human clips total, including the original30,
+up to two training runs and US$10 additional spend. Mixed clips may contain multiple
+tricks, pushes and pauses. The new policy is built but not yet trained.
+
+Use a new evidence root for this pass; leave the original sprint ledger/artifacts intact:
+
+```sh
+python scripts/model2/scene_policy.py import-clips --folder /absolute/new-clips --out /absolute/evidence/SCENE-PLAYER-20261018/intake --previous-recordings /absolute/old-labels/recordings.json
+python scripts/model2/scene_policy.py label --recordings /absolute/evidence/SCENE-PLAYER-20261018/intake/recordings.json --previous-labels /absolute/old-labels/raw.json --checkpoint /absolute/epoch-046.pt --out /absolute/evidence/SCENE-PLAYER-20261018/labels
+python scripts/model2/scene_policy.py review --raw /absolute/evidence/SCENE-PLAYER-20261018/labels/raw.json --sidecar /absolute/old-labels/review.json
+python scripts/model2/scene_policy.py build --raw /absolute/evidence/SCENE-PLAYER-20261018/labels/raw.json --review /absolute/new-review.json --out /absolute/session-data --session-data
+python scripts/model2/train_scene_modal.py --dataset /absolute/session-data/dataset.json --sprint-root /absolute/evidence/SCENE-PLAYER-20261018/cloud --run scaled-01 --small --max-seconds 1800
+```
+
+Import skips exact duplicate attempts and persists splits. `label --resume` reopens
+an interrupted output with the same manifest/checkpoint; `--cache` can share a Model1
+inference cache between jobs. Prior labels/reviews remain available; Model1 loads once
+for newly inferred clips. Review servers remain temporary; do not open a browser
+without the operator's desktop authorization.
+
+Review now supports whole-gesture split/merge at native timestamps. Changed groups
+need new reviews; original predictions and prior sidecars remain. Flagged source clips
+and a deterministic10% of clean clips require human review. Clean unchecked labels
+retain that provenance. Mark inspected gameplay intervals for WAIT training; never
+include menus or uncertain action regions. Source outcomes are still absent.
+
+`scene_dataset_v2` trains `scene_policy_v3`: a scene-level ACT/WAIT gate plus eight
+complete sequence candidates. Training balances ACT/WAIT; only ACT receives sequence
+loss. Validation ACT likelihood selects checkpoints; gate confusion/BCE and intact-path
+errors are separate diagnostics. A justified second run uses `--continuous-lr 0.00003`;
+keep the same data/seed. The new ledger caps two jobs and US$10, with no automatic retries.
+
+On the rig, benchmark with `benchmark --small --action-gate --gestures G --segments S`
+using the actual corpus capacity before live deployment. Then invoke one bounded session:
+
+```sh
+python scripts/model2/scene_policy.py session --checkpoint /absolute/v3-best.pt --root /absolute/evidence/SCENE-PLAYER-20261018/sessions --env-file /absolute/runtime/.env --arm-note 'Workshop ready; bounded session authorized' --settings-note 'Current camera and trail settings'
+python scripts/model2/scene_policy.py verify-attempt --attempt /absolute/session-dir
+python scripts/model2/scene_policy.py trim-session --session-dir /absolute/session-dir
+```
+
+The session retains the model and stream, observes again between complete sequences,
+and chooses WAIT when ACT probability≤0.5. No candidate is sampled for WAIT. Reset is
+a deterministic controller action, initially/after3sequences/10sWAIT, with screenshot,
+ownership, foreground and3s settling checks. Calibration uses the original markers.
+A sequence needs the full20s request allowance plus0.5s guard margin before the next
+reserved period; otherwise it is retained as deferred and the controller waits for
+calibration. This conservative admission leaves some idle time. Each invocation stops
+before one minute; all sessions share one root with90second setup/recording/retrieval reservations against30minutes active rig time.
+Errors stop the session; there are no automatic retries or collection services.
+
+After verification, trims go in `sequence-000/`, etc. Save each reviewed outcome beside
+its clip as `outcome.json`, with `behavior`, `outcome` and `reason`. Existing `report`
+counts those sequences separately and adds session WAIT/reset statistics. Open clips
+in QuickTime when asking the operator for outcomes. Gate/candidate diversity is not a
+landed trick; retain all failures and raw/assisted/control distinctions.

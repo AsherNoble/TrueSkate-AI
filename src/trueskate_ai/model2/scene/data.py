@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from pathlib import Path
 import filecmp
+import hashlib
 import json
 import random
 from trueskate_ai.research.audit_video import _decode_source_frames
@@ -34,18 +35,37 @@ def contaminated(path):
                or any((parent/marker).exists() for parent in path.parents) for marker in markers)
 
 
-def recordings(path):
+def recordings(path, previous=None):
     manifest = read_json(path)
     if manifest.get("schema") != RECORDINGS_SCHEMA:
         raise ValueError("scene_recordings_v1 required")
     rows = manifest["recordings"]
+    if previous is not None:
+        old = read_json(previous)["recordings"]
+        known = {str(Path(r["video"]).resolve()): r for r in old}
+        new = []
+        for row in rows:
+            key = str(Path(row["video"]).resolve())
+            if key in known:
+                original = known[key]
+                for field in ("id", "source_recording", "split"):
+                    if row.get(field) is not None and row[field] != original[field]:
+                        raise ValueError("existing clip identity/split cannot change")
+            else:
+                new.append(row)
+        rows = [dict(r) for r in old] + new
     if not rows:
         raise ValueError("at least one complete attempt clip required")
     # User-supplied clips are the default split unit; no parent-session ID is
     # required. The intake order assigns stable IDs in recordings.json.
+    used_ids = {r["id"] for r in rows if r.get("id")}
+    next_id = 1
     for index, row in enumerate(rows):
         if not row.get("id"):
-            row["id"] = f"clip-{index+1:04d}"
+            while f"clip-{next_id:04d}" in used_ids:
+                next_id += 1
+            row["id"] = f"clip-{next_id:04d}"
+            used_ids.add(row["id"])
         if not row.get("source_recording"):
             row["source_recording"] = row["id"]
     if len({r["id"] for r in rows}) != len(rows):
@@ -53,8 +73,22 @@ def recordings(path):
     groups = sorted({r["source_recording"] for r in rows})
     if len(groups) < 2:
         raise ValueError("at least two clip groups required for train/validation isolation")
-    random.Random(0).shuffle(groups)
-    validation = set(groups[:max(1, round(len(groups)/3))])
+    assignments = {}
+    for row in rows:
+        if row.get("split") is not None:
+            if row["split"] not in ("train", "validation"):
+                raise ValueError("invalid persisted split")
+            group = row["source_recording"]
+            if group in assignments and assignments[group] != row["split"]:
+                raise ValueError("persisted source group crosses splits")
+            assignments[group] = row["split"]
+    if not assignments:
+        random.Random(0).shuffle(groups)
+        validation = set(groups[:max(1, round(len(groups)/3))])
+        assignments = {g: "validation" if g in validation else "train" for g in groups}
+    else:
+        for group in groups:
+            assignments.setdefault(group, "validation" if int(hashlib.sha256(group.encode()).hexdigest()[:8], 16) % 3 == 0 else "train")
     seen = []
     for row in rows:
         source = Path(row["video"])
@@ -68,7 +102,7 @@ def recordings(path):
             if source.resolve() == Path(other["video"]).resolve() or filecmp.cmp(source, other["video"], shallow=False):
                 raise ValueError("duplicate source clip; import it once")
         seen.append(row)
-        row["split"] = "validation" if row["source_recording"] in validation else "train"
+        row["split"] = assignments[row["source_recording"]]
     return rows
 
 
@@ -115,11 +149,15 @@ def chosen_episode(raw_episode, review, view):
     return raw_episode, "raw"
 
 
-def build_dataset(raw_path, review_path, out, view="raw"):
+def build_dataset(raw_path, review_path, out, view="raw", *, session_data=False):
     if view not in ("raw", "assisted"):
         raise ValueError("view must be raw or assisted")
     raw = read_json(raw_path)
-    reviewed = validate_review(raw, read_json(review_path))
+    review = read_json(review_path)
+    if review.get("schema") == "scene_review_v2":
+        from .boundaries import prepare_review
+        raw, review = prepare_review(raw, review)
+    reviewed = validate_review(raw, review)
     reviews = {r["id"]: r for r in reviewed["episodes"]}
     sources = {r["id"]: r for r in raw["recordings"]}
     out = Path(out)
@@ -161,7 +199,7 @@ def build_dataset(raw_path, review_path, out, view="raw"):
                              observation_times=times[indices].tolist(), first_touch_s=first_touch,
                              episode_end_s=chosen["end_s"],
                              sequence=sequence.to_dict(), provenance=provenance,
-                             behavior=behavior))
+                             behavior=behavior, reviewer=review.get("reviewer", "human")))
             record.update(included=True, provenance=provenance)
         except (ValueError, OSError) as exc:
             record["excluded"] = str(exc)
@@ -173,20 +211,23 @@ def build_dataset(raw_path, review_path, out, view="raw"):
                     max_segments=max(len(g.path.points)-1 for s in sequences for g in s.gestures))
     manifest = dict(schema=DATASET_SCHEMA, view=view, capacity=capacity, episodes=rows, coverage=coverage,
                     raw=str(Path(raw_path).resolve()), review=str(Path(review_path).resolve()))
+    if session_data:
+        from .session_data import add_wait_examples
+        add_wait_examples(manifest, out, raw, read_json(review_path))
     validate_dataset(manifest, out)
     write_json(out/"dataset.json", manifest)
     return manifest
 
 
 def validate_dataset(manifest, root):
-    if manifest.get("schema") != DATASET_SCHEMA:
+    if manifest.get("schema") not in (DATASET_SCHEMA, "scene_dataset_v2"):
         raise ValueError("not a scene_dataset_v1 dataset")
     seen, sources, touches = set(), {}, set()
     for row in manifest["episodes"]:
         if row["id"] in seen or row["split"] not in ("train", "validation"):
             raise ValueError("duplicate episode or invalid split")
         seen.add(row["id"])
-        identity = (str(Path(row["source_video"]).resolve()), row["first_touch_s"])
+        identity = (str(Path(row["source_video"]).resolve()), row.get("decision_s", row.get("first_touch_s")))
         if identity in touches:
             raise ValueError("duplicate source episode")
         touches.add(identity)
@@ -198,8 +239,19 @@ def validate_dataset(manifest, root):
             raise ValueError("missing label provenance")
         if contaminated(row["source_video"]) or contaminated(Path(root)/row["observation"]):
             raise ValueError(".menu contamination marker")
-        if max(row["observation_times"]) >= row["first_touch_s"]:
+        observed=np.asarray(row['observation_times'],dtype=float)
+        if observed.shape!=(6,) or not np.isfinite(observed).all() or np.any(np.diff(observed)<0):
+            raise ValueError('invalid observation timestamps')
+        cutoff = row.get("decision_s", row.get("first_touch_s"))
+        if not np.isfinite(cutoff) or max(row["observation_times"]) >= cutoff:
             raise ValueError("observation contains labelled touch or future frames")
+        if manifest["schema"] == "scene_dataset_v2":
+            if row.get("kind") not in ("act", "wait") or row.get("reviewer") not in ("human", "agent", "unchecked"):
+                raise ValueError("v2 needs action kind and explicit review provenance")
+            if row["kind"] == "wait":
+                from .session_data import validate_wait_row
+                validate_wait_row(row)
+                continue
         encode(Sequence.from_dict(row["sequence"]), Config(**manifest["capacity"]))
 
 
@@ -208,7 +260,7 @@ class EpisodeDataset(Dataset):
         self.path = Path(path)
         self.manifest = read_json(path)
         validate_dataset(self.manifest, self.path.parent)
-        self.cfg = cfg or Config(**self.manifest["capacity"])
+        self.cfg = cfg or Config(**self.manifest["capacity"], action_gate=self.manifest["schema"] == "scene_dataset_v2")
         self.rows = [r for r in self.manifest["episodes"] if r["split"] == split]
         if not self.rows:
             raise ValueError(f"no reviewed {split} episodes")
@@ -226,4 +278,15 @@ class EpisodeDataset(Dataset):
             frames = data["frames"].copy()
         if frames.shape != (6, 3, 448, 207) or not np.isfinite(frames).all() or frames.min() < 0 or frames.max() > 1:
             raise ValueError("invalid observation cache")
-        return dict(frames=torch.from_numpy(frames), **encode(Sequence.from_dict(row["sequence"]), self.cfg))
+        if row.get("kind") == "wait":
+            from .sequence import Gesture
+            from trueskate_ai.sim.timed_waypoints import TimedWaypoints
+            dummy = Sequence((Gesture(0, TimedWaypoints(((.5,.5),(.5,.5)),(0,100))),))
+            target = encode(dummy, self.cfg)
+            for key in ("gesture_mask", "segment_mask", "coordinate_mask"):
+                target[key].zero_()
+        else:
+            target = encode(Sequence.from_dict(row["sequence"]), self.cfg)
+        if self.manifest["schema"] == "scene_dataset_v2":
+            target["act"] = torch.tensor(float(row["kind"] == "act"))
+        return dict(frames=torch.from_numpy(frames), **target)

@@ -1,0 +1,33 @@
+# Repeating Workshop WDA player — 2026-10-18
+
+Question: can the existing pipeline scale to mixed clips and repeated scene-driven play?
+Result: implementation and synthetic checks; additional expert footage has not arrived.
+Decision: prepare the full data/training/session path before spending or touching the rig.
+Next: import the remainder of the15min total, review, train, benchmark and run bounded sessions.
+Link: [workflow](../../docs/SCENE_POLICY.md); session branch `codex/scene-policy`.
+
+## Approved pass
+
+Operator approved a two-day refinement, up to US$10 additional cloud spend, and up to30minutes active rig testing. Expert clips total15minutes including the original30 (~100seconds); varied clips may contain multiple tricks, pushes and pauses. No source IDs or trick names required. Operator chose generated sequences, feedback between sequences and flagged-plus-10% review. Model1 stays fixed. Robotic hand, spin buttons, park navigation and mid-trick feedback remain outside scope.
+
+## Implementation
+
+Incremental import copies/renames clips and preserves persisted prior train/validation assignments. Label CLI can reuse old labels, load Model1 once and resume per-source inference caches tied to source stat/checkpoint bytes. Raw signals/gestures remain intact.
+
+V2 review sidecars partition complete chronological gestures without dropping, duplicating or cutting touches. Split/merge edits invalidate changed memberships and retain prior reviews. All flagged clips and a deterministic10% sample of clean clips require human review of every sequence; other clean rows may remain explicitly unchecked. Reviewed gameplay intervals admit WAIT examples; no source outcome field exists.
+
+`scene_dataset_v2` contains ACT and WAIT examples with separate review provenance. All source actions, including rejected/uncertain ones, block WAIT sampling. Observations remain causal six RGB207×448 frames. WAIT is sampled every200ms inside reviewed gameplay and away from clip endings/actions; no WAIT sequence loss. Epoch sampling pairs every ACT with one seeded WAIT example.
+
+`scene_policy_v3` adds one scene-level ACT logit to the existing eight-head whole-sequence policy. V1/v2 loaders and ungated outputs remain compatible. Training uses seed0, batch8, AdamW3e-4, at most100epochs/patience10, validation ACT joint likelihood for selection, gate confusion/BCE separately. The approved conditional second run lowers coordinate/timing learning rate to3e-5; other parameters stay3e-4. Wrapper enforces at most two reservations and US$10 total in the new tranche ledger.
+
+Session runner retains the model, stream and owned connection. WAIT submits no touch; ACT samples one complete candidate. It observes again between sequences and resets initially, after three sequences or after ten seconds of uninterrupted WAIT. Each reset checks foreground/ownership and a screenshot for blocking menus, uses the documented reset button and settles3seconds. Every error stops without retry.
+
+The existing0.5/28/57.5second calibration markers remain. Gameplay windows end at27/56.5seconds; admission reserves the full20second execution budget plus0.5seconds for the guard. Late selected sequences are recorded as deferred, never resampled to fit. This conservative first version may leave idle time before calibration. Requests additionally receive an absolute window deadline. The250ms input freshness check remains. Each recording is under one minute; the session ledger reserves90seconds for setup/recording/retrieval per invocation against30minutes active rig time. Partial sessions consume their reservation; overruns are charged in full.
+
+Session evidence retains exact model observations, gate/candidate probabilities, submitted payloads, decisions, resets and outcomes. Writes occur after recording. Calibrated sessions can be trimmed into per-sequence clips; each sequence gets an independent outcome sidecar and report row. Session waits/resets are counted separately from learned tricks.
+
+## Verification and current blocker
+
+Synthetic scene/data/loader checks pass, including one-epoch gated training and reload. Full regression suite:986passed/2skipped. Later final scene checks:107passed; deadline/status transport checks:34passed. Synthetic tests include gated training/reload, split/merge HTTP export and independent session outcome reporting. No cloud job, new training upload or phone touch has occurred in this pass. Only the original30 clips remain in Downloads/Clips; the additional-footage path is pending from the operator.
+
+Recommendation: use the expanded footage to train this pass; retain exact raw replay comparisons to identify Model2 drift separately from human-to-WDA transfer failures. Do not infer learned landings from candidate validity or old replay successes.

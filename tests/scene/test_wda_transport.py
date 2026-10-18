@@ -174,3 +174,22 @@ def test_direct_submit_total_timeout_covers_response_and_closes_connection(wda_s
 def test_direct_submit_only_accepts_loopback_http_root(base):
     with pytest.raises(ValueError, match="http://127.0.0.1"):
         direct_submit(base, {}, timeout=1.)
+
+
+def test_session_status_get_is_bounded_and_uses_no_body():
+    from trueskate_ai.model2.scene.wda_transport import direct_get
+    from http.server import BaseHTTPRequestHandler
+    class GetHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state.append((self.command,self.path))
+            body=b'{"value":true}'
+            self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
+        def log_message(self,*a):pass
+    state=[];server=ThreadingHTTPServer(('127.0.0.1',0),GetHandler)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    try:
+        base=f'http://127.0.0.1:{server.server_address[1]}'
+        assert direct_get(base,'/wda/activeAppInfo',1)=={'value':True}
+        assert state==[('GET','/wda/activeAppInfo')]
+        with pytest.raises(ValueError):direct_get(base,'/status\r\nInjected: x',1)
+    finally:server.shutdown();server.server_close();thread.join(timeout=1)

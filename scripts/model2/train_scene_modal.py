@@ -13,13 +13,13 @@ import re
 
 from trueskate_ai.model2.scene.data import EpisodeDataset, read_json, write_json
 from trueskate_ai.model1.curved.cloud import RATES
-from trueskate_ai.model2.scene.policy import CHECKPOINT_SCHEMA
+from trueskate_ai.model2.scene.policy import CHECKPOINT_SCHEMA, ACTION_CHECKPOINT_SCHEMA
 
 ROOT=Path(__file__).resolve().parents[2]
 CAP_USD=10.
 
 
-def reserve(root, run, seconds):
+def reserve(root, run, seconds, *, max_runs=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]+",run) or type(seconds) is not int or not 60<=seconds<=3600:
         raise ValueError("simple run id and 60–3600 second hard cap required")
     root=Path(root)
@@ -27,6 +27,8 @@ def reserve(root, run, seconds):
     ledger=root/'cloud-budget.json'
     previous=read_json(ledger) if ledger.exists() else dict(cap_usd=CAP_USD,reservations=[])
     if previous['cap_usd']!=CAP_USD:raise ValueError('sprint cap must remain US$10')
+    if max_runs is not None and len(previous['reservations'])>=max_runs:
+        raise ValueError('approved training-run allowance exhausted')
     if any(r['run']==run for r in previous['reservations']):raise ValueError('run already reserved; no implicit retry')
     total=sum(r['reserved_usd'] for r in previous['reservations'])+cost
     if not math.isfinite(total) or total>CAP_USD:raise ValueError('aggregate sprint reservation exceeds US$10')
@@ -37,6 +39,9 @@ def reserve(root, run, seconds):
 
 def execute(args):
     if not args.sprint_root.is_absolute():raise ValueError('absolute sprint evidence root required')
+    continuous_lr=getattr(args,'continuous_lr',3e-4)
+    if continuous_lr not in (3e-4,3e-5):raise ValueError('approved continuous learning rate required')
+    gated=read_json(args.dataset).get('schema')=='scene_dataset_v2'
     # Fully exercise both loaders before starting a paid job or uploading.
     for split in ('train','validation'):
         dataset=EpisodeDataset(args.dataset,split)
@@ -46,10 +51,10 @@ def execute(args):
     fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
     os.close(fd)
     try:
-        ledger=reserve(args.sprint_root,args.run,args.max_seconds)
+        ledger=reserve(args.sprint_root,args.run,args.max_seconds,max_runs=2 if gated else None)
         import modal
         volume=modal.Volume.from_name('trueskate-models')
-        namespace=CHECKPOINT_SCHEMA.replace('_','-')
+        namespace=(ACTION_CHECKPOINT_SCHEMA if gated else CHECKPOINT_SCHEMA).replace('_','-')
         prefix=f'/{namespace}/{args.run}'
         with volume.batch_upload(force=False) as upload:
             upload.put_file(str(args.dataset),prefix+'/data/dataset.json')
@@ -63,7 +68,7 @@ def execute(args):
                .add_local_dir(str(ROOT/'src/trueskate_ai'),remote_path='/root/src/trueskate_ai'))
         @app.function(image=image,gpu='L4',cpu=(4,4),memory=(16384,16384),timeout=args.max_seconds,
                       retries=0,max_containers=1,scaledown_window=2,volumes={'/models':volume},serialized=True)
-        def worker(run,seconds,small,namespace):
+        def worker(run,seconds,small,namespace,continuous_lr):
             import torch
             from trueskate_ai.model2.scene.training import fit
             torch.set_num_threads(4)
@@ -71,9 +76,9 @@ def execute(args):
             base=Path('/models')/namespace/run
             try:
                 return fit(base/'data/dataset.json',base/'training',device='cuda',small=small,
-                           max_seconds=max(1,seconds-60),on_commit=volume.commit)
+                           max_seconds=max(1,seconds-60),continuous_lr=continuous_lr,on_commit=volume.commit)
             finally:volume.commit()
-        with app.run():result=worker.remote(args.run,args.max_seconds,args.small,namespace)
+        with app.run():result=worker.remote(args.run,args.max_seconds,args.small,namespace,continuous_lr)
         write_json(args.sprint_root/f'{args.run}-result.json',dict(history=result[0],diagnostics=result[1]))
         print(f"Reservation total: ${sum(r['reserved_usd'] for r in ledger['reservations']):.2f}; fetch {namespace}/{args.run}/training from trueskate-models")
     finally:lock.unlink()
@@ -83,7 +88,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--dataset',type=Path,required=True);p.add_argument('--sprint-root',type=Path,required=True)
     p.add_argument('--run',required=True);p.add_argument('--max-seconds',type=int,default=1800)
-    p.add_argument('--small',action='store_true')
+    p.add_argument('--small',action='store_true');p.add_argument('--continuous-lr',type=float,choices=(3e-4,3e-5),default=3e-4)
     execute(p.parse_args())
 
 

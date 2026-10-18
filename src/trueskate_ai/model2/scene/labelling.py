@@ -1,6 +1,9 @@
 """Model 1 window signals are joined on original PTS before any episode decoding."""
 from pathlib import Path
+from dataclasses import dataclass
+import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import numpy as np
@@ -10,6 +13,132 @@ from .sequence import Gesture, Sequence
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
 
 SIGNALS = ("xy", "contact", "down", "up")
+MODEL1_SCHEMA = "model1_trick_v1"
+MODEL1_BUNDLE = "840aa6dba396c74100e79ff6274125b1972c8fe71c704c8c74a65f5a39de02ad"
+
+
+def _validate_checkpoint(data):
+    if (data.get("schema") != MODEL1_SCHEMA or data.get("epoch") != 46
+            or data["config"]["identity"].get("bundle") != MODEL1_BUNDLE):
+        raise ValueError("sprint requires Trick Model 1 MVP v0, 128×288, epoch 46")
+    return data
+
+
+def _build_model(data, device):
+    from trueskate_ai.model1.trick.model import TrickModel
+    recipe = data["config"]["recipe"]
+    model = TrickModel(recipe["base_channels"]).to(device).eval()
+    model.load_state_dict(data["model"])
+    return model
+
+
+def _file_sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+@dataclass(frozen=True)
+class LoadedModel:
+    """The fixed sprint checkpoint, loaded once and safe to share across clips."""
+
+    model: torch.nn.Module
+    checkpoint: Path
+    checkpoint_identity: str
+    device: str
+
+
+def load_model1(checkpoint, device="cpu"):
+    """Load the approved epoch-46 checkpoint once and retain its content identity."""
+    checkpoint = Path(checkpoint).resolve()
+    data = _validate_checkpoint(torch.load(checkpoint, map_location="cpu", weights_only=False))
+    identity = _file_sha256(checkpoint)
+    return LoadedModel(_build_model(data, device), checkpoint, identity, str(device))
+
+
+def _validate_signals(signals, expected_length=None):
+    times = np.asarray(signals["times"])
+    n = len(times)
+    if n < 2 or (expected_length is not None and n != expected_length):
+        raise ValueError("cached inference frame count does not match source")
+    if np.asarray(signals["xy"]).shape != (n, 2):
+        raise ValueError("cached xy shape does not match source")
+    for name in ("contact", "down", "up", "window_start"):
+        if np.asarray(signals[name]).shape != (n,):
+            raise ValueError(f"cached {name} shape does not match source")
+    if not all(np.isfinite(np.asarray(signals[name])).all()
+               for name in ("times", "xy", "contact", "down", "up")):
+        raise ValueError("cached inference contains nonfinite values")
+    return {name: np.asarray(signals[name]) for name in ("times", *SIGNALS, "window_start")}
+
+
+class InferenceCache:
+    """Resumable per-source inference cache keyed by source stat and checkpoint bytes."""
+
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.directory.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def key_for(source, loaded):
+        source = Path(source).resolve()
+        stat = source.stat()
+        identity = dict(source=str(source), size=stat.st_size, mtime_ns=stat.st_mtime_ns,
+                        inode=getattr(stat, "st_ino", None),
+                        checkpoint_sha256=loaded.checkpoint_identity,
+                        checkpoint_epoch=46, checkpoint_schema=MODEL1_SCHEMA,
+                        checkpoint_bundle=MODEL1_BUNDLE)
+        encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+        return hashlib.sha256(encoded).hexdigest(), identity
+
+    def infer(self, source, loaded, device=None):
+        if not isinstance(loaded, LoadedModel):
+            raise TypeError("InferenceCache requires a LoadedModel from load_model1")
+        if device is None:
+            device = loaded.device
+        if str(device) != loaded.device:
+            raise ValueError("inference device differs from the loaded checkpoint device")
+        source = Path(source).resolve()
+        key, identity = self.key_for(source, loaded)
+        target = self.directory/f"{key}.npz"
+        expected_times = video_times(source)
+        expected = len(expected_times)
+        stat = source.stat()
+        if (stat.st_size, stat.st_mtime_ns) != (identity["size"], identity["mtime_ns"]):
+            raise ValueError("source video changed during cache lookup; retry with a stable file")
+        if target.is_file():
+            try:
+                with np.load(target, allow_pickle=False) as saved:
+                    metadata = json.loads(str(saved["cache_identity"].item()))
+                    signals = {name: saved[name] for name in ("times", *SIGNALS, "window_start")}
+                if metadata == identity:
+                    checked=_validate_signals(signals, expected)
+                    if not np.array_equal(checked['times'],expected_times): raise ValueError('cached timestamps differ from source')
+                    return checked
+            except (OSError, ValueError, KeyError, json.JSONDecodeError):
+                # An interrupted or old cache entry is disposable; its source remains intact.
+                pass
+        before = (source.stat().st_size, source.stat().st_mtime_ns)
+        if before != (identity["size"], identity["mtime_ns"]):
+            raise ValueError("source video changed during cache lookup; retry with a stable file")
+        signals = infer_video(source, loaded.checkpoint, device, model=loaded.model)
+        after = (source.stat().st_size, source.stat().st_mtime_ns)
+        if before != after or after != (identity["size"], identity["mtime_ns"]):
+            raise ValueError("source video changed during inference; refusing to cache stale signals")
+        signals = _validate_signals(signals, expected)
+        if not np.array_equal(signals['times'],expected_times): raise ValueError('inference timestamps differ from source')
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=self.directory, suffix=".npz", delete=False) as stream:
+                temporary = Path(stream.name)
+                np.savez_compressed(stream, cache_identity=json.dumps(identity, sort_keys=True), **signals)
+            os.replace(temporary, target)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        return signals
 
 
 def video_times(path):
@@ -51,16 +180,17 @@ def join_windows(windows, length):
 
 
 @torch.inference_mode()
-def infer_video(path, checkpoint, device="cpu"):
-    from trueskate_ai.model1.trick.model import TrickModel
-    data = torch.load(checkpoint, map_location="cpu", weights_only=False)
-    recipe = data["config"]["recipe"]
-    if (data.get("schema") != "model1_trick_v1" or data["epoch"] != 46
-            or data["config"]["identity"].get("bundle") !=
-            "840aa6dba396c74100e79ff6274125b1972c8fe71c704c8c74a65f5a39de02ad"):
-        raise ValueError("sprint requires Trick Model 1 MVP v0, 128×288, epoch 46")
-    model = TrickModel(recipe["base_channels"]).to(device).eval()
-    model.load_state_dict(data["model"])
+def infer_video(path, checkpoint, device="cpu", *, model=None):
+    """Infer a source clip; callers may pass a loaded model to amortize setup."""
+    if isinstance(model, LoadedModel):
+        if Path(checkpoint).resolve() != model.checkpoint or str(device) != model.device:
+            raise ValueError("loaded Model 1 does not match the requested checkpoint/device")
+        model = model.model
+    if model is None:
+        data = _validate_checkpoint(torch.load(checkpoint, map_location="cpu", weights_only=False))
+        model = _build_model(data, device)
+    else:
+        model = model.to(device).eval()
     times = video_times(path)
     stderr = tempfile.TemporaryFile()
     process = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0",

@@ -72,9 +72,26 @@ def summarize(dataset_path, attempts_root):
         for provenance in PROVENANCES
     }
     pending = []
-    for path in sorted(Path(attempts_root).glob("*/execution.json")):
-        planned = read_json(path.parent / "planned.json")
-        execution = read_json(path)
+    session_counts=Counter()
+    records=[]
+    for path in sorted(Path(attempts_root).glob('*/execution.json')):
+        planned=read_json(path.parent/'planned.json');execution=read_json(path)
+        if planned.get('schema')=='scene_session_v1':
+            session_counts['sessions']+=1
+            session=read_json(path.parent/'session.json')
+            session_counts['resets']+=len(session['resets'])
+            for decision in session['decisions']:
+                session_counts[decision['status']]+=1
+            if execution['error']:
+                records.append((path,planned,execution,path.parent/'outcome.json'))
+            else:
+                for decision in session['decisions']:
+                    if decision.get('status')=='executed':
+                        review=path.parent/f"sequence-{decision['sequence_index']:03d}"/'outcome.json'
+                        records.append((path,planned,execution,review))
+        else:
+            records.append((path,planned,execution,path.parent/'outcome.json'))
+    for path,planned,execution,review in records:
         provenance = _provenance(planned)
         stage = _stage(planned)
         group = outcomes[provenance]
@@ -95,7 +112,6 @@ def summarize(dataset_path, attempts_root):
             stage_bucket["counts"]["technical_failure"] += 1
             continue
 
-        review = path.parent / "outcome.json"
         if not review.exists():
             review_path = str(review)
             pending.append(review_path)
@@ -136,6 +152,7 @@ def summarize(dataset_path, attempts_root):
 
     return dict(
         coverage={behavior: dict(counts) for behavior, counts in coverage.items()},
+        sessions=dict(session_counts),
         results=serial,
         pending_reviews=pending,
         milestone_semantics="two or more distinct landed behaviors in learned-stage reviewed outcomes; replay and unknown stages are diagnostic only",

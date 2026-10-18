@@ -12,7 +12,7 @@ from .data import read_json, write_json
 from .policy import load_checkpoint, decode_candidate
 from .sequence import Sequence, compile_sequence
 from .stream import Stream
-from .wda_transport import direct_submit
+from .wda_transport import direct_submit,direct_get
 from .runtime import prepare_cpu_inference
 
 
@@ -43,6 +43,12 @@ def run(args):
     from trueskate_ai.collection.wda_action_timing import _http_json, WDAActionTimingCapture
     from trueskate_ai.collection.xctest_capture import XCTestScreenRecorder
     live.require_rig()
+    session_mode = getattr(args,"session",False)
+    if session_mode:
+        from urllib.parse import urlsplit
+        def _http_json(url):
+            parsed=urlsplit(url)
+            return direct_get(f'{parsed.scheme}://{parsed.netloc}',parsed.path,.5)
     if not args.root.is_absolute() or not args.env_file.is_absolute() or not args.arm_note.strip() or not args.settings_note.strip():
         raise ValueError("absolute paths, manual reset/arm note and settings note required")
     args.root.mkdir(parents=True, exist_ok=True)
@@ -50,6 +56,8 @@ def run(args):
     if args.checkpoint:
         model, checkpoint = load_checkpoint(args.checkpoint,args.device)
         provenance=checkpoint["provenance"]
+        if session_mode != bool(model.cfg.action_gate):
+            raise ValueError('gated v3 policy requires session command; v1/v2 use run')
         prepare_cpu_inference(model)
     else:
         payload=read_json(args.replay)
@@ -63,11 +71,14 @@ def run(args):
     udid=os.environ.get(cfg["env_key"])
     if not udid: raise ValueError("XR1 UDID must come from rig .env")
     base=f"http://127.0.0.1:{cfg['wda_port']}"
-    with live.busy_lock(args.busy_lock,owner="scene-policy one-shot XR1",out=args.root):
+    from contextlib import nullcontext
+    from .session import time_allowance
+    with live.busy_lock(args.busy_lock,owner="scene-policy XR1",out=args.root), (time_allowance(args.root) if session_mode else nullcontext()):
         stage="learned" if model else "replay"
-        used=list(args.root.glob(f"{stage}-[0-9][0-9]/planned.json"))
-        if len(used)>=20: raise ValueError(f"20 {stage} attempts already used in this sprint root")
-        out=args.root/f"{stage}-{len(used)+1:02d}"
+        prefix="session" if session_mode else stage
+        used=list(args.root.glob(f"{prefix}-*/planned.json"))
+        if not session_mode and len(used)>=20: raise ValueError(f"20 {stage} attempts already used in this sprint root")
+        out=args.root/f"{prefix}-{len(used)+1:02d}"
         if out.exists(): raise ValueError("partial attempt directory exists; inspect it before continuing")
         if shutil.disk_usage(args.root).free<live.MIN_FREE_BYTES: raise RuntimeError("less than 8 GiB free")
         tunnel=subprocess.check_output(["launchctl","print","system/com.trueskate.remotexpc-tunnel"],text=True)
@@ -85,6 +96,7 @@ def run(args):
         if _http_json(base+"/wda/video").get("value") is not None: raise RuntimeError("recorder not idle")
         worker=DeviceSession(cfg,new_command_timeout_s=3600)
         stream, original = Stream(cfg["mjpeg_port"]),None
+        command_config,original_timeout=None,None
         try:
             worker.connect();driver=worker.driver
             if (worker.device_w,worker.device_h)!=(414,896): raise RuntimeError("XR1 execution layout differs")
@@ -111,52 +123,114 @@ def run(args):
             stream.start()
             stream.wait_snapshot(5.)
             observation, observation_error, observation_failed = None, None, False
+            observations, reset_images = [], []
+            warmed = False
+            controller = None
+            prepare = None
             def choose(directory):
-                nonlocal observation, observation_error, observation_failed
+                nonlocal observation, observation_error, observation_failed, warmed
                 try:
-                    frames,times,native=acquire_observation(stream,model,args.device)
+                    if session_mode: ownership()
+                    frames,times,native=acquire_observation(stream,model if not session_mode or not warmed else None,args.device)
+                    warmed = True
                 except Exception:
                     observation_failed=True
                     observation_error=stream.diagnostics()
                     raise
                 observation=(frames,times)
+                if session_mode:
+                    observations.append((frames,times))
                 before=time.monotonic()
                 if model:
                     with torch.inference_mode():
                         pred=model(torch.from_numpy(frames)[None].to(args.device))
                         probabilities=pred["mixture"].softmax(-1)[0].cpu()
-                        selected=int(torch.multinomial(probabilities,1))
-                    decision=dict(candidate=selected,probabilities=probabilities.tolist(),
-                                  candidate_output={k:v[0,selected].detach().cpu().tolist() for k,v in pred.items() if k!="mixture"},
+                        selected=None if session_mode else int(torch.multinomial(probabilities,1))
+                    act_probability=float(pred['act_logit'][0].sigmoid().cpu()) if session_mode else 1.
+                    if session_mode and not np.isfinite(act_probability): raise ValueError('nonfinite ACT probability')
+                    is_act=act_probability>.5
+                    if session_mode and is_act: selected=int(torch.multinomial(probabilities,1))
+                    decision=dict(candidate=selected if is_act else None,probabilities=probabilities.tolist(),
+                                  act=is_act,act_probability=act_probability,
+                                  candidate_output={k:v[0,selected].detach().cpu().tolist() for k,v in pred.items() if k not in ("mixture","act_logit")} if is_act else None,
                                   provenance=provenance,input_received_s=times.tolist())
                     try:
-                        sequence=decode_candidate(pred,model.cfg,selected)
+                        sequence=decode_candidate(pred,model.cfg,selected) if is_act else None
                     except Exception:
                         # No touch can follow a rejected decode; retain the sampled
                         # candidate even though choose never returned a decision.
                         write_json(directory/"decision.json",decision)
                         raise
                 else: sequence,decision=replay,dict(candidate=None,probabilities=None)
-                decision.update(sequence=sequence.to_dict(),provenance=provenance,
+                decision.update(sequence=sequence.to_dict() if sequence is not None else None,provenance=provenance,
                                 input_received_s=times.tolist(),observation_prepared_s=before,
                                 input_age_before_inference_ms=(before-times[-1])*1000,
                                 inference_s=time.monotonic()-before)
+                if session_mode:
+                    decision['observation_index']=len(observations)-1
                 return sequence,float(times[-1]),decision
             def finalize_observation(directory):
-                if observation is not None:
+                if session_mode:
+                    for i,(frames,times) in enumerate(observations):
+                        np.savez_compressed(directory/f'observation-{i:04d}.npz',frames=frames,received_s=times)
+                    write_json(directory/'session.json',dict(schema='scene_session_v1',
+                        decisions=controller.decisions if controller else [],resets=controller.resets if controller else []))
+                    for i,png in enumerate(reset_images): (directory/f'reset-{i:03d}.png').write_bytes(png)
+                elif observation is not None:
                     frames,times=observation
                     np.savez(directory/"observation.npz",frames=frames,received_s=times)
-                elif observation_failed:
+                if observation_failed:
                     write_json(directory/"observation-error.json",observation_error)
-            record_attempt(out,recorder=XCTestScreenRecorder(driver,fps=60),
+            recorder=XCTestScreenRecorder(driver,fps=60)
+            if session_mode:
+                command_config=driver.command_executor._client_config
+                original_timeout=command_config.timeout
+                command_config.timeout=1.
+                class SessionRecorder(XCTestScreenRecorder):
+                    def stop_and_save(self,path):
+                        # Stop retrieves the complete base64 attachment. Restore the
+                        # normal transfer timeout before issuing this final request.
+                        command_config.timeout=original_timeout
+                        return super().stop_and_save(path)
+                recorder=SessionRecorder(driver,fps=60)
+                from .session import Controller
+                from .attempt import _wda_failed
+                from trueskate_ai.collection.gameplay_filter import is_menu_frame,is_editor_frame,is_bolt_modal_frame
+                import cv2
+                def reset(directory, row):
+                    nonlocal warmed
+                    warmed=False
+                    ownership()
+                    png=driver.get_screenshot_as_png()
+                    image=cv2.imdecode(np.frombuffer(png,np.uint8),cv2.IMREAD_COLOR)
+                    if image is None: raise RuntimeError('reset screenshot decode failed')
+                    rgb=cv2.cvtColor(image,cv2.COLOR_BGR2RGB)
+                    if is_menu_frame(rgb,allow_idle_navigation=True) or is_editor_frame(rgb) or is_bolt_modal_frame(rgb):
+                        raise RuntimeError('blocking menu before reset')
+                    reset_images.append(png)
+                    payload={'gestures':[{'waypoints':[{'x':207,'y':49},{'x':207,'y':49,'duration_ms':50}]}]}
+                    row.update(payload=payload,submitted_s=time.monotonic())
+                    if _wda_failed(direct_submit(base,payload,1.)):
+                        raise RuntimeError('position reset failed; no retry')
+                    time.sleep(3.)
+                    ownership()
+                controller=Controller(choose=choose,submit=lambda p,t:direct_submit(base,p,t),
+                    guard=guard,reset=reset,stream_error=lambda:stream.error)
+                def prepare():
+                    initial=dict(reason='initial',started_s=time.monotonic())
+                    controller.resets.append(initial)
+                    reset(out,initial);initial['returned_s']=time.monotonic()
+            record_attempt(out,recorder=recorder,
                            timing=WDAActionTimingCapture(wda_port=cfg["wda_port"],expected_revision=live.WDA_REVISION),
                            perform=lambda p:driver.execute("actions",p),submit=lambda p,t:direct_submit(base,p,t),
                            guard=guard,choose=choose,finalize_observation=finalize_observation,
                            stream_error=lambda:stream.error,
-                           metadata=dict(schema="scene_attempt_v1",stage=stage,park="The Workshop",device="iPhone_XR",
+                           play_window=controller.play_window if controller else None,prepare=prepare,
+                           metadata=dict(schema="scene_session_v1" if session_mode else "scene_attempt_v1",stage=stage,park="The Workshop",device="iPhone_XR",
                                          arm_note=args.arm_note,settings_note=args.settings_note,provenance=provenance))
             ownership()
         finally:
+            if command_config is not None: command_config.timeout=original_timeout
             stream.stop()
             try:
                 if original is not None: worker.driver.update_settings(original)

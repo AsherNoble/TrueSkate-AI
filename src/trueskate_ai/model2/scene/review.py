@@ -58,15 +58,20 @@ def serve(raw_path, *, port=8767, open_browser=False, sidecar=None):
     raw = read_json(raw_path)
     sources = {r["id"]: dict(**r, times=video_times(r["video"]).tolist()) for r in raw["recordings"]}
     cache = NativeFrames(sources)
-    review = validate_review(raw, read_json(sidecar)) if sidecar else None
+    from .boundaries import template, effective_episodes, prepare_review, edit_partition, required_review_recordings
+    expanded = bool(raw.get('gesture_files'))
+    prior = read_json(sidecar) if sidecar else None
+    review = template(raw, prior) if expanded else validate_review(raw, prior) if prior else None
     if review is not None:
         by_id = {row["id"]: row for row in review["episodes"]}
-        review = {**review, "episodes": [by_id[e["id"]] for e in raw["episodes"]]}
+        review = {**review, "episodes": [by_id[e["id"]] for e in (effective_episodes(raw,review["boundaries"]) if expanded else raw["episodes"])]}
     # Generated episode IDs repeat across imports. Bind browser drafts to the
     # actual label run, and to its contents if raw.json is replaced in place.
     identity = str(raw_path)+"\n"+raw_path.read_text()
     draft_key = "scene-review-"+hashlib.sha256(identity.encode()).hexdigest()
-    manifest = dict(episodes=raw["episodes"], sources=sources, review=review, draft_key=draft_key)
+    manifest = dict(episodes=effective_episodes(raw,review['boundaries']) if expanded else raw['episodes'],
+                    sources=sources, review=review, draft_key=draft_key,
+                    required_recordings=sorted(required_review_recordings(raw)) if expanded else [])
     page = Path(__file__).with_name("review.html").read_bytes()
     template = Path(__file__).parents[2]/"model1"/"trick"/"review.html"
     style = re.search(r"<style>(.*?)</style>", template.read_text(), re.S).group(1).encode()
@@ -96,12 +101,22 @@ def serve(raw_path, *, port=8767, open_browser=False, sidecar=None):
                 self.reply(json.dumps(dict(error=str(exc))).encode(), status=400)
 
         def do_POST(self):
-            if self.path != "/export" or saved:
+            if self.path not in ("/export", "/boundaries") or saved:
                 return self.send_error(404)
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 if not 0 < length < 2**20: raise ValueError("report size invalid")
-                review = validate_review(raw, json.loads(self.rfile.read(length)))
+                body=json.loads(self.rfile.read(length))
+                if self.path == '/boundaries':
+                    if not expanded: raise ValueError('source gesture files required for boundary edits')
+                    updated=template(raw,body['review']) if body.get('preview') else edit_partition(raw,body['review'],body['episode'],split_s=body.get('split_s'),merge=body.get('merge',False))
+                    return self.reply(json.dumps(dict(review=updated,episodes=effective_episodes(raw,updated['boundaries']))).encode())
+                if body.get('schema')=='scene_review_v2':
+                    effective, checked = prepare_review(raw,body)
+                    validate_review(effective,checked)
+                    review=body
+                else:
+                    review = validate_review(raw, body)
                 stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
                 path = raw_path.parent/f"review-{stamp}.json"
                 write_json(path, review)

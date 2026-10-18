@@ -149,3 +149,17 @@ def test_legacy_attempt_without_stage_is_explicitly_unknown(tmp_path):
     assert raw["stages"]["unknown"]["full_chain_eligible"] is False
     assert raw["distinct_landed"] == []
     assert raw["multi_trick_milestone"] is False
+
+
+def test_session_sequences_have_independent_outcomes_and_waits_are_not_tricks(tmp_path):
+    _dataset(tmp_path/'dataset.json',[dict(behavior='kickflip',included=True)])
+    session=_attempt(tmp_path,'session-01','raw')
+    write_json(session/'planned.json',dict(schema='scene_session_v1',stage='learned',provenance='raw'))
+    write_json(session/'session.json',dict(decisions=[dict(status='wait'),dict(status='executed',sequence_index=0),dict(status='executed',sequence_index=1)],resets=[dict(reason='initial')]))
+    for i,behavior in enumerate(('kickflip','heelflip')):
+        out=session/f'sequence-{i:03d}';out.mkdir()
+        write_json(out/'outcome.json',dict(behavior=behavior,outcome='landed'))
+    report=summarize(tmp_path/'dataset.json',tmp_path)
+    assert report['sessions']==dict(sessions=1,wait=1,executed=2,resets=1)
+    assert report['results']['raw']['counts']==dict(attempts=2,landed=2)
+    assert report['results']['raw']['multi_trick_milestone']

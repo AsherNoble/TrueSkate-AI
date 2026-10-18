@@ -5,7 +5,7 @@ from .sequence import MAX_EXECUTION_S, compile_sequence
 
 
 def execute(sequence, *, submit, frame_received_s, stream_error, guard,
-            clock=time.monotonic, sleep=deadline_sleep, size=(414, 896), events=None):
+            clock=time.monotonic, sleep=deadline_sleep, size=(414, 896), events=None, deadline_s=None):
     """Origin is first submission, after inference and the per-attempt guard.
 
     submit(payload, timeout_s) sends one request. No network polling is inserted
@@ -27,7 +27,8 @@ def execute(sequence, *, submit, frame_received_s, stream_error, guard,
             if not 0 <= age <= .250:
                 raise RuntimeError(f"model input stale at first submission: {age:.3f}s")
             origin = now
-        remaining = origin + MAX_EXECUTION_S-now
+        deadline = min(origin+MAX_EXECUTION_S, deadline_s) if deadline_s is not None else origin+MAX_EXECUTION_S
+        remaining = deadline-now
         if remaining <= 0 or gesture.path.times_ms[-1]/1000 > remaining:
             raise TimeoutError("attempt execution deadline exhausted")
         row = dict(index=i, requested_s=origin+gesture.onset_ms/1000,
@@ -42,7 +43,7 @@ def execute(sequence, *, submit, frame_received_s, stream_error, guard,
                 raise RuntimeError(f"WDA execution error: {response!r}")
             if stream_error() is not None:
                 raise RuntimeError(f"stream failed: {stream_error()}")
-            if clock() > origin+MAX_EXECUTION_S:
+            if clock() > deadline:
                 raise TimeoutError("request exceeded attempt deadline; no retry")
         except Exception as exc:
             row.update(returned_s=clock(), error=str(exc))

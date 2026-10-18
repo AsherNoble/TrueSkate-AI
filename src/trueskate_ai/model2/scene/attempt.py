@@ -18,7 +18,7 @@ def _wda_failed(response):
 
 
 def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, stream_error,
-                   metadata, finalize_observation=None, clock=time.monotonic, sleep=deadline_sleep):
+                   metadata, finalize_observation=None, clock=time.monotonic, sleep=deadline_sleep, play_window=None, prepare=None):
     """One recorder start, ≤one minute, three calibration markers; no resets/retries.
 
     choose() runs ONCE and returns sequence, newest model-input receive timestamp,
@@ -57,28 +57,40 @@ def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, str
             raise RuntimeError("calibration request failed")
 
     try:
+        if prepare is not None: prepare()
         guard(); timing.start()
         start_call=clock(); recorder.start(); started=True; start=clock()
         if start-start_call>1: raise TimeoutError("recorder start exceeded one second; no retry")
         control(controls[0])
         sleep(max(0.,start+2-clock()))
-        phase = "prediction"
-        sequence, received, decision=choose(out)
-        if clock()>start+5: raise TimeoutError("observation/inference exceeded attempt lead time")
-        phase = "execution"
-        def submission_guard():
-            execution_preparation["guard_started_s"] = clock()
-            try: guard()
-            finally: execution_preparation["guard_returned_s"] = clock()
-        execute(sequence,submit=submit,frame_received_s=received,stream_error=stream_error,
-                guard=submission_guard,clock=clock,sleep=sleep,events=execution)
-        phase = "calibration"
-        control(controls[1]); control(controls[2])
+        if play_window is not None:
+            phase = "session"
+            play_window(out,start+27.,execution)
+            phase = "calibration"
+            control(controls[1])
+            sleep(max(0.,start+30.-clock()))
+            phase = "session"
+            play_window(out,start+56.5,execution)
+            phase = "calibration"
+            control(controls[2])
+        else:
+            phase = "prediction"
+            sequence, received, decision=choose(out)
+            if clock()>start+5: raise TimeoutError("observation/inference exceeded attempt lead time")
+            phase = "execution"
+            def submission_guard():
+                execution_preparation["guard_started_s"] = clock()
+                try: guard()
+                finally: execution_preparation["guard_returned_s"] = clock()
+            execute(sequence,submit=submit,frame_received_s=received,stream_error=stream_error,
+                    guard=submission_guard,clock=clock,sleep=sleep,events=execution)
+            phase = "calibration"
+            control(controls[1]); control(controls[2])
         guard()
         sleep(max(0.,start_call+59.5-clock()))
         status = "executed"
     except BaseException as exc:
-        if isinstance(exc, ValueError) and phase in ("prediction", "execution") and not execution:
+        if isinstance(exc, ValueError) and phase in ("prediction", "execution", "session") and (not execution or play_window is not None):
             status = "rejected_prediction"
         failures.append(dict(phase=phase,error=f"{type(exc).__name__}: {exc}"))
     finally:
