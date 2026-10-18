@@ -144,3 +144,13 @@ def test_boundary_history_does_not_duplicate_unaffected_clip_reviews(corpus):
         report=edit_partition(raw,report,first['id'],merge=True)
     assert len(report['prior_episodes'])<12
     assert sum(r['id']=='ep-1' for r in report['prior_episodes'])==1
+
+
+def test_historical_one_export_waiver_is_retained_without_waiving_new_exports(corpus):
+    raw,prior=boundary_fixture(corpus)
+    prior['boundary_export_exception']=dict(reason='operator one-export exception',unchecked_episode_ids=[e['id'] for e in prior['episodes']])
+    for e in prior['episodes']:e['boundaries_checked']=False
+    report=template(raw,prior)
+    assert report['prior_review_metadata']['boundary_export_exception']==prior['boundary_export_exception']
+    assert [e['verdict'] for e in report['episodes']]==[e['verdict'] for e in prior['episodes']]
+    with pytest.raises(ValueError,match='requires human'):prepare_review(raw,report)

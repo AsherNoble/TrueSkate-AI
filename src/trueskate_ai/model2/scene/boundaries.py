@@ -80,6 +80,7 @@ def template(raw, prior=None):
         rows.append(row)
     return dict(schema=SCHEMA,boundaries=boundaries,episodes=rows,
                 prior_episodes=prior.get('prior_episodes',deepcopy(prior.get('episodes',[]))),
+                prior_review_metadata=prior.get('prior_review_metadata',{k:deepcopy(v) for k,v in prior.items() if k not in ('schema','episodes')}),
                 gameplay_ranges=prior.get('gameplay_ranges',[]),excluded_ranges=prior.get('excluded_ranges',[]))
 
 
