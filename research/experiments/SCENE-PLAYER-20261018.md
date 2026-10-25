@@ -1,9 +1,9 @@
 # Repeating Workshop WDA player — 2026-10-18
 
 Question: can the existing pipeline scale to mixed clips and repeated scene-driven play?
-Result: implementation checked;38new clips arrived2026-10-26 and local labelling is running.
-Decision: prepare the full data/training/session path before spending or touching the rig.
-Next: finish raw labels, review, train, benchmark and run bounded sessions.
+Result:38new clips labelled locally;1290predicted touches/65groups await review.
+Decision: review the raw proposals before paid training or rig use; preserve all prior verdicts.
+Next: review, train, benchmark and run bounded sessions.
 Link: [workflow](../../docs/SCENE_POLICY.md); session branch `codex/scene-policy`.
 
 ## Approved pass
@@ -28,6 +28,6 @@ Session evidence retains exact model observations, gate/candidate probabilities,
 
 ## Verification and current blocker
 
-Synthetic scene/data/loader checks pass, including one-epoch gated training and reload. Full regression suite:986passed/2skipped. Later final scene checks:107passed; deadline/status transport checks:34passed. Synthetic tests include gated training/reload, split/merge HTTP export and independent session outcome reporting. No cloud job, new training upload or phone touch has occurred in this pass. On2026-10-26 the operator supplied38additional60Hz clips (12min21s), bringing the total to about14min. All original30 manifest rows and splits are unchanged. The new clips are renamed in the evidence folder; fixed Model1 labelling runs locally on MPS, with synthetic CPU/MPS signal differences below7e-6. No additional footage is needed before this pass.
+Synthetic scene/data/loader checks pass, including one-epoch gated training and reload. Full regression suite:986passed/2skipped. Later final scene checks:107passed; deadline/status transport checks:34passed. Synthetic tests include gated training/reload, split/merge HTTP export and independent session outcome reporting. No cloud job, new training upload or phone touch has occurred in this pass. On2026-10-26 the operator supplied38additional60Hz clips (12min21s), bringing the total to about14min. All original30 manifest rows and splits are unchanged. The new clips are renamed in the evidence folder; fixed Model1 labelling completed locally on MPS, with synthetic CPU/MPS signal differences below7e-6. It proposes1290touches in65new groups. Before review,23groups fail compilation:11bounds,5over20seconds,2pixel collapses,1protected control and4unrepresentable. These remain explicit, without clipping paths or truncating sequences. All30prior verdicts/corrections/boundary values are preserved, including the historical one-export exception metadata; the ordinary boundary check remains active for this export. No additional footage is needed before this pass.
 
 Recommendation: use the expanded footage to train this pass; retain exact raw replay comparisons to identify Model2 drift separately from human-to-WDA transfer failures. Do not infer learned landings from candidate validity or old replay successes.

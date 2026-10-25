@@ -6,11 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
-## 2026-10-26 — Expanded Workshop footage received (SCENE-PLAYER-20261018)
+## 2026-10-26 — Expanded footage labelled; review before training (SCENE-PLAYER-20261018)
 
-- **Ran:** imported38new60Hz clips (12min21s); all30previous manifest rows/splits retained; local fixed epoch46 labelling started.
-- **Result:** about14min total, enough for this pass; 114sampled frames show Workshop with the board in frame; timing-cache/import fixes pass117scene tests. No new Modal spend or rig touches.
-- **Decision:** finish raw labels, review proposed whole-gesture groups/gameplay ranges, then train within the approved US$10 ([intake](evidence/SCENE-PLAYER-20261018/intake-20261026.json)).
+- **Ran:** imported38new60Hz clips (12min21s), fixed epoch46 local MPS labels;117scene tests and11later review checks pass.
+- **Result:**1290predicted touches/65new groups;23fail nominal execution checks. All30original reviews/splits preserved;114sampled frames show Workshop/board. About14min total.
+- **Decision:** review raw groups and gameplay intervals before training; normal boundary checks remain. No new Modal spend or rig touches ([audit](evidence/SCENE-PLAYER-20261018/label-audit-20261026.json)).
 
 ## 2026-10-18 — Repeating WDA player built; awaiting expanded clips (SCENE-PLAYER-20261018)
 

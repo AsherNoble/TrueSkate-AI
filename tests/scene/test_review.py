@@ -5,6 +5,24 @@ import subprocess
 import pytest
 
 
+def test_execution_warnings_show_overlong_groups_without_changing_raw():
+    from copy import deepcopy
+    from trueskate_ai.model2.scene.review import execution_warnings
+    sequence={'schema':'scene_sequence_v1','gestures':[
+        {'onset_ms':0,'points':[[.5,.5],[.6,.6]],'times_ms':[0,100]},
+        {'onset_ms':21000,'points':[[.5,.5],[.6,.6]],'times_ms':[0,100]}]}
+    original=[dict(id='long',sequence=sequence,flags=['model warning']),
+              dict(id='valid',sequence={**sequence,'gestures':sequence['gestures'][:1]},flags=[]),
+              dict(id='unsupported',sequence=None,flags=[])]
+    before=deepcopy(original)
+    shown=execution_warnings(original)
+    assert original==before
+    assert 'model warning' in shown[0]['flags']
+    assert any('20 second execution cap' in flag for flag in shown[0]['flags'])
+    assert shown[1]['flags']==[]
+    assert shown[2]['flags']==['execution: no representable raw sequence']
+
+
 def test_invalid_correction_cannot_export_or_leave_episode():
     node=shutil.which('node')
     if not node:pytest.skip('node is needed to exercise browser review JavaScript')

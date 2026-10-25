@@ -21,6 +21,22 @@ from .data import read_json, write_json, validate_review, REVIEW_SCHEMA
 from .labelling import video_times
 
 
+def execution_warnings(episodes):
+    """Expose executor admission failures in the viewer without editing raw labels."""
+    from .sequence import Sequence, compile_sequence
+    result=[]
+    for episode in episodes:
+        flags=list(episode.get('flags',[]))
+        try:
+            if episode.get('sequence') is None:
+                raise ValueError('no representable raw sequence')
+            compile_sequence(Sequence.from_dict(episode['sequence']))
+        except (KeyError,TypeError,ValueError) as exc:
+            flags.append(f'execution: {exc}')
+        result.append({**episode,'flags':sorted(set(flags))})
+    return result
+
+
 class NativeFrames:
     """Bounded JPEG blocks from the same exact FFmpeg source-frame decoder as audits."""
     def __init__(self, sources):
@@ -69,7 +85,7 @@ def serve(raw_path, *, port=8767, open_browser=False, sidecar=None):
     # actual label run, and to its contents if raw.json is replaced in place.
     identity = str(raw_path)+"\n"+raw_path.read_text()
     draft_key = "scene-review-"+hashlib.sha256(identity.encode()).hexdigest()
-    manifest = dict(episodes=effective_episodes(raw,review['boundaries']) if expanded else raw['episodes'],
+    manifest = dict(episodes=execution_warnings(effective_episodes(raw,review['boundaries']) if expanded else raw['episodes']),
                     sources=sources, review=review, draft_key=draft_key,
                     required_recordings=sorted(required_review_recordings(raw)) if expanded else [])
     page = Path(__file__).with_name("review.html").read_bytes()
@@ -110,7 +126,7 @@ def serve(raw_path, *, port=8767, open_browser=False, sidecar=None):
                 if self.path == '/boundaries':
                     if not expanded: raise ValueError('source gesture files required for boundary edits')
                     updated=template(raw,body['review']) if body.get('preview') else edit_partition(raw,body['review'],body['episode'],split_s=body.get('split_s'),merge=body.get('merge',False))
-                    return self.reply(json.dumps(dict(review=updated,episodes=effective_episodes(raw,updated['boundaries']))).encode())
+                    return self.reply(json.dumps(dict(review=updated,episodes=execution_warnings(effective_episodes(raw,updated['boundaries'])))).encode())
                 if body.get('schema')=='scene_review_v2':
                     effective, checked = prepare_review(raw,body)
                     validate_review(effective,checked)

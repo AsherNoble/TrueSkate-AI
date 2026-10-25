@@ -15,7 +15,7 @@
     750,
     1624
   ],
-  "labelling": "in progress, fixed MVP v0 epoch 46 on local MPS",
+  "labelling": "complete, fixed MVP v0 epoch 46 on local MPS",
   "new_modal_spend_usd": 0,
   "evidence": "SCENE-PLAYER-20261018/intake-20261026",
   "clips": [
@@ -247,5 +247,8 @@
       "duration_s": 3.601667,
       "split": "train"
     }
-  ]
+  ],
+  "new_predicted_touches": 1290,
+  "new_proposed_sequences": 65,
+  "new_compile_failures_before_review": 23
 }
