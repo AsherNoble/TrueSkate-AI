@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Expanded Workshop footage received (SCENE-PLAYER-20261018)
+
+- **Ran:** imported38new60Hz clips (12min21s); all30previous manifest rows/splits retained; local fixed epoch46 labelling started.
+- **Result:** about14min total, enough for this pass; sampled A/B/C frames show Workshop and touch trails. No new Modal spend or rig touches.
+- **Decision:** finish raw labels, review proposed whole-gesture groups/gameplay ranges, then train within the approved US$10 ([intake](evidence/SCENE-PLAYER-20261018/intake-20261026.json)).
+
 ## 2026-10-18 — Repeating WDA player built; awaiting expanded clips (SCENE-PLAYER-20261018)
 
 - **Ran:** implemented persistent splits, cached labelling, whole-gesture review partitions, ACT/WAIT training and bounded session feedback;986passed/2skipped plus focused checks.
@@ -316,14 +322,3 @@ them. Link a record only when one exists. Current state lives in
   was not adopted. [M1-DIAG](experiments/M1-DIAG-20260928.md).
 - **Planned, not approved:** learning-rate decay (~$25) and nested subset
   scaling (~$24). [M1-SCALE-SUBSETS](experiments/M1-SCALE-SUBSETS-20260928.md).
-
-## 2026-09-27 — Screened corpus passes blind random audit
-
-- `corpus-screen-v1` is frozen as a whole-segment rule: rate within 0.0008 and
-  controls within 85–210 ms of their commands. The latency gate was supported
-  on the held-out corpus first (90/90 high-rate segments had an early start).
-  The screen keeps 12,113/13,592 clips.
-- A blind uniform 100-clip audit passed 100/100 within one displayed frame
-  (97 exact), bounding bad clips below 3%.
-- Plan: top up ~1,480 good clips and audit a fresh 100.
-  [Record](experiments/M1-CORPUS-AUDIT-20260927.md).

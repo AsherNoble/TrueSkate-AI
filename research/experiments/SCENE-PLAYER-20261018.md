@@ -1,9 +1,9 @@
 # Repeating Workshop WDA player — 2026-10-18
 
 Question: can the existing pipeline scale to mixed clips and repeated scene-driven play?
-Result: implementation and synthetic checks; additional expert footage has not arrived.
+Result: implementation checked;38new clips arrived2026-10-26 and local labelling is running.
 Decision: prepare the full data/training/session path before spending or touching the rig.
-Next: import the remainder of the15min total, review, train, benchmark and run bounded sessions.
+Next: finish raw labels, review, train, benchmark and run bounded sessions.
 Link: [workflow](../../docs/SCENE_POLICY.md); session branch `codex/scene-policy`.
 
 ## Approved pass
@@ -28,6 +28,6 @@ Session evidence retains exact model observations, gate/candidate probabilities,
 
 ## Verification and current blocker
 
-Synthetic scene/data/loader checks pass, including one-epoch gated training and reload. Full regression suite:986passed/2skipped. Later final scene checks:107passed; deadline/status transport checks:34passed. Synthetic tests include gated training/reload, split/merge HTTP export and independent session outcome reporting. No cloud job, new training upload or phone touch has occurred in this pass. Only the original30 clips remain in Downloads/Clips; the additional-footage path is pending from the operator.
+Synthetic scene/data/loader checks pass, including one-epoch gated training and reload. Full regression suite:986passed/2skipped. Later final scene checks:107passed; deadline/status transport checks:34passed. Synthetic tests include gated training/reload, split/merge HTTP export and independent session outcome reporting. No cloud job, new training upload or phone touch has occurred in this pass. On2026-10-26 the operator supplied38additional60Hz clips (12min21s), bringing the total to about14min. All original30 manifest rows and splits are unchanged. The new clips are renamed in the evidence folder; fixed Model1 labelling runs locally on MPS, with synthetic CPU/MPS signal differences below7e-6. No additional footage is needed before this pass.
 
 Recommendation: use the expanded footage to train this pass; retain exact raw replay comparisons to identify Model2 drift separately from human-to-WDA transfer failures. Do not infer learned landings from candidate validity or old replay successes.

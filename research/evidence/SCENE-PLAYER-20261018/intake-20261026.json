@@ -1,0 +1,251 @@
+{
+  "date": "2026-10-26",
+  "new_clips": 38,
+  "new_duration_s": 740.7907700000001,
+  "original_clips": 30,
+  "original_duration_s": 99.913,
+  "total_duration_s": 840.7037700000001,
+  "new_splits": {
+    "train": 32,
+    "validation": 6
+  },
+  "old_manifest_rows_unchanged": true,
+  "frame_rate_hz": 60,
+  "exported_size": [
+    750,
+    1624
+  ],
+  "labelling": "in progress, fixed MVP v0 epoch 46 on local MPS",
+  "new_modal_spend_usd": 0,
+  "evidence": "SCENE-PLAYER-20261018/intake-20261026",
+  "clips": [
+    {
+      "id": "workshop-clip-0031",
+      "source_name": "A1.mp4",
+      "duration_s": 22.038571,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0032",
+      "source_name": "A2.mp4",
+      "duration_s": 14.198333,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0033",
+      "source_name": "A3.mp4",
+      "duration_s": 17.476667,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0034",
+      "source_name": "A4.mp4",
+      "duration_s": 6.908333,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0035",
+      "source_name": "A5.mp4",
+      "duration_s": 45.415,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0036",
+      "source_name": "A6.mp4",
+      "duration_s": 6.416667,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0037",
+      "source_name": "A7.mp4",
+      "duration_s": 5.25,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0038",
+      "source_name": "A8.mp4",
+      "duration_s": 16.791667,
+      "split": "validation"
+    },
+    {
+      "id": "workshop-clip-0039",
+      "source_name": "A9.mp4",
+      "duration_s": 13.583333,
+      "split": "validation"
+    },
+    {
+      "id": "workshop-clip-0040",
+      "source_name": "A10.mp4",
+      "duration_s": 6.365,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0041",
+      "source_name": "A11.mp4",
+      "duration_s": 5.483333,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0042",
+      "source_name": "A12.mp4",
+      "duration_s": 9.58,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0043",
+      "source_name": "A13.mp4",
+      "duration_s": 35.165,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0044",
+      "source_name": "A14.mp4",
+      "duration_s": 7.516667,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0045",
+      "source_name": "A15.mp4",
+      "duration_s": 10.958333,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0046",
+      "source_name": "B1.mp4",
+      "duration_s": 36.493333,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0047",
+      "source_name": "B2.mp4",
+      "duration_s": 9.001667,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0048",
+      "source_name": "B3.mp4",
+      "duration_s": 15.071667,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0049",
+      "source_name": "B4.mp4",
+      "duration_s": 29.533333,
+      "split": "validation"
+    },
+    {
+      "id": "workshop-clip-0050",
+      "source_name": "B5.mp4",
+      "duration_s": 7.431667,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0051",
+      "source_name": "B6.mp4",
+      "duration_s": 85.161667,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0052",
+      "source_name": "B7.mp4",
+      "duration_s": 10.046667,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0053",
+      "source_name": "B8.mp4",
+      "duration_s": 23.2,
+      "split": "validation"
+    },
+    {
+      "id": "workshop-clip-0054",
+      "source_name": "C1.mp4",
+      "duration_s": 16.561667,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0055",
+      "source_name": "C2.mp4",
+      "duration_s": 49.328333,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0056",
+      "source_name": "C3.mp4",
+      "duration_s": 25.488639,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0057",
+      "source_name": "C4.mp4",
+      "duration_s": 6.016893,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0058",
+      "source_name": "C5.mp4",
+      "duration_s": 6.533333,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0059",
+      "source_name": "C6.mp4",
+      "duration_s": 18.206667,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0060",
+      "source_name": "C7.mp4",
+      "duration_s": 14.533333,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0061",
+      "source_name": "C8.mp4",
+      "duration_s": 29.295,
+      "split": "validation"
+    },
+    {
+      "id": "workshop-clip-0062",
+      "source_name": "C9.mp4",
+      "duration_s": 6.565,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0063",
+      "source_name": "C10.mp4",
+      "duration_s": 30.41,
+      "split": "validation"
+    },
+    {
+      "id": "workshop-clip-0064",
+      "source_name": "C11.mp4",
+      "duration_s": 7.398333,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0065",
+      "source_name": "C12.mp4",
+      "duration_s": 20.55,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0066",
+      "source_name": "C13.mp4",
+      "duration_s": 40.515,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0067",
+      "source_name": "C14.mp4",
+      "duration_s": 26.7,
+      "split": "train"
+    },
+    {
+      "id": "workshop-clip-0068",
+      "source_name": "C15.mp4",
+      "duration_s": 3.601667,
+      "split": "train"
+    }
+  ]
+}

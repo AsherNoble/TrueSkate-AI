@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-10-18. Read this page first: what we're building, how the parts
+Updated 2026-10-26. Read this page first: what we're building, how the parts
 connect, what's blocking and the decision in front of you. Numbers link to their
 records; `[unsure]` marks the unchecked; unmerged work is named in plain text.
 
@@ -122,7 +122,7 @@ phone records the video, and the known gesture becomes the label.
 ## Approved repeating WDA player (2026-10-18)
 
 - Two-day refinement; 15 minutes of mixed human clips total, including the original30.
-  Up to US$10 additional cloud spend, at most two training runs; no new footage supplied yet.
+  Up to US$10 additional cloud spend, at most two training runs;38new clips arrived2026-10-26.
 - Keep generated complete sequences and observe again between them. V3 adds ACT/WAIT;
   six-frame input and eight-candidate joint likelihood stay. WAIT has no gesture loss.
 - Incremental import preserves old splits/reviews; cached Model1 loads once per job.
@@ -132,7 +132,7 @@ phone records the video, and the known gesture becomes the label.
   or ten seconds of WAIT. Three calibration periods remain reserved; no retry after errors.
   Each recording stays under one minute; the new tranche allows30minutes active rig time.
 - Implementation passes986repository tests/2skipped and later focused checks; no new training or rig result yet.
-  The next blocker is the additional expert footage, then training and real session verification.
+  New footage adds12min21s (about14min total); local Model1 labelling is running. Next: review, train and verify live.
   [Build record](experiments/SCENE-PLAYER-20261018.md).
 - Raw HardFlip/VarialKickflip replay landings remain useful diagnostics. No learned milestone
   is established. Model2 previously moved one working path8.5%; compare intact outputs and
