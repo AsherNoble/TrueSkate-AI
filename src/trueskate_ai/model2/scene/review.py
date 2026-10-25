@@ -88,7 +88,7 @@ def serve(raw_path, *, port=8767, open_browser=False, sidecar=None):
     manifest = dict(episodes=execution_warnings(effective_episodes(raw,review['boundaries']) if expanded else raw['episodes']),
                     sources=sources, review=review, draft_key=draft_key,
                     required_recordings=sorted(required_review_recordings(raw)) if expanded else [])
-    page = Path(__file__).with_name("review.html").read_bytes()
+    page = Path(__file__).with_name("review.html")
     template = Path(__file__).parents[2]/"model1"/"trick"/"review.html"
     style = re.search(r"<style>(.*?)</style>", template.read_text(), re.S).group(1).encode()
     saved, stopping = [], threading.Event()
@@ -105,7 +105,7 @@ def serve(raw_path, *, port=8767, open_browser=False, sidecar=None):
         def do_GET(self):
             route = urlparse(self.path).path
             try:
-                if route == "/": self.reply(page, "text/html; charset=utf-8")
+                if route == "/": self.reply(page.read_bytes(), "text/html; charset=utf-8")
                 elif route == "/style.css": self.reply(style, "text/css")
                 elif route == "/manifest": self.reply(json.dumps(manifest).encode())
                 elif route.startswith("/frame/"):

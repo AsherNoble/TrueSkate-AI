@@ -53,3 +53,39 @@ open(1);assert.equal(index,0);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run([node],input=harness+script+assertions,text=True,check=True,capture_output=True)
+
+
+def test_review_confirmation_validates_inputs_persists_and_resets_after_edit():
+    node=shutil.which('node')
+    if not node:pytest.skip('node is needed to exercise browser review JavaScript')
+    page=(Path(__file__).parents[2]/'src/trueskate_ai/model2/scene/review.html').read_text()
+    script=page.split('<script>')[1].split('</script>')[0].split('(async()=>{data=')[0]
+    harness="""
+const assert=require('node:assert/strict');
+const elements=new Map();
+global.document={getElementById(id){if(!elements.has(id))elements.set(id,{value:'',checked:false});return elements.get(id)}};
+let saved;
+global.localStorage={setItem(key,value){saved=JSON.parse(value)}};
+"""
+    assertions="""
+data={draft_key:'same-draft',review:{schema:'scene_review_v2'}};
+rows=[{id:'new',reviewer_provenance:'unchecked'},{id:'old',verdict:'incorrect',reason:'preserve'}];
+$('behavior').value='';$('reason').value='keep notes';$('correction').value='';
+$('markReviewed').onclick();
+assert.match($('message').textContent,/verdict/);assert.ok(!rows[0].review_confirmed);
+$('verdict').value='usable';$('markReviewed').onclick();
+assert.match($('message').textContent,/boundaries/);assert.ok(!rows[0].boundaries_checked);
+$('boundaries').checked=true;$('markReviewed').onclick();
+assert.equal(rows[0].review_confirmed,true);assert.equal(rows[0].reviewer_provenance,'human');
+assert.equal($('markReviewed').textContent,'Reviewed ✓');assert.equal($('markReviewed').disabled,true);
+assert.match($('message').textContent,/saved in this browser/);
+rows=JSON.parse(JSON.stringify(saved.episodes));reviewStatus();
+assert.equal($('markReviewed').textContent,'Reviewed ✓');
+assert.equal(rows[0].reason,'keep notes');assert.deepEqual(rows[1],{id:'old',verdict:'incorrect',reason:'preserve'});
+$('reason').value='updated notes';$('reason').onchange();
+assert.equal(rows[0].review_confirmed,false);assert.equal($('markReviewed').disabled,false);
+assert.equal(saved.episodes[0].reason,'updated notes');
+$('correction').value='{invalid';$('markReviewed').onclick();
+assert.equal(rows[0].review_confirmed,false);assert.match($('message').textContent,/Correction JSON/);
+"""
+    subprocess.run([node],input=harness+script+assertions,text=True,check=True,capture_output=True)
