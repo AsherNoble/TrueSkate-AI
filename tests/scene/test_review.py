@@ -73,8 +73,12 @@ rows=[{id:'new',reviewer_provenance:'unchecked'},{id:'old',verdict:'incorrect',r
 $('behavior').value='';$('reason').value='keep notes';$('correction').value='';
 $('markReviewed').onclick();
 assert.match($('message').textContent,/verdict/);assert.ok(!rows[0].review_confirmed);
+assert.equal($('reviewFeedback').hidden,false);assert.match($('reviewFeedback').textContent,/verdict/);
+assert.equal($('markReviewed').textContent,'Choose a verdict below');
 $('verdict').value='usable';$('markReviewed').onclick();
 assert.match($('message').textContent,/boundaries/);assert.ok(!rows[0].boundaries_checked);
+assert.equal($('markReviewed').textContent,'Check boundaries below');
+assert.match($('reviewFeedback').textContent,/boundaries/);
 $('boundaries').checked=true;$('markReviewed').onclick();
 assert.equal(rows[0].review_confirmed,true);assert.equal(rows[0].reviewer_provenance,'human');
 assert.equal($('markReviewed').textContent,'Reviewed ✓');assert.equal($('markReviewed').disabled,true);
@@ -87,5 +91,21 @@ assert.equal(rows[0].review_confirmed,false);assert.equal($('markReviewed').disa
 assert.equal(saved.episodes[0].reason,'updated notes');
 $('correction').value='{invalid';$('markReviewed').onclick();
 assert.equal(rows[0].review_confirmed,false);assert.match($('message').textContent,/Correction JSON/);
+$('correction').value='';
+const lastStored=JSON.stringify(saved);
+global.localStorage.setItem=()=>{throw Error('Quota exceeded')};
+$('markReviewed').onclick();
+assert.equal(rows[0].review_confirmed,true);
+assert.equal(JSON.stringify(saved),lastStored);
+assert.equal(rows[0].reason,'updated notes');
+assert.match($('reviewFeedback').textContent,/Browser draft saving failed/);
+let exportedPayload;
+global.fetch=async(url,options)=>{exportedPayload=JSON.parse(options.body);return {ok:true,json:async()=>({path:'review.json'})}};
+(async()=>{
+ await $('export').onclick();
+ assert.equal(exportedPayload.episodes[0].reason,'updated notes');
+ assert.equal(exportedPayload.episodes[0].review_confirmed,true);
+ assert.match($('reviewFeedback').textContent,/Saved review.json/);
+})().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run([node],input=harness+script+assertions,text=True,check=True,capture_output=True)
