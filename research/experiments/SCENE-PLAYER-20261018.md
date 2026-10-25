@@ -12,7 +12,7 @@ Operator approved a two-day refinement, up to US$10 additional cloud spend, and 
 
 ## Implementation
 
-Incremental import copies/renames clips and preserves persisted prior train/validation assignments. Label CLI can reuse old labels, load Model1 once and resume per-source inference caches tied to source stat/checkpoint bytes. Raw signals/gestures remain intact.
+Incremental import copies/renames clips and preserves persisted prior train/validation assignments. Label CLI can reuse old labels, load Model1 once and resume per-source inference caches tied to source stat/checkpoint bytes. Raw signals/gestures remain intact. Native timestamp scans now have a128-source in-process cache keyed by resolved path, size, mtime and inode; changed files invalidate it, in-probe mutations reject, and callers receive independent arrays. Intake also stops eagerly re-probing known durations; nonzero PTS origins do not inflate fallback durations. All117scene tests pass after these fixes.
 
 V2 review sidecars partition complete chronological gestures without dropping, duplicating or cutting touches. Split/merge edits invalidate changed memberships and retain prior reviews. All flagged clips and a deterministic10% sample of clean clips require human review of every sequence; other clean rows may remain explicitly unchecked. Reviewed gameplay intervals admit WAIT examples; no source outcome field exists.
 

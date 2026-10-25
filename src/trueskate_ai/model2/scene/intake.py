@@ -33,7 +33,14 @@ def import_clips(folder,out,*,previous=None,device='iPhone_11',single_attempt=Fa
     # Assign new groups once, using old persisted assignments where supplied.
     rows=recordings(manifest)
     write_json(manifest,dict(schema='scene_recordings_v1',recordings=rows))
+    total_duration_s=0.
+    for row in rows:
+        duration=row.get('duration_s')
+        if duration is None:
+            times=video_times(row['video'])
+            duration=float(times[-1]-times[0])
+        total_duration_s+=duration
     write_json(out/'intake.json',dict(mapping=mapping,duplicate_sources_skipped=skipped,
-        total_duration_s=sum(r.get('duration_s',float(video_times(r['video'])[-1])) for r in rows)))
+        total_duration_s=total_duration_s))
     (out/'INDEX.md').write_text('# Workshop refinement clips\n\nOriginal paths and renamed copies: intake.json. Stable splits: recordings.json.\n')
     return manifest

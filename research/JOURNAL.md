@@ -9,7 +9,7 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-10-26 — Expanded Workshop footage received (SCENE-PLAYER-20261018)
 
 - **Ran:** imported38new60Hz clips (12min21s); all30previous manifest rows/splits retained; local fixed epoch46 labelling started.
-- **Result:** about14min total, enough for this pass; sampled A/B/C frames show Workshop and touch trails. No new Modal spend or rig touches.
+- **Result:** about14min total, enough for this pass; 114sampled frames show Workshop with the board in frame; timing-cache/import fixes pass117scene tests. No new Modal spend or rig touches.
 - **Decision:** finish raw labels, review proposed whole-gesture groups/gameplay ranges, then train within the approved US$10 ([intake](evidence/SCENE-PLAYER-20261018/intake-20261026.json)).
 
 ## 2026-10-18 — Repeating WDA player built; awaiting expanded clips (SCENE-PLAYER-20261018)

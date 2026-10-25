@@ -126,6 +126,7 @@ phone records the video, and the known gesture becomes the label.
 - Keep generated complete sequences and observe again between them. V3 adds ACT/WAIT;
   six-frame input and eight-candidate joint likelihood stay. WAIT has no gesture loss.
 - Incremental import preserves old splits/reviews; cached Model1 loads once per job.
+  Native PTS reuse checks file identity;117scene tests pass after removing redundant scans.
   Whole-gesture split/merge sidecars and reviewed gameplay ranges support longer clips.
   Flagged clips plus a deterministic10% clean sample require human review; provenance stays explicit.
 - Bounded session controller retains stream/model; resets initially, after three sequences,

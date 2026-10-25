@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
+from functools import lru_cache
 import numpy as np
 import torch
 from trueskate_ai.model1.trick.decoder import fit_segments, refine, sample
@@ -141,16 +142,62 @@ class InferenceCache:
         return signals
 
 
-def video_times(path):
+def _ffprobe_video_times(path):
     result = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                              "frame=best_effort_timestamp_time", "-of", "json", str(path)],
                             check=True, capture_output=True, text=True)
-    times = np.array([float(f["best_effort_timestamp_time"]) for f in json.loads(result.stdout)["frames"]])
+    return result.stdout
+
+
+def _validated_video_times(stdout):
+    times = np.array([float(f["best_effort_timestamp_time"]) for f in json.loads(stdout)["frames"]])
     # ffprobe decimal PTS can subtract to 0.050000000000000266 for exactly 50 ms.
     if (len(times) < 2 or not np.isfinite(times).all() or np.any(np.diff(times) <= 0)
             or not 58 <= 1/np.median(np.diff(times)) <= 62 or np.max(np.diff(times)) > .05+1e-9):
         raise ValueError("need native ~60 Hz video, at least two frames, without large timing gaps")
     return times
+
+
+def _probe_video_times(path):
+    return _validated_video_times(_ffprobe_video_times(path))
+
+
+def _video_identity(path):
+    stat = path.stat()
+    return stat.st_size, stat.st_mtime_ns, getattr(stat, "st_ino", None)
+
+
+def _identity_matches(path, expected):
+    try:
+        return _video_identity(path) == expected
+    except FileNotFoundError:
+        return False
+
+
+@lru_cache(maxsize=128)
+def _cached_video_times(path, size, mtime_ns, inode):
+    source = Path(path)
+    identity = (size, mtime_ns, inode)
+    if not _identity_matches(source, identity):
+        raise ValueError("source video changed before timestamp probe; retry with a stable file")
+    stdout = _ffprobe_video_times(source)
+    if not _identity_matches(source, identity):
+        raise ValueError("source video changed during timestamp probe; retry with a stable file")
+    return _validated_video_times(stdout)
+
+
+def video_times(path):
+    source = Path(path).resolve()
+    try:
+        identity = _video_identity(source)
+    except FileNotFoundError:
+        # Keep the historical probe behavior for virtual or not-yet-created paths;
+        # without a stat identity there is no safe cache key.
+        return _probe_video_times(source)
+    times = _cached_video_times(str(source), *identity)
+    if not _identity_matches(source, identity):
+        raise ValueError("source video changed during timestamp lookup; retry with a stable file")
+    return times.copy()
 
 
 def window_starts(length):
