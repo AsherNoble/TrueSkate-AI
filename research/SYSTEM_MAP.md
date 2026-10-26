@@ -66,9 +66,9 @@ phone records the video, and the known gesture becomes the label.
   - Run1:36epochs; validation selects26(NLL555.624). All488validation candidates
     compile, but scene sensitivity is negligible and a seeded path moves16.5%.
   - Lower-rate run2selects12(NLL953.829),366/488valid; keep run1by validation.
-  - Selected checkpoint on rig CPU:143.6/161.2ms median/p95, model only. Input
-    freshness is250ms; preprocessing and guards still count. V1–v3 loaders stay.
-  -Restored epoch0lands stationary Varial live; head1lands diagnostic Pop shove-it ([record](experiments/SCENE-PLAYER-20261018.md)).
+  - Rig CPU model-only:parent143.6/161.2ms; restored baseline16.3/17.7ms under
+    current conditions. Input freshness250ms includes preprocessing/guards; legacy loaders stay.
+  - Restored epoch0 lands stationary Varial live; head1 lands diagnostic Pop shove-it ([record](experiments/SCENE-PLAYER-20261018.md)).
 
 ## Executors
 
@@ -85,7 +85,7 @@ phone records the video, and the known gesture becomes the label.
 ## Data and rig
 
 - Linear corpus:18,394training clips, screened and audited ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
-- Collection is OFF; stable release unchanged. Isolated sourceaa6938fc served this pass; temporary Appium stopped.
+- Collection is OFF; stable release unchanged. Isolated source9a20dd59 served the latest pass; temporary Appium stopped.
 - Trick-speed trials:125clips per XR (TRICK-SPEED-20261015); labels re-timed to trails.
 - Training runs on Modal; current tranche reserves US$2.12, not billing.
 
@@ -138,8 +138,8 @@ phone records the video, and the known gesture becomes the label.
   In the added20rig minutes, original control lands Kickflip; Model2candidate1lands
   Pop shove-it in saved replay. Local repair selects restored epoch0(NLL594.9>555.6);
   all other heads exact,2520/2520valid. Baseline lands stationary Varial live, parent retained.
-  Discretionary600s extension samples complete candidates at temperature4; both
-  distributions retained, default1unchanged. [Record](experiments/SCENE-PLAYER-20261018.md).
+  Six more recordings pass calibration:34complete plans,19pauses; four head1clips
+  await judgement. Temperature4gives rare heads more chance, default1stays. [Record](experiments/SCENE-PLAYER-20261018.md).
 - Raw replays and forced-head diagnostics remain separate. Two distinct unforced live
   landings remain unestablished; no new paid run is authorized.
 - Model1 retraining, spin buttons, park navigation, mid-trick replanning and the hand are outside this pass.

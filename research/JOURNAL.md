@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Unforced exploration completes (SCENE-PLAYER-20261018)
+
+- **Ran:** six finite recordings using restored epoch0, temperature4complete-candidate sampling; gestures unchanged, raw/effective probabilities retained, no forced head or cloud.
+- **Result:**34plans/253requests,19pauses, all six calibrate. Four head1clips open for operator judgement; acceptance ages55–177ms, unplanned lateness11–107ms. Follow-up1727.43/1800s, prior1200sledger snapshot retained.
+- **Decision:** await those four outcomes before claiming a second unforced trick. Appium stopped, both WDAhealthy/recorders idle; preserve restored baseline separately from parent ([summary](evidence/SCENE-PLAYER-20261018/live-baseline-summary-20261026.json)).
+
 ## 2026-10-26 — Restored baseline lands live Varial (SCENE-PLAYER-20261018)
 
 - **Ran:** restored epoch0 with fresh live frames and ordinary mixture sampling; later six finite sessions;1062repository checks pass/two skipped (20loopback checks rerun with permission).
@@ -185,12 +191,3 @@ them. Link a record only when one exists. Current state lives in
   capture ceiling. None stale (0 of 374 spans where the screen moved); the recording held 59.9 fps. A tap shows in the
   stream about as soon as in the recording (0.11–0.16 s); run2's delay creep didn't repeat (−52 to +24 ms/min).
 - **Decision:** Model 2 trains on 30 fps frames at 207×448; live play asks for 30 fps at 25%, taking the newest frame.
-
-## 2026-10-16 — Trick Model 1 MVP v0 finds and times fast gestures; placing them is the weak part
-
-- **Ran:** curved v1's network with per-frame touching, touch-down and lift signals and a gesture decoder; trained
-  on the 182 trial clips of minutes 1–5 at 64×144 and 128×288 (Modal, US$1.28 in all); minute 6 chose 128×288.
-- **Result:** test (minute 7, 78 gestures, scored once): 99% on time at both ends (touch-down −8 to +7 ms, 10–90%);
-  worst path point within 5% of the screen for 90%, within 2% for 37%. Predicted ends fall short, pops most.
-- **Decision:** clears the "half the gestures" bar at 5%, not at 2%; item 1's tolerance picks the next step
-  ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).

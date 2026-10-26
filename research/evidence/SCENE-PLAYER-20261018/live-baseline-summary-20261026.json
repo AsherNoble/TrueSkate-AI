@@ -82,7 +82,82 @@
     "raw_and_effective_probabilities_retained": true,
     "complete_plans_unchanged": true,
     "forced_candidate": false,
-    "no_cloud_training": true
+    "no_cloud_training": true,
+    "sessions": 6,
+    "execution_failure_sessions": [],
+    "completed_plans": 34,
+    "gesture_requests": 253,
+    "pause_plans": 19,
+    "head1_selections": 4,
+    "outcomes_pending": true,
+    "rig_idle": true,
+    "charged_followup_s": 1727.4311583760007,
+    "followup_cap_s": 1800.0,
+    "complete_plans": 34,
+    "candidate_usage": {
+      "4": 11,
+      "6": 5,
+      "2": 1,
+      "7": 5,
+      "1": 4,
+      "5": 7,
+      "3": 1
+    },
+    "forced_overrides": 0,
+    "temperatures": [
+      4.0
+    ],
+    "timing_ranges_s": {
+      "input_age_at_acceptance_s": [
+        0.0552699269974255,
+        0.17740818399761338
+      ],
+      "input_age_at_first_submission_s": [
+        0.05537933199957479,
+        0.2893065979988023
+      ],
+      "intentional_delay_s": [
+        0.005,
+        0.182
+      ],
+      "unplanned_lateness_s": [
+        0.010595960997306975,
+        0.10730659799810383
+      ]
+    },
+    "plans_waiting_after_inference": 20,
+    "calibration": {
+      "session-09": {
+        "accepted": true,
+        "decoded_frame_count": 3562,
+        "heldout_middle_error_s": 0.0077814220794252265
+      },
+      "session-10": {
+        "accepted": true,
+        "decoded_frame_count": 3564,
+        "heldout_middle_error_s": -0.00035075983831234225
+      },
+      "session-11": {
+        "accepted": true,
+        "decoded_frame_count": 3557,
+        "heldout_middle_error_s": 0.013529481413279143
+      },
+      "session-12": {
+        "accepted": true,
+        "decoded_frame_count": 3560,
+        "heldout_middle_error_s": 0.0027251607642391207
+      },
+      "session-13": {
+        "accepted": true,
+        "decoded_frame_count": 3562,
+        "heldout_middle_error_s": -0.0004790603854054609
+      },
+      "session-14": {
+        "accepted": true,
+        "decoded_frame_count": 3563,
+        "heldout_middle_error_s": -0.00502886293296001
+      }
+    }
   },
   "verification": {
     "passed": 1062,

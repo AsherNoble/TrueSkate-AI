@@ -40,7 +40,6 @@ Review exports retain checked/unchecked status and explicit bad verdicts.
 
 After broadly viewing62of95sequences, the operator asked to stop manual review and explicitly include the remaining raw labels. This overrides this corpus's earlier mandatory human-review admission rule; it is broad screening, not fine position/timing ground truth. Export retains every entered verdict, unchecked boundary value and reviewer provenance. Unfinished raw rows can enter training as unchecked under a reasoned approval scoped to these recordings; explicit bad verdicts and ordinary geometry, timing, causality and contamination checks remain. Approval travels into dataset/checkpoint metadata and is not inherited by newly added sources. Default review admission remains unchanged without explicit approval. All140scene tests pass, including partial HTTP export and training admission.
 
-
 ## Unified timed plans (approved 2026-10-26)
 
 The operator replaced separate ACT/WAIT classification with one complete plan:
@@ -63,10 +62,9 @@ sequence blocks its activity span. Complete sequences never shrink to pass.
 Dataset v3 has254training examples(109gesture/145pause) across33recordings and
 61validation examples(31gesture/30pause) across10recordings. All95demonstrations
 remain in coverage;44supply gesture targets. Capacity is25gestures/foursegments.
-The51exclusions are23without clean causal context,threebadverdicts,12bounds,
-threepixel collapses,fiveover20s,oneprotected control andfourunrepresentable.
-All315original RGB caches load. One training pause and seven deterministic
-farthest-first complete training plans initialize the candidates.
+Exclusions:23causal context,threebadverdicts,12bounds,threepixel collapses,
+fiveover20s,oneprotected control,fourunrepresentable.
+All315RGB caches load; one training pause and seven farthest-first plans seed heads.
 
 Initial full regression:1037passed/two skipped; later final suite1044passed/two skipped.
 Follow-up regression:1062checks pass/two skipped;20loopback tests rerun with permission.
@@ -148,5 +146,6 @@ Bounded600second extension uses operator's explicit discretion. Temperature4
 samples unchanged complete candidates more evenly; default1is unchanged and both
 raw/effective probabilities are retained. No forced head, path edits, coordinate
 noise, new labels or paid training. All freshness/foreground/calibration limits
-remain. Next:review useful calibrated clips; two distinct unforced live trick
-landings remain unestablished. [Repair](../evidence/SCENE-PLAYER-20261018/local-repair-summary-20261026.json).
+remain. Six recordings calibrate:34plans/253requests,19pauses; four head1clips
+await operator outcomes. Rig idle,1727.43/1800follow-upseconds charged. Two distinct
+unforced live landings remain unestablished. [Repair](../evidence/SCENE-PLAYER-20261018/local-repair-summary-20261026.json).
