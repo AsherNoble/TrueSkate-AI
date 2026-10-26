@@ -52,6 +52,30 @@
       "behavior": "Heelflip",
       "outcome": "failed",
       "sampling_temperature": 1.0
+    },
+    {
+      "stage": "learned",
+      "source": "session-11/sequence-000",
+      "candidate": 1,
+      "behavior": "Pop shove-it",
+      "outcome": "landed",
+      "forced_candidate": false,
+      "sampling_temperature": 4.0,
+      "upright_landing_confirmed": true,
+      "checkpoint_variant": "restored_path_epoch0",
+      "subsequent_heelflip_failed": true
+    },
+    {
+      "stage": "learned",
+      "source": "session-11/sequence-005",
+      "candidate": 1,
+      "behavior": "Pop shove-it",
+      "outcome": "landed",
+      "forced_candidate": false,
+      "sampling_temperature": 4.0,
+      "upright_landing_confirmed": true,
+      "checkpoint_variant": "restored_path_epoch0",
+      "subsequent_heelflip_failed": true
     }
   ],
   "afk_batch": {
@@ -73,9 +97,10 @@
     "outcomes_pending": true
   },
   "unforced_distinct_landed": [
+    "Pop shove-it",
     "Varial Kickflip"
   ],
-  "two_distinct_unforced_live_tricks": false,
+  "two_distinct_unforced_live_tricks": true,
   "additional_exploration": {
     "bounded_extension_s": 600,
     "sampling_temperature": 4.0,
@@ -160,14 +185,12 @@
     },
     "head1_clips_reviewed": 4,
     "head1_review_counts": {
-      "failed": 2,
-      "unclear": 2
+      "landed": 2,
+      "failed": 2
     },
-    "head1_upright_landing_confirmation_pending": [
-      "session-11/sequence-000",
-      "session-11/sequence-005"
-    ],
-    "review_notes": "11clips describe varial becoming a sort of Pop shove-it then failed Heelflip; upright landing confirmation pending.14clips failed."
+    "head1_upright_landing_confirmation_pending": [],
+    "review_notes": "Operator explicitly confirms both11shove-its landed upright before subsequent Heelflip failures. Both14head1clips failed. Other unreviewed plans remain pending.",
+    "head1_outcomes_complete": true
   },
   "verification": {
     "passed": 1062,
@@ -182,5 +205,6 @@
     "largest_observed_requested_gap_s": 0.938,
     "observed_head1_largest_requested_gap_s": 0.61,
     "definition": "next onset minus preceding onset and duration; sampled extension09\u201314, not a theoretical checkpoint bound"
-  }
+  },
+  "milestone_scope": "Explore; restored-path epoch0 baseline; unforced live sampling at temperatures1and4. This does not establish improved training, reliable play or strong scene conditioning."
 }

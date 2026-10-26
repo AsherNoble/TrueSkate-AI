@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Two distinct unforced live tricks confirmed (SCENE-PLAYER-20261018)
+
+- **Ran:** operator reviewed session11/000and005, then explicitly confirmed both shove-its landed upright; session14/000and005failed. Calibration and unforced temperature4selection retained.
+- **Result:** restored epoch0baseline lands stationary Varial(head4, temperature1) and Pop shove-it(head1, twice, temperature4):Explore milestone reached. Later Heelflips fail; reliable play/scene conditioning remain weak. No accepted training update.
+- **Decision:** retain baseline as working reference and original as validation-preferred model; next improve when to wait/stop while preserving working paths. Rig stays idle; no training launched ([summary](evidence/SCENE-PLAYER-20261018/live-baseline-summary-20261026.json)).
+
 ## 2026-10-26 — Unforced exploration completes (SCENE-PLAYER-20261018)
 
 - **Ran:** six finite recordings using restored epoch0, temperature4complete-candidate sampling; gestures unchanged, raw/effective probabilities retained, no forced head or cloud.
@@ -182,12 +188,3 @@ them. Link a record only when one exists. Current state lives in
   caught a quarter turn late; at 5% half the misses were near misses; at 10% the pop or flick failed (3 pop shove-its).
 - **Decision:** labels, Model 1 and the hand need positions within ~2% of the screen; MVP v0 (37% of test gestures at
   2%) misses it, so the pops' end (item 10) comes before the 1,000 clips ([record](experiments/KICKFLIP-TOLERANCE-20261015.md)).
-
-## 2026-10-16 — Live frames: WDA's MJPEG stream tops out at ~28 frames a second; Model 2 takes 30 fps at 207×448
-
-- **Ran:** XR1 Workshop, no gameplay touches: the stream read through 60 fps recorded minutes with die-five markers
-  (LIVE-FRAMES-20261016): 10 fps full size, then 30 and 60 fps at 50% and 25% size (six minutes; one never started).
-- **Result:** 9.6 fps at the 10 fps setting; 27.4–28.8 at every 30 or 60 fps setting and both sizes, so ~28 is WDA's
-  capture ceiling. None stale (0 of 374 spans where the screen moved); the recording held 59.9 fps. A tap shows in the
-  stream about as soon as in the recording (0.11–0.16 s); run2's delay creep didn't repeat (−52 to +24 ms/min).
-- **Decision:** Model 2 trains on 30 fps frames at 207×448; live play asks for 30 fps at 25%, taking the newest frame.

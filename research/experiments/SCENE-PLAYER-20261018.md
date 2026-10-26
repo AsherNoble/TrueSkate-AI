@@ -1,9 +1,9 @@
 # Repeating Workshop WDA player — 2026-10-18
 
 Question: can the existing pipeline scale to mixed clips and repeated scene-driven play?
-Result:315causal plans; original run1fails; restoring one training path lands a live Varial Kickflip.
+Result:restored baseline lands two distinct unforced live tricks:Varial Kickflip and Pop shove-it.
 Decision: preserve original and restored baseline separately; labels, splits and safety guards stay.
-Next: seek a second unforced live trick with bounded complete-candidate sampling; no cloud training.
+Next:improve when to pause/stop after failure while preserving working paths; no new run launched.
 Link: [workflow](../../docs/SCENE_POLICY.md); session branch `codex/scene-policy`.
 
 ## Approved pass
@@ -147,5 +147,7 @@ samples unchanged complete candidates more evenly; default1is unchanged and both
 raw/effective probabilities are retained. No forced head, path edits, coordinate
 noise, new labels or paid training. All freshness/foreground/calibration limits
 remain. Six recordings calibrate:34plans/253requests,19pauses; four head1clips
-reviewed:two fail,two shove-it descriptions await upright-landing confirmation. Rig idle,1727.43/1800follow-upseconds charged. Two distinct
-unforced live landings remain unestablished. [Repair](../evidence/SCENE-PLAYER-20261018/local-repair-summary-20261026.json).
+reviewed:two fail; operator confirms both session11shove-its landed upright.
+Together with session02Varial,this reaches the two-trick Explore milestone for
+restored epoch0baseline. Later Heelflips fail; reliable play is not established.
+Rig idle,1727.43/1800follow-upseconds charged. [Repair](../evidence/SCENE-PLAYER-20261018/local-repair-summary-20261026.json).
