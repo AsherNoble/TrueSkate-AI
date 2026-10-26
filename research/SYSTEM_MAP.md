@@ -129,12 +129,12 @@ phone records the video, and the known gesture becomes the label.
   Native PTS reuse checks file identity;117scene tests pass. Review shows execution failures;11focused checks pass.
   Whole-gesture split/merge sidecars and reviewed gameplay ranges support longer clips.
   Review uses timestamp-checked compatible playback copies; paused steps and training retain originals.
-  Flagged clips plus a deterministic10% clean sample require human review; provenance stays explicit.
+  Operator approves unchecked raw labels in this corpus after62/95broad checks; provenance stays explicit.
 - Bounded session controller retains stream/model; resets initially, after three sequences,
   or ten seconds of WAIT. Three calibration periods remain reserved; no retry after errors.
   Each recording stays under one minute; the new tranche allows30minutes active rig time.
 - Implementation passes986repository tests/2skipped and later focused checks; no new training or rig result yet.
-  New footage adds12min21s (about14min total):1290predicted touches/65new groups;23fail compilation. Next: review, train and verify live.
+  New footage adds12min21s (about14min total):1290predicted touches/65new groups;23fail compilation. Next: export progress, build/train and verify live.
   [Build record](experiments/SCENE-PLAYER-20261018.md).
 - Raw HardFlip/VarialKickflip replay landings remain useful diagnostics. No learned milestone
   is established. Model2 previously moved one working path8.5%; compare intact outputs and

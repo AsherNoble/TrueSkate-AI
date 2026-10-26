@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Operator approves remaining raw labels without more review (SCENE-PLAYER-20261018)
+
+- **Ran:** added corpus-scoped admission and partial export for explicitly approved raw labels;140scene tests pass.
+- **Result:** operator reports62/95broad checks and trusts remaining labels. Unchecked status, boundary values and entered verdicts remain; approval is recorded in datasets/checkpoints.
+- **Decision:** export progress and include unchecked raw targets, then train; automatic validity/causality checks and prior bad verdicts remain. No fine human-verification claim ([decision](evidence/SCENE-PLAYER-20261018/raw-admission-20261026.json)).
+
 ## 2026-10-26 — Chrome black playback reproduced; compatible copies verified (SCENE-PLAYER-20261018)
 
 - **Ran:** reproduced HEVC clock-without-frames in GPU-disabled Chrome; built68full-size H.264 playback copies;136scene tests pass.
@@ -293,16 +299,3 @@ them. Link a record only when one exists. Current state lives in
   89.66% at 64×144 (−7.66 pp). By the fixed rule, 64×144 stays the
   development default. ≈ $0.8.
   [M1-QUARTERRES](experiments/M1-QUARTERRES-20260929.md).
-
-## 2026-09-28 — Half resolution is not worse
-
-- Identical recipe at 64×144 instead of 128×288, seed 0: validation last-10
-  mean 86.99% (against 85.32%), best 88.70% (against 87.63%); paired
-  McNemar p = 0.13. Kansas City and Los Angeles misses are unchanged. At
-  ~4× less compute, resolution is not the bottleneck in this range.
-  Seeds 1–2 confirmed it: the three-seed last-10 mean is 87.11% at 64, against
-  84.68% at 128; every seed is no worse. 64×144 is adopted for development.
-  The best-validation checkpoint (64 seed 2, 90.94%) scored **91.04% on test**
-  in the partition's second exposure: McNemar p = 0.0003 against the 88.50%
-  model, and +11.0 pp (+8.8 to +13.2) against 80.05%.
-  [M1-HALFRES](experiments/M1-HALFRES-20260928.md).

@@ -108,6 +108,8 @@ def fit(dataset_path, out, *, device="cpu", epochs=100, small=False, max_seconds
                       action_gate=dict(logit="act_logit", positive="ACT", threshold=.5) if gated else None,
                       continuous_lr=continuous_lr,
                       review_counts=dict(Counter(r.get("reviewer","human") for r in train.rows)))
+    if train.manifest.get('raw_label_authorization') is not None:
+        provenance['raw_label_authorization']=train.manifest['raw_label_authorization']
     start, best, wait, history = time.monotonic(), float("inf"), 0, []
     for epoch in range(1, epochs+1):
         if time.monotonic()-start >= max_seconds:

@@ -138,9 +138,12 @@ class NativeFrames:
             self.cache_bytes = 0
 
 
-def serve(raw_path, *, port=8767, open_browser=False, sidecar=None):
+def serve(raw_path, *, port=8767, open_browser=False, sidecar=None, raw_label_authorization=None):
     raw_path = Path(raw_path).resolve()
     raw = read_json(raw_path)
+    if raw_label_authorization is not None:
+        raw_label_authorization={**raw_label_authorization,
+            'recording_ids':raw_label_authorization.get('recording_ids',[r['id'] for r in raw['recordings']])}
     sources = {r["id"]: dict(**r, times=video_times(r["video"]).tolist()) for r in raw["recordings"]}
     from .review_video import playback_paths
     playback_videos = playback_paths(raw_path, sources)
@@ -287,6 +290,8 @@ def serve(raw_path, *, port=8767, open_browser=False, sidecar=None):
                     updated=template(raw,body['review']) if body.get('preview') else edit_partition(raw,body['review'],body['episode'],split_s=body.get('split_s'),merge=body.get('merge',False))
                     return self.reply(json.dumps(dict(review=updated,episodes=execution_warnings(effective_episodes(raw,updated['boundaries'])))).encode())
                 if body.get('schema')=='scene_review_v2':
+                    if raw_label_authorization is not None:
+                        body={**body,'raw_label_authorization':raw_label_authorization}
                     effective, checked = prepare_review(raw,body)
                     validate_review(effective,checked)
                     review=body

@@ -154,3 +154,77 @@ def test_historical_one_export_waiver_is_retained_without_waiving_new_exports(co
     assert report['prior_review_metadata']['boundary_export_exception']==prior['boundary_export_exception']
     assert [e['verdict'] for e in report['episodes']]==[e['verdict'] for e in prior['episodes']]
     with pytest.raises(ValueError,match='requires human'):prepare_review(raw,report)
+
+
+def test_operator_authorized_raw_labels_keep_unreviewed_status_and_bad_verdicts(corpus):
+    from copy import deepcopy
+    from trueskate_ai.model2.scene.data import validate_review,chosen_episode
+    raw,prior=boundary_fixture(corpus)
+    report=template(raw,prior)
+    report['episodes'][0].update(verdict='',boundaries_checked=False,reviewer_provenance='unchecked')
+    report['episodes'][1].update(verdict='incorrect',boundaries_checked=False,reviewer_provenance='human')
+    original=deepcopy(report)
+    with pytest.raises(ValueError):prepare_review(raw,report)
+    report['raw_label_authorization']=dict(allow_unreviewed_raw=True,reason='Operator approved all raw labels after broad screening',recording_ids=[r['id'] for r in raw['recordings']])
+    effective,normalized=prepare_review(raw,report)
+    validate_review(effective,normalized)
+    assert report['episodes']==original['episodes']
+    first,second=normalized['episodes'][:2]
+    assert first['verdict']=='usable' and first['reviewer']=='unchecked'
+    assert first['boundaries_checked'] is False
+    assert first['review_admission']=='operator_authorized_raw'
+    assert chosen_episode(effective['episodes'][0],first,'raw')[0] is not None
+    assert second['verdict']=='incorrect'
+    assert chosen_episode(effective['episodes'][1],second,'raw')[0] is None
+    assert template(raw,report)['raw_label_authorization']==report['raw_label_authorization']
+    del normalized['raw_label_authorization']
+    with pytest.raises(ValueError,match='boundaries'):validate_review(effective,normalized)
+
+
+def test_operator_authorization_export_preserves_unreviewed_rows(corpus):
+    import socket,threading,time
+    from urllib.request import urlopen,Request
+    from urllib.error import URLError
+    from pathlib import Path
+    from trueskate_ai.model2.scene.review import serve
+    _,raw_path,_=corpus
+    raw,_=boundary_fixture(corpus);write_json(raw_path,raw)
+    policy=dict(allow_unreviewed_raw=True,reason='Operator explicitly approved unchecked raw labels')
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+    done=[]
+    thread=threading.Thread(target=lambda:done.append(serve(raw_path,port=port,raw_label_authorization=policy)),daemon=True)
+    thread.start();base=f'http://127.0.0.1:{port}'
+    for _ in range(100):
+        try:
+            with urlopen(base+'/manifest',timeout=1) as r:manifest=json.load(r)
+            break
+        except URLError:time.sleep(.02)
+    else:pytest.fail('review server did not start')
+    body=manifest['review'];before=json.loads(json.dumps(body['episodes']))
+    with urlopen(Request(base+'/export',data=json.dumps(body).encode()),timeout=3) as r:reply=json.load(r)
+    thread.join(3);assert not thread.is_alive()
+    saved=json.loads(Path(reply['path']).read_text())
+    assert saved['episodes']==before
+    assert saved['raw_label_authorization']=={**policy,'recording_ids':[r['id'] for r in raw['recordings']]}
+    effective,normalized=prepare_review(raw,saved)
+    from trueskate_ai.model2.scene.data import validate_review
+    validate_review(effective,normalized)
+    assert all(row['reviewer']=='unchecked' for row in normalized['episodes'])
+
+
+def test_authorized_unchecked_raw_rows_build_without_claiming_review(corpus,tmp_path):
+    _,raw_path,review_path=corpus
+    raw,_=boundary_fixture(corpus);report=template(raw)
+    policy=dict(allow_unreviewed_raw=True,reason='Operator approved raw labels',recording_ids=[r['id'] for r in raw['recordings']])
+    report['raw_label_authorization']=policy
+    write_json(raw_path,raw);write_json(review_path,report)
+    manifest=build_dataset(raw_path,review_path,tmp_path/'authorized-data')
+    assert len(manifest['episodes'])==3
+    assert {e['reviewer'] for e in manifest['episodes']}=={'unchecked'}
+    assert manifest['raw_label_authorization']==policy
+    assert all(not e['boundaries_checked'] and not e['verdict'] for e in json.loads(review_path.read_text())['episodes'])
+    # This batch's approval must not authorize a different source.
+    report['raw_label_authorization']['recording_ids']=[raw['recordings'][0]['id']]
+    for ep in raw['episodes']:ep['flags']=['requires review']
+    with pytest.raises(ValueError,match='requires human'):prepare_review(raw,report)

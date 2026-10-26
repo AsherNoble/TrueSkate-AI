@@ -181,3 +181,16 @@ def test_action_review_and_training_do_not_require_demonstration_outcomes(corpus
     data=build_dataset(raw,review,tmp_path/'actions-only')
     assert len(data['episodes'])==3
     assert all('outcome' not in row for row in data['episodes']+data['coverage'])
+
+
+def test_unrepresentable_raw_labels_are_reported_without_crashing(corpus,tmp_path):
+    _,raw_path,review_path=corpus
+    raw=json.loads(raw_path.read_text())
+    train_source=next(r['id'] for r in raw['recordings'] if r['split']=='train')
+    episode=next(e for e in raw['episodes'] if e['recording']==train_source)
+    episode['sequence']=None
+    write_json(raw_path,raw)
+    manifest=build_dataset(raw_path,review_path,tmp_path/'unsupported-data')
+    assert len(manifest['episodes'])==2
+    excluded=next(e for e in manifest['coverage'] if e['id']==episode['id'])
+    assert excluded['excluded']=='no representable raw sequence'

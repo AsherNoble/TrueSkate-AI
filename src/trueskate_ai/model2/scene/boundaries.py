@@ -79,6 +79,7 @@ def template(raw, prior=None):
         row.setdefault('reviewer_provenance','human' if row.get('verdict') else 'unchecked')
         rows.append(row)
     return dict(schema=SCHEMA,boundaries=boundaries,episodes=rows,
+                **({'raw_label_authorization':prior['raw_label_authorization']} if 'raw_label_authorization' in prior else {}),
                 prior_episodes=prior.get('prior_episodes',deepcopy(prior.get('episodes',[]))),
                 prior_review_metadata=prior.get('prior_review_metadata',{k:deepcopy(v) for k,v in prior.items() if k not in ('schema','episodes')}),
                 gameplay_ranges=prior.get('gameplay_ranges',[]),excluded_ranges=prior.get('excluded_ranges',[]))
@@ -90,11 +91,20 @@ def prepare_review(raw, review):
     rows={e['id']:deepcopy(e) for e in review['episodes']}
     if len(rows)!=len(review['episodes']) or set(rows)!={e['id'] for e in episodes}:
         raise ValueError('review must match current whole-gesture partition')
+    from .data import raw_labels_authorized
+    authorized=raw_labels_authorized(review)
     required=required_review_recordings(raw)
     result=[]
     for ep in episodes:
         row=rows[ep['id']]; reviewer=row.get('reviewer_provenance','unchecked')
         if reviewer not in REVIEWERS: raise ValueError('explicit reviewer provenance required')
+        complete=reviewer=='human' and row.get('boundaries_checked') is True and bool(row.get('verdict'))
+        if (authorized and ep['recording'] in review['raw_label_authorization']['recording_ids']
+                and not complete and row.get('correction') is None):
+            # Admission is an operator decision, not a fabricated human review.
+            row.update(verdict=row.get('verdict') or 'usable',reviewer='unchecked',
+                       review_admission='operator_authorized_raw')
+            row.pop('outcome',None);result.append(row);continue
         if ep['recording'] in required and (reviewer!='human' or not row.get('boundaries_checked') or not row.get('verdict')):
             raise ValueError('flagged/sample clip requires human labels and boundary review')
         if reviewer=='unchecked':
@@ -102,7 +112,8 @@ def prepare_review(raw, review):
             row.update(verdict='usable',boundaries_checked=True)
         row['reviewer']=reviewer
         row.pop('outcome',None);result.append(row)
-    return {**raw,'episodes':episodes},dict(schema='scene_review_v1',episodes=result)
+    return {**raw,'episodes':episodes},dict(schema='scene_review_v1',episodes=result,
+        **({'raw_label_authorization':review['raw_label_authorization']} if authorized else {}))
 
 
 def edit_partition(raw, review, episode_id, *, split_s=None, merge=False):

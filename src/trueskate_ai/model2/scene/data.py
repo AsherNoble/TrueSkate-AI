@@ -106,6 +106,17 @@ def recordings(path, previous=None):
     return rows
 
 
+def raw_labels_authorized(review):
+    policy=review.get('raw_label_authorization')
+    if policy is None:return False
+    if (not isinstance(policy,dict) or policy.get('allow_unreviewed_raw') is not True
+            or not isinstance(policy.get('reason'),str) or not policy['reason'].strip()
+            or not isinstance(policy.get('recording_ids'),list) or not policy['recording_ids']
+            or any(not isinstance(i,str) or not i for i in policy['recording_ids'])):
+        raise ValueError('raw-label authorization needs explicit approval and a reason')
+    return True
+
+
 def validate_review(raw, review):
     if raw.get("schema") != "scene_labels_v1":
         raise ValueError("scene_labels_v1 required")
@@ -116,10 +127,14 @@ def validate_review(raw, review):
         raise ValueError("duplicate episode review")
     if set(original) != {r["id"] for r in review["episodes"]}:
         raise ValueError("review must cover every proposed episode, including unsupported ones")
+    authorized=raw_labels_authorized(review)
     for row in review["episodes"]:
         if row.get("verdict") not in ("usable", "incorrect", "incomplete", "unsupported"):
             raise ValueError("every episode needs a label verdict")
-        if row.get("boundaries_checked") is not True:
+        admitted_raw=(authorized and row.get('review_admission')=='operator_authorized_raw'
+                      and original[row['id']].get('recording') in review['raw_label_authorization']['recording_ids']
+                      and row.get('reviewer')=='unchecked' and row.get('correction') is None)
+        if row.get("boundaries_checked") is not True and not admitted_raw:
             raise ValueError("review complete attempt boundaries before export")
         if row.get("correction") is not None:
             correction = row["correction"]
@@ -176,6 +191,8 @@ def build_dataset(raw_path, review_path, out, view="raw", *, session_data=False)
         try:
             if contaminated(source["video"]):
                 raise ValueError("source has .menu contamination marker")
+            if not isinstance(chosen.get('sequence'),dict):
+                raise ValueError('no representable raw sequence')
             sequence = Sequence.from_dict(chosen["sequence"])
             compile_sequence(sequence)
             times = video_times(source["video"])
@@ -211,6 +228,8 @@ def build_dataset(raw_path, review_path, out, view="raw", *, session_data=False)
                     max_segments=max(len(g.path.points)-1 for s in sequences for g in s.gestures))
     manifest = dict(schema=DATASET_SCHEMA, view=view, capacity=capacity, episodes=rows, coverage=coverage,
                     raw=str(Path(raw_path).resolve()), review=str(Path(review_path).resolve()))
+    if raw_labels_authorized(reviewed):
+        manifest['raw_label_authorization']=reviewed['raw_label_authorization']
     if session_data:
         from .session_data import add_wait_examples
         add_wait_examples(manifest, out, raw, read_json(review_path))
