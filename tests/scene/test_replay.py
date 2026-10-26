@@ -197,3 +197,19 @@ def test_additional_twenty_minutes_uses_fresh_ledger_and_enforces_cap(tmp_path):
         with time_allowance(tmp_path,cap_s=1200):pass
     with pytest.raises(ValueError,match='differs'):
         with time_allowance(tmp_path,cap_s=240):pass
+
+
+def test_live_candidate_override_preserves_default_sampler_and_checks_probabilities(monkeypatch):
+    import torch
+    from trueskate_ai.model2.scene.live import select_candidate
+    calls=[]
+    def draw(p,n):calls.append((p.clone(),n));return torch.tensor([2])
+    monkeypatch.setattr(torch,'multinomial',draw)
+    p=torch.tensor([.8,.01,.19])
+    assert select_candidate(p)==2 and len(calls)==1
+    assert select_candidate(p,1)==1 and len(calls)==1
+    torch.testing.assert_close(calls[0][0],p)
+    for bad in (torch.tensor([float('nan'),1.]),torch.tensor([-1.,2.]),torch.zeros(3)):
+        with pytest.raises(ValueError,match='probabilities'):select_candidate(bad,1)
+    for index in (-1,3,True):
+        with pytest.raises(ValueError,match='diagnostic'):select_candidate(p,index)

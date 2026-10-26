@@ -316,3 +316,9 @@ are separate diagnostics.
 The actual request budget remains20seconds from first submission, with the
 absolute calibration deadline enforced. Validate nominal delay+sequence≤20s
 first; inference must not shorten an otherwise valid sequence.
+
+For live coverage of a rare head, `session --diagnostic-candidate 1
+--rig-budget-seconds 1200` retains fresh causal inference and all guards but
+forces only the head choice. Recordings use stage `learned_diagnostic`, retaining
+the model probabilities and override. They remain separate from ordinary learned
+sampling and cannot silently establish its milestone. The default sampler is unchanged.

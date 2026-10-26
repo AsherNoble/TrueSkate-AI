@@ -176,3 +176,13 @@ def test_failed_pause_only_session_is_not_a_trick_attempt(tmp_path):
     assert report['sessions']['execution_error']==1
     assert report['results']['raw']['counts']=={}
     assert not report['results']['raw']['multi_trick_milestone']
+
+
+def test_live_forced_head_diagnostics_stay_separate_from_autonomous_generation(tmp_path):
+    _dataset(tmp_path/'dataset.json',[])
+    for name,behavior in [('one','pop shove-it'),('two','varial kickflip')]:
+        _attempt(tmp_path,name,'raw',stage='learned_diagnostic',behavior=behavior,outcome='landed')
+    raw=summarize(tmp_path/'dataset.json',tmp_path)['results']['raw']
+    assert len(raw['stages']['learned_diagnostic']['distinct_landed'])==2
+    assert not raw['stages']['learned_diagnostic']['full_chain_eligible']
+    assert not raw['multi_trick_milestone'] and not raw['distinct_landed']

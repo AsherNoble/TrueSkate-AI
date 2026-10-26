@@ -138,9 +138,9 @@ phone records the video, and the known gesture becomes the label.
   trust and recording tunnels restored. Tagged helper verified. First recording:
   final rollout:15plans/76requests,18pauses,one stale rejection before touch.
   Input ages78–186ms;29min33s charged/30min cap. No confirmed landed trick.
-  Scoped gap monitoring passes82checks; paired target/output both half-flip and
-  land upside down.186.4s/240s charged. Operator adds20rig minutes; proven control
-  next, original scheduling. [Record](experiments/SCENE-PLAYER-20261018.md).
+  Scoped gap monitoring passes82checks; paired target/output both half-flip/upside down.
+  In the added20rig minutes, original control lands Kickflip; Model2candidate1lands
+  Pop shove-it in saved replay. Fresh live head1diagnostic next. [Record](experiments/SCENE-PLAYER-20261018.md).
 - Raw HardFlip/VarialKickflip replay landings remain useful diagnostics. No learned milestone
   is established. Model2 previously moved one working path8.5%; compare intact outputs and
   the approved lower-rate comparison is complete; no new paid run is authorized.

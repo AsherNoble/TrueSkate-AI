@@ -37,6 +37,16 @@ def acquire_observation(stream, model, device):
     return stream.wait_snapshot(1., fresh=True)
 
 
+def select_candidate(probabilities, diagnostic_candidate=None):
+    """Keep normal mixture sampling; an explicit override is diagnostic evidence."""
+    if probabilities.ndim!=1 or not torch.isfinite(probabilities).all() or (probabilities<0).any() or probabilities.sum()<=0:
+        raise ValueError('invalid candidate probabilities')
+    if diagnostic_candidate is None:return int(torch.multinomial(probabilities,1))
+    if type(diagnostic_candidate) is not int or not 0<=diagnostic_candidate<len(probabilities):
+        raise ValueError('invalid diagnostic candidate')
+    return diagnostic_candidate
+
+
 def run(args):
     from dotenv import load_dotenv
     from trueskate_ai.model1.trick import live
@@ -45,6 +55,9 @@ def run(args):
     from trueskate_ai.collection.xctest_capture import XCTestScreenRecorder
     live.require_rig()
     session_mode = getattr(args,"session",False)
+    diagnostic_candidate=getattr(args,'diagnostic_candidate',None)
+    if diagnostic_candidate is not None and not args.checkpoint:
+        raise ValueError('live candidate diagnostic requires a checkpoint')
     if not args.root.is_absolute() or not args.env_file.is_absolute() or not args.arm_note.strip() or not args.settings_note.strip():
         raise ValueError("absolute paths, manual reset/arm note and settings note required")
     args.root.mkdir(parents=True, exist_ok=True)
@@ -81,8 +94,8 @@ def run(args):
             parsed=urlsplit(url)
             return direct_get(f'{parsed.scheme}://{parsed.netloc}',parsed.path,.5)
     budget=getattr(args,'rig_budget_seconds',None)
-    with live.busy_lock(args.busy_lock,owner="scene-policy XR1",out=args.root), (time_allowance(args.root,cap_s=1800 if session_mode else budget) if session_mode or budget is not None else nullcontext()):
-        stage="learned" if model else "replay"
+    with live.busy_lock(args.busy_lock,owner="scene-policy XR1",out=args.root), (time_allowance(args.root,cap_s=(budget or 1800) if session_mode else budget) if session_mode or budget is not None else nullcontext()):
+        stage=("learned_diagnostic" if diagnostic_candidate is not None else "learned") if model else "replay"
         prefix="session" if session_mode else stage
         used=list(args.root.glob(f"{prefix}-*/planned.json"))
         if not session_mode and len(used)>=20: raise ValueError(f"20 {stage} attempts already used in this sprint root")
@@ -163,15 +176,16 @@ def run(args):
                     with torch.inference_mode():
                         pred=model(torch.from_numpy(frames)[None].to(args.device))
                         probabilities=pred["mixture"].softmax(-1)[0].cpu()
-                        selected=None if session_mode else int(torch.multinomial(probabilities,1))
+                        selected=None if session_mode else select_candidate(probabilities,diagnostic_candidate)
                     act_probability=float(pred['act_logit'][0].sigmoid().cpu()) if model.cfg.action_gate else 1.
                     if session_mode and not np.isfinite(act_probability): raise ValueError('nonfinite ACT probability')
                     is_act=act_probability>.5
-                    if session_mode and is_act: selected=int(torch.multinomial(probabilities,1))
+                    if session_mode and is_act: selected=select_candidate(probabilities,diagnostic_candidate)
                     decision=dict(candidate=selected if is_act else None,probabilities=probabilities.tolist(),
                                   act=is_act,act_probability=act_probability,
                                   candidate_output={k:v[0,selected].detach().cpu().tolist() for k,v in pred.items() if k not in ("mixture","act_logit")} if is_act else None,
                                   provenance=provenance,input_received_s=times.tolist())
+                    if diagnostic_candidate is not None:decision['diagnostic_candidate_override']=diagnostic_candidate
                     try:
                         sequence=decode_candidate(pred,model.cfg,selected) if is_act else None
                     except Exception:
