@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 import time
 from .execution import execute, execute_plan
-from .plan import Plan, compile_plan
+from .plan import Plan, compile_plan, execution_reservation_s
 from .sequence import compile_sequence, MAX_EXECUTION_S
 from trueskate_ai.research.linear_speed_probe import deadline_sleep
 
@@ -23,7 +23,7 @@ class Controller:
     end_plan: object = None
 
     def play_window(self, directory, deadline, gestures):
-        """Reserve the full 20 s request budget before admitting any ACT.
+        """Admit complete timed plans using their serialized execution estimate.
 
         A late/blocked prediction is retained as deferred, never resampled to fit.
         Unexpected request overruns stop the session; calibration is never touched
@@ -72,8 +72,12 @@ class Controller:
                 self.sleep(min(.2,max(0.,deadline-self.clock())))
                 continue
             (compile_plan(sequence) if isinstance(sequence,Plan) else compile_sequence(sequence))  # reject even when the selected ACT cannot fit
-            # Includes a half-second allowance for the final foreground guard.
-            if self.clock()+MAX_EXECUTION_S+.5 > deadline:
+            # Legacy execution keeps its full reservation. Short timed plans
+            # need not leave most of a minute idle; actual timeouts stay capped
+            # at both 20 s and the absolute calibration-window deadline.
+            reservation=execution_reservation_s(sequence) if isinstance(sequence,Plan) else MAX_EXECUTION_S
+            row['execution_reservation_s']=reservation
+            if self.clock()+reservation+.5 > deadline:
                 row['status']='deferred_for_calibration'
                 if self.end_plan:self.end_plan()
                 break

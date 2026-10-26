@@ -115,7 +115,8 @@ phone records the video, and the known gesture becomes the label.
    time plus delay (inference consumes the pause); allow at most 250 ms unplanned
    lateness. Keep live stream fresh; record input age and intended pause separately.
    Nominal delay+sequence fits20s; actual request budget stays20s from first submission,
-   with the calibration deadline enforced. Inference cannot shorten a valid sequence.
+   with calibration deadlines enforced. Short-plan admission estimates serialized
+   requests with500ms return overhead each; the actual20s cap stays. No truncation.
 
 ## Approved repeating WDA player (2026-10-18)
 
@@ -140,7 +141,8 @@ phone records the video, and the known gesture becomes the label.
   Input ages78–186ms;29min33s charged/30min cap. No confirmed landed trick.
   Scoped gap monitoring passes82checks; paired target/output both half-flip/upside down.
   In the added20rig minutes, original control lands Kickflip; Model2candidate1lands
-  Pop shove-it in saved replay. Free local repair restores head4Varial and preserves head1. [Record](experiments/SCENE-PLAYER-20261018.md).
+  Pop shove-it in saved replay. Local repair selects restored epoch0(NLL594.9>555.6);
+  all other heads exact,2520/2520valid. Testing baseline separately, parent retained. [Record](experiments/SCENE-PLAYER-20261018.md).
 - Raw HardFlip/VarialKickflip replay landings remain useful diagnostics. No learned milestone
   is established. Model2 previously moved one working path8.5%; compare intact outputs and
   the approved lower-rate comparison is complete; no new paid run is authorized.

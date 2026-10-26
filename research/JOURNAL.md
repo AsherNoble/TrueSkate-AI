@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Local repair selects restored initialization (SCENE-PLAYER-20261018)
+
+- **Ran:** approved free local head4+mixture repair, same315examples;10epochs/16.7s, training-only Varial anchor;30focused loader/repair checks pass.
+- **Result:** validation selects epoch0(NLL594.896,parent555.624). All7other candidates exact;2520/2520compile; restored WDA payloads exactly match landed raw Varial. No accepted gradient update.
+- **Decision:** retain original model; test restored-path baseline separately under normal live sampling. No cloud job or label change ([summary](evidence/SCENE-PLAYER-20261018/local-repair-summary-20261026.json)).
+
 ## 2026-10-26 — Working raw Varial is lost by Model2 (SCENE-PLAYER-20261018)
 
 - **Ran:** exact training sequence003 versus its best-fit current head4; original kickflip control and four untried complete candidates, all calibrated.
@@ -191,12 +197,3 @@ them. Link a record only when one exists. Current state lives in
   error once the trail's glow is allowed for. Pilot (phone-timestamped) labels: −16 to +4 ms. Spot check: 9/20 OK.
 - **Decision:** admission re-times each gesture to its own trail (misreads take the recording's median). Re-check:
   12/20 OK; the rest are speed-ups seen after bends and pops whose trail stops 10–20 pt short (24% of pops).
-
-## 2026-10-14 — Model 1's 32-frame sampling is too sparse for trick gestures
-
-- **Ran:** filmed kickflip (60 fps) through linear Model 1's frame picks
-  (~73 ms apart) at five phases; about an hour, laptop only.
-- **Result:** each gesture's motion lands in ~1 picked frame and its trail in
-  1–2 (rule: ≥2); at 60 Hz, 3 (pop) and 5 (flick). The flick pauses ~70 ms first.
-- **Decision:** trick models read every 60 Hz frame, as curved v1 does.
-  [Contact sheet](evidence/SAMPLING-CHECK-20261014/contact-sheet.jpg).

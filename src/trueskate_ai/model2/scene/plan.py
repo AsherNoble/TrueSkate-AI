@@ -36,3 +36,17 @@ def compile_plan(plan, size=(414, 896)):
     if plan.delay_ms + max(g.onset_ms + g.path.times_ms[-1] for g in plan.sequence.gestures) > MAX_EXECUTION_S*1000:
         raise ValueError('initial delay plus sequence exceeds the 20 second execution cap')
     return compile_sequence(plan.sequence, size)
+
+
+def execution_reservation_s(plan):
+    """Admission estimate only; execution retains its hard 20 s/phase deadlines.
+
+    Simulate serialized returns with 500 ms overhead per request, above the
+    observed ~300 ms. Never shorten a path or resample a plan to fit a window.
+    """
+    compile_plan(plan)
+    if plan.sequence is None:return plan.delay_ms/1000
+    returned=0.
+    for gesture in plan.sequence.gestures:
+        returned=max(returned,gesture.onset_ms/1000)+gesture.path.times_ms[-1]/1000+.5
+    return min(MAX_EXECUTION_S,plan.delay_ms/1000+returned)

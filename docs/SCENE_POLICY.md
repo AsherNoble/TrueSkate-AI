@@ -332,3 +332,10 @@ An anchor penalty preserves the known path; checkpoints must retain its structur
 holds,2%coordinates/50ms timing and are selected by validation joint likelihood.
 All315scene outputs are compiled after reload before any phone test. This is a
 local CPU run capped at100epochs/1800seconds, not a third Modal job.
+
+Short timed plans use `execution_reservation_s` for admission, so a one-second
+plan does not reserve twenty seconds of idle video. This is an estimate with
+500ms return overhead per serialized request and another500ms guard allowance.
+Actual execution still enforces20seconds from first submission and the absolute
+calibration deadline; unexpected slow returns abort that recording. Plans are
+never shortened or resampled to fit.

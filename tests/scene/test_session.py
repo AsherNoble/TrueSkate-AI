@@ -83,3 +83,38 @@ def test_session_time_reservations_include_failed_calls_and_overruns(tmp_path):
     assert ledger['reservations'][-1]['charged_s']==95
     with pytest.raises(ValueError,match='budget'): 
         with time_allowance(tmp_path,clock=c.now):pass
+
+
+def test_timed_reservation_includes_holds_overlaps_and_serialized_returns():
+    from trueskate_ai.model2.scene.plan import Plan,execution_reservation_s
+    s=Sequence((Gesture(0,TimedWaypoints(((.5,.5),(.5,.5)),(0,200))),
+                Gesture(50,TimedWaypoints(((.5,.5),(.6,.6)),(0,100)))))
+    assert execution_reservation_s(Plan(100,s))==pytest.approx(1.4)
+    assert execution_reservation_s(Plan(500))==.5
+    long=Sequence((Gesture(0,TimedWaypoints(((.5,.5),(.6,.6)),(0,19800))),))
+    assert execution_reservation_s(Plan(200,long))==20
+
+
+def test_short_timed_plans_use_windows_without_shifting_calibration(tmp_path):
+    from trueskate_ai.model2.scene.plan import Plan
+    c=Clock();touches=[];markers=[]
+    def choose(directory):return Plan(0,seq()),c.t,{}
+    def submit(payload,timeout):touches.append((c.t,payload));c.t+=.4;return {'value':None}
+    def reset(directory,row):c.t+=3
+    controller=Controller(choose,submit,lambda:None,reset,lambda:None,clock=c.now,sleep=c.sleep)
+    record_attempt(tmp_path/'timed',recorder=Recorder(c),timing=Timing(),perform=lambda p:markers.append(c.t) or {'value':None},
+        submit=submit,guard=lambda:None,choose=None,stream_error=lambda:None,metadata={},clock=c.now,sleep=c.sleep,play_window=controller.play_window)
+    assert len(touches)>=6 and markers==pytest.approx([.5,28,57.5])
+    assert not any(27<=t<30 or t>=56.5 for t,p in touches)
+    assert all(len(p['gestures'][0]['waypoints'])==2 for t,p in touches)
+    assert c.t<=60
+
+
+def test_slow_return_still_aborts_at_absolute_window_deadline(tmp_path):
+    from trueskate_ai.model2.scene.plan import Plan
+    c=Clock();c.t=20;calls=[]
+    def submit(payload,timeout):calls.append(timeout);c.t+=8;return {'value':None}
+    controller=Controller(lambda d:(Plan(0,seq()),c.t,{}),submit,lambda:None,lambda *a:None,lambda:None,clock=c.now,sleep=c.sleep)
+    with pytest.raises(TimeoutError):controller.play_window(tmp_path,27,[])
+    assert calls==[7] and len(controller.decisions)==1
+    assert controller.decisions[0]['status']=='execution_error'
