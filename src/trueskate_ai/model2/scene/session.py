@@ -106,7 +106,7 @@ def time_allowance(root, *, clock=time.monotonic, cap_s=1800):
     @contextmanager
     def allowance():
         path=Path(root)/'session-time-budget.json'
-        if cap_s not in (240,1800):raise ValueError('approved rig time cap must be 240 or 1800 seconds')
+        if cap_s not in (240,1200,1800):raise ValueError('approved rig time cap must be 240, 1200 or 1800 seconds')
         ledger=read_json(path) if path.exists() else dict(cap_s=float(cap_s),reservations=[])
         if ledger['cap_s']!=cap_s:raise ValueError('approved rig time cap differs from existing ledger')
         if sum(r['charged_s'] for r in ledger['reservations'])+90 > cap_s:

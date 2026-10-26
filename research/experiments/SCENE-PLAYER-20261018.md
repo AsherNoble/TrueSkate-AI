@@ -3,7 +3,7 @@
 Question: can the existing pipeline scale to mixed clips and repeated scene-driven play?
 Result:315causal plans; run1selected;15live plans execute, no confirmed landed trick.
 Decision: train the approved unified policy; retain raw approval, bad verdicts and technical exclusions.
-Next: inspect stream-health scope before another phone trial; target comparison stopped technically.
+Next: use proven candidate19kickflip control before changing Model2; recoverable failures can be retried within budget.
 Link: [workflow](../../docs/SCENE_POLICY.md); session branch `codex/scene-policy`.
 
 ## Approved pass
@@ -123,7 +123,6 @@ within a900s offline cap. SourceAE is clean and the running endpoint reports its
 exact revision. A process-local wrapper retains the tag/DerivedData through the
 XR1launcher. Stable source/service definitions and healthy XR2 remain unchanged.
 Private wda-instrumented/ and tagged-xr1-launcher/ retain logs and verification.
-
 ### Bounded live rollout
 
 Five recordings execute15complete Model2plans(76individual requests) and18pauses;
@@ -140,11 +139,13 @@ reported separately, never as policy success. All outcome records are retained.
 Ledger charges1773.06s of1800s across18maintenance/session reservations; no new
 session fits. Temporary Appium stopped; tagged XR1/shared XR2 WDAs preserved.
 Approved target comparison:two recordings/four additional rig minutes,no cloud.
-Timed replay retains initial pause, guarded reset and three-second settle;79focused
-checks pass. Both plans have12gestures; worst point difference0.75%,onsets70ms,
-initial pauses321/136ms. First raw-target recording rejects before touch on a
-stream-interruption guard despite51ms input age.93.4s/240s charged; no retry or
-second recording. Both WDAs healthy, Appium stopped. Full gap timing was not
-retained, so do not attribute this failure to the target. Comparison unanswered.
-Offline reproduction confirms a prior gap latch can reject clean recent input.
-Next:monitor gaps from actual input time and retain their timestamps before a new trial. [Comparison](../evidence/SCENE-PLAYER-20261018/comparison-summary-20261026.json).
+Both plans12gestures; worst point difference0.75%,onsets70ms,pauses321/136ms.
+First target trial rejects before touch:global gap latch,51ms input age; retained.
+Operator explicitly revoked blanket no-retry stops. Scoped gaps from actual input
+(including inference), retaining failure/gap evidence;82focused checks pass.
+Retry runs both arms in one recording with independent guarded resets/three-second
+settles.24requests execute; inputs52/55ms,lateness35/39ms,calibration−0.8ms.
+186.4s/240s charged; WDAs healthy, Appium stopped. Operator:both half-kickflip,
+upside down, then failed pops/flicks. Target transfer fails without learned drift.
+Both arms are diagnostic replays, not new generation successes. Operator adds
+20rig minutes for continued diagnosis; exact candidate19control/original schedule next. [Comparison](../evidence/SCENE-PLAYER-20261018/comparison-summary-20261026.json).

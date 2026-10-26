@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Recover and continue paired target comparison (SCENE-PLAYER-20261018)
+
+- **Ran:** operator revoked blanket no-retry stops; fixed gap monitoring from actual input timestamp,82focused checks pass; paired target/output replay after independent guarded resets.
+- **Result:** both12gesture arms execute; inputs52/55ms, lateness35/39ms, calibration−0.8ms. Both operator-judged failed half-kickflips/upside down;186.4/240s charged. Initial failure retained.
+- **Decision:** diagnose/retry recoverable failures within authorized resources; safety guards stay. Target transfer from reset fails without learned drift; prepare proven candidate19control. WDAs healthy, Appium stopped ([record](experiments/SCENE-PLAYER-20261018.md)).
+
 ## 2026-10-26 — Target comparison stops before touch (SCENE-PLAYER-20261018)
 
 - **Ran:** added timed replay/reset/evidence support;79focused checks pass. Approved two recordings/four additional rig minutes, no cloud spend; first target recording started.
@@ -209,19 +215,3 @@ them. Link a record only when one exists. Current state lives in
   but seeds run serially and need a live session. For occasional training,
   Modal has more pros. The Modal plan and credit balance are still unknown.
   [M1-COLAB-20261006](experiments/M1-COLAB-20261006.md).
-
-## 2026-10-03 — Repeated finding: bundled gestures are conjoined
-
-- **Do not bundle sequential gestures into one request.** A replay of an expert
-  demo sent all eight gestures (pushes, two trick flicks, catch) as one W3C
-  request with one pointer each. In 9/9 replays, at native, 33 ms and 50 ms point
-  spacing, True Skate drew one continuous chain, with each gesture joined to the
-  next.
-- This was already solved in May 2026, when the `perform_trick_gestures` WDA
-  endpoint work found that multi-path records and hover moves both leak touch
-  events. It resurfaced as "joined gestures" in September's run04b. The knowledge
-  had survived only in archived files; it is now a hard rule in GESTURES.md.
-- The one-request-per-gesture replay works, but each request returns about 0.3 s
-  after its gesture ends. Flick B started 315–343 ms after flick A instead of
-  168 ms. Tighter sequences need on-device scheduling.
-  [CURVE-AUDIT-20261003](experiments/CURVE-AUDIT-20261003.md).

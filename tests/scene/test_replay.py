@@ -184,3 +184,16 @@ def test_pair_executes_both_unchanged_plans_once_with_independent_resets(tmp_pat
     assert submissions[1][1]==pytest.approx(submissions[0][1]+.1+3+.036)
     for event in events:
         assert event['payload']['gestures'][0]['waypoints'][1]['duration_ms']==50
+
+
+def test_additional_twenty_minutes_uses_fresh_ledger_and_enforces_cap(tmp_path):
+    from trueskate_ai.model2.scene.session import time_allowance
+    t=[0.]
+    for _ in range(13):
+        with time_allowance(tmp_path,cap_s=1200,clock=lambda:t[0]):t[0]+=1
+    ledger=json.loads((tmp_path/'session-time-budget.json').read_text())
+    assert ledger['cap_s']==1200 and sum(r['charged_s'] for r in ledger['reservations'])==1170
+    with pytest.raises(ValueError,match='budget'):
+        with time_allowance(tmp_path,cap_s=1200):pass
+    with pytest.raises(ValueError,match='differs'):
+        with time_allowance(tmp_path,cap_s=240):pass

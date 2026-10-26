@@ -243,7 +243,8 @@ A sequence needs the full20s request allowance plus0.5s guard margin before the 
 reserved period; otherwise it is retained as deferred and the controller waits for
 calibration. This conservative admission leaves some idle time. Each invocation stops
 before one minute; all sessions share one root with90second setup/recording/retrieval reservations against30minutes active rig time.
-Errors stop the session; there are no automatic retries or collection services.
+Execution errors end that recording. Diagnose and retry recoverable failures within
+the authorized rig allowance; retain failures and keep collection services off.
 
 After verification, trims go in `sequence-000/`, etc. Save each reviewed outcome beside
 its clip as `outcome.json`, with `behavior`, `outcome` and `reason`. Existing `report`
