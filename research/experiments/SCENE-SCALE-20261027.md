@@ -105,3 +105,10 @@ comparisons need a concrete bounded rig proposal before execution.
 Neither data scale-up adds mid-plan feedback:the current runner completes its
 accepted plan even if an early gesture fails. Model2can learn different choices
 at its next observation, but cannot abort that plan through training alone.
+
+The operator connects the endpoint issue to the existing fast/short WDA research.
+[Recovered research/development map](SHORT-GESTURES-20261027.md) includes the native
+physical touch logger and simulator/learning investigations retained off main.
+The proposed first step should extend that work to short direct gestures, rather
+than repeat a generic mismatch investigation or assume the long-helper result
+already proves transfer at pop/flick speeds. No new experiment is authorized here.

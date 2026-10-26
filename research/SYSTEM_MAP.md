@@ -95,9 +95,10 @@ phone records the video, and the known gesture becomes the label.
 1. **Expert labels are rough:**68Workshop sources,95demonstrations. Raw-label approval
    retains unchecked provenance and bad verdicts.44demonstrations supply usable
    complete gesture targets; no paths/sequences are shortened to pass.
-2. **Trick Model 1 is rough.** Use MVP v0 128×288 epoch 46 for this sprint,
-   without retraining. Join raw signals from 120-frame windows at stride 60 before
-   decoding episodes. Flag out-of-support gestures; never shorten them to fit.
+2. **Trick Model1and short delivery need separating.** MVP v0 128×288 epoch46
+   remains current. Native-helper research found repeatable400–800ms delivery warps;
+   short direct75ms/60+40ms transfer remains open ([research/development map](experiments/SHORT-GESTURES-20261027.md)).
+   Join raw signals before decoding; never shorten out-of-support gestures to fit.
 3. **Rough end-to-end milestone reached; reliable play remains blocked.** Operator
    confirms stationary Varial(head4) and two upright Pop shove-its(head1) from fresh
    live frames, without forcing heads. Varial uses normal sampling; shove-its use

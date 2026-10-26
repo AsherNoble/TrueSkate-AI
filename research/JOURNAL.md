@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-27 — Recover fast-gesture research and development (SHORT-GESTURES-20261027)
+
+- **Ran:** reviewed speed/length/audit/model records and retained unmerged executor-transfer, physical-helper and learning-pilot reports; no new scoring or rig/cloud use.
+- **Result:** native helper shows repeatable400–800ms W3Cdelivery warps; simulator short-segment distortion, trail observability and model endpoint errors are distinct. Actual short direct-gesture delivery is not established by that helper cohort.
+- **Decision:** reuse existing helper for current75ms pop/60+40ms flick before blind scaling; preserve physical/simulator/rendering distinctions and unmerged-source provenance ([map](experiments/SHORT-GESTURES-20261027.md)).
+
 ## 2026-10-27 — Compare labeler and policy scale-up (SCENE-SCALE-20261027)
 
 - **Ran:** reviewed archived Model1path/endpoint errors and Model2raw-versus-generated replay evidence; no new scoring, spend or rig use.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** verified Workshop screenshot, authorized position reset, exact approved kickflip control; raw heelflip/laser-flip attempts.
 - **Result:** control: 3,536 frames, −2.4 ms calibration residual, HUD KICKFLIP and stable deck (agent observation). Raw 02/03 sent no trick gestures: frame gap / first-marker deadline. Read-only stream: ~25 fps, 43/51 ms median/p95 gaps.
 - **Decision:** keep the failed attempt; wait ≤1 s for valid frame history before one prediction, preserving sampler/250 ms limits. Reuse existing deadline_sleep and prepare marker guards 500 ms early, preserving 100 ms lateness gate. Three of 20 replay slots consumed; operator landing review pending ([record](experiments/SCENE-POLICY-20261017.md)).
-
-## 2026-10-17 — Thirty expert attempts imported and reviewed (SCENE-POLICY-20261017)
-
-- **Ran:** imported/labelled 30 human clips (~100 s, epoch46); operator reviewed all 30; full suite 925 passed, 2 skipped.
-- **Result:** 112 touches. Operator: 27 usable, two flawed source clips excluded, one incorrect. Path/context checks retain 21 raw examples: 15 train/6 validation.
-- **Decision:** prepare 21 raw replays; source outcomes not requested. One-export checkbox waiver is recorded, normal guard restored; XR1 needs manual reset/arm before replay ([record](experiments/SCENE-POLICY-20261017.md)).
