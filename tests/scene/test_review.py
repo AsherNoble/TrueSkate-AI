@@ -31,7 +31,7 @@ def test_invalid_correction_cannot_export_or_leave_episode():
     harness="""
 const assert=require('node:assert/strict');
 const elements=new Map();
-global.document={getElementById(id){if(!elements.has(id))elements.set(id,{value:'',checked:false});return elements.get(id)}};
+global.document={getElementById(id){if(!elements.has(id))elements.set(id,{value:'',checked:false,style:{},pause(){},load(){}});return elements.get(id)}};
 let exported=0, draftKey=null;
 global.fetch=async()=>{exported++;throw Error('invalid correction must not export')};
 global.localStorage={setItem(key){draftKey=key}};
@@ -63,7 +63,7 @@ def test_review_confirmation_validates_inputs_persists_and_resets_after_edit():
     harness="""
 const assert=require('node:assert/strict');
 const elements=new Map();
-global.document={getElementById(id){if(!elements.has(id))elements.set(id,{value:'',checked:false});return elements.get(id)}};
+global.document={getElementById(id){if(!elements.has(id))elements.set(id,{value:'',checked:false,style:{},pause(){},load(){}});return elements.get(id)}};
 let saved;
 global.localStorage={setItem(key,value){saved=JSON.parse(value)}};
 """
@@ -109,6 +109,43 @@ global.fetch=async(url,options)=>{exportedPayload=JSON.parse(options.body);retur
  assert.equal(exportedPayload.episodes[0].reason,'updated notes');
  assert.equal(exportedPayload.episodes[0].review_confirmed,true);
  assert.match($('reviewFeedback').textContent,/Saved review.json/);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run([node],input=harness+script+assertions,text=True,check=True,capture_output=True)
+
+
+def test_video_playback_uses_presented_media_time_and_jpegs_only_for_paused_steps():
+    node=shutil.which('node')
+    if not node:pytest.skip('node is needed to exercise browser review JavaScript')
+    page=(Path(__file__).parents[2]/'src/trueskate_ai/model2/scene/review.html').read_text()
+    script=page.split('<script>')[1].split('</script>')[0].split('(async()=>{data=')[0]
+    harness="""
+const assert=require('node:assert/strict');
+const elements=new Map(),images=[];let callback,paused=0;
+const ctx={clearRect(){},drawImage(){}};
+global.document={getElementById(id){if(!elements.has(id))elements.set(id,{value:'',checked:false,style:{},pause(){paused++},load(){},getContext(){return ctx}});return elements.get(id)}};
+global.Image=class {constructor(){this.naturalWidth=750;this.naturalHeight=1624}set src(value){images.push(value)}async decode(){}};
+global.localStorage={setItem(){}};
+"""
+    assertions="""
+(async()=>{
+ data={episodes:[{id:'long',recording:'source',onset_s:0,end_s:85,flags:[],sequence:null}],sources:{source:{times:Array.from({length:5101},(_,i)=>i/60)}}};
+ rows=[{id:'long'}];
+ const v=$('video');Object.assign(v,{readyState:4,seeking:false,currentTime:0,videoWidth:750,videoHeight:1624,async play(){},requestVideoFrameCallback(fn){callback=fn;return 1},cancelVideoFrameCallback(){}});
+ await play();assert.equal(playing,true);assert.equal(v.src,'/video/0');assert.deepEqual(images,[]);
+ callback(0,{mediaTime:10});assert.equal(frame,600);assert.deepEqual(images,[]);
+ v.onwaiting();assert.equal(frame,600);assert.match($('playbackStatus').textContent,/Buffering/);
+ // A stalled decoder must not advance overlays using elapsed wall time.
+ assert.equal(frame,600);
+ callback(1000000,{mediaTime:63});assert.equal(frame,3780);assert.deepEqual(images,[]);
+ stop();assert.equal(playing,false);assert.ok(paused>0);
+ step(1);await Promise.resolve();assert.equal(frame,3781);assert.equal(images.at(-1),'/frame/0/3781');
+ assert.equal(nativeIndex([10,10.02,10.04],10.039),2);
+ frame=5100;await play();assert.equal(frame,0); // Replay begins at this sequence's lead-in.
+ callback(2000000,{mediaTime:85});await Promise.resolve();
+ assert.equal(playing,false);assert.equal(frame,5100);assert.equal(images.at(-1),'/frame/0/5100');
+ data.sources.source.times=data.sources.source.times.map(t=>t+2);
+ videoFrame(2.5);assert.equal(frame,30); // Original PTS are not normalized to clip zero.
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run([node],input=harness+script+assertions,text=True,check=True,capture_output=True)

@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Review playback uses source video; exact paused frames retained (SCENE-PLAYER-20261018)
+
+- **Ran:** replaced120-frame JPEG batches during playback with byte-range source video and video-clock overlays;128scene tests pass.
+- **Result:** cold72s playback on an85s source and two5s replays have no presented-frame gaps over250ms; starts1.57/0.32/0.16s. Late paused frame0.70s; seek pixels match canonical.
+- **Decision:** use native video for playback and exact original-PTS JPEGs for paused steps; preserve review drafts. No labels, models, cloud spend or rig state changed ([check](evidence/SCENE-PLAYER-20261018/review-playback-20261026.json)).
+
 ## 2026-10-26 — Expanded footage labelled; review before training (SCENE-PLAYER-20261018)
 
 - **Ran:** imported38new60Hz clips (12min21s), fixed epoch46 local MPS labels;117scene tests and11later review checks pass.
@@ -307,18 +313,3 @@ them. Link a record only when one exists. Current state lives in
   [M1-SCALE-SUBSETS](experiments/M1-SCALE-SUBSETS-20260928.md).
 - The spend guard now projects from the median epoch time; one stalled epoch
   had falsely stopped three runs.
-
-## 2026-09-28 — Clean-label retrain: 88.50% test recovery
-
-- Same recipe, size, park mix and split protocol as the 80.05% model, on
-  `model1_linear_good13100_20260927`. All three seeds beat every original
-  seed on validation. Selected on validation only: seed 0, epoch 30 (87.63%).
-  A single test exposure scored **88.50%** (1,739/1,965): +8.45 pp, 95% CI
-  +6.2 to +10.7. [M1-RETRAIN](experiments/M1-RETRAIN-GOOD13100-PLAN-20260927.md).
-- **Validation autopsy:** 74% of failures involve the end point, almost all
-  falling short along the path. They concentrate in Kansas City and Los
-  Angeles (21–24%, against The Workshop's 2.4% on similar data volume) and on
-  fast gestures. An equal-weight seed ensemble lowered recovery (86.21%) and
-  was not adopted. [M1-DIAG](experiments/M1-DIAG-20260928.md).
-- **Planned, not approved:** learning-rate decay (~$25) and nested subset
-  scaling (~$24). [M1-SCALE-SUBSETS](experiments/M1-SCALE-SUBSETS-20260928.md).

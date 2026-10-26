@@ -128,6 +128,7 @@ phone records the video, and the known gesture becomes the label.
 - Incremental import preserves old splits/reviews; cached Model1 loads once per job.
   Native PTS reuse checks file identity;117scene tests pass. Review shows execution failures;11focused checks pass.
   Whole-gesture split/merge sidecars and reviewed gameplay ranges support longer clips.
+  Review playback streams source video with video-clock overlays; paused steps retain exact native PTS.
   Flagged clips plus a deterministic10% clean sample require human review; provenance stays explicit.
 - Bounded session controller retains stream/model; resets initially, after three sequences,
   or ten seconds of WAIT. Three calibration periods remain reserved; no retry after errors.
