@@ -87,8 +87,8 @@ phone records the video, and the known gesture becomes the label.
 - Linear corpus:18,394training clips, screened and audited ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
 - Collection is OFF; stable release unchanged. Isolated source9a20dd59 served the latest pass; temporary Appium stopped.
 - Trick-speed trials:125clips per XR (TRICK-SPEED-20261015); labels re-timed to trails.
-- Prior Modal tranche reserves US$2.12, not billing. Operator requests same-design
-  scale-up with US$22credits; additional expert-footage source pending ([proposal](experiments/SCENE-SCALE-20261027.md)).
+- Prior Modal tranche reserves US$2.12, not billing. US$22scale-up allocation is
+  under review:better Model1labels versus more Model2expert data; no spend ([comparison](experiments/SCENE-SCALE-20261027.md)).
 
 ## What's blocking the end-to-end loop
 
@@ -104,7 +104,8 @@ phone records the video, and the known gesture becomes the label.
    flatter temperature4 sampling. All recordings pass calibration. Head4is restored
    from a working training path; validation selects epoch0, no gradient update.
    Parent remains better by validation; scene conditioning is weak. Preserve both.
-   Next link:learn when to pause/stop after failure, keeping working paths intact.
+   Open decision:improve Model1labels first or expand Model2expert data. Scaling
+   either leaves mid-plan execution unchanged; keep working paths intact.
 4. **WDA still delays separate gestures.** The one-shot scheduler starts its
    clock at first submission after inference; later requests wait for both their
    requested onset and the previous return. It records requested/actual times.

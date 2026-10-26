@@ -2,8 +2,8 @@
 
 Question: does more distinct expert play improve the existing timed policy?
 Result: preparation only; all68imported clips (~14min) are already used. New source pending.
-Decision: keep the current design and preserve the working restored baseline; budget≤US$22.
-Next: obtain additional expert footage, build the expanded corpus, then measure GPU throughput.
+Decision: compare Model1labeler versus Model2policy scale-up before allocating the US$22.
+Next:choose the next experiment from the comparison below; preserve both existing checkpoints.
 Link: [system map](../SYSTEM_MAP.md); follows SCENE-PLAYER-20261018.
 
 ## Proposed pass
@@ -74,3 +74,34 @@ A later bounded live comparison needs a concrete rig time box; the rig remains
 idle during data preparation. Compare whole plans, keep calibration/freshness
 and all executor guards. A new model is useful when its actual phone behavior
 improves, beyond merely scoring better offline.
+
+## Allocation comparison requested by the operator
+
+Direct Model2scale-up is provisional; the operator asks to compare it with
+improving the trick Model1labeler. No training or new collection is launched.
+
+| Option | Benefit | Main risk | Data work |
+|---|---|---|---|
+| More trick Model1data | Better paths could improve labels for existing and future expert footage | Short endpoint bias partly reflects label/picture disagreement; more examples alone may retain it. Does not fix Model2path drift | Controlled WDA examples with known gestures; technical admission and representative fast paths |
+| More Model2expert data | More scene/action examples could teach selection, waits and recovery at plan boundaries | More labels from current Model1carry its errors; known path averaging/loss may persist | More distinct expert Workshop play, then labelling and eligibility checks |
+
+Evidence:Model1trained on182clips/402strokes; its old controlled test reached37%
+at2%worst-path tolerance. That is not a measurement of accuracy on expert video.
+The kickflip position-control study supports2%as a useful rough outcome scale.
+Model2has254training examples from about14minutes of video; only44distinct gesture
+demonstrations are usable across both splits. Blanked/shuffled scenes barely alter
+its likelihood. An exact raw training Varial lands; the trained path fails; restoring
+that path makes it land again. Both links have demonstrated weaknesses.
+
+Recommendation for discussion:inspect the known Model1endpoint/label mismatch,
+then a small targeted Model1data pilot (proposed cloud≤US$4–6). If it improves
+validation and label-to-WDA transfer, re-label the existing expert recordings and
+train the unchanged Model2design (proposed cloud≤US$2–4). Compare phone outcomes
+and working-path preservation, not absolute likelihoods across changed targets.
+If Model1does not improve, retain it and direct remaining credits toward expert
+coverage/Model2reproduction. Keep≥US$12unallocated initially. Collection and live
+comparisons need a concrete bounded rig proposal before execution.
+
+Neither data scale-up adds mid-plan feedback:the current runner completes its
+accepted plan even if an early gesture fails. Model2can learn different choices
+at its next observation, but cannot abort that plan through training alone.

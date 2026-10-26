@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-27 — Compare labeler and policy scale-up (SCENE-SCALE-20261027)
+
+- **Ran:** reviewed archived Model1path/endpoint errors and Model2raw-versus-generated replay evidence; no new scoring, spend or rig use.
+- **Result:** both links are weak:Model1has endpoint/label mismatch; Model2loses a known working target and barely uses scene changes. Neither proves which model benefits more from data scale-up; whole-plan execution remains open loop.
+- **Decision:** direct Model2scale-up remains provisional. Recommend targeted Model1pilot first, then unchanged Model2on re-labelled existing footage if transfer improves; reserve most of US$22 pending that signal ([comparison](experiments/SCENE-SCALE-20261027.md)).
+
 ## 2026-10-27 — Prepare same-design data scale-up (SCENE-SCALE-20261027)
 
 - **Ran:** inspected current v4/corpus/Modal runner and published rates; no paid job or rig touch.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** imported/labelled 30 human clips (~100 s, epoch46); operator reviewed all 30; full suite 925 passed, 2 skipped.
 - **Result:** 112 touches. Operator: 27 usable, two flawed source clips excluded, one incorrect. Path/context checks retain 21 raw examples: 15 train/6 validation.
 - **Decision:** prepare 21 raw replays; source outcomes not requested. One-export checkbox waiver is recorded, normal guard restored; XR1 needs manual reset/arm before replay ([record](experiments/SCENE-POLICY-20261017.md)).
-
-## 2026-10-17 — Scene-policy integration foundation (SCENE-POLICY-20261017)
-
-- **Ran:** repository suite: 922 passed, 2 skipped. Branch bug review plus rig CPU model-only benchmark at four threads.
-- **Result:** fixed review draft/sidecar mixups, invalid-correction export and coincident refined touch endpoints. Model-only latency: 177/196 ms or 155/186 ms median/p95.
-- **Decision:** split by complete attempt clip; six pre-touch frames expose board momentum. Trick-name tags are optional; keep the 250 ms guard ([record](experiments/SCENE-POLICY-20261017.md)).
