@@ -213,3 +213,18 @@ def test_live_candidate_override_preserves_default_sampler_and_checks_probabilit
         with pytest.raises(ValueError,match='probabilities'):select_candidate(bad,1)
     for index in (-1,3,True):
         with pytest.raises(ValueError,match='diagnostic'):select_candidate(p,index)
+
+
+def test_temperature_explores_whole_candidates_without_forcing_or_changing_default(monkeypatch):
+    import torch
+    from trueskate_ai.model2.scene.live import select_candidate,sampling_distribution
+    p=torch.tensor([.56,.015,.036,.026,.157,.036,.157,.013]);p=p/p.sum()
+    assert sampling_distribution(p) is p
+    q=sampling_distribution(p,4.)
+    assert q.sum()==pytest.approx(1.) and q[1]>p[1] and q.argmax()==p.argmax()
+    calls=[]
+    monkeypatch.setattr(torch,'multinomial',lambda x,n:calls.append(x.clone()) or torch.tensor([1]))
+    assert select_candidate(p,temperature=4.)==1
+    torch.testing.assert_close(calls[0],q)
+    for bad in (0.,-1.,float('inf'),float('nan')):
+        with pytest.raises(ValueError,match='temperature'):sampling_distribution(p,bad)

@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import time
+import math
 import numpy as np
 import torch
 from .attempt import record_attempt
@@ -37,11 +38,20 @@ def acquire_observation(stream, model, device):
     return stream.wait_snapshot(1., fresh=True)
 
 
-def select_candidate(probabilities, diagnostic_candidate=None):
-    """Keep normal mixture sampling; an explicit override is diagnostic evidence."""
+def sampling_distribution(probabilities, temperature=1.):
+    if not math.isfinite(temperature) or temperature<=0:
+        raise ValueError('positive finite sampling temperature required')
     if probabilities.ndim!=1 or not torch.isfinite(probabilities).all() or (probabilities<0).any() or probabilities.sum()<=0:
         raise ValueError('invalid candidate probabilities')
-    if diagnostic_candidate is None:return int(torch.multinomial(probabilities,1))
+    if temperature==1.:return probabilities
+    weights=probabilities.pow(1./temperature)
+    return weights/weights.sum()
+
+
+def select_candidate(probabilities, diagnostic_candidate=None, temperature=1.):
+    """Keep normal mixture sampling; an explicit override is diagnostic evidence."""
+    weights=sampling_distribution(probabilities,temperature)
+    if diagnostic_candidate is None:return int(torch.multinomial(weights,1))
     if type(diagnostic_candidate) is not int or not 0<=diagnostic_candidate<len(probabilities):
         raise ValueError('invalid diagnostic candidate')
     return diagnostic_candidate
@@ -56,6 +66,7 @@ def run(args):
     live.require_rig()
     session_mode = getattr(args,"session",False)
     diagnostic_candidate=getattr(args,'diagnostic_candidate',None)
+    sampling_temperature=getattr(args,'sampling_temperature',1.)
     if diagnostic_candidate is not None and not args.checkpoint:
         raise ValueError('live candidate diagnostic requires a checkpoint')
     if not args.root.is_absolute() or not args.env_file.is_absolute() or not args.arm_note.strip() or not args.settings_note.strip():
@@ -176,15 +187,17 @@ def run(args):
                     with torch.inference_mode():
                         pred=model(torch.from_numpy(frames)[None].to(args.device))
                         probabilities=pred["mixture"].softmax(-1)[0].cpu()
-                        selected=None if session_mode else select_candidate(probabilities,diagnostic_candidate)
+                        selected=None if session_mode else select_candidate(probabilities,diagnostic_candidate,sampling_temperature)
                     act_probability=float(pred['act_logit'][0].sigmoid().cpu()) if model.cfg.action_gate else 1.
                     if session_mode and not np.isfinite(act_probability): raise ValueError('nonfinite ACT probability')
                     is_act=act_probability>.5
-                    if session_mode and is_act: selected=select_candidate(probabilities,diagnostic_candidate)
+                    if session_mode and is_act: selected=select_candidate(probabilities,diagnostic_candidate,sampling_temperature)
                     decision=dict(candidate=selected if is_act else None,probabilities=probabilities.tolist(),
                                   act=is_act,act_probability=act_probability,
                                   candidate_output={k:v[0,selected].detach().cpu().tolist() for k,v in pred.items() if k not in ("mixture","act_logit")} if is_act else None,
                                   provenance=provenance,input_received_s=times.tolist())
+                    decision.update(sampling_temperature=sampling_temperature,
+                        sampling_probabilities=sampling_distribution(probabilities,sampling_temperature).tolist())
                     if diagnostic_candidate is not None:decision['diagnostic_candidate_override']=diagnostic_candidate
                     try:
                         sequence=decode_candidate(pred,model.cfg,selected) if is_act else None
@@ -278,7 +291,8 @@ def run(args):
                            stream_error=check_health if timed_mode else lambda:stream.error,
                            play_window=comparison_window if paired_replay else controller.play_window if controller else None,prepare=prepare,
                            metadata=dict(schema="scene_session_v1" if session_mode or paired_replay else "scene_attempt_v1",stage=stage,park="The Workshop",device="iPhone_XR",
-                                         arm_note=args.arm_note,settings_note=args.settings_note,provenance=provenance))
+                                         arm_note=args.arm_note,settings_note=args.settings_note,provenance=provenance,
+                                         sampling_temperature=sampling_temperature))
             ownership()
         finally:
             if command_config is not None: command_config.timeout=original_timeout

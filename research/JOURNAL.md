@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Restored baseline lands live Varial (SCENE-PLAYER-20261018)
+
+- **Ran:** restored epoch0 with fresh live frames and ordinary mixture sampling; later six finite sessions;30sampling/controller/report checks pass.
+- **Result:** operator confirms stationary Varial from head4; head2half-heelflip fails. Head1lands Pop shove-it with forced diagnostic choice; that remains separate. One later stream gap aborts; two completed recordings fail video calibration.
+- **Decision:** retain parent and restored baseline separately. Use operator's discretionary extra time for bounded600s temperature4complete-candidate sampling, raw/effective probabilities retained; no cloud training.
+
 ## 2026-10-26 — Local repair selects restored initialization (SCENE-PLAYER-20261018)
 
 - **Ran:** approved free local head4+mixture repair, same315examples;10epochs/16.7s, training-only Varial anchor;30focused loader/repair checks pass.
@@ -188,12 +194,3 @@ them. Link a record only when one exists. Current state lives in
   worst path point within 5% of the screen for 90%, within 2% for 37%. Predicted ends fall short, pops most.
 - **Decision:** clears the "half the gestures" bar at 5%, not at 2%; item 1's tolerance picks the next step
   ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-
-## 2026-10-15 — Trick-gesture labels re-timed to the visible trail
-
-- **Ran:** XR2 and XR1 trick-speed trials (TRICK-SPEED-20261015: 125 clips each, 277 direct gestures each, all
-  admitted); operator spot check of 20; trail-vs-label timing every 8 ms along each path; 205 pilot gestures.
-- **Result:** rig-clock labels sat −23 to +25 ms off the trail (10–90%), mostly per recording; no clear speed
-  error once the trail's glow is allowed for. Pilot (phone-timestamped) labels: −16 to +4 ms. Spot check: 9/20 OK.
-- **Decision:** admission re-times each gesture to its own trail (misreads take the recording's median). Re-check:
-  12/20 OK; the rest are speed-ups seen after bends and pops whose trail stops 10–20 pt short (24% of pops).
