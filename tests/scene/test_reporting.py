@@ -163,3 +163,16 @@ def test_session_sequences_have_independent_outcomes_and_waits_are_not_tricks(tm
     assert report['sessions']==dict(sessions=1,wait=1,executed=2,resets=1)
     assert report['results']['raw']['counts']==dict(attempts=2,landed=2)
     assert report['results']['raw']['multi_trick_milestone']
+
+
+def test_failed_pause_only_session_is_not_a_trick_attempt(tmp_path):
+    _dataset(tmp_path/'dataset.json',[dict(behavior='kickflip',included=True)])
+    session=_attempt(tmp_path,'session-pause','raw',error='live stream stale',status='technical_failure')
+    write_json(session/'planned.json',dict(schema='scene_session_v1',stage='learned',provenance='raw'))
+    write_json(session/'session.json',dict(decisions=[dict(status='execution_error',act=False,sequence=None,
+        plan=dict(schema='scene_plan_v1',delay_ms=500,sequence=None))],resets=[]))
+    report=summarize(tmp_path/'dataset.json',tmp_path)
+    assert report['sessions']['technical_failure']==1
+    assert report['sessions']['execution_error']==1
+    assert report['results']['raw']['counts']=={}
+    assert not report['results']['raw']['multi_trick_milestone']

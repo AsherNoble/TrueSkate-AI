@@ -83,7 +83,12 @@ def summarize(dataset_path, attempts_root):
             for decision in session['decisions']:
                 session_counts[decision['status']]+=1
             if execution['error']:
-                records.append((path,planned,execution,path.parent/'outcome.json'))
+                session_counts['technical_failure']+=1
+                # A failed pause-only session remains an operational failure,
+                # without inventing a learned trick attempt or outcome.
+                gesture_plan=any(d.get('act') is True or d.get('sequence') is not None
+                    or d.get('status') in ('executed','executing') for d in session['decisions'])
+                if gesture_plan:records.append((path,planned,execution,path.parent/'outcome.json'))
             else:
                 for decision in session['decisions']:
                     if decision.get('status')=='executed':
