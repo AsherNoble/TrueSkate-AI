@@ -146,6 +146,9 @@ global.localStorage={setItem(){}};
  assert.equal(playing,false);assert.equal(frame,5100);assert.equal(images.at(-1),'/frame/0/5100');
  data.sources.source.times=data.sources.source.times.map(t=>t+2);
  videoFrame(2.5);assert.equal(frame,30); // Original PTS are not normalized to clip zero.
+ v.videoWidth=0;v.videoHeight=0;await play();await Promise.resolve();
+ assert.equal(playing,false);assert.equal(frame,30);
+ assert.ok($('canvas').width>0);assert.match($('playbackStatus').textContent,/unavailable/);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run([node],input=harness+script+assertions,text=True,check=True,capture_output=True)

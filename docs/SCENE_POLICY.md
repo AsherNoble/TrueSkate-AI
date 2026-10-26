@@ -57,7 +57,7 @@ python scripts/model2/scene_policy.py label --recordings /absolute/evidence/reco
 python scripts/model2/scene_policy.py review --raw /absolute/evidence/labels/raw.json --open-browser
 ```
 
-Run `review` as a background job. It serves native frames in Chrome, timed overlays,
+Run `review` as a background job. It prepares full-size H.264 playback copies in `review-videos/` beside the labels, with a versioned `review-video-cache.json`. Every frame count and timestamp is checked against the original. Unchanged copies are reused; paused frame stepping and training still read the originals. It serves native frames in Chrome, timed overlays,
 keyboard stepping, raw gesture-label verdicts, optional behavior tags and correction sidecars.
 Behavior names may be left blank: they are reporting metadata, never training inputs.
 Export validates the report, saves its path beside `raw.json` and stops the server. Preserve

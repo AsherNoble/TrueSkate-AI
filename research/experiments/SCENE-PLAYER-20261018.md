@@ -41,3 +41,9 @@ Playback now uses the browser video decoder with bounded HTTP byte-range serving
 All128scene tests pass. An isolated fresh Chrome profile played72seconds of the85-second source without a presented-frame gap above250ms, then two5second replays; starts1.57/0.32/0.16seconds. The cold run dropped11of4329decoded frames (~0.25%); the two replays added none. A late paused frame loaded in0.70seconds. At source frame3600, fast seeking took0.35seconds versus6.67seconds for canonical decoding, with identical pixels. This is a local browser performance check, not a learned-policy result.
 
 Recommendation: finish human label/boundary/gameplay review through this player, then train the approved pass. User playback confirmation remains pending.
+
+## Chrome HEVC compatibility (2026-10-26)
+
+The operator still saw black playback with a frozen native-frame counter. In isolated Chrome with GPU acceleration disabled, an original HEVC clip reproduces this: media time advances, but decoded frames and video dimensions remain zero and no presented-frame callbacks arrive. The GPU-enabled performance test did not cover this decoder configuration.
+
+A full-size H.264 copy renders and advances normally in the same failing configuration. Review now builds a versioned resumable playback cache, verifying every source/preview frame count and native PTS (within one1/60000second tick); source files, raw labels and the browser draft key stay unchanged. Zero-dimension playback fails visibly while retaining the native paused image. All136scene tests pass. Preparing all68copies and repeating the minute-plus software-rendered browser test are the remaining checks before handover.

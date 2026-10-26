@@ -78,6 +78,8 @@ def main(argv=None):
     if args.command=="label": return label(args)
     if args.command=="review":
         from trueskate_ai.model2.scene.review import serve
+        from trueskate_ai.model2.scene.review_video import prepare_playback_cache
+        prepare_playback_cache(args.raw)
         return serve(args.raw,port=args.port,open_browser=args.open_browser,sidecar=args.sidecar)
     if args.command=="build": return build_dataset(args.raw,args.review,args.out,args.view,session_data=args.session_data)
     if args.command=="train":

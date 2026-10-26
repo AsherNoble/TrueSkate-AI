@@ -142,6 +142,8 @@ def serve(raw_path, *, port=8767, open_browser=False, sidecar=None):
     raw_path = Path(raw_path).resolve()
     raw = read_json(raw_path)
     sources = {r["id"]: dict(**r, times=video_times(r["video"]).tolist()) for r in raw["recordings"]}
+    from .review_video import playback_paths
+    playback_videos = playback_paths(raw_path, sources)
     cache = NativeFrames(sources)
     from .boundaries import template, effective_episodes, prepare_review, edit_partition, required_review_recordings
     expanded = bool(raw.get('gesture_files'))
@@ -189,7 +191,7 @@ def serve(raw_path, *, port=8767, open_browser=False, sidecar=None):
             source = self.source_key(parts[2])
             if source is None:
                 return self.send_error(404)
-            path = Path(sources[source]["video"])
+            path = playback_videos[source]
             try:
                 stream = path.open("rb")
             except OSError:
