@@ -9,8 +9,8 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-10-26 — Timed policy runs live; partial flips fail (SCENE-PLAYER-20261018)
 
 - **Ran:** tagged WDA restored; selected run1epoch26 on XR1 Workshop; five successful calibrated recordings,15complete plans and18pauses.
-- **Result:**12operator reviews:11fail/one unclear; two half-kickflips land upside down. One stale-input failure before touch.29min33s/30min charged; all rig recorders idle.
-- **Decision:** finish final three QuickTime judgements; no more rig session fits/no third paid job. Temporary Appium stopped, WDAs preserved. Compare unchanged target versus learned output next ([record](experiments/SCENE-PLAYER-20261018.md)).
+- **Result:**15operator reviews:14fail/one unclear,zero landed;three half-kickflips land upside down. One stale-input failure before touch.29min33s/30min charged; all rig recorders idle.
+- **Decision:** rollout complete; no more rig session fits/no third paid job. Temporary Appium stopped, WDAs preserved. Compare unchanged target versus learned output next ([record](experiments/SCENE-PLAYER-20261018.md)).
 
 ## 2026-10-26 — Lower-rate comparison loses; keep timed run1 (SCENE-PLAYER-20261018)
 

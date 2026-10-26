@@ -3,7 +3,7 @@
 Question: can the existing pipeline scale to mixed clips and repeated scene-driven play?
 Result:315causal plans; run1selected;15live plans execute, no confirmed landed trick.
 Decision: train the approved unified policy; retain raw approval, bad verdicts and technical exclusions.
-Next: finish final clip judgements; propose an unchanged raw-target comparison before more training.
+Next: propose an unchanged raw-target comparison before more training.
 Link: [workflow](../../docs/SCENE_POLICY.md); session branch `codex/scene-policy`.
 
 ## Approved pass
@@ -137,10 +137,10 @@ unplanned lateness4–46ms;10plans deliberately wait after inference. All origin
 observations, complete outputs/probabilities, payloads/timing and videos remain.
 All five recordings pass calibration; middle errors−3.4to+6.7ms. Video processing
 overlapped the stale failure; later processing moved to laptop.
-Twelve operator QuickTime judgements:11failed/one unclear. Candidate4does not
-get airborne; candidate6pushes but its pop/flick fails; candidate7twice makes a
+All15operator QuickTime judgements:14failed/one unclear,zero landed. Candidate4does not
+get airborne; candidate6pushes but its pop/flick fails; candidate7three times makes a
 half-kickflip and lands upside down. A controller reset after three plans is
-reported separately, never as policy success. Final three outcomes are pending.
+reported separately, never as policy success. All outcome records are retained.
 Ledger charges1773.06s of1800s across18maintenance/session reservations; no new
 session fits. Temporary Appium stopped; tagged XR1/shared XR2 WDAs preserved.
 Proposed next check: candidate7's unchanged complete target versus learned output

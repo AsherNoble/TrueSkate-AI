@@ -135,11 +135,11 @@
     "learned_plans_attempted": 15,
     "landings_confirmed": 0,
     "profile_renewed_until": "2026-11-02",
-    "status": "Bounded rig testing finished; owned temporary Appium stopped, healthy WDAs preserved. Fifteen complete generated plans execute; twelve operator reviews yield eleven failures and one unclear result. Final three outcomes/calibration pending. No landed trick confirmed.",
+    "status": "Rollout complete. All fifteen generated plans reviewed by operator: fourteen failed, one unclear, zero landed. Five recordings calibrated; one separate stale pause-only prediction stopped before touch. Three half-kickflips landed upside down. Owned Appium stopped; both healthy WDA services and idle recorders preserved. No session fits the remaining rig allowance.",
     "gesture_requests": 76,
     "pause_only_plans_executed": 18,
     "calibrated_sessions": 5,
-    "outcomes_pending": 3,
+    "outcomes_pending": 0,
     "technical_failures": 1,
     "first_session": {
       "input_age_at_acceptance_ms": [
@@ -159,7 +159,7 @@
       ],
       "heldout_calibration_error_ms": -0.802901
     },
-    "reviewed_failed": 11,
+    "reviewed_failed": 14,
     "reviewed_unclear": 1,
     "charged_active_rig_s": 1773.0609637000002,
     "active_rig_cap_s": 1800,
@@ -186,7 +186,8 @@
       "both_recorders_idle": true,
       "busy_lock_present": false,
       "diagnostic_appium_listening": false
-    }
+    },
+    "partial_kickflips_failed": 3
   },
   "evidence": "SCENE-PLAYER-20261018/timed-20261026/INDEX.md on laptop; corresponding rig folder for signing/session evidence"
 }
