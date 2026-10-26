@@ -10,10 +10,11 @@ import torch
 from .attempt import record_attempt
 from .data import read_json, write_json
 from .policy import load_checkpoint, decode_candidate
-from .sequence import Sequence, compile_sequence
 from .stream import Stream
 from .wda_transport import direct_submit,direct_get
 from .runtime import prepare_cpu_inference
+from .plan import Plan
+from .replay import load_replay, action_record
 
 
 def xr1_config(appium_port=4723):
@@ -44,11 +45,6 @@ def run(args):
     from trueskate_ai.collection.xctest_capture import XCTestScreenRecorder
     live.require_rig()
     session_mode = getattr(args,"session",False)
-    if session_mode:
-        from urllib.parse import urlsplit
-        def _http_json(url):
-            parsed=urlsplit(url)
-            return direct_get(f'{parsed.scheme}://{parsed.netloc}',parsed.path,.5)
     if not args.root.is_absolute() or not args.env_file.is_absolute() or not args.arm_note.strip() or not args.settings_note.strip():
         raise ValueError("absolute paths, manual reset/arm note and settings note required")
     args.root.mkdir(parents=True, exist_ok=True)
@@ -65,8 +61,7 @@ def run(args):
         prepare_cpu_inference(model)
     else:
         payload=read_json(args.replay)
-        replay=Sequence.from_dict(payload["sequence"])
-        compile_sequence(replay)
+        replay=load_replay(payload)
         provenance=payload["provenance"]
         if provenance not in ("raw","assisted","downstream_control"):
             raise ValueError("replay must carry explicit provenance")
@@ -77,7 +72,15 @@ def run(args):
     base=f"http://127.0.0.1:{cfg['wda_port']}"
     from contextlib import nullcontext
     from .session import time_allowance
-    with live.busy_lock(args.busy_lock,owner="scene-policy XR1",out=args.root), (time_allowance(args.root) if session_mode else nullcontext()):
+    timed_replay=isinstance(replay,Plan)
+    timed_mode=timed_replay or (model is not None and model.cfg.timed_plan)
+    if session_mode or timed_replay:
+        from urllib.parse import urlsplit
+        def _http_json(url):
+            parsed=urlsplit(url)
+            return direct_get(f'{parsed.scheme}://{parsed.netloc}',parsed.path,.5)
+    budget=getattr(args,'rig_budget_seconds',None)
+    with live.busy_lock(args.busy_lock,owner="scene-policy XR1",out=args.root), (time_allowance(args.root,cap_s=1800 if session_mode else budget) if session_mode or budget is not None else nullcontext()):
         stage="learned" if model else "replay"
         prefix="session" if session_mode else stage
         used=list(args.root.glob(f"{prefix}-*/planned.json"))
@@ -127,14 +130,14 @@ def run(args):
             stream.start()
             stream.wait_snapshot(5.)
             observation, observation_error, observation_failed = None, None, False
-            observations, reset_images = [], []
+            observations, reset_images, reset_rows = [], [], []
             warmed = False
             controller = None
             prepare = None
             def choose(directory):
                 nonlocal observation, observation_error, observation_failed, warmed
                 try:
-                    if session_mode: ownership()
+                    if session_mode or timed_replay: ownership()
                     frames,times,native=acquire_observation(stream,model if not session_mode or not warmed else None,args.device)
                     warmed = True
                 except Exception:
@@ -165,11 +168,10 @@ def run(args):
                         # candidate even though choose never returned a decision.
                         write_json(directory/"decision.json",decision)
                         raise
-                else: sequence,decision=replay,dict(candidate=None,probabilities=None)
-                if model is not None and model.cfg.timed_plan:
-                    decision.update(plan=sequence.to_dict(),act=sequence.sequence is not None)
+                else: sequence,decision=replay,dict(candidate=None,probabilities=None,replay_source=payload.get('source'))
+                if isinstance(sequence,Plan):
                     decision.pop('act_probability',None)
-                decision.update(sequence=(sequence.sequence.to_dict() if sequence.sequence is not None else None) if model is not None and model.cfg.timed_plan else sequence.to_dict() if sequence is not None else None,provenance=provenance,
+                decision.update(**action_record(sequence),provenance=provenance,
                                 input_received_s=times.tolist(),observation_prepared_s=before,
                                 input_age_before_inference_ms=(before-times[-1])*1000,
                                 inference_s=time.monotonic()-before)
@@ -186,10 +188,13 @@ def run(args):
                 elif observation is not None:
                     frames,times=observation
                     np.savez(directory/"observation.npz",frames=frames,received_s=times)
+                if timed_replay:
+                    write_json(directory/'reset.json',reset_rows)
+                    for i,png in enumerate(reset_images): (directory/f'reset-{i:03d}.png').write_bytes(png)
                 if observation_failed:
                     write_json(directory/"observation-error.json",observation_error)
             recorder=XCTestScreenRecorder(driver,fps=60)
-            if session_mode:
+            if session_mode or timed_replay:
                 command_config=driver.command_executor._client_config
                 original_timeout=command_config.timeout
                 command_config.timeout=1.
@@ -221,17 +226,18 @@ def run(args):
                         raise RuntimeError('position reset failed; no retry')
                     time.sleep(3.)
                     ownership()
-                controller=Controller(choose=choose,submit=lambda p,t:direct_submit(base,p,t),
-                    guard=guard,reset=reset,stream_error=stream.health_error if model.cfg.timed_plan else lambda:stream.error)
+                if session_mode:
+                    controller=Controller(choose=choose,submit=lambda p,t:direct_submit(base,p,t),
+                        guard=guard,reset=reset,stream_error=stream.health_error if timed_mode else lambda:stream.error)
                 def prepare():
                     initial=dict(reason='initial',started_s=time.monotonic())
-                    controller.resets.append(initial)
+                    (controller.resets if controller else reset_rows).append(initial)
                     reset(out,initial);initial['returned_s']=time.monotonic()
             record_attempt(out,recorder=recorder,
                            timing=WDAActionTimingCapture(wda_port=cfg["wda_port"],expected_revision=live.WDA_REVISION),
                            perform=lambda p:driver.execute("actions",p),submit=lambda p,t:direct_submit(base,p,t),
                            guard=guard,choose=choose,finalize_observation=finalize_observation,
-                           stream_error=lambda:stream.error,
+                           stream_error=stream.health_error if timed_mode else lambda:stream.error,
                            play_window=controller.play_window if controller else None,prepare=prepare,
                            metadata=dict(schema="scene_session_v1" if session_mode else "scene_attempt_v1",stage=stage,park="The Workshop",device="iPhone_XR",
                                          arm_note=args.arm_note,settings_note=args.settings_note,provenance=provenance))

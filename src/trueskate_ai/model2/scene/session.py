@@ -93,7 +93,7 @@ class Controller:
             self.since_reset+=1
 
 
-def time_allowance(root, *, clock=time.monotonic):
+def time_allowance(root, *, clock=time.monotonic, cap_s=1800):
     """Reserve setup/recording/retrieval time inside the already-held rig lock."""
     from contextlib import contextmanager
     from pathlib import Path
@@ -101,10 +101,11 @@ def time_allowance(root, *, clock=time.monotonic):
     @contextmanager
     def allowance():
         path=Path(root)/'session-time-budget.json'
-        ledger=read_json(path) if path.exists() else dict(cap_s=1800.,reservations=[])
-        if ledger['cap_s']!=1800.:raise ValueError('approved session time cap must remain 30 minutes')
-        if sum(r['charged_s'] for r in ledger['reservations'])+90 > 1800:
-            raise ValueError('30-minute active rig budget exhausted')
+        if cap_s not in (240,1800):raise ValueError('approved rig time cap must be 240 or 1800 seconds')
+        ledger=read_json(path) if path.exists() else dict(cap_s=float(cap_s),reservations=[])
+        if ledger['cap_s']!=cap_s:raise ValueError('approved rig time cap differs from existing ledger')
+        if sum(r['charged_s'] for r in ledger['reservations'])+90 > cap_s:
+            raise ValueError('active rig budget exhausted')
         row=dict(reserved_s=90.,charged_s=90.,status='started')
         ledger['reservations'].append(row);write_json(path,ledger)
         start=clock()

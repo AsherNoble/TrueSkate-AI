@@ -82,8 +82,10 @@ def record_attempt(out, *, recorder, timing, perform, submit, guard, choose, str
                 execution_preparation["guard_started_s"] = clock()
                 try: guard()
                 finally: execution_preparation["guard_returned_s"] = clock()
+            from .plan import Plan
+            extra=dict(timing=execution_preparation.setdefault('plan_timing',{})) if isinstance(sequence,Plan) else {}
             execute(sequence,submit=submit,frame_received_s=received,stream_error=stream_error,
-                    guard=submission_guard,clock=clock,sleep=sleep,events=execution)
+                    guard=submission_guard,clock=clock,sleep=sleep,events=execution,**extra)
             phase = "calibration"
             control(controls[1]); control(controls[2])
         guard()

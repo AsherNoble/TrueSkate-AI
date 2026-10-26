@@ -139,7 +139,15 @@ python scripts/model2/scene_policy.py verify-attempt --attempt /absolute/evidenc
 ```
 
 For label replay, replace `--checkpoint` with `--replay FILE`; the JSON contains
-`sequence` and `provenance` (`raw`, `assisted`, or `downstream_control`). Keep one root
+exactly one of `sequence` or `plan` (`scene_plan_v1`), plus `provenance`
+(`raw`, `assisted`, or `downstream_control`). Timed replays retain the complete
+initial delay and sequence, automatically perform the guarded position reset and
+three-second settle, and retain reset screenshots and actual plan timing.
+`source` optionally identifies the unchanged target or saved model output.
+For the separately approved two-recording/four-minute comparison, use a fresh
+root and `--rig-budget-seconds 240`; its ledger links to the exhausted prior
+allowance, which stays untouched. Timed replay is always stage `replay`, including
+a saved generated output; it cannot establish a new generation success. Keep one root
 for the sprint's ≤20 replay and ≤20 learned attempts. Count existing known-good
 kickflip controls within the replay allowance; run those with their original runner
 and scheduling, never translate them to the new scheduler.

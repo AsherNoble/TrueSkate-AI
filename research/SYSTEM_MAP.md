@@ -89,7 +89,7 @@ phone records the video, and the known gesture becomes the label.
 
 - Linear corpus:18,394training clips, screened and audited ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
 - Collection is OFF; stable release unchanged. Isolated sourceaa6938fc served this pass; temporary Appium stopped.
-  Both WDA launchers remain healthy. Profile renewed toNov2; both WDAs healthy and tunnels registered.
+  Both WDAs healthy; profile renewed toNov2 and tunnels registered.
   Tagged XR1 build verified; shared XR2 service stays untouched.
 - Trick-speed trials:125clips per XR (TRICK-SPEED-20261015); labels re-timed to trails.
 - Training runs on Modal; current tranche reserves US$2.12, not billing.
@@ -138,7 +138,8 @@ phone records the video, and the known gesture becomes the label.
   trust and recording tunnels restored. Tagged helper verified. First recording:
   final rollout:15plans/76requests,18pauses,one stale rejection before touch.
   Input ages78–186ms;29min33s charged/30min cap. No confirmed landed trick.
-  [Build record](experiments/SCENE-PLAYER-20261018.md).
+  Approved next:two timed replays/four additional rig minutes, target versus saved
+  candidate7output; same guarded reset, no training. [Record](experiments/SCENE-PLAYER-20261018.md).
 - Raw HardFlip/VarialKickflip replay landings remain useful diagnostics. No learned milestone
   is established. Model2 previously moved one working path8.5%; compare intact outputs and
   the approved lower-rate comparison is complete; no new paid run is authorized.

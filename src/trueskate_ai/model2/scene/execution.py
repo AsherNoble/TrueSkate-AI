@@ -5,7 +5,7 @@ from .sequence import MAX_EXECUTION_S, compile_sequence
 
 
 def execute(sequence, *, submit, frame_received_s, stream_error, guard,
-            clock=time.monotonic, sleep=deadline_sleep, size=(414, 896), events=None, deadline_s=None):
+            clock=time.monotonic, sleep=deadline_sleep, size=(414, 896), events=None, deadline_s=None, timing=None):
     """Origin is first submission, after inference and the per-attempt guard.
 
     submit(payload, timeout_s) sends one request. No network polling is inserted
@@ -16,7 +16,7 @@ def execute(sequence, *, submit, frame_received_s, stream_error, guard,
     if isinstance(sequence, Plan):
         return execute_plan(sequence, submit=submit, frame_received_s=frame_received_s,
             stream_error=stream_error, guard=guard, clock=clock, sleep=sleep, size=size,
-            events=events, deadline_s=deadline_s)
+            events=events, deadline_s=deadline_s, timing=timing)
     payloads = compile_sequence(sequence, size)  # validate EVERYTHING before touching
     events = [] if events is None else events
     guard()
