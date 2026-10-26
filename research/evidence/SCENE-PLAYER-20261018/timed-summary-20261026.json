@@ -132,10 +132,61 @@
     "later_execution_tests_passed": 60
   },
   "rig": {
-    "learned_plans_attempted": 0,
+    "learned_plans_attempted": 15,
     "landings_confirmed": 0,
     "profile_renewed_until": "2026-11-02",
-    "status": "Both WDA services healthy; recording tunnels refreshed; player rejects unversioned timing metadata. Tagged build prepared for desktop signing."
+    "status": "Bounded rig testing finished; owned temporary Appium stopped, healthy WDAs preserved. Fifteen complete generated plans execute; twelve operator reviews yield eleven failures and one unclear result. Final three outcomes/calibration pending. No landed trick confirmed.",
+    "gesture_requests": 76,
+    "pause_only_plans_executed": 18,
+    "calibrated_sessions": 5,
+    "outcomes_pending": 3,
+    "technical_failures": 1,
+    "first_session": {
+      "input_age_at_acceptance_ms": [
+        186.143,
+        176.528,
+        176.46
+      ],
+      "initial_delay_ms": [
+        157,
+        157,
+        136
+      ],
+      "first_touch_unplanned_lateness_ms": [
+        29.277,
+        19.642,
+        40.583
+      ],
+      "heldout_calibration_error_ms": -0.802901
+    },
+    "reviewed_failed": 11,
+    "reviewed_unclear": 1,
+    "charged_active_rig_s": 1773.0609637000002,
+    "active_rig_cap_s": 1800,
+    "candidate_counts": {
+      "4": 8,
+      "6": 4,
+      "7": 3
+    },
+    "input_acceptance_age_ms_range": [
+      78.401,
+      186.143
+    ],
+    "first_touch_unplanned_lateness_ms_range": [
+      3.818,
+      45.693
+    ],
+    "gesture_plans_with_deliberate_initial_wait": 10,
+    "calibration_middle_error_ms_range": [
+      -3.45,
+      6.704
+    ],
+    "final_idle_check": {
+      "both_wdas_healthy": true,
+      "both_recorders_idle": true,
+      "busy_lock_present": false,
+      "diagnostic_appium_listening": false
+    }
   },
   "evidence": "SCENE-PLAYER-20261018/timed-20261026/INDEX.md on laptop; corresponding rig folder for signing/session evidence"
 }

@@ -1,9 +1,9 @@
 # Repeating Workshop WDA player — 2026-10-18
 
 Question: can the existing pipeline scale to mixed clips and repeated scene-driven play?
-Result:315causal plans; run1selected over worse run2; WDA timing-tag rebuild pending.
+Result:315causal plans; run1selected;15live plans execute, no confirmed landed trick.
 Decision: train the approved unified policy; retain raw approval, bad verdicts and technical exclusions.
-Next: verify tagged WDA and run bounded Workshop sessions with run1epoch26.
+Next: finish final clip judgements; propose an unchanged raw-target comparison before more training.
 Link: [workflow](../../docs/SCENE_POLICY.md); session branch `codex/scene-policy`.
 
 ## Approved pass
@@ -80,15 +80,9 @@ threepixel collapses,fiveover20s,oneprotected control andfourunrepresentable.
 All315original RGB caches load. One training pause and seven deterministic
 farthest-first complete training plans initialize the candidates.
 
-Full regression:1037passed/two skipped. Final scene checks:159passed; later
-timed/cloud preflight:22passed and the added joint-delay/trajectory check passes.
-Archive/public-safety checks pass. Evidence is in the laptop's
-`SCENE-PLAYER-20261018/timed-20261026/` folder, mapped by its INDEX.md. Modal rates
-were rechecked against[pricing](https://modal.com/pricing); repository pins match.
-No new paid result or phone touch yet. XR1 WDA/MJPEG/Appium are unavailable;
-XR2 services remain untouched. Recommendation: train and benchmark independently,
-then run bounded XR1 sessions after it is connected and ready in Workshop.
-
+Initial full regression:1037passed/two skipped; later final suite1044passed/two skipped.
+Archive/public-safety checks pass. Private timed-20261026/INDEX.md maps retained evidence.
+Modal pricing was checked against the repository pins before either job.
 
 ### Run1 and conditional run2
 
@@ -106,12 +100,7 @@ approved lower-rate run2: coordinates, durations, inter-gesture timing and initi
 delay3e-5; all other parameters3e-4, same315examples/architecture/seed0. Both
 1800s reservations totalUS$2.115712(not billing); no third job/retry authorized.
 
-A provisional epoch16 checkpoint reloads on the rig's PyTorch2.2.2; fused CPU
-model-only median/p95=99.5/101.1ms(20repeats). Final selected checkpoints still
-need their own benchmark. Both phones are visible, charging from0%, and the
-operator confirms both unlocked in Workshop. WDA endpoints remain unavailable
-while the existing launcher starts XR1. No learned touch has been sent.
-
+A provisional epoch16 compatibility benchmark is retained separately; it is not selected.
 
 ### Completed comparison and rig recovery
 
@@ -121,13 +110,10 @@ approved validation rule; both jobs are used. The exact selected checkpoint's
 rig CPU median/p95 is143.6/161.2ms(model only,20repeats). The compact
 [summary](../evidence/SCENE-PLAYER-20261018/timed-summary-20261026.json) retains both results.
 
-The embedded WDA profile expiredOct21. One bounded clean build failed because
-Xcode credentials lacked a token/key; the operator reauthenticated and built
-both devices, renewing the profile throughNov2. XR1then hit the three-development-
-app limit. Only its obsolete WDA helper was removed; the new signed helper is
-installed. iOS now denies launch for security; operator verification is pending.
-All maintenance is bounded/recorded in the rig's session allowance. No learned
-plan, recording or landing has occurred in this pass. Isolated Appium4725 is up.
+Expired WDA signing required desktop Xcode authentication and renewal throughNov2.
+XR1needed its obsolete WDA helper removed to free one development-app slot,
+operator trust verification, and a root tunnel refresh registering both devices.
+The shared launcher retains XR2; a separate existing launcher handles XR1.
 
 A fake-clock edge case found inference shortening the20s budget. Nominal initial
 delay+sequence still fits20s; actual request budget now retains the legacy20s
@@ -135,13 +121,30 @@ from first submission, capped by calibration.60execution checks pass, including
 exact-cap completion and overrun rejection. No freshness/safety guard changed.
 
 
-Operator verification restored WDA launch. The shared launcher had excluded XR1
-at startup, so an XR1-only instance of the existing launcher restored it; XR2
-stayed on the shared instance. Both recording tunnels are now registered after
-the operator refreshed the root daemon. Two player preflights stopped before
-recording: missing XR1 tunnel, then timing identity. No learned touch occurred.
-The newly built helper reports schema1/unversioned; the manual signing guidance
-had omittedWDA_TIMING_BUILD_REVISION. Keep the identity guard. Exact sourceAE
-is clean; a bounded tagged build is prepared in the rig evidence folder. SSH
-signing failed on keychain permissions; desktop signing is required. Final full
-suite after the request-budget correction:1044passed/two skipped.
+The default build lacked the required timing revision. Tagged desktop signing
+succeeded after the initial180s compile cap expired; the final cached build took174s
+within a900s offline cap. SourceAE is clean and the running endpoint reports its
+exact revision. A process-local wrapper retains the tag/DerivedData through the
+XR1launcher. Stable source/service definitions and healthy XR2 remain unchanged.
+Private wda-instrumented/ and tagged-xr1-launcher/ retain logs and verification.
+
+### Bounded live rollout
+
+Five recordings execute15complete Model2plans(76individual requests) and18pauses;
+one separate pause-only session stops on363ms stale input before learned touch.
+Candidates4/6/7execute8/4/3times. Gesture-plan input ages78–186ms, first-touch
+unplanned lateness4–46ms;10plans deliberately wait after inference. All original
+observations, complete outputs/probabilities, payloads/timing and videos remain.
+All five recordings pass calibration; middle errors−3.4to+6.7ms. Video processing
+overlapped the stale failure; later processing moved to laptop.
+Twelve operator QuickTime judgements:11failed/one unclear. Candidate4does not
+get airborne; candidate6pushes but its pop/flick fails; candidate7twice makes a
+half-kickflip and lands upside down. A controller reset after three plans is
+reported separately, never as policy success. Final three outcomes are pending.
+Ledger charges1773.06s of1800s across18maintenance/session reservations; no new
+session fits. Temporary Appium stopped; tagged XR1/shared XR2 WDAs preserved.
+Proposed next check: candidate7's unchanged complete target versus learned output
+under the same reset; two recordings/three rig minutes, no cloud spend. This tests
+labels→WDA versus Model2drift. If raw also fails, find a transferable target; if
+raw lands, measure the learned change that alters the outcome. New bounded rig
+approval is required. No learned multi-trick milestone is established.

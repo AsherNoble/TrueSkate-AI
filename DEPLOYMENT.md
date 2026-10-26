@@ -126,6 +126,39 @@ For recorder failures, confirm the root tunnel, then inspect
 targeted cleanup. Do not restart healthy WDA: expired signing may prevent it
 from rebuilding. Never broaden a source migration into phone reconfiguration.
 
+### Renewing an instrumented WDA build
+
+When an expired profile actually blocks launch, sign from an authenticated
+desktop Terminal/Xcode session on the rig. SSH may lack access to the signing
+key even after Xcode account authentication succeeds. WDA is an XCTest runner:
+use **Build For Testing**, then launch the resulting test product.
+
+The timing endpoint must identify the source that produced the binary. Check
+the WDA source revision and cleanliness, then pass this build setting (replace
+`SOURCE_SHA` with that verified revision):
+
+```text
+GCC_PREPROCESSOR_DEFINITIONS=$(inherited) WDA_TIMING_BUILD_REVISION=SOURCE_SHA
+```
+
+Use a separate DerivedData directory and retain the build log. A successful
+default Xcode build can still report `unversioned`; verify the running timing
+endpoint before recording. A launcher that rebuilds from source must retain the
+same setting and DerivedData selection. Check signatures/profile/device
+coverage before replacing only the affected runner; preserve healthy peers.
+
+The root recording daemon discovers attached devices at startup. A reachable
+daemon does not prove both device catalogs exist. If a newly reconnected device
+is absent, first confirm recorders are idle, then refresh
+`system/com.trueskate.remotexpc-tunnel` with administrator authorization and
+verify each device's catalog. Do not loop recorder starts.
+
+The 2026-10-26 isolated deployment is mapped in the private
+`SCENE-PLAYER-20261018/timed-20261026/INDEX.md`: XR2 remains on the shared
+launcher; XR1 uses the existing launcher with a process-local build wrapper
+selecting the verified tagged product. Stable source and service definitions
+are unchanged. Temporary diagnostic Appium instances must stop after testing.
+
 ### Stale XCTest attachment recovery
 
 The normal cleanup RPC can report success while leaving an old attachment in

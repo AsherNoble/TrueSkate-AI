@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Timed policy runs live; partial flips fail (SCENE-PLAYER-20261018)
+
+- **Ran:** tagged WDA restored; selected run1epoch26 on XR1 Workshop; five successful calibrated recordings,15complete plans and18pauses.
+- **Result:**12operator reviews:11fail/one unclear; two half-kickflips land upside down. One stale-input failure before touch.29min33s/30min charged; all rig recorders idle.
+- **Decision:** finish final three QuickTime judgements; no more rig session fits/no third paid job. Temporary Appium stopped, WDAs preserved. Compare unchanged target versus learned output next ([record](experiments/SCENE-PLAYER-20261018.md)).
+
 ## 2026-10-26 — Lower-rate comparison loses; keep timed run1 (SCENE-PLAYER-20261018)
 
 - **Ran:** second approved Modal job, same data/architecture/seed;22epochs, selects12; selected run1 checkpoint benchmarked on rig;60later execution checks pass.
@@ -231,44 +237,3 @@ them. Link a record only when one exists. Current state lives in
 - Results are explicitly saved human assessments; the viewer preselected Trace
   and Board moved. Full labels, mappings and results are preserved in
   [LINEAR-LENGTH-20261003](experiments/LINEAR-LENGTH-20261003.md).
-
-## 2026-10-02 — Cubic gesture execution gate implemented
-
-- **CURVE-EXEC:** additive nine-number Bernstein cubic, exact-ms compiler and
-  matching command labels; legacy defaults and checkpoint formats unchanged.
-- Offline twelve-curve bounds admit 10/20 ms spacing; 40 ms fails two curves.
-  N=2/4 remain offline. Pilot/main/confirmation ceiling is 204 diagnostics,
-  with automatic orange-trail measurement and blinded audits.
-- Inbound pilot stopped after eight XR1 diagnostics: native FFmpeg reanalysis
-  passes calibration (middle error 5.8 ms), but orange extraction is 0/8
-  evaluable. Fidelity/floor inconclusive; main and confirmation withheld.
-  [Protocol and evidence](https://github.com/AsherNoble/TrueSkate-AI/blob/3f6709ebeeee42d3acbae0a732b87eec1580382e/research/experiments/CURVE-EXEC-20261002.md).
-- Operator viewed clips and requested a wide fast arc: three XR1 commands at
-  300/200/120 ms recorded for human viewing. Gameplay admission failed; retained
-  without replacement. [Visual speed probe](experiments/CURVE-SPEED-20261002.md).
-- Requested jagged organic path: five joined cubics in one touch, recorded at
-  600/300 ms. Gameplay check flagged the preserved recording; human viewer ready.
-  [Jagged probe](experiments/CURVE-JAGGED-20261002.md).
-- Operator review: 600 ms looked good; 300 ms appeared as a tap yet had a strong
-  gameplay effect. Rendering/delivery cause unresolved; spacing also changed.
-- Frozen duration-only linear sweep (600–10 ms, two reversed repeats) aborted
-  on the first sleep overrun before any control/drag. Short video and empty WDA
-  report retained; no replacement. [Record](experiments/LINEAR-SPEED-20261002.md).
-- Operator overrode replacements: complete reversed pair now records 16 drags;
-  native-frame Safari viewer works. Timing middle residuals 14/9 ms; original
-  gameplay admissions remain failed (first flags show scenery). Assistant review:
-  trail at ≥50 ms, 20 ms indeterminate, 10 ms tap-like; rendering, not input fidelity.
-
-- Operator assessment: ≥50 ms trace/board movement; 20 ms no trace/board movement;
-  10 ms tiny flicker/no board movement. Requested finer reversed 50–20 ms sweep.
-  All 14 completed; timing 11.8/6.4 ms. Operator requested human gameplay review.
-  [Fine sweep](experiments/LINEAR-SPEED-FINE-20261002.md).
-
-- Follow-up (2026-10-03): fine trace visible in 13/14; board moves in all 14.
-  The separate 135-clip length experiment and its complete human findings are
-  recorded once in the 2026-10-03 entry above.
-- MVP 2.0 direction: arbitrary timed single-drag paths, any initial board state,
-  five-touch-aligned moving-circle review and frame-position accuracy.
-  Provisional 15-point cap, hollow 10 pt ring, linear-equivalent tolerances;
-  practical check is expert single-drag trick inference/replay in Workshop.
-  [Requirements](protocols/model1_curved_mvp2.md).
