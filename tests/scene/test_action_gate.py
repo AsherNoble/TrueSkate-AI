@@ -41,8 +41,9 @@ def test_action_gate_is_separate_and_ungated_forward_stays_legacy_shaped():
     assert set(prediction) - {"act_logit"} == set(old_prediction)
 
     # A gate output is not a per-candidate sequence tensor.
+    expected = decode_candidate(prediction, gated.cfg, 0).to_dict()
     prediction["act_logit"] = torch.full((1,), float("nan"))
-    assert len(decode_candidate(prediction, gated.cfg, 0).gestures) == 1
+    assert decode_candidate(prediction, gated.cfg, 0).to_dict() == expected
 
 
 def test_wait_rows_have_zero_sequence_loss_and_train_the_gate():
