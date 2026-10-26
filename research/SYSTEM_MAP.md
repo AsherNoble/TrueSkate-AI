@@ -68,7 +68,7 @@ phone records the video, and the known gesture becomes the label.
   - Loss scores each complete sequence jointly, including its counts and motion/
     hold choices, then mixes candidates. Initial scales: 2% position and 50 ms.
   - V4 masks pause-only delay/trajectory losses; counts and complete plans share one
-    likelihood. V1–v3 loaders remain available; new scene suite:156passed.
+    likelihood. V1–v3 loaders remain available;1037tests pass/two skipped.
   - Rig CPU model-only median/p95: width128/two layers177/196ms;
     width64/one155/186ms. Fused encoder and contiguous live input110/133ms.
     Warm-up now immediately precedes fresh acquisition; guards/preprocessing add latency. Learned05 executes at202ms;
@@ -135,8 +135,9 @@ phone records the video, and the known gesture becomes the label.
 - Bounded session controller retains stream/model; resets initially, after three sequences,
   or ten seconds of uninterrupted pause-only plans. Three calibration periods remain reserved; no retry after errors.
   Each recording stays under one minute; the tranche allows30minutes active rig time.
-- Implementation passes986repository tests/2skipped and later focused checks; no new training or rig result yet.
-  New footage adds12min21s (about14min total):1290predicted touches/65new groups;23fail compilation. Next: export progress, build/train and verify live.
+- Unified v4 implementation:1037repository tests/two skipped;159final scene checks.
+  Export retains raw approval and bad verdicts;50,464original frames scanned for artifacts,
+  189samples inspected. Build causal500ms plans, then train and verify live.
   [Build record](experiments/SCENE-PLAYER-20261018.md).
 - Raw HardFlip/VarialKickflip replay landings remain useful diagnostics. No learned milestone
   is established. Model2 previously moved one working path8.5%; compare intact outputs and
@@ -146,7 +147,6 @@ phone records the video, and the known gesture becomes the label.
 ## Parked
 
 - More linear scaling, simulation fitting and additional parks.
-- Instrumented human touch ground truth; Android as a last resort.
-- WDA-side direct-gesture timestamps and Pico contact accuracy.
+- Instrumented human touch ground truth/Android; WDA-side timestamps; Pico accuracy.
 - Timing refinements unless failures point to them. The pop end-pause experiment
   remains dropped by the operator (2026-10-16).

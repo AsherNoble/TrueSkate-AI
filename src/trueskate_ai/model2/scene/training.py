@@ -61,7 +61,7 @@ def _confusion_dict(counts):
                 true_negative=counts[(0, 0)], false_negative=counts[(1, 0)])
 
 
-def fit(dataset_path, out, *, device="cpu", epochs=100, small=False, max_seconds=3600,
+def fit(dataset_path, out, *, device="cpu", epochs=100, small=False, max_seconds=1800,
         continuous_lr=3e-4, on_commit=lambda: None):
     from .data import read_json
     if read_json(dataset_path).get('schema') == 'scene_dataset_v3':

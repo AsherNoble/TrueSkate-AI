@@ -165,3 +165,43 @@ def test_v3_dataset_actual_frame_anchor_horizon_bad_proposals_and_training(corpu
 def test_no_clean_ranges_fails_before_training(corpus,tmp_path):
     _,raw,review=corpus
     with pytest.raises(ValueError,match='both splits'):build_dataset(raw,review,tmp_path/'no-ranges',timed_plans=True)
+
+
+def test_continuous_optimizer_includes_initial_delay():
+    from trueskate_ai.model2.scene.training import _optimizer
+    model=Policy(cfg())
+    optimizer=_optimizer(model,3e-5)
+    continuous={id(p) for group in optimizer.param_groups if group['lr']==3e-5 for p in group['params']}
+    assert all(id(p) in continuous for p in model.delay.parameters())
+    assert all(id(p) in continuous for p in model.coordinates.parameters())
+    assert all(id(p) not in continuous for p in model.count.parameters())
+
+
+def test_stream_health_distinguishes_fresh_stream_from_old_model_input(monkeypatch):
+    from trueskate_ai.model2.scene.stream import Stream
+    import trueskate_ai.model2.scene.stream as module
+    monkeypatch.setattr(module.time,'monotonic',lambda:10.)
+    stream=Stream()
+    stream.frames.append((9.9,None))
+    assert stream.health_error() is None
+    monkeypatch.setattr(module.time,'monotonic',lambda:10.2)
+    assert 'stale' in stream.health_error()
+    stream.frames.append((10.2,None))
+    assert 'interrupted' in stream.health_error()
+    stream.frames.clear();stream.frames.append((10.2,None))
+    stream.freshness_error='live stream interrupted'
+    assert 'interrupted' in stream.health_error()
+
+
+def test_explicitly_rejected_recording_cannot_supply_pause_labels(corpus,tmp_path):
+    _,raw_path,review_path=corpus
+    raw=json.loads(raw_path.read_text());review=json.loads(review_path.read_text())
+    source=next(r for r in raw['recordings'] if r['split']=='train')
+    rejected=next(e for e in raw['episodes'] if e['recording']==source['id'])
+    next(r for r in review['episodes'] if r['id']==rejected['id'])['verdict']='incorrect'
+    review['gameplay_ranges']=[dict(recording=str(i),start_s=0.,end_s=2.9,reviewer_provenance='agent') for i in range(3)]
+    write_json(review_path,review)
+    manifest=build_dataset(raw_path,review_path,tmp_path/'rejected',timed_plans=True)
+    assert not any(r['source_video']==source['video'] for r in manifest['episodes'])
+    record=next(r for r in manifest['coverage'] if r['id']==rejected['id'])
+    assert not record['included'] and record['verdict']=='incorrect'

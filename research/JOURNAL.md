@@ -8,8 +8,8 @@ them. Link a record only when one exists. Current state lives in
 
 ## 2026-10-26 — Unified timed plans replace separate ACT/WAIT decisions (SCENE-PLAYER-20261018)
 
-- **Ran:** implemented scene_plan_v1/dataset_v3/policy_v4, causal500ms targets, masked pause losses and input-anchored execution;156scene tests pass.
-- **Result:** fake clocks consume inference from pauses; zero-count plans send no touches; legacy loaders/execution pass. Latest review exported with raw approval; no gameplay ranges.
+- **Ran:** implemented scene_plan_v1/dataset_v3/policy_v4, causal500ms targets, masked pause losses and input-anchored execution;1037repository tests/two skipped,159final scene checks pass.
+- **Result:** fake clocks consume inference from pauses; zero-count plans send no touches; legacy loaders/execution pass. Latest review exported with raw approval; separate artifact inspection covers50,464frames/189samples.
 - **Decision:** inspect originals only for menus/artifacts, build honest planning examples, then run the approved bounded training and Workshop rollout; no new paid or rig result yet.
 
 ## 2026-10-26 — Operator approves remaining raw labels without more review (SCENE-PLAYER-20261018)

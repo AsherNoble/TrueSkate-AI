@@ -15,6 +15,7 @@ PART = re.compile(br"Content-Length:\s*(\d+)\r\n\r\n", re.I)
 class Stream:
     def __init__(self, port=9100):
         self.port, self.error = port, None
+        self.freshness_error = None
         self.frames = deque(maxlen=120)
         self.lock, self.stop_event = threading.Lock(), threading.Event()
         self.changed = threading.Condition(self.lock)
@@ -88,6 +89,7 @@ class Stream:
     def health_error(self):
         """Local receive freshness, including gaps that recovered during a request."""
         if self.error is not None: return self.error
+        if self.freshness_error is not None: return self.freshness_error
         with self.lock: times=[t for t,_ in self.frames]
         if not times or not 0 <= time.monotonic()-times[-1] <= .250:
             return 'live stream stale'
@@ -133,6 +135,10 @@ class Stream:
                         frame = cv2.imdecode(np.frombuffer(latest,np.uint8),cv2.IMREAD_COLOR)
                         if frame is None: raise ValueError("invalid MJPEG JPEG")
                         with self.changed:
+                            if self.frames and arrived-self.frames[-1][0] > .250:
+                                # A recovered gap during a blocking WDA request must
+                                # remain visible even after it leaves the frame buffer.
+                                self.freshness_error='live stream interrupted'
                             self.frames.append((arrived,frame))
                             self.changed.notify_all()
                     if len(buffer)>8_000_000: raise ValueError("unbounded MJPEG input")

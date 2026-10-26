@@ -65,6 +65,7 @@ def validate_plan_row(row):
 
 def build_timed_dataset(raw_path, review_path, out, view='raw', gameplay_review=None):
     from .data import read_json, write_json, validate_review, chosen_episode, contaminated, raw_labels_authorized, validate_dataset
+    if view not in ('raw','assisted'): raise ValueError('view must be raw or assisted')
     from .boundaries import prepare_review
     raw = read_json(raw_path)
     original_review = read_json(review_path)
@@ -73,20 +74,27 @@ def build_timed_dataset(raw_path, review_path, out, view='raw', gameplay_review=
     regions_review = read_json(gameplay_review) if gameplay_review else original_review
     regions = regions_review.get('gameplay_ranges', [])
     sources = {r['id']:r for r in raw['recordings']}
+    if any(r.get('recording') not in sources for r in regions+regions_review.get('excluded_ranges',[])):
+        raise ValueError('gameplay review references an unknown original recording')
     reviews = {r['id']:r for r in review['episodes']}
     proposals, eligible, coverage = defaultdict(list), {}, []
+    rejected_sources={ep['recording'] for ep in raw['episodes'] if reviews[ep['id']]['verdict']!='usable'
+                      or 'no_predicted_touches' in ep.get('flags',[])}
     for ep in raw['episodes']:
         source, assessed = sources[ep['recording']], reviews[ep['id']]
         chosen, provenance = chosen_episode(ep, assessed, view)
         record = dict(id=ep['id'], split=source['split'], verdict=assessed['verdict'],
-                      reviewer=assessed.get('reviewer','human'), flags=ep['flags'], included=False)
+                      reviewer=assessed.get('reviewer','human'), behavior=assessed.get('behavior',''), flags=ep['flags'], included=False)
         coverage.append(record)
+        if ep['recording'] in rejected_sources:record['excluded']='recording contains rejected or missing labels'
         # Corrected boundaries may extend a proposal. Keep the union as an
         # uncertain span when they move; never label activity in that union a pause.
         proposal = dict(id=ep['id'], onset_s=float(ep['onset_s']), end_s=float(ep['end_s']))
         if chosen is not None:
             proposal.update(onset_s=min(proposal['onset_s'],chosen['onset_s']),
                             end_s=max(proposal['end_s'],chosen['end_s']))
+        if not all(math.isfinite(proposal[k]) for k in ('onset_s','end_s')) or not 0<=proposal['onset_s']<proposal['end_s']:
+            raise ValueError('uncertain proposed action span; cannot infer pauses for this source')
         proposals[ep['recording']].append(proposal)
         try:
             if chosen is None: raise ValueError('raw labels not usable in this view')
@@ -105,10 +113,12 @@ def build_timed_dataset(raw_path, review_path, out, view='raw', gameplay_review=
     out.mkdir(parents=True, exist_ok=False)
     rows, seen, rejected = [], set(), Counter()
     for source in sources.values():
-        if contaminated(source['video']): continue
+        if contaminated(source['video']) or source['id'] in rejected_sources: continue
         times = video_times(source['video'])
         exclusions = [(float(r['start_s']),float(r['end_s'])) for r in regions_review.get('excluded_ranges',[])
                       if r['recording']==source['id']]
+        if any(not (math.isfinite(a) and math.isfinite(b) and 0<=a<b<=times[-1]) for a,b in exclusions):
+            raise ValueError('invalid excluded gameplay interval')
         source_plans = []
         for region in (r for r in regions if r['recording']==source['id']):
             reviewer = region.get('reviewer_provenance',region.get('reviewer'))
