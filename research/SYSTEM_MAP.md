@@ -138,8 +138,8 @@ phone records the video, and the known gesture becomes the label.
   In the added20rig minutes, original control lands Kickflip; Model2candidate1lands
   Pop shove-it in saved replay. Local repair selects restored epoch0(NLL594.9>555.6);
   all other heads exact,2520/2520valid. Baseline lands stationary Varial live, parent retained.
-  Six more recordings pass calibration:34complete plans,19pauses; four head1clips
-  await judgement. Temperature4gives rare heads more chance, default1stays. [Record](experiments/SCENE-PLAYER-20261018.md).
+  Six more recordings pass calibration:34plans,19pauses. Head1review:two failures,
+  two shove-it descriptions awaiting upright-landing confirmation. Temperature4samples rare heads. [Record](experiments/SCENE-PLAYER-20261018.md).
 - Raw replays and forced-head diagnostics remain separate. Two distinct unforced live
   landings remain unestablished; no new paid run is authorized.
 - Model1 retraining, spin buttons, park navigation, mid-trick replanning and the hand are outside this pass.

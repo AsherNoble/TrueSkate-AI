@@ -9,8 +9,8 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-10-26 — Unforced exploration completes (SCENE-PLAYER-20261018)
 
 - **Ran:** six finite recordings using restored epoch0, temperature4complete-candidate sampling; gestures unchanged, raw/effective probabilities retained, no forced head or cloud.
-- **Result:**34plans/253requests,19pauses, all six calibrate. Four head1clips open for operator judgement; acceptance ages55–177ms, unplanned lateness11–107ms. Follow-up1727.43/1800s, prior1200sledger snapshot retained.
-- **Decision:** await those four outcomes before claiming a second unforced trick. Appium stopped, both WDAhealthy/recorders idle; preserve restored baseline separately from parent ([summary](evidence/SCENE-PLAYER-20261018/live-baseline-summary-20261026.json)).
+- **Result:**34plans/253requests,19pauses, all six calibrate. Head1review:two failures/two shove-it descriptions with upright landing unconfirmed; acceptance ages55–177ms, unplanned lateness11–107ms. Follow-up1727.43/1800s, prior1200sledger snapshot retained.
+- **Decision:** confirm upright landing in11/000and005 before claiming a second unforced trick. Appium stopped, both WDAhealthy/recorders idle; preserve restored baseline separately from parent ([summary](evidence/SCENE-PLAYER-20261018/live-baseline-summary-20261026.json)).
 
 ## 2026-10-26 — Restored baseline lands live Varial (SCENE-PLAYER-20261018)
 

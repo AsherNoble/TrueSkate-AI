@@ -157,12 +157,30 @@
         "decoded_frame_count": 3563,
         "heldout_middle_error_s": -0.00502886293296001
       }
-    }
+    },
+    "head1_clips_reviewed": 4,
+    "head1_review_counts": {
+      "failed": 2,
+      "unclear": 2
+    },
+    "head1_upright_landing_confirmation_pending": [
+      "session-11/sequence-000",
+      "session-11/sequence-005"
+    ],
+    "review_notes": "11clips describe varial becoming a sort of Pop shove-it then failed Heelflip; upright landing confirmation pending.14clips failed."
   },
   "verification": {
     "passed": 1062,
     "skipped": 2,
     "loopback_tests_rerun_with_required_permissions": 20
   },
-  "evidence_relative_path": "followup-20261026/"
+  "evidence_relative_path": "followup-20261026/",
+  "timing_interface": {
+    "individual_intergesture_cap_s": null,
+    "whole_plan_cap_s": 20.0,
+    "first_gesture_horizon_s": 0.5,
+    "largest_observed_requested_gap_s": 0.938,
+    "observed_head1_largest_requested_gap_s": 0.61,
+    "definition": "next onset minus preceding onset and duration; sampled extension09\u201314, not a theoretical checkpoint bound"
+  }
 }

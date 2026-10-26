@@ -147,5 +147,5 @@ samples unchanged complete candidates more evenly; default1is unchanged and both
 raw/effective probabilities are retained. No forced head, path edits, coordinate
 noise, new labels or paid training. All freshness/foreground/calibration limits
 remain. Six recordings calibrate:34plans/253requests,19pauses; four head1clips
-await operator outcomes. Rig idle,1727.43/1800follow-upseconds charged. Two distinct
+reviewed:two fail,two shove-it descriptions await upright-landing confirmation. Rig idle,1727.43/1800follow-upseconds charged. Two distinct
 unforced live landings remain unestablished. [Repair](../evidence/SCENE-PLAYER-20261018/local-repair-summary-20261026.json).
