@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — First unified timed run stays valid but moves paths (SCENE-PLAYER-20261018)
+
+- **Ran:** approved1800s Modal run, width64/layer1/seed0;36epochs, validation selects26;1042repository tests pass/two skipped.
+- **Result:**488/488validation candidates compile; blank/shuffle sensitivity negligible. A same-structure seeded path drifts16.5%; provisional rig CPU benchmark99.5/101.1ms median/p95.
+- **Decision:** use the approved second run with coordinates/timing/initial-delay LR3e-5, all else fixed;US$2.12total reservation. Both phones now unlocked in Workshop; await WDA before bounded sessions.
+
 ## 2026-10-26 — Original-frame timed corpus passes preflight (SCENE-PLAYER-20261018)
 
 - **Ran:** separate artifact inspection of50,464original frames/189samples; built500ms plans from the latest operator export; all caches and training-only seeds load.
@@ -271,26 +277,3 @@ them. Link a record only when one exists. Current state lives in
   storage is now free. The loss is permanent: no other copy existed.
   Recollect with the calibrated pipeline instead.
   [MODAL_STORAGE_20261001](history/MODAL_STORAGE_20261001.md).
-
-## 2026-10-01 — Doubling the data still helps, but less
-
-- **M1-EXPAND:** 10,131 new screened clips (Kansas City and Los Angeles
-  weighted; three new parks), audit 3 passed (99/100 by the frozen scorer,
-  100/100 with an operator-attested entry correction). Training doubled to
-  18,394; validation and test unchanged.
-- **Result** (64×144, cosine, three seeds): last-10 validation **91.37%**
-  against 89.17%, a 20.3% error reduction. That clears the fixed 20%
-  data-limited line by 0.04 pp; the previous doubling gave 39.7%.
-  Los Angeles failures fell 21.4% → 15.4% and Kansas City 16.3% → 12.8%.
-  ≈ $12.8. [M1-EXPAND](experiments/M1-EXPAND-20260929.md).
-- **New-park holdout** (907 clips selected in whole recording sessions in Portland, Super
-  Crown 2016 and Inbound; best checkpoint, scored once): **87.32%**, against
-  92.16% validation in the original parks. Mostly end-point misses. The park
-  and stricter-split effects are confounded.
-- **Free analysis of those results:**
-  - Each original park's gain matches its own added data. The new-park
-    clips gave no visible lift; Skateboard GB is a weak exception.
-  - No detected dose-response with the number of training clips sharing a recording; a step between any sharing and none remains untested.
-  - Holdout failures are spread evenly across recordings.
-  - The gap is compatible with insufficient per-park data; a shared-recording
-    step effect remains unresolved.

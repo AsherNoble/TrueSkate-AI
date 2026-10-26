@@ -58,7 +58,7 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Model 2 scene policy** (unmerged `codex/scene-policy`: v2 trained; unified v4 ready for bounded training).
+- **Model 2 scene policy** (unmerged `codex/scene-policy`: unified v4 run1 trained; approved lower-rate run2 running).
   - In: six RGB frames at 207×448 and 30 Hz, spanning 167 ms, ending before
     its timed decision. No requested-trick or past-gesture input.
   - Out: eight complete timed plans and scene-dependent probabilities in v4. Each
@@ -69,7 +69,8 @@ phone records the video, and the known gesture becomes the label.
     hold choices, then mixes candidates. Initial scales: 2% position and 50 ms.
   - V4 masks pause-only delay/trajectory losses; counts and complete plans share one
     likelihood. V1–v3 loaders remain available;1037tests pass/two skipped.
-  - Rig CPU model-only median/p95: width128/two layers177/196ms;
+  - Timed v4 provisional epoch16 on rig CPU:99.5/101.1ms median/p95, model only.
+    Previous CPU model-only median/p95: width128/two layers177/196ms;
     width64/one155/186ms. Fused encoder and contiguous live input110/133ms.
     Warm-up now immediately precedes fresh acquisition; guards/preprocessing add latency. Learned05 executes at202ms;
     five of first10 arms abort stale. After warm-up relocation all final9 arms execute at196–202ms; the250ms receive-age limit stays.
@@ -93,11 +94,8 @@ phone records the video, and the known gesture becomes the label.
 
 - Linear corpus:18,394training clips, screened and audited ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
 - Collection is OFF. Rig release `189dfde`; this sprint used isolated staging; its temporary Appium4725 is stopped. WDA remains healthy.
-- XR1 learn-replay pilot (2026-10-15):430curved clips;25%of80test clips passed;
-  replay skipped. Branch`codex/learn-replay-pilot-20261013`owns that record.
 - Trick-speed trials:125clips per XR (TRICK-SPEED-20261015); labels re-timed to trails.
-- Training runs on Modal. Three seeds of linear Model 1 cost about $12.5 at
-  list prices ([COLAB](experiments/M1-COLAB-20261006.md)).
+- Training runs on Modal; current tranche reserves US$2.12, not billing.
 
 ## What's blocking the end-to-end loop
 
@@ -138,7 +136,10 @@ phone records the video, and the known gesture becomes the label.
   Export retains raw approval/bad verdicts. Artifact check:50,464frames/189samples.
   V3data:254train(109gesture/145pause),61validation(31/30);44of95demonstrations
   supply complete gesture targets; capacity25gestures/4segments. No truncation.
-  All caches load; training-only seeds pass. Train, then benchmark; XR1 services unavailable.
+  Run1:36epochs, validation selects26;488/488validation candidates compile,
+  but scene sensitivity is negligible and one seeded path drifts16.5%. Run2 lowers
+  coordinates/timing/delay LR to3e-5; same data/architecture/seed. Both phones
+  are unlocked in Workshop after charging from0%; WDA startup is still pending.
   [Build record](experiments/SCENE-PLAYER-20261018.md).
 - Raw HardFlip/VarialKickflip replay landings remain useful diagnostics. No learned milestone
   is established. Model2 previously moved one working path8.5%; compare intact outputs and

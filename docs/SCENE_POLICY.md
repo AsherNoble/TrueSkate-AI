@@ -1,9 +1,10 @@
 # Workshop scene-policy integration
 
-`scene_policy_v2` is a manually armed, scene-only policy. It samples one of eight
-complete timed sequences; no requested trick, fixed gesture slots or independent
-coordinate noise. This is an integration prototype, not a demonstrated multi-trick
-player. Thirty expert clips are integrated; learned multi-trick success remains unestablished.
+The current repeating player uses `scene_policy_v4`: six recent frames in,
+one complete timed plan out (initial delay plus gestures, or a500ms pause).
+It samples one of eight candidates without combining heads or adding coordinate
+noise. There is no requested trick. V1–v3 checkpoint loaders remain available.
+Learned multi-trick success remains unestablished; see the current timed workflow below.
 
 ## Recording and import
 
@@ -197,32 +198,30 @@ python scripts/model2/train_scene_modal.py --dataset /absolute/session-data/data
 Import skips exact duplicate attempts and persists splits. `label --resume` reopens
 an interrupted output with the same manifest/checkpoint; `--cache` can share a Model1
 inference cache between jobs. Prior labels/reviews remain available; Model1 loads once
-for newly inferred clips. Review servers remain temporary; do not open a browser
-without the operator's desktop authorization.
+for newly inferred clips. Review servers remain temporary; open review pages in Google Chrome.
 
 Review now supports whole-gesture split/merge at native timestamps. Changed groups
 need new reviews; original predictions and prior sidecars remain. Flagged source clips
 and a deterministic10% of clean clips require human review. Clean unchecked labels
-retain that provenance. Mark inspected gameplay intervals for WAIT training; never
+retain that provenance. Mark inspected gameplay intervals for complete timed-plan training; never
 include menus or uncertain action regions. Source outcomes are still absent.
 
-`scene_dataset_v2` trains `scene_policy_v3`: a scene-level ACT/WAIT gate plus eight
-complete sequence candidates. Training balances ACT/WAIT; only ACT receives sequence
-loss. Validation ACT likelihood selects checkpoints; gate confusion/BCE and intact-path
-errors are separate diagnostics. A justified second run uses `--continuous-lr 0.00003`;
-keep the same data/seed. The new ledger caps two jobs and US$10, with no automatic retries.
+The current CLI builds `scene_dataset_v3` for `scene_policy_v4`, with unified
+complete-plan likelihood and shuffled planning examples. The legacy Python
+`session_data=True` builder and v3 loader retain the former ACT/WAIT format.
+See the timed contract below for the500ms horizon and approved lower-rate second run.
 
-On the rig, benchmark with `benchmark --small --action-gate --gestures G --segments S`
-using the actual corpus capacity before live deployment. Then invoke one bounded session:
+On the rig, use `benchmark --checkpoint /absolute/best.pt` to measure the actual
+selected checkpoint before live deployment. Then invoke one bounded session:
 
 ```sh
-python scripts/model2/scene_policy.py session --checkpoint /absolute/v3-best.pt --root /absolute/evidence/SCENE-PLAYER-20261018/sessions --env-file /absolute/runtime/.env --arm-note 'Workshop ready; bounded session authorized' --settings-note 'Current camera and trail settings'
+python scripts/model2/scene_policy.py session --checkpoint /absolute/v4-best.pt --root /absolute/evidence/SCENE-PLAYER-20261018/sessions --env-file /absolute/runtime/.env --arm-note 'Workshop ready; bounded session authorized' --settings-note 'Current camera and trail settings'
 python scripts/model2/scene_policy.py verify-attempt --attempt /absolute/session-dir
 python scripts/model2/scene_policy.py trim-session --session-dir /absolute/session-dir
 ```
 
 The session retains the model and stream, observes again between complete sequences,
-and chooses WAIT when ACT probability≤0.5. No candidate is sampled for WAIT. Reset is
+and samples one complete plan, including its initial delay or a500ms pause-only plan. Reset is
 a deterministic controller action, initially/after3sequences/10sWAIT, with screenshot,
 ownership, foreground and3s settling checks. Calibration uses the original markers.
 A sequence needs the full20s request allowance plus0.5s guard margin before the next

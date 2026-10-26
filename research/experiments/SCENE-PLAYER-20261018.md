@@ -1,9 +1,9 @@
 # Repeating Workshop WDA player — 2026-10-18
 
 Question: can the existing pipeline scale to mixed clips and repeated scene-driven play?
-Result: unified timed implementation verified;315causal planning examples pass preflight.
+Result:315causal plans; run1valid but weakly conditioned; lower-rate run2 running.
 Decision: train the approved unified policy; retain raw approval, bad verdicts and technical exclusions.
-Next: bounded training, actual-checkpoint benchmark and Workshop sessions when XR1 is ready.
+Next: finish run2, benchmark selected checkpoints and run bounded Workshop sessions.
 Link: [workflow](../../docs/SCENE_POLICY.md); session branch `codex/scene-policy`.
 
 ## Approved pass
@@ -88,3 +88,26 @@ were rechecked against[pricing](https://modal.com/pricing); repository pins matc
 No new paid result or phone touch yet. XR1 WDA/MJPEG/Appium are unavailable;
 XR2 services remain untouched. Recommendation: train and benchmark independently,
 then run bounded XR1 sessions after it is connected and ready in Workshop.
+
+
+### Run1 and conditional run2
+
+Run1(`timed-20261026-01`) stopped after36epochs; validation selected26 at joint
+NLL555.624(gesture1092.793,pause0.5487). All488validation candidates and2032training
+candidates compile. Sampled validation outputs were20gesture plans/41pauses;
+all eight heads were sampled. Blanked/shuffled scenes barely change likelihood.
+Only3of31gesture validation examples match both gesture/segment counts; their
+worst point error is19.8%. Initial-delay absolute error p90 is260ms across31.
+These are offline proxy errors, not outcome judgements.
+
+Relative to its exact initialization example, head3 preserves structure but
+moves its worst point16.5% and changes timing. This justifies the explicitly
+approved lower-rate run2: coordinates, durations, inter-gesture timing and initial
+delay3e-5; all other parameters3e-4, same315examples/architecture/seed0. Both
+1800s reservations totalUS$2.115712(not billing); no third job/retry authorized.
+
+A provisional epoch16 checkpoint reloads on the rig's PyTorch2.2.2; fused CPU
+model-only median/p95=99.5/101.1ms(20repeats). Final selected checkpoints still
+need their own benchmark. Both phones are visible, charging from0%, and the
+operator confirms both unlocked in Workshop. WDA endpoints remain unavailable
+while the existing launcher starts XR1. No learned touch has been sent.

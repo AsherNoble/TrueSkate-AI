@@ -56,6 +56,10 @@ def run(args):
     if args.checkpoint:
         model, checkpoint = load_checkpoint(args.checkpoint,args.device)
         provenance=checkpoint["provenance"]
+        if model.cfg.timed_plan:
+            provenance={**provenance, 'checkpoint':dict(path=str(args.checkpoint.resolve()),
+                schema=checkpoint['schema'],epoch=checkpoint['epoch'],validation=checkpoint['validation'],
+                config=checkpoint['config'])}
         if session_mode != bool(model.cfg.action_gate or model.cfg.timed_plan):
             raise ValueError('v3/v4 policy requires session command; v1/v2 use run')
         prepare_cpu_inference(model)

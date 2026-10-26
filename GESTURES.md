@@ -474,3 +474,21 @@ No simplification or clipping repairs an invalid policy output. First submission
 starts the sequence clock after inference/guards; later submissions occur at the
 later of requested onset or previous return. Execution is capped at 20 s and never
 retries. See [the runnable workflow](docs/SCENE_POLICY.md).
+
+
+### Scene-policy timed plan (`scene_plan_v1`)
+
+`model2/scene/plan.py` wraps an optional existing `scene_sequence_v1` with
+`delay_ms`. A gesture-bearing plan starts within500ms of the last actual model
+input frame; its entire sequence follows. A null sequence means500ms of observed
+no-touch time and sends no gesture. Initial delay leaves the screen untouched;
+repeated positions remain pauses inside a gesture, with the finger down.
+
+Validate the whole plan before waiting or touching. Initial delay plus the full
+sequence must fit20seconds. First submission is scheduled at the later of input
+receive time plus delay or current time, so inference consumes the pause. Input
+receive age is at most250ms at acceptance; unplanned lateness at first submission
+is at most250ms. Preserve the original model-input timestamp, record intentional
+delay separately, and keep the live stream fresh through waiting/execution.
+Subsequent gestures keep the existing first-submission-relative, separate-request
+schedule. A pause-only plan obtains a new observation when its horizon ends.
