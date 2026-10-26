@@ -1,0 +1,47 @@
+{
+  "source_codec": "HEVC",
+  "failure_reproduced": {
+    "browser": "Chrome",
+    "gpu_disabled": true,
+    "clock_advances": true,
+    "decoded_frames": 0,
+    "presented_callbacks": 0
+  },
+  "cache_schema": "scene_review_video_cache_v1",
+  "previews": 68,
+  "complete": true,
+  "original_frame_count": 50464,
+  "max_timestamp_error_s": 0.0,
+  "gpu_disabled_playback": [
+    {
+      "case": 1,
+      "startup_seconds": 0.1976049590157345,
+      "played_to_s": 72.067044,
+      "presented_frames": 4306,
+      "gaps_over_250ms": 0,
+      "dropped_frames_total": 1
+    },
+    {
+      "case": 2,
+      "startup_seconds": 0.17746858391910791,
+      "played_to_s": 5.088646,
+      "presented_frames": 306,
+      "gaps_over_250ms": 0,
+      "dropped_frames_total": 3
+    },
+    {
+      "case": 3,
+      "startup_seconds": 0.1608862499706447,
+      "played_to_s": 5.098202,
+      "presented_frames": 305,
+      "gaps_over_250ms": 0,
+      "dropped_frames_total": 4
+    }
+  ],
+  "late_paused_frame_seconds": 0.3539913340937346,
+  "space_and_button_from_frame3": "passed",
+  "scene_tests_passed": 136,
+  "originals_labels_draft_key_unchanged": true,
+  "new_modal_spend_usd": 0,
+  "user_confirmation": "pending"
+}

@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Chrome black playback reproduced; compatible copies verified (SCENE-PLAYER-20261018)
+
+- **Ran:** reproduced HEVC clock-without-frames in GPU-disabled Chrome; built68full-size H.264 playback copies;136scene tests pass.
+- **Result:** all frame counts/PTS match exactly;72s cold playback and two5s replays have no gaps over250ms. Space/button advance from frame3; originals, labels and draft key unchanged.
+- **Decision:** use compatible copies for playback, original native frames for paused review/training; operator confirmation pending. No cloud spend or rig changes ([check](evidence/SCENE-PLAYER-20261018/chrome-compatible-playback-20261026.json)).
+
 ## 2026-10-26 — Review playback uses source video; exact paused frames retained (SCENE-PLAYER-20261018)
 
 - **Ran:** replaced120-frame JPEG batches during playback with byte-range source video and video-clock overlays;128scene tests pass.
@@ -300,16 +306,3 @@ them. Link a record only when one exists. Current state lives in
   in the partition's second exposure: McNemar p = 0.0003 against the 88.50%
   model, and +11.0 pp (+8.8 to +13.2) against 80.05%.
   [M1-HALFRES](experiments/M1-HALFRES-20260928.md).
-
-## 2026-09-28 — Cosine lr adopted; model still data-limited
-
-- **Cosine decay at 64×144:** the three-seed last-10 validation mean went
-  from 87.11% to **89.17%**, and the epoch-to-epoch SD fell 5–12×. Adopted.
-  [M1-LRDECAY](experiments/M1-LRDECAY-20260928.md).
-- **Nested subsets** (2,293 / 4,585 / 9,170; cosine; 64×144): 77.73% →
-  82.05% → 89.17%. Validation error fell 19.4% for the first doubling, then
-  39.7% for the second. By the fixed rule, **collect a doubling.** Kansas City
-  failures fell 32.9% → 22.8% → 16.3%.
-  [M1-SCALE-SUBSETS](experiments/M1-SCALE-SUBSETS-20260928.md).
-- The spend guard now projects from the median epoch time; one stalled epoch
-  had falsely stopped three runs.
