@@ -1,8 +1,7 @@
 # System map
 
-Updated 2026-10-26. Read this page first: what we're building, how the parts
-connect, what's blocking and the decision in front of you. Numbers link to their
-records; `[unsure]` marks the unchecked; unmerged work is named in plain text.
+Updated 2026-10-26. The loop, blocker and next decision; numbers link to records.
+`[unsure]` marks unchecked findings; unmerged work is named explicitly.
 
 **North star: by 2026-11-20, a working version of the whole project, even a
 crap one** (set by you on 2026-10-16). Model 2 plays True Skate live, and the
@@ -66,12 +65,10 @@ phone records the video, and the known gesture becomes the label.
     counts, paths, holds and timing share one joint likelihood at2%/50ms scales.
   - Run1:36epochs; validation selects26(NLL555.624). All488validation candidates
     compile, but scene sensitivity is negligible and a seeded path moves16.5%.
-  - Run2 lowers coordinate/timing/delay LR tenfold:22epochs, selects12(NLL953.829),
-    only366/488valid. Keep run1 by validation likelihood; no more runs authorized.
+  - Lower-rate run2selects12(NLL953.829),366/488valid; keep run1by validation.
   - Selected checkpoint on rig CPU:143.6/161.2ms median/p95, model only. Input
     freshness is250ms; preprocessing and guards still count. V1–v3 loaders stay.
-  -Restored-path epoch0 baseline lands a live stationary Varial Kickflip, operator
-    confirmed; parent head1lands Pop shove-it under forced diagnostic selection ([record](experiments/SCENE-PLAYER-20261018.md)).
+  -Restored epoch0lands stationary Varial live; head1lands diagnostic Pop shove-it ([record](experiments/SCENE-PLAYER-20261018.md)).
 
 ## Executors
 
@@ -89,7 +86,6 @@ phone records the video, and the known gesture becomes the label.
 
 - Linear corpus:18,394training clips, screened and audited ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
 - Collection is OFF; stable release unchanged. Isolated sourceaa6938fc served this pass; temporary Appium stopped.
-  Both WDAs healthy; profile renewed toNov2, tunnels registered.
 - Trick-speed trials:125clips per XR (TRICK-SPEED-20261015); labels re-timed to trails.
 - Training runs on Modal; current tranche reserves US$2.12, not billing.
 
@@ -128,24 +124,22 @@ phone records the video, and the known gesture becomes the label.
   Pause-only targets train counts, with no delay/trajectory regression; no ACT/WAIT head.
 - Incremental import preserves old splits/reviews; cached Model1 loads once per job.
   Native PTS checks, whole-gesture partitions and compatible playback retain originals.
-  Operator approves unchecked raw labels in this corpus after62/95broad checks; provenance stays explicit.
 - Bounded session controller retains stream/model; resets initially, after three sequences,
   or ten seconds of uninterrupted pause-only plans. Errors stop a recording; diagnose and retry within the approved allowance.
   Each recording stays under one minute; the tranche allows30minutes active rig time.
-- Unified v4 implementation:1044repository tests/two skipped;159final scene checks.
+- Unified v4 and follow-up implementation:1062repository checks pass/two skipped.
   Export retains raw approval/bad verdicts. Artifact check:50,464frames/189samples.
   V3data:254train(109gesture/145pause),61validation(31/30);44of95demonstrations
   supply complete gesture targets; capacity25gestures/4segments. No truncation.
-  Run1 selected; both jobs finished. Operator confirms Workshop; signing, developer
-  trust and recording tunnels restored. Tagged helper verified. First recording:
+  Run1 selected; both jobs finished. Workshop/signing/tunnels restored; tagged helper verified.
   final rollout:15plans/76requests,18pauses,one stale rejection before touch.
-  Input ages78–186ms;29min33s charged/30min cap. No confirmed landed trick.
+  Original input ages78–186ms;29min33s charged/30min cap, zero landings.
   Scoped gap monitoring passes82checks; paired target/output both half-flip/upside down.
   In the added20rig minutes, original control lands Kickflip; Model2candidate1lands
   Pop shove-it in saved replay. Local repair selects restored epoch0(NLL594.9>555.6);
   all other heads exact,2520/2520valid. Baseline lands stationary Varial live, parent retained.
-  Operator grants additional time at discretion:bounded600s extension for temperature4
-  sampling of complete plans; raw/effective probabilities retained, default1unchanged. [Record](experiments/SCENE-PLAYER-20261018.md).
+  Discretionary600s extension samples complete candidates at temperature4; both
+  distributions retained, default1unchanged. [Record](experiments/SCENE-PLAYER-20261018.md).
 - Raw replays and forced-head diagnostics remain separate. Two distinct unforced live
   landings remain unestablished; no new paid run is authorized.
 - Model1 retraining, spin buttons, park navigation, mid-trick replanning and the hand are outside this pass.

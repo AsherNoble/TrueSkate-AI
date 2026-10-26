@@ -295,7 +295,7 @@ Select on validation joint plan likelihood and report both kinds separately.
 A justified second Modal run uses the same dataset/architecture/seed and
 `--continuous-lr 3e-5 --second-run-reason 'diagnostic finding'`; this includes
 initial delay. The same tranche ledger permits at most two 1800 s jobs and
-US$10 total. No retries or sweeps.
+US$10 total. Both approved jobs have run; additional paid training needs explicit authorization.
 
 Use `session` with the actual v4 checkpoint after benchmarking on the execution
 computer. Validate the entire plan before pausing or touching. Input receive
@@ -339,3 +339,14 @@ plan does not reserve twenty seconds of idle video. This is an estimate with
 Actual execution still enforces20seconds from first submission and the absolute
 calibration deadline; unexpected slow returns abort that recording. Plans are
 never shortened or resampled to fit.
+
+For unforced exploration, `session --sampling-temperature 4` flattens the learned
+candidate probabilities as `p**(1/4)` and renormalizes them before sampling one
+whole plan. It never mixes heads or changes gestures. The default is1; raw
+`probabilities`, effective `sampling_probabilities` and temperature are retained
+for every prediction. This sampling variant stays distinct from forced-head
+diagnostics. Use it within a bounded operator-authorized rig allowance.
+
+The2026-10-26local repair selected restored initialization(epoch0), not an updated
+training step; its validation likelihood is worse than the parent. Retain both
+checkpoints and identify restored-baseline results explicitly.

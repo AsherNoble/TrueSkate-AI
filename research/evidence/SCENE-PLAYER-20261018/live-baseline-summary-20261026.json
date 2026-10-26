@@ -1,0 +1,93 @@
+{
+  "experiment": "SCENE-PLAYER-20261018",
+  "mode": "explore",
+  "checkpoint_variant": "restored_path_epoch0",
+  "parent_retained": true,
+  "training_update_selected": false,
+  "parent_validation_joint_nll": 555.62353515625,
+  "baseline_validation_joint_nll": 594.8963623046875,
+  "operator_confirmed": [
+    {
+      "stage": "downstream_control",
+      "source": "control-01",
+      "behavior": "Kickflip",
+      "outcome": "landed"
+    },
+    {
+      "stage": "replay",
+      "source": "replay-01/sequence-000",
+      "candidate": 1,
+      "behavior": "Pop shove-it",
+      "outcome": "landed"
+    },
+    {
+      "stage": "replay",
+      "source": "replay-03/sequence-000",
+      "behavior": "Varial Kickflip",
+      "outcome": "landed",
+      "raw_training_target": true
+    },
+    {
+      "stage": "learned_diagnostic",
+      "source": "session-01/sequence-002",
+      "candidate": 1,
+      "behavior": "Pop shove-it",
+      "outcome": "landed",
+      "forced_candidate": true,
+      "checkpoint_variant": "parent"
+    },
+    {
+      "stage": "learned",
+      "source": "session-02/sequence-000",
+      "candidate": 4,
+      "behavior": "Varial Kickflip",
+      "outcome": "landed",
+      "forced_candidate": false,
+      "sampling_temperature": 1.0
+    },
+    {
+      "stage": "learned",
+      "source": "session-02/sequence-001",
+      "candidate": 2,
+      "behavior": "Heelflip",
+      "outcome": "failed",
+      "sampling_temperature": 1.0
+    }
+  ],
+  "afk_batch": {
+    "sessions": 6,
+    "complete_plans": 42,
+    "execution_failure_sessions": [
+      "session-03"
+    ],
+    "calibration_accepted": [
+      "session-04",
+      "session-05",
+      "session-06"
+    ],
+    "calibration_rejected": [
+      "session-07",
+      "session-08"
+    ],
+    "partial_prefix_not_admitted": true,
+    "outcomes_pending": true
+  },
+  "unforced_distinct_landed": [
+    "Varial Kickflip"
+  ],
+  "two_distinct_unforced_live_tricks": false,
+  "additional_exploration": {
+    "bounded_extension_s": 600,
+    "sampling_temperature": 4.0,
+    "raw_and_effective_probabilities_retained": true,
+    "complete_plans_unchanged": true,
+    "forced_candidate": false,
+    "no_cloud_training": true
+  },
+  "verification": {
+    "passed": 1062,
+    "skipped": 2,
+    "loopback_tests_rerun_with_required_permissions": 20
+  },
+  "evidence_relative_path": "followup-20261026/"
+}

@@ -8,7 +8,7 @@ them. Link a record only when one exists. Current state lives in
 
 ## 2026-10-26 — Restored baseline lands live Varial (SCENE-PLAYER-20261018)
 
-- **Ran:** restored epoch0 with fresh live frames and ordinary mixture sampling; later six finite sessions;30sampling/controller/report checks pass.
+- **Ran:** restored epoch0 with fresh live frames and ordinary mixture sampling; later six finite sessions;1062repository checks pass/two skipped (20loopback checks rerun with permission).
 - **Result:** operator confirms stationary Varial from head4; head2half-heelflip fails. Head1lands Pop shove-it with forced diagnostic choice; that remains separate. One later stream gap aborts; two completed recordings fail video calibration.
 - **Decision:** retain parent and restored baseline separately. Use operator's discretionary extra time for bounded600s temperature4complete-candidate sampling, raw/effective probabilities retained; no cloud training.
 
