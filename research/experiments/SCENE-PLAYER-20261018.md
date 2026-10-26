@@ -1,9 +1,9 @@
 # Repeating Workshop WDA player — 2026-10-18
 
 Question: can the existing pipeline scale to mixed clips and repeated scene-driven play?
-Result:315causal plans; run1selected over worse run2; WDA launch verification pending.
+Result:315causal plans; run1selected over worse run2; WDA timing-tag rebuild pending.
 Decision: train the approved unified policy; retain raw approval, bad verdicts and technical exclusions.
-Next: verify iOS developer trust and run bounded Workshop sessions with run1epoch26.
+Next: verify tagged WDA and run bounded Workshop sessions with run1epoch26.
 Link: [workflow](../../docs/SCENE_POLICY.md); session branch `codex/scene-policy`.
 
 ## Approved pass
@@ -133,3 +133,15 @@ A fake-clock edge case found inference shortening the20s budget. Nominal initial
 delay+sequence still fits20s; actual request budget now retains the legacy20s
 from first submission, capped by calibration.60execution checks pass, including
 exact-cap completion and overrun rejection. No freshness/safety guard changed.
+
+
+Operator verification restored WDA launch. The shared launcher had excluded XR1
+at startup, so an XR1-only instance of the existing launcher restored it; XR2
+stayed on the shared instance. Both recording tunnels are now registered after
+the operator refreshed the root daemon. Two player preflights stopped before
+recording: missing XR1 tunnel, then timing identity. No learned touch occurred.
+The newly built helper reports schema1/unversioned; the manual signing guidance
+had omittedWDA_TIMING_BUILD_REVISION. Keep the identity guard. Exact sourceAE
+is clean; a bounded tagged build is prepared in the rig evidence folder. SSH
+signing failed on keychain permissions; desktop signing is required. Final full
+suite after the request-budget correction:1044passed/two skipped.

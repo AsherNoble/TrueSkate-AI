@@ -70,7 +70,7 @@ phone records the video, and the known gesture becomes the label.
     only366/488valid. Keep run1 by validation likelihood; no more runs authorized.
   - Selected checkpoint on rig CPU:143.6/161.2ms median/p95, model only. Input
     freshness is250ms; preprocessing and guards still count. V1–v3 loaders stay.
-  -1042repository tests pass/two skipped; later60execution checks pass. Learned
+  -1044repository tests pass/two skipped; later60execution checks pass. Learned
     landings remain unestablished ([record](experiments/SCENE-PLAYER-20261018.md)).
 
 ## Executors
@@ -89,7 +89,8 @@ phone records the video, and the known gesture becomes the label.
 
 - Linear corpus:18,394training clips, screened and audited ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
 - Collection is OFF; stable release unchanged. Isolated source529811c5 and Appium4725
-  serve this pass. WDA profile renewed toNov2; installed helper awaits iOS verification.
+  serve this pass. Profile renewed toNov2; both WDAs healthy and tunnels registered.
+  Player rejects unversioned timing metadata; tagged desktop build pending.
 - Trick-speed trials:125clips per XR (TRICK-SPEED-20261015); labels re-timed to trails.
 - Training runs on Modal; current tranche reserves US$2.12, not billing.
 
@@ -130,13 +131,14 @@ phone records the video, and the known gesture becomes the label.
 - Bounded session controller retains stream/model; resets initially, after three sequences,
   or ten seconds of uninterrupted pause-only plans. Three calibration periods remain reserved; no retry after errors.
   Each recording stays under one minute; the tranche allows30minutes active rig time.
-- Unified v4 implementation:1037repository tests/two skipped;159final scene checks.
+- Unified v4 implementation:1044repository tests/two skipped;159final scene checks.
   Export retains raw approval/bad verdicts. Artifact check:50,464frames/189samples.
   V3data:254train(109gesture/145pause),61validation(31/30);44of95demonstrations
   supply complete gesture targets; capacity25gestures/4segments. No truncation.
   Run1 selected; both training jobs finished. Both phones charged from0% and
   the operator confirms Workshop. Expired signing renewed; obsolete XR1 helper
-  replaced to free a development-app slot. iOS launch verification is pending.
+  replaced to free a development-app slot. Verification/tunnels recovered; the
+  new helper is unversioned. Restore required build tag before any recording.
   [Build record](experiments/SCENE-PLAYER-20261018.md).
 - Raw HardFlip/VarialKickflip replay landings remain useful diagnostics. No learned milestone
   is established. Model2 previously moved one working path8.5%; compare intact outputs and
@@ -144,7 +146,6 @@ phone records the video, and the known gesture becomes the label.
 - Model1 retraining, spin buttons, park navigation, mid-trick replanning and the hand are outside this pass.
 
 ## Parked
-
 - More linear scaling, simulation fitting and additional parks.
 - Instrumented human touch ground truth/Android; WDA-side timestamps; Pico accuracy.
 - Timing refinements unless failures point to them. The pop end-pause experiment

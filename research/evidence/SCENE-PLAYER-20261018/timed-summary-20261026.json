@@ -127,7 +127,7 @@
     "includes_guards": false
   },
   "verification": {
-    "repository_tests_passed": 1042,
+    "repository_tests_passed": 1044,
     "repository_tests_skipped": 2,
     "later_execution_tests_passed": 60
   },
@@ -135,7 +135,7 @@
     "learned_plans_attempted": 0,
     "landings_confirmed": 0,
     "profile_renewed_until": "2026-11-02",
-    "status": "Renewed helper installed; iOS launch security denial; operator verification pending"
+    "status": "Both WDA services healthy; recording tunnels refreshed; player rejects unversioned timing metadata. Tagged build prepared for desktop signing."
   },
   "evidence": "SCENE-PLAYER-20261018/timed-20261026/INDEX.md on laptop; corresponding rig folder for signing/session evidence"
 }
