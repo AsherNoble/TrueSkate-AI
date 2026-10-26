@@ -322,3 +322,13 @@ For live coverage of a rare head, `session --diagnostic-candidate 1
 forces only the head choice. Recordings use stage `learned_diagnostic`, retaining
 the model probabilities and override. They remain separate from ordinary learned
 sampling and cannot silently establish its milestone. The default sampler is unchanged.
+
+The approved local repair is `scripts/model2/repair_scene_local.py --dataset FILE
+--checkpoint FILE --out DIR`. It caches frozen scene features, restores only head4
+from training episode `workshop-attempt-003-plan-00004`, and trains that output
+block plus mixture selection. Other output blocks and encoder remain exact; body
+rows have no AdamW decay. The original complete targets/splits/scales stay unchanged.
+An anchor penalty preserves the known path; checkpoints must retain its structure,
+holds,2%coordinates/50ms timing and are selected by validation joint likelihood.
+All315scene outputs are compiled after reload before any phone test. This is a
+local CPU run capped at100epochs/1800seconds, not a third Modal job.

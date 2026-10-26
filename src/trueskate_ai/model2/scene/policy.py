@@ -72,6 +72,14 @@ class Policy(nn.Module):
         tokens = self.frame_encoder(frames.flatten(0, 1)).reshape(b, FRAME_COUNT, -1)
         tokens = torch.cat((tokens, self.query.expand(b, -1, -1)), 1)+self.position
         scene = self.readout(self.encoder(tokens)[:, -1])
+        return self.predict_scene(scene)
+
+    def predict_scene(self, scene):
+        """Same heads on cached frozen scene features; checkpoint layout is unchanged."""
+        if scene.ndim!=2 or scene.shape[1]!=self.cfg.width:
+            raise ValueError('invalid cached scene features')
+        b=len(scene)
+        k,g,s=self.cfg.candidates,self.cfg.max_gestures,self.cfg.max_segments
         gaps = self.gaps(scene).reshape(b, k, g-1) if g > 1 else scene.new_empty(b, k, 0)
         if self.cfg.timing_mode == "onset_interval":
             gaps = F.softplus(gaps)

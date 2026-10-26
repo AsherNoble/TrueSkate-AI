@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Working raw Varial is lost by Model2 (SCENE-PLAYER-20261018)
+
+- **Ran:** exact training sequence003 versus its best-fit current head4; original kickflip control and four untried complete candidates, all calibrated.
+- **Result:** operator:raw stationary Varial lands, head4does not attempt a trick; control Kickflip lands. Head1lands Pop shove-it in saved replay;2/3/5flip halfway and land upside down.
+- **Decision:** approved free≤30minute local repair:restore head4from that training target, freeze encoder/other bodies including head1, train head4+mixture, validation selection. No paid job or label changes ([record](experiments/SCENE-PLAYER-20261018.md)).
+
 ## 2026-10-26 — Recover and continue paired target comparison (SCENE-PLAYER-20261018)
 
 - **Ran:** operator revoked blanket no-retry stops; fixed gap monitoring from actual input timestamp,82focused checks pass; paired target/output replay after independent guarded resets.
@@ -194,24 +200,3 @@ them. Link a record only when one exists. Current state lives in
   1–2 (rule: ≥2); at 60 Hz, 3 (pop) and 5 (flick). The flick pauses ~70 ms first.
 - **Decision:** trick models read every 60 Hz frame, as curved v1 does.
   [Contact sheet](evidence/SAMPLING-CHECK-20261014/contact-sheet.jpg).
-
-## 2026-10-13 — Free Colab reproduces Model 1 training but not Modal's turnaround
-
-- **What ran:** one Model 1 seed on a free Colab T4, with the reference recipe
-  and pins. The frame cache was off, because free Colab's 12.7 GB of RAM cannot
-  hold it.
-- **Matches Modal:** the Modal checkpoint scored 91.25% on Colab, 0.0 pp from
-  its Modal score. Validation over epochs 1–19 averaged −0.08 pp against Modal
-  seed 0. Resuming at epoch 6 on a new VM restored the state exactly.
-- **Slower:** uncached epochs took 943 s, against Modal's 270 s. Colab ended the
-  second session after 4.15 h. With two attempts per UTC day, a 3-seed batch
-  would take about 35 GPU-h over five or more days. The operator stopped the run
-  at 19/40 epochs (5.94 GPU-h).
-- **Effort:** about zero active operator minutes after one-time setup; the agent
-  drove the browser.
-- **Cost comparison:** Modal's L4 list price for three seeds is $12.46, and 39%
-  of that is the 64 GiB memory request. Starter's $30/month credit may cover
-  about two runs a month. Colab's paid L4 could fit the cache for $2–5 of units,
-  but seeds run serially and need a live session. For occasional training,
-  Modal has more pros. The Modal plan and credit balance are still unknown.
-  [M1-COLAB-20261006](experiments/M1-COLAB-20261006.md).
