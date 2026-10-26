@@ -1,7 +1,8 @@
 """Finite feedback between complete sequences, never between their gestures."""
 from dataclasses import dataclass, field
 import time
-from .execution import execute
+from .execution import execute, execute_plan
+from .plan import Plan, compile_plan
 from .sequence import compile_sequence, MAX_EXECUTION_S
 from trueskate_ai.research.linear_speed_probe import deadline_sleep
 
@@ -45,15 +46,29 @@ class Controller:
                 self.decisions.append(dict(status='rejected_prediction' if isinstance(exc,ValueError) else 'observation_error',
                     decided_s=self.clock(),error=f'{type(exc).__name__}: {exc}'))
                 raise
-            row=dict(decision,decided_s=self.clock(),status='wait' if sequence is None else 'selected')
+            pause_only = sequence is None or (isinstance(sequence,Plan) and sequence.sequence is None)
+            row=dict(decision,decided_s=self.clock(),status='wait' if pause_only else 'selected')
             self.decisions.append(row)
+            if isinstance(sequence,Plan):
+                compile_plan(sequence)
+                if pause_only:
+                    if self.waiting_since is None:self.waiting_since=received
+                    row['timing']={}
+                    try:
+                        execute_plan(sequence,submit=self.submit,frame_received_s=received,
+                            stream_error=self.stream_error,guard=self.guard,clock=self.clock,sleep=self.sleep,
+                            events=gestures,deadline_s=deadline,timing=row['timing'])
+                    except BaseException as exc:
+                        row.update(status='execution_error',error=f'{type(exc).__name__}: {exc}');raise
+                    row['completed_s']=self.clock()
+                    continue
             if sequence is None:
                 if self.stream_error() is not None: raise RuntimeError('stream failed during WAIT')
                 if not 0 <= self.clock()-received <= .250: raise RuntimeError('WAIT input stale')
                 if self.waiting_since is None:self.waiting_since=self.clock()
                 self.sleep(min(.2,max(0.,deadline-self.clock())))
                 continue
-            compile_sequence(sequence)  # reject even when the selected ACT cannot fit
+            (compile_plan(sequence) if isinstance(sequence,Plan) else compile_sequence(sequence))  # reject even when the selected ACT cannot fit
             # Includes a half-second allowance for the final foreground guard.
             if self.clock()+MAX_EXECUTION_S+.5 > deadline:
                 row['status']='deferred_for_calibration'
@@ -63,7 +78,9 @@ class Controller:
             begin=len(gestures)
             row.update(status='executing',sequence_index=sequence_index,gesture_start=begin)
             try:
-                execute(sequence,submit=self.submit,frame_received_s=received,
+                runner=execute_plan if isinstance(sequence,Plan) else execute
+                extra=dict(timing=row.setdefault("timing",{})) if isinstance(sequence,Plan) else {}
+                runner(sequence,**extra,submit=self.submit,frame_received_s=received,
                     stream_error=self.stream_error,guard=self.guard,clock=self.clock,sleep=self.sleep,
                     events=gestures,deadline_s=deadline)
             except BaseException as exc:

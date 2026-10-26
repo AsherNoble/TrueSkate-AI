@@ -83,7 +83,7 @@ python scripts/model2/scene_policy.py build --raw /absolute/evidence/labels/raw.
 python scripts/model2/scene_policy.py build --raw /absolute/evidence/labels/raw.json \
   --review /absolute/evidence/labels/review-TIMESTAMP.json --view assisted --out /absolute/evidence/assisted-data
 python scripts/model2/scene_policy.py train --dataset /absolute/evidence/raw-data/dataset.json \
-  --out /absolute/evidence/raw-training --small --epochs 100 --max-seconds 3600
+  --out /absolute/evidence/raw-training --small --epochs 100 --max-seconds 1800
 ```
 
 `scene_dataset_v1` stores clip/split, provenance, six causal RGB frames at 207×448,
@@ -236,3 +236,64 @@ its clip as `outcome.json`, with `behavior`, `outcome` and `reason`. Existing `r
 counts those sequences separately and adds session WAIT/reset statistics. Open clips
 in QuickTime when asking the operator for outcomes. Gate/candidate diversity is not a
 landed trick; retain all failures and raw/assisted/control distinctions.
+
+
+## Unified timed policy (approved 2026-10-26)
+
+Use `build --timed-plans` (also the CLI `--session-data` default) for
+`scene_dataset_v3` and `scene_policy_v4`. Existing v1/v2 datasets and v1–v3
+checkpoint loaders remain available. Python callers can still explicitly build
+legacy gated datasets with `session_data=True`.
+
+A `scene_plan_v1` object has `delay_ms` and an optional `scene_sequence_v1`
+under `sequence`. Gesture plans start within 500 ms of the last actual input
+frame. Their full sequence may last longer; delay plus sequence must fit 20 s.
+A null sequence means a full observed 500 ms without a proposed gesture start.
+Its delay and trajectory regression losses are masked. Counts, initial delay,
+structure and paths share one complete-candidate mixture likelihood.
+
+Generate observations every 200 ms outside ongoing proposed sequences, plus one
+just before each eligible sequence. Inputs remain six original RGB frames over
+167 ms at 207×448. Deduplicate matching input frames/targets. Rejected proposals
+block pause labels; never skip them. Source cuts, padding, menus and uncertain
+spans cannot establish pauses. Keep every demonstration in coverage, including
+unrepresentable paths; derive capacity from the final usable corpus.
+
+The latest review may have no gameplay ranges. An agent may inspect originals
+for menus/artifacts and supply a separate `--gameplay-review FILE` with
+`gameplay_ranges` and `excluded_ranges` using the review's existing fields and
+explicit `reviewer_provenance='agent'`. This does not assert gesture correctness.
+
+```sh
+python scripts/model2/scene_policy.py build --raw /absolute/labels/raw.json \
+  --review /absolute/latest-export.json --gameplay-review /absolute/gameplay.json \
+  --out /absolute/timed-data --timed-plans
+python scripts/model2/train_scene_modal.py --dataset /absolute/timed-data/dataset.json \
+  --sprint-root /absolute/SCENE-PLAYER-20261018/cloud --run timed-01 --max-seconds 1800
+python scripts/model2/scene_policy.py benchmark --checkpoint /absolute/best.pt --out /absolute/benchmark.json
+```
+
+The timed trainer fixes width64/layer1, eight heads, seed0, shuffled batch8,
+AdamW3e-4, at most100 epochs and patience10. Initialize one head from a training
+pause and seven from deterministic farthest-first complete gesture plans.
+Select on validation joint plan likelihood and report both kinds separately.
+A justified second Modal run uses the same dataset/architecture/seed and
+`--continuous-lr 3e-5 --second-run-reason 'diagnostic finding'`; this includes
+initial delay. The same tranche ledger permits at most two 1800 s jobs and
+US$10 total. No retries or sweeps.
+
+Use `session` with the actual v4 checkpoint after benchmarking on the execution
+computer. Validate the entire plan before pausing or touching. Input receive
+age must be at most250 ms at acceptance. Schedule first touch for the later of
+input receive time plus delay or current time; unplanned lateness must stay at
+most250 ms. Keep the input timestamp unchanged while checking newer stream
+frames for health. Observe again after each whole plan, including pause-only
+plans. Separate requests and subsequent scheduling retain existing behavior.
+The 30-minute rig allowance, sub-minute recordings, calibration, reset,
+foreground/ownership, protected-control and error-stop checks remain.
+
+Retain observations, complete plans/probabilities, payloads, input age, delay and
+videos. Pause-only decisions are counted separately from trick attempts. Open
+trimmed clips in QuickTime for operator outcomes. Two distinct learned landed
+tricks remain the milestone; raw replays, assisted models and downstream controls
+are separate diagnostics.

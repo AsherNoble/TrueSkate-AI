@@ -40,6 +40,8 @@ class BalancedActWaitSampler(Sampler):
 
 def _optimizer(model, continuous_lr):
     continuous_layers = [model.coordinates, model.duration]
+    if model.delay is not None:
+        continuous_layers.append(model.delay)
     if model.gaps is not None:
         continuous_layers.append(model.gaps)
     continuous = [parameter for layer in continuous_layers for parameter in layer.parameters()]
@@ -61,6 +63,11 @@ def _confusion_dict(counts):
 
 def fit(dataset_path, out, *, device="cpu", epochs=100, small=False, max_seconds=3600,
         continuous_lr=3e-4, on_commit=lambda: None):
+    from .data import read_json
+    if read_json(dataset_path).get('schema') == 'scene_dataset_v3':
+        from .plan_training import fit_plans
+        return fit_plans(dataset_path,out,device=device,epochs=epochs,max_seconds=max_seconds,
+                         continuous_lr=continuous_lr,on_commit=on_commit)
     if not 1 <= epochs <= 100 or not 0 < max_seconds <= 86400:
         raise ValueError("1–100 epochs and a finite time cap required")
     if not np.isfinite(continuous_lr) or continuous_lr <= 0:
@@ -193,6 +200,9 @@ def fit(dataset_path, out, *, device="cpu", epochs=100, small=False, max_seconds
 
 @torch.inference_mode()
 def diagnostics(model, dataset, *, device="cpu"):
+    if model.cfg.timed_plan:
+        from .plan_training import plan_diagnostics
+        return plan_diagnostics(model,dataset,device=device)
     if model.cfg.action_gate:
         return _gated_diagnostics(model, dataset, device=device)
     model.eval()
@@ -330,6 +340,11 @@ def _gated_diagnostics(model, dataset, *, device="cpu"):
 @torch.inference_mode()
 def benchmark(cfg, *, device="cpu", repeats=20):
     model = Policy(cfg).to(device).eval()
+    return benchmark_model(model,device=device,repeats=repeats)
+
+
+@torch.inference_mode()
+def benchmark_model(model, *, device="cpu", repeats=20):
     frames = torch.zeros(1,6,3,448,207,device=device)
     def sync():
         if str(device).startswith("cuda"): torch.cuda.synchronize()

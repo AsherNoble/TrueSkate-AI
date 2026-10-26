@@ -13,7 +13,8 @@ intended trick lands through WDA or the robotic hand.
 1. **Expert video** of you playing.
 2. **Model 1**, offline, labels the touch gestures in that video.
 3. **Model 2** learns from those labels (behaviour cloning), then plays live:
-   six recent screen frames in, one complete gesture sequence out; no requested trick.
+   six recent screen frames in, an initial pause plus a complete gesture sequence out,
+   or a 500 ms pause without touches; no requested trick.
 4. An **executor** plays the gestures on the phone: WebDriverAgent (WDA)
    today. The robotic hand takes the same gestures through a WDA-shaped API; it
    is being built in parallel in the hardware repo.
@@ -57,16 +58,17 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Model 2 scene policy** (unmerged `codex/scene-policy`: v2 trained, v3 built but untrained).
+- **Model 2 scene policy** (unmerged `codex/scene-policy`: v2 trained; unified v4 implementation in progress).
   - In: six RGB frames at 207×448 and 30 Hz, spanning 167 ms, ending before
-    the first labelled touch. No requested-trick or past-gesture input.
-  - Out: eight possible complete sequences and scene-dependent probabilities; v3 adds ACT/WAIT.
+    its timed decision. No requested-trick or past-gesture input.
+  - Out: eight complete timed plans and scene-dependent probabilities in v4. Each
+    includes a gesture count (zero allowed) and an initial delay within 500 ms.
     Sample one candidate for the whole attempt; never combine heads. Gesture and
     segment counts come from the reviewed corpus; paths retain curves and pauses.
   - Loss scores each complete sequence jointly, including its counts and motion/
     hold choices, then mixes candidates. Initial scales: 2% position and 50 ms.
-  - V2 checkpoints record onset-interval semantics; v1 reload keeps end gaps. Full suite:
-    963 passed/two skipped after v2; v1 reload and complete-candidate initialization are covered.
+  - V4 masks pause-only delay/trajectory losses; counts and complete plans share one
+    likelihood. V1–v3 loaders remain available; new scene suite:156passed.
   - Rig CPU model-only median/p95: width128/two layers177/196ms;
     width64/one155/186ms. Fused encoder and contiguous live input110/133ms.
     Warm-up now immediately precedes fresh acquisition; guards/preprocessing add latency. Learned05 executes at202ms;
@@ -89,15 +91,12 @@ phone records the video, and the known gesture becomes the label.
 
 ## Data and rig
 
-- Linear corpus: `model1_linear_good13100_20260927`, plus a doubling to 18,394
-  training clips. Timing checks screened it, and blind 100-clip audits passed it
-  ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
+- Linear corpus:18,394training clips, screened and audited ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
 - Collection is OFF. Rig release `189dfde`; this sprint used isolated staging; its temporary Appium4725 is stopped. WDA remains healthy.
 - The XR1 learn-replay pilot finished on 2026-10-15 (branch
   `codex/learn-replay-pilot-20261013`): 430 curved clips at 0.3–1.2 s; its curved
   Model 1 passed 25% of 80 test clips; replay skipped. Its session owns the record.
-- Trick-speed trials: 125 clips each on XR1 and XR2 (TRICK-SPEED-20261015),
-  with labels re-timed to the visible trail ([journal](JOURNAL.md)).
+- Trick-speed trials:125clips per XR (TRICK-SPEED-20261015); labels re-timed to trails.
 - Training runs on Modal. Three seeds of linear Model 1 cost about $12.5 at
   list prices ([COLAB](experiments/M1-COLAB-20261006.md)).
 
@@ -117,22 +116,25 @@ phone records the video, and the known gesture becomes the label.
    clock at first submission after inference; later requests wait for both their
    requested onset and the previous return. It records requested/actual times.
    Reject unsafe/pixel-collapsed sequences before touching. Abort if newest model
-   input is over 250 ms old at first submission (receive age, not capture latency).
+   input is over 250 ms old at acceptance. V4 schedules first touch at input receive
+   time plus delay (inference consumes the pause); allow at most 250 ms unplanned
+   lateness. Keep live stream fresh; record input age and intended pause separately.
 
 ## Approved repeating WDA player (2026-10-18)
 
 - Two-day refinement; 15 minutes of mixed human clips total, including the original30.
   Up to US$10 additional cloud spend, at most two training runs;38new clips arrived2026-10-26.
-- Keep generated complete sequences and observe again between them. V3 adds ACT/WAIT;
-  six-frame input and eight-candidate joint likelihood stay. WAIT has no gesture loss.
+- Approved 2026-10-26: v4 learns initial pauses and complete gestures together.
+  Use a 500 ms start horizon, six input frames and eight complete candidates.
+  Pause-only targets train counts, with no delay/trajectory regression; no ACT/WAIT head.
 - Incremental import preserves old splits/reviews; cached Model1 loads once per job.
-  Native PTS reuse checks file identity;117scene tests pass. Review shows execution failures;11focused checks pass.
+  Native PTS reuse checks file identity. Review shows execution failures.
   Whole-gesture split/merge sidecars and reviewed gameplay ranges support longer clips.
   Review uses timestamp-checked compatible playback copies; paused steps and training retain originals.
   Operator approves unchecked raw labels in this corpus after62/95broad checks; provenance stays explicit.
 - Bounded session controller retains stream/model; resets initially, after three sequences,
-  or ten seconds of WAIT. Three calibration periods remain reserved; no retry after errors.
-  Each recording stays under one minute; the new tranche allows30minutes active rig time.
+  or ten seconds of uninterrupted pause-only plans. Three calibration periods remain reserved; no retry after errors.
+  Each recording stays under one minute; the tranche allows30minutes active rig time.
 - Implementation passes986repository tests/2skipped and later focused checks; no new training or rig result yet.
   New footage adds12min21s (about14min total):1290predicted touches/65new groups;23fail compilation. Next: export progress, build/train and verify live.
   [Build record](experiments/SCENE-PLAYER-20261018.md).

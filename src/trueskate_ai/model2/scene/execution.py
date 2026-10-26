@@ -12,6 +12,11 @@ def execute(sequence, *, submit, frame_received_s, stream_error, guard,
     between gestures. Late returns shift later submissions, never the origin.
     events is caller-owned so partial execution survives an exception.
     """
+    from .plan import Plan
+    if isinstance(sequence, Plan):
+        return execute_plan(sequence, submit=submit, frame_received_s=frame_received_s,
+            stream_error=stream_error, guard=guard, clock=clock, sleep=sleep, size=size,
+            events=events, deadline_s=deadline_s)
     payloads = compile_sequence(sequence, size)  # validate EVERYTHING before touching
     events = [] if events is None else events
     guard()
@@ -48,4 +53,70 @@ def execute(sequence, *, submit, frame_received_s, stream_error, guard,
         except Exception as exc:
             row.update(returned_s=clock(), error=str(exc))
             raise
+    return events
+
+
+def execute_plan(plan, *, submit, frame_received_s, stream_error, guard,
+                 clock=time.monotonic, sleep=deadline_sleep, size=(414,896), events=None,
+                 deadline_s=None, timing=None):
+    """Consume inference time from initial delay; retain the true model-input clock."""
+    from .plan import compile_plan
+    payloads = compile_plan(plan, size)  # reject the entire plan before waiting
+    events = [] if events is None else events
+    timing = {} if timing is None else timing
+    guard()
+    accepted = clock()
+    age = accepted-frame_received_s
+    timing.update(input_received_s=frame_received_s, accepted_s=accepted,
+                  input_age_at_acceptance_s=age, intentional_delay_s=plan.delay_ms/1000,
+                  predicted_start_s=frame_received_s+plan.delay_ms/1000)
+    if not 0 <= age <= .250:
+        raise RuntimeError(f'model input stale at plan acceptance: {age:.3f}s')
+    end = frame_received_s+MAX_EXECUTION_S
+    if deadline_s is not None: end = min(end,deadline_s)
+    def healthy():
+        error=stream_error()
+        if error is not None: raise RuntimeError(f'stream failed: {error}')
+        if clock() > end: raise TimeoutError('plan execution deadline exhausted')
+    def wait_until(target):
+        if target > end: raise TimeoutError('plan wait exceeds execution deadline')
+        while clock() < target:
+            healthy()
+            sleep(min(.02,target-clock()))
+        healthy()
+    waited = timing['predicted_start_s'] > accepted
+    wait_until(max(timing['predicted_start_s'],accepted))
+    if not payloads:
+        timing.update(completed_s=clock(),pause_only=True)
+        return events
+    # Recheck foreground/ownership after an actual pause. The acceptance guard
+    # already immediately precedes submission when inference consumed the delay.
+    if waited: guard()
+    healthy()
+    first = clock()
+    lateness = max(0.,first-timing['predicted_start_s'])
+    timing.update(first_submitted_s=first,input_age_at_first_submission_s=first-frame_received_s,
+                  unplanned_lateness_s=lateness)
+    if lateness > .250:
+        raise RuntimeError(f'first submission unplanned lateness: {lateness:.3f}s')
+    for i,(gesture,payload) in enumerate(zip(plan.sequence.gestures,payloads)):
+        requested = first+gesture.onset_ms/1000
+        wait_until(max(clock(),requested))
+        now=clock()
+        remaining=end-now
+        if remaining <= 0 or gesture.path.times_ms[-1]/1000 > remaining:
+            raise TimeoutError('plan execution deadline exhausted')
+        row=dict(index=i,requested_s=requested,submitted_s=now,lateness_s=now-requested,
+                 input_age_s=now-frame_received_s,intentional_delay_s=plan.delay_ms/1000,payload=payload)
+        events.append(row)
+        try:
+            response=submit(payload,remaining)
+            row['returned_s']=clock()
+            value=response.get('value') if isinstance(response,dict) else None
+            if not isinstance(response,dict) or response.get('status',0)!=0 or response.get('error') or (isinstance(value,dict) and value.get('error')):
+                raise RuntimeError(f'WDA execution error: {response!r}')
+            healthy()
+        except BaseException as exc:
+            row.update(returned_s=clock(),error=str(exc));raise
+    timing['completed_s']=clock()
     return events

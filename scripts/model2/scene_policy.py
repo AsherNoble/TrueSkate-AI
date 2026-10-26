@@ -62,9 +62,9 @@ def main(argv=None):
     p=sub.add_parser('import-clips');p.add_argument('--folder',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--previous-recordings',type=Path);p.add_argument('--device',default='iPhone_11');p.add_argument('--single-attempt',action='store_true')
     p=sub.add_parser("label");p.add_argument("--recordings",type=Path,required=True);p.add_argument("--checkpoint",type=Path,required=True);p.add_argument("--out",type=Path,required=True);p.add_argument("--device",default="cpu");p.add_argument('--previous-recordings',type=Path);p.add_argument('--previous-labels',type=Path);p.add_argument('--cache',type=Path);p.add_argument('--resume',action='store_true')
     p=sub.add_parser("review");p.add_argument("--raw",type=Path,required=True);p.add_argument("--sidecar",type=Path);p.add_argument("--port",type=int,default=8767);p.add_argument("--open-browser",action="store_true")
-    p=sub.add_parser("build");p.add_argument("--raw",type=Path,required=True);p.add_argument("--review",type=Path,required=True);p.add_argument("--out",type=Path,required=True);p.add_argument("--view",choices=("raw","assisted"),default="raw");p.add_argument("--session-data",action="store_true")
-    p=sub.add_parser("train");p.add_argument("--dataset",type=Path,required=True);p.add_argument("--out",type=Path,required=True);p.add_argument("--device",default="cpu");p.add_argument("--epochs",type=int,default=100);p.add_argument("--max-seconds",type=float,default=3600);p.add_argument("--small",action="store_true");p.add_argument("--continuous-lr",type=float,choices=(3e-4,3e-5),default=3e-4)
-    p=sub.add_parser("benchmark");p.add_argument("--device",default="cpu");p.add_argument("--small",action="store_true");p.add_argument("--gestures",type=int,default=8);p.add_argument("--segments",type=int,default=14);p.add_argument("--out",type=Path);p.add_argument("--action-gate",action="store_true")
+    p=sub.add_parser("build");p.add_argument("--raw",type=Path,required=True);p.add_argument("--review",type=Path,required=True);p.add_argument("--out",type=Path,required=True);p.add_argument("--view",choices=("raw","assisted"),default="raw");p.add_argument("--session-data",action="store_true");p.add_argument("--timed-plans",action="store_true");p.add_argument("--gameplay-review",type=Path)
+    p=sub.add_parser("train");p.add_argument("--dataset",type=Path,required=True);p.add_argument("--out",type=Path,required=True);p.add_argument("--device",default="cpu");p.add_argument("--epochs",type=int,default=100);p.add_argument("--max-seconds",type=float,default=1800);p.add_argument("--small",action="store_true");p.add_argument("--continuous-lr",type=float,choices=(3e-4,3e-5),default=3e-4)
+    p=sub.add_parser("benchmark");p.add_argument("--device",default="cpu");p.add_argument("--small",action="store_true");p.add_argument("--gestures",type=int,default=8);p.add_argument("--segments",type=int,default=14);p.add_argument("--out",type=Path);p.add_argument("--action-gate",action="store_true");p.add_argument("--checkpoint",type=Path)
     p=sub.add_parser("run");p.add_argument("--appium-port",type=int,default=4723);choice=p.add_mutually_exclusive_group(required=True);choice.add_argument("--checkpoint",type=Path);choice.add_argument("--replay",type=Path);p.add_argument("--root",type=Path,required=True);p.add_argument("--env-file",type=Path,required=True);p.add_argument("--arm-note",required=True);p.add_argument("--settings-note",required=True);p.add_argument("--device",default="cpu");p.add_argument("--busy-lock",type=Path,default=Path("/Users/training-server/trueskate-ai-runtime/tmp/RIG-BUSY-curved-recording"))
     p=sub.add_parser('session');p.add_argument('--checkpoint',type=Path,required=True);p.add_argument('--root',type=Path,required=True);p.add_argument('--env-file',type=Path,required=True);p.add_argument('--arm-note',required=True);p.add_argument('--settings-note',required=True);p.add_argument('--appium-port',type=int,default=4723);p.add_argument('--device',default='cpu');p.add_argument('--busy-lock',type=Path,default=Path('/Users/training-server/trueskate-ai-runtime/tmp/RIG-BUSY-curved-recording'))
     p=sub.add_parser('trim-session');p.add_argument('--session-dir',type=Path,required=True)
@@ -81,14 +81,23 @@ def main(argv=None):
         from trueskate_ai.model2.scene.review_video import prepare_playback_cache
         prepare_playback_cache(args.raw)
         return serve(args.raw,port=args.port,open_browser=args.open_browser,sidecar=args.sidecar)
-    if args.command=="build": return build_dataset(args.raw,args.review,args.out,args.view,session_data=args.session_data)
+    if args.command=="build": return build_dataset(args.raw,args.review,args.out,args.view,session_data=args.session_data,timed_plans=args.timed_plans or args.session_data,gameplay_review=args.gameplay_review)
     if args.command=="train":
         from trueskate_ai.model2.scene.training import fit
         return fit(args.dataset,args.out,device=args.device,epochs=args.epochs,small=args.small,max_seconds=args.max_seconds,continuous_lr=args.continuous_lr)
     if args.command=="benchmark":
         from trueskate_ai.model2.scene.training import benchmark
         from trueskate_ai.model2.scene.policy import Config
-        report=benchmark(Config(args.gestures,args.segments,action_gate=args.action_gate,**(dict(width=64,layers=1) if args.small else {})),device=args.device)
+        if args.checkpoint:
+            from trueskate_ai.model2.scene.policy import load_checkpoint
+            from trueskate_ai.model2.scene.runtime import prepare_cpu_inference
+            from trueskate_ai.model2.scene.training import benchmark_model
+            model,checkpoint=load_checkpoint(args.checkpoint,args.device)
+            prepare_cpu_inference(model)
+            report=benchmark_model(model,device=args.device)
+            report.update(checkpoint=str(args.checkpoint.resolve()),schema=checkpoint['schema'],epoch=checkpoint['epoch'])
+        else:
+            report=benchmark(Config(args.gestures,args.segments,action_gate=args.action_gate,**(dict(width=64,layers=1) if args.small else {})),device=args.device)
         print(report)
         if args.out: write_json(args.out,report)
         return report

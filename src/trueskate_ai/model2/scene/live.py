@@ -56,8 +56,8 @@ def run(args):
     if args.checkpoint:
         model, checkpoint = load_checkpoint(args.checkpoint,args.device)
         provenance=checkpoint["provenance"]
-        if session_mode != bool(model.cfg.action_gate):
-            raise ValueError('gated v3 policy requires session command; v1/v2 use run')
+        if session_mode != bool(model.cfg.action_gate or model.cfg.timed_plan):
+            raise ValueError('v3/v4 policy requires session command; v1/v2 use run')
         prepare_cpu_inference(model)
     else:
         payload=read_json(args.replay)
@@ -146,7 +146,7 @@ def run(args):
                         pred=model(torch.from_numpy(frames)[None].to(args.device))
                         probabilities=pred["mixture"].softmax(-1)[0].cpu()
                         selected=None if session_mode else int(torch.multinomial(probabilities,1))
-                    act_probability=float(pred['act_logit'][0].sigmoid().cpu()) if session_mode else 1.
+                    act_probability=float(pred['act_logit'][0].sigmoid().cpu()) if model.cfg.action_gate else 1.
                     if session_mode and not np.isfinite(act_probability): raise ValueError('nonfinite ACT probability')
                     is_act=act_probability>.5
                     if session_mode and is_act: selected=int(torch.multinomial(probabilities,1))
@@ -162,7 +162,10 @@ def run(args):
                         write_json(directory/"decision.json",decision)
                         raise
                 else: sequence,decision=replay,dict(candidate=None,probabilities=None)
-                decision.update(sequence=sequence.to_dict() if sequence is not None else None,provenance=provenance,
+                if model is not None and model.cfg.timed_plan:
+                    decision.update(plan=sequence.to_dict(),act=sequence.sequence is not None)
+                    decision.pop('act_probability',None)
+                decision.update(sequence=(sequence.sequence.to_dict() if sequence.sequence is not None else None) if model is not None and model.cfg.timed_plan else sequence.to_dict() if sequence is not None else None,provenance=provenance,
                                 input_received_s=times.tolist(),observation_prepared_s=before,
                                 input_age_before_inference_ms=(before-times[-1])*1000,
                                 inference_s=time.monotonic()-before)
@@ -215,7 +218,7 @@ def run(args):
                     time.sleep(3.)
                     ownership()
                 controller=Controller(choose=choose,submit=lambda p,t:direct_submit(base,p,t),
-                    guard=guard,reset=reset,stream_error=lambda:stream.error)
+                    guard=guard,reset=reset,stream_error=stream.health_error if model.cfg.timed_plan else lambda:stream.error)
                 def prepare():
                     initial=dict(reason='initial',started_s=time.monotonic())
                     controller.resets.append(initial)

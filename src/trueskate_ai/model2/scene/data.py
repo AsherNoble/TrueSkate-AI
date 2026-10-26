@@ -164,7 +164,10 @@ def chosen_episode(raw_episode, review, view):
     return raw_episode, "raw"
 
 
-def build_dataset(raw_path, review_path, out, view="raw", *, session_data=False):
+def build_dataset(raw_path, review_path, out, view="raw", *, session_data=False, timed_plans=False, gameplay_review=None):
+    if timed_plans:
+        from .timed_data import build_timed_dataset
+        return build_timed_dataset(raw_path, review_path, out, view, gameplay_review)
     if view not in ("raw", "assisted"):
         raise ValueError("view must be raw or assisted")
     raw = read_json(raw_path)
@@ -239,9 +242,13 @@ def build_dataset(raw_path, review_path, out, view="raw", *, session_data=False)
 
 
 def validate_dataset(manifest, root):
-    if manifest.get("schema") not in (DATASET_SCHEMA, "scene_dataset_v2"):
+    if manifest.get("schema") not in (DATASET_SCHEMA, "scene_dataset_v2", "scene_dataset_v3"):
         raise ValueError("not a scene_dataset_v1 dataset")
+    if manifest['schema']=='scene_dataset_v3':
+        if manifest.get('plan_contract',{}).get('horizon_ms')!=500:
+            raise ValueError('timed dataset must declare the 500 ms horizon')
     seen, sources, touches = set(), {}, set()
+    planning_inputs=set()
     for row in manifest["episodes"]:
         if row["id"] in seen or row["split"] not in ("train", "validation"):
             raise ValueError("duplicate episode or invalid split")
@@ -271,7 +278,19 @@ def validate_dataset(manifest, root):
                 from .session_data import validate_wait_row
                 validate_wait_row(row)
                 continue
-        encode(Sequence.from_dict(row["sequence"]), Config(**manifest["capacity"]))
+        if manifest["schema"] == "scene_dataset_v3":
+            from .timed_data import validate_plan_row
+            validate_plan_row(row)
+            import json
+            key=(str(Path(row['source_video']).resolve()),tuple(row['observation_times']),json.dumps(row['plan'],sort_keys=True))
+            if key in planning_inputs: raise ValueError('duplicate input frames and timed target')
+            planning_inputs.add(key)
+            if row.get("reviewer") not in ("human", "agent", "unchecked") or row.get("gameplay_reviewer") not in ("human", "agent"):
+                raise ValueError("timed plans need explicit label and gameplay provenance")
+            from .plan import Plan
+            encode(Plan.from_dict(row["plan"]), Config(**manifest["capacity"], timed_plan=True))
+        else:
+            encode(Sequence.from_dict(row["sequence"]), Config(**manifest["capacity"]))
 
 
 class EpisodeDataset(Dataset):
@@ -279,7 +298,8 @@ class EpisodeDataset(Dataset):
         self.path = Path(path)
         self.manifest = read_json(path)
         validate_dataset(self.manifest, self.path.parent)
-        self.cfg = cfg or Config(**self.manifest["capacity"], action_gate=self.manifest["schema"] == "scene_dataset_v2")
+        self.cfg = cfg or Config(**self.manifest["capacity"], action_gate=self.manifest["schema"] == "scene_dataset_v2",
+                                 timed_plan=self.manifest["schema"] == "scene_dataset_v3")
         self.rows = [r for r in self.manifest["episodes"] if r["split"] == split]
         if not self.rows:
             raise ValueError(f"no reviewed {split} episodes")
@@ -297,7 +317,10 @@ class EpisodeDataset(Dataset):
             frames = data["frames"].copy()
         if frames.shape != (6, 3, 448, 207) or not np.isfinite(frames).all() or frames.min() < 0 or frames.max() > 1:
             raise ValueError("invalid observation cache")
-        if row.get("kind") == "wait":
+        if self.cfg.timed_plan:
+            from .plan import Plan
+            target = encode(Plan.from_dict(row['plan']), self.cfg)
+        elif row.get("kind") == "wait":
             from .sequence import Gesture
             from trueskate_ai.sim.timed_waypoints import TimedWaypoints
             dummy = Sequence((Gesture(0, TimedWaypoints(((.5,.5),(.5,.5)),(0,100))),))

@@ -13,6 +13,7 @@ from .observation import FRAME_COUNT, HEIGHT, WIDTH
 
 CHECKPOINT_SCHEMA = "scene_policy_v2"
 ACTION_CHECKPOINT_SCHEMA = "scene_policy_v3"
+PLAN_CHECKPOINT_SCHEMA = "scene_policy_v4"
 
 
 @dataclass(frozen=True)
@@ -26,8 +27,11 @@ class Config:
     timing_scale_s: float = .05
     timing_mode: str = "onset_interval"
     action_gate: bool = False
+    timed_plan: bool = False
 
     def __post_init__(self):
+        if self.timed_plan and (self.action_gate or self.timing_mode != "onset_interval"):
+            raise ValueError("timed plans use joint counts and onset intervals without an action gate")
         if self.max_gestures < 1 or not 1 <= self.max_segments <= 14:
             raise ValueError("positive corpus capacity; timed paths support at most 14 segments")
         if self.candidates != 8 or (self.width, self.layers) not in ((128, 2), (64, 1)):
@@ -50,7 +54,8 @@ class Policy(nn.Module):
         self.encoder = nn.TransformerEncoder(layer, cfg.layers, enable_nested_tensor=False)
         self.readout = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, d), nn.GELU())
         self.mixture = nn.Linear(d, k)
-        self.count = nn.Linear(d, k*g)
+        self.count = nn.Linear(d, k*(g+int(cfg.timed_plan)))
+        self.delay = nn.Linear(d, k) if cfg.timed_plan else None
         self.segments = nn.Linear(d, k*g*s)
         self.moving = nn.Linear(d, k*g*s)
         self.coordinates = nn.Linear(d, k*g*(s+1)*2)
@@ -70,12 +75,14 @@ class Policy(nn.Module):
         gaps = self.gaps(scene).reshape(b, k, g-1) if g > 1 else scene.new_empty(b, k, 0)
         if self.cfg.timing_mode == "onset_interval":
             gaps = F.softplus(gaps)
-        prediction = dict(mixture=self.mixture(scene), count=self.count(scene).reshape(b, k, g),
+        prediction = dict(mixture=self.mixture(scene), count=self.count(scene).reshape(b, k, g+int(self.cfg.timed_plan)),
                           segments=self.segments(scene).reshape(b, k, g, s),
                           moving=self.moving(scene).reshape(b, k, g, s),
                           coordinates=self.coordinates(scene).reshape(b, k, g, s+1, 2).sigmoid(),
                           duration=F.softplus(self.duration(scene).reshape(b, k, g, s))+.001,
                           gaps=gaps)
+        if self.delay is not None:
+            prediction["delay"] = self.delay(scene).sigmoid()*.5
         if self.action_gate is not None:
             # One scene-level logit, separate from the per-candidate sequence outputs.
             prediction["act_logit"] = self.action_gate(scene).squeeze(-1)
@@ -84,15 +91,23 @@ class Policy(nn.Module):
 
 def encode(sequence, cfg):
     """Padded native-unit targets. Motion is discrete so holds remain exact repeats."""
+    from .plan import Plan
+    plan = sequence if isinstance(sequence, Plan) else None
+    if cfg.timed_plan and plan is None:
+        raise ValueError("timed policy requires a complete plan target")
+    sequence = plan.sequence if plan is not None else sequence
+    gestures = sequence.gestures if sequence is not None else ()
     g, s = cfg.max_gestures, cfg.max_segments
-    if len(sequence.gestures) > g:
+    if len(gestures) > g:
         raise ValueError("sequence exceeds checkpoint gesture capacity; never truncate")
-    target = dict(count=np.array(len(sequence.gestures)-1, dtype=np.int64),
+    target = dict(count=np.array(len(gestures)-(0 if cfg.timed_plan else 1), dtype=np.int64),
                   segments=np.zeros(g, np.int64), moving=np.zeros((g, s), np.float32),
                   coordinates=np.zeros((g, s+1, 2), np.float32), duration=np.zeros((g, s), np.float32),
                   gaps=np.zeros(max(0, g-1), np.float32), gesture_mask=np.zeros(g, bool),
                   segment_mask=np.zeros((g, s), bool), coordinate_mask=np.zeros((g, s+1), bool))
-    for i, gesture in enumerate(sequence.gestures):
+    if cfg.timed_plan:
+        target["delay"] = np.array(plan.delay_ms/1000, np.float32)
+    for i, gesture in enumerate(gestures):
         path = gesture.path
         n = len(path.points)-1
         if n > s:
@@ -126,6 +141,12 @@ def initialize_from_sequences(model, sequences):
     if not sequences:
         raise ValueError("nonempty training sequences required")
     cfg = model.cfg
+    if cfg.timed_plan:
+        from .plan import compile_plan
+        compile_sequence = compile_plan
+        if not any(p.sequence is None for p in sequences) or not any(p.sequence is not None for p in sequences):
+            raise ValueError("pause-only and gesture-bearing training plans required")
+    count_classes = cfg.max_gestures+int(cfg.timed_plan)
     targets, vectors = [], []
     for sequence in sequences:
         compile_sequence(sequence)
@@ -135,17 +156,22 @@ def initialize_from_sequences(model, sequences):
             target["coordinates"].flatten()/cfg.coordinate_scale,
             target["duration"].flatten()/cfg.timing_scale_s,
             target["gaps"].flatten()/cfg.timing_scale_s,
-            F.one_hot(target["count"], cfg.max_gestures).float()*10,
+            F.one_hot(target["count"], count_classes).float()*10,
             (F.one_hot(target["segments"], cfg.max_segments)*target["gesture_mask"][:, None]).flatten().float()*10,
             target["moving"].flatten()*10,
+            *([target["delay"].reshape(1)/cfg.timing_scale_s] if cfg.timed_plan else []),
         )))
     vectors = torch.stack(vectors)
-    selected, nearest = [0], torch.full((len(targets),), float("inf"))
-    while len(selected) < min(cfg.candidates, len(targets)):
+    initial = next(i for i,p in enumerate(sequences) if p.sequence is not None) if cfg.timed_plan else 0
+    selected, nearest = [initial], torch.full((len(targets),), float("inf"))
+    eligible = [i for i,p in enumerate(sequences) if p.sequence is not None] if cfg.timed_plan else list(range(len(targets)))
+    while len(selected) < min(cfg.candidates-int(cfg.timed_plan), len(eligible)):
         nearest = torch.minimum(nearest, (vectors-vectors[selected[-1]]).square().sum(-1))
-        nearest[selected] = -1
+        nearest[[i for i in range(len(targets)) if i not in eligible or i in selected]] = -1
         selected.append(int(nearest.argmax()))
-    selected = [selected[i % len(selected)] for i in range(cfg.candidates)]
+    selected = [selected[i % len(selected)] for i in range(cfg.candidates-int(cfg.timed_plan))]
+    if cfg.timed_plan:
+        selected.insert(0, next(i for i,p in enumerate(sequences) if p.sequence is None))
     chosen = {key: torch.stack([targets[i][key] for i in selected]) for key in targets[0]}
 
     def bias(layer, value):
@@ -157,11 +183,13 @@ def initialize_from_sequences(model, sequences):
         return value+torch.log(-torch.expm1(-value))
 
     bias(model.mixture, torch.zeros(cfg.candidates))
-    bias(model.count, F.one_hot(chosen["count"], cfg.max_gestures).float()*8-4)
+    bias(model.count, F.one_hot(chosen["count"], count_classes).float()*8-4)
     bias(model.segments, F.one_hot(chosen["segments"], cfg.max_segments).float()*8-4)
     bias(model.moving, chosen["moving"]*8-4)
     bias(model.coordinates, torch.logit(chosen["coordinates"].clamp(1e-6, 1-1e-6)))
     bias(model.duration, inverse_softplus(chosen["duration"]-.001))
+    if model.delay is not None:
+        bias(model.delay, torch.logit((chosen["delay"]/.5).clamp(1e-6, 1-1e-6)))
     if model.gaps is not None:
         bias(model.gaps, inverse_softplus(chosen["gaps"]) if cfg.timing_mode == "onset_interval" else chosen["gaps"])
     return selected
@@ -185,13 +213,16 @@ def component_log_prob(pred, target, cfg):
         # Constants matter: candidates predict different discrete sequence structures.
         term = -.5*((pred[key]-target[key][:, None])/scale).square()-math.log(scale*math.sqrt(2*math.pi))
         result = result+(term*mask).flatten(2).sum(-1)
+    if cfg.timed_plan:
+        term = -.5*((pred["delay"]-target["delay"][:, None])/cfg.timing_scale_s).square()-math.log(cfg.timing_scale_s*math.sqrt(2*math.pi))
+        result = result+term*gm[..., 0]
     return result
 
 
 def joint_loss(pred, target, cfg):
     # WAIT observations train the scene-level gate, but do not describe a sequence.
     # Keep their padded/reference targets entirely out of the sequence likelihood.
-    if "act" in target:
+    if "act" in target and not cfg.timed_plan:
         active = target["act"].reshape(-1) >= .5
         if not bool(active.any()):
             return pred["mixture"].sum()*0
@@ -222,7 +253,10 @@ def decode_candidate(pred, cfg, candidate, batch=0):
         return pred[key][batch, candidate].detach().cpu().numpy()
     if not all(np.isfinite(array(key)).all() for key in pred if key not in ("mixture", "act_logit")):
         raise ValueError("nonfinite candidate output")
-    n = int(array("count").argmax())+1
+    n = int(array("count").argmax())+(0 if cfg.timed_plan else 1)
+    if cfg.timed_plan and n == 0:
+        from .plan import Plan, HORIZON_MS
+        return Plan(HORIZON_MS)
     segments, moving = array("segments").argmax(-1)+1, array("moving") >= 0
     xy, durations, gaps = array("coordinates"), array("duration"), array("gaps")
     gestures, onset = [], 0
@@ -238,7 +272,11 @@ def decode_candidate(pred, cfg, candidate, batch=0):
             if cfg.timing_mode == "end_gap":
                 onset += gestures[-1].path.times_ms[-1]
         gestures.append(Gesture(onset, TimedWaypoints(tuple(points), tuple(times))))
-    return Sequence(tuple(gestures))
+    sequence = Sequence(tuple(gestures))
+    if cfg.timed_plan:
+        from .plan import Plan
+        return Plan(round(float(array("delay"))*1000), sequence)
+    return sequence
 
 
 def sample(pred, cfg, generator=None):
@@ -269,7 +307,9 @@ def sample_action(pred, cfg, generator=None, *, threshold=.5):
 
 def save_checkpoint(path, model, *, epoch, validation, provenance):
     config = asdict(model.cfg)
-    schema = ACTION_CHECKPOINT_SCHEMA if model.cfg.action_gate else CHECKPOINT_SCHEMA
+    schema = PLAN_CHECKPOINT_SCHEMA if model.cfg.timed_plan else ACTION_CHECKPOINT_SCHEMA if model.cfg.action_gate else CHECKPOINT_SCHEMA
+    if not model.cfg.timed_plan:
+        config.pop("timed_plan", None)
     if not model.cfg.action_gate:
         # Keep the serialized v2 config byte-for-byte in its old shape.
         config.pop("action_gate", None)
@@ -281,7 +321,7 @@ def save_checkpoint(path, model, *, epoch, validation, provenance):
 def load_checkpoint(path, device="cpu"):
     data = torch.load(path, map_location="cpu", weights_only=True)
     schema = data.get("schema")
-    if schema not in ("scene_policy_v1", CHECKPOINT_SCHEMA, ACTION_CHECKPOINT_SCHEMA):
+    if schema not in ("scene_policy_v1", CHECKPOINT_SCHEMA, ACTION_CHECKPOINT_SCHEMA, PLAN_CHECKPOINT_SCHEMA):
         raise ValueError("not a scene policy checkpoint; old Model 2 requires its legacy runner")
     if data.get("observation") != dict(frames=FRAME_COUNT, hz=30, width=WIDTH, height=HEIGHT):
         raise ValueError("checkpoint observation contract differs")
@@ -292,6 +332,11 @@ def load_checkpoint(path, device="cpu"):
         config["timing_mode"] = "end_gap"
     elif "timing_mode" not in config:
         raise ValueError("scene policy checkpoint must declare its timing parameterization")
+    if schema == PLAN_CHECKPOINT_SCHEMA:
+        if config.get("timed_plan") is not True or config.get("action_gate", False):
+            raise ValueError("v4 requires unified timed plans without an action gate")
+    elif config.get("timed_plan", False):
+        raise ValueError("legacy checkpoints cannot declare timed plans")
     if schema == ACTION_CHECKPOINT_SCHEMA:
         if config.get("action_gate") is not True:
             raise ValueError("v3 checkpoint must declare an action gate")

@@ -85,6 +85,16 @@ class Stream:
                 else:
                     sleep(min(.02, remaining))
 
+    def health_error(self):
+        """Local receive freshness, including gaps that recovered during a request."""
+        if self.error is not None: return self.error
+        with self.lock: times=[t for t,_ in self.frames]
+        if not times or not 0 <= time.monotonic()-times[-1] <= .250:
+            return 'live stream stale'
+        if any(b-a > .250 for a,b in zip(times,times[1:])):
+            return 'live stream interrupted'
+        return None
+
     def diagnostics(self):
         with self.lock:
             rows = list(self.frames)

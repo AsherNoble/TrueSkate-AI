@@ -13,7 +13,7 @@ import re
 
 from trueskate_ai.model2.scene.data import EpisodeDataset, read_json, write_json
 from trueskate_ai.model1.curved.cloud import RATES
-from trueskate_ai.model2.scene.policy import CHECKPOINT_SCHEMA, ACTION_CHECKPOINT_SCHEMA
+from trueskate_ai.model2.scene.policy import CHECKPOINT_SCHEMA, ACTION_CHECKPOINT_SCHEMA, PLAN_CHECKPOINT_SCHEMA
 
 ROOT=Path(__file__).resolve().parents[2]
 CAP_USD=10.
@@ -41,20 +41,38 @@ def execute(args):
     if not args.sprint_root.is_absolute():raise ValueError('absolute sprint evidence root required')
     continuous_lr=getattr(args,'continuous_lr',3e-4)
     if continuous_lr not in (3e-4,3e-5):raise ValueError('approved continuous learning rate required')
-    gated=read_json(args.dataset).get('schema')=='scene_dataset_v2'
+    schema=read_json(args.dataset).get('schema')
+    timed=schema=='scene_dataset_v3'
+    gated=schema=='scene_dataset_v2'
+    if timed and (type(args.max_seconds) is not int or not 60<=args.max_seconds<=1800):
+        raise ValueError('timed policy jobs have a hard cap of 1800 seconds')
     # Fully exercise both loaders before starting a paid job or uploading.
     for split in ('train','validation'):
         dataset=EpisodeDataset(args.dataset,split)
+        if timed and {r['kind'] for r in dataset.rows}!={'pause','gesture'}:
+            raise ValueError('both planning kinds required before paid training')
         for i in range(len(dataset)):dataset[i]
     args.sprint_root.mkdir(parents=True,exist_ok=True)
     lock=args.sprint_root/'cloud-budget.lock'
     fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
     os.close(fd)
     try:
-        ledger=reserve(args.sprint_root,args.run,args.max_seconds,max_runs=2 if gated else None)
+        ledger_path=args.sprint_root/'cloud-budget.json'
+        prior=read_json(ledger_path).get('reservations',[]) if ledger_path.exists() else []
+        if timed:
+            if not prior and continuous_lr!=3e-4: raise ValueError('first timed run uses 3e-4')
+            if prior and continuous_lr!=3e-5: raise ValueError('second timed run lowers continuous learning rates to 3e-5')
+            if prior and not getattr(args,'second_run_reason',None): raise ValueError('second timed run needs diagnostic justification')
+            if prior and prior[0].get('dataset')!=str(args.dataset.resolve()):
+                raise ValueError('second timed run must use the same dataset')
+        ledger=reserve(args.sprint_root,args.run,args.max_seconds,max_runs=2 if gated or timed else None)
+        if timed:
+            ledger['reservations'][-1].update(continuous_lr=continuous_lr,dataset=str(args.dataset.resolve()),
+                justification=getattr(args,'second_run_reason',None))
+            write_json(ledger_path,ledger)
         import modal
         volume=modal.Volume.from_name('trueskate-models')
-        namespace=(ACTION_CHECKPOINT_SCHEMA if gated else CHECKPOINT_SCHEMA).replace('_','-')
+        namespace=(PLAN_CHECKPOINT_SCHEMA if timed else ACTION_CHECKPOINT_SCHEMA if gated else CHECKPOINT_SCHEMA).replace('_','-')
         prefix=f'/{namespace}/{args.run}'
         with volume.batch_upload(force=False) as upload:
             upload.put_file(str(args.dataset),prefix+'/data/dataset.json')
@@ -78,7 +96,7 @@ def execute(args):
                 return fit(base/'data/dataset.json',base/'training',device='cuda',small=small,
                            max_seconds=max(1,seconds-60),continuous_lr=continuous_lr,on_commit=volume.commit)
             finally:volume.commit()
-        with app.run():result=worker.remote(args.run,args.max_seconds,args.small,namespace,continuous_lr)
+        with app.run():result=worker.remote(args.run,args.max_seconds,True if timed else args.small,namespace,continuous_lr)
         write_json(args.sprint_root/f'{args.run}-result.json',dict(history=result[0],diagnostics=result[1]))
         print(f"Reservation total: ${sum(r['reserved_usd'] for r in ledger['reservations']):.2f}; fetch {namespace}/{args.run}/training from trueskate-models")
     finally:lock.unlink()
@@ -89,6 +107,7 @@ def main():
     p.add_argument('--dataset',type=Path,required=True);p.add_argument('--sprint-root',type=Path,required=True)
     p.add_argument('--run',required=True);p.add_argument('--max-seconds',type=int,default=1800)
     p.add_argument('--small',action='store_true');p.add_argument('--continuous-lr',type=float,choices=(3e-4,3e-5),default=3e-4)
+    p.add_argument('--second-run-reason')
     execute(p.parse_args())
 
 
