@@ -1,0 +1,141 @@
+{
+  "experiment": "SCENE-PLAYER-20261018",
+  "date": "2026-10-26",
+  "schemas": [
+    "scene_plan_v1",
+    "scene_dataset_v3",
+    "scene_policy_v4"
+  ],
+  "data": {
+    "train": {
+      "gesture": 109,
+      "pause": 145,
+      "recordings": 33
+    },
+    "validation": {
+      "gesture": 31,
+      "pause": 30,
+      "recordings": 10
+    },
+    "demonstrations": 95,
+    "gesture_demonstrations_included": 44,
+    "max_gestures": 25,
+    "max_segments": 4,
+    "artifact_inspection": {
+      "original_frames": 50464,
+      "sampled_images": 189,
+      "reviewer": "agent",
+      "scope": "menus and recording artifacts only"
+    }
+  },
+  "runs": [
+    {
+      "run": "timed-20261026-01",
+      "epochs": 36,
+      "selected_epoch": 26,
+      "validation_joint_nll": 555.6236129549683,
+      "by_kind": {
+        "gesture": {
+          "normal": 1092.7929159595121,
+          "blank": 1092.8243640776604,
+          "shuffled": 1092.7936209401776
+        },
+        "pause": {
+          "normal": 0.5487310032049815,
+          "blank": 0.5487043261528015,
+          "shuffled": 0.5487308939297993
+        }
+      },
+      "validation_examples": 61,
+      "valid_candidates": 488,
+      "total_candidates": 488,
+      "sampled_candidate_counts": {
+        "6": 8,
+        "0": 41,
+        "4": 5,
+        "2": 3,
+        "5": 1,
+        "3": 1,
+        "1": 1,
+        "7": 1
+      },
+      "sampled_plan_counts": {
+        "gesture": 20,
+        "pause": 41
+      },
+      "invalid": {}
+    },
+    {
+      "run": "timed-20261026-02",
+      "epochs": 22,
+      "selected_epoch": 12,
+      "validation_joint_nll": 953.8291683773525,
+      "by_kind": {
+        "gesture": {
+          "normal": 1876.3587738775439,
+          "blank": 1876.3633751407747,
+          "shuffled": 1876.3631895742108
+        },
+        "pause": {
+          "normal": 0.5485765794912975,
+          "blank": 0.5482298135757446,
+          "shuffled": 0.5485533078511556
+        }
+      },
+      "validation_examples": 61,
+      "valid_candidates": 366,
+      "total_candidates": 488,
+      "sampled_candidate_counts": {
+        "6": 4,
+        "0": 43,
+        "4": 5,
+        "2": 3,
+        "5": 1,
+        "3": 3,
+        "1": 1,
+        "7": 1
+      },
+      "sampled_plan_counts": {
+        "gesture": 18,
+        "pause": 43
+      },
+      "invalid": {
+        "all_candidates": 122,
+        "sampled": 4
+      }
+    }
+  ],
+  "selection": {
+    "run": "timed-20261026-01",
+    "epoch": 26,
+    "rule": "lowest validation joint plan likelihood loss"
+  },
+  "reservation": {
+    "usd": 2.115712,
+    "runs_used": 2,
+    "maximum_runs": 2,
+    "maximum_seconds_per_run": 1800,
+    "billing_verified": false
+  },
+  "benchmark": {
+    "selected_checkpoint_epoch": 26,
+    "device": "training-server CPU",
+    "repeats": 20,
+    "median_ms": 143.62522144801915,
+    "p95_ms": 161.1910448060371,
+    "includes_preprocessing": false,
+    "includes_guards": false
+  },
+  "verification": {
+    "repository_tests_passed": 1042,
+    "repository_tests_skipped": 2,
+    "later_execution_tests_passed": 60
+  },
+  "rig": {
+    "learned_plans_attempted": 0,
+    "landings_confirmed": 0,
+    "profile_renewed_until": "2026-11-02",
+    "status": "Renewed helper installed; iOS launch security denial; operator verification pending"
+  },
+  "evidence": "SCENE-PLAYER-20261018/timed-20261026/INDEX.md on laptop; corresponding rig folder for signing/session evidence"
+}

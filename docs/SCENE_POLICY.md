@@ -296,3 +296,7 @@ videos. Pause-only decisions are counted separately from trick attempts. Open
 trimmed clips in QuickTime for operator outcomes. Two distinct learned landed
 tricks remain the milestone; raw replays, assisted models and downstream controls
 are separate diagnostics.
+
+The actual request budget remains20seconds from first submission, with the
+absolute calibration deadline enforced. Validate nominal delay+sequence≤20s
+first; inference must not shorten an otherwise valid sequence.

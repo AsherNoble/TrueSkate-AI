@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Lower-rate comparison loses; keep timed run1 (SCENE-PLAYER-20261018)
+
+- **Ran:** second approved Modal job, same data/architecture/seed;22epochs, selects12; selected run1 checkpoint benchmarked on rig;60later execution checks pass.
+- **Result:** run2NLL953.829/366of488valid versus run1NLL555.624/488valid. Selected run1 CPU143.6/161.2ms median/p95; totalUS$2.12reservation, not billing.
+- **Decision:** keep run1epoch26; two jobs used. WDA profile renewed, obsolete XR1 helper replaced; iOS launch verification pending. No learned rig plan attempted yet.
+
 ## 2026-10-26 — First unified timed run stays valid but moves paths (SCENE-PLAYER-20261018)
 
 - **Ran:** approved1800s Modal run, width64/layer1/seed0;36epochs, validation selects26;1042repository tests pass/two skipped.
@@ -266,14 +272,3 @@ them. Link a record only when one exists. Current state lives in
   Provisional 15-point cap, hollow 10 pt ring, linear-equivalent tolerances;
   practical check is expert single-drag trick inference/replay in Workshop.
   [Requirements](protocols/model1_curved_mvp2.md).
-
-## 2026-10-01 — Modal storage audit; deleted the June–July corpus
-
-- The account held ≈ 1,293 GiB of Volumes. Modal charges $0.09/GiB-month
-  above a free 1 TiB, so this cost ≈ $24/month. `trueskate-corpus` alone
-  was 929 GiB (52 June–July sessions, ≈ 95k gestures, collected before tap
-  calibration, so timing is unusable).
-- **Deleted `trueskate-corpus`** (operator-approved). ≈ 364 GiB remain, so
-  storage is now free. The loss is permanent: no other copy existed.
-  Recollect with the calibrated pipeline instead.
-  [MODAL_STORAGE_20261001](history/MODAL_STORAGE_20261001.md).

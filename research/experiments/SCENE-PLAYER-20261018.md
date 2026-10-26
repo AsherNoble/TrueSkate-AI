@@ -1,9 +1,9 @@
 # Repeating Workshop WDA player — 2026-10-18
 
 Question: can the existing pipeline scale to mixed clips and repeated scene-driven play?
-Result:315causal plans; run1valid but weakly conditioned; lower-rate run2 running.
+Result:315causal plans; run1selected over worse run2; WDA launch verification pending.
 Decision: train the approved unified policy; retain raw approval, bad verdicts and technical exclusions.
-Next: finish run2, benchmark selected checkpoints and run bounded Workshop sessions.
+Next: verify iOS developer trust and run bounded Workshop sessions with run1epoch26.
 Link: [workflow](../../docs/SCENE_POLICY.md); session branch `codex/scene-policy`.
 
 ## Approved pass
@@ -111,3 +111,25 @@ model-only median/p95=99.5/101.1ms(20repeats). Final selected checkpoints still
 need their own benchmark. Both phones are visible, charging from0%, and the
 operator confirms both unlocked in Workshop. WDA endpoints remain unavailable
 while the existing launcher starts XR1. No learned touch has been sent.
+
+
+### Completed comparison and rig recovery
+
+Run2stopped at22epochs and selected12: joint validation NLL953.829,
+366/488valid candidates,4/61sampled plans rejected. Keep run1epoch26 by the
+approved validation rule; both jobs are used. The exact selected checkpoint's
+rig CPU median/p95 is143.6/161.2ms(model only,20repeats). The compact
+[summary](../evidence/SCENE-PLAYER-20261018/timed-summary-20261026.json) retains both results.
+
+The embedded WDA profile expiredOct21. One bounded clean build failed because
+Xcode credentials lacked a token/key; the operator reauthenticated and built
+both devices, renewing the profile throughNov2. XR1then hit the three-development-
+app limit. Only its obsolete WDA helper was removed; the new signed helper is
+installed. iOS now denies launch for security; operator verification is pending.
+All maintenance is bounded/recorded in the rig's session allowance. No learned
+plan, recording or landing has occurred in this pass. Isolated Appium4725 is up.
+
+A fake-clock edge case found inference shortening the20s budget. Nominal initial
+delay+sequence still fits20s; actual request budget now retains the legacy20s
+from first submission, capped by calibration.60execution checks pass, including
+exact-cap completion and overrun rejection. No freshness/safety guard changed.

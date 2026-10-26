@@ -214,3 +214,18 @@ def test_joint_likelihood_cannot_borrow_delay_from_another_trajectory_head():
     pred['mixture'].fill_(-100);pred['mixture'][0,1:3]=0
     def loss(plan):return joint_loss(pred,{k:v[None] for k,v in encode(plan,c).items()},c)
     assert loss(Plan(25,sequence(.7))) > loss(Plan(450,sequence(.7)))+20
+
+
+@pytest.mark.parametrize('overrun',[False,True])
+def test_inference_does_not_shorten_legacy_twenty_second_touch_budget(overrun):
+    c=Clock(10.2);calls=[]
+    long=Sequence((Gesture(0,TimedWaypoints(((.5,.5),(.6,.6)),(0,20000))),))
+    def submit(payload,timeout):
+        calls.append((c.t,timeout));c.t+=20.001 if overrun else 20.
+        return {'value':None}
+    kwargs=dict(submit=submit,frame_received_s=10.,stream_error=lambda:None,
+                guard=lambda:None,clock=c.now,sleep=c.sleep)
+    if overrun:
+        with pytest.raises(TimeoutError):execute_plan(Plan(0,long),**kwargs)
+    else:execute_plan(Plan(0,long),**kwargs)
+    assert len(calls)==1 and calls[0]==pytest.approx((10.2,20.))

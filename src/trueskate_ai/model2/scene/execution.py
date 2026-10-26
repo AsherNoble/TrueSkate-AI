@@ -72,7 +72,7 @@ def execute_plan(plan, *, submit, frame_received_s, stream_error, guard,
                   predicted_start_s=frame_received_s+plan.delay_ms/1000)
     if not 0 <= age <= .250:
         raise RuntimeError(f'model input stale at plan acceptance: {age:.3f}s')
-    end = frame_received_s+MAX_EXECUTION_S
+    end = accepted+MAX_EXECUTION_S
     if deadline_s is not None: end = min(end,deadline_s)
     def healthy():
         error=stream_error()
@@ -99,6 +99,11 @@ def execute_plan(plan, *, submit, frame_received_s, stream_error, guard,
                   unplanned_lateness_s=lateness)
     if lateness > .250:
         raise RuntimeError(f'first submission unplanned lateness: {lateness:.3f}s')
+    # As in the legacy executor, actual request time is capped from the first
+    # submission. Inference must not silently shorten an otherwise valid plan.
+    # compile_plan already caps nominal initial delay plus sequence at 20 s.
+    end = first+MAX_EXECUTION_S
+    if deadline_s is not None: end = min(end,deadline_s)
     for i,(gesture,payload) in enumerate(zip(plan.sequence.gestures,payloads)):
         requested = first+gesture.onset_ms/1000
         wait_until(max(clock(),requested))

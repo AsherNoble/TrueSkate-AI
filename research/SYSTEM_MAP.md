@@ -58,25 +58,20 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Model 2 scene policy** (unmerged `codex/scene-policy`: unified v4 run1 trained; approved lower-rate run2 running).
-  - In: six RGB frames at 207×448 and 30 Hz, spanning 167 ms, ending before
-    its timed decision. No requested-trick or past-gesture input.
-  - Out: eight complete timed plans and scene-dependent probabilities in v4. Each
-    includes a gesture count (zero allowed) and an initial delay within 500 ms.
-    Sample one candidate for the whole attempt; never combine heads. Gesture and
-    segment counts come from the reviewed corpus; paths retain curves and pauses.
-  - Loss scores each complete sequence jointly, including its counts and motion/
-    hold choices, then mixes candidates. Initial scales: 2% position and 50 ms.
-  - V4 masks pause-only delay/trajectory losses; counts and complete plans share one
-    likelihood. V1–v3 loaders remain available;1037tests pass/two skipped.
-  - Timed v4 provisional epoch16 on rig CPU:99.5/101.1ms median/p95, model only.
-    Previous CPU model-only median/p95: width128/two layers177/196ms;
-    width64/one155/186ms. Fused encoder and contiguous live input110/133ms.
-    Warm-up now immediately precedes fresh acquisition; guards/preprocessing add latency. Learned05 executes at202ms;
-    five of first10 arms abort stale. After warm-up relocation all final9 arms execute at196–202ms; the250ms receive-age limit stays.
-  - Thirty human clips reviewed;21 raw examples train one model. Of first10
-    learned arms, two execute, five stale, three invalid. Across20 arms,
-    11 execute and no successful source-behavior reproduction is observed ([record](experiments/SCENE-POLICY-20261017.md)).
+- **Model 2 timed policy v4** (unmerged `codex/scene-policy`; two approved runs finished).
+  - In: six RGB207×448frames over167ms, strictly causal. No requested trick.
+  - Out: eight complete plans with scene probabilities: initial delay plus a full
+    sequence, or500ms without a gesture. Sample one whole candidate; no averaging.
+  - A500ms horizon limits first touch. Zero-count plans mask delay/trajectory loss;
+    counts, paths, holds and timing share one joint likelihood at2%/50ms scales.
+  - Run1:36epochs; validation selects26(NLL555.624). All488validation candidates
+    compile, but scene sensitivity is negligible and a seeded path moves16.5%.
+  - Run2 lowers coordinate/timing/delay LR tenfold:22epochs, selects12(NLL953.829),
+    only366/488valid. Keep run1 by validation likelihood; no more runs authorized.
+  - Selected checkpoint on rig CPU:143.6/161.2ms median/p95, model only. Input
+    freshness is250ms; preprocessing and guards still count. V1–v3 loaders stay.
+  -1042repository tests pass/two skipped; later60execution checks pass. Learned
+    landings remain unestablished ([record](experiments/SCENE-PLAYER-20261018.md)).
 
 ## Executors
 
@@ -93,22 +88,23 @@ phone records the video, and the known gesture becomes the label.
 ## Data and rig
 
 - Linear corpus:18,394training clips, screened and audited ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
-- Collection is OFF. Rig release `189dfde`; this sprint used isolated staging; its temporary Appium4725 is stopped. WDA remains healthy.
+- Collection is OFF; stable release unchanged. Isolated source529811c5 and Appium4725
+  serve this pass. WDA profile renewed toNov2; installed helper awaits iOS verification.
 - Trick-speed trials:125clips per XR (TRICK-SPEED-20261015); labels re-timed to trails.
 - Training runs on Modal; current tranche reserves US$2.12, not billing.
 
 ## What's blocking the end-to-end loop
 
-1. **Thirty human Workshop clips imported** (2026-10-17): ~100 s on iPhone 11.
-   Model 1 proposes 112 touches. Operator: 27 usable, two flawed sources skipped,
-   one incorrect. Path/context checks retain 21 raw examples: 15 train, 6 validate.
-   Short clips 16/21 pad only Model 1 context; real frames/timestamps stay intact.
+1. **Expert labels are rough:**68Workshop sources,95demonstrations. Raw-label approval
+   retains unchecked provenance and bad verdicts.44demonstrations supply usable
+   complete gesture targets; no paths/sequences are shortened to pass.
 2. **Trick Model 1 is rough.** Use MVP v0 128×288 epoch 46 for this sprint,
    without retraining. Join raw signals from 120-frame windows at stride 60 before
    decoding episodes. Flag out-of-support gestures; never shorten them to fit.
-3. **Learned reproduction remains blocked.** All20 arms used:11execute,6stale,3invalid; no successful reproduction observed.
-   V2 epoch17/27:48/48 valid candidates; weak conditioning and up to8.5% drift on a raw sequence confirmed landed. Other near-exact raw/learned pairs both fail. V1 had23/48 invalid; a head averaged opposite flicks. Operator confirms raw Hard Flip/Varial Kickflip landings.
-   At least two distinct landed behaviors is the initial multi-trick milestone.
+3. **Learned reproduction remains blocked.** V4 run1 is valid but weakly conditioned;
+   the lower-rate run is worse. Test selected run1 once WDA starts. Prior raw
+   Hard Flip/Varial Kickflip landings remain diagnostics. Milestone:two distinct
+   landed tricks generated by Model2, judged by the operator.
 4. **WDA still delays separate gestures.** The one-shot scheduler starts its
    clock at first submission after inference; later requests wait for both their
    requested onset and the previous return. It records requested/actual times.
@@ -116,6 +112,8 @@ phone records the video, and the known gesture becomes the label.
    input is over 250 ms old at acceptance. V4 schedules first touch at input receive
    time plus delay (inference consumes the pause); allow at most 250 ms unplanned
    lateness. Keep live stream fresh; record input age and intended pause separately.
+   Nominal delay+sequence fits20s; actual request budget stays20s from first submission,
+   with the calibration deadline enforced. Inference cannot shorten a valid sequence.
 
 ## Approved repeating WDA player (2026-10-18)
 
@@ -136,14 +134,13 @@ phone records the video, and the known gesture becomes the label.
   Export retains raw approval/bad verdicts. Artifact check:50,464frames/189samples.
   V3data:254train(109gesture/145pause),61validation(31/30);44of95demonstrations
   supply complete gesture targets; capacity25gestures/4segments. No truncation.
-  Run1:36epochs, validation selects26;488/488validation candidates compile,
-  but scene sensitivity is negligible and one seeded path drifts16.5%. Run2 lowers
-  coordinates/timing/delay LR to3e-5; same data/architecture/seed. Both phones
-  are unlocked in Workshop after charging from0%; WDA startup is still pending.
+  Run1 selected; both training jobs finished. Both phones charged from0% and
+  the operator confirms Workshop. Expired signing renewed; obsolete XR1 helper
+  replaced to free a development-app slot. iOS launch verification is pending.
   [Build record](experiments/SCENE-PLAYER-20261018.md).
 - Raw HardFlip/VarialKickflip replay landings remain useful diagnostics. No learned milestone
   is established. Model2 previously moved one working path8.5%; compare intact outputs and
-  try the approved lower coordinate/timing learning rate only if the first scaled run warrants it.
+  the approved lower-rate comparison is complete; no new paid run is authorized.
 - Model1 retraining, spin buttons, park navigation, mid-trick replanning and the hand are outside this pass.
 
 ## Parked

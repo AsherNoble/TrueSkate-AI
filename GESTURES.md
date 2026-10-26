@@ -490,5 +490,6 @@ receive time plus delay or current time, so inference consumes the pause. Input
 receive age is at most250ms at acceptance; unplanned lateness at first submission
 is at most250ms. Preserve the original model-input timestamp, record intentional
 delay separately, and keep the live stream fresh through waiting/execution.
-Subsequent gestures keep the existing first-submission-relative, separate-request
-schedule. A pause-only plan obtains a new observation when its horizon ends.
+The actual request budget remains20seconds from first submission, bounded by
+the calibration deadline. Subsequent gestures keep the existing first-submission-
+relative, separate-request schedule. A pause-only plan obtains a new observation when its horizon ends.
