@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-10-26. The loop, blocker and next decision; numbers link to records.
+Updated 2026-10-27. The loop, blocker and next decision; numbers link to records.
 `[unsure]` marks unchecked findings; unmerged work is named explicitly.
 
 **North star: by 2026-11-20, a working version of the whole project, even a
@@ -87,7 +87,8 @@ phone records the video, and the known gesture becomes the label.
 - Linear corpus:18,394training clips, screened and audited ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
 - Collection is OFF; stable release unchanged. Isolated source9a20dd59 served the latest pass; temporary Appium stopped.
 - Trick-speed trials:125clips per XR (TRICK-SPEED-20261015); labels re-timed to trails.
-- Training runs on Modal; current tranche reserves US$2.12, not billing.
+- Prior Modal tranche reserves US$2.12, not billing. Operator requests same-design
+  scale-up with US$22credits; additional expert-footage source pending ([proposal](experiments/SCENE-SCALE-20261027.md)).
 
 ## What's blocking the end-to-end loop
 
@@ -141,7 +142,7 @@ phone records the video, and the known gesture becomes the label.
   Six more recordings pass calibration:34plans,19pauses. Head1review:two upright
   Pop shove-its/two failures. Temperature4samples rare heads; paths unchanged. [Record](experiments/SCENE-PLAYER-20261018.md).
 - Explore milestone:two distinct unforced live tricks on restored baseline. Raw replays
-  and forced-head diagnostics stay separate; no new paid run is authorized.
+  and forced-head diagnostics stay separate. New scale-up request has US$22ceiling; no job launched.
 - Model1 retraining, spin buttons, park navigation, mid-trick replanning and the hand are outside this pass.
 
 ## Parked

@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-27 — Prepare same-design data scale-up (SCENE-SCALE-20261027)
+
+- **Ran:** inspected current v4/corpus/Modal runner and published rates; no paid job or rig touch.
+- **Result:** all68clips (~14min),254train/61validation already used; previous36epochs took610s. L4+4cores+16GiB ~US$1.12/hour; old two-job cap belongs to the completed pass. New footage location pending.
+- **Decision:** same network/loss, more distinct human play, preserve working baseline; proposed US$2preflight/16training/4overhead within requested US$22. Build/measure expanded data before scheduling spend ([proposal](experiments/SCENE-SCALE-20261027.md)).
+
 ## 2026-10-26 — Two distinct unforced live tricks confirmed (SCENE-PLAYER-20261018)
 
 - **Ran:** operator reviewed session11/000and005, then explicitly confirmed both shove-its landed upright; session14/000and005failed. Calibration and unforced temperature4selection retained.
@@ -179,12 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** repository suite: 922 passed, 2 skipped. Branch bug review plus rig CPU model-only benchmark at four threads.
 - **Result:** fixed review draft/sidecar mixups, invalid-correction export and coincident refined touch endpoints. Model-only latency: 177/196 ms or 155/186 ms median/p95.
 - **Decision:** split by complete attempt clip; six pre-touch frames expose board momentum. Trick-name tags are optional; keep the 250 ms guard ([record](experiments/SCENE-POLICY-20261017.md)).
-
-## 2026-10-16 — The kickflip lands with 2% position error, not 5%
-
-- **Ran:** your approved kickflip (19/19) on XR1 in Workshop with its pop and flick moved a fixed distance in a random
-  direction: 0, 2, 5 and 10% of the screen, 10 attempts each (KICKFLIP-TOLERANCE-20261015); your blinded review.
-- **Result:** landed 10/10 at 0, 8/10 at 2%, 1/9 at 5% (one technical failure), 0/10 at 10%. Both misses at 2% were
-  caught a quarter turn late; at 5% half the misses were near misses; at 10% the pop or flick failed (3 pop shove-its).
-- **Decision:** labels, Model 1 and the hand need positions within ~2% of the screen; MVP v0 (37% of test gestures at
-  2%) misses it, so the pops' end (item 10) comes before the 1,000 clips ([record](experiments/KICKFLIP-TOLERANCE-20261015.md)).
