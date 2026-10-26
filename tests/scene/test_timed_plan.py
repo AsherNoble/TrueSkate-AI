@@ -182,6 +182,7 @@ def test_stream_health_distinguishes_fresh_stream_from_old_model_input(monkeypat
     import trueskate_ai.model2.scene.stream as module
     monkeypatch.setattr(module.time,'monotonic',lambda:10.)
     stream=Stream()
+    stream.begin_plan(9.9)
     stream.frames.append((9.9,None))
     assert stream.health_error() is None
     monkeypatch.setattr(module.time,'monotonic',lambda:10.2)

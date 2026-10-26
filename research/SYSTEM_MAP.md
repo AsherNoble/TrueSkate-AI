@@ -127,7 +127,7 @@ phone records the video, and the known gesture becomes the label.
   Native PTS checks, whole-gesture partitions and compatible playback retain originals.
   Operator approves unchecked raw labels in this corpus after62/95broad checks; provenance stays explicit.
 - Bounded session controller retains stream/model; resets initially, after three sequences,
-  or ten seconds of uninterrupted pause-only plans. Three calibration periods remain reserved; no retry after errors.
+  or ten seconds of uninterrupted pause-only plans. Errors stop a recording; diagnose and retry within the approved allowance.
   Each recording stays under one minute; the tranche allows30minutes active rig time.
 - Unified v4 implementation:1044repository tests/two skipped;159final scene checks.
   Export retains raw approval/bad verdicts. Artifact check:50,464frames/189samples.
@@ -137,8 +137,8 @@ phone records the video, and the known gesture becomes the label.
   trust and recording tunnels restored. Tagged helper verified. First recording:
   final rollout:15plans/76requests,18pauses,one stale rejection before touch.
   Input ages78–186ms;29min33s charged/30min cap. No confirmed landed trick.
-  Target comparison stops before touch on a stream-interruption guard:93.4s/240s
-  charged; no retry/second replay. Lifetime gap latch can reject recovered input. [Record](experiments/SCENE-PLAYER-20261018.md).
+  Target comparison initially stops before touch:93.4s/240s charged. Gap monitoring
+  now starts at actual input time;82focused checks pass. Paired retry underway. [Record](experiments/SCENE-PLAYER-20261018.md).
 - Raw HardFlip/VarialKickflip replay landings remain useful diagnostics. No learned milestone
   is established. Model2 previously moved one working path8.5%; compare intact outputs and
   the approved lower-rate comparison is complete; no new paid run is authorized.

@@ -39,7 +39,8 @@ def test_comparison_allowance_is_separate_and_never_resets_old_ledger(tmp_path):
         with time_allowance(tmp_path):pass
 
 
-def test_timed_replay_live_dispatch_reset_evidence_and_health(tmp_path,monkeypatch):
+@pytest.mark.parametrize('paired',[False,True])
+def test_timed_replay_live_dispatch_reset_evidence_and_health(tmp_path,monkeypatch,paired):
     from trueskate_ai.model2.scene import live as runner
     from trueskate_ai.model1.trick import live as rig
     from trueskate_ai.sim import device
@@ -94,23 +95,44 @@ def test_timed_replay_live_dispatch_reset_evidence_and_health(tmp_path,monkeypat
         def stop(self):pass
         def wait_snapshot(self,*a,**k):return np.zeros((6,3,448,207),np.uint8),np.full(6,clock[0]),None
         def health_error(self):health_calls.append(True);return None
+        def begin_plan(self,t):pass
+        def end_plan(self):pass
+        def diagnostics(self):return {}
     monkeypatch.setattr(runner,'Stream',Stream)
     target=Plan(321,sequence())
-    def record(out,**k):
-        out.mkdir();k['prepare']();action,received,decision=k['choose'](out)
+    def fake_arm(index,directory,deadline,gestures,**k):
+        row=dict(reason='comparison_arm',arm_index=index);k['resets'].append(row)
+        k['reset'](directory,row)
+        action,received,decision=k['choose'](directory)
         assert action==target and decision['plan']==target.to_dict()
         assert decision['replay_source']=={'kind':'synthetic target'}
+        decision.update(status='executed',sequence_index=index)
+        k['decisions'].append(decision);k['end_plan']()
+    monkeypatch.setattr(runner,'play_pair_arm',fake_arm)
+    def record(out,**k):
+        out.mkdir()
+        if paired:
+            assert k['prepare'] is None
+            for _ in range(2):k['play_window'](out,clock[0]+25,[])
+        else:
+            k['prepare']();action,received,decision=k['choose'](out)
+            assert action==target and decision['plan']==target.to_dict()
+            assert decision['replay_source']=={'kind':'synthetic target'}
         assert k['metadata']['stage']=='replay'
         assert k['stream_error']() is None
         k['finalize_observation'](out)
     monkeypatch.setattr(runner,'record_attempt',record)
-    f=tmp_path/'replay.json';f.write_text(json.dumps(dict(plan=target.to_dict(),provenance='raw',source={'kind':'synthetic target'})))
+    arm=dict(plan=target.to_dict(),source={'kind':'synthetic target'})
+    payload=dict(provenance='raw',arms=[arm,arm]) if paired else dict(provenance='raw',**arm)
+    f=tmp_path/'replay.json';f.write_text(json.dumps(payload))
     args=SimpleNamespace(root=tmp_path/'attempts',env_file=tmp_path/'absent.env',arm_note='synthetic',settings_note='synthetic',checkpoint=None,replay=f,appium_port=4725,busy_lock=tmp_path/'lock',device='cpu',rig_budget_seconds=240)
     out=runner.run(args)
-    assert len(submitted)==1 and health_calls
-    assert (out/'observation.npz').exists() and (out/'reset-000.png').exists()
+    assert len(submitted)==(2 if paired else 1) and health_calls
+    assert (out/('observation-0000.npz' if paired else 'observation.npz')).exists() and (out/'reset-000.png').exists()
     reset=json.loads((out/'reset.json').read_text())[0]
-    assert reset['reason']=='initial' and reset['returned_s']-reset['submitted_s']==3
+    assert reset['reason']==('comparison_arm' if paired else 'initial')
+    if not paired:assert reset['returned_s']-reset['submitted_s']==3
+    else:assert len(json.loads((out/'session.json').read_text())['decisions'])==2
     assert driver.command_executor._client_config.timeout==60 and not connected[0]
 
 
@@ -136,3 +158,29 @@ def test_one_shot_timed_plan_records_delay_and_rejects_stale_before_touch(tmp_pa
         assert calls[0][0]==pytest.approx(t['input_received_s']+.321)
         assert result['gestures'][0]['payload']['gestures'][0]['waypoints'][1]['duration_ms']==50
         assert Plan.from_dict(json.loads((out/'decision.json').read_text())['plan'])==plan
+
+
+def test_pair_executes_both_unchanged_plans_once_with_independent_resets(tmp_path):
+    from test_attempt import Clock
+    from trueskate_ai.model2.scene.replay import ReplayPair,play_pair_arm
+    targets=(Plan(321,sequence()),Plan(136,sequence()))
+    pair=load_replay(dict(provenance='raw',arms=[dict(plan=p.to_dict()) for p in targets]))
+    assert isinstance(pair,ReplayPair) and pair.arms==targets
+    c=Clock();decisions=[];resets=[];events=[];submissions=[];ended=[];chosen=[]
+    for i in range(2):
+        def choose(directory):
+            chosen.append(i);return targets[i],c.t-.1,action_record(targets[i])
+        def reset(directory,row):c.t+=3
+        def submit(payload,timeout):
+            submissions.append((i,c.t,payload));c.t+=.1;return {'value':None}
+        play_pair_arm(i,tmp_path,c.t+25,events,choose=choose,reset=reset,submit=submit,
+            guard=lambda:None,stream_error=lambda:None,decisions=decisions,resets=resets,
+            end_plan=lambda:ended.append(i),clock=c.now,sleep=c.sleep)
+    assert chosen==[0,1] and ended==[0,1] and len(resets)==len(submissions)==2
+    assert [x['status'] for x in decisions]==['executed','executed']
+    assert [x['sequence_index'] for x in events]==[0,1]
+    assert [x['timing']['intentional_delay_s'] for x in decisions]==[.321,.136]
+    assert submissions[0][1]==pytest.approx(3+.221)
+    assert submissions[1][1]==pytest.approx(submissions[0][1]+.1+3+.036)
+    for event in events:
+        assert event['payload']['gestures'][0]['waypoints'][1]['duration_ms']==50

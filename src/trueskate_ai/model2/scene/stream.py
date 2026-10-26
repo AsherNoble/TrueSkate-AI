@@ -16,6 +16,8 @@ class Stream:
     def __init__(self, port=9100):
         self.port, self.error = port, None
         self.freshness_error = None
+        self.last_gap = None
+        self.monitor_since = None
         self.frames = deque(maxlen=120)
         self.lock, self.stop_event = threading.Lock(), threading.Event()
         self.changed = threading.Condition(self.lock)
@@ -87,22 +89,37 @@ class Stream:
                     sleep(min(.02, remaining))
 
     def health_error(self):
-        """Local receive freshness, including gaps that recovered during a request."""
+        """Freshness now, plus every recovered gap since the actual plan input."""
         if self.error is not None: return self.error
-        if self.freshness_error is not None: return self.freshness_error
-        with self.lock: times=[t for t,_ in self.frames]
+        with self.lock:
+            times=[t for t,_ in self.frames]
+            since,gap=self.monitor_since,self.last_gap
         if not times or not 0 <= time.monotonic()-times[-1] <= .250:
             return 'live stream stale'
-        if any(b-a > .250 for a,b in zip(times,times[1:])):
+        if since is None:return None  # no accepted input yet; sampler checks history
+        if gap is not None and gap[1] > since:
+            return 'live stream interrupted'
+        if self.freshness_error is not None and gap is None:
+            return self.freshness_error  # an unattributed interruption stays unsafe
+        if any(b-a > .250 and b > since for a,b in zip(times,times[1:])):
             return 'live stream interrupted'
         return None
+
+    def begin_plan(self, received_s):
+        # Do not clear gap history: an interruption during inference must survive.
+        with self.lock:self.monitor_since=float(received_s)
+
+    def end_plan(self):
+        with self.lock:self.monitor_since=None
 
     def diagnostics(self):
         with self.lock:
             rows = list(self.frames)
         return dict(receive_times_s=[t for t, _ in rows],
                     frame_shapes=[list(frame.shape) for _, frame in rows],
-                    stream_error=str(self.error) if self.error is not None else None)
+                    stream_error=str(self.error) if self.error is not None else None,
+                    monitor_since_s=self.monitor_since,last_gap_s=self.last_gap,
+                    freshness_error=self.freshness_error)
 
     def _read(self):
         try:
@@ -139,6 +156,7 @@ class Stream:
                                 # A recovered gap during a blocking WDA request must
                                 # remain visible even after it leaves the frame buffer.
                                 self.freshness_error='live stream interrupted'
+                                self.last_gap=(self.frames[-1][0],arrived)
                             self.frames.append((arrived,frame))
                             self.changed.notify_all()
                     if len(buffer)>8_000_000: raise ValueError("unbounded MJPEG input")

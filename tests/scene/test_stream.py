@@ -125,3 +125,27 @@ def test_preparation_matches_cached_contiguous_layout_without_changing_rgb_value
     actual=prepare(frames)
     assert actual.flags.c_contiguous
     np.testing.assert_array_equal(actual,expected)
+
+
+def test_plan_health_ignores_recovered_setup_gap_but_retains_inference_and_execution_gaps(monkeypatch):
+    import trueskate_ai.model2.scene.stream as module
+    monkeypatch.setattr(module.time,'monotonic',lambda:10.)
+    stream=Stream();frame=np.zeros((16,8,3),np.uint8);stream.frames.extend([(9.5,frame),(9.8,frame),(9.99,frame)])
+    stream.last_gap=(9.5,9.8);stream.freshness_error='live stream interrupted'
+    stream.begin_plan(9.9)
+    assert stream.health_error() is None
+    # The same recovered gap is unsafe if it happened after the true model input.
+    stream.begin_plan(9.7)
+    assert stream.health_error()=='live stream interrupted'
+    stream.frames.clear();stream.frames.append((9.99,frame))
+    assert stream.health_error()=='live stream interrupted'  # survives buffer eviction
+    stream.end_plan()
+    assert stream.health_error() is None
+    stream.begin_plan(9.9)
+    stream.frames.clear();stream.frames.append((9.7,frame))
+    assert stream.health_error()=='live stream stale'
+    stream.error=ConnectionError('transport disconnected')
+    stream.end_plan()
+    assert isinstance(stream.health_error(),ConnectionError)
+    diagnostic=stream.diagnostics()
+    assert diagnostic['last_gap_s']==(9.5,9.8)

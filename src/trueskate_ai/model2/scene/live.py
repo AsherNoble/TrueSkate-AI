@@ -14,7 +14,7 @@ from .stream import Stream
 from .wda_transport import direct_submit,direct_get
 from .runtime import prepare_cpu_inference
 from .plan import Plan
-from .replay import load_replay, action_record
+from .replay import load_replay, action_record, ReplayPair, play_pair_arm
 
 
 def xr1_config(appium_port=4723):
@@ -72,7 +72,8 @@ def run(args):
     base=f"http://127.0.0.1:{cfg['wda_port']}"
     from contextlib import nullcontext
     from .session import time_allowance
-    timed_replay=isinstance(replay,Plan)
+    paired_replay=isinstance(replay,ReplayPair)
+    timed_replay=isinstance(replay,(Plan,ReplayPair))
     timed_mode=timed_replay or (model is not None and model.cfg.timed_plan)
     if session_mode or timed_replay:
         from urllib.parse import urlsplit
@@ -131,6 +132,15 @@ def run(args):
             stream.wait_snapshot(5.)
             observation, observation_error, observation_failed = None, None, False
             observations, reset_images, reset_rows = [], [], []
+            comparison_decisions=[]
+            arm_index=0
+            stream_failure=None
+            def check_health():
+                nonlocal stream_failure
+                error=stream.health_error()
+                if error is not None and stream_failure is None:
+                    stream_failure=dict(error=str(error),checked_s=time.monotonic(),**stream.diagnostics())
+                return error
             warmed = False
             controller = None
             prepare = None
@@ -145,7 +155,8 @@ def run(args):
                     observation_error=stream.diagnostics()
                     raise
                 observation=(frames,times)
-                if session_mode:
+                if timed_mode:stream.begin_plan(float(times[-1]))
+                if session_mode or paired_replay:
                     observations.append((frames,times))
                 before=time.monotonic()
                 if model:
@@ -168,22 +179,27 @@ def run(args):
                         # candidate even though choose never returned a decision.
                         write_json(directory/"decision.json",decision)
                         raise
-                else: sequence,decision=replay,dict(candidate=None,probabilities=None,replay_source=payload.get('source'))
+                else:
+                    sequence=replay.arms[arm_index] if paired_replay else replay
+                    source=payload['arms'][arm_index].get('source') if paired_replay else payload.get('source')
+                    decision=dict(candidate=None,probabilities=None,replay_source=source)
                 if isinstance(sequence,Plan):
                     decision.pop('act_probability',None)
                 decision.update(**action_record(sequence),provenance=provenance,
                                 input_received_s=times.tolist(),observation_prepared_s=before,
                                 input_age_before_inference_ms=(before-times[-1])*1000,
                                 inference_s=time.monotonic()-before)
-                if session_mode:
+                if session_mode or paired_replay:
                     decision['observation_index']=len(observations)-1
                 return sequence,float(times[-1]),decision
             def finalize_observation(directory):
-                if session_mode:
+                if timed_mode:
+                    write_json(directory/"stream-diagnostics.json",dict(final=stream.diagnostics(),failure=stream_failure))
+                if session_mode or paired_replay:
                     for i,(frames,times) in enumerate(observations):
                         np.savez_compressed(directory/f'observation-{i:04d}.npz',frames=frames,received_s=times)
                     write_json(directory/'session.json',dict(schema='scene_session_v1',
-                        decisions=controller.decisions if controller else [],resets=controller.resets if controller else []))
+                        decisions=controller.decisions if controller else comparison_decisions,resets=controller.resets if controller else reset_rows))
                     for i,png in enumerate(reset_images): (directory/f'reset-{i:03d}.png').write_bytes(png)
                 elif observation is not None:
                     frames,times=observation
@@ -228,18 +244,26 @@ def run(args):
                     ownership()
                 if session_mode:
                     controller=Controller(choose=choose,submit=lambda p,t:direct_submit(base,p,t),
-                        guard=guard,reset=reset,stream_error=stream.health_error if timed_mode else lambda:stream.error)
-                def prepare():
-                    initial=dict(reason='initial',started_s=time.monotonic())
-                    (controller.resets if controller else reset_rows).append(initial)
-                    reset(out,initial);initial['returned_s']=time.monotonic()
+                        guard=guard,reset=reset,stream_error=check_health if timed_mode else lambda:stream.error,
+                        end_plan=stream.end_plan if timed_mode else None)
+                if not paired_replay:
+                    def prepare():
+                        initial=dict(reason='initial',started_s=time.monotonic())
+                        (controller.resets if controller else reset_rows).append(initial)
+                        reset(out,initial);initial['returned_s']=time.monotonic()
+            def comparison_window(directory,deadline,gestures):
+                nonlocal arm_index
+                play_pair_arm(arm_index,directory,deadline,gestures,choose=choose,reset=reset,
+                    submit=lambda p,t:direct_submit(base,p,t),guard=guard,stream_error=check_health,
+                    decisions=comparison_decisions,resets=reset_rows,end_plan=stream.end_plan)
+                arm_index+=1
             record_attempt(out,recorder=recorder,
                            timing=WDAActionTimingCapture(wda_port=cfg["wda_port"],expected_revision=live.WDA_REVISION),
                            perform=lambda p:driver.execute("actions",p),submit=lambda p,t:direct_submit(base,p,t),
                            guard=guard,choose=choose,finalize_observation=finalize_observation,
-                           stream_error=stream.health_error if timed_mode else lambda:stream.error,
-                           play_window=controller.play_window if controller else None,prepare=prepare,
-                           metadata=dict(schema="scene_session_v1" if session_mode else "scene_attempt_v1",stage=stage,park="The Workshop",device="iPhone_XR",
+                           stream_error=check_health if timed_mode else lambda:stream.error,
+                           play_window=comparison_window if paired_replay else controller.play_window if controller else None,prepare=prepare,
+                           metadata=dict(schema="scene_session_v1" if session_mode or paired_replay else "scene_attempt_v1",stage=stage,park="The Workshop",device="iPhone_XR",
                                          arm_note=args.arm_note,settings_note=args.settings_note,provenance=provenance))
             ownership()
         finally:

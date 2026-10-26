@@ -20,6 +20,7 @@ class Controller:
     resets: list = field(default_factory=list)
     since_reset: int = 0
     waiting_since: float | None = None
+    end_plan: object = None
 
     def play_window(self, directory, deadline, gestures):
         """Reserve the full 20 s request budget before admitting any ACT.
@@ -60,6 +61,8 @@ class Controller:
                             events=gestures,deadline_s=deadline,timing=row['timing'])
                     except BaseException as exc:
                         row.update(status='execution_error',error=f'{type(exc).__name__}: {exc}');raise
+                    finally:
+                        if self.end_plan:self.end_plan()
                     row['completed_s']=self.clock()
                     continue
             if sequence is None:
@@ -72,6 +75,7 @@ class Controller:
             # Includes a half-second allowance for the final foreground guard.
             if self.clock()+MAX_EXECUTION_S+.5 > deadline:
                 row['status']='deferred_for_calibration'
+                if self.end_plan:self.end_plan()
                 break
             self.waiting_since=None
             sequence_index=sum(d.get('status')=='executed' for d in self.decisions)
@@ -87,6 +91,7 @@ class Controller:
                 row.update(status='execution_error',error=f'{type(exc).__name__}: {exc}')
                 raise
             finally:
+                if self.end_plan:self.end_plan()
                 for event in gestures[begin:]:event['sequence_index']=sequence_index
                 row['gesture_end']=len(gestures)
             row.update(status='executed',completed_s=self.clock())
