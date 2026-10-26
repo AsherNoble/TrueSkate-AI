@@ -3,7 +3,7 @@
 Question: can the existing pipeline scale to mixed clips and repeated scene-driven play?
 Result:315causal plans; run1selected;15live plans execute, no confirmed landed trick.
 Decision: train the approved unified policy; retain raw approval, bad verdicts and technical exclusions.
-Next: propose an unchanged raw-target comparison before more training.
+Next: inspect stream-health scope before another phone trial; target comparison stopped technically.
 Link: [workflow](../../docs/SCENE_POLICY.md); session branch `codex/scene-policy`.
 
 ## Approved pass
@@ -33,8 +33,6 @@ Synthetic scene/data/loader checks pass, including one-epoch gated training and 
 Recommendation: use the expanded footage to train this pass; retain exact raw replay comparisons to identify Model2 drift separately from human-to-WDA transfer failures. Do not infer learned landings from candidate validity or old replay successes.
 
 ## Review playback performance (2026-10-26)
-
-The old player requested one full-size JPEG at a time and waited for a120-frame decode/encode batch on cache misses. Its three-block cache held about6seconds, so long clips repeatedly evicted their own frames. The wall-clock animation then jumped ahead after each stall.
 
 Playback now uses the browser video decoder with bounded HTTP byte-range serving; overlays follow presented video timestamps rather than elapsed wall time. Native paused stepping seeks near the requested original PTS and selects that exact timestamp, with canonical decoding as fallback. The JPEG LRU holds at most8frames/8MiB, and never pre-encodes120frames. Review draft identity, labels, split/merge and export checks stay intact.
 
@@ -83,7 +81,6 @@ farthest-first complete training plans initialize the candidates.
 Initial full regression:1037passed/two skipped; later final suite1044passed/two skipped.
 Archive/public-safety checks pass. Private timed-20261026/INDEX.md maps retained evidence.
 Modal pricing was checked against the repository pins before either job.
-
 ### Run1 and conditional run2
 
 Run1(`timed-20261026-01`) stopped after36epochs; validation selected26 at joint
@@ -101,7 +98,6 @@ delay3e-5; all other parameters3e-4, same315examples/architecture/seed0. Both
 1800s reservations totalUS$2.115712(not billing); no third job/retry authorized.
 
 A provisional epoch16 compatibility benchmark is retained separately; it is not selected.
-
 ### Completed comparison and rig recovery
 
 Run2stopped at22epochs and selected12: joint validation NLL953.829,
@@ -143,8 +139,12 @@ half-kickflip and lands upside down. A controller reset after three plans is
 reported separately, never as policy success. All outcome records are retained.
 Ledger charges1773.06s of1800s across18maintenance/session reservations; no new
 session fits. Temporary Appium stopped; tagged XR1/shared XR2 WDAs preserved.
-Proposed next check: candidate7's unchanged complete target versus learned output
-under the same reset; two recordings/three rig minutes, no cloud spend. This tests
-labels→WDA versus Model2drift. If raw also fails, find a transferable target; if
-raw lands, measure the learned change that alters the outcome. New bounded rig
-approval is required. No learned multi-trick milestone is established.
+Approved target comparison:two recordings/four additional rig minutes,no cloud.
+Timed replay retains initial pause, guarded reset and three-second settle;79focused
+checks pass. Both plans have12gestures; worst point difference0.75%,onsets70ms,
+initial pauses321/136ms. First raw-target recording rejects before touch on a
+stream-interruption guard despite51ms input age.93.4s/240s charged; no retry or
+second recording. Both WDAs healthy, Appium stopped. Full gap timing was not
+retained, so do not attribute this failure to the target. Comparison unanswered.
+Offline reproduction confirms a prior gap latch can reject clean recent input.
+Next:monitor gaps from actual input time and retain their timestamps before a new trial. [Comparison](../evidence/SCENE-PLAYER-20261018/comparison-summary-20261026.json).

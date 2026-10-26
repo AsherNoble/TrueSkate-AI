@@ -1,0 +1,49 @@
+{
+  "experiment": "SCENE-PLAYER-20261018",
+  "date": "2026-10-26",
+  "code_revision": "d8a5db17",
+  "question": "Does candidate7 fail before or after learning?",
+  "offline": {
+    "episode": "workshop-clip-0042-plan-00004",
+    "training_delay_ms": 321,
+    "generated_delay_ms": 136,
+    "training_gestures": 12,
+    "generated_gestures": 12,
+    "max_point_error": 0.007484378725525283,
+    "max_onset_error_ms": 70,
+    "max_waypoint_time_error_ms": 26
+  },
+  "verification": {
+    "focused_tests_passed": 79,
+    "archive_check": "passed",
+    "public_safety_check": "passed"
+  },
+  "rig": {
+    "approved_s": 240,
+    "charged_s": 93.396479836,
+    "maximum_recordings": 2,
+    "recordings_started": 1,
+    "training_target_gesture_requests": 0,
+    "generated_output_replay_attempted": false,
+    "stage": "replay",
+    "result": "technical_failure",
+    "error": "live stream interrupted",
+    "input_age_at_acceptance_ms": 51.179156,
+    "initial_delay_ms": 321,
+    "calibration_accepted": false,
+    "operator_outcome_requested": false,
+    "landed_claim": false,
+    "both_wdas_healthy": true,
+    "recorders_idle": true,
+    "temporary_appium_stopped": true
+  },
+  "decision": "Stop as approved after technical failure; no retry, no second replay, no cloud spend. Comparison remains unanswered.",
+  "recommendation": "Scope gap monitoring from the actual model input timestamp, retaining interruptions during inference/wait/execution and all 250ms limits; retain gap timestamps. Verify offline before proposing a new bounded phone trial.",
+  "limitations": "The observation itself is fresh; the failed recording did not retain all reader gap timestamps, so gap timing cannot be established from this evidence.",
+  "evidence": "SCENE-PLAYER-20261018/comparison-20261026/INDEX.md on laptop and rig",
+  "offline_health_scope_check": {
+    "fresh_observation_accepted": true,
+    "prior_gap_latch_still_rejects": true,
+    "actual_failed_trial_gap_time_known": false
+  }
+}

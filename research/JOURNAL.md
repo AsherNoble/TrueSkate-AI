@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Target comparison stops before touch (SCENE-PLAYER-20261018)
+
+- **Ran:** added timed replay/reset/evidence support;79focused checks pass. Approved two recordings/four additional rig minutes, no cloud spend; first target recording started.
+- **Result:** zero gesture requests:stream-interruption guard rejects at51ms input age;93.4s/240s charged. Target/output both12gestures; worst path difference0.75%,onsets70ms,initial pauses321/136ms.
+- **Decision:** stop without retry/second replay; Appium off, healthy WDAs preserved. Comparison unanswered; offline check reproduces lifetime gap rejection after fresh input. Scope monitoring from input time and retain gap evidence before another trial ([record](experiments/SCENE-PLAYER-20261018.md)).
+
 ## 2026-10-26 — Timed policy runs live; partial flips fail (SCENE-PLAYER-20261018)
 
 - **Ran:** tagged WDA restored; selected run1epoch26 on XR1 Workshop; five successful calibrated recordings,15complete plans and18pauses.
@@ -219,21 +225,3 @@ them. Link a record only when one exists. Current state lives in
   after its gesture ends. Flick B started 315–343 ms after flick A instead of
   168 ms. Tighter sequences need on-device scheduling.
   [CURVE-AUDIT-20261003](experiments/CURVE-AUDIT-20261003.md).
-
-## 2026-10-03 — Blinded linear gesture duration × length audit
-
-- Reviewed all 135 XR1/Inbound clips: nine durations from 10 to 50 ms in
-  **5 ms increments**, five lengths and three repetitions per combination.
-- **Board response:** movement in 120/120 clips at ≥15 ms, versus 0/15 at
-  10 ms. The observed transition lies between 10 and 15 ms in this session.
-- **Visible trace:** 75/75 at 30–50 ms; 12/15 at 25 ms; 7/15 at both 20 and
-  15 ms; 0/15 at 10 ms. Remaining labels were Flicker.
-- **Trace visibility is not a reliable proxy for board response:** 19
-  Flicker-labelled gestures still moved the board. These observations do not
-  establish input-path collapse.
-- Length effects were inconsistent across durations. Three repeats per
-  combination do not establish a universal threshold. Both comments about
-  unusually short traces corresponded to the shortest length at 45 ms.
-- Results are explicitly saved human assessments; the viewer preselected Trace
-  and Board moved. Full labels, mappings and results are preserved in
-  [LINEAR-LENGTH-20261003](experiments/LINEAR-LENGTH-20261003.md).
