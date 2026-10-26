@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-26 — Original-frame timed corpus passes preflight (SCENE-PLAYER-20261018)
+
+- **Ran:** separate artifact inspection of50,464original frames/189samples; built500ms plans from the latest operator export; all caches and training-only seeds load.
+- **Result:**254train(109gesture/145pause),61validation(31/30),33/10recordings;44of95demonstrations supply gesture targets; capacity25gestures/4segments. Exclusions stay explicit.
+- **Decision:** run the first approved1800s Modal job; reserve a second only for justified lower continuous LR. Benchmark on training-server; XR1 services currently unavailable.
+
 ## 2026-10-26 — Unified timed plans replace separate ACT/WAIT decisions (SCENE-PLAYER-20261018)
 
 - **Ran:** implemented scene_plan_v1/dataset_v3/policy_v4, causal500ms targets, masked pause losses and input-anchored execution;1037repository tests/two skipped,159final scene checks pass.
@@ -288,20 +294,3 @@ them. Link a record only when one exists. Current state lives in
   - Holdout failures are spread evenly across recordings.
   - The gap is compatible with insufficient per-park data; a shared-recording
     step effect remains unresolved.
-
-## 2026-09-30 — End misses: temporal averaging is part of it
-
-- **Frozen-checkpoint probe** (three cosine seeds, validation only): narrowing
-  the end time window from σ 0.15 to 0.05 recovers **+1.09 pp** (89.40 →
-  90.48%), with 68 clips gained against 4 lost across seeds. Using the true
-  liftoff changes nothing, since the duration estimate is already accurate.
-  End-short failures fall only 15%, so most of the shortfall remains
-  unexplained. The single-frame variant was an invalid test.
-  [M1-ENDPROBE](experiments/M1-ENDPROBE-20260930.md).
-
-## 2026-09-29 — Quarter resolution is the floor
-
-- **32×72** (seed 0, cosine): last-10 validation mean **82.00%**, against
-  89.66% at 64×144 (−7.66 pp). By the fixed rule, 64×144 stays the
-  development default. ≈ $0.8.
-  [M1-QUARTERRES](experiments/M1-QUARTERRES-20260929.md).

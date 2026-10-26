@@ -281,6 +281,8 @@ def validate_dataset(manifest, root):
         if manifest["schema"] == "scene_dataset_v3":
             from .timed_data import validate_plan_row
             validate_plan_row(row)
+            if row.get('park')!='The Workshop' or not row.get('device') or row.get('origin') not in ('human','executor'):
+                raise ValueError('timed plans need source park/device/origin provenance')
             import json
             key=(str(Path(row['source_video']).resolve()),tuple(row['observation_times']),json.dumps(row['plan'],sort_keys=True))
             if key in planning_inputs: raise ValueError('duplicate input frames and timed target')

@@ -9,7 +9,7 @@ from torch.utils.data import DataLoader
 from .data import EpisodeDataset, write_json
 from .plan import Plan, compile_plan
 from .policy import (Config,Policy,initialize_from_sequences,joint_loss,component_log_prob,
-                     decode_candidate,sample,save_checkpoint,load_checkpoint)
+                     decode_candidate,save_checkpoint,load_checkpoint)
 
 
 def fit_plans(dataset_path,out,*,device='cpu',epochs=100,max_seconds=1800,continuous_lr=3e-4,on_commit=lambda:None):
@@ -34,6 +34,7 @@ def fit_plans(dataset_path,out,*,device='cpu',epochs=100,max_seconds=1800,contin
         counts=dict(Counter(r['provenance'] for r in train.rows)),plan_counts=train.manifest['plan_counts'],
         review_counts=dict(Counter(r['reviewer'] for r in train.rows)),continuous_lr=continuous_lr,
         plan_contract=train.manifest['plan_contract'],
+        devices=sorted({r['device'] for r in train.rows}),parks=sorted({r['park'] for r in train.rows}),
         initialization=dict(method='one_training_pause_seven_farthest_complete_training_plans',episodes=[train.rows[i]['id'] for i in seeds]))
     if train.manifest.get('raw_label_authorization'):
         provenance['raw_label_authorization']=train.manifest['raw_label_authorization']
@@ -89,6 +90,7 @@ def plan_diagnostics(model,dataset,*,device='cpu'):
     model.eval();generator=torch.Generator().manual_seed(0)
     order=np.random.default_rng(0).permutation(len(dataset))
     counts,winners,invalid=Counter(),Counter(),Counter()
+    sampled_kinds,valid_candidates=Counter(),Counter()
     nll=defaultdict(lambda:defaultdict(list));samples=[];errors=[]
     for i in range(len(dataset)):
         batch={k:v[None].to(device) for k,v in dataset[i].items()}
@@ -96,15 +98,23 @@ def plan_diagnostics(model,dataset,*,device='cpu'):
         pred=model(batch['frames'])
         selected,probabilities,decoded=None,None,None
         try:
-            selected,probabilities,decoded=sample(pred,model.cfg,generator)
-            counts[selected]+=1;compile_plan(decoded)
+            probabilities=pred['mixture'].softmax(-1)[0].cpu().tolist()
+            selected=int(torch.multinomial(torch.tensor(probabilities),1,generator=generator))
+            counts[selected]+=1
+            decoded=decode_candidate(pred,model.cfg,selected)
+            sampled_kinds['gesture' if decoded.sequence else 'pause']+=1
+            compile_plan(decoded)
             samples.append(dict(episode=dataset.rows[i]['id'],kind=kind,candidate=selected,
                                 probabilities=probabilities,plan=decoded.to_dict()))
         except (ValueError,OverflowError) as exc:
-            invalid['sampled']+=1;samples.append(dict(episode=dataset.rows[i]['id'],candidate=selected,rejection=str(exc)))
+            invalid['sampled']+=1;samples.append(dict(episode=dataset.rows[i]['id'],candidate=selected,probabilities=probabilities,
+                plan=decoded.to_dict() if decoded is not None else None,rejection=str(exc)))
         best=int(component_log_prob(pred,batch,model.cfg).argmax(-1));winners[best]+=1
         for k in range(model.cfg.candidates):
-            try: compile_plan(decode_candidate(pred,model.cfg,k))
+            try:
+                candidate_plan=decode_candidate(pred,model.cfg,k)
+                compile_plan(candidate_plan)
+                valid_candidates['gesture' if candidate_plan.sequence else 'pause']+=1
             except (ValueError,OverflowError): invalid['all_candidates']+=1
         try:
             chosen=decode_candidate(pred,model.cfg,best)
@@ -117,6 +127,6 @@ def plan_diagnostics(model,dataset,*,device='cpu'):
             shuffled=model(dataset[int(order[i])]['frames'][None].to(device))).items():
             nll[kind][name].append(float(joint_loss(variant,batch,model.cfg)))
     return dict(episodes=len(dataset),sampled_candidate_counts=dict(counts),best_fit_candidate_counts=dict(winners),
-        invalid=dict(invalid),by_kind={kind:{name:float(np.mean(v)) for name,v in variants.items()} for kind,variants in nll.items()},
+        invalid=dict(invalid),sampled_plan_counts=dict(sampled_kinds),valid_candidate_counts=dict(valid_candidates),by_kind={kind:{name:float(np.mean(v)) for name,v in variants.items()} for kind,variants in nll.items()},
         reconstruction_errors=errors,samples=samples,
         note='Complete-plan likelihood and candidate validity do not establish landed tricks; outcomes require operator judgement.')

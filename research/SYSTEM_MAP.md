@@ -58,7 +58,7 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Model 2 scene policy** (unmerged `codex/scene-policy`: v2 trained; unified v4 implementation in progress).
+- **Model 2 scene policy** (unmerged `codex/scene-policy`: v2 trained; unified v4 ready for bounded training).
   - In: six RGB frames at 207×448 and 30 Hz, spanning 167 ms, ending before
     its timed decision. No requested-trick or past-gesture input.
   - Out: eight complete timed plans and scene-dependent probabilities in v4. Each
@@ -93,9 +93,8 @@ phone records the video, and the known gesture becomes the label.
 
 - Linear corpus:18,394training clips, screened and audited ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
 - Collection is OFF. Rig release `189dfde`; this sprint used isolated staging; its temporary Appium4725 is stopped. WDA remains healthy.
-- The XR1 learn-replay pilot finished on 2026-10-15 (branch
-  `codex/learn-replay-pilot-20261013`): 430 curved clips at 0.3–1.2 s; its curved
-  Model 1 passed 25% of 80 test clips; replay skipped. Its session owns the record.
+- XR1 learn-replay pilot (2026-10-15):430curved clips;25%of80test clips passed;
+  replay skipped. Branch`codex/learn-replay-pilot-20261013`owns that record.
 - Trick-speed trials:125clips per XR (TRICK-SPEED-20261015); labels re-timed to trails.
 - Training runs on Modal. Three seeds of linear Model 1 cost about $12.5 at
   list prices ([COLAB](experiments/M1-COLAB-20261006.md)).
@@ -136,8 +135,10 @@ phone records the video, and the known gesture becomes the label.
   or ten seconds of uninterrupted pause-only plans. Three calibration periods remain reserved; no retry after errors.
   Each recording stays under one minute; the tranche allows30minutes active rig time.
 - Unified v4 implementation:1037repository tests/two skipped;159final scene checks.
-  Export retains raw approval and bad verdicts;50,464original frames scanned for artifacts,
-  189samples inspected. Build causal500ms plans, then train and verify live.
+  Export retains raw approval/bad verdicts. Artifact check:50,464frames/189samples.
+  V3data:254train(109gesture/145pause),61validation(31/30);44of95demonstrations
+  supply complete gesture targets; capacity25gestures/4segments. No truncation.
+  All caches load; training-only seeds pass. Train, then benchmark; XR1 services unavailable.
   [Build record](experiments/SCENE-PLAYER-20261018.md).
 - Raw HardFlip/VarialKickflip replay landings remain useful diagnostics. No learned milestone
   is established. Model2 previously moved one working path8.5%; compare intact outputs and

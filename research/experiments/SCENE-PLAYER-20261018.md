@@ -1,9 +1,9 @@
 # Repeating Workshop WDA player — 2026-10-18
 
 Question: can the existing pipeline scale to mixed clips and repeated scene-driven play?
-Result:38new clips labelled locally;1290predicted touches/65groups await review.
-Decision: review the raw proposals before paid training or rig use; preserve all prior verdicts.
-Next: review, train, benchmark and run bounded sessions.
+Result: unified timed implementation verified;315causal planning examples pass preflight.
+Decision: train the approved unified policy; retain raw approval, bad verdicts and technical exclusions.
+Next: bounded training, actual-checkpoint benchmark and Workshop sessions when XR1 is ready.
 Link: [workflow](../../docs/SCENE_POLICY.md); session branch `codex/scene-policy`.
 
 ## Approved pass
@@ -51,3 +51,40 @@ A full-size H.264 copy renders and advances normally in the same failing configu
 ## Operator raw-label admission update (2026-10-26)
 
 After broadly viewing62of95sequences, the operator asked to stop manual review and explicitly include the remaining raw labels. This overrides this corpus's earlier mandatory human-review admission rule; it is broad screening, not fine position/timing ground truth. Export retains every entered verdict, unchecked boundary value and reviewer provenance. Unfinished raw rows can enter training as unchecked under a reasoned approval scoped to these recordings; explicit bad verdicts and ordinary geometry, timing, causality and contamination checks remain. Approval travels into dataset/checkpoint metadata and is not inherited by newly added sources. Default review admission remains unchanged without explicit approval. All140scene tests pass, including partial HTTP export and training admission.
+
+
+## Unified timed plans (approved 2026-10-26)
+
+The operator replaced separate ACT/WAIT classification with one complete plan:
+initial delay plus a full sequence, or500ms without a gesture. The500ms horizon
+limits first touch, not trick duration. V4 keeps the encoder/Transformer/eight
+heads; count includes zero. One candidate explains delay, structure, coordinates,
+holds and timing jointly. Pause targets mask delay/trajectory regression. V1–v3
+checkpoint loaders remain. Runtime consumes inference from the predicted pause,
+checks250ms input age at acceptance and250ms unplanned first-touch lateness,
+retains the original input timestamp and monitors live receive freshness.
+
+Original-frame artifact inspection scanned50,464frames and visually checked189
+samples across68sources; no menu/cut intervals were flagged. Challenge banners
+remain gameplay. This is agent menu/artifact inspection, not fine gesture review
+or a judgement about an appropriate pause. The latest exported operator review
+still owns gesture eligibility, including unchecked raw approval and three bad
+verdicts. Rejected label sources supply no pause labels; every invalid proposed
+sequence blocks its activity span. Complete sequences never shrink to pass.
+
+Dataset v3 has254training examples(109gesture/145pause) across33recordings and
+61validation examples(31gesture/30pause) across10recordings. All95demonstrations
+remain in coverage;44supply gesture targets. Capacity is25gestures/foursegments.
+The51exclusions are23without clean causal context,threebadverdicts,12bounds,
+threepixel collapses,fiveover20s,oneprotected control andfourunrepresentable.
+All315original RGB caches load. One training pause and seven deterministic
+farthest-first complete training plans initialize the candidates.
+
+Full regression:1037passed/two skipped. Final scene checks:159passed; later
+timed/cloud preflight:22passed and the added joint-delay/trajectory check passes.
+Archive/public-safety checks pass. Evidence is in the laptop's
+`SCENE-PLAYER-20261018/timed-20261026/` folder, mapped by its INDEX.md. Modal rates
+were rechecked against[pricing](https://modal.com/pricing); repository pins match.
+No new paid result or phone touch yet. XR1 WDA/MJPEG/Appium are unavailable;
+XR2 services remain untouched. Recommendation: train and benchmark independently,
+then run bounded XR1 sessions after it is connected and ready in Workshop.

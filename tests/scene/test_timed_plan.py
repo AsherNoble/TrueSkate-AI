@@ -205,3 +205,12 @@ def test_explicitly_rejected_recording_cannot_supply_pause_labels(corpus,tmp_pat
     assert not any(r['source_video']==source['video'] for r in manifest['episodes'])
     record=next(r for r in manifest['coverage'] if r['id']==rejected['id'])
     assert not record['included'] and record['verdict']=='incorrect'
+
+
+def test_joint_likelihood_cannot_borrow_delay_from_another_trajectory_head():
+    c=cfg();model=Policy(c).eval()
+    initialize_from_sequences(model,[Plan(500),Plan(25,sequence(.4)),Plan(450,sequence(.7))])
+    pred=model(torch.zeros(1,6,3,448,207))
+    pred['mixture'].fill_(-100);pred['mixture'][0,1:3]=0
+    def loss(plan):return joint_loss(pred,{k:v[None] for k,v in encode(plan,c).items()},c)
+    assert loss(Plan(25,sequence(.7))) > loss(Plan(450,sequence(.7)))+20

@@ -74,6 +74,8 @@ def build_timed_dataset(raw_path, review_path, out, view='raw', gameplay_review=
     regions_review = read_json(gameplay_review) if gameplay_review else original_review
     regions = regions_review.get('gameplay_ranges', [])
     sources = {r['id']:r for r in raw['recordings']}
+    if any(r.get('park')!='The Workshop' or not r.get('device') or r.get('origin') not in ('human','executor') for r in sources.values()):
+        raise ValueError('honest Workshop/device/origin provenance required')
     if any(r.get('recording') not in sources for r in regions+regions_review.get('excluded_ranges',[])):
         raise ValueError('gameplay review references an unknown original recording')
     reviews = {r['id']:r for r in review['episodes']}
@@ -137,6 +139,7 @@ def build_timed_dataset(raw_path, review_path, out, view='raw', gameplay_review=
                     target = eligible.get(target_id,{})
                     row = dict(id=f'{source["id"]}-plan-{len(source_plans):05d}',
                         source_recording=source['source_recording'],source_video=source['video'],split=source['split'],
+                        device=source['device'],park=source['park'],origin=source['origin'],
                         observation_times=times[indices].tolist(),decision_s=float(t),anchor_s=anchor,
                         first_touch_s=target.get('onset_s'),episode_end_s=target.get('end_s'),
                         plan=plan.to_dict(),sequence=plan.sequence.to_dict() if plan.sequence else None,
