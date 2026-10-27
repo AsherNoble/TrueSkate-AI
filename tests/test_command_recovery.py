@@ -140,7 +140,8 @@ def test_diagnostic_pattern_support_and_clock_binding():
         start = 100+i
         receipts.append(dict(reference=ref, block=0, host_start_epoch_s=start,
                              host_return_epoch_s=start+.5, wda=dict(
-                                 request_entered=dict(epoch_s=start+10), submitted_to_ios=dict(epoch_s=start+10.1))))
+                                 request_entered=dict(epoch_s=start+10), request_finished=dict(epoch_s=start+10.4),
+                                 submitted_to_ios=dict(epoch_s=start+10.1))))
         batches[i] = dict(events=[dict(kind='T',phase='B',ts=start+10.1)])
     bound = bind(receipts, dict(epoch=0, uptime=0), batches)
     assert bound[1]['direct_submission_epoch_s'] is None

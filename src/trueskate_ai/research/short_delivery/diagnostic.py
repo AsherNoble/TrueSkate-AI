@@ -72,21 +72,25 @@ def bind(receipts, header, batches, *, tolerance_s=.05):
         begins.append(boot_epoch+begin[0]["ts"])
         if receipt["reference"]:
             submitted = receipt["wda"]["submitted_to_ios"]["epoch_s"]
-            offsets.append((receipt["block"], receipt["wda"]["request_entered"]["epoch_s"]-receipt["host_start_epoch_s"],
-                            begins[-1]-submitted))
+            # Bound clock offset using the whole host RPC, without treating its
+            # Appium/network latency as phone clock skew.
+            offsets.append((receipt["block"],
+                receipt["wda"]["request_finished"]["epoch_s"]-receipt["host_return_epoch_s"],
+                receipt["wda"]["request_entered"]["epoch_s"]-receipt["host_start_epoch_s"]))
     bound = []
     for receipt, number, began in zip(receipts, order, begins):
         refs = [o for o in offsets if o[0] == receipt["block"]]
         if len(refs) != 2:
             raise ValueError("two reference clocks per block required")
-        host_to_phone = float(np.median([o[1] for o in refs]))
-        if max(o[1] for o in refs)-min(o[1] for o in refs) > tolerance_s:
-            raise ValueError("reference clock offsets disagree")
-        lower = receipt["host_start_epoch_s"]+host_to_phone-tolerance_s
-        upper = receipt["host_return_epoch_s"]+host_to_phone+tolerance_s
+        offset_lower, offset_upper = max(o[1] for o in refs), min(o[2] for o in refs)
+        if offset_lower > offset_upper+tolerance_s:
+            raise ValueError("reference clock offset bounds disagree")
+        lower = receipt["host_start_epoch_s"]+offset_lower-tolerance_s
+        upper = receipt["host_return_epoch_s"]+offset_upper+tolerance_s
         if not lower <= began <= upper:
             raise ValueError("ordered batch outside calibrated receipt window")
         bound.append(dict(receipt, log_batch=number, native_begin_epoch_estimate=began,
+                          host_to_phone_epoch_offset_bounds_s=[offset_lower,offset_upper],
                           direct_submission_epoch_s=None if not receipt["reference"] else
                           receipt["wda"]["submitted_to_ios"]["epoch_s"]))
     return bound

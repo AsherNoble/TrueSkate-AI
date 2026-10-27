@@ -204,11 +204,11 @@ def freeze_campaign(data_root, assignment_path, out, *, previous=None):
     return manifest
 
 
-def sample_campaign_run(number):
+def _sample_campaign_run(number, attempt):
     """Exact 50/25/25 categories in each block of four seeded commands."""
     import numpy as np
     from .sampling import (sample_gesture, _pick, KICKFLIP_RUNS, RUN_LENGTHS, MAX_GAP_MS)
-    rng=np.random.default_rng([20261027,number])
+    rng=np.random.default_rng([20261027,number,attempt])
     category=number%4
     if category<2:
         kind='kickflip_shaped'; families=_pick(rng,KICKFLIP_RUNS)
@@ -224,5 +224,34 @@ def sample_campaign_run(number):
             if kind!='isolated_fast' or gesture.times_ms[-1]<=200: break
         else: raise ValueError('no fast isolated command in bounded draws')
         gestures.append(gesture.to_dict())
-    return dict(number=number,seed=[20261027,number],kind=kind,strokes=gestures,
+    return dict(number=number,seed=[20261027,number,attempt],kind=kind,strokes=gestures,
                 gaps_ms=[int(rng.integers(0,MAX_GAP_MS+1)) for _ in gestures[1:]],redraws=redraws)
+
+
+class RigLedger(Ledger):
+    """Independent per-phone eight-hour ceiling; unknown attempts stay fully charged."""
+    def reserve(self, attempt, device, seconds):
+        if device not in DEVICES or not math.isfinite(seconds) or not 0 < seconds <= 28800:
+            raise ValueError('known phone and finite active-time cap required')
+        with self._transaction() as data:
+            if attempt in data['entries']: raise ValueError('rig attempt already reserved')
+            used=sum(e['seconds'] for e in data['entries'].values() if e['device']==device)
+            if used+seconds>28800: raise ValueError('eight active hours exhausted on '+device)
+            data['entries'][attempt]=dict(device=device,seconds=seconds,state='reserved')
+
+    def settle(self, attempt, seconds, *, receipt):
+        with self._transaction() as data:
+            row=data['entries'][attempt]
+            if row['state']!='reserved' or not receipt or not 0<=seconds<=row['seconds']:
+                raise ValueError('finite elapsed receipt within rig reservation required')
+            row.update(seconds=seconds,state='measured',receipt=receipt)
+
+
+def sample_campaign_run(number):
+    """Keep the requested mixture after the native-clip scheduling fit check."""
+    from .schedule import nominal_span_s, MAX_RUN_SPAN_S
+    for attempt in range(200):
+        run=_sample_campaign_run(number,attempt)
+        if nominal_span_s(run)<=MAX_RUN_SPAN_S:
+            return run
+    raise ValueError('no complete campaign sequence fits a native clip in bounded draws')

@@ -24,6 +24,7 @@ def main():
     p.add_argument('--parent',type=Path,default=Path('/Users/training-server/trueskate-ai-runtime/tmp/RIG-BUSY-curved-recording'))
     p.add_argument('--helper-receipt',type=Path)
     p.add_argument('--ready-note')
+    p.add_argument('--rig-ledger',type=Path)
     p.add_argument('--devices',nargs='+',choices=('iPhone_XR','iPhone_XR2'),default=['iPhone_XR','iPhone_XR2'])
     args=p.parse_args()
     from trueskate_ai.model1.trick.live import require_rig
@@ -46,6 +47,10 @@ def main():
     args.root.mkdir(parents=True,exist_ok=False)
     processes=[]; streams=[]
     began=time.monotonic()
+    from trueskate_ai.model1.trick.campaign import RigLedger
+    rig=RigLedger(args.rig_ledger or args.root.parent/'rig-budget.json')
+    cap=1800 if args.mode=='helper' else 300
+    for phone,_ in targets: rig.reserve(args.root.name+'-'+phone,phone,cap)
     try:
         with lease(args.parent,owner='M1-COMMAND-RECOVERY-20261027') as token:
             for phone,port in targets:
@@ -83,6 +88,9 @@ def main():
                 try: process.wait(timeout=10)
                 except subprocess.TimeoutExpired: process.kill();process.wait()
         for stream in streams: stream.close()
+        elapsed=time.monotonic()-began
+        if elapsed<=cap:
+            for phone,_ in targets: rig.settle(args.root.name+'-'+phone,elapsed,receipt=str(args.root/'runtime.json'))
         (args.root/'runtime.json').write_text(json.dumps(dict(mode=args.mode,wall_s=time.monotonic()-began,
             temporary_appium_stopped=all(p.poll() is not None for p in processes)),indent=2))
 

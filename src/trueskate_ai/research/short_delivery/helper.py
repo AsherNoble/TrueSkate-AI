@@ -73,6 +73,7 @@ def dispatch(root, *, device, parent, token, env_file, bundle, appium_port):
                 if _http_json(base+'/wda/activeAppInfo')['value']['bundleId']!=bundle:
                     raise RuntimeError('helper not foreground')
             for spec in requests():
+                if time.monotonic()-started>1700: raise RuntimeError('bounded helper runtime exhausted')
                 guard()
                 _append(root/'attempts.jsonl',dict(request_id=spec['request_id'],started_epoch_s=time.time()))
                 if spec['reference']: timing.start()

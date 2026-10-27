@@ -44,7 +44,8 @@ def _validate_checkpoint(data, *, endpoint=False):
 def _build_model(data, device):
     from trueskate_ai.model1.trick.model import TrickModel
     recipe = data["config"]["recipe"]
-    model = TrickModel(recipe["base_channels"], endpoints=data["config"].get("architecture") == ENDPOINT_ARCHITECTURE).to(device).eval()
+    options = dict(endpoints=True) if data["config"].get("architecture") == ENDPOINT_ARCHITECTURE else {}
+    model = TrickModel(recipe["base_channels"], **options).to(device).eval()
     model.load_state_dict(data["model"])
     return model
 
