@@ -79,8 +79,11 @@ def main():
         pending=remote_python(f"import json;from pathlib import Path;root=Path({str(REMOTE)!r});print(json.dumps([str(p.parent.relative_to(root)) for p in (root/'corpus').glob('*/recordings/*/execution.json') if not (p.parent/'admission.json').exists()]))")
         if len(pending)>4 or not pending:raise RuntimeError('unexpected unverified backlog; inspect before continuing')
         retrieved=time.monotonic();transfer_from(pending,args.evidence);retrieval_s=time.monotonic()-retrieved
+        # A resumed batch reuses laptop admissions that were never returned to the rig.
+        fresh=[p for p in pending if not (args.evidence/p/'admission.json').exists()]
         with ProcessPoolExecutor(max_workers=args.admit_jobs) as pool:
-            results=list(pool.map(_admit_one,[str(args.evidence/p) for p in pending]))
+            admitted=dict(zip(fresh,pool.map(_admit_one,[str(args.evidence/p) for p in fresh])))
+        results=[admitted.get(p) or (Path(p).name,json.loads((args.evidence/p/'admission.json').read_text())) for p in pending]
         derived=[];admissions=[];expected={};originals={}
         for name,result in zip(pending,results):
             folder=args.evidence/name
@@ -89,7 +92,8 @@ def main():
                 for file in child.rglob('*'):
                     if file.is_file():expected[str(file.relative_to(args.evidence))]=hashlib.sha256(file.read_bytes()).hexdigest()
             admissions.append(str((folder/'admission.json').relative_to(args.evidence)))
-            originals[str((folder/'original.mov').relative_to(args.evidence))]=hashlib.sha256((folder/'original.mov').read_bytes()).hexdigest()
+            if (folder/'original.mov').exists():  # A failed recorder stop leaves no original; admission records it.
+                originals[str((folder/'original.mov').relative_to(args.evidence))]=hashlib.sha256((folder/'original.mov').read_bytes()).hexdigest()
         returned=time.monotonic()
         if derived:transfer_to(derived,args.evidence)
         remote_python(f"import json,hashlib;from pathlib import Path;root=Path({str(REMOTE)!r});expected={expected!r};assert all(hashlib.sha256((root/p).read_bytes()).hexdigest()==h for p,h in expected.items());print(json.dumps({{'derived_verified':len(expected)}}))")
@@ -97,7 +101,8 @@ def main():
         remote_python(f"import json,hashlib;from pathlib import Path;root=Path({str(REMOTE)!r});expected={originals!r};assert all(hashlib.sha256((root/p).read_bytes()).hexdigest()==h for p,h in expected.items());print(json.dumps({{'originals_verified':len(expected)}}))")
         for name in originals:(args.evidence/name).unlink()  # Verified duplicate only; rig original retained.
         return_s=time.monotonic()-returned
-        failed=[name for name,result in zip(pending,results) if not result[1]['accepted']]
+        failed=[name for name,result in zip(pending,results)
+                if not result[1]['accepted'] and not result[1].get('continue_after_diagnosis')]
         summary=dict(batch=batch,park=args.park,recordings=len(pending),
                      admitted=sum(len(r[1]['admitted']) for r in results),failed=failed,
                      retrieval_s=retrieval_s,return_s=return_s,total_wall_s=time.monotonic()-began)
