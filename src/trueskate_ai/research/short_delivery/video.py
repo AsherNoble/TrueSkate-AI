@@ -19,7 +19,7 @@ from trueskate_ai.research.audit_execution import deadline_sleep
 from .diagnostic import patterns
 
 
-def capture(root, *, device, parent, token, env_file, ready_note):
+def capture(root, *, device, parent, token, env_file, ready_note, appium_port=None):
     from dotenv import load_dotenv
     from trueskate_ai.sim.device import DEVICES, DeviceSession, BUNDLE_ID
     from trueskate_ai.collection.wda_action_timing import (_http_json, WDAActionTimingCapture,
@@ -34,7 +34,7 @@ def capture(root, *, device, parent, token, env_file, ready_note):
         raise ValueError("absolute isolated output required")
     root.mkdir(parents=True, exist_ok=False)
     load_dotenv(env_file, override=True)
-    cfg = dict(next(d for d in DEVICES if d['name'] == device), appium_port=4723 if device=='iPhone_XR' else 4726)
+    cfg = dict(next(d for d in DEVICES if d['name'] == device), appium_port=appium_port or (4723 if device=='iPhone_XR' else 4726))
     udid = os.environ[cfg['env_key']]
     base = f"http://127.0.0.1:{cfg['wda_port']}"
     appium = f"http://127.0.0.1:{cfg['appium_port']}"

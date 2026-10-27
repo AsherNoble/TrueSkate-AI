@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-27 — Command recovery implementation and L4 benchmark
+
+- **Ran:** endpoint-head/decoder/resume and campaign-contract synthetic checks; 32 train/8 validation clips benchmarked on one L4, 4 CPU, 64 GiB; no test labels read.
+- **Result:** batch 4 fits (18.1 GB peak GPU); train 0.211 s/clip, validation decoding 0.089 s/clip; 12 new checks pass. Helper profile renewed; SSH signing key unavailable; Inbound video attempts stopped in preflight before touches.
+- **Decision:** retain old teacher and both working Model 2 checkpoints. Finish native delivery and isolated video checks before bulk capture; sizing still requires measured collection throughput. Campaign: Model 1 $18, Model 2 reserved $7, eight active hours per phone.
+
 ## 2026-10-16 — The kickflip lands with 2% position error, not 5%
 
 - **Ran:** your approved kickflip (19/19) on XR1 in Workshop with its pop and flick moved a fixed distance in a random

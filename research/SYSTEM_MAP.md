@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-10-16. Read this page first: what we're building, how the parts
+Updated 2026-10-27. Read this page first: what we're building, how the parts
 connect, what's blocking and the decision in front of you. Numbers link to their
 records; `[unsure]` marks the unchecked; unmerged work is named in plain text.
 
@@ -102,6 +102,22 @@ phone records the video, and the known gesture becomes the label.
 3. **Model 2 is untrained.** Its live feed is measured: ~28 fps at quarter size.
 4. **Ground truth from your own play (parked).** A stock iPhone can't log
    touches; an Android phone is a last resort (2026-10-15).
+
+## Approved command-recovery campaign (unmerged)
+
+- Branch `codex/model1-command-recovery`: direct-route helper/video diagnostics,
+  endpoint heads (`down_xy`, `up_xy`) and opt-in teacher interface. Legacy stays default.
+- Model 1 ceiling $18; Model 2 reserve $7. Eight active hours per phone, finite batches.
+- L4/4 CPU/64 GiB benchmark: batch 4 fits (18.1 GB peak GPU); training 0.211 s/clip,
+  validation decoding 0.089 s/clip. Collection throughput is still unmeasured.
+- Native helper profile renewed by operator; signing-key access from SSH unresolved.
+  Both phones confirmed in Inbound. Video preflight stopped before touches because
+  existing Appium disables session discovery; isolated owned transports are prepared.
+- New corpus must be equal across the five approved parks and both phones, whole
+  sessions split 70/15/15 before capture. No bulk collection or teacher promotion yet.
+- This unblocks command delivery → Model 1 labels → working Model 2 on retained
+  `codex/scene-policy`; its policy/checkpoint are preserved. Next: finish delivery
+  checks, measure collection throughput, then size the corpus from remaining funds.
 
 ## Open decisions
 
