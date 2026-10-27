@@ -13,7 +13,7 @@ DEVICES = ("iPhone_XR", "iPhone_XR2")
 SPLITS = (("train", 14), ("validation", 3), ("test", 3))
 # Published Modal rates checked 2026-10-27, https://modal.com/pricing.
 USD_PER_SECOND = .000222+4*.0000131+64*.00000222
-LIMITS = dict(benchmark=1.5, main=15., overhead=1.5)
+LIMITS = dict(benchmark=1.5, main=20., overhead=1.5)  # main raised from $15 by the user, 2026-10-28
 
 
 class Ledger:
@@ -31,7 +31,7 @@ class Ledger:
         with self.path.with_suffix(".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             data = json.loads(self.path.read_text()) if self.path.exists() else dict(
-                model1_limit_usd=18., model2_reserved_usd=7., entries={})
+                model1_limit_usd=23., model2_reserved_usd=7., entries={})
             yield data
             temp = self.path.with_suffix(".partial")
             with temp.open("w") as stream:

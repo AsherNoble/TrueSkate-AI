@@ -16,8 +16,8 @@ sys.path.insert(0,str(ROOT/'src'))
 def execute(args):
     from trueskate_ai.model1.trick.campaign import Ledger, USD_PER_SECOND
     if (not re.fullmatch('[A-Za-z0-9_-]+',args.run) or not re.fullmatch('[a-f0-9]{64}',args.bundle)
-            or not 60<=args.seconds<=36000):
-        raise ValueError('simple run, exact bundle and 60–36000 second cap required')
+            or not 60<=args.seconds<=48000):
+        raise ValueError('simple run, exact bundle and 60–48000 second cap required')
     initial=PurePosixPath(args.initialize)
     if initial.is_absolute() or '..' in initial.parts:
         raise ValueError('initialization must be a relative models-volume path')

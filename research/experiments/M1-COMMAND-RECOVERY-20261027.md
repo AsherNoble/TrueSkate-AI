@@ -89,6 +89,9 @@ Inbound and Newark each completed 40/40 sessions (520 quota clips; surplus retai
 separately) and are staged on Modal. Twice (p1-001, p2-005) XR2's pre-start attachment
 listing failed ("no start attempted"); tunnel registry and a manual dry-run were healthy,
 and the next batch recorded normally. Those sessions moved to a later batch.
+Budget change (user, 2026-10-28): main-run cap raised from $15 to $20 (runtime cap
+48,000 s), Model 1 total $23; $7 Model 2 reserve unchanged. Forecast is still ~$12;
+the headroom only prevents a slow or resumed run from pausing. Recipe stays 60 epochs.
 
 ## Implementation and evidence
 
