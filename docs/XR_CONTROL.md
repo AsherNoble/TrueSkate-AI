@@ -172,3 +172,32 @@ belong to the new launch. Appium, WDA, True Skate and the dashboard were not
 restarted. The laptop `launch_log` now points at the new `control.log`. The
 operator confirmed all three buttons work on device. Rollback: stop that service,
 start `serve.py` from the `4380162` source, and point `launch_log` back.
+
+## Agent menu navigation (2026-10-28)
+
+For park switches without the operator, an agent drives the menus itself with
+`scripts/control/agent_menu.py` (staged on the rig, default `/private/tmp/agent_menu.py`):
+`shot` takes a WDA screenshot without a session; `tap` and `path` each start a
+loopback Appium on 14723/14726, attach to the running WDA without launching or
+resetting the app, send one W3C gesture and close. It refuses while the collection
+lease exists or a collector runs, requires 414×896 portrait and never retries.
+
+On the laptop, `scripts/control/menu_loop/` holds two temporary local pages served by
+`server.py --run-dir RUN [--mjpeg-port 9100]` (loopback 8770):
+
+- `/` — operator loop: latest screenshot; a click is a tap, click-drag a gesture,
+  plus free text. Each Send prints one `INSTRUCTION` line for the agent.
+- `/watch` — live low-res phone view, the agent's action log and a tip box
+  (`TIP` lines). The live view needs a local forward of WDA's MJPEG, e.g.
+  `ssh -f -N -o ProxyCommand='/usr/local/bin/tailscale nc %h %p' -L 127.0.0.1:9100:127.0.0.1:9100 training-server@training-server`.
+  Close it before collection: streaming makes WDA encode video on the phone.
+
+`act.sh RUN XR1 N "why" tap X Y|path MS JSON|look` logs the step for `/watch`,
+performs it, waits 3 s and re-shoots with `shoot.sh`. Shots stay in `RUN/shots/`.
+
+Observed navigation (XR1, 2026-10-28): SKATEPARKS in the bottom bar (0.304, 0.943)
+toggles the list open and closed, and each tab keeps its scroll position. Macba is
+on the **Real** tab (0.875, 0.172), second card. SLS parks are on the **SLS** tab;
+a slow 1.0–1.2 s swipe moves about one card, while a fast one coasts several.
+RESTORE PURCHASES floats over the lower right and can hide a card's ▶; scroll that
+card clear first. Never tap padlocks, prices, SHOP, trash icons or the blue event PLAY.
