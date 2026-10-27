@@ -1,0 +1,240 @@
+"""Synthetic campaign contracts; no research holdout or real device used."""
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import torch
+
+from test_trick_model1 import meta_for, logits_for, Synthetic
+from trueskate_ai.model1.trick import dataset, training
+from trueskate_ai.model1.trick.campaign import (Benchmark, Ledger, PARKS, sessions, admit_quota, size_corpus)
+from trueskate_ai.model1.trick.decoder import decode
+from trueskate_ai.model1.trick.model import TrickModel, initialize_endpoints, loss_function
+from trueskate_ai.model1.trick.ownership import lease, device_resource
+from trueskate_ai.research.short_delivery.diagnostic import patterns, requests, bind, analyze
+from trueskate_ai.research.short_delivery.native_analysis import measure, read_batches
+
+
+def test_heads_start_from_trained_position_and_receive_gradients():
+    torch.set_num_threads(1)
+    legacy, endpoint = TrickModel(4), TrickModel(4, endpoints=True)
+    initialize_endpoints(endpoint, legacy.state_dict())
+    for key, value in legacy.position.state_dict().items():
+        assert torch.equal(endpoint.down_position.state_dict()[key], value)
+        assert torch.equal(endpoint.up_position.state_dict()[key], value)
+    batch = {k: torch.as_tensor(v)[None] for k, v in dataset.targets(meta_for()).items()}
+    pred = endpoint(torch.rand(1, 120, 3, 16, 8), batch['times'])
+    assert torch.equal(pred['down_xy'], pred['xy'])
+    loss_function(pred, batch).backward()
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in endpoint.parameters())
+
+
+def test_endpoint_targets_are_commanded_ends_at_event_gaussians():
+    meta = meta_for()
+    labels = dataset.targets(meta)
+    for event, frame, index in (('down', 30, 0), ('up', 35, -1)):
+        np.testing.assert_allclose(labels[event+'_xy'][frame], meta['strokes'][0]['command_points'][index])
+        # Neighbouring non-contact frame still supervises the same commanded endpoint.
+        np.testing.assert_array_equal(labels[event+'_xy'][frame-1], labels[event+'_xy'][frame])
+
+
+def test_endpoint_decoder_consumes_refined_heads_and_rejects_unsafe():
+    meta = meta_for()
+    signals, labels = logits_for(meta)
+    kwargs = {k: labels[k] for k in ('down_xy','up_xy')}
+    base = decode(labels['xy'], *(signals[k] for k in ('contact','down','up')), labels['times'], **kwargs)
+    moved = dict(kwargs, up_xy=kwargs['up_xy']+np.array([.01, 0]))
+    predicted = decode(labels['xy'], *(signals[k] for k in ('contact','down','up')), labels['times'], **moved)
+    assert predicted[0]['points'][-1][0] == pytest.approx(base[0]['points'][-1][0]+.01)
+    unsafe = dict(kwargs, up_xy=np.zeros_like(kwargs['up_xy']))
+    failed = decode(labels['xy'], *(signals[k] for k in ('contact','down','up')), labels['times'], **unsafe)
+    assert not failed[0]['compiler_valid'] and failed[0]['compiler_failure']
+
+
+def test_endpoint_resume_restores_optimizer_rng_and_accumulation(tmp_path):
+    torch.set_num_threads(1)
+    initial = tmp_path/'initial.pt'
+    torch.save(dict(model=TrickModel(4).state_dict()), initial)
+    recipe = training.Recipe(epochs=2, batch_size=1, accumulation=2, base_channels=4, endpoints=True, lr=3e-4)
+    data = Synthetic()
+    for folder, partial in (('full', None), ('resume', 1)):
+        training.fit(data, data, tmp_path/folder, recipe=recipe, identity={}, initialize=initial,
+                     stop_after_epochs=partial)
+    training.fit(data, data, tmp_path/'resume', recipe=recipe, identity={}, initialize=initial, resume=True)
+    a, b = [torch.load(tmp_path/folder/'epoch-002.pt', weights_only=False) for folder in ('full','resume')]
+    assert all(torch.equal(a['model'][k], b['model'][k]) for k in a['model'])
+    assert training.load_model(tmp_path/'full/epoch-002.pt').endpoints
+    bad = dict(a, config=dict(a['config'], target_semantics='human-finger'))
+    torch.save(bad, tmp_path/'bad.pt')
+    with pytest.raises(ValueError, match='command'):
+        training.load_model(tmp_path/'bad.pt')
+    old = dict(a, config=dict(recipe=dict(base_channels=4)), model=TrickModel(4).state_dict())
+    torch.save(old, tmp_path/'legacy.pt')
+    assert not training.load_model(tmp_path/'legacy.pt').endpoints
+
+
+def test_campaign_reservations_survive_failure_and_prevent_overcommit(tmp_path):
+    path = tmp_path/'costs.json'
+    first, second = Ledger(path), Ledger(path)
+    first.reserve('build1', 'benchmark', 1.)
+    with pytest.raises(ValueError, match='budget'):
+        second.reserve('build2', 'benchmark', .6)
+    with pytest.raises(ValueError, match='already'):
+        second.reserve('build1', 'benchmark', .1)
+    first.settle('build1', .2, receipt='final metered usage including failed work')
+    second.reserve('build2', 'benchmark', 1.3)
+    assert json.loads(path.read_text())['model2_reserved_usd'] == 7
+
+
+def test_equal_quota_sessions_and_duplicate_isolation():
+    plan = sessions(2000)
+    assert len(plan) == 200
+    for park in PARKS:
+        for phone in ('iPhone_XR','iPhone_XR2'):
+            cell = [s for s in plan if s['park'] == park and s['device'] == phone]
+            assert {split: sum(s['quota'] for s in cell if s['split'] == split)
+                    for split in ('train','validation','test')} == dict(train=140, validation=30, test=30)
+    rows = [dict(s, realization_id=s['session']+str(i)) for s in plan for i in range(s['quota'])]
+    assert admit_quota(rows, plan)['ready']
+    assert not admit_quota(rows[:-1], plan)['ready']
+    bad = next(r for r in rows if r['split']=='validation')
+    bad['realization_id'] = rows[0]['realization_id']
+    with pytest.raises(ValueError, match='leaks'):
+        admit_quota(rows, plan)
+
+
+def test_sizing_accounts_for_ram_rig_and_all_sixty_epochs():
+    b = Benchmark(.01, .1, .2, 1., 30., 120*128*288*3, 1)
+    result = size_corpus(b, usable_clips_per_phone_s=.1)
+    assert result['feasible'] and result['clips'] % 200 == 0
+    assert result['forecast_usd'] <= 15 and result['host_bytes'] <= .8*64*2**30
+    assert not size_corpus(b, remaining_phone_s=(10,28800), usable_clips_per_phone_s=.1)['feasible']
+    assert not size_corpus(b, remaining_main_usd=.01, usable_clips_per_phone_s=.1)['feasible']
+    with pytest.raises(ValueError):
+        size_corpus(b, usable_clips_per_phone_s=float('nan'))
+
+
+def test_parent_lease_two_phones_and_cleanup_never_removes_new_owner(tmp_path):
+    parent = tmp_path/'rig'
+    with lease(parent, owner='campaign') as token:
+        with device_resource(parent, token, 'iPhone_XR'), device_resource(parent, token, 'iPhone_XR2'):
+            with pytest.raises(FileExistsError):
+                with device_resource(parent, token, 'iPhone_XR'): pass
+        with pytest.raises(ValueError, match='owned'):
+            with device_resource(parent, 'intruder', 'iPhone_XR'): pass
+        parent.write_text(json.dumps(dict(token='new owner')))
+    assert parent.exists()
+
+
+def test_diagnostic_pattern_support_and_clock_binding():
+    paths = patterns()
+    assert len(paths) == 20 and len(requests()) == 220
+    assert not next(p for p in paths if p['id']=='pop-25')['training_contract']
+    assert not next(p for p in paths if p['id']=='flick-800')['training_contract']
+    assert next(p for p in paths if p['id']=='pop-75')['training_contract']
+    receipts = []
+    batches = {}
+    for i, ref in enumerate((True, False, True)):
+        start = 100+i
+        receipts.append(dict(reference=ref, block=0, host_start_epoch_s=start,
+                             host_return_epoch_s=start+.5, wda=dict(
+                                 request_entered=dict(epoch_s=start+10), submitted_to_ios=dict(epoch_s=start+10.1))))
+        batches[i] = dict(events=[dict(kind='T',phase='B',ts=start+10.1)])
+    bound = bind(receipts, dict(epoch=0, uptime=0), batches)
+    assert bound[1]['direct_submission_epoch_s'] is None
+    with pytest.raises(ValueError, match='missing/extra'):
+        bind(receipts, dict(epoch=0,uptime=0), dict(list(batches.items())[:-1]))
+
+
+def test_sparse_hold_native_coalescing_and_cancellation():
+    path = next(p for p in patterns() if p['id']=='catch-520')
+    x,y = np.asarray(path['gesture']['command_points'][0])*[414,896]
+    events = [dict(kind='T',phase=phase,ts=t,now=t+.003,x=x,y=y,tid=1)
+              for phase,t in (('B',10),('E',10.52))]
+    events.append(dict(events[0],kind='C'))
+    result = measure(events,path)
+    assert result['unique_touch_samples'] == 2 and result['coalesced_rows'] == 1
+    assert result['delivered_duration_ms'] == pytest.approx(520)
+    events[1]['phase']='C'
+    with pytest.raises(ValueError, match='uncancelled'):
+        measure(events,path)
+
+
+def test_teacher_stitching_cache_and_legacy_default(tmp_path):
+    from trueskate_ai.model2.scene import labelling as teacher
+    values = dict(xy=np.ones((120,2))*.5, contact=np.full(120,-6.),down=np.full(120,-6.),up=np.full(120,-6.),
+                  down_xy=np.ones((120,2))*.4,up_xy=np.ones((120,2))*.6)
+    joined = teacher.join_windows([(0,values),(60,values)],180)
+    assert joined['down_xy'].shape == (180,2)
+    assert set(teacher._validate_signals(dict(times=np.arange(180)/60, **joined))) >= {'down_xy','up_xy'}
+    source = tmp_path/'video'; source.write_bytes(b'video')
+    a = SimpleNamespace(checkpoint_identity='old', model=TrickModel(4))
+    b = SimpleNamespace(checkpoint_identity='new', model=TrickModel(4,endpoints=True))
+    assert teacher.InferenceCache.key_for(source,a)[0] != teacher.InferenceCache.key_for(source,b)[0]
+    with pytest.raises(ValueError,match='epoch 46'):
+        teacher._validate_checkpoint(dict(schema='model1_trick_v1',epoch=1,config=dict(identity={})))
+    values['contact'][30:36]=6; values['down'][30]=6; values['up'][35]=6
+    legacy = teacher.decode_recording(dict(times=np.arange(120)/60, **{k:values[k] for k in teacher.SIGNALS}))
+    new = teacher.decode_recording(dict(times=np.arange(120)/60, **values))
+    assert new[0]['points'][0] == pytest.approx([.4,.4])
+    assert new[0]['points'][-1] == pytest.approx([.6,.6])
+    assert legacy[0]['points'][0] != new[0]['points'][0]
+
+
+def test_video_diagnostic_lifecycle_sends_twenty_and_cleans_owned_session(tmp_path, monkeypatch):
+    from dataclasses import dataclass
+    from trueskate_ai.research.short_delivery import video
+    from trueskate_ai.collection import wda_action_timing as wt, xctest_capture as xc
+    from trueskate_ai.sim import device as devices
+    clock = SimpleNamespace(value=0.)
+    def sleep(seconds): clock.value += seconds
+    monkeypatch.setattr(video, 'time', SimpleNamespace(monotonic=lambda:clock.value, time=lambda:clock.value+1000,sleep=sleep))
+    monkeypatch.setattr(video, 'deadline_sleep', sleep)
+    monkeypatch.setattr(video.live,'require_rig',lambda:None)
+    monkeypatch.setattr(video.live,'attachments_clear',lambda *a:None)
+    monkeypatch.setattr(video.subprocess,'check_output',lambda *a,**k:'state = running')
+    monkeypatch.setattr(video.shutil,'disk_usage',lambda *a:SimpleNamespace(free=20*2**30))
+    cfg = next(d for d in devices.DEVICES if d['name']=='iPhone_XR')
+    monkeypatch.setenv(cfg['env_key'],'synthetic')
+    state = dict(connected=False,closed=False,recorded=False,sent=0)
+    def http(url):
+        if url.endswith('/appium/sessions'): return dict(value=[dict(id='ours')] if state['connected'] else [])
+        if url.endswith('/status'): return dict(sessionId='wda' if state['connected'] else None)
+        if url.endswith('/wda/video'): return dict(value=None)
+        if url.endswith('/wda/activeAppInfo'): return dict(value=dict(bundleId=devices.BUNDLE_ID))
+        return dict(value=dict(build_revision='synthetic',schema_version=1,enabled=False))
+    monkeypatch.setattr(wt,'_http_json',http)
+    class Session:
+        def __init__(self,*a,**k):
+            self.driver=SimpleNamespace(capabilities=dict(udid='synthetic'),session_id='ours',execute=lambda *a: {})
+        def connect(self): state['connected']=True
+        def disconnect(self): state.update(connected=False,closed=True)
+    monkeypatch.setattr(devices,'DeviceSession',Session)
+    class Timing:
+        def __init__(self,*a,**k): self.active=False
+        def start(self): self.active=True
+        def stop(self): self.active=False; return {}
+    monkeypatch.setattr(wt,'WDAActionTimingCapture',Timing)
+    monkeypatch.setattr(wt,'validate_action_timing_report',lambda *a,**k:None)
+    @dataclass
+    class Result:
+        saved: bool = True
+    class Recorder:
+        def __init__(self,*a,**k): pass
+        def start(self): state['recorded']=True
+        def stop_and_save(self,*a): state['recorded']=False; return Result()
+    monkeypatch.setattr(xc,'XCTestScreenRecorder',Recorder)
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self,*a): pass
+        def read(self): return b'{}'
+    def submit(*a,**k): state['sent']+=1; return Response()
+    monkeypatch.setattr(video.urllib.request,'urlopen',submit)
+    parent=tmp_path/'rig'
+    with lease(parent,owner='test') as token:
+        video.capture(tmp_path/'capture',device='iPhone_XR',parent=parent,token=token,
+                      env_file=tmp_path/'missing.env',ready_note='operator in Inbound')
+    assert state['sent']==20 and state['closed'] and not state['recorded']
+    assert json.loads((tmp_path/'capture/execution.json').read_text())['failures']==[]

@@ -1,0 +1,153 @@
+"""Explore campaign limits, measured sizing, and preassigned whole-session quotas."""
+from contextlib import contextmanager
+from dataclasses import dataclass
+import fcntl
+import json
+import math
+from pathlib import Path
+import os
+
+PARKS = ("Skatepark: Inbound", "SLS 2016 Newark", "SLS 2015: Super Crown",
+         "SLS 2015: LosAngeles", "Macba")
+DEVICES = ("iPhone_XR", "iPhone_XR2")
+SPLITS = (("train", 14), ("validation", 3), ("test", 3))
+# Published Modal rates checked 2026-10-27, https://modal.com/pricing.
+USD_PER_SECOND = .000222+4*.0000131+64*.00000222
+LIMITS = dict(benchmark=1.5, main=15., overhead=1.5)
+
+
+class Ledger:
+    """Reserve BEFORE cloud dispatch. Failed/unknown work retains its full reservation.
+
+    One campaign file, locked across processes. Only a final metered receipt may lower
+    a reservation. Keep cloud startup/build/egress in the overhead category.
+    """
+    def __init__(self, path):
+        self.path = Path(path)
+
+    @contextmanager
+    def _transaction(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            data = json.loads(self.path.read_text()) if self.path.exists() else dict(
+                model1_limit_usd=18., model2_reserved_usd=7., entries={})
+            yield data
+            temp = self.path.with_suffix(".partial")
+            with temp.open("w") as stream:
+                json.dump(data, stream, indent=2, allow_nan=False)
+                stream.flush(); os.fsync(stream.fileno())
+            os.replace(temp, self.path)
+
+    def reserve(self, run, category, usd):
+        if category not in LIMITS or not math.isfinite(usd) or usd <= 0:
+            raise ValueError("positive finite reservation and known category required")
+        with self._transaction() as data:
+            if run in data["entries"]:
+                raise ValueError("run already charged; resume needs a new attempt ID")
+            used = sum(e["usd"] for e in data["entries"].values() if e["category"] == category)
+            if used+usd > LIMITS[category]+1e-9:
+                raise ValueError("campaign category budget exhausted")
+            data["entries"][run] = dict(category=category, usd=usd, state="reserved")
+
+    def settle(self, run, usd, *, receipt):
+        with self._transaction() as data:
+            entry = data["entries"][run]
+            if (entry["state"] != "reserved" or not receipt or not math.isfinite(usd)
+                    or not 0 <= usd <= entry["usd"]):
+                raise ValueError("a final receipt within the reservation is required")
+            entry.update(usd=usd, state="metered", receipt=receipt)
+
+
+@dataclass(frozen=True)
+class Benchmark:
+    load_s_per_clip: float
+    train_s_per_clip: float
+    validation_s_per_clip: float
+    checkpoint_s: float
+    fixed_s: float
+    host_bytes_per_clip: int
+    peak_gpu_bytes: int
+
+
+def size_corpus(benchmark: Benchmark, *, remaining_main_usd=15., remaining_phone_s=(28800., 28800.),
+                usable_clips_per_phone_s, existing_train=0, existing_validation=0):
+    """Largest multiple of 200 with 20% cost headroom, 80% RAM, and both rig caps.
+
+    Collection throughput MUST include retrieval/admission/recovery, not just capture.
+    Existing data keeps its split and contributes to compute and RAM forecasts.
+    """
+    values = [benchmark.load_s_per_clip, benchmark.train_s_per_clip, benchmark.validation_s_per_clip,
+              benchmark.checkpoint_s, benchmark.fixed_s, benchmark.host_bytes_per_clip,
+              remaining_main_usd, *remaining_phone_s, usable_clips_per_phone_s]
+    if not all(math.isfinite(v) and v >= 0 for v in values) or min(
+            benchmark.train_s_per_clip, benchmark.host_bytes_per_clip, usable_clips_per_phone_s) <= 0:
+        raise ValueError("finite measured costs, memory and collection throughput required")
+    def forecast(n):
+        train, val = existing_train+.7*n, existing_validation+.15*n
+        seconds = (benchmark.fixed_s+(train+val)*benchmark.load_s_per_clip
+                   +60*(train*benchmark.train_s_per_clip+val*benchmark.validation_s_per_clip+benchmark.checkpoint_s))
+        return dict(clips=n, forecast_usd=1.2*seconds*USD_PER_SECOND,
+                    host_bytes=(train+val)*benchmark.host_bytes_per_clip,
+                    phone_s_each=n/2/usable_clips_per_phone_s)
+    maximum = int(min(min(remaining_phone_s)*usable_clips_per_phone_s*2,
+                      .8*64*2**30/benchmark.host_bytes_per_clip/.85))//200*200
+    for n in range(maximum, 199, -200):
+        estimate = forecast(n)
+        if (estimate["forecast_usd"] <= min(15., remaining_main_usd)
+                and estimate["host_bytes"] <= .8*64*2**30):
+            return dict(**estimate, feasible=n >= 2000,
+                        decision="collect" if n >= 2000 else "report constraint before collection")
+    return dict(clips=0, feasible=False, decision="report constraint before collection")
+
+
+def sessions(total):
+    """20 equal sessions per park/device: exactly 70/15/15; assign before capture."""
+    if type(total) is not int or total < 2000 or total % 200:
+        raise ValueError("at least 2000 clips, a multiple of 200 required")
+    quota = total//200
+    return [dict(session=f"p{park}-d{device}-{split}-{i:02}", park=name, device=phone,
+                 split=split, quota=quota)
+            for park, name in enumerate(PARKS) for device, phone in enumerate(DEVICES)
+            for split, count in SPLITS for i in range(count)]
+
+
+def admit_quota(rows, plan, *, existing=()):
+    """Keep whole-session splits and command duplicates together; surplus stays separate.
+
+    Rows carry preassigned session and realization_id (command identity, not trail).
+    Refuse cross-split duplicates, including matches to the unchanged old corpus.
+    """
+    definitions = {s["session"]: s for s in plan}
+    duplicates, counts, accepted, surplus = {}, {}, [], []
+    for row in existing:
+        duplicates[row["realization_id"]] = row["split"]
+    for row in rows:
+        session = definitions[row["session"]]
+        if any(row[k] != session[k] for k in ("park", "device", "split")):
+            raise ValueError("capture differs from preassigned session")
+        key, split = row["realization_id"], session["split"]
+        if duplicates.setdefault(key, split) != split:
+            raise ValueError("duplicate command realization leaks across splits")
+        n = counts.get(row["session"], 0)
+        (accepted if n < session["quota"] else surplus).append(row)
+        counts[row["session"]] = n+1
+    shortfall = {s["session"]: s["quota"]-counts.get(s["session"], 0)
+                 for s in plan if counts.get(s["session"], 0) < s["quota"]}
+    return dict(accepted=accepted, surplus=surplus, shortfall=shortfall, ready=not shortfall)
+
+
+def material_improvement(old, new):
+    """Same new validation corpus only; unsafe predictions already count as failures."""
+    reasons = []
+    if new["equal_park_pass_0.02"]-old["equal_park_pass_0.02"] < .05-1e-9:
+        reasons.append("gain below five percentage points")
+    for key in ("timing_pass", "count_accuracy"):
+        if new[key] < old[key]-.02-1e-9:
+            reasons.append(key+" declines by more than two points")
+    # Directional shortfall must be reported separately for pop and flick.
+    for family in ("pop", "flick"):
+        a, b = old["endpoint_bias"][family], new["endpoint_bias"][family]
+        if a is None or b is None or abs(b) >= abs(a):
+            reasons.append(family+" endpoint bias not reduced")
+    return dict(adopt=not reasons, reasons=reasons)

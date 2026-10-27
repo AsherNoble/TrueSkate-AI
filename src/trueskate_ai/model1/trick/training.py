@@ -24,7 +24,8 @@ from trueskate_ai.model1.curved.training import atomic_checkpoint
 from .contract import SCHEMA
 from .dataset import TrickDataset, load_bundle
 from .decoder import LEVELS, decode, score_clip
-from .model import TrickModel, loss_function
+from .model import (TrickModel, loss_function, initialize_endpoints, LEGACY_ARCHITECTURE,
+                    ENDPOINT_ARCHITECTURE, COMMAND_TARGETS)
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,8 @@ class Recipe:
     lr: float = .001
     weight_decay: float = .01
     seed: int = 0
+    endpoints: bool = False
+    accumulation: int = 1
 
 
 def implementation_hash():
@@ -63,21 +66,22 @@ def rate(items, key) -> float:
 def summarize(rows) -> dict:
     if not rows:
         raise ValueError("empty evaluation")
-    gestures = [dict(s, device=row["device"]) for row in rows for s in row["strokes"]]
+    gestures = [dict(s, device=row["device"], park=row.get("park", "unknown")) for row in rows for s in row["strokes"]]
     matched = [s for s in gestures if s["matched"]]
     passes = [f"pass_{level:g}" for level in LEVELS]
     result = dict(clips=len(rows), strokes=len(gestures), predicted=sum(r["predicted_strokes"] for r in rows),
                   count_accuracy=rate(rows, "count_ok"), matched_rate=rate(gestures, "matched"),
                   extra_per_clip=float(np.mean([r["extra_strokes"] for r in rows])),
                   timing_pass=rate(gestures, "timing_ok"),
+                  compiler_validity=rate(gestures, "compiler_valid"),
                   mean_path_error=float(np.mean([s["path_mean"] for s in matched])) if matched else 1.,
                   **{f"gesture_{key}": rate(gestures, key) for key in passes},
                   **{f"clip_{key}": rate(rows, f"clip_{key}") for key in passes},
                   errors={key: spread([s[key] for s in matched]) for key in (
                       "onset_error_ms", "release_error_ms", "duration_error_ms",
-                      "path_mean", "path_p95", "path_max", "start_error", "end_error")},
+                      "path_mean", "path_p95", "path_max", "start_error", "end_error", "endpoint_shortfall")},
                   strata={})
-    for field in ("family", "pieces", "duration_bin", "device"):
+    for field in ("family", "pieces", "duration_bin", "device", "park"):
         groups = {}
         for s in gestures:
             groups.setdefault(str(s[field]), []).append(s)
@@ -86,11 +90,17 @@ def summarize(rows) -> dict:
                        path_max_p50=spread([s["path_max"] for s in items if s["matched"]]),
                        **{key: rate(items, key) for key in passes})
             for name, items in sorted(groups.items())}
+    result["endpoint_bias"] = {family: float(np.mean([s["endpoint_shortfall"] for s in matched
+                                if s["family"] == family])) if any(s["family"] == family for s in matched) else None
+                               for family in ("pop", "flick")}
+    result["equal_park_pass_0.02"] = float(np.mean([
+        value["pass_0.02"] for value in result["strata"]["park"].values()]))
     return result
 
 
 def selection_key(summary) -> tuple:
-    return (summary["gesture_pass_0.05"], summary["timing_pass"], -summary["mean_path_error"])
+    return (summary["equal_park_pass_0.02"], -summary["errors"]["end_error"]["mean_abs"]
+            if summary["errors"]["end_error"] else -1., summary["timing_pass"])
 
 
 @torch.no_grad()
@@ -99,7 +109,8 @@ def predict(model, video, times, *, device) -> list[list[dict]]:
     model.eval()
     pred = model(video.to(device), times.to(device))
     values = {k: v.float().cpu().numpy() for k, v in pred.items() if k != "heatmap"}
-    return [decode(values["xy"][i], values["contact"][i], values["down"][i], values["up"][i], times[i].numpy())
+    return [decode(values["xy"][i], values["contact"][i], values["down"][i], values["up"][i], times[i].numpy(),
+                    **{k: values[k][i] for k in ("down_xy", "up_xy") if k in values})
             for i in range(len(video))]
 
 
@@ -110,17 +121,17 @@ def evaluate(model, dataset, *, device, batch_size=8) -> dict:
             row, score = dataset.rows[index], score_clip(gestures, dataset.meta[index])
             for s in score["strokes"]:
                 s["duration_bin"] = duration_bin(s["duration_ms"])
-            rows.append(dict(id=row["id"], device=row["device"], recording=row["recording"], run=row["run"],
+            rows.append(dict(id=row["id"], device=row["device"], park=row.get("park", "unknown"), recording=row["recording"], run=row["run"],
                              prediction=gestures, **score))
     return dict(summary=summarize(rows), samples=rows)
 
 
 def fit(train, validation, out: Path, *, recipe=Recipe(), identity, device="cpu",
-        resume=False, stop_after_epochs=None, on_commit=lambda: None):
+        resume=False, stop_after_epochs=None, on_commit=lambda: None, initialize=None):
     """Core engine; also takes tiny synthetic datasets for deterministic resume tests."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    if recipe.epochs < 1 or recipe.batch_size < 1:
+    if recipe.epochs < 1 or recipe.batch_size < 1 or recipe.accumulation < 1:
         raise ValueError("positive training limits required")
     random.seed(recipe.seed)
     np.random.seed(recipe.seed)
@@ -129,10 +140,15 @@ def fit(train, validation, out: Path, *, recipe=Recipe(), identity, device="cpu"
         torch.cuda.manual_seed_all(recipe.seed)
     torch.use_deterministic_algorithms(True)
     torch.backends.cudnn.benchmark = False
-    model = TrickModel(recipe.base_channels).to(device)
+    model = TrickModel(recipe.base_channels, endpoints=recipe.endpoints).to(device)
+    if initialize is not None and not resume:
+        state = torch.load(initialize, map_location="cpu", weights_only=False)["model"]
+        initialize_endpoints(model, state) if recipe.endpoints else model.load_state_dict(state)
     optimizer = torch.optim.AdamW(model.parameters(), lr=recipe.lr, weight_decay=recipe.weight_decay)
     generator = torch.Generator().manual_seed(recipe.seed)
-    config = dict(recipe=asdict(recipe), identity=identity, implementation=implementation_hash(),
+    config = dict(architecture=ENDPOINT_ARCHITECTURE if recipe.endpoints else LEGACY_ARCHITECTURE,
+                  target_semantics=COMMAND_TARGETS, initialization_sha256=file_sha256(initialize) if initialize else None,
+                  recipe=asdict(recipe), identity=identity, implementation=implementation_hash(),
                   train_count=len(train), validation_count=len(validation), device=str(device),
                   torch_version=torch.__version__, numpy_version=np.__version__)
     start, history, best_key, best_epoch = 0, [], None, None
@@ -165,14 +181,17 @@ def fit(train, validation, out: Path, *, recipe=Recipe(), identity, device="cpu"
         began = time.monotonic()
         model.train()
         losses = []
-        for batch in loader:
+        optimizer.zero_grad(set_to_none=True)
+        for step, batch in enumerate(loader):
             batch = {k: v.to(device) for k, v in batch.items()}
-            optimizer.zero_grad(set_to_none=True)
             loss = loss_function(model(batch["video"], batch["times"]), batch)
             if not torch.isfinite(loss):
                 raise ValueError("nonfinite training loss")
-            loss.backward()
-            optimizer.step()
+            group_size = min(recipe.accumulation, len(loader)-(step//recipe.accumulation)*recipe.accumulation)
+            (loss/group_size).backward()
+            if (step+1) % recipe.accumulation == 0 or step+1 == len(loader):
+                optimizer.step()
+                optimizer.zero_grad(set_to_none=True)
             losses.append(float(loss.detach()))
         metrics = evaluate(model, validation, device=device, batch_size=recipe.batch_size)
         key = selection_key(metrics["summary"])
@@ -201,16 +220,22 @@ def fit(train, validation, out: Path, *, recipe=Recipe(), identity, device="cpu"
 
 
 def train(bundle: Path, out: Path, *, recipe=Recipe(), device="cpu", resume=False, stop_after_epochs=None,
-          on_commit=lambda: None):
+          on_commit=lambda: None, initialize=None):
     index, manifest = load_bundle(bundle)
     return fit(TrickDataset(bundle, "train"), TrickDataset(bundle, "validation"), out, recipe=recipe,
                identity=dict(bundle=index["sha256"], manifest=manifest["sha256"]), device=device, resume=resume,
-               stop_after_epochs=stop_after_epochs, on_commit=on_commit)
+               stop_after_epochs=stop_after_epochs, on_commit=on_commit, initialize=initialize)
 
 
 def load_model(checkpoint: Path, *, device="cpu") -> TrickModel:
     payload = torch.load(checkpoint, map_location="cpu", weights_only=False)
-    model = TrickModel(payload["config"]["recipe"]["base_channels"]).to(device)
+    architecture = payload["config"].get("architecture", LEGACY_ARCHITECTURE)
+    if architecture not in (LEGACY_ARCHITECTURE, ENDPOINT_ARCHITECTURE):
+        raise ValueError("unknown Model 1 architecture")
+    if architecture == ENDPOINT_ARCHITECTURE and payload["config"].get("target_semantics") != COMMAND_TARGETS:
+        raise ValueError("endpoint checkpoint must identify WDA command targets")
+    model = TrickModel(payload["config"]["recipe"]["base_channels"],
+                       endpoints=architecture == ENDPOINT_ARCHITECTURE).to(device)
     model.load_state_dict(payload["model"])
     return model
 
