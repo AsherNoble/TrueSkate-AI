@@ -113,52 +113,32 @@ phone records the video, and the known gesture becomes the label.
   validation decoding 0.089 s/clip. Collection throughput is still unmeasured.
 - Both Inbound videos pass native decoding/calibration (middle errors −5.0/−3.6 ms).
   Operator: 6/8 OK; two XR2 trails end short. Command endpoints remain labels.
-- Both helpers complete 220 requests. XR1 core delivery clears; XR2 analysis is
-  rebinding the retained log on monotonic references after a 355 ms wall-clock jump.
+- Both helpers complete 220 requests and clear core delivery: worst repeat deviation
+  ≤0.362%. XR2's ~359 ms wall-clock jump is excluded using monotonic references.
   Temporary Appium transports avoid changing healthy WDA. Clapperboard's four data
   files were archived before its approved XR2 removal to free a helper install slot.
 - New corpus must be equal across the five approved parks and both phones, whole
   sessions split 70/15/15 before capture. No bulk collection or teacher promotion yet.
 - This unblocks command delivery → Model 1 labels → working Model 2 on retained
   `codex/scene-policy`; its policy/checkpoint are preserved. Next: finish delivery
-  checks, measure collection throughput, then size the corpus from remaining funds.
-
+  throughput admission, then size the corpus from remaining funds.
 ## Open decisions
 
 - **Curved v1's 95/100 data gate:** keep it, change it or drop it. You're
   deciding this in a separate session; no recommendation here.
 
-## Next experiments, ranked (approved 2026-10-16; a living list)
+## Next experiments (approved; current order)
 
-Add or reorder items at any time; each comes to you as a short proposal first.
-Rough calendar: 1–3 by about Oct 24, 4–5 by Oct 31, 7 by Nov 10, 8 by Nov 17.
-
-1. **Kickflip position tolerance: done 2026-10-16** ([record](experiments/KICKFLIP-TOLERANCE-20261015.md)):
-   lands 8/10 at 2%, 1/9 at 5%, so the bar is ~2%.
-2. **Trick-speed 1,000 clips on XR1 + XR2** ([protocol](protocols/trick_speed_batch.md)).
-   You call the remaining faults minor → record; else → fix the cause and rerun
-   a 100-clip trial.
-3. **Record your own play** in Workshop (30–60 min, the rig's 60 fps
-   recorder) as Model 2's data. The trail shows clearly → keep it; else →
-   change the settings and record again.
-4. **Rough curved Model 1 MVP v0: done 2026-10-16** ([record](experiments/MODEL1-TRICK-MVP-20261016.md)):
-   90% of test gestures pass at 5%, 37% at 2%. Item 1 says 2%, so retrain on the
-   1,000 next; predicted ends fall short, most on pops (~13 pt).
-5. **Replay check of Model 1's labels:** your filmed kickflip, replayed by
-   WDA, 20 times. Lands in at least half → Model 1 can label Model 2's data;
-   else → fix the weakest link.
-6. **Live frames for Model 2: done.** WDA tops out at ~28 fps; live play asks
-   for 30 fps at 25% size, and Model 2 trains on 30 fps frames at 207×448.
-7. **Model 2 v0 on your labelled play** (Modal under $10). Sensible offline
-   predictions → item 8; else → more play, or a simpler "kickflip now / wait"
-   target.
-8. **Model 2 plays live** through WDA, with a hand-ready interface. It lands a
-   kickflip → north star met; else → fix the failing link.
-9. Speed after a bend, only if items 1, 5 or 8 point to it: re-time each segment.
-10. Dropped 2026-10-16 (your call): a pause at each pop's end to make the game
-    draw its whole trail. More data should teach Model 1 that mapping instead.
-11. Timing tolerance inside a gesture, only if item 5 fails with good positions.
-
+1. Command recovery campaign: complete delivery/throughput checks, then the cost-sized
+   equal-park corpus and endpoint-head training. Retain old teacher unless validation
+   gains ≥5 points at 2%, reduces endpoint bias and loses ≤2 points on timing/count.
+2. Known-working executor control and paired old/new teacher replay on successful
+   expert references. Keep replays outside training; operator judges the outcome.
+3. Small opt-in relabeling comparison for the working Model 2. Preserve existing
+   labels/reviews and both policy checkpoints; reserve $7 for later scaling.
+4. Workshop kickflip end to end, through the current WDA/hand-compatible gestures.
+5. Segment-speed/timing refinements only if replay outcomes identify them as the cause.
+   The pop end-pause experiment remains dropped by the operator (2026-10-16).
 ## Parked
 
 - The Bluetooth mouse: a 15 ms radio interval and 3–5% late reports

@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-27 — Short direct commands reach their targets repeatably on both XRs
+
+- **Ran:** 20 patterns × 10 per phone plus bracketing native-touch references; one Inbound video per phone; operator eight-clip review.
+- **Result:** both 75 ms pop / 60+40 ms flick reach sampled corners/ends; worst repeat deviation 0.247/0.220% (XR1), 0.361/0.253% (XR2). Flick duration +8.33 ms. XR2 wall-clock jump diagnosed; monotonic binding clears. Videos calibrate; 6 OK, two XR2 trails short.
+- **Decision:** preserve command endpoints and raw Fault verdicts; no compensation. Three-minute-per-phone throughput pilot captured 117 sequences without drops; admission pending before bulk sizing. [Record](experiments/M1-COMMAND-RECOVERY-20261027.md).
+
 ## 2026-10-27 — Command recovery implementation and L4 benchmark
 
 - **Ran:** endpoint-head/decoder/resume and campaign-contract synthetic checks; 32 train/8 validation clips benchmarked on one L4, 4 CPU, 64 GiB; no test labels read.
@@ -353,23 +359,3 @@ them. Link a record only when one exists. Current state lives in
   only five requested positions brightening in each recording. The full grid
   was not delivered visibly; command duration varied from 7.6 to 30.5 s.
   [Record](experiments/M1-MULTITAP91-20260925.md).
-
-## 2026-09-24 — Replacement park top-up completed
-
-- The second bounded stage stopped at 4,052 XR1/Workshop and 3,809 XR2/Kansas
-  City strict clips. One operator-confirmed XR2/Skateboard GB segment added 12
-  audited clips, bringing that park to 2,020 including its 310-clip baseline.
-  Both recorders returned idle. The operator clarified that the
-  replacement should match aggregate park totals, not device-by-park cells;
-  Super Crown is the remaining park. After the operator loaded both XRs there,
-  two finite collectors started with separate targets of 1,150 and 860. Their
-  first segments passed strict audits with 10 and 12 accepted clips.
-  [Counts and audit](experiments/M1-RECOLLECT-20260922.md).
-
-## 2026-09-24 — Los Angeles originals retained on both XRs
-
-- A bounded four-attempt run per XR preserved seven original one-minute videos
-  with WDA reports and strict alignment. XR2 lost one attempt during save. Six
-  calibration fits were near 1.0; XR2 segment 3 was 1.001788 with a weak start
-  detection (score 10.82). The severe >1.004 case did not recur. All collectors
-  stopped at their bounds. [Record](experiments/M1-LA-ORIGINALS-20260924.md).

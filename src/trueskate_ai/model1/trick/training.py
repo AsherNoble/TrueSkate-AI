@@ -99,8 +99,10 @@ def summarize(rows) -> dict:
 
 
 def selection_key(summary) -> tuple:
-    return (summary["equal_park_pass_0.02"], -summary["errors"]["end_error"]["mean_abs"]
-            if summary["errors"]["end_error"] else -1., summary["timing_pass"])
+    endpoint = summary["errors"]["end_error"]
+    start = summary["errors"]["start_error"]
+    return (summary["equal_park_pass_0.02"], -(endpoint["mean_abs"]+start["mean_abs"])/2
+            if endpoint and start else -1., summary["timing_pass"])
 
 
 @torch.no_grad()

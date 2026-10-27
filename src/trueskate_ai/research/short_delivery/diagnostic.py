@@ -145,7 +145,10 @@ def analyze(receipts, header, batches):
             failures.append(name)
     bases=[r["wda"]["request_entered"]["epoch_s"]-r["wda"]["request_entered"]["monotonic_s"]
            for r in receipts if r["reference"]]
-    return dict(rows=rows, groups=result, diagnose_before_bulk=failures,
+    return dict(rows=rows, groups=result, bindings=[{k:r[k] for k in (
+                    "request_id", "log_batch", "native_begin_timestamp_s", "native_begin_epoch_s",
+                    "host_to_wda_monotonic_offset_bounds_s", "direct_submission_epoch_s")} for r in bound],
+                diagnose_before_bulk=failures,
                 reference_epoch_base_span_s=max(bases)-min(bases),
                 binding_clock="monotonic reference windows; wall-clock adjustments excluded",
                 limitations=["helper delivery is not True Skate ground truth",

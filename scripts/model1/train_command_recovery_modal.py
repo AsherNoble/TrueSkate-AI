@@ -25,8 +25,8 @@ def execute(args):
     if set(gate)!= {'iPhone_XR','iPhone_XR2'} or any(gate[d].get('diagnose_before_bulk') != [] for d in gate):
         raise ValueError('both native delivery diagnostics must clear before main training')
     video=json.loads(args.video_gate.read_text())
-    if video.get('operator_game_diagnostic_ok') is not True:
-        raise ValueError('game video diagnostic review required')
+    if video.get('calibrated') is not True or video.get('review_complete') is not True:
+        raise ValueError('calibrated game diagnostic and retained complete operator review required')
     # Reservation survives failures, startup, preemption and disconnected clients.
     ledger=Ledger(args.ledger)
     ledger.reserve(args.attempt,'main',args.seconds*USD_PER_SECOND)
@@ -57,10 +57,19 @@ def execute(args):
             raise ValueError('equal usable park/device/split quotas required; shortfall blocks training')
         if 'L4' not in torch.cuda.get_device_name(): raise RuntimeError('L4 required')
         torch.set_num_threads(4)
-        return train(bundle,Path('/models/command-recovery')/run,device='cuda',resume=resume,
+        out=Path('/models/command-recovery')/run
+        pointer=train(bundle,out,device='cuda',resume=resume,
             recipe=Recipe(epochs=60,batch_size=batch_size,accumulation=4//batch_size,lr=3e-4,
                           weight_decay=.01,seed=0,endpoints=True),initialize=Path('/models')/initial,
             on_commit=models.commit)
+        from trueskate_ai.model1.trick.selection import compare,test_selected_once
+        if not (out/'comparison.json').exists():
+            compare(bundle,out,legacy=Path('/models')/initial,candidate=out/pointer['best_checkpoint'],device='cuda')
+            models.commit()
+        if not (out/'new-test-exposure.json').exists():
+            test_selected_once(bundle,out,device='cuda',on_exposure=models.commit);models.commit()
+        return dict(training=pointer,comparison=json.loads((out/'comparison.json').read_text())['decision'],
+                    test_complete=(out/'new-test-results.json').exists())
     with modal.enable_output(),app.run():
         return worker.remote(args.bundle,args.run,str(initial),args.resume,args.batch_size)
 

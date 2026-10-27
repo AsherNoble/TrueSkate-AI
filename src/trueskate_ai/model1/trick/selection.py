@@ -19,6 +19,9 @@ def compare(bundle, out, *, legacy, candidate, device='cpu'):
     validation=TrickDataset(bundle,'validation',campaign_only=True)
     if set(r['park'] for r in validation.rows)!=set(PARKS):
         raise ValueError('all five new validation parks required')
+    payload=torch.load(candidate,map_location='cpu',weights_only=False)
+    if payload['config']['identity']['bundle']!=index['sha256']:
+        raise ValueError('candidate belongs to another corpus')
     old=evaluate(load_model(legacy,device=device),validation,device=device,batch_size=4)
     new=evaluate(load_model(candidate,device=device),validation,device=device,batch_size=4)
     decision=material_improvement(old['summary'],new['summary'])
@@ -34,7 +37,7 @@ def compare(bundle, out, *, legacy, candidate, device='cpu'):
     return result
 
 
-def test_selected_once(bundle,out,*,device='cpu'):
+def test_selected_once(bundle,out,*,device='cpu',on_exposure=lambda:None):
     out=Path(out); comparison=json.loads((out/'comparison.json').read_text())
     index,_=load_bundle(bundle)
     selected=Path(comparison['selected'])
@@ -42,6 +45,7 @@ def test_selected_once(bundle,out,*,device='cpu'):
         raise ValueError('selected checkpoint or new corpus changed')
     # Interrupted exposure counts; no old test split is ever instantiated.
     save_json(out/'new-test-exposure.json',dict(bundle=index['sha256'],checkpoint_sha256=comparison['selected_sha256']))
+    on_exposure()  # Persist consumption before reading any test labels.
     result=evaluate(load_model(selected,device=device),TrickDataset(bundle,'test',campaign_only=True),
                     device=device,batch_size=4)
     save_json(out/'new-test-results.json',result)

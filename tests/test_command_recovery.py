@@ -148,6 +148,10 @@ def test_diagnostic_pattern_support_and_clock_binding():
         batches[i] = dict(events=[dict(kind='T',phase='B',ts=start+10.1)])
     bound = bind(receipts, dict(epoch=0, uptime=0), batches)
     assert bound[1]['direct_submission_epoch_s'] is None
+    receipts[0]['wda']['request_entered']['epoch_s']-=.355
+    receipts[0]['wda']['request_finished']['epoch_s']-=.355
+    assert bind(receipts,dict(epoch=999999,uptime=0),batches)[1]['native_begin_timestamp_s']==bound[1]['native_begin_timestamp_s']
+    assert bind(receipts,dict(epoch=999999,uptime=0),batches)[1]['direct_submission_epoch_s'] is None
     with pytest.raises(ValueError, match='missing/extra'):
         bind(receipts, dict(epoch=0,uptime=0), dict(list(batches.items())[:-1]))
 
@@ -292,3 +296,29 @@ def test_rig_budget_unknown_attempts_remain_charged(tmp_path):
     rig.reserve('other-phone','iPhone_XR2',1000)
     rig.settle('unknown',60,receipt='recorded active time including retrieval')
     rig.reserve('retry','iPhone_XR',1000)
+
+
+def test_new_selection_keeps_legacy_default_and_exposes_only_new_test_once(tmp_path,monkeypatch):
+    from trueskate_ai.model1.trick import selection
+    old=tmp_path/'legacy.pt';new=tmp_path/'candidate.pt'
+    torch.save(dict(model={}),old)
+    torch.save(dict(config=dict(identity=dict(bundle='new-bundle')),model={}),new)
+    monkeypatch.setattr(selection,'load_bundle',lambda _: (dict(sha256='new-bundle'),dict(campaign_total=2000)))
+    opened=[]
+    def data(bundle,split,*,campaign_only):
+        assert campaign_only is True
+        opened.append(split)
+        return SimpleNamespace(rows=[dict(park=p) for p in PARKS])
+    monkeypatch.setattr(selection,'TrickDataset',data)
+    old_score=dict({'equal_park_pass_0.02':.35},timing_pass=.99,count_accuracy=.98,endpoint_bias=dict(pop=.02,flick=.01))
+    new_score=dict({'equal_park_pass_0.02':.42},timing_pass=.99,count_accuracy=.97,endpoint_bias=dict(pop=.01,flick=.005))
+    monkeypatch.setattr(selection,'load_model',lambda path,**k:Path(path).name)
+    monkeypatch.setattr(selection,'evaluate',lambda model,*a,**k:dict(summary=old_score if model==old.name else new_score))
+    result=selection.compare(tmp_path/'bundle',tmp_path/'out',legacy=old,candidate=new)
+    assert result['decision']['adopt'] and opened==['validation']
+    assert torch.load(tmp_path/'out/validated-teacher.pt',weights_only=False)['validated_teacher']
+    def consume():
+        assert (tmp_path/'out/new-test-exposure.json').exists() and opened==['validation']
+    selection.test_selected_once(tmp_path/'bundle',tmp_path/'out',on_exposure=consume)
+    assert opened==['validation','test']
+    with pytest.raises(FileExistsError):selection.test_selected_once(tmp_path/'bundle',tmp_path/'out')

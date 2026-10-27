@@ -1,0 +1,94 @@
+# Model 1 command recovery — 2026-10-27
+
+Question: can short WDA commands be learned reliably, then recovered within 2%?
+Result: native delivery is repeatable on both phones; endpoint model/tools built; 117/117 throughput clips admitted.
+Decision: preserve command targets and old teacher; collect the measured 2,600-clip balanced corpus; preserve the old teacher until validation comparison.
+Next: collect equal parks/devices, train and compare on new validation.
+Link: expert video → Model 1 command labels → existing Model 2 → executor → landed trick.
+
+## Approved limits
+
+Explore. Model 1 $18 ($1.50 benchmark, $15 main, $1.50 overhead); Model 2 reserved $7.
+Eight active hours per phone, concurrent where practical. Finite batches, no autonomous
+collection. Training: 60 epochs, seed 0, effective batch 4, AdamW 3e-4/weight decay .01.
+New corpus equal across Inbound, Newark 2016, Super Crown 2015, LosAngeles 2015 and Macba;
+whole sessions assigned 70/15/15 before capture; command duplicates cannot cross splits.
+The historical long-only quotas and qualification rounds do not apply.
+
+## Direct-route diagnostic
+
+Each phone completed 200 diagnostic commands (20 patterns × 10), plus 20 instrumented
+W3C references bracketing blocks. Every direct request held one gesture. Logger source
+matches the retained physical helper exactly. No healthy WDA was rebuilt or restarted.
+XR1 reports revision `ae50404aac12d9f8c41f6c3fa8776e97975eaef5`; XR2 honestly reports
+`unversioned`. Ordinary/coalesced events, native sample time, callback time, cancellation,
+overflow and sparse stationary holds remain separate.
+
+| Core command | XR1 worst repeat deviation | XR2 worst repeat deviation | Duration distortion, median |
+|---|---:|---:|---:|
+| 75 ms pop | 0.247% | 0.361% | ~0 ms on both |
+| 60+40 ms flick | 0.220% | 0.253% | +8.33 ms on both |
+
+All ten repetitions of each core command reached every required sampled corner/endpoint
+exactly in logical coordinates. These are helper observations, not True Skate ground truth.
+Repeat deviations interpolate native samples on common elapsed time; no duration warp.
+Stationary holds can legitimately have only begin/end touch samples; they are reported
+as sparse, not silently rejected. Sub-contract commands remain diagnostic-only.
+
+XR2's wall-clock epoch base shifted ~359 ms across the cohort, mostly in the first block.
+The original epoch-based binding refused it. Its native sample timestamps stayed within
+13–26 ms of instrumented monotonic submission. Binding now uses both reference requests'
+monotonic request windows, and checks each reference's native begin against its iOS
+submission/completion window. The same 50 ms tolerance remains. Original logs/receipts
+are retained; direct submission timestamps remain explicitly unavailable.
+
+## Inbound video and operator review
+
+One isolated minute per phone, all 20 commands sent, no missing execution events.
+Native full-decode counts: XR1 3,530 at 59.87 Hz; XR2 3,505 at 59.94 Hz.
+Independent middle marker errors: −5.0 ms / −3.6 ms; both accepted unchanged checks.
+Eight native-frame review clips use the existing curved/trick UI. Export stopped
+its temporary server. Operator: 6 OK, 2 Fault, both XR2 trails short of commanded ends.
+Raw verdicts: [game review](../evidence/M1-COMMAND-RECOVERY-20261027/game-review.json).
+Short visible trails do not replace command endpoints. No compensation law introduced.
+All diagnostic/pilot footage is excluded from training.
+
+## Compute benchmark
+
+One L4, four CPU cores, 64 GiB; 32 existing training and eight validation clips.
+No test labels loaded. Batch 4 fits, peak allocated GPU memory 18,106,523,648 bytes.
+Load: 1.167 s/clip; train: 0.211 s/clip; validation decoding: 0.089 s/clip;
+optimizer/model checkpoint: 0.016 s. Host frames budgeted at 13,934,592 bytes/clip.
+Forecast includes loading, 60 checkpoint/validation cycles, baseline validation,
+selected new-test evaluation and 20% headroom. At unconstrained collection throughput,
+2,600 clips forecast $14.33 and 30.8 GB host frames. Pilot admits 56/56 XR1 and 61/61 XR2 clips. Three recorded minutes per phone take
+304.4 s including capture retrieval. A checksum-verified 71.9 MB rig→laptop transfer
+takes 14.6 s. With thirteen usable clips retained per session, 2,600 clips fit the
+remaining phone allowance; setup/outcome/recovery buffers are retained. Session
+assignments were written before bulk capture (200 sessions, thirteen clips each).
+Published prices checked 2026-10-27: https://modal.com/pricing .
+Benchmark reservations: $0.374832 compute + $0.50 startup/overhead; final billing not
+reconciled. Initial local decorator failure dispatched no cloud work and cost zero.
+Main training has not started; $7 Model 2 reserve untouched.
+
+## Implementation and evidence
+
+Endpoint `down_xy`/`up_xy` heads copy the MVP position head; existing losses remain,
+plus event-Gaussian weighted Smooth-L1 (/0.02), weight 0.5 each. Decoder reads refined
+boundaries, fits legal paths, counts unsafe/unrepresentable predictions as failures.
+Architecture and WDA-command semantics are versioned; legacy checkpoint loading remains.
+Campaign-wide cost and per-phone runtime ledgers retain unknown/failed reservations.
+Atomic optimizer/RNG resume remains; accumulation 2 supports diagnosed batch-4 OOM.
+Selection uses equal-park validation 2% joint pass, endpoint error and timing; adoption
+needs +5 pp, reduced pop/flick endpoint bias, ≤2 pp timing/count declines. New test once.
+Model 2's retained working policy/checkpoints are untouched. Its teacher interface carries
+both endpoint signals through full-recording inference, stitching and separate caches;
+the epoch-46 teacher remains the default. No Model 2 paid run has started.
+
+Evidence roots: `/Users/ashernoble/TrueSkate-evidence/M1-COMMAND-RECOVERY-20261027/`
+and `/Users/training-server/trueskate-evidence/M1-COMMAND-RECOVERY-20261027/`.
+Each INDEX maps original scratch paths. Rig source is staged separately from deployment.
+Clapperboard's four listed XR2 data files were copied and hashed before the operator's
+approved uninstall freed the helper slot. Both installed WDA runners were retained.
+Full suite before the latest review additions: 894 passed, 2 skipped. Targeted current
+contracts cover endpoints, resume, clocks, quotas, ownership and cache separation.
