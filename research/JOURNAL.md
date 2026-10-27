@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-28 — Balanced 2,600-clip command corpus collected; main run launched
+
+- **Ran:** 5 parks × 2 XRs × 40 preassigned sessions over ~6.5 h per phone; laptop admission; Macba reached by agent-driven menu navigation (screenshot-verified).
+- **Result:** 2,600 quota clips (1,820/390/390), all 30 park/phone/split cells equal, 1,492 surplus kept out; 5 calibration rejections (all in LA/Macba, both phones) re-recorded. Fixed a stalled encoder (`select`→`trim`, byte-identical, 17× faster) and laptop sleep.
+- **Decision:** bundle `7cc7975d…` finalized; detached L4 run `m1-command-recovery-v1` from MVP epoch 46, cap $20 (user-raised). Adopt only on the preset +5 pp rule. [Record](experiments/M1-COMMAND-RECOVERY-20261027.md).
+
 ## 2026-10-27 — Short direct commands reach their targets repeatably on both XRs
 
 - **Ran:** 20 patterns × 10 per phone plus bracketing native-touch references; one Inbound video per phone; operator eight-clip review.

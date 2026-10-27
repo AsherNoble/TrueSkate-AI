@@ -93,6 +93,13 @@ Budget change (user, 2026-10-28): main-run cap raised from $15 to $20 (runtime c
 48,000 s), Model 1 total $23; $7 Model 2 reserve unchanged. Forecast is still ~$12;
 the headroom only prevents a slow or resumed run from pausing. Recipe stays 60 epochs.
 
+Collection complete 2026-10-28: all five parks 40/40 sessions; manifest
+`56c7552c…` (2,600 clips: 1,820 train, 390 validation, 390 test; 30 equal cells;
+1,492 surplus outside training). Five die-five calibration rejections (LA ×2 XR2,
+Macba ×3 XR1; none in the first three parks) were diagnosed and re-recorded.
+Macba was reached by agent menu navigation (`agent-menu/run-2`). Bundle `7cc7975d…`;
+main run `m1-command-recovery-v1`, attempt `main-1`, detached, 48,000 s cap.
+
 ## Implementation and evidence
 
 Endpoint `down_xy`/`up_xy` heads copy the MVP position head; existing losses remain,
