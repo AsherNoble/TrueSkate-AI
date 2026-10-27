@@ -70,7 +70,8 @@ def execute(args):
             test_selected_once(bundle,out,device='cuda',on_exposure=models.commit);models.commit()
         return dict(training=pointer,comparison=json.loads((out/'comparison.json').read_text())['decision'],
                     test_complete=(out/'new-test-results.json').exists())
-    with modal.enable_output(),app.run():
+    # Detached: an hours-long run must survive laptop sleep or a dropped connection.
+    with modal.enable_output(),app.run(detach=True):
         return worker.remote(args.bundle,args.run,str(initial),args.resume,args.batch_size)
 
 
