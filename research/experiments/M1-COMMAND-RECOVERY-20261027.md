@@ -85,6 +85,10 @@ Laptop admission then slowed to 10–30 min per four-clip encode group. Cause: `
 kept every split branch open to the last source frame and FFmpeg 9 stalled (6 min 16 s
 wall, 19% CPU). `trim` closes each branch after its window: 22 s, byte-identical clips.
 A further ~78 min was lost to laptop sleep; long local jobs now run under `caffeinate`.
+Inbound and Newark each completed 40/40 sessions (520 quota clips; surplus retained
+separately) and are staged on Modal. Twice (p1-001, p2-005) XR2's pre-start attachment
+listing failed ("no start attempted"); tunnel registry and a manual dry-run were healthy,
+and the next batch recorded normally. Those sessions moved to a later batch.
 
 ## Implementation and evidence
 
