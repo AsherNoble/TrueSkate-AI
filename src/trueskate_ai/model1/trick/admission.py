@@ -254,8 +254,10 @@ def encode_clips(original: Path, jobs, *, max_outputs=4) -> None:
             encode_clips(original, jobs[start:start+max_outputs], max_outputs=max_outputs)
         return
     filters = [f"[0:v]split={len(jobs)}" + "".join(f"[in{i}]" for i in range(len(jobs)))]
+    # trim ends each branch after its window; select kept every branch open to the
+    # last source frame and stalled FFmpeg 9 groups (6 min vs 22 s, identical bytes).
     for i, (start, _) in enumerate(jobs):
-        filters.append(f"[in{i}]select=between(n\\,{start}\\,{start+FRAME_COUNT-1}),setpts=PTS-STARTPTS[out{i}]")
+        filters.append(f"[in{i}]trim=start_frame={start}:end_frame={start+FRAME_COUNT},setpts=PTS-STARTPTS[out{i}]")
     # -y replaces a partial clip left by a crashed attempt (admit_recording never re-encodes a settled run).
     args = ["ffmpeg", "-v", "error", "-y", "-i", str(original), "-filter_complex", ";".join(filters)]
     time_base = source_time_base(original)
