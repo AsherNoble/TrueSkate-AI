@@ -238,3 +238,18 @@ def test_video_diagnostic_lifecycle_sends_twenty_and_cleans_owned_session(tmp_pa
                       env_file=tmp_path/'missing.env',ready_note='operator in Inbound')
     assert state['sent']==20 and state['closed'] and not state['recorded']
     assert json.loads((tmp_path/'capture/execution.json').read_text())['failures']==[]
+
+
+def test_campaign_sampler_has_requested_mixture_and_legal_fast_commands():
+    from trueskate_ai.model1.trick.campaign import sample_campaign_run
+    from trueskate_ai.model1.trick.contract import Gesture
+    counts={}
+    for i in range(80):
+        run=sample_campaign_run(i)
+        counts[run['kind']]=counts.get(run['kind'],0)+1
+        assert run==sample_campaign_run(i)
+        for value in run['strokes']:
+            gesture=Gesture.from_dict(value)
+            if run['kind']=='isolated_fast':
+                assert gesture.family in ('pop','flick') and gesture.times_ms[-1]<=200
+    assert counts==dict(kickflip_shaped=40,isolated_fast=20,mixed=20)

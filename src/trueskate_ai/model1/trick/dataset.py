@@ -187,7 +187,9 @@ def verify_manifest(manifest: dict) -> dict:
         if row["id"] in ids or row["split"] not in SPLITS:
             raise ValueError("duplicate sample or unknown split")
         ids.add(row["id"])
-        for key in (("run", row["run"]), ("recording", row["root"], row["recording"])):
+        keys = [("recording", row["root"], row["recording"])]
+        keys.append(("command", row["realization_id"]) if row.get("campaign") else ("run", row["run"]))
+        for key in keys:
             if splits.setdefault(key, row["split"]) != row["split"]:
                 raise ValueError("a seeded run or recording leaks across splits")
     return manifest
@@ -256,10 +258,12 @@ def load_bundle(bundle: Path) -> tuple[dict, dict]:
 class TrickDataset(Dataset):
     """One split of a bundle, held in memory as uint8 frames with precomputed targets."""
 
-    def __init__(self, bundle: Path, split: str, *, limit=None):
+    def __init__(self, bundle: Path, split: str, *, limit=None, campaign_only=False):
         bundle = Path(bundle)
         index, self.manifest = load_bundle(bundle)
         self.rows = [r for r in self.manifest["samples"] if r["split"] == split]
+        if campaign_only:
+            self.rows = [r for r in self.rows if r.get("campaign") is True]
         if limit is not None:
             if limit < 1:
                 raise ValueError("positive limit required")

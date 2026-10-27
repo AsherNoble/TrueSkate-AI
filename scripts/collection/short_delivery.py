@@ -24,6 +24,7 @@ def main():
     p.add_argument('--parent',type=Path,default=Path('/Users/training-server/trueskate-ai-runtime/tmp/RIG-BUSY-curved-recording'))
     p.add_argument('--helper-receipt',type=Path)
     p.add_argument('--ready-note')
+    p.add_argument('--devices',nargs='+',choices=('iPhone_XR','iPhone_XR2'),default=['iPhone_XR','iPhone_XR2'])
     args=p.parse_args()
     from trueskate_ai.model1.trick.live import require_rig
     from trueskate_ai.model1.trick.ownership import lease
@@ -31,6 +32,7 @@ def main():
     from trueskate_ai.research.short_delivery.video import capture
     require_rig()
     if args.mode=='video' and not args.ready_note: p.error('operator Inbound confirmation required')
+    targets=[(phone,port) for phone,port in (('iPhone_XR',14723),('iPhone_XR2',14726)) if phone in args.devices]
     bundle=None
     if args.mode!='video':
         if not args.helper_receipt: p.error('verified helper receipt required')
@@ -38,7 +40,7 @@ def main():
         if receipt.get('verified') is not True: p.error('signature verification required')
         bundle=receipt['bundle']
     if args.mode=='retrieve':
-        for phone in ('iPhone_XR','iPhone_XR2'):
+        for phone,_ in targets:
             print(json.dumps(retrieve(args.root/phone,env_file=args.env_file,device=phone,bundle=bundle)),flush=True)
         return
     args.root.mkdir(parents=True,exist_ok=False)
@@ -46,7 +48,7 @@ def main():
     began=time.monotonic()
     try:
         with lease(args.parent,owner='M1-COMMAND-RECOVERY-20261027') as token:
-            for phone,port in (('iPhone_XR',14723),('iPhone_XR2',14726)):
+            for phone,port in targets:
                 # Refuse to reuse or kill an occupied port.
                 import socket
                 with socket.socket() as sock:
@@ -63,7 +65,7 @@ def main():
                 else: raise RuntimeError('owned Appium startup timeout')
             with ThreadPoolExecutor(max_workers=2) as pool:
                 jobs=[]
-                for phone,port in (('iPhone_XR',14723),('iPhone_XR2',14726)):
+                for phone,port in targets:
                     kwargs=dict(root=args.root/phone,device=phone,parent=args.parent,token=token,
                                 env_file=args.env_file,appium_port=port)
                     if args.mode=='video': kwargs['ready_note']=args.ready_note

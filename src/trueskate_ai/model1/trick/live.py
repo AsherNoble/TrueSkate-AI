@@ -133,7 +133,7 @@ def start_positions(root: Path, first_run: int = 0) -> tuple[int, int]:
 
 
 def collect(root, *, minutes, env_file, ready_note, settings_note, park, appium_port=4725, device="iPhone_XR",
-            revision=WDA_REVISION, source_commit=None, first_run=0) -> None:
+            revision=WDA_REVISION, source_commit=None, first_run=0, planner=None) -> None:
     """Record ``minutes`` one-minute recordings on one XR; stop at the first failure."""
     check_arguments(root, minutes=minutes, env_file=env_file, ready_note=ready_note,
                     settings_note=settings_note, park=park, device=device)
@@ -227,7 +227,7 @@ def collect(root, *, minutes, env_file, ready_note, settings_note, park, appium_
             perform(reset_payload())
             time.sleep(PRE_ROLL_SETTLE_S)
             ownership()
-            plan = plan_minute(next_run)
+            plan = (planner or plan_minute)(next_run)
             out = root/"recordings"/f"m{index:04d}"
             metadata = dict(schema=SCHEMA, experiment=EXPERIMENT, recording=out.name, device=context["device"],
                             park=context["park"], settings_note=context["settings_note"], fps=60,

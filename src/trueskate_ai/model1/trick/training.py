@@ -222,7 +222,8 @@ def fit(train, validation, out: Path, *, recipe=Recipe(), identity, device="cpu"
 def train(bundle: Path, out: Path, *, recipe=Recipe(), device="cpu", resume=False, stop_after_epochs=None,
           on_commit=lambda: None, initialize=None):
     index, manifest = load_bundle(bundle)
-    return fit(TrickDataset(bundle, "train"), TrickDataset(bundle, "validation"), out, recipe=recipe,
+    return fit(TrickDataset(bundle, "train"), TrickDataset(bundle, "validation", campaign_only=True)
+               if recipe.endpoints else TrickDataset(bundle, "validation"), out, recipe=recipe,
                identity=dict(bundle=index["sha256"], manifest=manifest["sha256"]), device=device, resume=resume,
                stop_after_epochs=stop_after_epochs, on_commit=on_commit, initialize=initialize)
 
@@ -254,7 +255,9 @@ def test_once(bundle: Path, out: Path, *, device="cpu", on_commit=lambda: None):
     save_json(out/"test-exposure.json", dict(bundle=index["sha256"], checkpoint=chosen.name,
                                              checkpoint_sha256=file_sha256(chosen)))
     on_commit()
-    result = evaluate(load_model(chosen, device=device), TrickDataset(bundle, "test"), device=device)
+    model = load_model(chosen, device=device)
+    test = TrickDataset(bundle, "test", campaign_only=True) if model.endpoints else TrickDataset(bundle, "test")
+    result = evaluate(model, test, device=device)
     save_json(out/"test-results.json", result)
     on_commit()
     return result["summary"]

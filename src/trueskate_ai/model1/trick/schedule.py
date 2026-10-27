@@ -37,7 +37,7 @@ def nominal_span_s(run: dict) -> float:
             + (len(run["strokes"]) - 1) * NOMINAL_RETURN_S + sum(run["gaps_ms"]) / 1000)
 
 
-def plan_minute(first_run: int) -> dict:
+def plan_minute(first_run: int, *, sampler=sample_run) -> dict:
     """Pack runs ``first_run``, ``first_run + 1``, … into the minute's spans, in order.
 
     A run too long for one clip is skipped (never sent). A run that no longer fits a
@@ -50,7 +50,7 @@ def plan_minute(first_run: int) -> dict:
     for begin, end in SPANS:
         cursor = begin
         while True:
-            run = sample_run(number)
+            run = sampler(number)
             if nominal_span_s(run) > MAX_RUN_SPAN_S:
                 skipped.append(number)
                 number += 1

@@ -85,7 +85,7 @@ def size_corpus(benchmark: Benchmark, *, remaining_main_usd=15., remaining_phone
         raise ValueError("finite measured costs, memory and collection throughput required")
     def forecast(n):
         train, val = existing_train+.7*n, existing_validation+.15*n
-        seconds = (benchmark.fixed_s+(train+val)*benchmark.load_s_per_clip
+        seconds = (benchmark.fixed_s+(train+val+.30*n)*benchmark.load_s_per_clip+.30*n*benchmark.validation_s_per_clip
                    +60*(train*benchmark.train_s_per_clip+val*benchmark.validation_s_per_clip+benchmark.checkpoint_s))
         return dict(clips=n, forecast_usd=1.2*seconds*USD_PER_SECOND,
                     host_bytes=(train+val)*benchmark.host_bytes_per_clip,
@@ -151,3 +151,78 @@ def material_improvement(old, new):
         if a is None or b is None or abs(b) >= abs(a):
             reasons.append(family+" endpoint bias not reduced")
     return dict(adopt=not reasons, reasons=reasons)
+
+
+def freeze_campaign(data_root, assignment_path, out, *, previous=None):
+    """Admission output → balanced manifest, using assignments saved BEFORE capture.
+
+    Each session definition adds root/recording; existing manifest rows/splits are
+    copied verbatim. No public-test labels are opened here beyond clip admission.
+    An incomplete quota produces a report and refuses the training manifest.
+    """
+    from .dataset import clip_rows, verify_manifest, KIND, SCHEMA, SPLITS as PARTITIONS
+    from trueskate_ai.model1.curved.contract import digest, save_json
+    root = Path(data_root)
+    assignment = json.loads(Path(assignment_path).read_text())
+    plan = assignment['sessions']
+    total = assignment['total']
+    expected = sessions(total)
+    if [{k:s[k] for k in expected[0]} for s in plan] != expected:
+        raise ValueError('preassigned session quotas differ from campaign')
+    mapping = {}
+    for session in plan:
+        key = (session['root'], session['recording'])
+        if key in mapping: raise ValueError('a recording cannot belong to multiple sessions')
+        mapping[key] = session
+    rows, excluded = clip_rows(root, sorted({s['root'] for s in plan}))
+    for row in rows:
+        session = mapping[(row['root'],row['recording'])]
+        meta = json.loads((root/row['sample_dir']/'meta.json').read_text())
+        row.update(session=session['session'], split=session['split'], campaign=True,
+                   realization_id=digest([dict(payload=g['payload_sha256']) for g in meta['strokes']]),
+                   group=session['session'])
+    old = []
+    if previous:
+        old_manifest = verify_manifest(json.loads(Path(previous).read_text()))
+        if old_manifest['data_root'] != root.resolve().name:
+            raise ValueError('old and new manifest data roots differ')
+        old = old_manifest['samples']
+    result = admit_quota(rows, plan, existing=[r for r in old if 'realization_id' in r])
+    report = dict(total=total,excluded=excluded,surplus=[r['id'] for r in result['surplus']],
+                  shortfall=result['shortfall'],ready=result['ready'])
+    save_json(Path(out).with_suffix('.quotas.json'), report)
+    if not result['ready']:
+        raise ValueError('quota shortfall; main training withheld; see quotas report')
+    all_rows = old+result['accepted']
+    manifest = dict(schema=SCHEMA,kind=KIND,data_root=root.resolve().name,
+                    roots=sorted({r['root'] for r in all_rows}),split_rule='campaign-preassigned-sessions-v1',
+                    campaign_total=total,counts={s:dict(clips=sum(r['split']==s for r in all_rows),
+                    strokes=sum(r['strokes'] for r in all_rows if r['split']==s)) for s in PARTITIONS},
+                    excluded=excluded,samples=all_rows)
+    manifest['sha256']=digest(manifest)
+    verify_manifest(manifest); save_json(Path(out),manifest)
+    return manifest
+
+
+def sample_campaign_run(number):
+    """Exact 50/25/25 categories in each block of four seeded commands."""
+    import numpy as np
+    from .sampling import (sample_gesture, _pick, KICKFLIP_RUNS, RUN_LENGTHS, MAX_GAP_MS)
+    rng=np.random.default_rng([20261027,number])
+    category=number%4
+    if category<2:
+        kind='kickflip_shaped'; families=_pick(rng,KICKFLIP_RUNS)
+    elif category==2:
+        kind='isolated_fast'; families=(_pick(rng,(("pop",1),("flick",1))),)
+    else:
+        kind='mixed'; families=tuple(_pick(rng,(("push",1),("catch",1),("random",2)))
+                                    for _ in range(_pick(rng,RUN_LENGTHS)))
+    gestures=[]; redraws=0
+    for family in families:
+        for _ in range(200):
+            gesture,n=sample_gesture(rng,family); redraws+=n
+            if kind!='isolated_fast' or gesture.times_ms[-1]<=200: break
+        else: raise ValueError('no fast isolated command in bounded draws')
+        gestures.append(gesture.to_dict())
+    return dict(number=number,seed=[20261027,number],kind=kind,strokes=gestures,
+                gaps_ms=[int(rng.integers(0,MAX_GAP_MS+1)) for _ in gestures[1:]],redraws=redraws)
