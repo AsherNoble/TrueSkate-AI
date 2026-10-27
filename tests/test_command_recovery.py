@@ -322,3 +322,33 @@ def test_new_selection_keeps_legacy_default_and_exposes_only_new_test_once(tmp_p
     selection.test_selected_once(tmp_path/'bundle',tmp_path/'out',on_exposure=consume)
     assert opened==['validation','test']
     with pytest.raises(FileExistsError):selection.test_selected_once(tmp_path/'bundle',tmp_path/'out')
+
+
+def test_stream_packing_keeps_unconfirmed_arrays_and_resumes_after_upload(tmp_path,monkeypatch):
+    from trueskate_ai.model1.trick import stream_bundle as stream
+    from trueskate_ai.model1.curved.contract import digest
+    calls=[]
+    def pack(root,out,row,size):
+        calls.append(row['id'])
+        frame='frames/'+row['id']+'.npz';meta='meta/'+row['id']+'.json'
+        (out/frame).write_bytes(row['id'].encode());(out/meta).write_text('{}')
+        return dict(frames=frame,meta=meta,frames_sha256=file_sha256(out/frame))
+    from trueskate_ai.model1.curved.capture import file_sha256
+    monkeypatch.setattr(stream,'_pack_one',pack)
+    rows=[dict(id=str(i),meta_sha256='meta'+str(i),media_sha256='video'+str(i),
+               root='session',recording='m0001',run=i,split='train') for i in range(3)]
+    out=tmp_path/'packed';uploaded={}
+    def fail(paths):raise RuntimeError('interrupted upload')
+    with pytest.raises(RuntimeError):stream.pack_rows(rows,tmp_path,out,upload=fail,chunk=2)
+    assert (out/'frames/0.npz').exists() and not (out/'packing.json').exists()
+    def upload(paths):
+        for p in paths:uploaded[str(p.relative_to(out))]=p.read_bytes()
+    stream.pack_rows(rows,tmp_path,out,upload=upload,chunk=2)
+    assert not list((out/'frames').iterdir()) and len(uploaded)==6
+    before=len(calls);stream.pack_rows(rows,tmp_path,out,upload=upload)
+    assert len(calls)==before
+    manifest=dict(kind=dataset.KIND,samples=rows);manifest['sha256']=digest(manifest)
+    index=stream.finish(manifest,out,upload=upload)
+    assert len(index['files'])==3 and 'bundle.json' in uploaded
+    with pytest.raises(ValueError,match='changed'):
+        stream.pack_rows([dict(rows[0],meta_sha256='different')],tmp_path,out,upload=upload)
