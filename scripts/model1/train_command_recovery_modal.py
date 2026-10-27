@@ -30,7 +30,7 @@ def execute(args):
     # Reservation survives failures, startup, preemption and disconnected clients.
     ledger=Ledger(args.ledger)
     ledger.reserve(args.attempt,'main',args.seconds*USD_PER_SECOND)
-    ledger.reserve(args.attempt+'-startup','overhead',.5)
+    ledger.reserve(args.attempt+'-startup','overhead',.4)
     import modal
     app=modal.App('trueskate-command-recovery-train')
     image=(modal.Image.debian_slim(python_version='3.11').apt_install('ffmpeg','libglib2.0-0')

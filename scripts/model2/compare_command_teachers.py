@@ -19,12 +19,21 @@ def main():
     p.add_argument('--sources',type=Path,nargs='+',required=True)
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--device',default='cpu')
+    p.add_argument('--diagnostic-candidate',action='store_true',help='Compare an unadopted candidate without approving it as a Model 2 teacher')
     args=p.parse_args()
     from trueskate_ai.model2.scene.labelling import load_model1,InferenceCache,decode_recording
     from trueskate_ai.model1.trick.decoder import match
     args.out.mkdir(parents=True,exist_ok=False)
     old=load_model1(args.legacy,args.device)
-    new=load_model1(args.endpoint_teacher,args.device,endpoint=True)
+    if args.diagnostic_candidate:
+        from trueskate_ai.model1.trick.training import load_model
+        from trueskate_ai.model1.curved.capture import file_sha256
+        from trueskate_ai.model2.scene.labelling import LoadedModel
+        model=load_model(args.endpoint_teacher,device=args.device)
+        if not model.endpoints:raise ValueError('endpoint candidate architecture required')
+        new=LoadedModel(model,args.endpoint_teacher.resolve(),file_sha256(args.endpoint_teacher),args.device)
+    else:
+        new=load_model1(args.endpoint_teacher,args.device,endpoint=True)
     cache=InferenceCache(args.out/'teacher-cache');rows=[]
     for source in args.sources:
         old_signals=cache.infer(source,old);new_signals=cache.infer(source,new)
@@ -42,7 +51,8 @@ def main():
         rows.append(row)
         print(json.dumps(dict(source=source.name,old_count=len(a),new_count=len(b),matched=len(paired))),flush=True)
     (args.out/'comparison.json').write_text(json.dumps(dict(
-        interpretation='Model-to-model comparison; no touch ground truth or automatic label replacement',sources=rows),indent=2))
+        interpretation='Model-to-model comparison; no touch ground truth or automatic label replacement',
+        diagnostic_candidate=args.diagnostic_candidate,sources=rows),indent=2))
 
 
 if __name__=='__main__':main()

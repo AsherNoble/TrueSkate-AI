@@ -352,3 +352,18 @@ def test_stream_packing_keeps_unconfirmed_arrays_and_resumes_after_upload(tmp_pa
     assert len(index['files'])==3 and 'bundle.json' in uploaded
     with pytest.raises(ValueError,match='changed'):
         stream.pack_rows([dict(rows[0],meta_sha256='different')],tmp_path,out,upload=upload)
+
+
+def test_bounded_encoding_preserves_native_frames_and_exact_encoded_bytes(tmp_path):
+    from trueskate_ai.model1.trick.admission import encode_clips
+    from trueskate_ai.model1.curved.capture import file_sha256,probe_pts
+    import subprocess
+    original=tmp_path/'source.mp4'
+    subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=32x64:r=60','-frames:v','180',
+                    '-c:v','libx264','-threads','1',str(original)],check=True)
+    whole=[(i,tmp_path/f'whole-{i}.mp4') for i in range(6)]
+    bounded=[(i,tmp_path/f'bounded-{i}.mp4') for i in range(6)]
+    encode_clips(original,whole,max_outputs=6);encode_clips(original,bounded,max_outputs=2)
+    for (_,a),(_,b) in zip(whole,bounded):
+        assert file_sha256(a)==file_sha256(b)
+        assert len(probe_pts(a,recording=False))==120

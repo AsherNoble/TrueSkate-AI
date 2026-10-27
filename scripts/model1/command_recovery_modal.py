@@ -24,6 +24,10 @@ def benchmark(bundle, out):
     from trueskate_ai.model1.trick.training import evaluate
     from trueskate_ai.model1.curved.training import atomic_checkpoint
     torch.set_num_threads(4)
+    torch.manual_seed(0)
+    torch.cuda.manual_seed_all(0)
+    torch.use_deterministic_algorithms(True)
+    torch.backends.cudnn.benchmark = False
     began = time.monotonic()
     train = TrickDataset(bundle, "train", limit=32)
     val = TrickDataset(bundle, "validation", limit=8)
@@ -69,7 +73,7 @@ def execute(args):
     # Include a full conservative build/startup reservation in overhead.
     ledger = Ledger(args.ledger)
     ledger.reserve(args.attempt, "benchmark", args.seconds*USD_PER_SECOND)
-    ledger.reserve(args.attempt+"-startup", "overhead", .5)
+    ledger.reserve(args.attempt+"-startup", "overhead", args.startup_reservation)
     import modal
     app = modal.App("trueskate-command-recovery-benchmark")
     image = (modal.Image.debian_slim(python_version="3.11").apt_install("ffmpeg", "libglib2.0-0")
@@ -87,7 +91,7 @@ def execute(args):
             raise RuntimeError("expected L4")
         return benchmark(Path("/data")/bundle_hash, Path("/tmp/benchmark.pt"))
 
-    with app.run():
+    with modal.enable_output(), app.run():
         result = worker.remote(args.bundle)
     # Keep reservation until Modal's final usage receipt is reconciled, including startup.
     args.out.write_text(json.dumps(result, indent=2)+"\n")
@@ -101,4 +105,5 @@ if __name__ == "__main__":
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--attempt", required=True)
     p.add_argument("--seconds", type=int, default=900)
+    p.add_argument("--startup-reservation",type=float,choices=(.1,.5),default=.5)
     print(json.dumps(execute(p.parse_args()), indent=2))

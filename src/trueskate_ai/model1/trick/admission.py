@@ -241,8 +241,18 @@ def window_start(pts, onset: float, release: float, others, *, seed) -> int:
     return int(np.random.default_rng(seed).choice(starts))
 
 
-def encode_clips(original: Path, jobs) -> None:
-    """One decode of the original; each clip keeps the source frames and time base."""
+def encode_clips(original: Path, jobs, *, max_outputs=4) -> None:
+    """Bound encoder memory; every clip keeps exactly the source frames/time base.
+
+    Twenty parallel full-resolution x264 outputs used >4 GiB per FFmpeg process on
+    the laptop. Small groups trade repeated decoding for bounded memory.
+    """
+    if max_outputs < 1:
+        raise ValueError("positive encoder output bound required")
+    if len(jobs) > max_outputs:
+        for start in range(0, len(jobs), max_outputs):
+            encode_clips(original, jobs[start:start+max_outputs], max_outputs=max_outputs)
+        return
     filters = [f"[0:v]split={len(jobs)}" + "".join(f"[in{i}]" for i in range(len(jobs)))]
     for i, (start, _) in enumerate(jobs):
         filters.append(f"[in{i}]select=between(n\\,{start}\\,{start+FRAME_COUNT-1}),setpts=PTS-STARTPTS[out{i}]")

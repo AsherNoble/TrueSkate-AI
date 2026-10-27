@@ -56,6 +56,7 @@ def main():
     p.add_argument('--start-batch',type=int,default=1)
     p.add_argument('--max-batches',type=int,default=20)
     p.add_argument('--admit-existing',action='store_true')
+    p.add_argument('--admit-jobs',type=int,choices=(1,2),default=2)
     p.add_argument('--existing-batch')
     args=p.parse_args()
     from trueskate_ai.model1.trick.campaign import PARKS
@@ -78,7 +79,7 @@ def main():
         pending=remote_python(f"import json;from pathlib import Path;root=Path({str(REMOTE)!r});print(json.dumps([str(p.parent.relative_to(root)) for p in (root/'corpus').glob('*/recordings/*/execution.json') if not (p.parent/'admission.json').exists()]))")
         if len(pending)>4 or not pending:raise RuntimeError('unexpected unverified backlog; inspect before continuing')
         retrieved=time.monotonic();transfer_from(pending,args.evidence);retrieval_s=time.monotonic()-retrieved
-        with ProcessPoolExecutor(max_workers=2) as pool:
+        with ProcessPoolExecutor(max_workers=args.admit_jobs) as pool:
             results=list(pool.map(_admit_one,[str(args.evidence/p) for p in pending]))
         derived=[];admissions=[];expected={};originals={}
         for name,result in zip(pending,results):
