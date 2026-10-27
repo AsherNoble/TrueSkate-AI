@@ -70,6 +70,17 @@ Published prices checked 2026-10-27: https://modal.com/pricing .
 Benchmark reservations: $0.374832 compute + $0.50 startup/overhead; final billing not
 reconciled. Initial local decorator failure dispatched no cloud work and cost zero.
 Main training has not started; $7 Model 2 reserve untouched.
+Rerun with the training engine's deterministic settings: train 0.233 s/clip, validation
+0.096 s/clip, load 0.098 s/clip. 2,600 clips still fit ($14.07 with headroom); host RAM,
+not cost, is the binding limit. Reservation $0.374832 + $0.10 startup.
+
+Inbound batch p0-004: XR1's second minute (p0-d0-train-07) failed at recorder stop
+("Unable to locate XCTest screen recording"). Root tunnel was running; one stale
+attachment was removed with the documented `--delete xr1` cleanup (re-list: zero;
+`/wda/video` null). No original exists; the session takes a fresh minute. Because
+`tailscale ssh` exits 0 on remote failure, the coordinator went on to admission and
+crashed on the missing original. It now records such minutes as failed admissions,
+resumes a crashed batch without re-admitting, and continues only after a written diagnosis.
 
 ## Implementation and evidence
 
