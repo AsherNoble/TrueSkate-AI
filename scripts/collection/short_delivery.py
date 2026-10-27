@@ -18,13 +18,14 @@ sys.path.insert(0,str(ROOT/'src'))
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('mode',choices=('video','helper','retrieve'))
+    p.add_argument('mode',choices=('video','helper','retrieve','pilot'))
     p.add_argument('--root',type=Path,required=True)
     p.add_argument('--env-file',type=Path,default=Path('/Users/training-server/trueskate-ai/.env'))
     p.add_argument('--parent',type=Path,default=Path('/Users/training-server/trueskate-ai-runtime/tmp/RIG-BUSY-curved-recording'))
     p.add_argument('--helper-receipt',type=Path)
     p.add_argument('--ready-note')
     p.add_argument('--rig-ledger',type=Path)
+    p.add_argument('--minutes',type=int,default=3)
     p.add_argument('--devices',nargs='+',choices=('iPhone_XR','iPhone_XR2'),default=['iPhone_XR','iPhone_XR2'])
     args=p.parse_args()
     from trueskate_ai.model1.trick.live import require_rig
@@ -32,10 +33,10 @@ def main():
     from trueskate_ai.research.short_delivery.helper import dispatch,retrieve
     from trueskate_ai.research.short_delivery.video import capture
     require_rig()
-    if args.mode=='video' and not args.ready_note: p.error('operator Inbound confirmation required')
+    if args.mode in ('video','pilot') and not args.ready_note: p.error('operator Inbound confirmation required')
     targets=[(phone,port) for phone,port in (('iPhone_XR',14723),('iPhone_XR2',14726)) if phone in args.devices]
     bundle=None
-    if args.mode!='video':
+    if args.mode not in ('video','pilot'):
         if not args.helper_receipt: p.error('verified helper receipt required')
         receipt=json.loads(args.helper_receipt.read_text())
         if receipt.get('verified') is not True: p.error('signature verification required')
@@ -44,12 +45,13 @@ def main():
         for phone,_ in targets:
             print(json.dumps(retrieve(args.root/phone,env_file=args.env_file,device=phone,bundle=bundle)),flush=True)
         return
+    if args.mode=='pilot' and not 1<=args.minutes<=3:p.error('pilot is bounded to 1–3 minutes per phone')
     args.root.mkdir(parents=True,exist_ok=False)
     processes=[]; streams=[]
     began=time.monotonic()
     from trueskate_ai.model1.trick.campaign import RigLedger
     rig=RigLedger(args.rig_ledger or args.root.parent/'rig-budget.json')
-    cap=1800 if args.mode=='helper' else 300
+    cap=1800 if args.mode=='helper' else 600 if args.mode=='pilot' else 300
     for phone,_ in targets: rig.reserve(args.root.name+'-'+phone,phone,cap)
     try:
         with lease(args.parent,owner='M1-COMMAND-RECOVERY-20261027') as token:
@@ -73,9 +75,27 @@ def main():
                 for phone,port in targets:
                     kwargs=dict(root=args.root/phone,device=phone,parent=args.parent,token=token,
                                 env_file=args.env_file,appium_port=port)
-                    if args.mode=='video': kwargs['ready_note']=args.ready_note
-                    else: kwargs['bundle']=bundle
-                    jobs.append(pool.submit(capture if args.mode=='video' else dispatch,**kwargs))
+                    if args.mode=='pilot':
+                        def pilot(root,device,parent,token,env_file,appium_port):
+                            from trueskate_ai.model1.trick.ownership import device_resource
+                            from trueskate_ai.model1.trick.live import collect
+                            from trueskate_ai.model1.trick.schedule import plan_minute
+                            from trueskate_ai.model1.trick.campaign import sample_campaign_run
+                            # Explicit measured revisions; never rebuild the healthy unversioned XR2 WDA.
+                            revision='ae50404aac12d9f8c41f6c3fa8776e97975eaef5' if device=='iPhone_XR' else 'unversioned'
+                            with device_resource(parent,token,device):
+                                collect(root,minutes=args.minutes,env_file=env_file,appium_port=appium_port,
+                                    ready_note=args.ready_note,settings_note='Operator confirmed intended gameplay settings',
+                                    park='Skatepark: Inbound',device=device,revision=revision,
+                                    source_commit='command-recovery-pilot',first_run=1000000 if device=='iPhone_XR' else 1100000,
+                                    planner=lambda n:plan_minute(n,sampler=sample_campaign_run))
+                            (root/'DIAGNOSTIC-NOT-TRAINING').write_text('Throughput pilot; excluded from main corpus.\n')
+                            return str(root)
+                        jobs.append(pool.submit(pilot,**kwargs))
+                    else:
+                        if args.mode=='video': kwargs['ready_note']=args.ready_note
+                        else: kwargs['bundle']=bundle
+                        jobs.append(pool.submit(capture if args.mode=='video' else dispatch,**kwargs))
                 errors=[]
                 for job in jobs:
                     try: print(job.result(),flush=True)

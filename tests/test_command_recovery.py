@@ -139,9 +139,12 @@ def test_diagnostic_pattern_support_and_clock_binding():
     for i, ref in enumerate((True, False, True)):
         start = 100+i
         receipts.append(dict(reference=ref, block=0, host_start_epoch_s=start,
+                             host_start_monotonic_s=start,host_return_monotonic_s=start+.5,
                              host_return_epoch_s=start+.5, wda=dict(
-                                 request_entered=dict(epoch_s=start+10), request_finished=dict(epoch_s=start+10.4),
-                                 submitted_to_ios=dict(epoch_s=start+10.1))))
+                                 request_entered=dict(epoch_s=start+10,monotonic_s=start+10),
+                                 request_finished=dict(epoch_s=start+10.4,monotonic_s=start+10.4),
+                                 ios_completion_callback=dict(monotonic_s=start+10.3),
+                                 submitted_to_ios=dict(epoch_s=start+10.1,monotonic_s=start+10.1))))
         batches[i] = dict(events=[dict(kind='T',phase='B',ts=start+10.1)])
     bound = bind(receipts, dict(epoch=0, uptime=0), batches)
     assert bound[1]['direct_submission_epoch_s'] is None
@@ -254,3 +257,38 @@ def test_campaign_sampler_has_requested_mixture_and_legal_fast_commands():
             if run['kind']=='isolated_fast':
                 assert gesture.family in ('pop','flick') and gesture.times_ms[-1]<=200
     assert counts==dict(kickflip_shaped=40,isolated_fast=20,mixed=20)
+
+
+def test_freeze_campaign_preserves_assigned_whole_sessions_and_reports_shortfall(tmp_path,monkeypatch):
+    from trueskate_ai.model1.trick import campaign
+    root=tmp_path/'corpus';root.mkdir()
+    plan=[dict(s,root=s['session']) for s in campaign.sessions(2000)]
+    rows=[]
+    for s in plan:
+        for i in range(s['quota']):
+            folder=root/s['root']/str(i);folder.mkdir(parents=True)
+            identity=s['session']+str(i)
+            (folder/'meta.json').write_text(json.dumps(dict(strokes=[dict(payload_sha256=identity)])))
+            rows.append(dict(id=identity,root=s['root'],recording='m0001',sample_dir=str(folder.relative_to(root)),
+                             park=s['park'],device=s['device'],strokes=1,run=len(rows)))
+    assignment=tmp_path/'sessions.json';assignment.write_text(json.dumps(dict(total=2000,sessions=plan)))
+    monkeypatch.setattr(dataset,'clip_rows',lambda *a:(rows,[]))
+    manifest=campaign.freeze_campaign(root,assignment,tmp_path/'manifest.json')
+    assert manifest['counts']['validation']['clips']==300
+    assert all(len({r['split'] for r in manifest['samples'] if r['root']==s['root']})==1 for s in plan)
+    monkeypatch.setattr(dataset,'clip_rows',lambda *a:(rows[:-1],[]))
+    with pytest.raises(ValueError,match='shortfall'):
+        campaign.freeze_campaign(root,assignment,tmp_path/'incomplete.json')
+    assert not (tmp_path/'incomplete.json').exists()
+    assert not json.loads((tmp_path/'incomplete.quotas.json').read_text())['ready']
+
+
+def test_rig_budget_unknown_attempts_remain_charged(tmp_path):
+    from trueskate_ai.model1.trick.campaign import RigLedger
+    rig=RigLedger(tmp_path/'rig.json')
+    rig.reserve('unknown','iPhone_XR',28000)
+    with pytest.raises(ValueError,match='eight'):
+        rig.reserve('too-much','iPhone_XR',1000)
+    rig.reserve('other-phone','iPhone_XR2',1000)
+    rig.settle('unknown',60,receipt='recorded active time including retrieval')
+    rig.reserve('retry','iPhone_XR',1000)

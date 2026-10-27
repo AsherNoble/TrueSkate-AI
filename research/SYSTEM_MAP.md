@@ -57,12 +57,12 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Model 2** (September code, untrained; critical path for 2026-11-20).
-  - In: recent frames at 30 fps, quarter size (207×448), plus your last gestures.
-    Out: the next gestures.
-  - Trained on your play, labelled by Model 1 (`scripts/model2/`). The code
-    still uses the old 9-number gesture and a retired executor path, so it
-    needs adapting to timed multi-segment gestures and today's WDA path.
+- **Model 2**: working timed policy/checkpoints on retained, unmerged
+  `codex/scene-policy`; main's September policy remains legacy.
+  - Six recent RGB frames at 207×448 in; eight candidate complete gesture sequences
+    and initial waits out. The working baseline has live Varial/Pop shove-it landings.
+  - That branch owns its full implementation and evidence. This campaign imports only
+    its teacher interface and timed-sequence contract, preserving policy/checkpoints.
 
 ## Executors
 
@@ -99,7 +99,8 @@ phone records the video, and the known gesture becomes the label.
    frame. The two 125-clip trials are in; the 1,000-clip batch is next.
 2. **Trick Model 1 is rough.** MVP v0 finds the gestures and times them, but
    places them within the kickflip's 2% only 37% of the time (90% at 5%).
-3. **Model 2 is untrained.** Its live feed is measured: ~28 fps at quarter size.
+3. **Model 2 labels and learned paths need improvement.** Preserve the working
+   unmerged policy; this campaign improves its teacher before spending the $7 reserve.
 4. **Ground truth from your own play (parked).** A stock iPhone can't log
    touches; an Android phone is a last resort (2026-10-15).
 
@@ -110,9 +111,12 @@ phone records the video, and the known gesture becomes the label.
 - Model 1 ceiling $18; Model 2 reserve $7. Eight active hours per phone, finite batches.
 - L4/4 CPU/64 GiB benchmark: batch 4 fits (18.1 GB peak GPU); training 0.211 s/clip,
   validation decoding 0.089 s/clip. Collection throughput is still unmeasured.
-- Native helper profile renewed by operator; signing-key access from SSH unresolved.
-  Both phones confirmed in Inbound. Video preflight stopped before touches because
-  existing Appium disables session discovery; isolated owned transports are prepared.
+- Both Inbound videos pass native decoding/calibration (middle errors −5.0/−3.6 ms).
+  Operator: 6/8 OK; two XR2 trails end short. Command endpoints remain labels.
+- Both helpers complete 220 requests. XR1 core delivery clears; XR2 analysis is
+  rebinding the retained log on monotonic references after a 355 ms wall-clock jump.
+  Temporary Appium transports avoid changing healthy WDA. Clapperboard's four data
+  files were archived before its approved XR2 removal to free a helper install slot.
 - New corpus must be equal across the five approved parks and both phones, whole
   sessions split 70/15/15 before capture. No bulk collection or teacher promotion yet.
 - This unblocks command delivery → Model 1 labels → working Model 2 on retained

@@ -56,27 +56,30 @@ def bind(receipts, header, batches, *, tolerance_s=.05):
     """Ordered matching is admitted only with bracketing phone-clock reference events.
 
     Direct submission time stays None. Host receipts are not phone timestamps.
-    Reference WDA submission-to-native-begin offsets calibrate host receipt windows.
+    Reference WDA request windows bound host monotonic receipt windows; native reference
+    begins must also fall inside their instrumented submission/completion windows.
     Extra/missing batches invalidate binding; never silently shift subsequent requests.
     """
     order = sorted(batches)
     if len(order) != len(receipts):
         raise ValueError("missing/extra native batches: reconcile before analysis")
     begins, offsets = [], []
-    boot_epoch = header["epoch"]-header["uptime"]
     for receipt, number in zip(receipts, order):
         events = batches[number]["events"]
         begin = [e for e in events if e.get("kind") == "T" and e.get("phase") == "B"]
         if len(begin) != 1:
             raise ValueError("batch must have one begin")
-        begins.append(boot_epoch+begin[0]["ts"])
+        begins.append(begin[0]["ts"])
         if receipt["reference"]:
-            submitted = receipt["wda"]["submitted_to_ios"]["epoch_s"]
+            submitted = receipt["wda"]["submitted_to_ios"]["monotonic_s"]
+            completed = receipt["wda"]["ios_completion_callback"]["monotonic_s"]
+            if not submitted-tolerance_s <= begins[-1] <= completed+tolerance_s:
+                raise ValueError("native reference outside instrumented monotonic submission window")
             # Bound clock offset using the whole host RPC, without treating its
             # Appium/network latency as phone clock skew.
             offsets.append((receipt["block"],
-                receipt["wda"]["request_finished"]["epoch_s"]-receipt["host_return_epoch_s"],
-                receipt["wda"]["request_entered"]["epoch_s"]-receipt["host_start_epoch_s"]))
+                receipt["wda"]["request_finished"]["monotonic_s"]-receipt["host_return_monotonic_s"],
+                receipt["wda"]["request_entered"]["monotonic_s"]-receipt["host_start_monotonic_s"]))
     bound = []
     for receipt, number, began in zip(receipts, order, begins):
         refs = [o for o in offsets if o[0] == receipt["block"]]
@@ -85,12 +88,12 @@ def bind(receipts, header, batches, *, tolerance_s=.05):
         offset_lower, offset_upper = max(o[1] for o in refs), min(o[2] for o in refs)
         if offset_lower > offset_upper+tolerance_s:
             raise ValueError("reference clock offset bounds disagree")
-        lower = receipt["host_start_epoch_s"]+offset_lower-tolerance_s
-        upper = receipt["host_return_epoch_s"]+offset_upper+tolerance_s
+        lower = receipt["host_start_monotonic_s"]+offset_lower-tolerance_s
+        upper = receipt["host_return_monotonic_s"]+offset_upper+tolerance_s
         if not lower <= began <= upper:
             raise ValueError("ordered batch outside calibrated receipt window")
-        bound.append(dict(receipt, log_batch=number, native_begin_epoch_estimate=began,
-                          host_to_phone_epoch_offset_bounds_s=[offset_lower,offset_upper],
+        bound.append(dict(receipt, log_batch=number, native_begin_timestamp_s=began, native_begin_epoch_s=None,
+                          host_to_wda_monotonic_offset_bounds_s=[offset_lower,offset_upper],
                           direct_submission_epoch_s=None if not receipt["reference"] else
                           receipt["wda"]["submitted_to_ios"]["epoch_s"]))
     return bound
@@ -140,7 +143,11 @@ def analyze(receipts, header, batches):
                 or group["repeat_worst_normalized"] > .02
                 or group.get("worst_corner_endpoint_error", 1.) > .02):
             failures.append(name)
+    bases=[r["wda"]["request_entered"]["epoch_s"]-r["wda"]["request_entered"]["monotonic_s"]
+           for r in receipts if r["reference"]]
     return dict(rows=rows, groups=result, diagnose_before_bulk=failures,
+                reference_epoch_base_span_s=max(bases)-min(bases),
+                binding_clock="monotonic reference windows; wall-clock adjustments excluded",
                 limitations=["helper delivery is not True Skate ground truth",
                               "repeat profiles interpolate sparse native samples",
                               "stationary holds can have only begin/end samples",

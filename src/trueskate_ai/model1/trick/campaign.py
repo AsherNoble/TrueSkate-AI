@@ -171,12 +171,12 @@ def freeze_campaign(data_root, assignment_path, out, *, previous=None):
         raise ValueError('preassigned session quotas differ from campaign')
     mapping = {}
     for session in plan:
-        key = (session['root'], session['recording'])
+        key = session['root']
         if key in mapping: raise ValueError('a recording cannot belong to multiple sessions')
         mapping[key] = session
     rows, excluded = clip_rows(root, sorted({s['root'] for s in plan}))
     for row in rows:
-        session = mapping[(row['root'],row['recording'])]
+        session = mapping[row['root']]
         meta = json.loads((root/row['sample_dir']/'meta.json').read_text())
         row.update(session=session['session'], split=session['split'], campaign=True,
                    realization_id=digest([dict(payload=g['payload_sha256']) for g in meta['strokes']]),
