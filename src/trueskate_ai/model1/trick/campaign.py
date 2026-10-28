@@ -9,6 +9,10 @@ import os
 
 PARKS = ("Skatepark: Inbound", "SLS 2016 Newark", "SLS 2015: Super Crown",
          "SLS 2015: LosAngeles", "Macba")
+# Workshop batch for the fine-tune, user-approved 2026-10-28: the base corpus never saw the
+# park the expert footage and the old teacher come from.
+EXTENSION_PARKS = ("The Workshop",)
+COLLECTION_PARKS = PARKS + EXTENSION_PARKS
 DEVICES = ("iPhone_XR", "iPhone_XR2")
 SPLITS = (("train", 14), ("validation", 3), ("test", 3))
 # Published Modal rates checked 2026-10-27, https://modal.com/pricing.
@@ -110,6 +114,18 @@ def sessions(total):
                  split=split, quota=quota)
             for park, name in enumerate(PARKS) for device, phone in enumerate(DEVICES)
             for split, count in SPLITS for i in range(count)]
+
+
+def extension_sessions(park, first_index, quota=13):
+    """One extension park with the base layout (20 sessions per device, 70/15/15)."""
+    if park not in EXTENSION_PARKS:
+        raise ValueError("approved extension park required")
+    number = COLLECTION_PARKS.index(park)
+    rows = [dict(session=f"p{number}-d{device}-{split}-{i:02}", park=park, device=phone, split=split, quota=quota)
+            for device, phone in enumerate(DEVICES) for split, count in SPLITS for i in range(count)]
+    for offset, row in enumerate(rows):
+        row.update(root=row["session"], first_run=2000000 + (first_index + offset)*10001)
+    return rows
 
 
 def admit_quota(rows, plan, *, existing=()):

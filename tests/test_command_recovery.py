@@ -382,3 +382,15 @@ def test_endpoint_teacher_labels_use_validation_chosen_fit_tolerance():
     assert FIT_TOLERANCE < legacy[0]['fit_residual'] <= ENDPOINT_FIT_TOLERANCE
     assert 'model1_four_segment_fit_inadequate' in legacy[0]['flags']
     assert not any(f.startswith('compiler_invalid') or f == 'model1_four_segment_fit_inadequate' for f in new[0]['flags'])
+
+
+def test_workshop_extension_sessions_follow_the_base_layout_with_unique_runs():
+    from trueskate_ai.model1.trick.campaign import extension_sessions, sessions
+    base = sessions(2600)
+    extra = extension_sessions('The Workshop', len(base))
+    assert len(extra) == 40 and {s['park'] for s in extra} == {'The Workshop'}
+    assert [sum(s['split'] == split for s in extra) for split in ('train', 'validation', 'test')] == [28, 6, 6]
+    assert extra[0]['session'] == 'p5-d0-train-00' and extra[0]['first_run'] == 2000000 + 200*10001
+    assert len({s['first_run'] for s in extra}) == 40
+    with pytest.raises(ValueError):
+        extension_sessions('Macba', 200)

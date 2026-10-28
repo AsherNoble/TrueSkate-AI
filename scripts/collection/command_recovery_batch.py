@@ -28,7 +28,7 @@ def main():
     p.add_argument('--env-file',type=Path,default=Path('/Users/training-server/trueskate-ai/.env'))
     p.add_argument('--source-commit',required=True)
     args=p.parse_args()
-    from trueskate_ai.model1.trick.campaign import RigLedger,PARKS,sample_campaign_run
+    from trueskate_ai.model1.trick.campaign import RigLedger,COLLECTION_PARKS as PARKS,sample_campaign_run
     from trueskate_ai.model1.trick.live import require_rig,collect
     from trueskate_ai.model1.trick.ownership import lease,device_resource
     from trueskate_ai.model1.trick.schedule import plan_minute

@@ -59,7 +59,7 @@ def main():
     p.add_argument('--admit-jobs',type=int,choices=(1,2),default=2)
     p.add_argument('--existing-batch')
     args=p.parse_args()
-    from trueskate_ai.model1.trick.campaign import PARKS
+    from trueskate_ai.model1.trick.campaign import COLLECTION_PARKS as PARKS
     from trueskate_ai.model1.trick.admission import _admit_one
     if args.park not in PARKS or not 1<=args.max_batches<=20 or not args.evidence.is_absolute():
         p.error('exact approved park, absolute evidence and 1–20 finite batches required')
