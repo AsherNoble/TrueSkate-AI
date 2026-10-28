@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import math
 
-from trueskate_ai.data.control_hitboxes import segment_is_safe
+from trueskate_ai.data.usable_region import path_is_usable
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
 
 SCHEMA = "scene_sequence_v1"
@@ -49,10 +49,8 @@ def direct_payload(path: TimedWaypoints, size=SIZE):
     quantized = path.quantized(*size)
     normalized = tuple((x/size[0], y/size[1]) for x, y in quantized)
     for points in (path.points, normalized):
-        if any(not (.12 <= x < 1 and .12 <= y <= .88) for x, y in points):
-            raise ValueError("path outside usable bounds")
-        if any(not segment_is_safe(a, b) for a, b in zip(points, points[1:])):
-            raise ValueError("path intersects protected controls")
+        if not path_is_usable(points):
+            raise ValueError("path leaves the usable region")
     for i in range(len(quantized)-1):
         if path.points[i] != path.points[i+1] and quantized[i] == quantized[i+1]:
             raise ValueError("moving segment collapses after pixel quantization")

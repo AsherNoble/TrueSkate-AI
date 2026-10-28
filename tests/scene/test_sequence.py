@@ -25,11 +25,17 @@ def test_roundtrip_and_direct_payload_keeps_pauses():
     assert points[2]["duration_ms"] == 100
 
 
-@pytest.mark.parametrize("points", [((.5, .5), (.50001, .50001)), ((.13, .4), (.6, .5)),
-                                    ((1., .5), (.8, .5)), ((.1, .7), (.3, .7))])
-def test_reject_unsafe_and_collapsed(points):
+@pytest.mark.parametrize("points", [((.5, .5), (.50001, .50001)), ((.05, .3), (.3, .3)),
+                                    ((.5, .5), (.5, .95)), ((.5, .1), (.5, .5)), ((.02, .47), (.4, .2))])
+def test_reject_outside_usable_region_and_collapsed(points):
     with pytest.raises(ValueError):
         direct_payload(path(points, (0, 100)))
+
+
+@pytest.mark.parametrize("points", [((.13, .4), (.6, .5)), ((.1, .7), (.3, .7)), ((.089, .685), (.4, .6)),
+                                    ((.713, .882), (.5, .6)), ((1., .5), (.8, .5)), ((.02, .5), (.02, .9))])
+def test_accept_left_edge_and_bottom_strip(points):
+    direct_payload(path(points, (0, 100)))
 
 
 def test_general_capacity_and_duration_not_model1_training_limits():
