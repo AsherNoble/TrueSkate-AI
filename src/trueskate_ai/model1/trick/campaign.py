@@ -17,7 +17,7 @@ DEVICES = ("iPhone_XR", "iPhone_XR2")
 SPLITS = (("train", 14), ("validation", 3), ("test", 3))
 # Published Modal rates checked 2026-10-27, https://modal.com/pricing.
 USD_PER_SECOND = .000222+4*.0000131+64*.00000222
-LIMITS = dict(benchmark=1.5, main=20., overhead=1.5)  # main raised from $15 by the user, 2026-10-28
+LIMITS = dict(benchmark=1.5, main=21.6, overhead=1.5)  # user: $15 -> $20, then $7 for the Workshop fine-tune, 2026-10-28
 
 
 class Ledger:
