@@ -23,7 +23,7 @@ from trueskate_ai.model1.curved.contract import digest, save_json
 from trueskate_ai.model1.curved.training import atomic_checkpoint
 from .contract import SCHEMA
 from .dataset import TrickDataset, load_bundle
-from .decoder import LEVELS, decode, score_clip
+from .decoder import FIT_TOLERANCE, LEVELS, decode, score_clip
 from .model import (TrickModel, loss_function, initialize_endpoints, LEGACY_ARCHITECTURE,
                     ENDPOINT_ARCHITECTURE, COMMAND_TARGETS)
 
@@ -106,13 +106,13 @@ def selection_key(summary) -> tuple:
 
 
 @torch.no_grad()
-def predict(model, video, times, *, device) -> list[list[dict]]:
+def predict(model, video, times, *, device, fit_tolerance=FIT_TOLERANCE) -> list[list[dict]]:
     """Decoded gestures for a batch of 120-frame clips (uint8 video, clip times in seconds)."""
     model.eval()
     pred = model(video.to(device), times.to(device))
     values = {k: v.float().cpu().numpy() for k, v in pred.items() if k != "heatmap"}
     return [decode(values["xy"][i], values["contact"][i], values["down"][i], values["up"][i], times[i].numpy(),
-                    **{k: values[k][i] for k in ("down_xy", "up_xy") if k in values})
+                    fit_tolerance=fit_tolerance, **{k: values[k][i] for k in ("down_xy", "up_xy") if k in values})
             for i in range(len(video))]
 
 

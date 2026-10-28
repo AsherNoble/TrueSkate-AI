@@ -7,6 +7,9 @@ from .contract import MAX_SEGMENTS, MAX_GESTURE_MS, MAX_GESTURES, MIN_SEGMENT_MS
 
 LOGIT_LIMIT = 9.  # probabilities kept about 1e-4 away from 0 and 1
 FIT_TOLERANCE = .01  # curved v1's straight-segment tolerance, normalized screen units
+# Endpoint teacher: chosen on new validation only (2% pass 20.5% at .01, 43.0% at .02), capped
+# at the kickflip's 2% outcome tolerance (M1-COMMAND-RECOVERY-20261027).
+ENDPOINT_FIT_TOLERANCE = .02
 TIMING_TOLERANCE_S = 2/60  # ±2 frames at each end
 # Kickflip position-tolerance levels (KICKFLIP-TOLERANCE-20261015): every point moved this far,
 # Euclidean in normalized screen coordinates (x/414, y/896).
@@ -128,7 +131,7 @@ def sample(times, points, at) -> np.ndarray:
     return out
 
 
-def decode(xy, contact, down, up, times, *, down_xy=None, up_xy=None) -> list[dict]:
+def decode(xy, contact, down, up, times, *, down_xy=None, up_xy=None, fit_tolerance=FIT_TOLERANCE) -> list[dict]:
     """Timed gestures: touch-down and lift in clip seconds, points and ms since touch-down.
 
     Saved results keep model1_trick_v1's key names: onset_* is touch-down and release_* is
@@ -154,8 +157,8 @@ def decode(xy, contact, down, up, times, *, down_xy=None, up_xy=None) -> list[di
         if down_xy is not None:
             dense[0] = sample(times, down_xy, [onset])[0]
             dense[-1] = sample(times, up_xy, [release])[0]
-        indices, relative_ms, residual = fit_segments(grid, dense)
-        valid, failure = compiler_validity(dense[indices], relative_ms[indices], residual)
+        indices, relative_ms, residual = fit_segments(grid, dense, tolerance=fit_tolerance)
+        valid, failure = compiler_validity(dense[indices], relative_ms[indices], residual, tolerance=fit_tolerance)
         gestures.append(dict(onset_frame=a, release_frame=b, onset_s=onset, release_s=release,
                             points=dense[indices].tolist(), times_ms=relative_ms[indices].tolist(),
                             pieces=len(indices) - 1, fit_residual=residual,
@@ -164,11 +167,11 @@ def decode(xy, contact, down, up, times, *, down_xy=None, up_xy=None) -> list[di
     return gestures
 
 
-def compiler_validity(points, times_ms, residual):
+def compiler_validity(points, times_ms, residual, tolerance=FIT_TOLERANCE):
     """Reject unsupported fits and unsafe commands; never clip a prediction to pass."""
     from .contract import Gesture
     try:
-        if residual > FIT_TOLERANCE:
+        if residual > tolerance:
             raise ValueError("four-segment fit exceeds tolerance")
         family = "catch" if np.all(np.asarray(points) == points[0]) else "random"
         gesture = Gesture(tuple(map(tuple, points)), tuple(map(int, times_ms)), family)

@@ -367,3 +367,18 @@ def test_bounded_encoding_preserves_native_frames_and_exact_encoded_bytes(tmp_pa
     for (_,a),(_,b) in zip(whole,bounded):
         assert file_sha256(a)==file_sha256(b)
         assert len(probe_pts(a,recording=False))==120
+
+
+def test_endpoint_teacher_labels_use_validation_chosen_fit_tolerance():
+    from trueskate_ai.model2.scene import labelling
+    from trueskate_ai.model1.trick.decoder import ENDPOINT_FIT_TOLERANCE, FIT_TOLERANCE
+    times = np.arange(120)/60
+    xy = np.tile([.5, .5], (120, 1)); xy[30:36, 0] = .3 + .04*np.arange(6)
+    xy[30:36, 1] = .5 + .015*np.array([0, 1, -1, 1, -1, 0])  # wiggle between the two tolerances
+    signals = dict(times=times, xy=xy, contact=np.full(120, -6.), down=np.full(120, -6.), up=np.full(120, -6.))
+    signals['contact'][30:36] = 6; signals['down'][30] = 6; signals['up'][35] = 6
+    legacy = labelling.decode_recording(signals)
+    new = labelling.decode_recording(dict(signals, down_xy=xy, up_xy=xy))
+    assert FIT_TOLERANCE < legacy[0]['fit_residual'] <= ENDPOINT_FIT_TOLERANCE
+    assert 'model1_four_segment_fit_inadequate' in legacy[0]['flags']
+    assert not any(f.startswith('compiler_invalid') or f == 'model1_four_segment_fit_inadequate' for f in new[0]['flags'])

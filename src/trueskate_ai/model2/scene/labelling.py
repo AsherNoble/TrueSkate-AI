@@ -345,12 +345,13 @@ def decode_recording(signals):
         if "down_xy" in signals:
             dense[0] = sample(times, signals["down_xy"], [onset])[0]
             dense[-1] = sample(times, signals["up_xy"], [release])[0]
-        indices, relative, residual = fit_segments(grid, dense)
-        from trueskate_ai.model1.trick.decoder import compiler_validity
-        valid, failure = compiler_validity(dense[indices], relative[indices], residual)
+        from trueskate_ai.model1.trick.decoder import ENDPOINT_FIT_TOLERANCE, FIT_TOLERANCE, compiler_validity
+        tolerance = ENDPOINT_FIT_TOLERANCE if "down_xy" in signals else FIT_TOLERANCE
+        indices, relative, residual = fit_segments(grid, dense, tolerance=tolerance)
+        valid, failure = compiler_validity(dense[indices], relative[indices], residual, tolerance=tolerance)
         if "down_xy" in signals and not valid:
             flags.append("compiler_invalid: "+failure)
-        if residual > .01:
+        if residual > tolerance:
             flags.append("model1_four_segment_fit_inadequate")
         gestures.append(dict(onset_s=float(onset), release_s=float(release), flags=flags,
                              points=dense[indices].tolist(), times_ms=relative[indices].tolist(),
