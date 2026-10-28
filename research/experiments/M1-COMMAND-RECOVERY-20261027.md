@@ -1,7 +1,7 @@
 # Model 1 command recovery — 2026-10-27
 
 Question: can short WDA commands be learned reliably, then recovered within 2%?
-Result: validation 2% pass 2.1% → 20.5% (43% at a 2% fit); but expert-footage labels replay 0/4 vs old 2/2.
+Result: validation 2% pass 2.1% → 20.5% (43% at a 2% fit); on expert footage its labels land 1/6 vs old 6/6.
 Decision: new teacher adopted for WDA commands only; Model 2 keeps epoch-46 labels; $7 reserve unspent.
 Next: measure endpoint error on human footage; add own-play Workshop gestures to training if it lags.
 Link: expert video → Model 1 command labels → existing Model 2 → executor → landed trick.
@@ -150,13 +150,24 @@ expert episodes whose epoch-46 labels previously landed (attempt-003 Varial, -00
 | Kickflip control | landed |
 | 003 old labels ×2 | Varial Kickflip, landed 2/2 |
 | 003 new labels ×2 | Pop shove-it; 360 flip attempt upside down — 0/2 |
-| 008 / 019 new labels | refused before touch: push ends at x 0.089 / y 0.882, outside 0.12–0.88 |
-| 019 new labels | also a spurious one-frame contact between pop and flick |
+| 008 old ×2 | Laser flip (~270°), landed 2/2 |
+| 008 new ×2 | 360 flip attempt, Laser flip attempt, both upside down — 0/2 |
+| 019 old ×2 | Dolphin/Hard flip, landed 2/2 |
+| 019 new ×2 (one-frame touch removed) | flick missed the board (Pop shove-it); Varial kickflip landed — 1/2 |
+
+Totals: old 6/6 landed, new 1/6 (that one with an edit, and not the reference trick).
+008/019 first ran on the executor's coarse 0.12–0.88 rectangle and were refused before
+touch; they reran on the operator-approved usable region (scene-policy `8853ddca`):
+x 0.12–1 × y 0.12–0.90 plus x 0–0.12 × y 0.465–0.90. That region makes 22 of 33 refused
+gestures in Model 2's labels playable (episodes 70 → 81 of 95).
 
 New labels move gesture ends 2–8.5% from the old ones (003 flick end 8.5%); larger than
 the kickflip's 2% tolerance, so the outcome changes. The expert footage's own HUD shows
-360 Flip (003), Laser Flip (008) and Hard Flip (019) after these episodes [agent reading],
-so the old labels' Varial replays did not reproduce the expert's trick either.
+360 Flip (003), Laser Flip (008) and Hard Flip (019) after these episodes [agent reading];
+old labels reproduce 008 and 019 roughly, not 003 (Varial instead of 360 flip).
+The old model was trained only on Workshop trial clips; the new one on five other parks.
+Scored against today's XR1 Workshop WDA commands (16 gestures), the new model's flick ends
+err up to 10–23% (`replay/workshop-replay-scores.json`): park is a candidate cause.
 Relabel of all 68 expert recordings (`relabel-1/comparison.json`, model-to-model only):
 old 1,402 / new 1,358 gestures, 1,271 matched; start points differ p50 0.8%, ends p50 2.1%
 (53% of ends >2% apart). New vs old: fit residual over tolerance 76% (at 2%) vs 79% (at 1%),

@@ -9,8 +9,8 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-10-28 — New teacher fails on expert footage; Model 2 keeps the old labels
 
 - **Ran:** validation-only fit-threshold sweep (2% chosen); old/new relabel of all 68 expert recordings; XR1 Workshop paired replay of three previously landed expert references plus the kickflip control (~5 rig min).
-- **Result:** control landed. Ref 003: old labels Varial 2/2, new 0/2 (Pop shove-it; upside-down 360 attempt). Refs 008/019: new paths cross the executor's 0.12–0.88 bounds (019 also a spurious one-frame touch). New ends sit 2.1% (p50) from old; 76% of new gestures fail the 2% fit vs 34% on validation.
-- **Decision:** new teacher stays for WDA-command labelling only; no Model 2 relabel or spend. Next: endpoint error on human footage, then own-play training data if needed. [Record](experiments/M1-COMMAND-RECOVERY-20261027.md).
+- **Result:** control landed. Old labels landed 6/6 (Varial, Laser flip, Dolphin/Hard flip); new 1/6. New ends sit 2.1% (p50) from old; 76% of new gestures fail the 2% fit vs 34% on validation. Old model was trained only on the Workshop, the new one never saw it.
+- **Decision:** new teacher for WDA-command labelling only; Model 2 keeps epoch-46 labels, $7 unspent. Executor now uses the operator-approved usable region (22/33 refused Model 2 gestures playable). Next: propose a Workshop command batch plus fine-tune. [Record](experiments/M1-COMMAND-RECOVERY-20261027.md).
 
 ## 2026-10-28 — Endpoint Model 1 adopted: 10× the old teacher at 2%; a 1% fit rule now caps it
 

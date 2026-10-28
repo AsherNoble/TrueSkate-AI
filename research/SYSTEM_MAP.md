@@ -64,8 +64,8 @@ phone records the video, and the known gesture becomes the label.
   (old teacher on the same validation: 2%). Most failures are the decoder's 1%
   self-fit rule, not position: 54% are on time and within 2% everywhere;
   a 2% fit rule (chosen on validation) passes 43%. On your iPhone 11 expert
-  footage it does worse than the old model: its labels landed 0 of 4 replays
-  where the old ones landed 2 of 2, so Model 2 keeps the epoch-46 labels
+  footage it does worse than the old model: its labels landed 1 of 6 replays
+  where the old ones landed 6 of 6, so Model 2 keeps the epoch-46 labels
   ([record](experiments/M1-COMMAND-RECOVERY-20261027.md)).
 - **Model 2**: working timed policy/checkpoints on retained, unmerged
   `codex/scene-policy`; main's September policy remains legacy.
@@ -109,8 +109,9 @@ phone records the video, and the known gesture becomes the label.
    frame. The two 125-clip trials are in; the 1,000-clip batch is next.
 2. **Model 1 labels of human play.** Command Model 1's labels of your expert
    footage are messier than on its validation clips and replay worse; ends move
-   2–8.5% from the old labels. Cause unknown: Workshop is not a training park,
-   the footage is iPhone 11, and the gestures are human-chosen.
+   2–8.5% from the old labels. Leading candidate: it never trained on the
+   Workshop (the old model trained only there); it also errs on XR1 Workshop
+   WDA replays. iPhone 11 footage and human gestures are untested factors.
 3. **Model 2 labels and learned paths need improvement.** Preserve the working
    unmerged policy; this campaign improves its teacher before spending the $7 reserve.
 4. **Ground truth from your own play (parked).** A stock iPhone can't log
@@ -131,8 +132,8 @@ phone records the video, and the known gesture becomes the label.
 
 ## Next experiments (approved; current order)
 
-1. Separate the causes offline: score both teachers on today's XR1 Workshop
-   replays, whose WDA commands are known (park vs. human/iPhone 11 footage).
+1. Proposal pending: one Workshop batch of the command collection plus a short
+   fine-tune of command Model 1, then repeat the paired replay.
 2. Known-working executor control and paired old/new teacher replay on successful
    expert references. Keep replays outside training; operator judges the outcome.
 3. Small opt-in relabeling comparison for the working Model 2. Preserve existing
