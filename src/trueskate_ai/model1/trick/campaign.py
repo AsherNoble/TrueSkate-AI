@@ -180,7 +180,7 @@ def freeze_campaign(data_root, assignment_path, out, *, previous=None):
     from trueskate_ai.model1.curved.contract import digest, save_json
     root = Path(data_root)
     assignment = json.loads(Path(assignment_path).read_text())
-    plan = assignment['sessions']
+    plan = [s for s in assignment['sessions'] if s['park'] in PARKS]  # extensions: extend_campaign
     total = assignment['total']
     expected = sessions(total)
     if [{k:s[k] for k in expected[0]} for s in plan] != expected:
@@ -217,6 +217,47 @@ def freeze_campaign(data_root, assignment_path, out, *, previous=None):
                     excluded=excluded,samples=all_rows)
     manifest['sha256']=digest(manifest)
     verify_manifest(manifest); save_json(Path(out),manifest)
+    return manifest
+
+
+def extend_campaign(data_root, assignment_path, previous, out, *, park):
+    """Previous balanced manifest verbatim plus one extension park's preassigned sessions."""
+    from .dataset import clip_rows, verify_manifest, SPLITS as PARTITIONS
+    from trueskate_ai.model1.curved.contract import digest, save_json
+    root = Path(data_root)
+    assignment = json.loads(Path(assignment_path).read_text())
+    old_manifest = verify_manifest(json.loads(Path(previous).read_text()))
+    if old_manifest['data_root'] != root.resolve().name:
+        raise ValueError('old and new manifest data roots differ')
+    plan = [s for s in assignment['sessions'] if s['park'] == park]
+    first = next(i for i, s in enumerate(assignment['sessions']) if s['park'] == park)
+    if plan != extension_sessions(park, first):
+        raise ValueError('preassigned extension sessions differ')
+    mapping = {s['root']: s for s in plan}
+    rows, excluded = clip_rows(root, sorted(mapping))
+    for row in rows:
+        session = mapping[row['root']]
+        meta = json.loads((root/row['sample_dir']/'meta.json').read_text())
+        row.update(session=session['session'], split=session['split'], campaign=True,
+                   realization_id=digest([dict(payload=g['payload_sha256']) for g in meta['strokes']]),
+                   group=session['session'])
+    old = old_manifest['samples']
+    result = admit_quota(rows, plan, existing=[r for r in old if 'realization_id' in r])
+    total = old_manifest['campaign_total'] + sum(s['quota'] for s in plan)
+    save_json(Path(out).with_suffix('.quotas.json'), dict(total=total, park=park, excluded=excluded,
+              surplus=[r['id'] for r in result['surplus']], shortfall=result['shortfall'], ready=result['ready']))
+    if not result['ready']:
+        raise ValueError('quota shortfall; fine-tune withheld; see quotas report')
+    all_rows = old + result['accepted']
+    parks = list(old_manifest.get('parks', PARKS)) + [park]
+    manifest = dict(old_manifest, roots=sorted({r['root'] for r in all_rows}), campaign_total=total, parks=parks,
+                    previous_manifest=old_manifest['sha256'], excluded=old_manifest['excluded']+excluded,
+                    counts={s: dict(clips=sum(r['split'] == s for r in all_rows),
+                                    strokes=sum(r['strokes'] for r in all_rows if r['split'] == s)) for s in PARTITIONS},
+                    samples=all_rows)
+    manifest.pop('sha256')
+    manifest['sha256'] = digest(manifest)
+    verify_manifest(manifest); save_json(Path(out), manifest)
     return manifest
 
 

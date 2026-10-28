@@ -17,8 +17,8 @@ def compare(bundle, out, *, legacy, candidate, device='cpu'):
     if manifest.get('campaign_total',0)<2000:
         raise ValueError('new balanced campaign bundle required')
     validation=TrickDataset(bundle,'validation',campaign_only=True)
-    if set(r['park'] for r in validation.rows)!=set(PARKS):
-        raise ValueError('all five new validation parks required')
+    if set(r['park'] for r in validation.rows)!=set(manifest.get('parks',PARKS)):
+        raise ValueError('every campaign park required in validation')
     payload=torch.load(candidate,map_location='cpu',weights_only=False)
     if payload['config']['identity']['bundle']!=index['sha256']:
         raise ValueError('candidate belongs to another corpus')

@@ -96,6 +96,9 @@ def initialize_endpoints(model, state):
     if not model.endpoints:
         raise ValueError("endpoint architecture required")
     expanded = dict(state)
+    if any(k.startswith("down_position.") for k in state):  # Fine-tuning an endpoint teacher keeps its heads.
+        model.load_state_dict(state)
+        return
     for name in ("down", "up"):
         expanded.update({name+"_position."+k[len("position."):]: v.clone()
                          for k, v in state.items() if k.startswith("position.")})

@@ -19,6 +19,9 @@ def main():
     quote.add_argument('--remaining-main-usd',type=float,default=15)
     freeze=sub.add_parser('freeze')
     for name in ('corpus','assignment','out'):freeze.add_argument('--'+name,type=Path,required=True)
+    extend=sub.add_parser('extend')
+    for name in ('corpus','assignment','previous','out'):extend.add_argument('--'+name,type=Path,required=True)
+    extend.add_argument('--park',required=True)
     args=p.parse_args()
     if args.mode=='plan':
         result=dict(total=args.total,created_epoch_s=time.time(),settings_note=args.settings_note,
@@ -31,6 +34,10 @@ def main():
         print(json.dumps(size_corpus(Benchmark(**{k:raw[k] for k in Benchmark.__dataclass_fields__}),
             usable_clips_per_phone_s=args.usable_clips_per_phone_s,
             remaining_phone_s=args.remaining_phone_seconds,remaining_main_usd=args.remaining_main_usd),indent=2))
+    elif args.mode=='extend':
+        from trueskate_ai.model1.trick.campaign import extend_campaign
+        result=extend_campaign(args.corpus,args.assignment,args.previous,args.out,park=args.park)
+        print(json.dumps(dict(sha256=result['sha256'],counts=result['counts'],parks=result['parks'])))
     else:
         result=freeze_campaign(args.corpus,args.assignment,args.out)
         print(json.dumps(dict(sha256=result['sha256'],counts=result['counts'])))

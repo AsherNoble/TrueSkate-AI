@@ -394,3 +394,14 @@ def test_workshop_extension_sessions_follow_the_base_layout_with_unique_runs():
     assert len({s['first_run'] for s in extra}) == 40
     with pytest.raises(ValueError):
         extension_sessions('Macba', 200)
+
+
+def test_fine_tuning_an_endpoint_teacher_keeps_its_trained_endpoint_heads():
+    torch.manual_seed(0)
+    teacher = TrickModel(8, endpoints=True)
+    for parameter in teacher.parameters():
+        parameter.data.normal_()
+    student = TrickModel(8, endpoints=True)
+    initialize_endpoints(student, teacher.state_dict())
+    for key, value in teacher.state_dict().items():
+        assert torch.equal(student.state_dict()[key], value), key
