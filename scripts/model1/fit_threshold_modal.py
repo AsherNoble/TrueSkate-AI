@@ -1,4 +1,4 @@
-"""Re-score the adopted teacher on NEW validation at several decoder fit tolerances.
+"""Re-score endpoint teachers on NEW validation at several decoder fit tolerances.
 
 Runs the network once per clip and decodes the same outputs at each tolerance.
 Validation only: the test split is never loaded. Charged to the campaign ledger.
@@ -23,42 +23,46 @@ def execute(args):
         .env({'PYTHONPATH':'/root/src'})
         .add_local_dir(str(ROOT/'src/trueskate_ai'),remote_path='/root/src/trueskate_ai'))
     data=modal.Volume.from_name('trueskate-trick-model1');models=modal.Volume.from_name('trueskate-models')
-    @app.function(image=image,gpu='L4',cpu=(4,4),memory=(32768,32768),timeout=1200,serialized=True,
+    @app.function(image=image,gpu='L4',cpu=(4,4),memory=(32768,32768),timeout=2400,serialized=True,
                   retries=0,max_containers=1,scaledown_window=2,volumes={'/data':data,'/models':models})
-    def worker(bundle_hash,run):
+    def worker(bundle_hash,run,checkpoints,name):
         import torch
         from torch.utils.data import DataLoader
         from trueskate_ai.model1.trick.dataset import TrickDataset
         from trueskate_ai.model1.trick.decoder import decode, score_clip
         from trueskate_ai.model1.trick.training import load_model, summarize, duration_bin
         out=Path('/models/command-recovery')/run
-        model=load_model(out/'validated-teacher.pt',device='cuda');model.eval()
         dataset=TrickDataset(Path('/data')/bundle_hash,'validation',campaign_only=True)
-        rows={t:[] for t in TOLERANCES}
-        with torch.no_grad():
-            for batch in DataLoader(dataset,batch_size=4,shuffle=False,num_workers=0):
-                pred=model(batch['video'].to('cuda'),batch['times'].to('cuda'))
-                values={k:v.float().cpu().numpy() for k,v in pred.items() if k!='heatmap'}
-                for i,index in enumerate(batch['index'].tolist()):
-                    row=dataset.rows[index]
-                    for t in TOLERANCES:
-                        gestures=decode(values['xy'][i],values['contact'][i],values['down'][i],values['up'][i],
-                                        batch['times'][i].numpy(),down_xy=values['down_xy'][i],up_xy=values['up_xy'][i],fit_tolerance=t)
-                        score=score_clip(gestures,dataset.meta[index])
-                        for s in score['strokes']:s['duration_bin']=duration_bin(s['duration_ms'])
-                        rows[t].append(dict(id=row['id'],device=row['device'],park=row.get('park','unknown'),
-                                            recording=row['recording'],run=row['run'],prediction=gestures,**score))
-        result={f'{t:g}':summarize(rows[t]) for t in TOLERANCES}
-        (out/'fit-threshold-validation.json').write_text(json.dumps(result,indent=1));models.commit()
-        return result
+        results={}
+        for checkpoint in checkpoints:
+          model=load_model(Path('/models')/checkpoint,device='cuda');model.eval()
+          rows={t:[] for t in TOLERANCES}
+          with torch.no_grad():
+              for batch in DataLoader(dataset,batch_size=4,shuffle=False,num_workers=0):
+                  pred=model(batch['video'].to('cuda'),batch['times'].to('cuda'))
+                  values={k:v.float().cpu().numpy() for k,v in pred.items() if k!='heatmap'}
+                  for i,index in enumerate(batch['index'].tolist()):
+                      row=dataset.rows[index]
+                      for t in TOLERANCES:
+                          gestures=decode(values['xy'][i],values['contact'][i],values['down'][i],values['up'][i],
+                                          batch['times'][i].numpy(),down_xy=values['down_xy'][i],up_xy=values['up_xy'][i],fit_tolerance=t)
+                          score=score_clip(gestures,dataset.meta[index])
+                          for s in score['strokes']:s['duration_bin']=duration_bin(s['duration_ms'])
+                          rows[t].append(dict(id=row['id'],device=row['device'],park=row.get('park','unknown'),
+                                              recording=row['recording'],run=row['run'],prediction=gestures,**score))
+          results[checkpoint]={f'{t:g}':summarize(rows[t]) for t in TOLERANCES}
+        (out/name).write_text(json.dumps(results,indent=1));models.commit()
+        return results
     with modal.enable_output(),app.run():
-        return worker.remote(args.bundle,args.run)
+        return worker.remote(args.bundle,args.run,args.checkpoint,args.name)
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('run','bundle','attempt'):p.add_argument('--'+name,required=True)
     p.add_argument('--ledger',type=Path,required=True)
-    result=execute(p.parse_args())
-    for t,s in result.items():
-        print(t,json.dumps({k:s[k] for k in ('gesture_pass_0.02','gesture_pass_0.05','clip_pass_0.02','equal_park_pass_0.02','compiler_validity','timing_pass','count_accuracy')}))
+    p.add_argument('--checkpoint',action='append',required=True,help='models-volume path; repeatable')
+    p.add_argument('--name',default='fit-threshold-validation.json')
+    for checkpoint,result in execute(p.parse_args()).items():
+      for t,s in result.items():
+        print(checkpoint,t,json.dumps({k:s[k] for k in ('gesture_pass_0.02','gesture_pass_0.05','clip_pass_0.02','equal_park_pass_0.02','compiler_validity','timing_pass','count_accuracy')}))
