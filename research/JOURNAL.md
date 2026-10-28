@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-28 — Endpoint Model 1 adopted: 10× the old teacher at 2%; a 1% fit rule now caps it
+
+- **Ran:** `m1-command-recovery-v1` main-1, 60 epochs on one L4 (8.1 h, $13.49 billed); preset comparison vs MVP epoch 46 on the new validation; new test scored once.
+- **Result:** validation 2% gesture pass 2.1% → 20.5%, timing 59% → 95%, count 67% → 97%, pop/flick endpoint bias 9.1/7.1% → 1.2/0.4%. Adopted. Test: 23.9% at 2%, 95.5% timing, 97% count. 75% of gestures fail only the decoder's 1% self-fit rule; ignoring it, 54% of test gestures are on time and within 2%.
+- **Decision:** new teacher replaces epoch 46. Next: pick the fit threshold on validation (2% keeps 45% vs 20% passing), then the paired replay and Model 2 relabel. [Record](experiments/M1-COMMAND-RECOVERY-20261027.md).
+
 ## 2026-10-28 — Balanced 2,600-clip command corpus collected; main run launched
 
 - **Ran:** 5 parks × 2 XRs × 40 preassigned sessions over ~6.5 h per phone; laptop admission; Macba reached by agent-driven menu navigation (screenshot-verified).
@@ -348,20 +354,3 @@ them. Link a record only when one exists. Current state lives in
   positions brightened each time. The sender and deployed WDA event builder
   retain all eight paths; the limiting downstream layer remains unknown.
   [Record](experiments/M1-MULTITAP8-20260925.md).
-
-## 2026-09-25 — Draft corpus timing screen
-
-- A per-clip anchor-error screen (opt-in in the cohort builder) keeps 12,628 or
-  12,517 of 13,592 replacement clips at rate thresholds 0.002 or 0.0008.
-  Red-team: 0.002 hides up to ~3-frame errors in 74 kept LA clips, so it is not
-  recommended. Los Angeles falls below its 1,261 target, so ~320 raw LA clips
-  must be recollected. A sealed LA-only blind mid-band check is prepared, not
-  labelled. [Record](experiments/M1-SCREEN-DRAFT-20260925.md).
-
-## 2026-09-25 — 91-touch XR2 grid probe
-
-- Three isolated recordings captured a 7 × 13, 50-point grid command. WDA
-  returned success and gameplay remained visible, but a frame check found
-  only five requested positions brightening in each recording. The full grid
-  was not delivered visibly; command duration varied from 7.6 to 30.5 s.
-  [Record](experiments/M1-MULTITAP91-20260925.md).

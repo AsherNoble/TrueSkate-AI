@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-10-27. Read this page first: what we're building, how the parts
+Updated 2026-10-28. Read this page first: what we're building, how the parts
 connect, what's blocking and the decision in front of you. Numbers link to their
 records; `[unsure]` marks the unchecked; unmerged work is named in plain text.
 
@@ -57,6 +57,13 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
+- **Command Model 1** (trained 2026-10-28, adopted; replaces MVP epoch 46 as teacher):
+  same input, plus heads for the touch-down and lift points. Trained on 2,600
+  short WDA commands, equal across five parks and both XRs. On new test gestures:
+  95% on time, 97% right count, mean path error 1.3%; 24% pass the full 2% bar
+  (old teacher on the same validation: 2%). Most failures are the decoder's 1%
+  self-fit rule, not position: 54% are on time and within 2% everywhere
+  ([record](experiments/M1-COMMAND-RECOVERY-20261027.md)).
 - **Model 2**: working timed policy/checkpoints on retained, unmerged
   `codex/scene-policy`; main's September policy remains legacy.
   - Six recent RGB frames at 207×448 in; eight candidate complete gesture sequences
@@ -97,31 +104,22 @@ phone records the video, and the known gesture becomes the label.
    ([kickflip](experiments/KICKFLIP-REPEATABILITY-20261009.md)). Both
    Model 1 training sets start at 0.30 s. Trick models read every 60 Hz
    frame. The two 125-clip trials are in; the 1,000-clip batch is next.
-2. **Trick Model 1 is rough.** MVP v0 finds the gestures and times them, but
-   places them within the kickflip's 2% only 37% of the time (90% at 5%).
+2. **Model 1's 1% fit rule caps its labels.** Command Model 1 places half its
+   gestures within 2%, but the decoder rejects three quarters because their
+   1–4 segment summary strays over 1% from the model's own track.
 3. **Model 2 labels and learned paths need improvement.** Preserve the working
    unmerged policy; this campaign improves its teacher before spending the $7 reserve.
 4. **Ground truth from your own play (parked).** A stock iPhone can't log
    touches; an Android phone is a last resort (2026-10-15).
 
-## Approved command-recovery campaign (unmerged)
+## Command-recovery campaign (unmerged, done)
 
-- Branch `codex/model1-command-recovery`: direct-route helper/video diagnostics,
-  endpoint heads (`down_xy`, `up_xy`) and opt-in teacher interface. Legacy stays default.
-- Model 1 ceiling $18; Model 2 reserve $7. Eight active hours per phone, finite batches.
-- L4/4 CPU/64 GiB benchmark: batch 4 fits (18.1 GB peak GPU); training 0.211 s/clip,
-  validation decoding 0.089 s/clip. Collection throughput is still unmeasured.
-- Both Inbound videos pass native decoding/calibration (middle errors −5.0/−3.6 ms).
-  Operator: 6/8 OK; two XR2 trails end short. Command endpoints remain labels.
-- Both helpers complete 220 requests and clear core delivery: worst repeat deviation
-  ≤0.362%. XR2's ~359 ms wall-clock jump is excluded using monotonic references.
-  Temporary Appium transports avoid changing healthy WDA. Clapperboard's four data
-  files were archived before its approved XR2 removal to free a helper install slot.
-- New corpus must be equal across the five approved parks and both phones, whole
-  sessions split 70/15/15 before capture. No bulk collection or teacher promotion yet.
-- This unblocks command delivery → Model 1 labels → working Model 2 on retained
-  `codex/scene-policy`; its policy/checkpoint are preserved. Next: finish delivery
-  throughput admission, then size the corpus from remaining funds.
+- Branch `model1-command-recovery`: endpoint heads, delivery diagnostics, campaign
+  ledgers and agent menu navigation. 2,600 clips, 5 parks × 2 XRs, ~6.5 rig-h/phone.
+- Main run $13.49 of a $20 cap; Model 1 total ~$13.9 of $23; $7 Model 2 reserve untouched.
+- Adopted by the preset rule. Checkpoint `validated-teacher.pt` on the `trueskate-models`
+  volume; legacy teacher stays loadable.
+
 ## Open decisions
 
 - **Curved v1's 95/100 data gate:** keep it, change it or drop it. You're
@@ -129,9 +127,8 @@ phone records the video, and the known gesture becomes the label.
 
 ## Next experiments (approved; current order)
 
-1. Command recovery campaign: complete delivery/throughput checks, then the cost-sized
-   equal-park corpus and endpoint-head training. Retain old teacher unless validation
-   gains ≥5 points at 2%, reduces endpoint bias and loses ≤2 points on timing/count.
+1. Fit threshold for the decoder, chosen on validation only (quick, ~$0.10 if
+   re-decoding is needed): 2% keeps 45% passing vs 20% at 1%, of which 67% are right.
 2. Known-working executor control and paired old/new teacher replay on successful
    expert references. Keep replays outside training; operator judges the outcome.
 3. Small opt-in relabeling comparison for the working Model 2. Preserve existing

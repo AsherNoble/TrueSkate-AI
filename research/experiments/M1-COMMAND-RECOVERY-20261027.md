@@ -1,9 +1,9 @@
 # Model 1 command recovery — 2026-10-27
 
 Question: can short WDA commands be learned reliably, then recovered within 2%?
-Result: native delivery is repeatable on both phones; endpoint model/tools built; 117/117 throughput clips admitted.
-Decision: preserve command targets and old teacher; collect the measured 2,600-clip balanced corpus; preserve the old teacher until validation comparison.
-Next: collect equal parks/devices, train and compare on new validation.
+Result: endpoint Model 1 on 2,600 equal-park clips: validation 2% pass 2.1% → 20.5%, test 23.9%; adopted.
+Decision: new teacher replaces MVP epoch 46; the 1% self-fit rule, not path error, now caps the pass rate.
+Next: choose the fit threshold on validation, paired replay, then Model 2 relabel with the $7 reserve.
 Link: expert video → Model 1 command labels → existing Model 2 → executor → landed trick.
 
 ## Approved limits
@@ -99,6 +99,39 @@ Collection complete 2026-10-28: all five parks 40/40 sessions; manifest
 Macba ×3 XR1; none in the first three parks) were diagnosed and re-recorded.
 Macba was reached by agent menu navigation (`agent-menu/run-2`). Bundle `7cc7975d…`;
 main run `m1-command-recovery-v1`, attempt `main-1`, detached, 48,000 s cap.
+
+## Main run result (2026-10-28)
+
+Run `m1-command-recovery-v1`, attempt `main-1`: 60 epochs × ~486 s on one L4, $13.49 billed
+(`modal billing report`; ledger settled). Selected checkpoint epoch 60 (`e179318b…`), chosen on
+validation 2% pass (20.5%; epoch 26 and 53 reached 18.6%, the metric swings 8–20% between epochs).
+
+| Validation, 390 clips / 748 gestures | Old (epoch 46) | New (epoch 60) | New test, once |
+|---|---:|---:|---:|
+| Gesture pass at 2% / 5% | 2.1% / 8.0% | 20.5% / 24.2% | 23.9% / 29.5% |
+| Clip pass at 2% | 0.8% | 10.0% | 12.6% |
+| Timing (±2 frames both ends) | 59.0% | 94.9% | 95.5% |
+| Count accuracy | 66.9% | 97.2% | 97.2% |
+| Mean path error | 8.2% | 1.3% | 1.3% |
+| Endpoint bias pop / flick | 9.1% / 7.1% | 1.2% / 0.4% | 1.2% / 0.4% |
+| Onset / release mean abs error | 26 / 19 ms | 6.2 / 6.8 ms | 6.6 / 7.0 ms |
+
+Adoption rule met (+18.4 pp, bias reduced, timing/count up). Strata, new model, 2% pass:
+validation parks Inbound 11%, Newark 18%, Super Crown 23%, LosAngeles 21%, Macba 28%;
+test parks 26/24/22/12/36%; XR1 19–23%, XR2 22–25%. Test families: catch 49%, pop 29%,
+push 20%, flick 19%, random 4%. Inbound's validation timing (91%) is lowest.
+
+The pass rate is capped by the decoder, not path accuracy. A gesture passes only if its
+1–4 segment fit stays within 1% (`FIT_TOLERANCE`, curved v1's rule) of the model's own
+per-frame track; 551/739 validation and 514/735 test predictions fail that alone. Path
+error is scored on the fitted path that would be executed: 50.5% of validation and 54.4% of
+test gestures are on time and within 2% everywhere. On 156 single-gesture validation clips,
+the fit threshold trades as: 1% → 20% pass (84% of kept gestures correct); 1.5% → 36%;
+2% → 45% (67%); none → 49% (50%). Thresholds were examined on validation only; the test
+numbers above stay as scored under the 1% rule.
+
+Results: evidence `results/comparison.json`, `results/new-test-results.json`; checkpoint
+`trueskate-models:/command-recovery/m1-command-recovery-v1/validated-teacher.pt`.
 
 ## Implementation and evidence
 
