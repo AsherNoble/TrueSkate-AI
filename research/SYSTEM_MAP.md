@@ -57,12 +57,15 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Command Model 1** (trained 2026-10-28, adopted; replaces MVP epoch 46 as teacher):
+- **Command Model 1** (trained 2026-10-28; adopted for WDA-played gestures only):
   same input, plus heads for the touch-down and lift points. Trained on 2,600
   short WDA commands, equal across five parks and both XRs. On new test gestures:
   95% on time, 97% right count, mean path error 1.3%; 24% pass the full 2% bar
   (old teacher on the same validation: 2%). Most failures are the decoder's 1%
-  self-fit rule, not position: 54% are on time and within 2% everywhere
+  self-fit rule, not position: 54% are on time and within 2% everywhere;
+  a 2% fit rule (chosen on validation) passes 43%. On your iPhone 11 expert
+  footage it does worse than the old model: its labels landed 0 of 4 replays
+  where the old ones landed 2 of 2, so Model 2 keeps the epoch-46 labels
   ([record](experiments/M1-COMMAND-RECOVERY-20261027.md)).
 - **Model 2**: working timed policy/checkpoints on retained, unmerged
   `codex/scene-policy`; main's September policy remains legacy.
@@ -104,9 +107,9 @@ phone records the video, and the known gesture becomes the label.
    ([kickflip](experiments/KICKFLIP-REPEATABILITY-20261009.md)). Both
    Model 1 training sets start at 0.30 s. Trick models read every 60 Hz
    frame. The two 125-clip trials are in; the 1,000-clip batch is next.
-2. **Model 1's 1% fit rule caps its labels.** Command Model 1 places half its
-   gestures within 2%, but the decoder rejects three quarters because their
-   1–4 segment summary strays over 1% from the model's own track.
+2. **Model 1 labels of human play.** Command Model 1 is accurate on WDA-played
+   gestures but not on your finger's trail: ends move 2–8.5% from the old
+   labels and replays fail. The old labels land some tricks, not always yours.
 3. **Model 2 labels and learned paths need improvement.** Preserve the working
    unmerged policy; this campaign improves its teacher before spending the $7 reserve.
 4. **Ground truth from your own play (parked).** A stock iPhone can't log
@@ -118,7 +121,7 @@ phone records the video, and the known gesture becomes the label.
   ledgers and agent menu navigation. 2,600 clips, 5 parks × 2 XRs, ~6.5 rig-h/phone.
 - Main run $13.49 of a $20 cap; Model 1 total ~$13.9 of $23; $7 Model 2 reserve untouched.
 - Adopted by the preset rule. Checkpoint `validated-teacher.pt` on the `trueskate-models`
-  volume; legacy teacher stays loadable.
+  volume; legacy teacher stays loadable and remains Model 2's default.
 
 ## Open decisions
 
@@ -127,8 +130,9 @@ phone records the video, and the known gesture becomes the label.
 
 ## Next experiments (approved; current order)
 
-1. Fit threshold for the decoder, chosen on validation only (quick, ~$0.10 if
-   re-decoding is needed): 2% keeps 45% passing vs 20% at 1%, of which 67% are right.
+1. Measure each teacher's end-point error against the visible finger trail on
+   your expert footage (offline). If the new one lags, add own-play Workshop
+   gestures to Model 1's training before any Model 2 relabel.
 2. Known-working executor control and paired old/new teacher replay on successful
    expert references. Keep replays outside training; operator judges the outcome.
 3. Small opt-in relabeling comparison for the working Model 2. Preserve existing

@@ -1,9 +1,9 @@
 # Model 1 command recovery — 2026-10-27
 
 Question: can short WDA commands be learned reliably, then recovered within 2%?
-Result: endpoint Model 1 on 2,600 equal-park clips: validation 2% pass 2.1% → 20.5%, test 23.9%; adopted.
-Decision: new teacher replaces MVP epoch 46; the 1% self-fit rule, not path error, now caps the pass rate.
-Next: choose the fit threshold on validation, paired replay, then Model 2 relabel with the $7 reserve.
+Result: validation 2% pass 2.1% → 20.5% (43% at a 2% fit); but expert-footage labels replay 0/4 vs old 2/2.
+Decision: new teacher adopted for WDA commands only; Model 2 keeps epoch-46 labels; $7 reserve unspent.
+Next: measure endpoint error on human footage; add own-play Workshop gestures to training if it lags.
 Link: expert video → Model 1 command labels → existing Model 2 → executor → landed trick.
 
 ## Approved limits
@@ -132,6 +132,37 @@ numbers above stay as scored under the 1% rule.
 
 Results: evidence `results/comparison.json`, `results/new-test-results.json`; checkpoint
 `trueskate-models:/command-recovery/m1-command-recovery-v1/validated-teacher.pt`.
+
+## Fit threshold and paired replay (2026-10-28)
+
+Validation-only re-decode of the adopted checkpoint (`fit-threshold-1.log`, one L4 call):
+2% gesture pass 20.5/38.0/43.0/44.3% at fit tolerance 1/1.5/2/3%. Rule set beforehand:
+best ≤2% (the kickflip tolerance) → `ENDPOINT_FIT_TOLERANCE = .02`, applied only when the
+endpoint teacher labels Model 2 footage. Legacy decoding and the scored test stay at 1%.
+
+Paired replay, XR1 Workshop (park reached by agent menu), scene-policy runner
+`scene-control-28fca8c2`, independent guarded resets, ~5 rig minutes. References: three
+expert episodes whose epoch-46 labels previously landed (attempt-003 Varial, -008 Varial,
+-019 Hard Flip). New arms use the same time window, unedited. Operator verdicts:
+
+| Arm | Result |
+|---|---|
+| Kickflip control | landed |
+| 003 old labels ×2 | Varial Kickflip, landed 2/2 |
+| 003 new labels ×2 | Pop shove-it; 360 flip attempt upside down — 0/2 |
+| 008 / 019 new labels | refused before touch: push ends at x 0.089 / y 0.882, outside 0.12–0.88 |
+| 019 new labels | also a spurious one-frame contact between pop and flick |
+
+New labels move gesture ends 2–8.5% from the old ones (003 flick end 8.5%); larger than
+the kickflip's 2% tolerance, so the outcome changes. The expert footage's own HUD shows
+360 Flip (003), Laser Flip (008) and Hard Flip (019) after these episodes [agent reading],
+so the old labels' Varial replays did not reproduce the expert's trick either.
+Relabel of all 68 expert recordings (`relabel-1/comparison.json`, model-to-model only):
+old 1,402 / new 1,358 gestures, 1,271 matched; start points differ p50 0.8%, ends p50 2.1%
+(53% of ends >2% apart). New vs old: fit residual over tolerance 76% (at 2%) vs 79% (at 1%),
+single-frame contacts 33 vs 5, paths outside executor bounds 55 vs 23. On validation only
+34% exceed 2%, so the new teacher's tracks are much less clean on human iPhone 11 footage.
+Evidence: `replay/paired-replay-outcomes.json`, `replay/path-overlays/`, per-clip `outcome.json`.
 
 ## Implementation and evidence
 

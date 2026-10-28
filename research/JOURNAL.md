@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-28 — New teacher fails on expert footage; Model 2 keeps the old labels
+
+- **Ran:** validation-only fit-threshold sweep (2% chosen); old/new relabel of all 68 expert recordings; XR1 Workshop paired replay of three previously landed expert references plus the kickflip control (~5 rig min).
+- **Result:** control landed. Ref 003: old labels Varial 2/2, new 0/2 (Pop shove-it; upside-down 360 attempt). Refs 008/019: new paths cross the executor's 0.12–0.88 bounds (019 also a spurious one-frame touch). New ends sit 2.1% (p50) from old; 76% of new gestures fail the 2% fit vs 34% on validation.
+- **Decision:** new teacher stays for WDA-command labelling only; no Model 2 relabel or spend. Next: endpoint error on human footage, then own-play training data if needed. [Record](experiments/M1-COMMAND-RECOVERY-20261027.md).
+
 ## 2026-10-28 — Endpoint Model 1 adopted: 10× the old teacher at 2%; a 1% fit rule now caps it
 
 - **Ran:** `m1-command-recovery-v1` main-1, 60 epochs on one L4 (8.1 h, $13.49 billed); preset comparison vs MVP epoch 46 on the new validation; new test scored once.
@@ -346,11 +352,3 @@ them. Link a record only when one exists. Current state lives in
   positions on the same first-visible frame. The single-centre detector also
   succeeded in this stationary scene, so no improvement or calibration change
   is claimed. [Record](experiments/M1-DIE5-20260925.md).
-
-## 2026-09-25 — Eight-touch XR2 limit probe
-
-- Unity documents five concurrent iPhone touches. Three XR2 recordings sent
-  eight distinct touch sources in different orders; exactly five requested
-  positions brightened each time. The sender and deployed WDA event builder
-  retain all eight paths; the limiting downstream layer remains unknown.
-  [Record](experiments/M1-MULTITAP8-20260925.md).
