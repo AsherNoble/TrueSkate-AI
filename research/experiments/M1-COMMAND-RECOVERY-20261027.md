@@ -161,7 +161,8 @@ Relabel of all 68 expert recordings (`relabel-1/comparison.json`, model-to-model
 old 1,402 / new 1,358 gestures, 1,271 matched; start points differ p50 0.8%, ends p50 2.1%
 (53% of ends >2% apart). New vs old: fit residual over tolerance 76% (at 2%) vs 79% (at 1%),
 single-frame contacts 33 vs 5, paths outside executor bounds 55 vs 23. On validation only
-34% exceed 2%, so the new teacher's tracks are much less clean on human iPhone 11 footage.
+34% exceed 2%: the new teacher's tracks are much less clean on this footage. Cause unknown
+(candidates: Workshop is not a training park, iPhone 11 video, human gesture mix).
 Evidence: `replay/paired-replay-outcomes.json`, `replay/path-overlays/`, per-clip `outcome.json`.
 
 ## Implementation and evidence

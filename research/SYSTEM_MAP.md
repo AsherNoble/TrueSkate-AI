@@ -107,9 +107,10 @@ phone records the video, and the known gesture becomes the label.
    ([kickflip](experiments/KICKFLIP-REPEATABILITY-20261009.md)). Both
    Model 1 training sets start at 0.30 s. Trick models read every 60 Hz
    frame. The two 125-clip trials are in; the 1,000-clip batch is next.
-2. **Model 1 labels of human play.** Command Model 1 is accurate on WDA-played
-   gestures but not on your finger's trail: ends move 2–8.5% from the old
-   labels and replays fail. The old labels land some tricks, not always yours.
+2. **Model 1 labels of human play.** Command Model 1's labels of your expert
+   footage are messier than on its validation clips and replay worse; ends move
+   2–8.5% from the old labels. Cause unknown: Workshop is not a training park,
+   the footage is iPhone 11, and the gestures are human-chosen.
 3. **Model 2 labels and learned paths need improvement.** Preserve the working
    unmerged policy; this campaign improves its teacher before spending the $7 reserve.
 4. **Ground truth from your own play (parked).** A stock iPhone can't log
@@ -130,9 +131,8 @@ phone records the video, and the known gesture becomes the label.
 
 ## Next experiments (approved; current order)
 
-1. Measure each teacher's end-point error against the visible finger trail on
-   your expert footage (offline). If the new one lags, add own-play Workshop
-   gestures to Model 1's training before any Model 2 relabel.
+1. Separate the causes offline: score both teachers on today's XR1 Workshop
+   replays, whose WDA commands are known (park vs. human/iPhone 11 footage).
 2. Known-working executor control and paired old/new teacher replay on successful
    expert references. Keep replays outside training; operator judges the outcome.
 3. Small opt-in relabeling comparison for the working Model 2. Preserve existing
