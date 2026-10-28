@@ -107,11 +107,11 @@ phone records the video, and the known gesture becomes the label.
    ([kickflip](experiments/KICKFLIP-REPEATABILITY-20261009.md)). Both
    Model 1 training sets start at 0.30 s. Trick models read every 60 Hz
    frame. The two 125-clip trials are in; the 1,000-clip batch is next.
-2. **Model 1 labels of human play.** Command Model 1's labels of your expert
-   footage are messier than on its validation clips and replay worse; ends move
-   2–8.5% from the old labels. Leading candidate: it never trained on the
-   Workshop (the old model trained only there); it also errs on XR1 Workshop
-   WDA replays. iPhone 11 footage and human gestures are untested factors.
+2. **Model 1 labels of human play.** Command Model 1 labels your expert
+   footage worse than the old model: its replays land the reference trick 3/6
+   (old 6/6). Adding Workshop data didn't fix this (validation up, replays not),
+   so park coverage isn't the cause. iPhone 11 footage and human gestures remain
+   untested factors. Model 2 keeps the old labels.
 3. **Model 2 labels and learned paths need improvement.** Preserve the working
    unmerged policy; this campaign improves its teacher before spending the $7 reserve.
 4. **Ground truth from your own play (parked).** A stock iPhone can't log
@@ -121,7 +121,8 @@ phone records the video, and the known gesture becomes the label.
 
 - Branch `model1-command-recovery`: endpoint heads, delivery diagnostics, campaign
   ledgers and agent menu navigation. 2,600 clips, 5 parks × 2 XRs, ~6.5 rig-h/phone.
-- Main run $13.49 of a $20 cap; Model 1 total ~$13.9 of $23; $7 Model 2 reserve untouched.
+- Main run $13.49; Workshop batch (520 clips) + 15-epoch fine-tune $4.73. Model 1 total
+  ~$19.3 of $23; $7 Model 2 reserve untouched.
 - Adopted by the preset rule. Checkpoint `validated-teacher.pt` on the `trueskate-models`
   volume; legacy teacher stays loadable and remains Model 2's default.
 
@@ -132,12 +133,11 @@ phone records the video, and the known gesture becomes the label.
 
 ## Next experiments (approved; current order)
 
-1. Proposal pending: one Workshop batch of the command collection plus a short
-   fine-tune of command Model 1, then repeat the paired replay.
-2. Known-working executor control and paired old/new teacher replay on successful
-   expert references. Keep replays outside training; operator judges the outcome.
-3. Small opt-in relabeling comparison for the working Model 2. Preserve existing
-   labels/reviews and both policy checkpoints; reserve $7 for later scaling.
+1. Your call: spend the $7 Model 2 reserve on Model 2 with the epoch-46 labels
+   (recommended), or hold it. The command teacher stays for WDA-command labels only.
+2. Paired replay stays the gate for any future Model 1 change to expert labels:
+   validation scores did not predict landings (2026-10-28).
+3. Preserve existing labels/reviews and both policy checkpoints.
 4. Workshop kickflip end to end, through the current WDA/hand-compatible gestures.
 5. Segment-speed/timing refinements only if replay outcomes identify them as the cause.
    The pop end-pause experiment remains dropped by the operator (2026-10-16).

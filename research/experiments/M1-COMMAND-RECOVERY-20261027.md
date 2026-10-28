@@ -176,6 +176,30 @@ single-frame contacts 33 vs 5, paths outside executor bounds 55 vs 23. On valida
 (candidates: Workshop is not a training park, iPhone 11 video, human gesture mix).
 Evidence: `replay/paired-replay-outcomes.json`, `replay/path-overlays/`, per-clip `outcome.json`.
 
+## Workshop batch and fine-tune (2026-10-28)
+
+- 40 Workshop sessions, 11 batches, 791 admitted (520 quota). One recorder stop
+  lost both phones' minute in batch 6 (orphan attachments cleaned once; re-recorded).
+- Index `manifest-v2.json` (3,120 clips, six parks); bundle `e1800ac1…` reuses the
+  2,600 base clips server-side. 15 epochs from `validated-teacher.pt`, lr 3e-4;
+  preempted after epoch 1, resumed (ft-2). Selected epoch 13 on validation.
+  Per-epoch 2% pass (1% fit) swung 3–18%: selection is noisy.
+- Validation at each model's own fit (old 1%, endpoint 2%), share within 2%:
+
+  | Model | Workshop | Six parks |
+  |---|---|---|
+  | Old epoch 46 | 26.3% | 6.3% |
+  | Starting command teacher | 48.7% | 44.0% |
+  | Fine-tuned epoch 13 | 52.6% | 42.3% |
+
+- Test once (1% fit): 18.9% at 2%, timing 95.5%, count 97%.
+- Paired replay (XR1, control landed, 635 rig s): old 6/6 landed, 6/6 reference trick;
+  fine-tuned 5/6 landed (008 run 2 upside down), 3/6 reference trick. Both 019 arms
+  needed a one-frame touch removed and landed a kickflip/varial instead of the hard flip.
+  Operator: True Skate sometimes names a ~270° rotation as either variant.
+- Literal rule (≥5/6 landed) met on landings only; reference trick 3/6. Recommendation:
+  no relabel. Evidence: `results-ft/`, `replay-ft/`, `train-ft-{1,2}.log`.
+
 ## Implementation and evidence
 
 Endpoint `down_xy`/`up_xy` heads copy the MVP position head; existing losses remain,

@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-28 — Workshop fine-tune: +4 pp on Workshop validation, worse expert replays than the old labels
+
+- **Ran:** 40 Workshop sessions (520 quota clips, 11 batches); 15-epoch fine-tune of the command teacher on all six parks (3,120 clips; one preemption, resumed; $4.73); XR1 paired replay of the three landed references vs old labels plus the control.
+- **Result:** Workshop validation at each model's own fit setting: old 26.3%, starting teacher 48.7%, fine-tuned 52.6% (six parks 42.3% vs 44.0% before). Test 18.9% at 1% fit. Replays: old 6/6 landed and 6/6 the reference trick; fine-tuned 5/6 landed, 3/6 the reference trick (019 needed a one-frame touch removed and became a kickflip/varial; 008 run 2 upside down).
+- **Decision:** Workshop data was not the missing piece; validation scores don't predict expert replays. Recommend Model 2 keeps the epoch-46 labels and the $7 goes to Model 2 on those labels (user to decide). [Record](experiments/M1-COMMAND-RECOVERY-20261027.md).
+
 ## 2026-10-28 — New teacher fails on expert footage; Model 2 keeps the old labels
 
 - **Ran:** validation-only fit-threshold sweep (2% chosen); old/new relabel of all 68 expert recordings; XR1 Workshop paired replay of three previously landed expert references plus the kickflip control (~5 rig min).
@@ -345,10 +351,3 @@ them. Link a record only when one exists. Current state lives in
   false alarms in 157.5 s of no-touch footage; B had none. B rejected 12/60 mid
   markers (post-hoc cause: early upper-corner triggers). The blind 132-item
   viewer is ready. [Record](experiments/M1-DIE5-COMPARE-20260925.md).
-
-## 2026-09-25 — Five-touch die calibration pilot
-
-- Twelve markers across three bounded XR2 recordings lit all five requested
-  positions on the same first-visible frame. The single-centre detector also
-  succeeded in this stationary scene, so no improvement or calibration change
-  is claimed. [Record](experiments/M1-DIE5-20260925.md).
