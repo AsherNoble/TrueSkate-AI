@@ -467,8 +467,9 @@ serializes them and records any lateness; simultaneous spin remains outside scop
 
 `direct_payload()` explicitly emits `{"gestures":[{"waypoints":[...]}]}` for
 `/wda/perform_trick_gestures`, one request per touch. `TimedWaypoints.payload()`
-continues to emit W3C actions and is not interchangeable. The new compiler checks
-usable bounds and every complete segment before/after XR integer-point truncation,
+continues to emit W3C actions and is not interchangeable. The compiler keeps every
+point and segment inside the operator-approved usable region (`data/usable_region.py`,
+2026-10-28: x 0.12–1 × y 0.12–0.90, plus x 0–0.12 × y 0.465–0.90) before/after XR integer-point truncation,
 rejects collapsed moving segments, and preserves intentional repeated positions.
 No simplification or clipping repairs an invalid policy output. First submission
 starts the sequence clock after inference/guards; later submissions occur at the
