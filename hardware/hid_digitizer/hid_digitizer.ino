@@ -9,8 +9,8 @@
 //   S                 send one frame with every staged contact -> OK
 //   UPALL             lift every contact now -> OK
 //   STATUS
-// Any contact held without an S for 100 ms is lifted (ABORT live-timeout); C is then
-// refused until UPALL.
+// Any contact held with no command for 100 ms is lifted (ABORT live-timeout); C is then
+// refused until UPALL. CANCEL (sent by the bridge when its owner disconnects) lifts and locks.
 #include <BLEDevice.h>
 #include <BLEHIDDevice.h>
 #include <BLE2902.h>
@@ -49,7 +49,7 @@ static volatile int authStatus = -1;
 static bool protocolReady = false, locked = false;
 static bool down[kSlots] = {}, lifting[kSlots] = {};
 static uint16_t px[kSlots] = {}, py[kSlots] = {};
-static uint32_t lastSendMs = 0;
+static uint32_t lastCommandMs = 0;
 
 class Security : public BLESecurityCallbacks {
   uint32_t onPassKeyRequest() override { return 0; }
@@ -97,7 +97,6 @@ static bool sendFrame() {
   input->setValue(frame, sizeof(frame));
   input->notify();
   for (int i = 0; i < kSlots; ++i) if (lifting[i]) { down[i] = lifting[i] = false; }
-  lastSendMs = millis();
   return ready() && !linkFault;
 }
 
@@ -112,6 +111,8 @@ static void liftAll() {
 static void handle(char *line) {
   int id; long x, y;
   if (strcmp(line, "HELLO T1") == 0) { protocolReady = true; Serial.println("HELLO T1"); return; }
+  lastCommandMs = millis();
+  if (strcmp(line, "CANCEL") == 0) { liftAll(); locked = true; Serial.println("ABORT cancel"); return; }
   if (!protocolReady) { Serial.println("ERR protocol requires HELLO T1"); return; }
   if (strcmp(line, "STATUS") == 0) {
     Serial.printf("STATUS connected=%d auth=%d subscribed=%d locked=%d down=%d%d%d\n", connected, authStatus,
@@ -175,7 +176,7 @@ void loop() {
     if (c < 32 || c > 126 || len == sizeof(line) - 1) { discard = true; continue; }
     if (!discard) line[len++] = c;
   }
-  if (anyDown() && static_cast<uint32_t>(millis() - lastSendMs) > kLiftMs) {
+  if (anyDown() && static_cast<uint32_t>(millis() - lastCommandMs) > kLiftMs) {
     liftAll(); locked = true; Serial.println("ABORT live-timeout");
   }
   if (linkFault) {
