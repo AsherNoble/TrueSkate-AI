@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-29 — First trained chunked Model 2 live: never touches (MODEL2-LIVE-TOUCH-20261029)
+
+- **Ran:** `chunk-01` on Modal L4 (120 epochs, 15 min); 2×5 live 6 s episodes on XR2 (settle 3 s, then 0.1 s).
+- **Result:** validation down F1 0.62 (precision 0.77, recall 0.52), position error 0.087 of the screen. Live: finger-down probability peaked 0.47, then 0.49–0.50 when play started during the post-reset camera settle; zero touches. Offline the same loop on validation clips touches at 0.96–0.99; a still training frame reaches only 0.42. Training clips: iPhone 11 with a maximally worn deck graphic, every clip starting mid-settle; XR2 shows the same graphic fresh.
+- **Decision:** operator repairs all three decks and records 100–200 fresh routines starting after the camera settles; retrain and rerun. Later, rotate the operator's few deck graphics like parks.
+
 ## 2026-10-29 — Chunked Model 2 and a WDA-free live stack on XR2 (MODEL2-LIVE-TOUCH-20261029)
 
 - **Ran:** 60 fps USB capture (`scripts/ops/ioscap`), frame-only guard and stuck check, digitizer reset tap, per-frame touch-state dataset from 98 routines (79/19), chunked transformer Model 2, live player smoke runs with a 1-epoch checkpoint.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** stream/attempt tests: 19 passed; resumed owned loopback Appium without restarting WDA; new raw heelflip source queued.
 - **Result:** acquisition now wakes on a newly decoded frame/error before the single prediction, instead of accepting an already aged buffered observation.
 - **Decision:** measure receive age live; keep the same sampler, one-second acquisition cap, 250 ms guard and no waits between gestures ([record](experiments/SCENE-POLICY-20261017.md)).
-
-## 2026-10-17 — First learned sequence executes; usage-window handoff (SCENE-POLICY-20261017)
-
-- **Ran:** raw016 replay through faster transport; two separately reset/armed learned attempts, both sampled candidate5 naturally.
-- **Result:** raw replay shows OLLIE, not source KICKFLIP; calibration accepted. Learned01 aborts at301ms input age; learned02 sends3 gestures at247ms, no identifiable trick. Full suite949passed/2skipped before two added boundary cases; labelling tests8passed.
-- **Decision:** preserve all evidence; no learned landing or multi-trick claim. Seven replay/two learned slots used. Stop owned Appium4725; recorder/session idle, healthy main services untouched. Continue transfer/scene-conditioning diagnosis next usage window ([record](experiments/SCENE-POLICY-20261017.md)).

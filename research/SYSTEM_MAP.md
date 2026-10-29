@@ -63,7 +63,8 @@ phone records the video, and the known gesture becomes the label.
   was caught upside down (0/15); no mid-trick feedback.
 - **Model 2 chunked v1** (`chunk_policy.py`, built 2026-10-29): CNN per 6-frame chunk at
   104×224 plus its touch states, causal transformer over ≤300 chunks, 1.39M parameters;
-  12 ms per decision on the rig CPU. First training run (`chunk-01`) pending.
+  12 ms per decision on the rig CPU. `chunk-01` (98 routines): validation down F1 0.62,
+  position error 0.087; live it never touches (peak 0.50): input mismatch, see blocker 4.
 
 ## Executors
 
@@ -109,6 +110,10 @@ phone records the video, and the known gesture becomes the label.
    AssistiveTouch off, the services agent stopped while capturing (capture wedges WDA and
    its restart kills True Skate), and the player started via `gui_run` after the capture
    (SSH-launched processes get ~150 ms timer slop). The on-screen check is Workshop-only.
+   Training and live frames must match: the deck graphic wears with play (operator's
+   iPhone 11 maximally worn, XRs fresh) and the clips all started mid camera-settle. Next:
+   repair all three decks, record 100–200 routines starting after the camera settles,
+   retrain (~US$0.25 L4), rerun. Later, rotate the operator's few deck graphics like parks.
 
 ## Approved repeating WDA player (2026-10-18)
 
