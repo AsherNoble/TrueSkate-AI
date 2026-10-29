@@ -69,9 +69,12 @@ def main():
             sender.stop_event.set(); sender.join(1)
             touch.frame([(0, 0, 0), (0, 0, 0)])
             path = args.out/f'episode-{ep:02d}.mp4'
-            w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'mp4v'), 60, (video[0].shape[1], video[0].shape[0]))
-            for f in video: w.write(cv2.cvtColor(f, cv2.COLOR_RGB2BGR))
+            size = (video[0].shape[1]//2*2+2, video[0].shape[0])   # H.264 needs an even width (207 -> 208)
+            w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'avc1'), 60, size)   # rig OpenCV: AVFoundation only
+            if not w.isOpened(): raise RuntimeError(f'cannot write {path}')
+            for f in video: w.write(cv2.cvtColor(cv2.resize(f, size), cv2.COLOR_RGB2BGR))
             w.release()
+            if stop_reason: cv2.imwrite(str(args.out/f'episode-{ep:02d}-stop.png'), cv2.cvtColor(video[-1], cv2.COLOR_RGB2BGR))
             infer = [d['infer_ms'] for d in player.decisions]
             row = dict(episode=ep, ticks=len(ticks), late_skips=late, decisions=len(player.decisions), frames_sent=sender.sent,
                        region_refusals=len(sender.refusals), infer_ms_p50=float(np.median(infer)) if infer else None,
