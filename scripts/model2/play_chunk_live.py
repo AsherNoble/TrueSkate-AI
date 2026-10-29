@@ -1,0 +1,86 @@
+"""Play the chunked Model 2 live on XR2: 60 fps capture -> model -> BLE digitizer.
+
+Preconditions (see scripts/ops/ioscap and gui_run): the services agent is booted out,
+hid_bridge.py runs for the digitizer, the capture app streams 207x448 frames to --fifo,
+and this player was launched with gui_run AFTER the capture app.
+
+Each episode: reset tap, settle, then play for --episode-seconds with one decision per
+6 frames sampled on a 60 Hz clock (the capture only sends frames when the screen changes).
+Stops at once if the stuck monitor or the frame guard fires. Saves a review video and the
+decisions per episode.
+"""
+from pathlib import Path
+import argparse
+import json
+import time
+
+import cv2
+import numpy as np
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--checkpoint', type=Path, required=True); p.add_argument('--fifo', required=True)
+    p.add_argument('--out', type=Path, required=True); p.add_argument('--episodes', type=int, default=3)
+    p.add_argument('--episode-seconds', type=float, default=8.); p.add_argument('--settle-seconds', type=float, default=3.)
+    p.add_argument('--command-delay', type=float, default=.16)
+    args = p.parse_args()
+    import torch
+    from trueskate_ai.control.live_touch import LiveTouch
+    from trueskate_ai.model2.chunk_player import FRAME_S, Player, Sender
+    from trueskate_ai.model2.chunk_policy import load
+    from trueskate_ai.model2.live_capture import CaptureReader, StuckMonitor
+    from trueskate_ai.model2.live_guard import gameplay_visible
+    from trueskate_ai.model2.touch_dataset import CHUNK
+    torch.set_num_threads(2)
+    args.out.mkdir(parents=True, exist_ok=True)
+    model, meta = load(args.checkpoint)
+    player = Player(model, meta['lag'], command_delay_s=args.command_delay)
+    reader = CaptureReader(args.fifo).start()
+    t0 = time.monotonic()
+    while reader.latest() is None:
+        if time.monotonic()-t0 > 15: raise RuntimeError('no capture frames')
+        time.sleep(.01)
+    if not gameplay_visible(reader.latest()[2]): raise RuntimeError('True Skate not on screen at start')
+    summary = dict(checkpoint=str(args.checkpoint), meta={k: v for k, v in meta.items() if k != 'val'}, episodes=[])
+    stop_reason = None
+    with LiveTouch() as touch:
+        for ep in range(args.episodes):
+            touch.reset_tap(); time.sleep(args.settle_seconds)
+            if not gameplay_visible(reader.latest()[2]): stop_reason = 'True Skate not on screen after reset'; break
+            player.reset()
+            monitor = StuckMonitor(gameplay_visible=gameplay_visible)
+            sender = Sender(touch, lambda: player.timeline, args.command_delay,
+                            on_touch=lambda t: monitor.touched(t, reader.latest()[2]))
+            ticks, video = [], []
+            sender.start(); start = time.monotonic(); next_tick = start
+            while time.monotonic()-start < args.episode_seconds:
+                now = time.monotonic()
+                if now < next_tick: time.sleep(next_tick-now); continue
+                latest = reader.latest()
+                ticks.append((next_tick, len(ticks), latest[2])); video.append(latest[2])
+                next_tick += FRAME_S
+                if len(ticks) % CHUNK == 0:
+                    player.decide(ticks[-CHUNK:])
+                reason = sender.error and f'sender: {sender.error}' or (reader.closed.is_set() and 'capture closed') \
+                    or monitor.check(time.monotonic(), latest, reader.since(time.monotonic()-.6))
+                if reason: stop_reason = reason; break
+            sender.stop_event.set(); sender.join(1)
+            touch.frame([(0, 0, 0), (0, 0, 0)])
+            path = args.out/f'episode-{ep:02d}.mp4'
+            w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'mp4v'), 60, (video[0].shape[1], video[0].shape[0]))
+            for f in video: w.write(cv2.cvtColor(f, cv2.COLOR_RGB2BGR))
+            w.release()
+            infer = [d['infer_ms'] for d in player.decisions]
+            row = dict(episode=ep, ticks=len(ticks), decisions=len(player.decisions), frames_sent=sender.sent,
+                       region_refusals=len(sender.refusals), infer_ms_p50=float(np.median(infer)) if infer else None,
+                       infer_ms_max=max(infer, default=None), stop_reason=stop_reason, video=str(path))
+            (args.out/f'episode-{ep:02d}-decisions.json').write_text(json.dumps(player.decisions))
+            summary['episodes'].append(row); print(json.dumps(row), flush=True)
+            if stop_reason: break
+    summary['stop_reason'] = stop_reason
+    (args.out/'summary.json').write_text(json.dumps(summary, indent=1))
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,128 @@
+"""Live loop for the chunked Model 2: 60 fps capture in, BLE digitizer touches out.
+
+Every CHUNK new frames the model sees that chunk plus the touch states that took effect
+during it, and predicts the states of the CHUNK frames starting `lag` frames after the
+chunk. Predictions are effect times; each state is sent `command_delay_s` early (the
+measured command -> visible delay), so it lands on the frame it was predicted for. A
+sender thread keeps sending the current state (which also keeps the board's 100 ms
+auto-lift from firing). Fingers that would leave the usable region are lifted instead.
+"""
+from __future__ import annotations
+
+import bisect
+import threading
+import time
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+import torch
+
+from .chunk_policy import DOWN, decode
+from .touch_dataset import CHUNK, SIZE, STATE_DIM
+
+FRAME_S = 1/60
+UP = np.zeros(STATE_DIM, np.float32)
+
+
+def to_fingers(state, threshold=.5):
+    """7-vector -> ([(down, x, y), (down, x, y)], spin) for LiveTouch.frame."""
+    fingers = [(int(state[0] > threshold), float(np.clip(state[1], 0, 1)), float(np.clip(state[2], 0, 1))),
+               (int(state[3] > threshold), float(np.clip(state[4], 0, 1)), float(np.clip(state[5], 0, 1)))]
+    return fingers, bool(state[6] > threshold)
+
+
+def binarize(state, threshold=.5):
+    s = np.array(state, np.float32)
+    for d in DOWN:
+        s[d] = float(state[d] > threshold)
+    return s
+
+
+@dataclass
+class Timeline:
+    """Effect-time touch states; later predictions replace earlier ones from their start on."""
+    times: list = field(default_factory=list)
+    states: list = field(default_factory=list)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def plan(self, start_s, states, step_s=FRAME_S):
+        with self.lock:
+            cut = bisect.bisect_left(self.times, start_s)
+            del self.times[cut:], self.states[cut:]
+            for j, s in enumerate(states):
+                self.times.append(start_s+j*step_s); self.states.append(np.asarray(s, np.float32))
+
+    def at(self, t_s):
+        """State in effect at time t_s: the last planned one at or before t_s, lifted after the plan ends."""
+        with self.lock:
+            i = bisect.bisect_right(self.times, t_s)-1
+            if i < 0 or t_s-self.times[i] > 1.5*FRAME_S:
+                return UP
+            return self.states[i]
+
+
+def frame_input(rgb):
+    """Live 207x448 RGB -> model frame (same size as the dataset)."""
+    return cv2.resize(rgb, SIZE, interpolation=cv2.INTER_AREA)
+
+
+class Player:
+    def __init__(self, model, lag, *, command_delay_s=.16, threshold=.5, device='cpu', max_chunks=300):
+        self.model, self.lag, self.delay, self.threshold = model.eval(), lag, command_delay_s, threshold
+        self.device, self.max_chunks = device, max_chunks
+        self.timeline = Timeline()
+        self.frames, self.states = [], []          # per chunk: (CHUNK,3,H,W) and (CHUNK,7) tensors
+        self.decisions = []
+
+    def reset(self):
+        self.frames.clear(); self.states.clear(); self.timeline = Timeline()
+
+    @torch.no_grad()
+    def decide(self, chunk):
+        """chunk: CHUNK reader frames (arrival_s, index, rgb). Plans the next touches; returns the decision row."""
+        t0 = time.monotonic()
+        rgb = np.stack([frame_input(f[2]) for f in chunk])
+        self.frames.append(torch.from_numpy(rgb).permute(0, 3, 1, 2).float()/255)
+        # What actually took effect on these frames (the timeline at their arrival times).
+        self.states.append(torch.from_numpy(np.stack([binarize(self.timeline.at(f[0]), self.threshold) for f in chunk])))
+        frames = torch.stack(self.frames[-self.max_chunks:])[None].to(self.device)
+        states = torch.stack(self.states[-self.max_chunks:])[None].to(self.device)
+        out = decode(self.model(frames, states))[0, -1].cpu().numpy()
+        last_arrival = chunk[-1][0]
+        start = last_arrival+(self.lag+1)*FRAME_S
+        self.timeline.plan(start, out)
+        row = dict(chunk=len(self.frames)-1, last_index=int(chunk[-1][1]), last_arrival_s=last_arrival,
+                   effect_start_s=start, infer_ms=(time.monotonic()-t0)*1000, states=out.round(3).tolist())
+        self.decisions.append(row)
+        return row
+
+
+class Sender(threading.Thread):
+    """Sends the timeline state due `delay` ahead, every ~frame, until stopped."""
+
+    def __init__(self, touch, timeline_ref, delay_s, *, threshold=.5, period_s=FRAME_S, on_touch=None):
+        super().__init__(daemon=True)
+        self.touch, self.timeline_ref, self.delay = touch, timeline_ref, delay_s
+        self.threshold, self.period, self.on_touch = threshold, period_s, on_touch
+        self.stop_event, self.error, self.refusals, self.sent = threading.Event(), None, [], 0
+
+    def run(self):
+        was_down = False
+        try:
+            while not self.stop_event.is_set():
+                now = time.monotonic()
+                fingers, spin = to_fingers(self.timeline_ref().at(now+self.delay), self.threshold)
+                try:
+                    self.touch.frame(fingers, spin)
+                except ValueError as exc:             # would leave the usable region: lift that frame
+                    self.refusals.append((now, str(exc), fingers))
+                    self.touch.frame([(0, 0, 0), (0, 0, 0)], spin)
+                    fingers = [(0, 0, 0), (0, 0, 0)]
+                down = any(f[0] for f in fingers) or spin
+                if down and not was_down and self.on_touch:
+                    self.on_touch(now)
+                was_down = down; self.sent += 1
+                time.sleep(max(0., self.period-(time.monotonic()-now)))
+        except Exception as exc:
+            self.error = exc
