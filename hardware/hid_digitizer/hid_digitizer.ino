@@ -63,7 +63,7 @@ class Security : public BLESecurityCallbacks {
   }
 };
 
-class Server : public BLEServerCallbacks {
+class ServerEvents : public BLEServerCallbacks {
   void onConnect(BLEServer *, esp_ble_gatts_cb_param_t *p) override {
     connected = true; authStatus = -1;
     Serial.printf("CONN connect interval_us=%u\n", p->connect.conn_params.interval * 1250u);
@@ -141,7 +141,7 @@ void setup() {
   BLEDevice::init("TrueSkate Touch");
   BLEDevice::setSecurityCallbacks(new Security());
   BLEServer *server = BLEDevice::createServer();
-  server->setCallbacks(new Server());
+  server->setCallbacks(new ServerEvents());
   hid = new BLEHIDDevice(server);
   input = hid->inputReport(1);
   BLECharacteristic *feature = hid->featureReport(2);
