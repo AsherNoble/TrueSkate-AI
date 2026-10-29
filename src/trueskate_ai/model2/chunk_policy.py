@@ -63,11 +63,18 @@ class ChunkPolicy(nn.Module):
     def forward(self, frames, states, padding=None):
         """frames (B, K, CHUNK, 3, H, W) float 0..1; states (B, K, CHUNK, 7); padding (B, K) True = pad.
         Returns raw (B, K, CHUNK, 7): logits in DOWN columns, positions (pre-sigmoid) elsewhere."""
+        return self.readout(self.tokens(frames, states), padding)
+
+    def tokens(self, frames, states):
+        """Per-chunk input tokens (B, K, width); live play caches these so each decision encodes one chunk."""
         b, k = states.shape[:2]
+        return self.frames(frames.flatten(0, 1)).view(b, k, -1)+self.touches(states.flatten(2))
+
+    def readout(self, tokens, padding=None):
+        b, k = tokens.shape[:2]
         if k > MAX_CHUNKS:
             raise ValueError(f'at most {MAX_CHUNKS} chunks of context')
-        x = self.frames(frames.flatten(0, 1)).view(b, k, -1)+self.touches(states.flatten(2))
-        x = x+self.position(torch.arange(k, device=x.device))
+        x = tokens+self.position(torch.arange(k, device=tokens.device))
         causal = torch.triu(torch.ones(k, k, dtype=torch.bool, device=x.device), 1)
         x = self.transformer(x, mask=causal, src_key_padding_mask=padding)
         return self.head(x).view(b, k, CHUNK, STATE_DIM)

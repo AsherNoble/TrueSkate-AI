@@ -52,11 +52,12 @@ def main():
             monitor = StuckMonitor(gameplay_visible=gameplay_visible)
             sender = Sender(touch, lambda: player.timeline, args.command_delay,
                             on_touch=lambda t: monitor.touched(t, reader.latest()[2]))
-            ticks, video = [], []
+            ticks, video, late = [], [], 0
             sender.start(); start = time.monotonic(); next_tick = start
             while time.monotonic()-start < args.episode_seconds:
                 now = time.monotonic()
                 if now < next_tick: time.sleep(next_tick-now); continue
+                if now-next_tick > 2*FRAME_S: late += 1; next_tick = now   # fell behind: skip, never replay stale frames
                 latest = reader.latest()
                 ticks.append((next_tick, len(ticks), latest[2])); video.append(latest[2])
                 next_tick += FRAME_S
@@ -72,7 +73,7 @@ def main():
             for f in video: w.write(cv2.cvtColor(f, cv2.COLOR_RGB2BGR))
             w.release()
             infer = [d['infer_ms'] for d in player.decisions]
-            row = dict(episode=ep, ticks=len(ticks), decisions=len(player.decisions), frames_sent=sender.sent,
+            row = dict(episode=ep, ticks=len(ticks), late_skips=late, decisions=len(player.decisions), frames_sent=sender.sent,
                        region_refusals=len(sender.refusals), infer_ms_p50=float(np.median(infer)) if infer else None,
                        infer_ms_max=max(infer, default=None), stop_reason=stop_reason, video=str(path))
             (args.out/f'episode-{ep:02d}-decisions.json').write_text(json.dumps(player.decisions))

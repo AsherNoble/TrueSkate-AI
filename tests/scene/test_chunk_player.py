@@ -31,4 +31,9 @@ def test_player_feeds_back_what_took_effect_and_plans_lag_frames_ahead():
     assert len(p.states) == 1 and float(p.states[0].abs().sum()) == 0     # nothing was planned before
     nxt = [(chunk[-1][0]+(i+1)*FRAME_S, CHUNK+i, chunk[0][2]) for i in range(CHUNK)]
     p.decide(nxt)
-    assert len(p.frames) == 2 and p.states[1].shape == (CHUNK, 7)
+    assert len(p.tokens) == 2 and p.states[1].shape == (CHUNK, 7)
+    # Cached incremental decisions equal a full forward over the same inputs.
+    frames = torch.stack([torch.from_numpy(np.stack([np.zeros((224, 104, 3), np.uint8)]*CHUNK)).permute(0, 3, 1, 2).float()/255]*2)[None]
+    full = torch.sigmoid(model(frames, torch.stack(p.states)[None]))[0, -1].detach().numpy()
+    assert np.allclose(full, np.array(p.decisions[-1]['states']), atol=2e-3)
+    p.reset(); assert p.decisions == [] and p.tokens == []

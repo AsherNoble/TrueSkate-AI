@@ -72,27 +72,28 @@ class Player:
         self.model, self.lag, self.delay, self.threshold = model.eval(), lag, command_delay_s, threshold
         self.device, self.max_chunks = device, max_chunks
         self.timeline = Timeline()
-        self.frames, self.states = [], []          # per chunk: (CHUNK,3,H,W) and (CHUNK,7) tensors
+        self.tokens, self.states = [], []          # per chunk: cached input token and (CHUNK,7) fed-back states
         self.decisions = []
 
     def reset(self):
-        self.frames.clear(); self.states.clear(); self.timeline = Timeline()
+        self.tokens.clear(); self.states.clear(); self.decisions = []; self.timeline = Timeline()
 
     @torch.no_grad()
     def decide(self, chunk):
         """chunk: CHUNK reader frames (arrival_s, index, rgb). Plans the next touches; returns the decision row."""
         t0 = time.monotonic()
         rgb = np.stack([frame_input(f[2]) for f in chunk])
-        self.frames.append(torch.from_numpy(rgb).permute(0, 3, 1, 2).float()/255)
+        frames = (torch.from_numpy(rgb).permute(0, 3, 1, 2).float()/255)[None, None].to(self.device)
         # What actually took effect on these frames (the timeline at their arrival times).
-        self.states.append(torch.from_numpy(np.stack([binarize(self.timeline.at(f[0]), self.threshold) for f in chunk])))
-        frames = torch.stack(self.frames[-self.max_chunks:])[None].to(self.device)
-        states = torch.stack(self.states[-self.max_chunks:])[None].to(self.device)
-        out = decode(self.model(frames, states))[0, -1].cpu().numpy()
+        states = torch.from_numpy(np.stack([binarize(self.timeline.at(f[0]), self.threshold) for f in chunk]))
+        self.states.append(states)
+        self.tokens.append(self.model.tokens(frames, states[None, None].to(self.device))[0, 0])
+        tokens = torch.stack(self.tokens[-self.max_chunks:])[None]
+        out = decode(self.model.readout(tokens))[0, -1].cpu().numpy()
         last_arrival = chunk[-1][0]
         start = last_arrival+(self.lag+1)*FRAME_S
         self.timeline.plan(start, out)
-        row = dict(chunk=len(self.frames)-1, last_index=int(chunk[-1][1]), last_arrival_s=last_arrival,
+        row = dict(chunk=len(self.tokens)-1, last_index=int(chunk[-1][1]), last_arrival_s=last_arrival,
                    effect_start_s=start, infer_ms=(time.monotonic()-t0)*1000, states=out.round(3).tolist())
         self.decisions.append(row)
         return row
