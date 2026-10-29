@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-10-27. The loop, blocker and next decision; numbers link to records.
+Updated 2026-10-29. The loop, blocker and next decision; numbers link to records.
 `[unsure]` marks unchecked findings; unmerged work is named explicitly.
 
 **North star: by 2026-11-20, a working version of the whole project, even a
@@ -11,12 +11,13 @@ intended trick lands through WDA or the robotic hand.
 
 1. **Expert video** of you playing.
 2. **Model 1**, offline, labels the touch gestures in that video.
-3. **Model 2** learns from those labels (behaviour cloning), then plays live:
-   six recent screen frames in, an initial pause plus a complete gesture sequence out,
-   or a 500 ms pause without touches; no requested trick.
-4. An **executor** plays the gestures on the phone: WebDriverAgent (WDA)
-   today. The robotic hand takes the same gestures through a WDA-shaped API; it
-   is being built in parallel in the hardware repo.
+3. **Model 2** learns from those labels (behaviour cloning), then plays live. Current
+   design (your Feb-2026 plan): every 6 frames (100 ms) it reads those frames plus the
+   touches it made, with up to ~30 s of earlier chunks, and outputs the next 6 frames'
+   touch states (two fingers plus spin), timed to land ~170 ms ahead.
+4. An **executor** plays the touches: for live Model 2, the ESP32 as a Bluetooth
+   touchscreen fed every frame, with frames from the 60 fps USB capture; WDA for the
+   older whole-plan policy and recordings. The robotic hand is built in the hardware repo.
 5. **Outcome:** did the intended trick land?
 
 Model 1 learns from self-labelled data: the executor plays random gestures, the
@@ -57,18 +58,12 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Model 2 timed policy v4** (unmerged `codex/scene-policy`; two approved runs finished).
-  - In: six RGB207×448frames over167ms, strictly causal. No requested trick.
-  - Out: eight complete plans with scene probabilities: initial delay plus a full
-    sequence, or500ms without a gesture. Sample one whole candidate; no averaging.
-  - A500ms horizon limits first touch. Zero-count plans mask delay/trajectory loss;
-    counts, paths, holds and timing share one joint likelihood at2%/50ms scales.
-  - Run1:36epochs; validation selects26(NLL555.624). All488validation candidates
-    compile, but scene sensitivity is negligible and a seeded path moves16.5%.
-  - Lower-rate run2selects12(NLL953.829),366/488valid; keep run1by validation.
-  - Rig CPU model-only:parent143.6/161.2ms; restored baseline16.3/17.7ms under
-    current conditions. Input freshness250ms includes preprocessing/guards; legacy loaders stay.
-  - Restored epoch0 lands Varial and Pop shove-it through unforced live sampling ([record](experiments/SCENE-PLAYER-20261018.md)).
+- **Model 2 timed policy v4** (`codex/scene-policy`, superseded): six frames in, one
+  whole plan out. On 99 routines it learned the structure (15/15) but every kickflip
+  was caught upside down (0/15); no mid-trick feedback.
+- **Model 2 chunked v1** (`chunk_policy.py`, built 2026-10-29): CNN per 6-frame chunk at
+  104×224 plus its touch states, causal transformer over ≤300 chunks, 1.39M parameters;
+  12 ms per decision on the rig CPU. First training run (`chunk-01`) pending.
 
 ## Executors
 
@@ -109,16 +104,11 @@ phone records the video, and the known gesture becomes the label.
    Parent remains better by validation; scene conditioning is weak. Preserve both.
    Open decision:improve Model1labels first or expand Model2expert data. Scaling
    either leaves mid-plan execution unchanged; keep working paths intact.
-4. **WDA still delays separate gestures.** The one-shot scheduler starts its
-   clock at first submission after inference; later requests wait for both their
-   requested onset and the previous return. It records requested/actual times.
-   Reject unsafe/pixel-collapsed sequences before touching. Abort if newest model
-   input is over 250 ms old at acceptance. V4 schedules first touch at input receive
-   time plus delay (inference consumes the pause); allow at most 250 ms unplanned
-   lateness. Keep live stream fresh; record input age and intended pause separately.
-   Nominal delay+sequence fits20s; actual request budget stays20s from first submission,
-   with calibration deadlines enforced. Short-plan admission estimates serialized
-   requests with500ms return overhead each; the actual20s cap stays. No truncation.
+4. **Live Model 2 stack works without WDA on XR2** (2026-10-29): capture → model →
+   ESP32 touches, 360/360 frames per 6 s episode, no false stops. Needs XR2 Zoom on (1x),
+   AssistiveTouch off, the services agent stopped while capturing (capture wedges WDA and
+   its restart kills True Skate), and the player started via `gui_run` after the capture
+   (SSH-launched processes get ~150 ms timer slop). The on-screen check is Workshop-only.
 
 ## Approved repeating WDA player (2026-10-18)
 

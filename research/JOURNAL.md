@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-29 — Chunked Model 2 and a WDA-free live stack on XR2 (MODEL2-LIVE-TOUCH-20261029)
+
+- **Ran:** 60 fps USB capture (`scripts/ops/ioscap`), frame-only guard and stuck check, digitizer reset tap, per-frame touch-state dataset from 98 routines (79/19), chunked transformer Model 2, live player smoke runs with a 1-epoch checkpoint.
+- **Result:** command→visible 110–199 ms in the capture vs 209–338 ms in WDA's stream; 12 ms decisions on the rig; 3×6 s episodes ran 360/360 frames with no stops. Capture wedges XR2's WDA (agent restart kills True Skate); SSH-launched rig processes overshoot sleeps by ~150 ms. Guard is Workshop-only (11/13 other-park frames wrongly rejected).
+- **Decision:** live sessions stop the services agent and launch the player via `gui_run` after the capture; train `chunk-01` on Modal, then judge live episodes.
+
 ## 2026-10-29 — Live multi-touch executor: ESP32 as a Bluetooth touchscreen (MODEL2-LIVE-TOUCH-20261029)
 
 - **Ran:** ESP32 re-flashed as a 3-contact BLE digitizer (layout from sakx7/iOSBleDigitizer); XR2 moving and held contacts, screenshots; 24 alternating BLE/WDA moving gestures timed in the MJPEG stream on one rig clock.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** raw016 replay through faster transport; two separately reset/armed learned attempts, both sampled candidate5 naturally.
 - **Result:** raw replay shows OLLIE, not source KICKFLIP; calibration accepted. Learned01 aborts at301ms input age; learned02 sends3 gestures at247ms, no identifiable trick. Full suite949passed/2skipped before two added boundary cases; labelling tests8passed.
 - **Decision:** preserve all evidence; no learned landing or multi-trick claim. Seven replay/two learned slots used. Stop owned Appium4725; recorder/session idle, healthy main services untouched. Continue transfer/scene-conditioning diagnosis next usage window ([record](experiments/SCENE-POLICY-20261017.md)).
-
-## 2026-10-17 — First raw scene model and runtime bottlenecks (SCENE-POLICY-20261017)
-
-- **Ran:** approved Modal run on21 raw examples, width64/layer1, seed0; six total replay slots; CPU/runtime/transport checks.
-- **Result:** best epoch38 of48;23/48 candidate outputs and2/6 sampled validation outputs invalid. Probabilities almost constant; blank inputs slightly better. Assisted017 returns upright but no double-heelflip HUD. Full suite936passed/2skipped before latest runtime changes.
-- **Decision:** raw checkpoint is a diagnostic prototype; no corrected training justified yet. Fuse existing CPU encoder (outputs within4e−7;9/12 live probes under250ms), defer decision writes and replace curl (142ms status vs36ms in-process). Keep every guard/deadline; reservationUS$0.69 ([record](experiments/SCENE-POLICY-20261017.md)).
