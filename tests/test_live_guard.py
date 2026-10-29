@@ -19,3 +19,9 @@ def test_hud_present_counts_as_gameplay():
 def test_missing_or_washed_out_hud_is_not_gameplay():
     assert not gameplay_visible(np.full((1792, 828, 3), 35, np.uint8))     # dark, no HUD
     assert not gameplay_visible(frame_with_hud(background=200, icon=220))  # low-contrast HUD (bright sky)
+
+
+def test_bright_trails_across_the_button_row_do_not_hide_the_hud():
+    rgb = np.ascontiguousarray(frame_with_hud())
+    cv2.line(rgb, (100, 0), (700, 1792), (255, 170, 60), 40)   # a thick orange touch trail crossing the button row
+    assert hud_score(rgb) > .9
