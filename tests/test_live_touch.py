@@ -66,3 +66,14 @@ def test_board_abort_breaks_the_driver_and_skips_further_commands():
         with driver(sock) as touch:
             touch.frame([(1, .5, .6), (0, 0, 0)])
     assert touch.broken and sock.lines[-1] == line and sock.closed
+
+
+def test_reset_tap_presses_only_the_reset_button_then_lifts():
+    sock = FakeSocket()
+    with driver(sock) as touch:
+        touch.frame([(1, .5, .6), (0, 0, 0)])
+        touch.reset_tap(sleep=lambda s: None)
+        touch.frame([(1, .3, .7), (0, 0, 0)])      # no segment from before the reset
+    presses = [l for l in sock.lines if l.startswith('F 1 5000 547 ')]
+    last = max(i for i, l in enumerate(sock.lines) if l in presses)
+    assert len(presses) == 2 and sock.lines[last+1] == 'F '+' '.join(['0']*9)

@@ -6,7 +6,8 @@ otherwise) and AssistiveTouch off. Positions are normalized to the XR 414x896 la
 
 Fingers stay inside the operator-approved usable region, including the straight
 segment from their previous position; the spin contact only ever holds the spin
-button. The board lifts everything after 100 ms without a command, so callers send
+button, and reset_tap() only ever presses True Skate's reset button (WDA cannot be
+used for resets while the 60 fps capture runs). The board lifts everything after 100 ms without a command, so callers send
 a frame every step (send the same state again to hold still). Any ERR/ABORT reply
 breaks the driver; leaving the context lifts all contacts.
 """
@@ -22,6 +23,7 @@ SCALE = 10000
 FINGERS = 2
 _SPIN = next(h for h in EFFECTIVE_CONTROL_HITBOXES if h.name == 'spin')
 SPIN_POINT = ((_SPIN.rect[0]+_SPIN.rect[2])/2, (_SPIN.rect[1]+_SPIN.rect[3])/2)
+RESET_POINT = (207/414, 49/896)    # the reset tap the WDA sessions use
 
 
 def frame_line(fingers, spin: bool) -> str:
@@ -93,3 +95,13 @@ class LiveTouch:
         self._ask(line)
         self.sent.append((sent, self.clock(), line))
         self.previous = [(x, y) if down else None for down, x, y in fingers]
+
+    def reset_tap(self, hold_s=.05, sleep=time.sleep):
+        """Tap True Skate's reset button: press, hold ~50 ms (re-sent inside the board's lift window), lift."""
+        x, y = (round(v*SCALE) for v in RESET_POINT)
+        press = f'F 1 {x} {y} 0 0 0 0 0 0'
+        self._ask(press)
+        sleep(hold_s)
+        self._ask(press)
+        self._ask('F '+' '.join(['0']*9))
+        self.previous = [None]*FINGERS
