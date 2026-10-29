@@ -189,7 +189,11 @@ void loop() {
   static bool discard = false;
   for (unsigned budget = 0; Serial.available() && budget < 1024; ++budget) {
     char c = Serial.read();
-    if (c == '\n') { line[len] = 0; if (!discard && len) { handle(line); lastCommandMs = millis(); }  // a slow send is not host silence len = 0; discard = false; continue; }
+    if (c == '\n') {
+      line[len] = 0;
+      if (!discard && len) { handle(line); lastCommandMs = millis(); }  // a slow send is not host silence
+      len = 0; discard = false; continue;
+    }
     if (c < 32 || c > 126 || len == sizeof(line) - 1) { discard = true; continue; }
     if (!discard) line[len++] = c;
   }
