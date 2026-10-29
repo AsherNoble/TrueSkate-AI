@@ -75,9 +75,11 @@ phone records the video, and the known gesture becomes the label.
 - **WDA** (current): one request per gesture, a hard rule in
   [GESTURES.md](../GESTURES.md). It delivered your 75 ms pop and 60 + 40 ms
   flick well enough to land 19/19.
-- **Pico USB mouse** (pilot): the phone treats it as a pointer. Its timing is
-  precise and it has no gap limit, but contact accuracy isn't yet shown
-  ([HID-USB](experiments/HID-USB-20261006.md)).
+- **ESP32 Bluetooth touchscreen** (2026-10-29, for live Model 2): the board poses as a
+  multi-touch digitizer, so the rig sends two fingers plus a held spin press as absolute
+  positions every frame (`control/live_touch.py`, `hardware/hid_digitizer`). Needs XR2
+  Zoom **on** at 1x and AssistiveTouch off; no cursor. Command to touch in the live
+  stream ~250–340 ms, ~50 ms sooner than WDA on the same measure. Pico/mouse parked.
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
   gestures through a WDA-shaped API, so Model 2 never knows which executor
   played. Its accuracy spec is ~2% of the screen (the outcome tolerance above).

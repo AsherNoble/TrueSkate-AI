@@ -6,6 +6,18 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-29 — Live multi-touch executor: ESP32 as a Bluetooth touchscreen (MODEL2-LIVE-TOUCH-20261029)
+
+- **Ran:** ESP32 re-flashed as a 3-contact BLE digitizer (layout from sakx7/iOSBleDigitizer); XR2 drags and holds, screenshots; 24 alternating BLE/WDA drags timed in the MJPEG stream on one rig clock.
+- **Result:** Zoom off: no touches. Zoom on (1x): two moving contacts plus a held one appear at the commanded places, no cursor; spin hold turns the view. Command→visible touch BLE 250–338 ms vs WDA 307–449 ms (glow-detection upper bounds). Frames sent every ~10 ms; 100 ms auto-lift tested.
+- **Decision:** this is the executor for the Feb-2026 per-frame touch-state Model 2 (two fingers + spin); WDA keeps resets and recording.
+
+## 2026-10-29 — Routine policy: right structure, kickflip never lands (SCENE-ROUTINE-20261029)
+
+- **Ran:** Model 2 timed policy trained on 99 operator routines (3 pushes then kickflip); 15 clean live routines on XR1 after fixing act-path latency (`c6700e00`) and per-plan resets (`5118522d`).
+- **Result:** structure 15/15, kickflip landed 0/15 (all caught upside down). WDA stretched pop→flick to ~0.44 s vs planned 0.25 s; the plan has no mid-trick feedback.
+- **Decision:** rebuild Model 2 to the operator's Feb-2026 design: frames plus own touch states in, next frames' touch states out, re-decided every step.
+
 ## 2026-10-27 — Recover fast-gesture research and development (SHORT-GESTURES-20261027)
 
 - **Ran:** reviewed speed/length/audit/model records and retained unmerged executor-transfer, physical-helper and learning-pilot reports; no new scoring or rig/cloud use.
@@ -173,15 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** approved Modal run on21 raw examples, width64/layer1, seed0; six total replay slots; CPU/runtime/transport checks.
 - **Result:** best epoch38 of48;23/48 candidate outputs and2/6 sampled validation outputs invalid. Probabilities almost constant; blank inputs slightly better. Assisted017 returns upright but no double-heelflip HUD. Full suite936passed/2skipped before latest runtime changes.
 - **Decision:** raw checkpoint is a diagnostic prototype; no corrected training justified yet. Fuse existing CPU encoder (outputs within4e−7;9/12 live probes under250ms), defer decision writes and replace curl (142ms status vs36ms in-process). Keep every guard/deadline; reservationUS$0.69 ([record](experiments/SCENE-POLICY-20261017.md)).
-
-## 2026-10-17 — Raw sequences execute; outcomes still fail (SCENE-POLICY-20261017)
-
-- **Ran:** raw source017 and source002, separately reset/armed; deferred observation NPZ writing until recorder/timing stop.
-- **Result:** both execute but end upside-down (agent view). Source017 calibration accepted, 3,564 frames, +8.7 ms held-out error; second gesture 406 ms late from WDA return. Scene tests: 55 passed.
-- **Decision:** compare a separate visual reconstruction of017 before blaming labels; retain raw training provenance. Evidence writes cannot stale input; original sampler, foreground and250 ms checks stay ([record](experiments/SCENE-POLICY-20261017.md)).
-
-## 2026-10-17 — XR1 control works; first raw replay stops on frame history (SCENE-POLICY-20261017)
-
-- **Ran:** verified Workshop screenshot, authorized position reset, exact approved kickflip control; raw heelflip/laser-flip attempts.
-- **Result:** control: 3,536 frames, −2.4 ms calibration residual, HUD KICKFLIP and stable deck (agent observation). Raw 02/03 sent no trick gestures: frame gap / first-marker deadline. Read-only stream: ~25 fps, 43/51 ms median/p95 gaps.
-- **Decision:** keep the failed attempt; wait ≤1 s for valid frame history before one prediction, preserving sampler/250 ms limits. Reuse existing deadline_sleep and prepare marker guards 500 ms early, preserving 100 ms lateness gate. Three of 20 replay slots consumed; operator landing review pending ([record](experiments/SCENE-POLICY-20261017.md)).
