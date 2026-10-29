@@ -8,7 +8,7 @@ them. Link a record only when one exists. Current state lives in
 
 ## 2026-10-29 — Live multi-touch executor: ESP32 as a Bluetooth touchscreen (MODEL2-LIVE-TOUCH-20261029)
 
-- **Ran:** ESP32 re-flashed as a 3-contact BLE digitizer (layout from sakx7/iOSBleDigitizer); XR2 drags and holds, screenshots; 24 alternating BLE/WDA drags timed in the MJPEG stream on one rig clock.
+- **Ran:** ESP32 re-flashed as a 3-contact BLE digitizer (layout from sakx7/iOSBleDigitizer); XR2 moving and held contacts, screenshots; 24 alternating BLE/WDA moving gestures timed in the MJPEG stream on one rig clock.
 - **Result:** Zoom off: no touches. Zoom on (1x): two moving contacts plus a held one appear at the commanded places, no cursor; spin hold turns the view. Command→visible touch BLE 250–338 ms vs WDA 307–449 ms (glow-detection upper bounds). Frames sent every ~10 ms; 100 ms auto-lift tested.
 - **Decision:** this is the executor for the Feb-2026 per-frame touch-state Model 2 (two fingers + spin); WDA keeps resets and recording.
 
