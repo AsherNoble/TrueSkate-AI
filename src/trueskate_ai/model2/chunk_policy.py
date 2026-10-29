@@ -31,16 +31,18 @@ class Config:
 
 class ChunkEncoder(nn.Module):
     """CHUNK RGB frames stacked as channels -> one vector, keeping coarse layout."""
-    def __init__(self, width):
+    def __init__(self, width, image_hw):
         super().__init__()
         c = 3*CHUNK
-        self.net = nn.Sequential(
+        conv = nn.Sequential(
             nn.Conv2d(c, 32, 5, 2, 2), nn.GELU(),
             nn.Conv2d(32, 64, 3, 2, 1), nn.GELU(),
             nn.Conv2d(64, 96, 3, 2, 1), nn.GELU(),
             nn.Conv2d(96, 128, 3, 2, 1), nn.GELU(),
-            nn.AdaptiveAvgPool2d((4, 2)), nn.Flatten(),
-            nn.Linear(128*8, width))
+            nn.AvgPool2d(2), nn.Flatten())   # fixed pool: Apple's MPS lacks non-divisible adaptive pooling
+        with torch.no_grad():
+            flat = conv(torch.zeros(1, c, *image_hw)).shape[1]
+        self.net = nn.Sequential(conv, nn.Linear(flat, width))
 
     def forward(self, frames):                    # (N, CHUNK, 3, H, W) float 0..1
         return self.net(frames.flatten(1, 2))
@@ -50,7 +52,7 @@ class ChunkPolicy(nn.Module):
     def __init__(self, cfg: Config = Config()):
         super().__init__()
         self.cfg = cfg
-        self.frames = ChunkEncoder(cfg.width)
+        self.frames = ChunkEncoder(cfg.width, cfg.image_hw)
         self.touches = nn.Linear(CHUNK*STATE_DIM, cfg.width)
         self.position = nn.Embedding(MAX_CHUNKS, cfg.width)
         layer = nn.TransformerEncoderLayer(cfg.width, cfg.heads, 4*cfg.width, cfg.dropout, batch_first=True,
