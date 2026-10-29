@@ -21,6 +21,7 @@ class Controller:
     since_reset: int = 0
     waiting_since: float | None = None
     end_plan: object = None
+    input_guarded: bool = False  # choose() runs the foreground guard just before acquiring input
 
     def play_window(self, directory, deadline, gestures):
         """Admit complete timed plans using their serialized execution estimate.
@@ -50,15 +51,17 @@ class Controller:
             pause_only = sequence is None or (isinstance(sequence,Plan) and sequence.sequence is None)
             row=dict(decision,decided_s=self.clock(),status='wait' if pause_only else 'selected')
             self.decisions.append(row)
+            payloads=None
             if isinstance(sequence,Plan):
-                compile_plan(sequence)
+                payloads=compile_plan(sequence)  # once per decision; reused below
                 if pause_only:
                     if self.waiting_since is None:self.waiting_since=received
                     row['timing']={}
                     try:
                         execute_plan(sequence,submit=self.submit,frame_received_s=received,
                             stream_error=self.stream_error,guard=self.guard,clock=self.clock,sleep=self.sleep,
-                            events=gestures,deadline_s=deadline,timing=row['timing'])
+                            events=gestures,deadline_s=deadline,timing=row['timing'],
+                            payloads=payloads,input_guarded=self.input_guarded)
                     except BaseException as exc:
                         row.update(status='execution_error',error=f'{type(exc).__name__}: {exc}');raise
                     finally:
@@ -71,11 +74,11 @@ class Controller:
                 if self.waiting_since is None:self.waiting_since=self.clock()
                 self.sleep(min(.2,max(0.,deadline-self.clock())))
                 continue
-            (compile_plan(sequence) if isinstance(sequence,Plan) else compile_sequence(sequence))  # reject even when the selected ACT cannot fit
+            if payloads is None:compile_sequence(sequence)  # reject even when the selected ACT cannot fit
             # Legacy execution keeps its full reservation. Short timed plans
             # need not leave most of a minute idle; actual timeouts stay capped
             # at both 20 s and the absolute calibration-window deadline.
-            reservation=execution_reservation_s(sequence) if isinstance(sequence,Plan) else MAX_EXECUTION_S
+            reservation=execution_reservation_s(sequence,payloads) if isinstance(sequence,Plan) else MAX_EXECUTION_S
             row['execution_reservation_s']=reservation
             if self.clock()+reservation+.5 > deadline:
                 row['status']='deferred_for_calibration'
@@ -87,7 +90,8 @@ class Controller:
             row.update(status='executing',sequence_index=sequence_index,gesture_start=begin)
             try:
                 runner=execute_plan if isinstance(sequence,Plan) else execute
-                extra=dict(timing=row.setdefault("timing",{})) if isinstance(sequence,Plan) else {}
+                extra=dict(timing=row.setdefault("timing",{}),payloads=payloads,
+                           input_guarded=self.input_guarded) if isinstance(sequence,Plan) else {}
                 runner(sequence,**extra,submit=self.submit,frame_received_s=received,
                     stream_error=self.stream_error,guard=self.guard,clock=self.clock,sleep=self.sleep,
                     events=gestures,deadline_s=deadline)

@@ -58,16 +58,23 @@ def execute(sequence, *, submit, frame_received_s, stream_error, guard,
 
 def execute_plan(plan, *, submit, frame_received_s, stream_error, guard,
                  clock=time.monotonic, sleep=deadline_sleep, size=(414,896), events=None,
-                 deadline_s=None, timing=None):
-    """Consume inference time from initial delay; retain the true model-input clock."""
+                 deadline_s=None, timing=None, payloads=None, input_guarded=False):
+    """Consume inference time from initial delay; retain the true model-input clock.
+
+    payloads: compile_plan(plan, size), when the caller already compiled it.
+    input_guarded: the caller ran the foreground guard immediately before
+    acquiring this model input, so acceptance skips a second WDA round trip
+    (operator-approved 2026-10-29). A guard still follows any actual pause.
+    """
     from .plan import compile_plan
-    payloads = compile_plan(plan, size)  # reject the entire plan before waiting
+    if payloads is None:
+        payloads = compile_plan(plan, size)  # reject the entire plan before waiting
     events = [] if events is None else events
     timing = {} if timing is None else timing
-    guard()
+    if not input_guarded: guard()
     accepted = clock()
     age = accepted-frame_received_s
-    timing.update(input_received_s=frame_received_s, accepted_s=accepted,
+    timing.update(input_received_s=frame_received_s, accepted_s=accepted, input_guarded=input_guarded,
                   input_age_at_acceptance_s=age, intentional_delay_s=plan.delay_ms/1000,
                   predicted_start_s=frame_received_s+plan.delay_ms/1000)
     if not 0 <= age <= .250:
@@ -89,8 +96,8 @@ def execute_plan(plan, *, submit, frame_received_s, stream_error, guard,
     if not payloads:
         timing.update(completed_s=clock(),pause_only=True)
         return events
-    # Recheck foreground/ownership after an actual pause. The acceptance guard
-    # already immediately precedes submission when inference consumed the delay.
+    # Recheck foreground/ownership after an actual pause. Otherwise the
+    # acceptance guard, or the caller's guard before input, is the latest check.
     if waited: guard()
     healthy()
     first = clock()

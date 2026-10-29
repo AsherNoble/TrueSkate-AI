@@ -9,6 +9,7 @@ from trueskate_ai.sim.timed_waypoints import TimedWaypoints
 from trueskate_ai.model2.scene.policy import (Config,Policy,encode,initialize_from_sequences,
     component_log_prob,joint_loss,decode_candidate,sample,save_checkpoint,load_checkpoint)
 from trueskate_ai.model2.scene.execution import execute_plan
+from trueskate_ai.model2.scene.session import Controller
 from trueskate_ai.model2.scene.timed_data import select_target
 from trueskate_ai.model2.scene.data import build_dataset,EpisodeDataset,write_json,validate_dataset
 
@@ -230,3 +231,32 @@ def test_inference_does_not_shorten_legacy_twenty_second_touch_budget(overrun):
         with pytest.raises(TimeoutError):execute_plan(Plan(0,long),**kwargs)
     else:execute_plan(Plan(0,long),**kwargs)
     assert len(calls)==1 and calls[0]==pytest.approx((10.2,20.))
+
+
+@pytest.mark.parametrize('delay,guards',[(0,0),(500,1)])
+def test_input_guarded_plan_skips_only_the_acceptance_guard(delay,guards):
+    c=Clock(10.1);calls=[];seen=[];timing={}
+    def submit(p,timeout):calls.append(c.t);c.t+=.1;return {'value':None}
+    plan=Plan(delay,sequence())
+    execute_plan(plan,submit=submit,frame_received_s=10,stream_error=lambda:None,guard=lambda:seen.append(c.t),
+        clock=c.now,sleep=c.sleep,timing=timing,payloads=compile_plan(plan),input_guarded=True)
+    assert len(seen)==guards and len(calls)==2 and timing['input_guarded'] is True
+
+
+def test_session_compiles_each_plan_once(tmp_path,monkeypatch):
+    from trueskate_ai.model2.scene import session,execution
+    count=[]
+    def counted(*a,**k):count.append(1);return compile_plan(*a,**k)
+    for module in (session,execution):monkeypatch.setattr(module,'compile_plan',counted,raising=False)
+    monkeypatch.setattr('trueskate_ai.model2.scene.plan.compile_plan',counted)
+    c=Clock(0);guards=[]
+    def choose(d):
+        received=c.t;c.t+=.1
+        return Plan(0,sequence()),received,dict(plan=Plan(0,sequence()).to_dict())
+    def submit(p,t):c.t+=.1;return {'value':None}
+    controller=Controller(choose,submit,lambda:guards.append(1),lambda *a:None,lambda:None,
+                          clock=c.now,sleep=c.sleep,input_guarded=True)
+    controller.since_reset=2
+    controller.play_window(tmp_path,30,[])
+    executed=[r for r in controller.decisions if r['status']=='executed']
+    assert executed and len(count)==len(executed) and guards==[]

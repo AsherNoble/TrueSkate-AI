@@ -272,7 +272,7 @@ def run(args):
                 if session_mode:
                     controller=Controller(choose=choose,submit=lambda p,t:direct_submit(base,p,t),
                         guard=guard,reset=reset,stream_error=check_health if timed_mode else lambda:stream.error,
-                        end_plan=stream.end_plan if timed_mode else None)
+                        end_plan=stream.end_plan if timed_mode else None,input_guarded=True)  # choose() guards in session mode
                 if not paired_replay:
                     def prepare():
                         initial=dict(reason='initial',started_s=time.monotonic())

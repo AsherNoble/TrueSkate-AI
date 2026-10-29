@@ -38,13 +38,13 @@ def compile_plan(plan, size=(414, 896)):
     return compile_sequence(plan.sequence, size)
 
 
-def execution_reservation_s(plan):
+def execution_reservation_s(plan, payloads=None):
     """Admission estimate only; execution retains its hard 20 s/phase deadlines.
 
     Simulate serialized returns with 500 ms overhead per request, above the
     observed ~300 ms. Never shorten a path or resample a plan to fit a window.
     """
-    compile_plan(plan)
+    if payloads is None:compile_plan(plan)
     if plan.sequence is None:return plan.delay_ms/1000
     returned=0.
     for gesture in plan.sequence.gestures:
