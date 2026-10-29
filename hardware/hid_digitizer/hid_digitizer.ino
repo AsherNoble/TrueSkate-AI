@@ -7,6 +7,7 @@
 //   C <id> <x> <y>    stage contact id (0..2) down at x,y (0..10000) -> OK
 //   U <id>            stage contact id up (sent as a lifting frame) -> OK
 //   S                 send one frame with every staged contact -> OK
+//   F d0 x0 y0 d1 x1 y1 d2 x2 y2   whole frame in one line (d: 1 down, 0 up) -> OK
 //   UPALL             lift every contact now -> OK
 //   STATUS
 // Any contact held with no command for 100 ms is lifted (ABORT live-timeout); C is then
@@ -50,6 +51,8 @@ static bool protocolReady = false, locked = false;
 static bool down[kSlots] = {}, lifting[kSlots] = {};
 static uint16_t px[kSlots] = {}, py[kSlots] = {};
 static uint32_t lastCommandMs = 0;
+static esp_bd_addr_t peer = {0};
+static bool paramsRequested = false;
 
 class Security : public BLESecurityCallbacks {
   uint32_t onPassKeyRequest() override { return 0; }
@@ -65,7 +68,8 @@ class Security : public BLESecurityCallbacks {
 
 class ServerEvents : public BLEServerCallbacks {
   void onConnect(BLEServer *, esp_ble_gatts_cb_param_t *p) override {
-    connected = true; authStatus = -1;
+    connected = true; authStatus = -1; paramsRequested = false;
+    memcpy(peer, p->connect.remote_bda, sizeof(peer));
     Serial.printf("CONN connect interval_us=%u\n", p->connect.conn_params.interval * 1250u);
   }
   void onDisconnect(BLEServer *s, esp_ble_gatts_cb_param_t *p) override {
@@ -128,6 +132,19 @@ static void handle(char *line) {
     Serial.println("OK");
   } else if (strcmp(line, "S") == 0) {
     Serial.println(!locked && sendFrame() ? "OK" : "ERR send");
+  } else if (strncmp(line, "F ", 2) == 0) {
+    long v[9];
+    if (locked || sscanf(line + 2, "%ld %ld %ld %ld %ld %ld %ld %ld %ld", v, v + 1, v + 2, v + 3, v + 4, v + 5,
+                         v + 6, v + 7, v + 8) != 9) { Serial.println("ERR frame"); return; }
+    for (int i = 0; i < kSlots; ++i) {
+      long d = v[3 * i], x = v[3 * i + 1], y = v[3 * i + 2];
+      if ((d != 0 && d != 1) || x < 0 || x > 10000 || y < 0 || y > 10000) { Serial.println("ERR frame"); return; }
+    }
+    for (int i = 0; i < kSlots; ++i) {
+      if (v[3 * i]) { down[i] = true; lifting[i] = false; px[i] = v[3 * i + 1]; py[i] = v[3 * i + 2]; }
+      else if (down[i]) lifting[i] = true;
+    }
+    Serial.println(sendFrame() ? "OK" : "ERR send");
   } else {
     Serial.println("ERR unknown");
   }
@@ -172,12 +189,19 @@ void loop() {
   static bool discard = false;
   for (unsigned budget = 0; Serial.available() && budget < 1024; ++budget) {
     char c = Serial.read();
-    if (c == '\n') { line[len] = 0; if (!discard && len) handle(line); len = 0; discard = false; continue; }
+    if (c == '\n') { line[len] = 0; if (!discard && len) { handle(line); lastCommandMs = millis(); }  // a slow send is not host silence len = 0; discard = false; continue; }
     if (c < 32 || c > 126 || len == sizeof(line) - 1) { discard = true; continue; }
     if (!discard) line[len++] = c;
   }
   if (anyDown() && static_cast<uint32_t>(millis() - lastCommandMs) > kLiftMs) {
     liftAll(); locked = true; Serial.println("ABORT live-timeout");
+  }
+  if (ready() && !paramsRequested) {  // ask for the 15 ms interval iOS granted the mouse
+    paramsRequested = true;
+    esp_ble_conn_update_params_t prm = {};
+    memcpy(prm.bda, peer, sizeof(peer));
+    prm.min_int = 12; prm.max_int = 12; prm.latency = 0; prm.timeout = 400;
+    Serial.printf("PARAMS request=%d\n", esp_ble_gap_update_conn_params(&prm) == ESP_OK);
   }
   if (linkFault) {
     linkFault = false;
