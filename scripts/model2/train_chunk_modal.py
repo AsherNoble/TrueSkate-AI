@@ -1,0 +1,72 @@
+"""Bounded Modal L4 training for the chunked touch-state Model 2.
+
+Reserves against the same sprint ledger as train_scene_modal.py (cloud-budget.json under
+--sprint-root) before uploading; reservations are not refunded automatically.
+"""
+from pathlib import Path
+import argparse
+import json
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from train_scene_modal import ROOT, reserve  # noqa: E402
+
+from trueskate_ai.model2.chunk_training import load_clips  # noqa: E402
+
+
+def execute(args):
+    if not args.sprint_root.is_absolute() or not args.dataset.is_absolute():
+        raise ValueError('absolute dataset and sprint roots required')
+    for split in ('train', 'validation'):          # exercise the loader before paying
+        manifest, clips = load_clips(args.dataset, split)
+        if not clips:
+            raise ValueError(f'no {split} clips')
+    ledger = reserve(args.sprint_root, args.run, args.max_seconds)
+    ledger['reservations'][-1].update(dataset=str(args.dataset), model='chunk_policy', epochs=args.epochs)
+    (args.sprint_root/'cloud-budget.json').write_text(json.dumps(ledger, indent=1))
+    import modal
+    volume = modal.Volume.from_name('trueskate-models')
+    prefix = f'/chunk-policy/{args.run}'
+    with volume.batch_upload(force=False) as upload:
+        upload.put_file(str(args.dataset/'manifest.json'), prefix+'/data/manifest.json')
+        for row in manifest['recordings']:
+            upload.put_file(str(args.dataset/f"{row['id']}.npz"), prefix+f"/data/{row['id']}.npz")
+    app = modal.App('trueskate-chunk-policy')
+    image = (modal.Image.debian_slim(python_version='3.11').apt_install('libglib2.0-0')
+             .pip_install('torch==2.12.0', 'opencv-python-headless==4.13.0.92', 'numpy==2.4.6')
+             .env({'PYTHONPATH': '/root/src'})
+             .add_local_dir(str(ROOT/'src/trueskate_ai'), remote_path='/root/src/trueskate_ai'))
+
+    @app.function(image=image, gpu='L4', cpu=(4, 4), memory=(16384, 16384), timeout=args.max_seconds,
+                  retries=0, max_containers=1, scaledown_window=2, volumes={'/models': volume}, serialized=True)
+    def worker(run, seconds, epochs, batch_size):
+        import torch
+        from trueskate_ai.model2.chunk_training import train
+        if not torch.cuda.is_available() or 'L4' not in torch.cuda.get_device_name():
+            raise RuntimeError('expected L4')
+        base = Path('/models')/'chunk-policy'/run
+        try:
+            best, history = train(base/'data', base/'training', epochs=epochs, batch_size=batch_size, device='cuda',
+                                  max_seconds=max(60, seconds-180))
+            return dict(best=best, history=history)
+        finally:
+            volume.commit()
+
+    with app.run():
+        result = worker.remote(args.run, args.max_seconds, args.epochs, args.batch_size)
+    (args.sprint_root/f'{args.run}-result.json').write_text(json.dumps(result, indent=1))
+    print(f"best epoch {result['best']['epoch']}: {json.dumps(result['best'])}")
+    print(f"Reservation total: ${sum(r['reserved_usd'] for r in ledger['reservations']):.2f}; "
+          f"fetch chunk-policy/{args.run}/training from trueskate-models")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--dataset', type=Path, required=True); p.add_argument('--sprint-root', type=Path, required=True)
+    p.add_argument('--run', required=True); p.add_argument('--max-seconds', type=int, default=1800)
+    p.add_argument('--epochs', type=int, default=120); p.add_argument('--batch-size', type=int, default=8)
+    execute(p.parse_args())
+
+
+if __name__ == '__main__':
+    main()
