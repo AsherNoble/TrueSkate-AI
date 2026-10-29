@@ -24,4 +24,6 @@ run shows an Allow prompt on the rig's screen:
 Measured 2026-10-29 on XR2: ~60 fps at 828x1792; command -> touch visible 110-199 ms
 (median 162) vs 209-338 ms in WDA's MJPEG stream. **Starting a capture drops the phone's
 usbmux forwards** (the service monitor restores iproxy), and WDA requests to that phone
-were reset while the capture ran. Use it where WDA is not needed during capture.
+were reset while the capture ran. In one run WDA wedged, the rig services agent restarted
+it, and that killed True Skate (WDA had launched it). Live play with the capture must not
+use WDA, and the agent's WDA restart for that phone must be paused while capturing.

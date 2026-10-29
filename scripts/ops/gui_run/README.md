@@ -13,3 +13,8 @@ On the rig, processes started over SSH get heavy macOS timer coalescing (measure
     open -W -n $D/gui_run.app --stdout /tmp/out.txt --stderr /tmp/err.txt --args /abs/python script.py ...
 
 The launcher sources the runtime `.env`, so scripts see the same keys as before.
+
+**Launch order matters.** A gui_run process keeps precise timers only if it is launched
+*after* the 60 fps capture app; a process that launches the capture itself fell back to
+~145 ms overshoot (2026-10-29). Start the capture first, then the player. The bridge is
+I/O-driven and was fine either way.
