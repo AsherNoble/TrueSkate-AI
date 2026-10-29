@@ -245,7 +245,9 @@ Negative delays (inter-gesture overlap) are supported: `execute_n_slot_gestures(
 
 ### `spin` (optional)
 
-Spin-family tricks (BIG SPIN, BIG FLIP, GAZELLE FLIP, …) need True Skate's rotate button, which single-finger gestures can't express. When a curriculum sets `"use_spin": true`, the CMA-ES action vector gains a trailing 3-param spin block and recipes carry a decoded `spin` object:
+Spin-family tricks (BIG SPIN, BIG FLIP, GAZELLE FLIP, …) need True Skate's rotate button, which single-finger gestures can't express.
+
+**Visible effect of the hold:** while the spin button is held, the camera swings from looking forward to looking straight down at the board, as if the skater were looking at their feet (seen on XR2 with the BLE digitizer, 2026-10-29; operator-confirmed as part of the button's effect). Frames captured during a spin hold therefore show a different view; models must not read the view change as a scene change or an error. When a curriculum sets `"use_spin": true`, the CMA-ES action vector gains a trailing 3-param spin block and recipes carry a decoded `spin` object:
 
 ```json
 {
