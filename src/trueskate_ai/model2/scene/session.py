@@ -22,6 +22,8 @@ class Controller:
     waiting_since: float | None = None
     end_plan: object = None
     input_guarded: bool = False  # choose() runs the foreground guard just before acquiring input
+    plans_per_reset: int = 3     # executed plans between position resets
+    settle_s: float = 0.         # watch the outcome land before the next reset or decision
 
     def play_window(self, directory, deadline, gestures):
         """Admit complete timed plans using their serialized execution estimate.
@@ -34,9 +36,10 @@ class Controller:
         while self.clock() < deadline-5.:
             if self.stream_error() is not None:
                 raise RuntimeError(f'stream failed: {self.stream_error()}')
-            if self.since_reset >= 3 or (self.waiting_since is not None and self.clock()-self.waiting_since >= 10):
+            if self.since_reset >= self.plans_per_reset or (self.waiting_since is not None and self.clock()-self.waiting_since >= 10):
                 if deadline-self.clock()<11: break
-                reason='three_sequences' if self.since_reset>=3 else 'ten_seconds_wait'
+                reason=('three_sequences' if self.plans_per_reset==3 else 'after_each_plan' if self.plans_per_reset==1 else f'{self.plans_per_reset}_sequences') \
+                    if self.since_reset>=self.plans_per_reset else 'ten_seconds_wait'
                 row=dict(reason=reason,started_s=self.clock());self.resets.append(row)
                 self.reset(directory, row)
                 row['returned_s']=self.clock();self.since_reset=0;self.waiting_since=None
@@ -104,6 +107,10 @@ class Controller:
                 row['gesture_end']=len(gestures)
             row.update(status='executed',completed_s=self.clock())
             self.since_reset+=1
+            settle_end=min(self.clock()+self.settle_s,deadline)
+            while self.clock() < settle_end:
+                if self.stream_error() is not None: raise RuntimeError(f'stream failed: {self.stream_error()}')
+                self.sleep(min(.2,settle_end-self.clock()))
 
 
 def time_allowance(root, *, clock=time.monotonic, cap_s=1800):

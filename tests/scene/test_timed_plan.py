@@ -260,3 +260,21 @@ def test_session_compiles_each_plan_once(tmp_path,monkeypatch):
     controller.play_window(tmp_path,30,[])
     executed=[r for r in controller.decisions if r['status']=='executed']
     assert executed and len(count)==len(executed) and guards==[]
+
+
+def test_each_plan_starts_from_a_reset_after_its_outcome_settles(tmp_path):
+    c=Clock(0);log=[]
+    def choose(d):
+        received=c.t;c.t+=.1;log.append(('choose',c.t))
+        return Plan(0,sequence()),received,dict(plan=Plan(0,sequence()).to_dict())
+    def submit(p,t):c.t+=.1;log.append(('touch',c.t));return {'value':None}
+    def reset(d,row):log.append(('reset',c.t));c.t+=3
+    controller=Controller(choose,submit,lambda:None,reset,lambda:None,clock=c.now,sleep=c.sleep,
+                          input_guarded=True,plans_per_reset=1,settle_s=4.)
+    controller.since_reset=1  # the window opens after an executed plan
+    controller.play_window(tmp_path,40,[])
+    kinds=[k for k,_ in log if k!='touch']
+    assert kinds[:4]==['reset','choose','reset','choose'] and kinds.count('reset')==kinds.count('choose')
+    touches=[t for k,t in log if k=='touch'];resets=[t for k,t in log if k=='reset']
+    assert resets[1]-touches[1]>=4-1e-9
+    assert {r['reason'] for r in controller.resets}=={'after_each_plan'}

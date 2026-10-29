@@ -272,7 +272,9 @@ def run(args):
                 if session_mode:
                     controller=Controller(choose=choose,submit=lambda p,t:direct_submit(base,p,t),
                         guard=guard,reset=reset,stream_error=check_health if timed_mode else lambda:stream.error,
-                        end_plan=stream.end_plan if timed_mode else None,input_guarded=True)  # choose() guards in session mode
+                        end_plan=stream.end_plan if timed_mode else None,input_guarded=True,  # choose() guards in session mode
+                        # Each plan starts from a reset, as the operator's clips did, after its landing settles.
+                        plans_per_reset=1,settle_s=4.)
                 if not paired_replay:
                     def prepare():
                         initial=dict(reason='initial',started_s=time.monotonic())
