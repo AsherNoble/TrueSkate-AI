@@ -1,7 +1,9 @@
 import numpy as np
 import torch
 
-from trueskate_ai.model2.chunk_player import FRAME_S, UP, Player, Timeline, to_fingers
+import pytest
+
+from trueskate_ai.model2.chunk_player import FRAME_S, UP, Player, Timeline, binarize, to_fingers
 from trueskate_ai.model2.chunk_policy import ChunkPolicy, Config
 from trueskate_ai.model2.touch_dataset import CHUNK
 
@@ -37,3 +39,24 @@ def test_player_feeds_back_what_took_effect_and_plans_lag_frames_ahead():
     full = torch.sigmoid(model(frames, torch.stack(p.states)[None]))[0, -1].detach().numpy()
     assert np.allclose(full, np.array(p.decisions[-1]['states']), atol=2e-3)
     p.reset(); assert p.decisions == [] and p.tokens == []
+
+
+def test_fed_back_states_match_the_training_layout():
+    # A lifted finger's position is 0, 0 in touch_states; live feedback must say the same.
+    assert binarize(np.array([.3, .6, .7, .8, .2, .4, .1])).tolist() == pytest.approx([0, 0, 0, 1, .2, .4, 0])
+
+
+def test_refused_frames_are_fed_back_as_lifted():
+    t = Timeline(); s = np.zeros(7, np.float32); s[:3] = 1, .5, .5; s[6] = 1
+    t.plan(1.0, [s]*6)
+    t.lift_fingers(1.0+2*FRAME_S)
+    assert t.at(1.0+2*FRAME_S)[:6].sum() == 0 and t.at(1.0+2*FRAME_S)[6] == 1 and t.at(1.0+3*FRAME_S)[0] == 1
+
+
+def test_player_refuses_context_beyond_training():
+    model = ChunkPolicy(Config(width=32, layers=1, heads=2, dropout=0.))
+    p = Player(model, lag=10, max_chunks=1)
+    chunk = [(i*FRAME_S, i, np.zeros((448, 207, 3), np.uint8)) for i in range(CHUNK)]
+    p.decide(chunk)
+    with pytest.raises(RuntimeError):
+        p.decide(chunk)

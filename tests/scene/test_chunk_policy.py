@@ -62,3 +62,4 @@ def test_training_runs_and_selects_on_validation(tmp_path):
     best, history = train(d, tmp_path/'run', epochs=2, batch_size=2, cfg=Config(width=32, layers=1, heads=2, image_hw=(64, 32)),
                           log=lambda s: None)
     assert len(history) == 2 and (tmp_path/'run'/'best.pt').exists() and 0 <= best['val_down_f1'] <= 1
+    assert load(tmp_path/'run'/'best.pt')[1]['max_chunks'] == 10    # 60 frames / CHUNK

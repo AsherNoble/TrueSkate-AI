@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 import torch
 
-from .chunk_policy import DOWN, decode
+from .chunk_policy import DOWN, XY, decode
 from .touch_dataset import CHUNK, SIZE, STATE_DIM
 
 FRAME_S = 1/60
@@ -33,9 +33,14 @@ def to_fingers(state, threshold=.5):
 
 
 def binarize(state, threshold=.5):
+    """What a planned state does on screen, in the training layout: down columns 0/1 and a
+    lifted finger's position 0 (touch_states writes 0, 0 for lifted fingers)."""
     s = np.array(state, np.float32)
     for d in DOWN:
         s[d] = float(state[d] > threshold)
+    for d, (cx, cy) in zip(DOWN[:2], XY):
+        if not s[d]:
+            s[cx] = s[cy] = 0.
     return s
 
 
@@ -61,6 +66,13 @@ class Timeline:
                 return UP
             return self.states[i]
 
+    def lift_fingers(self, t_s):
+        """Record that the fingers were lifted for the state in effect at t_s (spin kept)."""
+        with self.lock:
+            i = bisect.bisect_right(self.times, t_s)-1
+            if i >= 0 and t_s-self.times[i] <= 1.5*FRAME_S:
+                s = self.states[i].copy(); s[:6] = 0; self.states[i] = s
+
 
 def frame_input(rgb):
     """Live 207x448 RGB -> model frame (same size as the dataset)."""
@@ -69,6 +81,8 @@ def frame_input(rgb):
 
 class Player:
     def __init__(self, model, lag, *, command_delay_s=.16, threshold=.5, device='cpu', max_chunks=300):
+        """max_chunks: decisions per episode; keep it within the clip lengths seen in training, whose
+        later position embeddings are untrained."""
         self.model, self.lag, self.delay, self.threshold = model.eval(), lag, command_delay_s, threshold
         self.device, self.max_chunks = device, max_chunks
         self.timeline = Timeline()
@@ -88,7 +102,9 @@ class Player:
         states = torch.from_numpy(np.stack([binarize(self.timeline.at(f[0]), self.threshold) for f in chunk]))
         self.states.append(states)
         self.tokens.append(self.model.tokens(frames, states[None, None].to(self.device))[0, 0])
-        tokens = torch.stack(self.tokens[-self.max_chunks:])[None]
+        if len(self.tokens) > self.max_chunks:
+            raise RuntimeError(f'episode longer than the {self.max_chunks} chunks of trained context')
+        tokens = torch.stack(self.tokens)[None]
         out = decode(self.model.readout(tokens))[0, -1].cpu().numpy()
         last_arrival = chunk[-1][0]
         start = last_arrival+(self.lag+1)*FRAME_S
@@ -119,6 +135,7 @@ class Sender(threading.Thread):
                 except ValueError as exc:             # would leave the usable region: lift that frame
                     self.refusals.append((now, str(exc), fingers))
                     self.touch.frame([(0, 0, 0), (0, 0, 0)], spin)
+                    self.timeline_ref().lift_fingers(now+self.delay)   # feed back what really happened
                     fingers = [(0, 0, 0), (0, 0, 0)]
                 down = any(f[0] for f in fingers) or spin
                 if down and not was_down and self.on_touch:

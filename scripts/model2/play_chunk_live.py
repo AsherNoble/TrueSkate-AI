@@ -22,8 +22,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--checkpoint', type=Path, required=True); p.add_argument('--fifo', required=True)
     p.add_argument('--out', type=Path, required=True); p.add_argument('--episodes', type=int, default=3)
-    p.add_argument('--episode-seconds', type=float, default=8.); p.add_argument('--settle-seconds', type=float, default=3.)
+    p.add_argument('--episode-seconds', type=float, default=6.); p.add_argument('--settle-seconds', type=float, default=3.)
     p.add_argument('--command-delay', type=float, default=.16)
+    p.add_argument('--max-chunks', type=int, help="trained context in chunks (checkpoints from before 2026-10-29's fix lack it in meta)")
     args = p.parse_args()
     import torch
     from trueskate_ai.control.live_touch import LiveTouch
@@ -35,7 +36,11 @@ def main():
     torch.set_num_threads(2)
     args.out.mkdir(parents=True, exist_ok=True)
     model, meta = load(args.checkpoint)
-    player = Player(model, meta['lag'], command_delay_s=args.command_delay)
+    max_chunks = args.max_chunks or meta.get('max_chunks')
+    if not max_chunks: raise SystemExit('--max-chunks required: longest training clip in chunks')
+    if args.episode_seconds/(CHUNK*FRAME_S) > max_chunks:
+        raise SystemExit(f'--episode-seconds exceeds the trained context ({max_chunks*CHUNK*FRAME_S:.1f} s)')
+    player = Player(model, meta['lag'], command_delay_s=args.command_delay, max_chunks=max_chunks)
     reader = CaptureReader(args.fifo).start()
     t0 = time.monotonic()
     while reader.latest() is None:
@@ -67,7 +72,11 @@ def main():
                     or monitor.check(time.monotonic(), latest, reader.since(time.monotonic()-.6))
                 if reason: stop_reason = reason; break
             sender.stop_event.set(); sender.join(1)
-            touch.frame([(0, 0, 0), (0, 0, 0)])
+            if sender.is_alive(): stop_reason = stop_reason or 'sender did not stop'
+            try:
+                touch.frame([(0, 0, 0), (0, 0, 0)])
+            except Exception as exc:          # board already lifted and locked (ABORT); keep the evidence
+                stop_reason = stop_reason or f'final lift: {exc}'
             path = args.out/f'episode-{ep:02d}.mp4'
             size = (video[0].shape[1]//2*2+2, video[0].shape[0])   # H.264 needs an even width (207 -> 208)
             w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'avc1'), 60, size)   # rig OpenCV: AVFoundation only

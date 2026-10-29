@@ -99,7 +99,8 @@ def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=Config(), devic
         history.append(row); log(json.dumps(row))
         if best is None or metrics['loss'] < best['val_loss']:
             best = row
-            save(model, out/'best.pt', lag=manifest['lag'], epoch=epoch, dataset=str(dataset), val=metrics)
+            save(model, out/'best.pt', lag=manifest['lag'], epoch=epoch, dataset=str(dataset), val=metrics,
+                 max_chunks=max(len(c['valid']) for c in train_clips))
         (out/'history.json').write_text(json.dumps(dict(best=best, history=history), indent=1))
         if max_seconds and time.monotonic()-start > max_seconds:
             log('time cap reached'); break
