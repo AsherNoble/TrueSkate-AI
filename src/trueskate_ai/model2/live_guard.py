@@ -6,9 +6,11 @@ editor, reset, camera, rewind buttons) must match a reference, and none of the
 existing menu/editor/modal detectors may fire. The HUD row also stays visible in
 the spin button's look-down view.
 
-The reference is Workshop-calibrated (XR2 capture, 2026-10-29): Workshop gameplay
-scored 0.99-1.00, other indoor parks 0.78-0.97, menus <= 0.17, but a bright outdoor
-park scored 0.26. That errs towards stopping; other parks need their own reference.
+Workshop only (XR2 capture, 2026-10-29, checked by eye on a contact sheet): all 143
+Workshop capture frames and 7/7 Workshop screenshots pass; 22/22 Skateparks menu screens
+and 3/3 loading views fail. Outside the Workshop it is unreliable: 11 of 13 gameplay
+screenshots from other parks fail (top buttons hidden or washed out by bright scenery).
+That errs towards stopping; other parks need their own check.
 """
 from __future__ import annotations
 
