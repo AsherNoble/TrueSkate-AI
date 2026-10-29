@@ -51,6 +51,7 @@ static const uint8_t kReportMap[] = {
 using namespace pointer_protocol;
 static Schedule schedule;
 static uint8_t manualButtons = 0;
+static uint32_t lastLiveMs = 0;
 static volatile bool linkFault = false;
 static volatile bool protocolReady = false;
 
@@ -202,6 +203,7 @@ static void handleLine(char *line) {
       Serial.println("ERR now"); return;
     }
     manualButtons = values[2];
+    lastLiveMs = millis();
     Serial.println("OK");
   } else if (strncmp(line, "PARAMS ", 7) == 0) {
     int64_t v[4];
@@ -271,8 +273,19 @@ void loop() {
       handleLine(line.text);
     }
   }
+  if (liveLiftDue(manualButtons, millis(), lastLiveMs)) {
+    manualButtons = 0;
+    schedule.neutral(false);  // NEUTRAL required before more input
+    sendReport(0, 0, 0);
+    Serial.println("ABORT live-timeout");
+  }
   bool fault = linkFault;
   linkFault = false;
+  if (fault && manualButtons != 0) {
+    manualButtons = 0;  // iOS drops the touch with the link; require NEUTRAL after recovery
+    schedule.neutral(false);
+    Serial.println("ABORT live-link");
+  }
   Tick result = schedule.tick(micros(), ready(), fault, [](const Event &e) {
     return sendReport(e.dx, e.dy, e.buttons);
   });
