@@ -22,15 +22,18 @@ def execute(args):
         if not clips:
             raise ValueError(f'no {split} clips')
     ledger = reserve(args.sprint_root, args.run, args.max_seconds)
-    ledger['reservations'][-1].update(dataset=str(args.dataset), model='chunk_policy', epochs=args.epochs)
+    options = dict(width=args.width, layers=args.layers, heads=args.heads, still=args.still, strong=args.strong)
+    ledger['reservations'][-1].update(dataset=str(args.dataset), model='chunk_policy', epochs=args.epochs, **options)
     (args.sprint_root/'cloud-budget.json').write_text(json.dumps(ledger, indent=1))
     import modal
     volume = modal.Volume.from_name('trueskate-models')
-    prefix = f'/chunk-policy/{args.run}'
-    with volume.batch_upload(force=False) as upload:
-        upload.put_file(str(args.dataset/'manifest.json'), prefix+'/data/manifest.json')
-        for row in manifest['recordings']:
-            upload.put_file(str(args.dataset/f"{row['id']}.npz"), prefix+f"/data/{row['id']}.npz")
+    data_run = args.reuse_data or args.run      # reuse: that run's upload of this same dataset
+    if not args.reuse_data:
+        prefix = f'/chunk-policy/{args.run}'
+        with volume.batch_upload(force=False) as upload:
+            upload.put_file(str(args.dataset/'manifest.json'), prefix+'/data/manifest.json')
+            for row in manifest['recordings']:
+                upload.put_file(str(args.dataset/f"{row['id']}.npz"), prefix+f"/data/{row['id']}.npz")
     app = modal.App('trueskate-chunk-policy')
     image = (modal.Image.debian_slim(python_version='3.11').apt_install('libglib2.0-0')
              .pip_install('torch==2.12.0', 'opencv-python-headless==4.13.0.92', 'numpy==2.4.6')
@@ -39,21 +42,24 @@ def execute(args):
 
     @app.function(image=image, gpu='L4', cpu=(4, 4), memory=(16384, 16384), timeout=args.max_seconds,
                   retries=0, max_containers=1, scaledown_window=2, volumes={'/models': volume}, serialized=True)
-    def worker(run, seconds, epochs, batch_size):
+    def worker(run, data_run, seconds, epochs, batch_size, options):
         import torch
+        from trueskate_ai.model2.chunk_policy import Config
         from trueskate_ai.model2.chunk_training import train
         if not torch.cuda.is_available() or 'L4' not in torch.cuda.get_device_name():
             raise RuntimeError('expected L4')
         base = Path('/models')/'chunk-policy'/run
         try:
-            best, history = train(base/'data', base/'training', epochs=epochs, batch_size=batch_size, device='cuda',
-                                  max_seconds=max(60, seconds-180))
+            cfg = Config(width=options['width'], layers=options['layers'], heads=options['heads'])
+            best, history = train(Path('/models')/'chunk-policy'/data_run/'data', base/'training', epochs=epochs,
+                                  batch_size=batch_size, device='cuda', max_seconds=max(60, seconds-180), cfg=cfg,
+                                  still=options['still'], strong=options['strong'])
             return dict(best=best, history=history)
         finally:
             volume.commit()
 
     with app.run():
-        result = worker.remote(args.run, args.max_seconds, args.epochs, args.batch_size)
+        result = worker.remote(args.run, data_run, args.max_seconds, args.epochs, args.batch_size, options)
     (args.sprint_root/f'{args.run}-result.json').write_text(json.dumps(result, indent=1))
     print(f"best epoch {result['best']['epoch']}: {json.dumps(result['best'])}")
     print(f"Reservation total: ${sum(r['reserved_usd'] for r in ledger['reservations']):.2f}; "
@@ -65,6 +71,11 @@ def main():
     p.add_argument('--dataset', type=Path, required=True); p.add_argument('--sprint-root', type=Path, required=True)
     p.add_argument('--run', required=True); p.add_argument('--max-seconds', type=int, default=1800)
     p.add_argument('--epochs', type=int, default=120); p.add_argument('--batch-size', type=int, default=8)
+    p.add_argument('--width', type=int, default=128); p.add_argument('--layers', type=int, default=4)
+    p.add_argument('--heads', type=int, default=4)
+    p.add_argument('--still', action='store_true', help='hold the board still 0.5-3 s before the first touch')
+    p.add_argument('--strong', action='store_true', help='stronger per-clip colour/contrast/position changes')
+    p.add_argument('--reuse-data', help="earlier run whose upload of this same dataset to reuse")
     execute(p.parse_args())
 
 

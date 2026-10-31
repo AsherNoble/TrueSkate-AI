@@ -63,3 +63,37 @@ def test_training_runs_and_selects_on_validation(tmp_path):
                           log=lambda s: None)
     assert len(history) == 2 and (tmp_path/'run'/'best.pt').exists() and 0 <= best['val_down_f1'] <= 1
     assert load(tmp_path/'run'/'best.pt')[1]['max_chunks'] == 10    # 60 frames / CHUNK
+
+
+def test_still_start_holds_the_board_before_the_first_touch():
+    import numpy as np
+    from trueskate_ai.model2.chunk_training import STILL_FRAMES, still_start
+    frames = np.arange(40, dtype=np.uint8)[:, None, None, None].repeat(2, 1)
+    states = np.zeros((40, 7), np.float32); states[20:25, 0] = 1
+    for seed in range(8):
+        f, s = still_start(frames, states, np.random.default_rng(seed))
+        t0 = int(np.argmax(s[:, 0] > 0))
+        assert f[0, 0, 0, 0] in (0, 19) and STILL_FRAMES[0] <= (f[:t0, 0, 0, 0] == 19).sum() <= STILL_FRAMES[1]+1
+        assert (s[:t0] == 0).all() and (f[t0:, 0, 0, 0] == frames[20:, 0, 0, 0]).all() and (s[t0:] == states[20:]).all()
+
+
+def test_lr_ends_at_zero_and_time_cap_counts_as_progress():
+    from trueskate_ai.model2.chunk_training import lr_factor
+    assert lr_factor(0) < .1 and lr_factor(.1) == 1 and lr_factor(1.) == 0 and lr_factor(1.5) == 0
+
+
+def test_training_with_augmentations_runs(tmp_path):
+    import json
+    import numpy as np
+    from trueskate_ai.model2.chunk_training import train
+    d = tmp_path/'ds'; d.mkdir()
+    rows = []
+    for i, split in enumerate(['train', 'train', 'validation']):
+        states = np.zeros((60, 7), np.float32); states[20:30, 0] = 1; states[20:30, 1:3] = .4
+        np.savez(d/f'c{i}.npz', frames=np.random.randint(0, 255, (60, 64, 32, 3), np.uint8), times=np.arange(60)/60, states=states)
+        rows.append(dict(id=f'c{i}', split=split))
+    (d/'manifest.json').write_text(json.dumps(dict(lag=4, recordings=rows)))
+    best, _ = train(d, tmp_path/'run', epochs=3, batch_size=2, cfg=Config(width=32, layers=1, heads=2, image_hw=(64, 32)),
+                    log=lambda s: None, still=True, strong=True)
+    meta = load(tmp_path/'run'/'best.pt')[1]
+    assert meta['still'] and meta['strong'] and meta['max_chunks'] == 10+31
