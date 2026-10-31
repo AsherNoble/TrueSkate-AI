@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-31 — Still-start augmentation: better validation, never pushes from stillness (SCENE-ROUTINE-20261029)
+
+- **Ran:** three capped L4 runs from chunk-01's data, all holding the board still 0.5–3 s before the first touch: A longer (232 epochs), B bigger (5.7M parameters), C plus strong colour/position changes (82 epochs, too slow). Offline closed-loop test: hold the frame before the operator's first touch still for 6 s.
+- **Result:** A best on validation (loss 0.569 vs 0.678, down F1 0.73 vs 0.62, position error 0.072 vs 0.087). But chunk-01 pushes from a settled still frame (19/19, after 1.7–2.9 s) while A pushes 1/19, B 0/19: with a random wait, the push probability spreads to 0.1–0.3 per decision and never crosses the 0.5 threshold. Live XR2 replay: A ≤0.28, chunk-01 ≤0.50 — the worn-deck mismatch stays the main live blocker.
+- **Decision:** keep A as the starting checkpoint. A human's wait before pushing is arbitrary, so start touches by sampling that probability instead of a fixed 0.5 threshold (proposal to operator). Fresh-deck clips are still needed.
+
 ## 2026-10-29 — First trained chunked Model 2 live: never touches (MODEL2-LIVE-TOUCH-20261029)
 
 - **Ran:** `chunk-01` on Modal L4 (120 epochs, 15 min); 2×5 live 6 s episodes on XR2 (settle 3 s, then 0.1 s).
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** raw heelflip/Dolphin Flip/Hard Flip and a visual kickflip reference; learned03–06; full suite959passed/2skipped, latest scene suite79passed.
 - **Result:** raw Hard Flip HUD129 with stable upright return, calibration−7.7ms; operator confirms landed. Other references fail intended trick. Learned05 executes at202ms input age;03/04/06 abort stale. Candidate5 best-fits9/15 training examples including opposite flick directions.
 - **Decision:** keep replay separate from learned success. Matching live/cache memory layout saves~15ms; continue bounded repertoire checks. Do not blame Model1 for both raw/reference failures or claim multi-trick success ([record](experiments/SCENE-POLICY-20261017.md)).
-
-## 2026-10-17 — Resume with newly received observations (SCENE-POLICY-20261017)
-
-- **Ran:** stream/attempt tests: 19 passed; resumed owned loopback Appium without restarting WDA; new raw heelflip source queued.
-- **Result:** acquisition now wakes on a newly decoded frame/error before the single prediction, instead of accepting an already aged buffered observation.
-- **Decision:** measure receive age live; keep the same sampler, one-second acquisition cap, 250 ms guard and no waits between gestures ([record](experiments/SCENE-POLICY-20261017.md)).
