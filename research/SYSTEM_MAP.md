@@ -65,6 +65,7 @@ phone records the video, and the known gesture becomes the label.
   104×224 plus its touch states, causal transformer over ≤300 chunks, 1.39M parameters;
   12 ms per decision on the rig CPU. `chunk-01` (98 routines): validation down F1 0.62,
   position error 0.087; live it never touches (peak 0.50): input mismatch, see blocker 4.
+  `chunk-03` (2026-10-31) is the live candidate: offline it pushes on recorded XR frames.
 
 ## Executors
 

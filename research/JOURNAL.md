@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-10-31 — Without still-start: first model that would push on XR frames (SCENE-ROUTINE-20261029)
+
+- **Ran:** `chunk-03`, A's settings without the still-start hold (L4, 40 min cap; last October credit). Same offline still and live-replay tests, plus a still frame from XR1 after its deck repair.
+- **Result:** best epoch 110 (overfits after): validation loss 0.668, down F1 0.69, position error 0.087 — worse than A (0.569), so the hold also regularised. But it pushes from a settled still frame 19/19 (0.6–2.9 s), reaches 0.59–0.69 on all 10 recorded XR2 episodes (chunk-01 ≤0.50, A ≤0.28) and pushes at 1.7 s on the XR1 still frame. October Modal spend ~US$30 of the free 30.
+- **Decision:** chunk-03 is the live candidate; run it on XR2 when it is reconnected (digitizer is paired to XR2). Fresh-deck clips remain the real fix; train them from scratch without the hold, or with a fixed hold.
+
 ## 2026-10-31 — Still-start augmentation: better validation, never pushes from stillness (SCENE-ROUTINE-20261029)
 
 - **Ran:** three capped L4 runs from chunk-01's data, all holding the board still 0.5–3 s before the first touch: A longer (232 epochs), B bigger (5.7M parameters), C plus strong colour/position changes (82 epochs, too slow). Offline closed-loop test: hold the frame before the operator's first touch still for 6 s.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** replay11–14 and learned07–10; preserved the checkpoint and all failed arms.
 - **Result:** operator confirms Hard Flip and poor-quality Varial Kickflip landings. Two of first10 learned arms execute without an identifiable trick; five abort stale and three reject invalid onset ordering.
 - **Decision:** raw Model1-to-WDA transfer works for multiple behaviors; Model2 full-chain milestone remains unmet. Operator approves bounded ordered-onset/complete-example initialization repair and one600s run; not launched ([record](experiments/SCENE-POLICY-20261017.md)).
-
-## 2026-10-17 — Raw Hard Flip matches; learned candidate averages incompatible examples (SCENE-POLICY-20261017)
-
-- **Ran:** raw heelflip/Dolphin Flip/Hard Flip and a visual kickflip reference; learned03–06; full suite959passed/2skipped, latest scene suite79passed.
-- **Result:** raw Hard Flip HUD129 with stable upright return, calibration−7.7ms; operator confirms landed. Other references fail intended trick. Learned05 executes at202ms input age;03/04/06 abort stale. Candidate5 best-fits9/15 training examples including opposite flick directions.
-- **Decision:** keep replay separate from learned success. Matching live/cache memory layout saves~15ms; continue bounded repertoire checks. Do not blame Model1 for both raw/reference failures or claim multi-trick success ([record](experiments/SCENE-POLICY-20261017.md)).
