@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-02 — Model 1's routine kickflip labels land 1/10 even replayed exactly (SCENE-ROUTINE-20261029)
+
+- **Ran:** XR1 WDA replay of Model 1 (epoch 46) labels from 10 more landed operator routines (3 pushes + kickflip), plus the proven control; deck repaired. ESP32 replay on XR1 attempted.
+- **Result:** operator: control landed, labels 1/10 (023; others fail, upside down). With 2026-10-29: 2/13. Label timing matches the control (pop→flick ~0.11 s vs 0.13 s); flicks run much further (end x 0.76–0.91 vs 0.72). ESP32 paired to XR1 (connected, pressing) but XR1 shows no touch at all on a 60 fps recording, Zoom on at 1x.
+- **Decision:** Model 2 copied labels that fail when replayed; label precision on kickflips, not Model 1 data variety, is the next fix. Next: overlay failed labels on the operator footage; retry ESP32 on XR1 (toggle Zoom with True Skate open) to rule out WDA stretching.
+
 ## 2026-10-31 — Without still-start: first model that would push on XR frames (SCENE-ROUTINE-20261029)
 
 - **Ran:** `chunk-03`, A's settings without the still-start hold (L4, 40 min cap; last October credit). Same offline still and live-replay tests, plus a still frame from XR1 after its deck repair.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** approved v2 repair; eight initialized real-corpus heads compile; all21 unchanged observations load in both timing modes; full suite963passed/2skipped.
 - **Result:** v2 predicts ordered onset intervals, retaining overlaps/ties; deterministic initialization seeds eight complete training sequences. V1 checkpoint reload preserves exact old forward/decode behavior.
 - **Decision:** commit the repair and run the single approved600s Modal follow-up, same architecture/seed/data; retain ten learned slots and all original evidence ([record](experiments/SCENE-POLICY-20261017.md)).
-
-## 2026-10-17 — Two operator-confirmed raw replay behaviors; learned model still blocked (SCENE-POLICY-20261017)
-
-- **Ran:** replay11–14 and learned07–10; preserved the checkpoint and all failed arms.
-- **Result:** operator confirms Hard Flip and poor-quality Varial Kickflip landings. Two of first10 learned arms execute without an identifiable trick; five abort stale and three reject invalid onset ordering.
-- **Decision:** raw Model1-to-WDA transfer works for multiple behaviors; Model2 full-chain milestone remains unmet. Operator approves bounded ordered-onset/complete-example initialization repair and one600s run; not launched ([record](experiments/SCENE-POLICY-20261017.md)).

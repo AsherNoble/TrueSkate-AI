@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-10-29. The loop, blocker and next decision; numbers link to records.
+Updated 2026-11-02. The loop, blocker and next decision; numbers link to records.
 `[unsure]` marks unchecked findings; unmerged work is named explicitly.
 
 **North star: by 2026-11-20, a working version of the whole project, even a
@@ -115,6 +115,10 @@ phone records the video, and the known gesture becomes the label.
    iPhone 11 maximally worn, XRs fresh) and the clips all started mid camera-settle. Next:
    repair all three decks, record 100–200 routines starting after the camera settles,
    retrain (~US$0.25 L4), rerun. Later, rotate the operator's few deck graphics like parks.
+5. **Model 1's kickflip labels don't land** (2026-11-02): replayed exactly through WDA on XR1,
+   labels of landed operator routines land 2/13 (control lands); failures are caught upside
+   down, like every Model 2 kickflip. Timing matches the control; the flick runs further.
+   Next: overlay failed labels on the footage; ESP32 replay on XR1 (no touches register yet).
 
 ## Approved repeating WDA player (2026-10-18)
 
