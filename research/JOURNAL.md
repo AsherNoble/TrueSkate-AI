@@ -6,11 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
-## 2026-11-02 — Model 1's routine kickflip labels land 1/10 even replayed exactly (SCENE-ROUTINE-20261029)
+## 2026-11-02 — Accurate routine kickflip labels land 1/10 when replayed on the XR (SCENE-ROUTINE-20261029)
 
 - **Ran:** XR1 WDA replay of Model 1 (epoch 46) labels from 10 more landed operator routines (3 pushes + kickflip), plus the proven control; deck repaired. ESP32 replay on XR1 attempted.
 - **Result:** operator: control landed, labels 1/10 (023; others fail, upside down). With 2026-10-29: 2/13. Label timing matches the control (pop→flick ~0.11 s vs 0.13 s); flicks run much further (end x 0.76–0.91 vs 0.72). ESP32 paired to XR1 (connected, pressing) but XR1 shows no touch at all on a 60 fps recording, Zoom on at 1x.
-- **Decision:** Model 2 copied labels that fail when replayed; label precision on kickflips, not Model 1 data variety, is the next fix. Next: overlay failed labels on the operator footage; retry ESP32 on XR1 (toggle Zoom with True Skate open) to rule out WDA stretching.
+- **Decision:** overlays on the operator footage (`label-overlay/`) show pop, flick and catch labels on the trail in place and time, landed and failed alike: labels are right on the iPhone 11; the loss is in moving them to the XR (375 vs 414 pt screen, swipe sensitivity) or WDA timing. Next: XR replay with gestures scaled to iPhone 11 point lengths; ESP32 replay once XR1 takes touches.
 
 ## 2026-10-31 — Without still-start: first model that would push on XR frames (SCENE-ROUTINE-20261029)
 

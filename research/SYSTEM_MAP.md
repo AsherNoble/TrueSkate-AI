@@ -115,10 +115,11 @@ phone records the video, and the known gesture becomes the label.
    iPhone 11 maximally worn, XRs fresh) and the clips all started mid camera-settle. Next:
    repair all three decks, record 100–200 routines starting after the camera settles,
    retrain (~US$0.25 L4), rerun. Later, rotate the operator's few deck graphics like parks.
-5. **Model 1's kickflip labels don't land** (2026-11-02): replayed exactly through WDA on XR1,
-   labels of landed operator routines land 2/13 (control lands); failures are caught upside
-   down, like every Model 2 kickflip. Timing matches the control; the flick runs further.
-   Next: overlay failed labels on the footage; ESP32 replay on XR1 (no touches register yet).
+5. **Operator kickflips don't transfer to the XR** (2026-11-02): Model 1's labels of landed
+   iPhone 11 routines sit on the operator's trails (pop, flick, catch), yet replayed on XR1
+   through WDA they land 2/13 (control lands), caught upside down like every Model 2 kickflip.
+   Suspects: screen size (375 vs 414 pt), swipe sensitivity, WDA gap stretching. Next: scaled
+   replay; ESP32 replay on XR1 (no touches register yet).
 
 ## Approved repeating WDA player (2026-10-18)
 
