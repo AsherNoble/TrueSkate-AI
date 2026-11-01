@@ -10,7 +10,7 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran:** XR1 WDA replay of Model 1 (epoch 46) labels from 10 more landed operator routines (3 pushes + kickflip), plus the proven control; deck repaired. ESP32 replay on XR1 attempted.
 - **Result:** operator: control landed, labels 1/10 (023; others fail, upside down). With 2026-10-29: 2/13. Label timing matches the control (pop→flick ~0.11 s vs 0.13 s); flicks run much further (end x 0.76–0.91 vs 0.72). ESP32 paired to XR1 (connected, pressing) but XR1 shows no touch at all on a 60 fps recording, Zoom on at 1x.
-- **Decision:** overlays on the operator footage (`label-overlay/`) show pop, flick and catch labels on the trail in place and time, landed and failed alike: labels are right on the iPhone 11; the loss is in moving them to the XR (375 vs 414 pt screen, swipe sensitivity) or WDA timing. Next: XR replay with gestures scaled to iPhone 11 point lengths; ESP32 replay once XR1 takes touches.
+- **Decision:** overlays (`label-overlay/`) put pop, flick and catch labels on the operator's trails, landed and failed alike: labels are right. WDA is the loss: each request takes ~420 ms, so pop→flick starts 417–427 ms apart (labels 217–254) and the catch comes earlier than labelled in 7/10. Next: ESP32 replay (XR1 still shows no touches after a restart).
 
 ## 2026-10-31 — Without still-start: first model that would push on XR frames (SCENE-ROUTINE-20261029)
 
