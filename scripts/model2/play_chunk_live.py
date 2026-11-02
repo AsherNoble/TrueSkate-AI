@@ -24,6 +24,7 @@ def main():
     p.add_argument('--out', type=Path, required=True); p.add_argument('--episodes', type=int, default=3)
     p.add_argument('--episode-seconds', type=float, default=6.); p.add_argument('--settle-seconds', type=float, default=3.)
     p.add_argument('--command-delay', type=float, default=.16)
+    p.add_argument('--seed', type=int, help='planner: draw presses from their probability with this seed (default: threshold)')
     p.add_argument('--release', type=float, help='a down finger lifts only below this probability (default: press threshold); plain chunked models only')
     p.add_argument('--max-chunks', type=int, help="trained context in chunks (checkpoints from before 2026-10-29's fix lack it in meta)")
     args = p.parse_args()
@@ -41,7 +42,7 @@ def main():
     chunk = model.cfg.chunk
     if args.episode_seconds/(chunk*FRAME_S) > max_chunks:
         raise SystemExit(f'--episode-seconds exceeds the trained context ({max_chunks*chunk*FRAME_S:.1f} s)')
-    player = Player(model, meta['lag'], command_delay_s=args.command_delay, release=args.release, max_chunks=max_chunks)
+    player = Player(model, meta['lag'], command_delay_s=args.command_delay, release=args.release, max_chunks=max_chunks, seed=args.seed)
     reader = CaptureReader(args.fifo).start()
     t0 = time.monotonic()
     while reader.latest() is None:

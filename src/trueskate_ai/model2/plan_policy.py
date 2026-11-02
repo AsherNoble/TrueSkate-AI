@@ -67,20 +67,27 @@ class PlanPolicy(ChunkPolicy):
         return self._steps(context, given, 0)[0]
 
     @torch.no_grad()
-    def generate(self, context, last, prefix, threshold=.5):
+    def generate(self, context, last, prefix, threshold=.5, sample=None):
         """context (w,); last (7,) state of the chunk's last frame; prefix (lag, 7) committed states of
-        frames 1..lag. Returns (states (L, 7) for frames lag+1..lag+L with downs 0/1, down probabilities)."""
+        frames 1..lag. Returns (states (L, 7) for frames lag+1..lag+L with downs 0/1, down probabilities).
+        sample: a torch.Generator to draw presses (a finger that was up) from their probability: a press
+        is a rare per-frame event, so a 0.5 threshold almost never starts one. Holds and lifts, and
+        everything when sample is None, use the threshold."""
         given = torch.cat([last[None], prefix])[None].float()
+        before = given[0, -1].clone()
         raw, hidden = self._steps(context[None], given, 0)
         step, out, probs = given.shape[1], [], []
         while True:
             state = decode(raw[:, -1:, :-1], self.cfg.bins)[0, 0]
             p = state[list(DOWN)].clone()
             for i, d in enumerate(DOWN):
-                state[d] = float(state[d] > threshold)
+                if sample is not None and before[d] < .5:      # press: a rare per-frame event, so draw it
+                    state[d] = float(torch.rand((), generator=sample) < state[d])
+                else:                                          # hold or lift: likely either way, threshold it
+                    state[d] = float(state[d] > threshold)
                 if i < len(XY) and not state[d]:
                     state[list(XY[i])] = 0.
-            out.append(state); probs.append(p)
+            out.append(state); probs.append(p); before = state
             ended = torch.sigmoid(raw[0, -1, -1]) > .5 and len(out) >= self.cfg.chunk   # cover the next decision
             if ended or step >= self.cfg.horizon:
                 break

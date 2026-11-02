@@ -81,12 +81,13 @@ def frame_input(rgb):
 
 
 class Player:
-    def __init__(self, model, lag, *, command_delay_s=.16, threshold=.5, release=None, device='cpu', max_chunks=300):
+    def __init__(self, model, lag, *, command_delay_s=.16, threshold=.5, release=None, device='cpu', max_chunks=300, seed=None):
         """max_chunks: decisions per episode; keep it within the clip lengths seen in training, whose
         later position embeddings are untrained. release: a finger that is down stays down until its
         probability falls below this (default: threshold), so a hesitant model does not flicker."""
         self.model, self.lag, self.delay, self.threshold = model.eval(), lag, command_delay_s, threshold
         self.release = threshold if release is None else release
+        self.sampler = None if seed is None else torch.Generator().manual_seed(seed)   # planner: sample presses and lifts
         self.device, self.max_chunks = device, max_chunks
         self.timeline = Timeline()
         self.chunk = model.cfg.chunk
@@ -115,7 +116,7 @@ class Player:
             context = self.model.readout(tokens)[0, -1]
             prefix = torch.from_numpy(np.stack([binarize(self.timeline.at(last_arrival+j*FRAME_S), self.threshold)
                                                 for j in range(1, self.lag+1)]))
-            planned, probs = self.model.generate(context, states[-1], prefix, self.threshold)
+            planned, probs = self.model.generate(context, states[-1], prefix, self.threshold, sample=self.sampler)
             out = planned.cpu().numpy()
             self.timeline.plan(start, out)
         else:
