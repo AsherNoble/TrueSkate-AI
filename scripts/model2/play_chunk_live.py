@@ -24,7 +24,7 @@ def main():
     p.add_argument('--out', type=Path, required=True); p.add_argument('--episodes', type=int, default=3)
     p.add_argument('--episode-seconds', type=float, default=6.); p.add_argument('--settle-seconds', type=float, default=3.)
     p.add_argument('--command-delay', type=float, default=.16)
-    p.add_argument('--release', type=float, help='a down finger lifts only below this probability (default: press threshold)')
+    p.add_argument('--release', type=float, help='a down finger lifts only below this probability (default: press threshold); plain chunked models only')
     p.add_argument('--max-chunks', type=int, help="trained context in chunks (checkpoints from before 2026-10-29's fix lack it in meta)")
     args = p.parse_args()
     import torch

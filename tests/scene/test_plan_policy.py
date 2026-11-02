@@ -84,6 +84,16 @@ def test_training_runs_and_keeps_best_and_last(tmp_path):
     (d/'manifest.json').write_text(json.dumps(dict(lag=4, recordings=rows)))
     cfg = PlanConfig(width=32, layers=1, heads=2, image_hw=(64, 32), chunk=3, bins=16, horizon=24)
     best, history = train(d, tmp_path/'run', epochs=2, batch_size=2, cfg=cfg, still=True, log=lambda s: None)
-    assert len(history) == 2 and 0 <= best['val_down_f1'] <= 1 and 0 <= best['val_end_exact'] <= 1
+    assert len(history) == 2 and 0 <= best['val_down_f1'] <= 1 and 0 <= best['val_end_exact'] <= 1 and 0 <= best['val_change_f1'] <= 1
     model, meta = load(tmp_path/'run'/'best.pt')
     assert (tmp_path/'run'/'last.pt').exists() and meta['lag'] == 4 and model.cfg.horizon == 24
+
+
+def test_plans_always_cover_the_next_decision():
+    _, _, mask, end, valid = plan_targets(touch(20, 21), 4, 3, horizon=24)
+    assert ((end.argmax(1)+1)[valid] >= 4+3).all()
+    m = small()
+    with torch.no_grad():
+        m.out.bias[-1] = 50.                         # end logit says "stop" at every step
+    plan, _ = m.generate(torch.rand(32), torch.zeros(7), torch.zeros(4, 7))
+    assert len(plan) == m.cfg.chunk

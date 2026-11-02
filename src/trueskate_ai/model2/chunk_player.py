@@ -22,6 +22,7 @@ from .chunk_policy import DOWN, XY, decode
 from .touch_dataset import SIZE, STATE_DIM
 
 FRAME_S = 1/60
+EPS_S = 1e-6        # timeline times and lookups are sums of floats; compare with this slack
 UP = np.zeros(STATE_DIM, np.float32)
 
 
@@ -53,7 +54,7 @@ class Timeline:
 
     def plan(self, start_s, states, step_s=FRAME_S):
         with self.lock:
-            cut = bisect.bisect_left(self.times, start_s)
+            cut = bisect.bisect_left(self.times, start_s-EPS_S)
             del self.times[cut:], self.states[cut:]
             for j, s in enumerate(states):
                 self.times.append(start_s+j*step_s); self.states.append(np.asarray(s, np.float32))
@@ -61,7 +62,7 @@ class Timeline:
     def at(self, t_s):
         """State in effect at time t_s: the last planned one at or before t_s, lifted after the plan ends."""
         with self.lock:
-            i = bisect.bisect_right(self.times, t_s)-1
+            i = bisect.bisect_right(self.times, t_s+EPS_S)-1
             if i < 0 or t_s-self.times[i] > 1.5*FRAME_S:
                 return UP
             return self.states[i]
@@ -69,7 +70,7 @@ class Timeline:
     def lift_fingers(self, t_s):
         """Record that the fingers were lifted for the state in effect at t_s (spin kept)."""
         with self.lock:
-            i = bisect.bisect_right(self.times, t_s)-1
+            i = bisect.bisect_right(self.times, t_s+EPS_S)-1
             if i >= 0 and t_s-self.times[i] <= 1.5*FRAME_S:
                 s = self.states[i].copy(); s[:6] = 0; self.states[i] = s
 

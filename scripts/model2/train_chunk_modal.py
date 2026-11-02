@@ -21,10 +21,12 @@ def execute(args):
         manifest, clips = load_clips(args.dataset, split, args.chunk)
         if not clips:
             raise ValueError(f'no {split} clips')
+    if args.horizon and (args.bins <= 0 or args.chunk != 3):
+        raise ValueError('the planner needs --bins > 0 and --chunk 3')   # fail here, not after paying
     ledger = reserve(args.sprint_root, args.run, args.max_seconds)
     options = dict(width=args.width, layers=args.layers, heads=args.heads, chunk=args.chunk, bins=args.bins,
                    still=args.still, strong=args.strong, horizon=args.horizon)
-    ledger['reservations'][-1].update(dataset=str(args.dataset), model='chunk_policy', epochs=args.epochs, **options)
+    ledger['reservations'][-1].update(dataset=str(args.dataset), model='plan_policy' if args.horizon else 'chunk_policy', epochs=args.epochs, **options)
     (args.sprint_root/'cloud-budget.json').write_text(json.dumps(ledger, indent=1))
     import modal
     volume = modal.Volume.from_name('trueskate-models')

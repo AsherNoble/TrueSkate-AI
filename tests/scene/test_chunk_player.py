@@ -81,3 +81,14 @@ def test_release_keeps_a_hesitant_finger_down():
     assert player.hold(planned, np.zeros(7, np.float32))[:, 0].tolist() == [1, 0, 0, 0]
     player.release = .3; planned[:, 0] = .4  # already down before this plan: stays down
     assert player.hold(planned, np.ones(7, np.float32))[:, 0].tolist() == [1, 1, 1, 1]
+
+
+def test_timeline_lookups_at_summed_frame_times_get_that_frame():
+    tl, t0 = Timeline(), 12345.678
+    tl.plan(t0+11*FRAME_S, [np.full(7, j, np.float32) for j in range(20)])
+    t = t0
+    for _ in range(11):
+        t += FRAME_S                       # live ticks are sums, not products
+    for j in range(20):
+        assert tl.at(t)[0] == j, j
+        t += FRAME_S

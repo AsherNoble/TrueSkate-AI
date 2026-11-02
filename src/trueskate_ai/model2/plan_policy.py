@@ -81,7 +81,7 @@ class PlanPolicy(ChunkPolicy):
                 if i < len(XY) and not state[d]:
                     state[list(XY[i])] = 0.
             out.append(state); probs.append(p)
-            ended = torch.sigmoid(raw[0, -1, -1]) > .5
+            ended = torch.sigmoid(raw[0, -1, -1]) > .5 and len(out) >= self.cfg.chunk   # cover the next decision
             if ended or step >= self.cfg.horizon:
                 break
             raw, hidden = self._steps(context[None], state[None, None], step, hidden)
@@ -117,7 +117,7 @@ def plan_targets(states, lag, chunk, horizon=HORIZON):
             j0 = lag+later[0]                             # index of first down step at or after lag+1
             ups = np.flatnonzero(~steps[j0:])
             length = j0+ups[0]+1 if len(ups) else horizon
-        length = min(max(length, lag+1), room)
+        length = min(max(length, lag+chunk), room)      # always cover frames up to the next decision
         mask[k, lag:length] = True; end[k, length-1] = 1.
     return given, target, mask, end, valid
 
