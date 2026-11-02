@@ -80,10 +80,12 @@ def frame_input(rgb):
 
 
 class Player:
-    def __init__(self, model, lag, *, command_delay_s=.16, threshold=.5, device='cpu', max_chunks=300):
+    def __init__(self, model, lag, *, command_delay_s=.16, threshold=.5, release=None, device='cpu', max_chunks=300):
         """max_chunks: decisions per episode; keep it within the clip lengths seen in training, whose
-        later position embeddings are untrained."""
+        later position embeddings are untrained. release: a finger that is down stays down until its
+        probability falls below this (default: threshold), so a hesitant model does not flicker."""
         self.model, self.lag, self.delay, self.threshold = model.eval(), lag, command_delay_s, threshold
+        self.release = threshold if release is None else release
         self.device, self.max_chunks = device, max_chunks
         self.timeline = Timeline()
         self.chunk = model.cfg.chunk
@@ -109,11 +111,22 @@ class Player:
         out = decode(self.model.readout(tokens), self.model.cfg.bins)[0, -1].cpu().numpy()
         last_arrival = chunk[-1][0]
         start = last_arrival+(self.lag+1)*FRAME_S
-        self.timeline.plan(start, out)
+        self.timeline.plan(start, self.hold(out, self.timeline.at(start-FRAME_S)))   # the row keeps probabilities
         row = dict(chunk=len(self.tokens)-1, last_index=int(chunk[-1][1]), last_arrival_s=last_arrival,
                    effect_start_s=start, infer_ms=(time.monotonic()-t0)*1000, states=out.round(3).tolist())
         self.decisions.append(row)
         return row
+
+
+    def hold(self, planned, before):
+        """Down columns -> 0/1: press above threshold, stay down while above release."""
+        planned = planned.copy()
+        for d in DOWN:
+            down = before[d] > .5
+            for j in range(len(planned)):
+                down = planned[j, d] > self.threshold or (down and planned[j, d] > self.release)
+                planned[j, d] = float(down)
+        return planned
 
 
 class Sender(threading.Thread):

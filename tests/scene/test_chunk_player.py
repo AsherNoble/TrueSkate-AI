@@ -70,3 +70,14 @@ def test_three_frame_binned_player_plans_its_chunk():
     row = p.decide(chunk)
     assert len(row['states']) == 3 and len(row['states'][0]) == 7
     assert all(0 <= v <= 1 for s in row['states'] for v in s)
+
+
+def test_release_keeps_a_hesitant_finger_down():
+    player = Player.__new__(Player); player.threshold, player.release = .5, .3
+    planned = np.zeros((4, 7), np.float32); planned[:, 0] = [.6, .45, .35, .2]
+    held = player.hold(planned, np.zeros(7, np.float32))
+    assert held[:, 0].tolist() == [1, 1, 1, 0]
+    player.release = .5
+    assert player.hold(planned, np.zeros(7, np.float32))[:, 0].tolist() == [1, 0, 0, 0]
+    player.release = .3; planned[:, 0] = .4  # already down before this plan: stays down
+    assert player.hold(planned, np.ones(7, np.float32))[:, 0].tolist() == [1, 1, 1, 1]
