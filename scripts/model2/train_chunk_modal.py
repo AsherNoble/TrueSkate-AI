@@ -60,7 +60,7 @@ def execute(args):
         finally:
             volume.commit()
 
-    with app.run():
+    with app.run(detach=True):      # a laptop sleep or network drop must not stop the run
         result = worker.remote(args.run, data_run, args.max_seconds, args.epochs, args.batch_size, options)
     (args.sprint_root/f'{args.run}-result.json').write_text(json.dumps(result, indent=1))
     print(f"best epoch {result['best']['epoch']}: {json.dumps(result['best'])}")
