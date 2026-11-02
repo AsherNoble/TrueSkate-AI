@@ -66,6 +66,8 @@ phone records the video, and the known gesture becomes the label.
   12 ms per decision on the rig CPU. `chunk-01` (98 routines): validation down F1 0.62,
   position error 0.087; live it never touches (peak 0.50): input mismatch, see blocker 4.
   `chunk-03` (2026-10-31) is the live candidate: offline it pushes on recorded XR frames.
+  v2 options (2026-11-02): a decision every 3 frames (`chunk`) and positions picked from
+  128 cells per axis (`bins`) instead of one averaged value; older checkpoints unchanged.
 
 ## Executors
 

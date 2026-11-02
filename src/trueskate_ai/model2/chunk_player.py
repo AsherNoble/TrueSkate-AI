@@ -1,7 +1,7 @@
 """Live loop for the chunked Model 2: 60 fps capture in, BLE digitizer touches out.
 
-Every CHUNK new frames the model sees that chunk plus the touch states that took effect
-during it, and predicts the states of the CHUNK frames starting `lag` frames after the
+Every `chunk` new frames (model.cfg.chunk) the model sees them plus the touch states that
+took effect during them, and predicts the states of the `chunk` frames starting `lag` frames after the
 chunk. Predictions are effect times; each state is sent `command_delay_s` early (the
 measured command -> visible delay), so it lands on the frame it was predicted for. A
 sender thread keeps sending the current state (which also keeps the board's 100 ms
@@ -19,7 +19,7 @@ import numpy as np
 import torch
 
 from .chunk_policy import DOWN, XY, decode
-from .touch_dataset import CHUNK, SIZE, STATE_DIM
+from .touch_dataset import SIZE, STATE_DIM
 
 FRAME_S = 1/60
 UP = np.zeros(STATE_DIM, np.float32)
@@ -86,7 +86,8 @@ class Player:
         self.model, self.lag, self.delay, self.threshold = model.eval(), lag, command_delay_s, threshold
         self.device, self.max_chunks = device, max_chunks
         self.timeline = Timeline()
-        self.tokens, self.states = [], []          # per chunk: cached input token and (CHUNK,7) fed-back states
+        self.chunk = model.cfg.chunk
+        self.tokens, self.states = [], []          # per chunk: cached input token and (chunk, 7) fed-back states
         self.decisions = []
 
     def reset(self):
@@ -94,7 +95,7 @@ class Player:
 
     @torch.no_grad()
     def decide(self, chunk):
-        """chunk: CHUNK reader frames (arrival_s, index, rgb). Plans the next touches; returns the decision row."""
+        """chunk: self.chunk reader frames (arrival_s, index, rgb). Plans the next touches; returns the decision row."""
         t0 = time.monotonic()
         rgb = np.stack([frame_input(f[2]) for f in chunk])
         frames = (torch.from_numpy(rgb).permute(0, 3, 1, 2).float()/255)[None, None].to(self.device)
@@ -105,7 +106,7 @@ class Player:
         if len(self.tokens) > self.max_chunks:
             raise RuntimeError(f'episode longer than the {self.max_chunks} chunks of trained context')
         tokens = torch.stack(self.tokens)[None]
-        out = decode(self.model.readout(tokens))[0, -1].cpu().numpy()
+        out = decode(self.model.readout(tokens), self.model.cfg.bins)[0, -1].cpu().numpy()
         last_arrival = chunk[-1][0]
         start = last_arrival+(self.lag+1)*FRAME_S
         self.timeline.plan(start, out)

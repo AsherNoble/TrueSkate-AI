@@ -18,11 +18,12 @@ def execute(args):
     if not args.sprint_root.is_absolute() or not args.dataset.is_absolute():
         raise ValueError('absolute dataset and sprint roots required')
     for split in ('train', 'validation'):          # exercise the loader before paying
-        manifest, clips = load_clips(args.dataset, split)
+        manifest, clips = load_clips(args.dataset, split, args.chunk)
         if not clips:
             raise ValueError(f'no {split} clips')
     ledger = reserve(args.sprint_root, args.run, args.max_seconds)
-    options = dict(width=args.width, layers=args.layers, heads=args.heads, still=args.still, strong=args.strong)
+    options = dict(width=args.width, layers=args.layers, heads=args.heads, chunk=args.chunk, bins=args.bins,
+                   still=args.still, strong=args.strong)
     ledger['reservations'][-1].update(dataset=str(args.dataset), model='chunk_policy', epochs=args.epochs, **options)
     (args.sprint_root/'cloud-budget.json').write_text(json.dumps(ledger, indent=1))
     import modal
@@ -50,7 +51,8 @@ def execute(args):
             raise RuntimeError('expected L4')
         base = Path('/models')/'chunk-policy'/run
         try:
-            cfg = Config(width=options['width'], layers=options['layers'], heads=options['heads'])
+            cfg = Config(width=options['width'], layers=options['layers'], heads=options['heads'],
+                         chunk=options['chunk'], bins=options['bins'])
             best, history = train(Path('/models')/'chunk-policy'/data_run/'data', base/'training', epochs=epochs,
                                   batch_size=batch_size, device='cuda', max_seconds=max(60, seconds-180), cfg=cfg,
                                   still=options['still'], strong=options['strong'])
@@ -73,6 +75,8 @@ def main():
     p.add_argument('--epochs', type=int, default=120); p.add_argument('--batch-size', type=int, default=8)
     p.add_argument('--width', type=int, default=128); p.add_argument('--layers', type=int, default=4)
     p.add_argument('--heads', type=int, default=4)
+    p.add_argument('--chunk', type=int, default=6, help='frames per decision (3 = every 50 ms)')
+    p.add_argument('--bins', type=int, default=0, help='position cells per axis (0 = regressed positions)')
     p.add_argument('--still', action='store_true', help='hold the board still 0.5-3 s before the first touch')
     p.add_argument('--strong', action='store_true', help='stronger per-clip colour/contrast/position changes')
     p.add_argument('--reuse-data', help="earlier run whose upload of this same dataset to reuse")

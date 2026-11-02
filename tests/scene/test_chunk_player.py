@@ -60,3 +60,13 @@ def test_player_refuses_context_beyond_training():
     p.decide(chunk)
     with pytest.raises(RuntimeError):
         p.decide(chunk)
+
+
+def test_three_frame_binned_player_plans_its_chunk():
+    torch.manual_seed(0)
+    model = ChunkPolicy(Config(width=32, layers=1, heads=2, dropout=0., chunk=3, bins=32))
+    p = Player(model, lag=10)
+    chunk = [(i*FRAME_S, i, np.zeros((448, 207, 3), np.uint8)) for i in range(3)]
+    row = p.decide(chunk)
+    assert len(row['states']) == 3 and len(row['states'][0]) == 7
+    assert all(0 <= v <= 1 for s in row['states'] for v in s)

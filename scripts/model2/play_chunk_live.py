@@ -5,7 +5,7 @@ hid_bridge.py runs for the digitizer, the capture app streams 207x448 frames to 
 and this player was launched with gui_run AFTER the capture app.
 
 Each episode: reset tap, settle, then play for --episode-seconds with one decision per
-6 frames sampled on a 60 Hz clock (the capture only sends frames when the screen changes).
+model.cfg.chunk frames sampled on a 60 Hz clock (the capture only sends frames when the screen changes).
 Stops at once if the stuck monitor or the frame guard fires. Saves a review video and the
 decisions per episode.
 """
@@ -32,14 +32,14 @@ def main():
     from trueskate_ai.model2.chunk_policy import load
     from trueskate_ai.model2.live_capture import CaptureReader, StuckMonitor
     from trueskate_ai.model2.live_guard import gameplay_visible
-    from trueskate_ai.model2.touch_dataset import CHUNK
     torch.set_num_threads(2)
     args.out.mkdir(parents=True, exist_ok=True)
     model, meta = load(args.checkpoint)
     max_chunks = args.max_chunks or meta.get('max_chunks')
     if not max_chunks: raise SystemExit('--max-chunks required: longest training clip in chunks')
-    if args.episode_seconds/(CHUNK*FRAME_S) > max_chunks:
-        raise SystemExit(f'--episode-seconds exceeds the trained context ({max_chunks*CHUNK*FRAME_S:.1f} s)')
+    chunk = model.cfg.chunk
+    if args.episode_seconds/(chunk*FRAME_S) > max_chunks:
+        raise SystemExit(f'--episode-seconds exceeds the trained context ({max_chunks*chunk*FRAME_S:.1f} s)')
     player = Player(model, meta['lag'], command_delay_s=args.command_delay, max_chunks=max_chunks)
     reader = CaptureReader(args.fifo).start()
     t0 = time.monotonic()
@@ -66,8 +66,8 @@ def main():
                 latest = reader.latest()
                 ticks.append((next_tick, len(ticks), latest[2])); video.append(latest[2])
                 next_tick += FRAME_S
-                if len(ticks) % CHUNK == 0:
-                    player.decide(ticks[-CHUNK:])
+                if len(ticks) % chunk == 0:
+                    player.decide(ticks[-chunk:])
                 reason = sender.error and f'sender: {sender.error}' or (reader.closed.is_set() and 'capture closed') \
                     or monitor.check(time.monotonic(), latest, reader.since(time.monotonic()-.6))
                 if reason: stop_reason = reason; break

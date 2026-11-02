@@ -97,3 +97,44 @@ def test_training_with_augmentations_runs(tmp_path):
                     log=lambda s: None, still=True, strong=True)
     meta = load(tmp_path/'run'/'best.pt')[1]
     assert meta['still'] and meta['strong'] and meta['max_chunks'] == 10+31
+
+
+def test_binned_positions_commit_to_one_place_instead_of_averaging():
+    from trueskate_ai.model2.chunk_policy import decode
+    bins = 16
+    raw = torch.full((3+4*bins,), -20.)
+    raw[3+2] = raw[3+13] = 5.; raw[3+13] += .1        # finger 0 x: two alternatives, cell 13 slightly ahead
+    x = float(decode(raw[None], bins)[0, 1])
+    assert abs(x-13.5/bins) < .02                       # not the 0.5 an average would give
+
+
+def test_soft_targets_peak_on_the_true_cell():
+    from trueskate_ai.model2.chunk_policy import soft_targets
+    t = soft_targets(torch.tensor([.265]), 100)[0]
+    assert int(t.argmax()) == 26 and abs(float(t.sum())-1) < 1e-5
+
+
+def test_three_frame_binned_model_trains_and_loads(tmp_path):
+    from trueskate_ai.model2.chunk_policy import ChunkPolicy, Config, load, save
+    cfg = Config(width=32, layers=1, heads=2, dropout=0., chunk=3, bins=32)
+    model = ChunkPolicy(cfg)
+    frames = torch.rand(1, 4, 3, 3, 224, 104); states = torch.zeros(1, 4, 3, 7)
+    target = torch.zeros(1, 4, 3, 7); target[..., 0] = 1; target[..., 1] = .3; target[..., 2] = .7
+    valid = torch.ones(1, 4, dtype=torch.bool)
+    raw = model(frames, states)
+    assert raw.shape == (1, 4, 3, 3+4*32)
+    value, parts = loss(raw, target, valid, bins=32)
+    value.backward()
+    assert 'xy_ce' in parts and torch.isfinite(value)
+    save(model, tmp_path/'m.pt', lag=10); loaded, _ = load(tmp_path/'m.pt')
+    assert loaded.cfg.chunk == 3 and loaded.cfg.bins == 32
+
+
+def test_checkpoints_from_before_chunk_and_bins_still_load(tmp_path):
+    from dataclasses import asdict
+    from trueskate_ai.model2.chunk_policy import ChunkPolicy, Config, load
+    model = ChunkPolicy(Config(width=32, layers=1, heads=2))
+    old = {k: v for k, v in asdict(model.cfg).items() if k not in ('chunk', 'bins')}
+    torch.save(dict(config=old, state=model.state_dict(), meta={}), tmp_path/'old.pt')
+    loaded, _ = load(tmp_path/'old.pt')
+    assert loaded.cfg.chunk == 6 and loaded.cfg.bins == 0

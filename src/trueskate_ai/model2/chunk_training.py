@@ -22,7 +22,7 @@ from .chunk_policy import DOWN, XY, ChunkPolicy, Config, decode, loss, save
 from .touch_dataset import CHUNK, chunk_targets
 
 
-def load_clips(directory, split):
+def load_clips(directory, split, chunk=CHUNK):
     directory = Path(directory)
     manifest = json.loads((directory/'manifest.json').read_text())
     clips = []
@@ -30,11 +30,11 @@ def load_clips(directory, split):
         if row['split'] != split:
             continue
         d = np.load(directory/f"{row['id']}.npz")
-        inputs, targets, valid = chunk_targets(d['states'], manifest['lag'])
+        inputs, targets, valid = chunk_targets(d['states'], manifest['lag'], chunk)
         k = len(valid)
-        frames = d['frames'][:k*CHUNK].reshape(k, CHUNK, *d['frames'].shape[1:])
+        frames = d['frames'][:k*chunk].reshape(k, chunk, *d['frames'].shape[1:])
         clips.append(dict(id=row['id'], frames=frames, inputs=inputs, targets=targets, valid=valid,
-                          raw_frames=d['frames'], raw_states=d['states'], lag=manifest['lag']))
+                          raw_frames=d['frames'], raw_states=d['states'], lag=manifest['lag'], chunk=chunk))
     return manifest, clips
 
 
@@ -56,7 +56,7 @@ def still_start(frames, states, rng):
 
 
 def strong_jitter(f, rng):
-    """Per-clip colour, contrast and position change on (k, CHUNK, 3, H, W) frames."""
+    """Per-clip colour, contrast and position change on (k, chunk, 3, H, W) frames."""
     gain = torch.tensor(rng.uniform(.8, 1.2, 3), dtype=f.dtype).view(1, 1, 3, 1, 1)
     mean = f.mean()
     f = (f-mean)*rng.uniform(.8, 1.2)+mean
@@ -70,18 +70,19 @@ def augmented(clip, rng, still):
     if not still or rng.random() < 1/3:
         return clip
     frames, states = still_start(clip['raw_frames'], clip['raw_states'], rng)
-    inputs, targets, valid = chunk_targets(states, clip['lag'])
+    chunk = clip['chunk']
+    inputs, targets, valid = chunk_targets(states, clip['lag'], chunk)
     k = len(valid)
-    return dict(clip, frames=frames[:k*CHUNK].reshape(k, CHUNK, *frames.shape[1:]), inputs=inputs, targets=targets, valid=valid)
+    return dict(clip, frames=frames[:k*chunk].reshape(k, chunk, *frames.shape[1:]), inputs=inputs, targets=targets, valid=valid)
 
 
 def batch(clips, device, augment=False, *, still=False, strong=False, rng=None):
     if augment and still:
         clips = [augmented(c, rng, still) for c in clips]
     k = max(len(c['valid']) for c in clips)
-    h, w = clips[0]['frames'].shape[2:4]
-    frames = torch.zeros(len(clips), k, CHUNK, 3, h, w)
-    states = torch.zeros(len(clips), k, CHUNK, 7)
+    chunk, h, w = clips[0]['frames'].shape[1:4]
+    frames = torch.zeros(len(clips), k, chunk, 3, h, w)
+    states = torch.zeros(len(clips), k, chunk, 7)
     targets = torch.zeros_like(states)
     valid = torch.zeros(len(clips), k, dtype=torch.bool)
     padding = torch.ones(len(clips), k, dtype=torch.bool)
@@ -105,9 +106,9 @@ def evaluate(model, clips, device, batch_size=4):
     for i in range(0, len(clips), batch_size):
         frames, states, targets, valid, padding = batch(clips[i:i+batch_size], device)
         raw = model(frames, states, padding)
-        value, _ = loss(raw, targets, valid)
+        value, _ = loss(raw, targets, valid, bins=model.cfg.bins)
         totals['loss'] += float(value)*int(valid.sum()); totals['n'] += int(valid.sum())
-        out = decode(raw); v = valid[..., None]
+        out = decode(raw, model.cfg.bins); v = valid[..., None]
         for d, (cx, cy) in zip(DOWN[:2], XY):
             pred, true = (out[..., d] > .5) & v, (targets[..., d] > .5) & v
             totals['tp'] += int((pred & true).sum()); totals['fp'] += int((pred & ~true).sum()); totals['fn'] += int((~pred & true).sum())
@@ -129,12 +130,12 @@ def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=Config(), devic
           still=False, strong=False):
     random.seed(seed); torch.manual_seed(seed); rng = np.random.default_rng(seed)
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
-    manifest, train_clips = load_clips(dataset, 'train')
-    _, val_clips = load_clips(dataset, 'validation')
+    manifest, train_clips = load_clips(dataset, 'train', cfg.chunk)
+    _, val_clips = load_clips(dataset, 'validation', cfg.chunk)
     model = ChunkPolicy(cfg).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=.01)
     steps, step = epochs*math.ceil(len(train_clips)/batch_size), 0
-    max_chunks = max(len(c['valid']) for c in train_clips)+(STILL_FRAMES[1]//CHUNK+1 if still else 0)
+    max_chunks = max(len(c['valid']) for c in train_clips)+(STILL_FRAMES[1]//cfg.chunk+1 if still else 0)
     history, best = [], None
     start = time.monotonic()
     for epoch in range(epochs):
@@ -145,7 +146,7 @@ def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=Config(), devic
                 g['lr'] = lr*lr_factor(progress)
             frames, states, targets, valid, padding = batch(train_clips[i:i+batch_size], device, augment=True,
                                                             still=still, strong=strong, rng=rng)
-            value, part = loss(model(frames, states, padding), targets, valid)
+            value, part = loss(model(frames, states, padding), targets, valid, bins=cfg.bins)
             opt.zero_grad(); value.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
             opt.step(); step += 1; parts.append(float(value))
