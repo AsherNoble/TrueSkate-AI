@@ -30,7 +30,7 @@ def main():
     import torch
     from trueskate_ai.control.live_touch import LiveTouch
     from trueskate_ai.model2.chunk_player import FRAME_S, Player, Sender
-    from trueskate_ai.model2.chunk_policy import load
+    from trueskate_ai.model2.plan_policy import load_any as load
     from trueskate_ai.model2.live_capture import CaptureReader, StuckMonitor
     from trueskate_ai.model2.live_guard import gameplay_visible
     torch.set_num_threads(2)

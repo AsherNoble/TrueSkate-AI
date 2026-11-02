@@ -1,0 +1,88 @@
+import json
+
+import numpy as np
+import torch
+
+from trueskate_ai.model2.plan_policy import PlanConfig, PlanPolicy, load, load_any, plan_loss, plan_targets, save
+
+
+def small(**kw):
+    torch.manual_seed(0)
+    return PlanPolicy(PlanConfig(width=32, layers=1, heads=2, dropout=0., image_hw=(64, 32), chunk=3, bins=16,
+                                 horizon=24, **kw)).eval()
+
+
+def touch(t0, t1, n=60):
+    states = np.zeros((n, 7), np.float32)
+    states[t0:t1, 0] = 1; states[t0:t1, 1] = .8; states[t0:t1, 2] = np.linspace(.3, .8, t1-t0)
+    return states
+
+
+def test_plan_runs_through_the_end_of_the_next_touch():
+    lag, chunk = 4, 3
+    given, target, mask, end, valid = plan_targets(touch(20, 28), lag, chunk, horizon=24)
+    k = 2                                          # last frame e = 8; touch on frames 20-27, first lifted frame 28
+    assert valid[k] and end[k].argmax() == 28-8-1  # step j = frame e+j sits at index j-1
+    assert not mask[k, :lag].any() and mask[k, lag:28-8].all() and not mask[k, 28-8:].any()
+    assert (given[k, 1:] == target[k, :-1]).all()  # each step is given the previous frame's state
+
+
+def test_plan_without_a_touch_due_is_short_and_ends_lifted():
+    lag, chunk = 4, 3
+    _, target, mask, end, valid = plan_targets(np.zeros((60, 7), np.float32), lag, chunk, horizon=24)
+    assert valid[0] and mask[0].sum() == chunk and end[0].argmax() == lag+chunk-1 and target[0].sum() == 0
+
+
+def test_plan_in_a_long_touch_stops_at_the_horizon_and_near_the_clip_end():
+    lag, chunk = 4, 3
+    _, _, mask, end, valid = plan_targets(touch(5, 60), lag, chunk, horizon=24)
+    assert end[0].argmax() == 23 and mask[0, lag:].all()
+    assert not valid[-1]                           # no room for lag+chunk frames
+
+
+def test_planner_never_sees_later_chunks_and_trains():
+    m = small(); m.train()
+    frames = torch.rand(1, 5, 3, 3, 64, 32); states = torch.zeros(1, 5, 3, 7)
+    context = m(frames, states)
+    f2 = frames.clone(); f2[:, 3:] = torch.rand_like(f2[:, 3:])
+    assert torch.allclose(context[:, :3], m(f2, states)[:, :3], atol=1e-5)
+    given, target, mask, end, valid = (torch.from_numpy(x) for x in plan_targets(touch(20, 28)[:15], 4, 3, 24))
+    raw = m.plan_raw(context[0, :len(valid)], given)
+    value, parts = plan_loss(raw, target, mask, end, 16)
+    value.backward()
+    assert raw.shape == (5, 24, 3+4*16+1) and torch.isfinite(value) and set(parts) == {'down_bce', 'end_bce', 'xy_ce'}
+
+
+def test_generate_continues_after_the_committed_prefix():
+    m = small()
+    plan, probs = m.generate(torch.rand(32), torch.zeros(7), torch.zeros(4, 7))
+    assert 1 <= len(plan) <= 24-4 and plan.shape[1] == 7 and probs.shape == (len(plan), 3)
+    assert set(plan[:, [0, 3, 6]].flatten().tolist()) <= {0., 1.}
+    lifted = plan[:, 0] == 0
+    assert (plan[lifted][:, 1:3] == 0).all()       # a lifted finger has no position, as in training
+
+
+def test_player_plans_after_the_committed_frames(tmp_path):
+    from trueskate_ai.model2.chunk_player import FRAME_S, Player
+    m = PlanPolicy(PlanConfig(width=32, layers=1, heads=2, dropout=0., chunk=3, bins=16, horizon=24)).eval()
+    save(m, tmp_path/'p.pt', lag=4)
+    model, meta = load_any(tmp_path/'p.pt')
+    p = Player(model, meta['lag'])
+    chunk = [(1.+i*FRAME_S, i, np.zeros((448, 207, 3), np.uint8)) for i in range(3)]
+    row = p.decide(chunk)
+    assert abs(row['effect_start_s']-(chunk[-1][0]+5*FRAME_S)) < 1e-9 and 1 <= len(row['states']) <= 20
+
+
+def test_training_runs_and_keeps_best_and_last(tmp_path):
+    from trueskate_ai.model2.plan_training import train
+    d = tmp_path/'ds'; d.mkdir(); rows = []
+    for i, split in enumerate(['train', 'train', 'validation']):
+        np.savez(d/f'c{i}.npz', frames=np.random.randint(0, 255, (60, 64, 32, 3), np.uint8), times=np.arange(60)/60,
+                 states=touch(20, 30))
+        rows.append(dict(id=f'c{i}', split=split))
+    (d/'manifest.json').write_text(json.dumps(dict(lag=4, recordings=rows)))
+    cfg = PlanConfig(width=32, layers=1, heads=2, image_hw=(64, 32), chunk=3, bins=16, horizon=24)
+    best, history = train(d, tmp_path/'run', epochs=2, batch_size=2, cfg=cfg, still=True, log=lambda s: None)
+    assert len(history) == 2 and 0 <= best['val_down_f1'] <= 1 and 0 <= best['val_end_exact'] <= 1
+    model, meta = load(tmp_path/'run'/'best.pt')
+    assert (tmp_path/'run'/'last.pt').exists() and meta['lag'] == 4 and model.cfg.horizon == 24

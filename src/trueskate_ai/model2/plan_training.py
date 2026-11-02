@@ -1,0 +1,129 @@
+"""Train the planning Model 2 (plan_policy) on a touch_state_v1 dataset directory.
+
+Same clips, augmentations and learning-rate schedule as chunk_training; the planner is
+trained with teacher forcing (each step is given the operator's previous state, lightly
+jittered). Checkpoints are selected on validation: finger-down F1 minus position error over
+the planned steps, from the decoded touches.
+"""
+from __future__ import annotations
+
+import json
+import math
+import random
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from .chunk_policy import DOWN, XY, decode
+from .chunk_training import STILL_FRAMES, load_clips, lr_factor, still_start, strong_jitter
+from .plan_policy import PlanConfig, PlanPolicy, plan_loss, plan_targets, save
+
+INPUT_JITTER = .01      # position noise on the planner's given states (fraction of the screen)
+
+
+def batch(clips, model_cfg, device, augment=False, *, still=False, strong=False, rng=None):
+    chunk, lag = model_cfg.chunk, clips[0]['lag']
+    rows = []
+    for c in clips:
+        frames, states = c['raw_frames'], c['raw_states']
+        if augment and still and rng.random() >= 1/3:
+            frames, states = still_start(frames, states, rng)
+        k = len(states)//chunk
+        given, target, mask, end, valid = plan_targets(states, lag, chunk, model_cfg.horizon)
+        rows.append((frames[:k*chunk].reshape(k, chunk, *frames.shape[1:]), states[:k*chunk].reshape(k, chunk, -1),
+                     given, target, mask, end, valid))
+    k = max(len(r[-1]) for r in rows)
+    h, w = rows[0][0].shape[2:4]
+    n, horizon = len(rows), model_cfg.horizon
+    frames = torch.zeros(n, k, chunk, 3, h, w); states = torch.zeros(n, k, chunk, 7)
+    given = torch.zeros(n, k, horizon, 7); target = torch.zeros_like(given)
+    mask = torch.zeros(n, k, horizon, dtype=torch.bool); end = torch.zeros(n, k, horizon)
+    valid = torch.zeros(n, k, dtype=torch.bool); padding = torch.ones(n, k, dtype=torch.bool)
+    for i, (f, s, g, t, m, e, v) in enumerate(rows):
+        m_ = len(v)
+        f = torch.from_numpy(f).permute(0, 1, 4, 2, 3).float()/255
+        if augment:
+            f = strong_jitter(f, rng) if strong else (f*random.uniform(.85, 1.15)+random.uniform(-.05, .05)).clamp(0, 1)
+        frames[i, :m_] = f; states[i, :m_] = torch.from_numpy(s)
+        given[i, :m_] = torch.from_numpy(g); target[i, :m_] = torch.from_numpy(t)
+        mask[i, :m_] = torch.from_numpy(m) & torch.from_numpy(v)[:, None]; end[i, :m_] = torch.from_numpy(e)
+        valid[i, :m_] = torch.from_numpy(v); padding[i, :m_] = False
+    if augment:
+        for d, (cx, cy) in zip(DOWN[:2], XY):
+            on = given[..., d:d+1]
+            given[..., [cx, cy]] = (given[..., [cx, cy]]+torch.randn_like(given[..., [cx, cy]])*INPUT_JITTER*on).clamp(0, 1)
+    return [x.to(device) for x in (frames, states, given, target, mask, end, valid, padding)]
+
+
+def forward(model, frames, states, given, valid, padding):
+    """Planner raw outputs for the valid chunks only: (V, H, outputs)."""
+    context = model(frames, states, padding)
+    return model.plan_raw(context[valid], given[valid])
+
+
+@torch.no_grad()
+def evaluate(model, clips, device, batch_size=4):
+    model.eval()
+    totals = dict(loss=0., n=0, tp=0, fp=0, fn=0, xy_err=0., xy_n=0, end_hit=0, end_n=0)
+    for i in range(0, len(clips), batch_size):
+        frames, states, given, target, mask, end, valid, padding = batch(clips[i:i+batch_size], model.cfg, device)
+        raw = forward(model, frames, states, given, valid, padding)
+        target, mask, end = target[valid], mask[valid], end[valid]
+        value, _ = plan_loss(raw, target, mask, end, model.cfg.bins)
+        totals['loss'] += float(value)*int(mask.sum()); totals['n'] += int(mask.sum())
+        out = decode(raw[..., :-1], model.cfg.bins)
+        for d, (cx, cy) in zip(DOWN[:2], XY):
+            pred, true = (out[..., d] > .5) & mask, (target[..., d] > .5) & mask
+            totals['tp'] += int((pred & true).sum()); totals['fp'] += int((pred & ~true).sum()); totals['fn'] += int((~pred & true).sum())
+            err = (out[..., [cx, cy]]-target[..., [cx, cy]]).norm(dim=-1)
+            totals['xy_err'] += float(err[true].sum()); totals['xy_n'] += int(true.sum())
+        # plan length: the first step whose end probability passes 0.5 is the labelled last step
+        ends = (torch.sigmoid(raw[..., -1]) > .5) & mask
+        first = torch.where(ends.any(-1), ends.float().argmax(-1), torch.full_like(ends[:, 0], -1, dtype=torch.long))
+        totals['end_hit'] += int((first == end.argmax(-1)).sum()); totals['end_n'] += len(first)
+    p = totals['tp']/max(totals['tp']+totals['fp'], 1); r = totals['tp']/max(totals['tp']+totals['fn'], 1)
+    return dict(loss=totals['loss']/max(totals['n'], 1), down_f1=2*p*r/max(p+r, 1e-9), down_precision=p, down_recall=r,
+                xy_error=totals['xy_err']/max(totals['xy_n'], 1), end_exact=totals['end_hit']/max(totals['end_n'], 1))
+
+
+def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=PlanConfig(), device='cpu', seed=0, log=print,
+          max_seconds=None, still=False, strong=False):
+    random.seed(seed); torch.manual_seed(seed); rng = np.random.default_rng(seed)
+    out = Path(out); out.mkdir(parents=True, exist_ok=True)
+    manifest, train_clips = load_clips(dataset, 'train', cfg.chunk)
+    _, val_clips = load_clips(dataset, 'validation', cfg.chunk)
+    model = PlanPolicy(cfg).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=.01)
+    steps, step = epochs*math.ceil(len(train_clips)/batch_size), 0
+    max_chunks = max(len(c['valid']) for c in train_clips)+(STILL_FRAMES[1]//cfg.chunk+1 if still else 0)
+    history, best = [], None
+    start = time.monotonic()
+    for epoch in range(epochs):
+        model.train(); random.shuffle(train_clips); parts = []
+        for i in range(0, len(train_clips), batch_size):
+            progress = max(step/steps, (time.monotonic()-start)/max_seconds if max_seconds else 0)
+            for g in opt.param_groups:
+                g['lr'] = lr*lr_factor(progress)
+            frames, states, given, target, mask, end, valid, padding = batch(
+                train_clips[i:i+batch_size], cfg, device, augment=True, still=still, strong=strong, rng=rng)
+            value, _ = plan_loss(forward(model, frames, states, given, valid, padding), target[valid], mask[valid],
+                                 end[valid], cfg.bins)
+            opt.zero_grad(); value.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
+            opt.step(); step += 1; parts.append(float(value))
+        metrics = evaluate(model, val_clips, device)
+        row = dict(epoch=epoch, train_loss=float(np.mean(parts)), **{f'val_{k}': v for k, v in metrics.items()},
+                   seconds=time.monotonic()-start)
+        history.append(row); log(json.dumps(row))
+        kept = dict(lag=manifest['lag'], dataset=str(dataset), val=metrics, max_chunks=max_chunks, still=still, strong=strong)
+        score = metrics['down_f1']-metrics['xy_error']
+        if best is None or score > best['val_down_f1']-best['val_xy_error']:
+            best = row
+            save(model, out/'best.pt', epoch=epoch, **kept)
+        save(model, out/'last.pt', epoch=epoch, **kept)
+        (out/'history.json').write_text(json.dumps(dict(best=best, history=history), indent=1))
+        if max_seconds and time.monotonic()-start > max_seconds:
+            log('time cap reached'); break
+    return best, history

@@ -23,7 +23,7 @@ def execute(args):
             raise ValueError(f'no {split} clips')
     ledger = reserve(args.sprint_root, args.run, args.max_seconds)
     options = dict(width=args.width, layers=args.layers, heads=args.heads, chunk=args.chunk, bins=args.bins,
-                   still=args.still, strong=args.strong)
+                   still=args.still, strong=args.strong, horizon=args.horizon)
     ledger['reservations'][-1].update(dataset=str(args.dataset), model='chunk_policy', epochs=args.epochs, **options)
     (args.sprint_root/'cloud-budget.json').write_text(json.dumps(ledger, indent=1))
     import modal
@@ -51,8 +51,14 @@ def execute(args):
             raise RuntimeError('expected L4')
         base = Path('/models')/'chunk-policy'/run
         try:
-            cfg = Config(width=options['width'], layers=options['layers'], heads=options['heads'],
+            shape = dict(width=options['width'], layers=options['layers'], heads=options['heads'],
                          chunk=options['chunk'], bins=options['bins'])
+            if options['horizon']:                      # planning Model 2
+                from trueskate_ai.model2.plan_policy import PlanConfig
+                from trueskate_ai.model2.plan_training import train
+                cfg = PlanConfig(**shape, horizon=options['horizon'])
+            else:
+                cfg = Config(**shape)
             best, history = train(Path('/models')/'chunk-policy'/data_run/'data', base/'training', epochs=epochs,
                                   batch_size=batch_size, device='cuda', max_seconds=max(60, seconds-180), cfg=cfg,
                                   still=options['still'], strong=options['strong'])
@@ -81,6 +87,7 @@ def main():
     p.add_argument('--chunk', type=int, default=6, help='frames per decision (3 = every 50 ms)')
     p.add_argument('--bins', type=int, default=0, help='position cells per axis (0 = regressed positions)')
     p.add_argument('--still', action='store_true', help='hold the board still 0.5-3 s before the first touch')
+    p.add_argument('--horizon', type=int, default=0, help='planning Model 2: longest plan in frames (0 = plain chunked)')
     p.add_argument('--strong', action='store_true', help='stronger per-clip colour/contrast/position changes')
     p.add_argument('--reuse-data', help="earlier run whose upload of this same dataset to reuse")
     execute(p.parse_args())

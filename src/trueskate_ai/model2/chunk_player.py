@@ -108,10 +108,18 @@ class Player:
         if len(self.tokens) > self.max_chunks:
             raise RuntimeError(f'episode longer than the {self.max_chunks} chunks of trained context')
         tokens = torch.stack(self.tokens)[None]
-        out = decode(self.model.readout(tokens), self.model.cfg.bins)[0, -1].cpu().numpy()
         last_arrival = chunk[-1][0]
         start = last_arrival+(self.lag+1)*FRAME_S
-        self.timeline.plan(start, self.hold(out, self.timeline.at(start-FRAME_S)))   # the row keeps probabilities
+        if hasattr(self.model, 'generate'):        # planner: writes the plan step by step after the committed frames
+            context = self.model.readout(tokens)[0, -1]
+            prefix = torch.from_numpy(np.stack([binarize(self.timeline.at(last_arrival+j*FRAME_S), self.threshold)
+                                                for j in range(1, self.lag+1)]))
+            planned, probs = self.model.generate(context, states[-1], prefix, self.threshold)
+            out = planned.cpu().numpy()
+            self.timeline.plan(start, out)
+        else:
+            out = decode(self.model.readout(tokens), self.model.cfg.bins)[0, -1].cpu().numpy()
+            self.timeline.plan(start, self.hold(out, self.timeline.at(start-FRAME_S)))   # the row keeps probabilities
         row = dict(chunk=len(self.tokens)-1, last_index=int(chunk[-1][1]), last_arrival_s=last_arrival,
                    effect_start_s=start, infer_ms=(time.monotonic()-t0)*1000, states=out.round(3).tolist())
         self.decisions.append(row)
