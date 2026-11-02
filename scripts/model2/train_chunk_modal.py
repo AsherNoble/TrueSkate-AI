@@ -61,7 +61,10 @@ def execute(args):
             volume.commit()
 
     with app.run(detach=True):      # a laptop sleep or network drop must not stop the run
-        result = worker.remote(args.run, data_run, args.max_seconds, args.epochs, args.batch_size, options)
+        # spawn: a detached call keeps running if this laptop sleeps (a blocking .remote() was cancelled, v2-03)
+        call = worker.spawn(args.run, data_run, args.max_seconds, args.epochs, args.batch_size, options)
+        print(f'call {call.object_id}; outputs land in chunk-policy/{args.run}/training', flush=True)
+        result = call.get()
     (args.sprint_root/f'{args.run}-result.json').write_text(json.dumps(result, indent=1))
     print(f"best epoch {result['best']['epoch']}: {json.dumps(result['best'])}")
     print(f"Reservation total: ${sum(r['reserved_usd'] for r in ledger['reservations']):.2f}; "
