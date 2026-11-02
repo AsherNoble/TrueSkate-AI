@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-03 — Planning Model 2 pushes live; presses must be sampled (SCENE-ROUTINE-20261102)
+
+- **Ran:** planner (causal transformer context, GRU writes the touch plan frame by frame after the 10 committed frames, own plan length); targets cover only the touch under way or due before the next decision; red-team fixes (exact timeline lookups, select on presses/lifts); 145 train clips (+50 plain). Offline closed-loop check, then XR1 via ESP32 (live-03, live-04).
+- **Result:** thresholded at 0.5 it never presses (a press is a rare per-frame event; p ≤ 0.13). Drawing presses (holds/lifts thresholded): still-board push 36/36, median 6 touches/routine (operator 6), most pushes/pops/flicks/catches matched, mid-touch jumps 10% vs operator 7.7% (old model 17.5%). Live: whole pushes then presses on the tail, no pop yet; 2 of 8 episodes registered no touches at all (digitizer), one session ended on the safety guard.
+- **Decision:** keep sampled presses; operator verdicts on live-03/04; chase the intermittent digitizer drop before more live runs.
+
 ## 2026-11-02 — Model 2 v2 plays live on XR1: pushes, but the board turns (SCENE-ROUTINE-20261102)
 
 - **Ran:** v2 (3-frame decisions, 128-cell positions) on 99 old + 33 plain-deck routines (rainbow grip dropped: Model 1 split 30/56 catches); Modal L4, epoch 140 kept (runs cut by laptop sleep; checkpoint choice fixed to score decoded touches). Live XR1 via ESP32, 5 runs plain, 5 with a press/release hold (down >0.5, up <0.3).
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** replaced120-frame JPEG batches during playback with byte-range source video and video-clock overlays;128scene tests pass.
 - **Result:** cold72s playback on an85s source and two5s replays have no presented-frame gaps over250ms; starts1.57/0.32/0.16s. Late paused frame0.70s; seek pixels match canonical.
 - **Decision:** use native video for playback and exact original-PTS JPEGs for paused steps; preserve review drafts. No labels, models, cloud spend or rig state changed ([check](evidence/SCENE-PLAYER-20261018/review-playback-20261026.json)).
-
-## 2026-10-26 — Expanded footage labelled; review before training (SCENE-PLAYER-20261018)
-
-- **Ran:** imported38new60Hz clips (12min21s), fixed epoch46 local MPS labels;117scene tests and11later review checks pass.
-- **Result:**1290predicted touches/65new groups;23fail nominal execution checks. All30original reviews/splits preserved;114sampled frames show Workshop/board. About14min total.
-- **Decision:** review raw groups and gameplay intervals before training; normal boundary checks remain. No new Modal spend or rig touches ([audit](evidence/SCENE-PLAYER-20261018/label-audit-20261026.json)).
