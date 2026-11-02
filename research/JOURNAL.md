@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-02 — Landed labels land again; label accuracy doesn't separate them (SCENE-ROUTINE-20261029)
+
+- **Ran:** ESP32 on XR1, labels 025 and 031 ×5 each, alternating; offline label-vs-trail distance on the operator footage (13 routines) and floor glow brightness, iPhone 11 vs XR1.
+- **Result:** operator: 7/10 landed (025 3/5, 031 4/5; with the first run 4/6, 5/6) vs 0/8 for the other labels. Pop labels sit 1.1–1.4% and flicks 0.6–1.2% from the trail, landed and failed alike (~1% resolution). Floor glow is identical on both phones (V95 216–228); the dimmer glow seen earlier was the dark worn deck.
+- **Decision:** the outcome is mostly fixed by the label, not chance, but by something finer than ~1% or outside pop/flick position. Next: the catch (long, steered, 4-segment fit flagged) and the speed profile within pop and flick.
+
 ## 2026-11-02 — Labelled timing via ESP32 lands 2/10; WDA timing was not the main loss (SCENE-ROUTINE-20261029)
 
 - **Ran:** ESP32 BLE digitizer on XR1 (after engaging Zoom once: three-finger double-tap in and out) replaying the same 10 routine labels plus the control at their labelled timing (8 ms frames, max send 11 ms). Glow-vs-path offsets measured from the recordings.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:**16replays and all20learned arms;2approved Modal runs; full963passed/2skipped, later focused23passed.
 - **Result:** operator confirms raw HardFlip/VarialKickflip. Learned11execute/6stale/3invalid; no successful reproduction. Final9 warm arms196–202ms; known-working raw003 moves8.5% under Model2 and fails.
 - **Decision:** preserve proven paths while first learning scene selection. Archive evidence; rig idle/owned Appium4725 stopped, WDA untouched. ReservationUS$1.371904, no further tranche authorized ([record](experiments/SCENE-POLICY-20261017.md)).
-
-## 2026-10-17 — Repaired policy has valid complete candidates (SCENE-POLICY-20261017)
-
-- **Ran:** one approved v2 Modal run, same architecture/seed/data;27epochs, validation selects17; aggregate reservationUS$1.371904, not billing.
-- **Result:**48/48 candidate outputs valid, eight distinct complete sequences per scene; all8 heads best-fit some training episodes. Validation fit poorer and conditioning weak; no learned landing inferred.
-- **Decision:** use remaining ten learned slots on this separate checkpoint; preserve v1 and all previous failures. No further training run authorized ([record](experiments/SCENE-POLICY-20261017.md)).

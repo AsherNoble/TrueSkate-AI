@@ -120,8 +120,9 @@ phone records the video, and the known gesture becomes the label.
    through WDA they land 2/13 (control lands), caught upside down like every Model 2 kickflip.
    WDA gaps (~420 ms per request) were suspected, but the ESP32 at labelled timing lands
    2/10 (positions within ~1% of the screen, no bias) and fails the WDA-tuned control.
-   ESP32 on XR1 needs Zoom engaged once after connecting. Next: repeat the two landed
-   replays to see whether landings are repeatable.
+   ESP32 on XR1 needs Zoom engaged once after connecting. Landed labels land again (7/10),
+   others 0/8, yet pop/flick labels sit ~1% from the trail either way. Next: the catch and
+   the speed profile within pop and flick.
 
 ## Approved repeating WDA player (2026-10-18)
 
