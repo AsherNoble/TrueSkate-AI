@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-02 — The catch's timing decides the replayed kickflip (SCENE-ROUTINE-20261029)
+
+- **Ran:** ESP32 on XR1: 021 with 025's or 031's catch (each ~115 ms later than 021's own), 8 tries. Offline: catch and pop/flick speed features on the footage for 10 routines (`catch-speed/`).
+- **Result:** operator: borrowed catches land 5/6 (025's 2/3, 031's 3/3); 021's own 1/3 overall. Footage: 6 of 8 failing labels start the catch 60–200 ms before the operator's finger lands, while the board is still on edge or upside down; 025/031 start just after it is grip-up. Pop/flick speed, length and gaps don't separate them. The game's trick text called two landed kickflips "HARD FLIP".
+- **Decision:** Model 1 starts long catches too early, and Model 2 copied that (its kickflips are caught upside down). Retime catch onsets to the finger landing before relabelling; the flip's timing still varies run to run, so the catch should react to the board (Model 2's design).
+
 ## 2026-11-02 — Landed labels land again; label accuracy doesn't separate them (SCENE-ROUTINE-20261029)
 
 - **Ran:** ESP32 on XR1, labels 025 and 031 ×5 each, alternating; offline label-vs-trail distance on the operator footage (13 routines) and floor glow brightness, iPhone 11 vs XR1.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** implemented persistent splits, cached labelling, whole-gesture review partitions, ACT/WAIT training and bounded session feedback;986passed/2skipped plus focused checks.
 - **Result:** v3 gate stays separate from eight complete sequence heads; WAIT has no touches/sequence loss. Calibration/error-stop/session tests pass; no new training or rig claim.
 - **Decision:** finish regression checks, then import the additional footage for the approved15min-total dataset and two-day/US$10 pass ([record](experiments/SCENE-PLAYER-20261018.md)).
-
-## 2026-10-17 — Full pipeline exercised; learned reproduction still fails (SCENE-POLICY-20261017)
-
-- **Ran:**16replays and all20learned arms;2approved Modal runs; full963passed/2skipped, later focused23passed.
-- **Result:** operator confirms raw HardFlip/VarialKickflip. Learned11execute/6stale/3invalid; no successful reproduction. Final9 warm arms196–202ms; known-working raw003 moves8.5% under Model2 and fails.
-- **Decision:** preserve proven paths while first learning scene selection. Archive evidence; rig idle/owned Appium4725 stopped, WDA untouched. ReservationUS$1.371904, no further tranche authorized ([record](experiments/SCENE-POLICY-20261017.md)).
