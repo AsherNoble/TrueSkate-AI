@@ -120,9 +120,9 @@ phone records the video, and the known gesture becomes the label.
    through WDA they land 2/13 (control lands), caught upside down like every Model 2 kickflip.
    WDA gaps (~420 ms per request) were suspected, but the ESP32 at labelled timing lands
    2/10 (positions within ~1% of the screen, no bias) and fails the WDA-tuned control.
-   ESP32 on XR1 needs Zoom engaged once after connecting. **Cause found:** Model 1 starts
-   the catch 60–200 ms early (board still on edge/upside down); a later catch takes 021
-   from 1/3 to 5/6. Model 2 learned the early catch. Next: retime catch onsets, relabel.
+   ESP32 on XR1 needs Zoom engaged once after pairing. **Cause found:** labels match the
+   operator, but on the XR the board comes round later, so a copied catch is early; a later
+   catch takes 021 from 1/3 to 5/6. The catch must react to the board: Model 2 v2 is next.
 
 ## Approved repeating WDA player (2026-10-18)
 

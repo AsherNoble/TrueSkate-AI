@@ -6,12 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
-## 2026-11-02 — The catch's timing decides the replayed kickflip (SCENE-ROUTINE-20261029)
+## 2026-11-02 — On the XR the board comes round later; a copied catch is too early (SCENE-ROUTINE-20261029)
 
-- **Ran:** ESP32 on XR1: 021 with 025's or 031's catch (each ~115 ms later than 021's own), 8 tries. Offline: catch and pop/flick speed features on the footage for 10 routines (`catch-speed/`).
-- **Result:** operator: borrowed catches land 5/6 (025's 2/3, 031's 3/3); 021's own 1/3 overall. Footage: 6 of 8 failing labels start the catch 60–200 ms before the operator's finger lands, while the board is still on edge or upside down; 025/031 start just after it is grip-up. Pop/flick speed, length and gaps don't separate them. The game's trick text called two landed kickflips "HARD FLIP".
-- **Decision:** Model 1 starts long catches too early, and Model 2 copied that (its kickflips are caught upside down). Retime catch onsets to the finger landing before relabelling; the flip's timing still varies run to run, so the catch should react to the board (Model 2's design).
-
+- **Ran:** ESP32 on XR1: 021 with 025's or 031's catch (each ~115 ms later than 021's own), 8 tries. Offline: catch and pop/flick speed features on the footage; catch onsets re-checked with sequential decoding and ffprobe frame times.
+- **Result:** operator: later borrowed catches land 5/6; 021's own 1/3. Catch labels match the operator: board grip-up ~25–40 ms before the labelled catch, glow at 0–+25 ms (055, 056, 060, 031). A first offline pass reporting catches 60–200 ms early was a frame-seek error (OpenCV seek by time). Pop/flick speed, length and gaps don't separate landed from failed. The game's trick text called two landed kickflips "HARD FLIP".
+- **Decision:** labels are right; replayed on the XR the board comes round later than in the operator's run, so a catch copied at the operator's time arrives early. No label re-timing. Model 2 must time the catch from the board on screen (its design); build v2 on the existing labels plus fresh-deck clips.
 ## 2026-11-02 — Landed labels land again; label accuracy doesn't separate them (SCENE-ROUTINE-20261029)
 
 - **Ran:** ESP32 on XR1, labels 025 and 031 ×5 each, alternating; offline label-vs-trail distance on the operator footage (13 routines) and floor glow brightness, iPhone 11 vs XR1.
