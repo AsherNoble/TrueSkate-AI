@@ -93,8 +93,10 @@ def plan_targets(states, lag, chunk, horizon=HORIZON):
     """Per chunk k (last frame e = (k+1)*chunk-1): given (n, H, 7) = states of frames e..e+H-1,
     target (n, H, 7) = frames e+1..e+H, mask (n, H) = steps with a loss (lag < j <= length),
     end (n, H) = 1 at the plan's last step, valid (n,) = room for at least lag+chunk frames.
-    A plan lasts through the end of the touch in progress or starting after the lag (the first
-    lifted frame after it), or lag+chunk frames when no touch is due; at most `horizon`."""
+    A plan lasts through the end of the touch under way or starting within `chunk` frames after the
+    lag (the first lifted frame after it), or lag+chunk frames when no touch is due yet; at most
+    `horizon`. A touch further off is left to a later decision: planning it early taught the
+    model to keep placing it near the end of every plan, so live it was postponed forever (plan-01)."""
     states = np.asarray(states, np.float32)
     t = len(states); n = t//chunk
     pad = np.concatenate([states, np.zeros((horizon+1, states.shape[1]), np.float32)])
@@ -109,7 +111,7 @@ def plan_targets(states, lag, chunk, horizon=HORIZON):
             continue
         valid[k] = True
         steps = down[e+1:e+1+horizon]                     # steps[j-1] = frame e+j down
-        later = np.flatnonzero(steps[lag:])
+        later = np.flatnonzero(steps[lag:lag+chunk])     # a touch under way or due before the next decision
         length = lag+chunk
         if len(later):
             j0 = lag+later[0]                             # index of first down step at or after lag+1

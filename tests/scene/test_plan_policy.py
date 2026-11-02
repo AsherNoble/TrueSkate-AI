@@ -21,10 +21,11 @@ def touch(t0, t1, n=60):
 def test_plan_runs_through_the_end_of_the_next_touch():
     lag, chunk = 4, 3
     given, target, mask, end, valid = plan_targets(touch(20, 28), lag, chunk, horizon=24)
-    k = 2                                          # last frame e = 8; touch on frames 20-27, first lifted frame 28
-    assert valid[k] and end[k].argmax() == 28-8-1  # step j = frame e+j sits at index j-1
-    assert not mask[k, :lag].any() and mask[k, lag:28-8].all() and not mask[k, 28-8:].any()
+    k = 4                                          # last frame e = 14; the touch (frames 20-27) starts at step 6
+    assert valid[k] and end[k].argmax() == 28-14-1 # step j = frame e+j sits at index j-1; frame 28 is lifted
+    assert not mask[k, :lag].any() and mask[k, lag:28-14].all() and not mask[k, 28-14:].any()
     assert (given[k, 1:] == target[k, :-1]).all()  # each step is given the previous frame's state
+    assert end[2].argmax() == lag+chunk-1          # e = 8: the touch is 12 frames off, so not planned yet
 
 
 def test_plan_without_a_touch_due_is_short_and_ends_lifted():
