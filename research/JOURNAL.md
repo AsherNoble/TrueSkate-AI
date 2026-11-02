@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-02 — Model 2 v2 plays live on XR1: pushes, but the board turns (SCENE-ROUTINE-20261102)
+
+- **Ran:** v2 (3-frame decisions, 128-cell positions) on 99 old + 33 plain-deck routines (rainbow grip dropped: Model 1 split 30/56 catches); Modal L4, epoch 140 kept (runs cut by laptop sleep; checkpoint choice fixed to score decoded touches). Live XR1 via ESP32, 5 runs plain, 5 with a press/release hold (down >0.5, up <0.3).
+- **Result:** offline, it pushes from a still board 26/26 and times pop/flick/catch on footage (median 0–16 ms). Live, it pushes ~1.5 s after reset, but touches flickered (down probability ~0.5); with the hold, pushes are whole, yet the board turns sideways after them in most runs; one run popped and the board came down upside down. No kickflip.
+- **Decision:** more plain routines from the operator (recording now), retrain within the $6, keep the hold; find out why live pushes turn the board.
 ## 2026-11-02 — On the XR the board comes round later; a copied catch is too early (SCENE-ROUTINE-20261029)
 
 - **Ran:** ESP32 on XR1: 021 with 025's or 031's catch (each ~115 ms later than 021's own), 8 tries. Offline: catch and pop/flick speed features on the footage; catch onsets re-checked with sequential decoding and ffprobe frame times.
@@ -178,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** imported38new60Hz clips (12min21s), fixed epoch46 local MPS labels;117scene tests and11later review checks pass.
 - **Result:**1290predicted touches/65new groups;23fail nominal execution checks. All30original reviews/splits preserved;114sampled frames show Workshop/board. About14min total.
 - **Decision:** review raw groups and gameplay intervals before training; normal boundary checks remain. No new Modal spend or rig touches ([audit](evidence/SCENE-PLAYER-20261018/label-audit-20261026.json)).
-
-## 2026-10-18 — Repeating WDA player built; awaiting expanded clips (SCENE-PLAYER-20261018)
-
-- **Ran:** implemented persistent splits, cached labelling, whole-gesture review partitions, ACT/WAIT training and bounded session feedback;986passed/2skipped plus focused checks.
-- **Result:** v3 gate stays separate from eight complete sequence heads; WAIT has no touches/sequence loss. Calibration/error-stop/session tests pass; no new training or rig claim.
-- **Decision:** finish regression checks, then import the additional footage for the approved15min-total dataset and two-day/US$10 pass ([record](experiments/SCENE-PLAYER-20261018.md)).
