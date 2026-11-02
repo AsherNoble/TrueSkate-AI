@@ -119,6 +119,12 @@ def evaluate(model, clips, device, batch_size=4):
                 xy_error=totals['xy_err']/max(totals['xy_n'], 1))
 
 
+def selection(metrics, bins):
+    """Higher is better. Binned positions: their cross-entropy keeps rising as the model grows confident
+    while its decoded touches keep improving (v2-02, 2026-11-02), so score the decoded touches instead."""
+    return metrics['down_f1']-metrics['xy_error'] if bins else -metrics['loss']
+
+
 def lr_factor(progress, warmup=.1):
     """Warm up then cosine down to zero over progress 0..1 (steps or time, whichever is further)."""
     if progress < warmup:
@@ -154,10 +160,11 @@ def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=Config(), devic
         row = dict(epoch=epoch, train_loss=float(np.mean(parts)), **{f'val_{k}': v for k, v in metrics.items()},
                    seconds=time.monotonic()-start)
         history.append(row); log(json.dumps(row))
-        if best is None or metrics['loss'] < best['val_loss']:
+        kept = dict(lag=manifest['lag'], dataset=str(dataset), val=metrics, max_chunks=max_chunks, still=still, strong=strong)
+        if best is None or selection(metrics, cfg.bins) > selection({k[4:]: v for k, v in best.items() if k.startswith('val_')}, cfg.bins):
             best = row
-            save(model, out/'best.pt', lag=manifest['lag'], epoch=epoch, dataset=str(dataset), val=metrics,
-                 max_chunks=max_chunks, still=still, strong=strong)
+            save(model, out/'best.pt', epoch=epoch, **kept)
+        save(model, out/'last.pt', epoch=epoch, **kept)
         (out/'history.json').write_text(json.dumps(dict(best=best, history=history), indent=1))
         if max_seconds and time.monotonic()-start > max_seconds:
             log('time cap reached'); break

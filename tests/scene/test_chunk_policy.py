@@ -138,3 +138,11 @@ def test_checkpoints_from_before_chunk_and_bins_still_load(tmp_path):
     torch.save(dict(config=old, state=model.state_dict(), meta={}), tmp_path/'old.pt')
     loaded, _ = load(tmp_path/'old.pt')
     assert loaded.cfg.chunk == 6 and loaded.cfg.bins == 0
+
+
+def test_binned_models_are_selected_on_decoded_touches_not_loss():
+    from trueskate_ai.model2.chunk_training import selection
+    early = dict(loss=3.5, down_f1=.56, xy_error=.106)
+    late = dict(loss=4.3, down_f1=.70, xy_error=.096)
+    assert selection(late, 128) > selection(early, 128)
+    assert selection(early, 0) > selection(late, 0)
