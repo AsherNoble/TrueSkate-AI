@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-02 — Labelled timing via ESP32 lands 2/10; WDA timing was not the main loss (SCENE-ROUTINE-20261029)
+
+- **Ran:** ESP32 BLE digitizer on XR1 (after engaging Zoom once: three-finger double-tap in and out) replaying the same 10 routine labels plus the control at their labelled timing (8 ms frames, max send 11 ms). Glow-vs-path offsets measured from the recordings.
+- **Result:** operator: labels 2/10 (025, 031; WDA landed 023 only); control fails (lands 19/19 via WDA, so it was tuned to WDA's spacing). ESP32 touches sit 0.6–1.4% of the screen from the sent paths, bias ≤0.2% (WDA 1.9%, +1.1% x); positions are not the problem.
+- **Decision:** neither the executor nor WDA gaps explain the failures; open-loop replay of the operator's steered kickflips fails either way. Next: repeat 025/031 to see whether a landed replay lands again (deterministic) or by chance.
+
 ## 2026-11-02 — Accurate routine kickflip labels land 1/10 when replayed on the XR (SCENE-ROUTINE-20261029)
 
 - **Ran:** XR1 WDA replay of Model 1 (epoch 46) labels from 10 more landed operator routines (3 pushes + kickflip), plus the proven control; deck repaired. ESP32 replay on XR1 attempted.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** one approved v2 Modal run, same architecture/seed/data;27epochs, validation selects17; aggregate reservationUS$1.371904, not billing.
 - **Result:**48/48 candidate outputs valid, eight distinct complete sequences per scene; all8 heads best-fit some training episodes. Validation fit poorer and conditioning weak; no learned landing inferred.
 - **Decision:** use remaining ten learned slots on this separate checkpoint; preserve v1 and all previous failures. No further training run authorized ([record](experiments/SCENE-POLICY-20261017.md)).
-
-## 2026-10-17 — Ordered onsets and intact training-example initialization (SCENE-POLICY-20261017)
-
-- **Ran:** approved v2 repair; eight initialized real-corpus heads compile; all21 unchanged observations load in both timing modes; full suite963passed/2skipped.
-- **Result:** v2 predicts ordered onset intervals, retaining overlaps/ties; deterministic initialization seeds eight complete training sequences. V1 checkpoint reload preserves exact old forward/decode behavior.
-- **Decision:** commit the repair and run the single approved600s Modal follow-up, same architecture/seed/data; retain ten learned slots and all original evidence ([record](experiments/SCENE-POLICY-20261017.md)).

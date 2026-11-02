@@ -118,9 +118,10 @@ phone records the video, and the known gesture becomes the label.
 5. **Operator kickflips don't transfer to the XR** (2026-11-02): Model 1's labels of landed
    iPhone 11 routines sit on the operator's trails (pop, flick, catch), yet replayed on XR1
    through WDA they land 2/13 (control lands), caught upside down like every Model 2 kickflip.
-   Cause: each WDA request takes ~420 ms, so gestures start ~420 ms apart whatever the
-   labels say (pop→flick 217–254 → ~420 ms; catch often early). Next: ESP32 replay keeps
-   the labelled timing; XR1 doesn't yet show the board's touches.
+   WDA gaps (~420 ms per request) were suspected, but the ESP32 at labelled timing lands
+   2/10 (positions within ~1% of the screen, no bias) and fails the WDA-tuned control.
+   ESP32 on XR1 needs Zoom engaged once after connecting. Next: repeat the two landed
+   replays to see whether landings are repeatable.
 
 ## Approved repeating WDA player (2026-10-18)
 
