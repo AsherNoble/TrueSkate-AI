@@ -89,6 +89,9 @@ phone records the video, and the known gesture becomes the label.
   The rig CPU must keep up: a planner costing 42 ms a decision stalled the capture (up to
   48% repeated frames) and caused the "dead input" attempts; at 12–16 ms both are gone.
   Each attempt starts once the view is still after the reset, as in the demonstrations.
+  Timing (2026-11-04): iOS gives a 15 ms link; a quiet link wakes late, so a gesture's onset
+  jitters ~75 ms and its start bunches up. Kept busy with no-finger frames, onset sd is ~7–11 ms
+  (the 15 ms slot / 16.7 ms frame floor). Live play's sender keeps it busy; replays must too.
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
   gestures through a WDA-shaped API, so Model 2 never knows which executor
   played. Its accuracy spec is ~2% of the screen (the outcome tolerance above).

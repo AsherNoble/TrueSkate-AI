@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-04 — The ESP32 doesn't repeat a gesture; a cold Bluetooth link is most of it (SCENE-ROUTINE-20261102)
+
+- **Ran:** operator declined self-practice and the critic for now ("the architecture is wrong" stays open). Label replays on the iPhone 11 (ESP32 only worked after a full power cycle and Zoom engaged at 1x). One pop from 025 repeated 61× after reset + settle (iPhone 11, raw 414×896 frames, phone frame times, no-touch controls); XR1 timing runs (send rate, idle vs warm link, firmware asking 15 ms with a 7 s timeout per Apple ADG R32).
+- **Result:** same pop command → OLLIE 30, nothing 18, FS 180 failed 4, pop shove-it 3; no two pops drew the same touch (best glow overlap ~0.35), so game determinism stays untested; closer inputs gave closer outcomes. Touch onset after send ranged 78–195 ms on the 11 (phone time; capture not the cause). On XR1: send rate changes nothing; a link kept busy for 0.3 s first halves onset jitter (sd 25 → 11 ms; path crossing sd 6.8 ms) and stops the start of the gesture being squashed. iOS grants 15 ms (latency 4), refuses 11.25 ms.
+- **Decision:** every ESP32 player keeps the link warm (the live Model 2 sender already does; replays didn't). Rerun the determinism test warm on XR1.
+
 ## 2026-11-03 — Whole-plan flow planner fixes the stuck pop; live play still sporadic (SCENE-ROUTINE-20261102)
 
 - **Ran:** plan-07 = flow matching writes each 32-frame plan at once (no previous-frame answer to copy; FAST, Diffusion Policy, pi0); plan-08 + held finger planned relative to its position; live-13 (plan-07), live-14/15 (plan-08, fresh vs shared starting noise).
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** approved1800s Modal run, width64/layer1/seed0;36epochs, validation selects26;1042repository tests pass/two skipped.
 - **Result:**488/488validation candidates compile; blank/shuffle sensitivity negligible. A same-structure seeded path drifts16.5%; provisional rig CPU benchmark99.5/101.1ms median/p95.
 - **Decision:** use the approved second run with coordinates/timing/initial-delay LR3e-5, all else fixed;US$2.12total reservation. Both phones now unlocked in Workshop; await WDA before bounded sessions.
-
-## 2026-10-26 — Original-frame timed corpus passes preflight (SCENE-PLAYER-20261018)
-
-- **Ran:** separate artifact inspection of50,464original frames/189samples; built500ms plans from the latest operator export; all caches and training-only seeds load.
-- **Result:**254train(109gesture/145pause),61validation(31/30),33/10recordings;44of95demonstrations supply gesture targets; capacity25gestures/4segments. Exclusions stay explicit.
-- **Decision:** run the first approved1800s Modal job; reserve a second only for justified lower continuous LR. Benchmark on training-server; XR1 services currently unavailable.
