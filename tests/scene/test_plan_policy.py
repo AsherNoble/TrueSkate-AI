@@ -183,3 +183,36 @@ def test_live_plans_stop_after_max_steps():
     plan, _ = m.generate(torch.rand(32), torch.zeros(7), torch.zeros(4, 7), max_steps=12)
     assert len(plan) == 12
     assert len(m.generate(torch.rand(32), torch.zeros(7), torch.zeros(4, 7))[0]) == 24-4
+
+
+def test_motion_moves_a_held_finger_from_its_previous_position():
+    from trueskate_ai.model2.plan_policy import MOTION_RANGE, decode_plan
+    m = small(motion=True)
+    cfg = m.cfg; n = 3+4*cfg.bins
+    raw = torch.full((1, n+4*cfg.motion_bins+1), -20.)
+    raw[0, 0] = 20.                                       # finger 0 down
+    raw[0, 3+2] = raw[0, 3+cfg.bins+12] = 20.             # absolute cells: x ~ 0.16, y ~ 0.78
+    move = raw[0, n:-1].view(4, cfg.motion_bins)
+    move[0, cfg.motion_bins//2+6] = move[1, cfg.motion_bins//2-6] = 20.   # +x, -y
+    held, pressed = torch.zeros(1, 7), torch.zeros(1, 7)
+    held[0, :3] = torch.tensor([1., .5, .5])
+    a, b = decode_plan(raw, held, cfg)[0], decode_plan(raw, pressed, cfg)[0]
+    step = 2*MOTION_RANGE/cfg.motion_bins
+    assert abs(a[1]-(.5+6.5*step)) < 1e-4 and abs(a[2]-(.5-5.5*step)) < 1e-4   # moved from the held position
+    assert abs(b[1]-2.5/16) < 1e-4 and abs(b[2]-12.5/16) < 1e-4                # a press uses the absolute cells
+
+
+def test_motion_training_and_generation_run(tmp_path):
+    from trueskate_ai.model2.plan_training import train
+    d = tmp_path/'ds'; d.mkdir(); rows = []
+    for i, split in enumerate(['train', 'train', 'validation']):
+        np.savez(d/f'c{i}.npz', frames=np.random.randint(0, 255, (60, 64, 32, 3), np.uint8), times=np.arange(60)/60,
+                 states=touch(20, 30))
+        rows.append(dict(id=f'c{i}', split=split))
+    (d/'manifest.json').write_text(json.dumps(dict(lag=4, recordings=rows)))
+    cfg = PlanConfig(width=32, layers=1, heads=2, image_hw=(64, 32), chunk=3, bins=16, horizon=24, motion=True)
+    best, _ = train(d, tmp_path/'run', epochs=1, batch_size=2, cfg=cfg, log=lambda s: None)
+    model, _ = load(tmp_path/'run'/'best.pt')
+    assert model.cfg.motion and np.isfinite(best['val_xy_error'])
+    plan, _ = model.eval().generate(torch.rand(32), torch.tensor([1., .5, .5, 0, 0, 0, 0]), torch.tensor([[1., .5, .5, 0, 0, 0, 0]]*4))
+    assert plan.shape[1] == 7

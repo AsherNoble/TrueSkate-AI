@@ -25,6 +25,7 @@ from .touch_dataset import STATE_DIM
 
 HORIZON = 60            # longest plan in frames (1 s at 60 fps)
 OUTCOMES = {'failed': 0, 'landed': 1}   # attempt outcome input; live play always asks for 'landed'
+MOTION_RANGE = .16      # motion: largest per-frame move per axis (operator p99.9 0.12, max 0.23)
 
 
 @dataclass
@@ -32,6 +33,9 @@ class PlanConfig(Config):
     bins: int = 128
     horizon: int = HORIZON
     outcomes: bool = False  # condition on the attempt's outcome (failed attempts teach what not to do)
+    motion: bool = False    # a held finger's position comes from a predicted per-frame move, not a fresh absolute
+                            # cell each frame (absolute cells snapped between favourite spots: stair-step pushes)
+    motion_bins: int = 64   # move cells per axis over +-MOTION_RANGE
 
 
 class PlanPolicy(ChunkPolicy):
@@ -46,7 +50,8 @@ class PlanPolicy(ChunkPolicy):
         self.step_context = nn.Linear(w, w)
         self.start = nn.Linear(w, w)
         self.planner = nn.GRU(w, w, batch_first=True)
-        self.out = nn.Linear(w, len(DOWN)+4*cfg.bins+1)       # downs, x/y cells per finger, plan ends here
+        self.out = nn.Linear(w, len(DOWN)+4*cfg.bins+(4*cfg.motion_bins if cfg.motion else 0)+1)
+        # downs, x/y cells per finger, [x/y move cells per finger], plan ends here
         if cfg.outcomes:
             self.outcome = nn.Embedding(len(OUTCOMES), w)
 
@@ -114,7 +119,7 @@ class PlanPolicy(ChunkPolicy):
         raw, hidden = self._steps(context[None], given, 0)
         step, out, probs = given.shape[1], [], []
         while True:
-            state = decode(raw[:, -1:, :-1], self.cfg.bins)[0, 0]
+            state = decode_plan(raw[:, -1:], before[None, None], self.cfg)[0, 0]
             p = state[list(DOWN)].clone()
             for i, d in enumerate(DOWN):
                 if sample is not None and before[d] < .5:      # press: a rare per-frame event, so draw it
@@ -130,6 +135,35 @@ class PlanPolicy(ChunkPolicy):
             raw, hidden = self._steps(context[None], state[None, None], step, hidden)
             step += 1
         return torch.stack(out), torch.stack(probs)
+
+
+def split(raw, cfg):
+    """Raw planner outputs -> (downs + absolute cells, move cells or None, end logit)."""
+    n = len(DOWN)+4*cfg.bins
+    return raw[..., :n], (raw[..., n:-1].unflatten(-1, (4, cfg.motion_bins)) if cfg.motion else None), raw[..., -1]
+
+
+def cell_values(logits, window=2):
+    """(…, bins) logits -> value in 0..1: the most likely cell, refined within `window` cells (as decode)."""
+    bins = logits.shape[-1]
+    idx = torch.arange(bins, device=logits.device)
+    near = (idx-logits.argmax(-1, keepdim=True)).abs() <= window
+    p = torch.softmax(logits.masked_fill(~near, float('-inf')), -1)
+    return (p*(idx+.5)/bins).sum(-1)
+
+
+def decode_plan(raw, given, cfg):
+    """Raw (…, outputs) and the previous frame's states (…, 7) -> touch states (…, 7), downs as probabilities.
+    With cfg.motion, a finger down in `given` and still likely down moves from its given position."""
+    base, motion, _ = split(raw, cfg)
+    out = decode(base, cfg.bins)
+    if motion is not None:
+        move = cell_values(motion)*2*MOTION_RANGE-MOTION_RANGE           # (…, 4)
+        for f, (d, (cx, cy)) in enumerate(zip(DOWN[:2], XY)):
+            held = ((given[..., d] > .5) & (out[..., d] > .5))[..., None]
+            moved = (given[..., [cx, cy]]+move[..., 2*f:2*f+2]).clamp(0, 1)
+            out[..., [cx, cy]] = torch.where(held, moved, out[..., [cx, cy]])
+    return out
 
 
 def plan_targets(states, lag, chunk, horizon=HORIZON):
@@ -165,8 +199,12 @@ def plan_targets(states, lag, chunk, horizon=HORIZON):
     return given, target, mask, end, valid
 
 
-def plan_loss(raw, target, mask, end, bins):
-    """BCE on downs and on plan end, cross-entropy on cells where a finger is down; steps in mask."""
+def plan_loss(raw, target, mask, end, bins, given=None, cfg=None):
+    """BCE on downs and on plan end, cross-entropy on cells where a finger is down; steps in mask. With
+    cfg.motion, also cross-entropy on the move from the given state where the finger stays down."""
+    motion = split(raw, cfg)[1] if cfg is not None and cfg.motion else None
+    if cfg is not None:
+        raw = torch.cat([split(raw, cfg)[0], raw[..., -1:]], -1)
     m = mask.float()
     downs = F.binary_cross_entropy_with_logits(raw[..., :len(DOWN)], target[..., list(DOWN)], reduction='none')
     down_loss = (downs*m[..., None]).sum()/(m.sum()*len(DOWN)).clamp(min=1)
@@ -178,7 +216,19 @@ def plan_loss(raw, target, mask, end, bins):
         ce = ce+((-(soft_targets(target[..., [cx, cy]], bins)*F.log_softmax(logits, -1)).sum(-1)).sum(-1)*w).sum()
         weight = weight+2*w.sum()
     xy = ce/weight.clamp(min=1)
-    return down_loss+end_loss+xy, dict(down_bce=float(down_loss), end_bce=float(end_loss), xy_ce=float(xy))
+    parts = dict(down_bce=float(down_loss), end_bce=float(end_loss), xy_ce=float(xy))
+    if motion is None:
+        return down_loss+end_loss+xy, parts
+    ce, weight = 0., 0.
+    for f, (d, (cx, cy)) in enumerate(zip(DOWN[:2], XY)):
+        w = target[..., d]*(given[..., d] > .5).float()*m
+        move = ((target[..., [cx, cy]]-given[..., [cx, cy]])+MOTION_RANGE)/(2*MOTION_RANGE)
+        logp = F.log_softmax(motion[..., 2*f:2*f+2, :], -1)
+        ce = ce+((-(soft_targets(move, cfg.motion_bins)*logp).sum(-1)).sum(-1)*w).sum()
+        weight = weight+2*w.sum()
+    move_ce = ce/weight.clamp(min=1)
+    parts['move_ce'] = float(move_ce)
+    return down_loss+end_loss+xy+move_ce, parts
 
 
 def save(model, path, **meta):

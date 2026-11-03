@@ -18,7 +18,7 @@ import torch
 
 from .chunk_policy import DOWN, XY, decode
 from .chunk_training import STILL_FRAMES, load_clips, lr_factor, still_start, strong_jitter
-from .plan_policy import OUTCOMES, PlanConfig, PlanPolicy, plan_loss, plan_targets, save
+from .plan_policy import OUTCOMES, PlanConfig, PlanPolicy, decode_plan, plan_loss, plan_targets, save
 
 INPUT_JITTER = .01      # position noise on the planner's given states (fraction of the screen)
 BLANK = (.5, .3, .9)    # blank: share of clips, and range of the share of their chunks whose frames are blanked
@@ -78,10 +78,10 @@ def evaluate(model, clips, device, batch_size=4):
         frames, states, given, target, mask, end, valid, padding, outcome = batch(clips[i:i+batch_size], model.cfg, device)
         raw = forward(model, frames, states, given, valid, padding, outcome)
         target, mask, end = target[valid], mask[valid], end[valid]
-        value, _ = plan_loss(raw, target, mask, end, model.cfg.bins)
-        totals['loss'] += float(value)*int(mask.sum()); totals['n'] += int(mask.sum())
-        out = decode(raw[..., :-1], model.cfg.bins)
         given = given[valid]
+        value, _ = plan_loss(raw, target, mask, end, model.cfg.bins, given, model.cfg)
+        totals['loss'] += float(value)*int(mask.sum()); totals['n'] += int(mask.sum())
+        out = decode_plan(raw, given, model.cfg)
         for d, (cx, cy) in zip(DOWN[:2], XY):
             pred, true = (out[..., d] > .5) & mask, (target[..., d] > .5) & mask
             before = given[..., d] > .5                    # presses and lifts: where copying the given state fails
@@ -131,7 +131,7 @@ def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=PlanConfig(), d
             frames, states, given, target, mask, end, valid, padding, outcome = batch(
                 train_clips[i:i+batch_size], cfg, device, augment=True, still=still, strong=strong, blank=blank, rng=rng)
             value, _ = plan_loss(forward(model, frames, states, given, valid, padding, outcome), target[valid], mask[valid],
-                                 end[valid], cfg.bins)
+                                 end[valid], cfg.bins, given[valid], cfg)
             opt.zero_grad(); value.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
             opt.step(); step += 1; parts.append(float(value))
