@@ -66,6 +66,34 @@ def reset_board(touch, reader, open_touch, sleep=time.sleep):
     return touch, rows
 
 
+DEAD_LIMIT = 2                     # dead attempts in a row before the run stops
+
+
+def revive(touch, reader, open_touch, sleep=time.sleep):
+    """The phone stopped taking touches mid-run (no glow); plain holds and second-contact blips did not reproduce it
+    off-model (2026-11-03). Try in turn: repeated lifts + UPALL, a new digitizer session, a tap with the other slot;
+    each checked by a test tap's glow. Returns (touch, rows, alive)."""
+    rows = []
+
+    def test(name, slot=0):
+        t = time.monotonic()
+        fingers = [(1, .78, .27), (0, 0, 0)] if slot == 0 else [(0, 0, 0), (1, .78, .27)]
+        for _ in range(8): touch.frame(fingers); sleep(1/60)
+        touch.frame([(0, 0, 0), (0, 0, 0)]); sleep(.5)
+        g = max((glow_pixels(f[2]) for f in reader.since(t)), default=0)
+        rows.append(dict(step=name, glow=g)); return g > 15
+
+    for _ in range(10): touch.frame([(0, 0, 0), (0, 0, 0)]); sleep(1/60)
+    touch._ask('UPALL'); sleep(.3)
+    if test('lifts+upall'): return touch, rows, True
+    try: touch.__exit__(None, None, None)
+    except Exception: pass
+    touch = open_touch(); sleep(.3)
+    if test('new session'): return touch, rows, True
+    if test('slot 1', slot=1): return touch, rows, True
+    return touch, rows, test('slot 0 after slot 1')
+
+
 def glow_pixels(rgb):
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     (h0, h1), s0, v0 = GLOW_HSV
@@ -104,7 +132,7 @@ def main():
         time.sleep(.01)
     if not gameplay_visible(reader.latest()[2]): raise RuntimeError('True Skate not on screen at start')
     summary = dict(checkpoint=str(args.checkpoint), meta={k: v for k, v in meta.items() if k != 'val'}, episodes=[])
-    stop_reason = None
+    stop_reason, dead_streak = None, 0
     touch = LiveTouch().__enter__()
     try:
         for ep in range(args.episodes):
@@ -132,6 +160,8 @@ def main():
                     player.decide(ticks[-chunk:])
                 reason = sender.error and f'sender: {sender.error}' or (reader.closed.is_set() and 'capture closed') \
                     or monitor.check(time.monotonic(), latest, reader.since(time.monotonic()-.6))
+                if not reason and planned_down >= DEAD_INPUT_FRAMES and glow == 0:
+                    reason = f'dead input: no touch glow on {planned_down} planned touch frames'
                 if reason: stop_reason = reason; break
             sender.stop_event.set(); sender.join(1)
             if sender.is_alive(): stop_reason = stop_reason or 'sender did not stop'
@@ -148,10 +178,19 @@ def main():
             if stop_reason: cv2.imwrite(str(args.out/f'episode-{ep:02d}-stop.png'), cv2.cvtColor(video[-1], cv2.COLOR_RGB2BGR))
             if planned_down >= DEAD_INPUT_FRAMES and glow < .1*planned_down:   # live-04 ep 2: 5 glow / 79 planned
                 stop_reason = stop_reason or f'no touch glow on {planned_down} planned touch frames: the phone is not taking digitizer input'
+            dead = bool(stop_reason) and stop_reason.startswith(('dead input', 'no visible response', 'no touch glow'))
+            revived = None
+            if dead:                                       # recover and go on to the next attempt instead of stopping
+                touch, revived, alive = revive(touch, reader, lambda: LiveTouch().__enter__())
+                dead_streak += 1
+                if alive and dead_streak < DEAD_LIMIT: stop_reason = None
+                else: stop_reason = f'{stop_reason}; ' + ('revived but dead twice in a row' if alive else 'no recovery worked')
+            else:
+                dead_streak = 0
             infer = [d['infer_ms'] for d in player.decisions]
             row = dict(episode=ep, resets=resets, ticks=len(ticks), late_skips=late, decisions=len(player.decisions), frames_sent=sender.sent,
                        region_refusals=len(sender.refusals), planned_down_frames=int(planned_down), glow_frames=int(glow), infer_ms_p50=float(np.median(infer)) if infer else None,
-                       infer_ms_max=max(infer, default=None), stop_reason=stop_reason, video=str(path))
+                       infer_ms_max=max(infer, default=None), stop_reason=stop_reason, dead=dead, revive=revived, video=str(path))
             (args.out/f'episode-{ep:02d}-decisions.json').write_text(json.dumps(player.decisions))
             summary['episodes'].append(row); print(json.dumps(row), flush=True)
             if stop_reason: break

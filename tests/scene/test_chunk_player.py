@@ -134,3 +134,28 @@ def test_unconfirmed_reset_climbs_the_recovery_ladder(monkeypatch):
     screen['works'] = True; log.clear()
     _, rows = live.reset_board(Touch(log), reader, lambda: Touch(log), sleep=lambda s: None)
     assert [r['step'] for r in rows] == ['reset'] and rows[0]['change'] >= live.RESET_CHANGE
+
+
+def test_dead_input_recovery_tries_each_step_until_a_test_tap_glows():
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).parents[2]/'scripts/model2/play_chunk_live.py'
+    spec = importlib.util.spec_from_file_location('play_chunk_live', path); live = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(live)
+    glowing = np.zeros((40, 40, 3), np.uint8); glowing[:10, :10] = (255, 120, 0)   # True Skate's orange touch glow
+    dark = np.zeros((40, 40, 3), np.uint8)
+    state = dict(sessions=0, works_from=2)
+
+    class Touch:
+        def frame(self, f): pass
+        def _ask(self, line): pass
+        def __exit__(self, *a): pass
+
+    def open_touch():
+        state['sessions'] += 1; return Touch()
+    reader = type('R', (), {'since': lambda self, t: [(t, 0, glowing if state['sessions'] >= 1 and state['works_from'] <= 2 else dark)]})()
+    _, rows, alive = live.revive(Touch(), reader, open_touch, sleep=lambda s: None)
+    assert alive and [r['step'] for r in rows] == ['lifts+upall', 'new session']
+    state.update(sessions=0, works_from=9)
+    _, rows, alive = live.revive(Touch(), reader, open_touch, sleep=lambda s: None)
+    assert not alive and [r['step'] for r in rows] == ['lifts+upall', 'new session', 'slot 1', 'slot 0 after slot 1']
