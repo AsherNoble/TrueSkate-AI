@@ -67,13 +67,14 @@ phone records the video, and the known gesture becomes the label.
   v2 options (2026-11-02): a decision every 3 frames (`chunk`) and positions picked from
   128 cells per axis (`bins`) instead of one averaged value; older checkpoints unchanged.
 - **Planning Model 2** (`plan_policy.py`, 2026-11-03, current): the chunked transformer's
-  context, then a GRU writes the touch plan frame by frame after the 10 committed frames
-  and decides its own length (≤60). Every 3 frames it re-plans; live plans stop at 12
-  frames. Options: attempt outcome as an input (failed attempts; live asks for landed),
-  frames of random chunks blanked in training (`blank`: otherwise it ignores its own
-  touches and pushed a 4th time), a held finger moved by a predicted per-frame step
-  (`motion`: absolute cells gave stair-step pushes). plan-05 (outcome + blank) does 3
-  pushes live, then no kickflip; plan-06 adds motion.
+  context, then a flow-matching head writes the next 32 frames at once after the 10
+  committed frames (`flow`; plan-07/08). The older GRU wrote plans frame by frame and,
+  handed its previous frame, learned to copy it (plan-06 never lifted its pop). A held
+  finger plans offsets from where it is (`flow_relative`). Every 3 frames it re-plans;
+  live plays the first 12 frames. Options: attempt outcome as input, frames of random
+  chunks blanked in training (`blank`, so it counts its own pushes). plan-08: offline
+  pop/flick/catch 29/22/28 of 29, smooth; live 3 pushes and a rough pop + flick, still
+  sporadic (consecutive plans disagree on 14–20% of frames), 28–33 ms a decision.
 
 ## Executors
 
@@ -135,34 +136,11 @@ phone records the video, and the known gesture becomes the label.
    operator, but on the XR the board comes round later, so a copied catch is early; a later
    catch takes 021 from 1/3 to 5/6. The catch must react to the board: Model 2 v2 is next.
 
-## Approved repeating WDA player (2026-10-18)
+## Superseded: repeating WDA player (2026-10-18 tranche)
 
-- Two-day refinement; 15 minutes of mixed human clips total, including the original30.
-  Up to US$10 additional cloud spend, at most two training runs;38new clips arrived2026-10-26.
-- Approved 2026-10-26: v4 learns initial pauses and complete gestures together.
-  Use a 500 ms start horizon, six input frames and eight complete candidates.
-  Pause-only targets train counts, with no delay/trajectory regression; no ACT/WAIT head.
-- Incremental import preserves old splits/reviews; cached Model1 loads once per job.
-  Native PTS checks, whole-gesture partitions and compatible playback retain originals.
-- Bounded session controller retains stream/model; resets initially, after three sequences,
-  or ten seconds of uninterrupted pause-only plans. Errors stop a recording; diagnose and retry within the approved allowance.
-  Each recording stays under one minute; the tranche allows30minutes active rig time.
-- Unified v4 and follow-up implementation:1062repository checks pass/two skipped.
-  Export retains raw approval/bad verdicts. Artifact check:50,464frames/189samples.
-  V3data:254train(109gesture/145pause),61validation(31/30);44of95demonstrations
-  supply complete gesture targets; capacity25gestures/4segments. No truncation.
-  Run1 selected; both jobs finished. Workshop/signing/tunnels restored; tagged helper verified.
-  final rollout:15plans/76requests,18pauses,one stale rejection before touch.
-  Original input ages78–186ms;29min33s charged/30min cap, zero landings.
-  Scoped gap monitoring passes82checks; paired target/output both half-flip/upside down.
-  In the added20rig minutes, original control lands Kickflip; Model2candidate1lands
-  Pop shove-it in saved replay. Local repair selects restored epoch0(NLL594.9>555.6);
-  all other heads exact,2520/2520valid. Baseline lands stationary Varial live, parent retained.
-  Six more recordings pass calibration:34plans,19pauses. Head1review:two upright
-  Pop shove-its/two failures. Temperature4samples rare heads; paths unchanged. [Record](experiments/SCENE-PLAYER-20261018.md).
-- Explore milestone:two distinct unforced live tricks on restored baseline. Raw replays
-  and forced-head diagnostics stay separate. New scale-up request has US$22ceiling; no job launched.
-- Model1 retraining, spin buttons, park navigation, mid-trick replanning and the hand are outside this pass.
+- Timed whole-plan policy v4 over WDA: 15 plans / 76 requests in a 30-minute rig cap, zero
+  kickflips. The restored baseline landed a stationary Varial and two upright Pop shove-its
+  live, unforced. Replaced by the per-frame Model 2 above ([record](experiments/SCENE-PLAYER-20261018.md)).
 
 ## Parked
 - Linear scaling, simulation fitting, other parks, instrumented touch/Android and Pico accuracy.
