@@ -69,6 +69,25 @@ class PlanPolicy(ChunkPolicy):
         causal = torch.triu(torch.ones(k, k, dtype=torch.bool, device=x.device), 1)
         return self.transformer(x, mask=causal, src_key_padding_mask=padding)
 
+    @torch.no_grad()
+    def readout_step(self, token, cache):
+        """Live play: the newest chunk's context (width,) from its token (width,), the same as readout()[-1] for
+        the whole history but at a cost that does not grow with it (a growing re-read hit 42 ms a decision and
+        starved the capture). cache: a list this fills, one tensor of normed keys per layer; reset it per episode."""
+        layers = self.transformer.layers
+        if not cache:
+            cache.extend([None]*len(layers))
+        k = 0 if cache[0] is None else len(cache[0])
+        x = (token+self.position.weight[k])[None]
+        for i, layer in enumerate(layers):            # norm_first: x + attn(norm1 x), then + ff(norm2 .)
+            n = layer.norm1(x)
+            cache[i] = n if cache[i] is None else torch.cat([cache[i], n])
+            h = x+layer.self_attn(n[None], cache[i][None], cache[i][None], need_weights=False)[0][0]
+            x = h+layer._ff_block(layer.norm2(h))
+        if self.transformer.norm is not None:
+            x = self.transformer.norm(x)
+        return x[0]
+
     def _steps(self, context, given, first, hidden=None):
         """context (N, w); given (N, J, 7) states of frames first..first+J-1 -> raw for frames first+1.., hidden."""
         j = torch.arange(first, first+given.shape[1], device=given.device).clamp(max=self.cfg.horizon)
@@ -83,12 +102,13 @@ class PlanPolicy(ChunkPolicy):
         return self._steps(context, given, 0)[0]
 
     @torch.no_grad()
-    def generate(self, context, last, prefix, threshold=.5, sample=None):
+    def generate(self, context, last, prefix, threshold=.5, sample=None, max_steps=None):
         """context (w,); last (7,) state of the chunk's last frame; prefix (lag, 7) committed states of
         frames 1..lag. Returns (states (L, 7) for frames lag+1..lag+L with downs 0/1, down probabilities).
         sample: a torch.Generator to draw presses (a finger that was up) from their probability: a press
         is a rare per-frame event, so a 0.5 threshold almost never starts one. Holds and lifts, and
-        everything when sample is None, use the threshold."""
+        everything when sample is None, use the threshold. max_steps: stop after this many frames (live play: the
+        next decision replaces the plan a chunk later, and writing 50-frame plans took 46 ms a decision on the rig)."""
         given = torch.cat([last[None], prefix])[None].float()
         before = given[0, -1].clone()
         raw, hidden = self._steps(context[None], given, 0)
@@ -105,7 +125,7 @@ class PlanPolicy(ChunkPolicy):
                     state[list(XY[i])] = 0.
             out.append(state); probs.append(p); before = state
             ended = torch.sigmoid(raw[0, -1, -1]) > .5 and len(out) >= self.cfg.chunk   # cover the next decision
-            if ended or step >= self.cfg.horizon:
+            if ended or step >= self.cfg.horizon or (max_steps and len(out) >= max_steps):
                 break
             raw, hidden = self._steps(context[None], state[None, None], step, hidden)
             step += 1

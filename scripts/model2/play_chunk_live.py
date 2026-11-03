@@ -86,7 +86,7 @@ def wait_settled(reader, sleep=time.sleep, clock=time.monotonic):
     return None
 
 
-DEAD_LIMIT = 2                     # dead attempts in a row before the run stops
+RETRIES = 5                        # dead attempts that recovered are retried, at most this many per run
 
 
 def revive(touch, reader, open_touch, sleep=time.sleep):
@@ -152,10 +152,11 @@ def main():
         time.sleep(.01)
     if not gameplay_visible(reader.latest()[2]): raise RuntimeError('True Skate not on screen at start')
     summary = dict(checkpoint=str(args.checkpoint), meta={k: v for k, v in meta.items() if k != 'val'}, episodes=[])
-    stop_reason, dead_streak = None, 0
+    stop_reason, retries, played = None, 0, 0
     touch = LiveTouch().__enter__()
     try:
-        for ep in range(args.episodes):
+        for ep in range(args.episodes+RETRIES):         # ep numbers attempts (and their files), dead ones included
+            if played >= args.episodes: break
             touch, resets = reset_board(touch, reader, lambda: LiveTouch().__enter__())
             time.sleep(args.settle_seconds)
             settled = wait_settled(reader)
@@ -180,7 +181,7 @@ def main():
                 if len(ticks) % chunk == 0:
                     player.decide(ticks[-chunk:])
                 reason = sender.error and f'sender: {sender.error}' or (reader.closed.is_set() and 'capture closed') \
-                    or monitor.check(time.monotonic(), latest, reader.since(time.monotonic()-.6))
+                    or monitor.check(time.monotonic(), latest, [latest])   # newest frame only: each tick sees the next one; 36 a tick starved the capture
                 if not reason and planned_down >= DEAD_INPUT_FRAMES and glow == 0:
                     reason = f'dead input: no touch glow on {planned_down} planned touch frames'
                 if reason: stop_reason = reason; break
@@ -203,11 +204,11 @@ def main():
             revived = None
             if dead:                                       # recover and go on to the next attempt instead of stopping
                 touch, revived, alive = revive(touch, reader, lambda: LiveTouch().__enter__())
-                dead_streak += 1
-                if alive and dead_streak < DEAD_LIMIT: stop_reason = None
-                else: stop_reason = f'{stop_reason}; ' + ('revived but dead twice in a row' if alive else 'no recovery worked')
+                retries += 1
+                if alive and retries <= RETRIES: stop_reason = None
+                else: stop_reason = f'{stop_reason}; ' + (f'more than {RETRIES} dead attempts' if alive else 'no recovery worked')
             else:
-                dead_streak = 0
+                played += 1
             infer = [d['infer_ms'] for d in player.decisions]
             row = dict(episode=ep, resets=resets, settled_s=settled, ticks=len(ticks), late_skips=late, decisions=len(player.decisions), frames_sent=sender.sent,
                        region_refusals=len(sender.refusals), planned_down_frames=int(planned_down), glow_frames=int(glow), infer_ms_p50=float(np.median(infer)) if infer else None,

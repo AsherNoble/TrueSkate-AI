@@ -163,3 +163,23 @@ def test_training_resumes_after_an_interruption(tmp_path):
     assert calls[0] == 'resumed after epoch 1' and calls.count('saved') == 1
     assert [r['epoch'] for r in resumed] == [0, 1, 2]
     assert abs(resumed[-1]['train_loss']-whole[-1]['train_loss']) < 1e-4        # same as never stopping
+
+
+def test_live_readout_step_matches_the_full_readout():
+    m = small(outcomes=True)
+    frames = torch.rand(1, 6, 3, 3, 64, 32); states = torch.rand(1, 6, 3, 7)
+    tokens = m.condition(m.tokens(frames, states))
+    with torch.no_grad():
+        full = m.readout(tokens)[0]
+    cache = []
+    steps = torch.stack([m.readout_step(tokens[0, k], cache) for k in range(6)])
+    assert torch.allclose(steps, full, atol=1e-5) and len(cache[0]) == 6
+
+
+def test_live_plans_stop_after_max_steps():
+    m = small()
+    with torch.no_grad():
+        m.out.bias[-1] = -50.                        # end logit never says stop: the plan would run to the horizon
+    plan, _ = m.generate(torch.rand(32), torch.zeros(7), torch.zeros(4, 7), max_steps=12)
+    assert len(plan) == 12
+    assert len(m.generate(torch.rand(32), torch.zeros(7), torch.zeros(4, 7))[0]) == 24-4

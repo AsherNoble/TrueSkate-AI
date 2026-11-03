@@ -45,6 +45,9 @@ def binarize(state, threshold=.5):
     return s
 
 
+PLAN_AHEAD = 4          # live plans cover this many decisions; only the first is played unless decisions run late
+
+
 @dataclass
 class Timeline:
     """Effect-time touch states; later predictions replace earlier ones from their start on."""
@@ -92,10 +95,10 @@ class Player:
         self.timeline = Timeline()
         self.chunk = model.cfg.chunk
         self.tokens, self.states = [], []          # per chunk: cached input token and (chunk, 7) fed-back states
-        self.decisions = []
+        self.decisions, self.cache = [], []        # cache: planner's per-layer keys (readout_step)
 
     def reset(self):
-        self.tokens.clear(); self.states.clear(); self.decisions = []; self.timeline = Timeline()
+        self.tokens.clear(); self.states.clear(); self.decisions = []; self.timeline = Timeline(); self.cache = []
 
     @torch.no_grad()
     def decide(self, chunk):
@@ -116,10 +119,11 @@ class Player:
         last_arrival = chunk[-1][0]
         start = last_arrival+(self.lag+1)*FRAME_S
         if hasattr(self.model, 'generate'):        # planner: writes the plan step by step after the committed frames
-            context = self.model.readout(tokens)[0, -1]
+            context = self.model.readout_step(token[0, 0], self.cache)   # same as readout(tokens)[0, -1], flat cost
             prefix = torch.from_numpy(np.stack([binarize(self.timeline.at(last_arrival+j*FRAME_S), self.threshold)
                                                 for j in range(1, self.lag+1)]))
-            planned, probs = self.model.generate(context, states[-1], prefix, self.threshold, sample=self.sampler)
+            planned, probs = self.model.generate(context, states[-1], prefix, self.threshold, sample=self.sampler,
+                                                 max_steps=PLAN_AHEAD*self.chunk)
             out = planned.cpu().numpy()
             self.timeline.plan(start, out)
         else:
