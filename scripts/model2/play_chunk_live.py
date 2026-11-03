@@ -18,6 +18,16 @@ import cv2
 import numpy as np
 
 
+GLOW_HSV = ((5, 25), 120, 150)    # True Skate's orange touch glow: hue range, min saturation, min value
+DEAD_INPUT_FRAMES = 20             # planned touch frames, under 10% glowing -> the phone is not taking input
+
+
+def glow_pixels(rgb):
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    (h0, h1), s0, v0 = GLOW_HSV
+    return int(((hsv[..., 0] > h0) & (hsv[..., 0] < h1) & (hsv[..., 1] > s0) & (hsv[..., 2] > v0)).sum())
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--checkpoint', type=Path, required=True); p.add_argument('--fifo', required=True)
@@ -53,13 +63,14 @@ def main():
     stop_reason = None
     with LiveTouch() as touch:
         for ep in range(args.episodes):
+            touch.frame([(0, 0, 0), (0, 0, 0)]); time.sleep(.3)   # a hold cut off by the reset tap can wedge XR1's touch input
             touch.reset_tap(); time.sleep(args.settle_seconds)
             if not gameplay_visible(reader.latest()[2]): stop_reason = 'True Skate not on screen after reset'; break
             player.reset()
             monitor = StuckMonitor(gameplay_visible=gameplay_visible)
             sender = Sender(touch, lambda: player.timeline, args.command_delay,
                             on_touch=lambda t: monitor.touched(t, reader.latest()[2]))
-            ticks, video, late = [], [], 0
+            ticks, video, late, glow, planned_down = [], [], 0, 0, 0
             sender.start(); start = time.monotonic(); next_tick = start
             while time.monotonic()-start < args.episode_seconds:
                 now = time.monotonic()
@@ -67,6 +78,7 @@ def main():
                 if now-next_tick > 2*FRAME_S: late += 1; next_tick = now   # fell behind: skip, never replay stale frames
                 latest = reader.latest()
                 ticks.append((next_tick, len(ticks), latest[2])); video.append(latest[2])
+                planned_down += player.timeline.at(next_tick)[0] > .5; glow += glow_pixels(latest[2]) > 15
                 next_tick += FRAME_S
                 if len(ticks) % chunk == 0:
                     player.decide(ticks[-chunk:])
@@ -86,9 +98,11 @@ def main():
             for f in video: w.write(cv2.cvtColor(cv2.resize(f, size), cv2.COLOR_RGB2BGR))
             w.release()
             if stop_reason: cv2.imwrite(str(args.out/f'episode-{ep:02d}-stop.png'), cv2.cvtColor(video[-1], cv2.COLOR_RGB2BGR))
+            if planned_down >= DEAD_INPUT_FRAMES and glow < .1*planned_down:   # live-04 ep 2: 5 glow / 79 planned
+                stop_reason = stop_reason or f'no touch glow on {planned_down} planned touch frames: the phone is not taking digitizer input'
             infer = [d['infer_ms'] for d in player.decisions]
             row = dict(episode=ep, ticks=len(ticks), late_skips=late, decisions=len(player.decisions), frames_sent=sender.sent,
-                       region_refusals=len(sender.refusals), infer_ms_p50=float(np.median(infer)) if infer else None,
+                       region_refusals=len(sender.refusals), planned_down_frames=int(planned_down), glow_frames=int(glow), infer_ms_p50=float(np.median(infer)) if infer else None,
                        infer_ms_max=max(infer, default=None), stop_reason=stop_reason, video=str(path))
             (args.out/f'episode-{ep:02d}-decisions.json').write_text(json.dumps(player.decisions))
             summary['episodes'].append(row); print(json.dumps(row), flush=True)
