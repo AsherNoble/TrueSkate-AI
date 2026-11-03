@@ -24,6 +24,8 @@ def execute(args):
     planner = bool(args.horizon or args.flow)
     if (args.outcomes or args.blank or args.motion) and not planner:
         raise ValueError('--outcomes, --blank and --motion need the planner (--horizon or --flow)')
+    if args.relative and not args.flow:
+        raise ValueError('--relative needs --flow')
     if args.motion and args.flow:
         raise ValueError('--motion is for the frame-by-frame planner, not --flow')
     if planner and (args.bins <= 0 or args.chunk != 3):
@@ -31,7 +33,7 @@ def execute(args):
     ledger = reserve(args.sprint_root, args.run, args.max_seconds)
     options = dict(width=args.width, layers=args.layers, heads=args.heads, chunk=args.chunk, bins=args.bins,
                    still=args.still, strong=args.strong, horizon=args.horizon, outcomes=args.outcomes, blank=args.blank, motion=args.motion,
-                   flow=args.flow)
+                   flow=args.flow, relative=args.relative)
     ledger['reservations'][-1].update(dataset=str(args.dataset), model='plan_policy' if planner else 'chunk_policy', epochs=args.epochs, **options)
     (args.sprint_root/'cloud-budget.json').write_text(json.dumps(ledger, indent=1))
     import modal
@@ -66,7 +68,7 @@ def execute(args):
                 from trueskate_ai.model2.plan_training import train
                 extra = dict(blank=options['blank'], saved=volume.commit)   # preemption resumes from here
                 cfg = PlanConfig(**shape, horizon=options['horizon'] or 60, outcomes=options['outcomes'], motion=options['motion'],
-                                 flow=options['flow'])
+                                 flow=options['flow'], flow_relative=options['relative'])
             else:
                 cfg, extra = Config(**shape), {}
             best, history = train(Path('/models')/'chunk-policy'/data_run/'data', base/'training', epochs=epochs,
@@ -102,6 +104,7 @@ def main():
     p.add_argument('--blank', action='store_true', help='planner: blank the frames of random chunks in training')
     p.add_argument('--motion', action='store_true', help='planner: a held finger moves by a predicted per-frame step')
     p.add_argument('--flow', type=int, default=0, help='planner: frames per plan, written at once by flow matching')
+    p.add_argument('--relative', action='store_true', help='--flow: a held finger plans offsets from where it is')
     p.add_argument('--strong', action='store_true', help='stronger per-clip colour/contrast/position changes')
     p.add_argument('--reuse-data', help="earlier run whose upload of this same dataset to reuse")
     execute(p.parse_args())

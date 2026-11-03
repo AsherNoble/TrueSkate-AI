@@ -270,3 +270,16 @@ def test_player_plays_a_flow_plan():
     for c in range(3):
         row = p.decide([(1.+(3*c+i)*FRAME_S, 3*c+i, np.zeros((448, 207, 3), np.uint8)) for i in range(3)])
     assert len(row['states']) == PLAN_AHEAD*3 and len(row['states'][0]) == 7
+
+
+def test_relative_flow_plans_a_held_finger_as_offsets_from_where_it_is():
+    from trueskate_ai.model2.plan_policy import from_flow, to_flow
+    m = small(flow=8, flow_relative=True)
+    prefix = torch.zeros(2, 5, 7); prefix[0, -1, :3] = torch.tensor([1., .7, .2])   # held in clip 0, lifted in 1
+    target = torch.rand(2, 8, 7)
+    shift = m.flow.shift(prefix)
+    x = to_flow(target, shift)
+    assert torch.allclose(x[0, :, 1:3], 2*(target[0, :, 1:3]-torch.tensor([.7, .2])))     # offsets
+    assert torch.allclose(x[1], 2*target[1]-1) and torch.allclose(x[0, :, 0], 2*target[0, :, 0]-1)
+    assert torch.allclose(from_flow(x, shift), target)
+    assert torch.isfinite(m.flow.loss(torch.rand(2, 32), prefix, target, torch.ones(2, 8, dtype=torch.bool)))

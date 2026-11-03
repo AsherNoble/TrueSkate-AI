@@ -45,6 +45,8 @@ class PlanConfig(Config):
     flow: int = 0           # >0: frames per plan, all written at once by FlowHead (no frame-by-frame GRU)
     flow_layers: int = 3
     flow_steps: int = 10    # refinement passes from noise to plan
+    flow_relative: bool = False  # a finger down at the last committed frame plans offsets from there (plan-07's
+                                 # absolute plans jumped where each new plan took over: p95 15% vs 6% inside)
 
 
 class PlanPolicy(ChunkPolicy):
@@ -57,7 +59,7 @@ class PlanPolicy(ChunkPolicy):
         if cfg.outcomes:
             self.outcome = nn.Embedding(len(OUTCOMES), w)
         if cfg.flow:
-            self.flow = FlowHead(w, cfg.heads, cfg.flow_layers, cfg.dropout, cfg.flow)
+            self.flow = FlowHead(w, cfg.heads, cfg.flow_layers, cfg.dropout, cfg.flow, cfg.flow_relative)
             return
         self.step_state = nn.Linear(STATE_DIM, w)
         self.step_position = nn.Embedding(cfg.horizon+1, w)
@@ -169,14 +171,14 @@ def time_features(t, width):
     return torch.cat([a.sin(), a.cos()], -1)
 
 
-def to_flow(states):
-    """Touch states (downs 0/1, positions 0..1) -> flow units, all -1..1."""
-    return 2*states-1
+def to_flow(states, shift=0.):
+    """Touch states (downs 0/1, positions 0..1) -> flow units, about -1..1; shift from FlowHead.shift."""
+    return 2*states-1-shift
 
 
-def from_flow(x):
+def from_flow(x, shift=0.):
     """Flow units -> touch states with downs as probabilities."""
-    return ((x+1)/2).clamp(0, 1)
+    return ((x+1+shift)/2).clamp(0, 1)
 
 
 class FlowHead(nn.Module):
@@ -186,9 +188,9 @@ class FlowHead(nn.Module):
     answer, and at 60 fps 97% of finger-frames repeat it, so copying was nearly free: plan-06 never lifted its
     pop (FAST, Pertsch et al. 2025, show the same for per-step action tokens). Here no answer is given."""
 
-    def __init__(self, width, heads, layers, dropout, window):
+    def __init__(self, width, heads, layers, dropout, window, relative=False):
         super().__init__()
-        self.width, self.window = width, window
+        self.width, self.window, self.relative = width, window, relative
         self.context = nn.Linear(width, width)
         self.state = nn.Linear(STATE_DIM, width)       # committed frames
         self.noisy = nn.Linear(STATE_DIM, width)       # the plan being written
@@ -210,10 +212,20 @@ class FlowHead(nn.Module):
         win = self.noisy(x)+pos[1+FLOW_PREFIX:1+FLOW_PREFIX+x.shape[1]]+self.time(time_features(t, self.width))[:, None]
         return self.out(self.net(torch.cat([c, pre, win], 1))[:, 1+p:])
 
+    def shift(self, prefix):
+        """relative: (N, 1, 7) that makes a finger held at the last committed frame plan its offset from there
+        (flow units 2*(xy - held xy)); zero for downs, lifted fingers and absolute plans."""
+        shift = torch.zeros_like(prefix[:, -1:])
+        if self.relative:
+            for d, (cx, cy) in zip(DOWN[:2], XY):
+                held = (prefix[:, -1:, d:d+1] > .5).float()
+                shift[..., [cx, cy]] = held*(2*prefix[:, -1:, [cx, cy]]-1)
+        return shift
+
     def loss(self, context, prefix, target, mask, generator=None):
         """Mean squared error of the direction from noise to the operator's plan target (N, W, 7) over frames in
         mask (N, W). Flow time is drawn logit-normal (most passes are mid-way)."""
-        x1 = to_flow(target)
+        x1 = to_flow(target, self.shift(prefix))
         x0 = torch.randn(x1.shape, generator=generator, device=x1.device)
         t = torch.sigmoid(torch.randn(len(x1), generator=generator, device=x1.device))
         v = self.velocity(context, prefix, (1-t[:, None, None])*x0+t[:, None, None]*x1, t)
@@ -227,7 +239,7 @@ class FlowHead(nn.Module):
         for i in range(steps):
             t = torch.full((len(x),), i/steps, device=x.device)
             x = x+self.velocity(context, prefix, x, t)/steps
-        return from_flow(x)
+        return from_flow(x, self.shift(prefix))
 
 
 def split(raw, cfg):
