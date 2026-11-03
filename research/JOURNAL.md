@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-03 — Failed attempts don't stop the flailing; the planner ignores its own touches (SCENE-ROUTINE-20261102)
+
+- **Ran:** plan-04 = planner + attempt-outcome input (160 landed, 37 failed: 23 operator, 14 ESP32 replays labelled from sent touches); offline check, then XR1 live-05. Probe: at the decision that plans the pop, delete pushes from the touch-history input, frames unchanged.
+- **Result:** offline as plan-03 (still push 36/36). Live: a few pushes, >3 pushes in one clip, barely a kickflip attempt; one of 3 episodes dead input again (bridge OK every frame). Probe: deleting 1-2 pushes leaves the planned pop where it was (0.04 from it); only an empty history moves it toward a push. It reads the routine's phase from the screen.
+- **Decision:** train with random chunks' frames blanked so the touch history must carry the phase (plan-05); pass = deleted pushes make it plan a push. Then the dead input.
+
 ## 2026-11-03 — Planning Model 2 pushes live; presses must be sampled (SCENE-ROUTINE-20261102)
 
 - **Ran:** planner (causal transformer context, GRU writes the touch plan frame by frame after the 10 committed frames, own plan length); targets cover only the touch under way or due before the next decision; red-team fixes (exact timeline lookups, select on presses/lifts); 145 train clips (+50 plain). Offline closed-loop check, then XR1 via ESP32 (live-03, live-04).
@@ -178,8 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Result:** all frame counts/PTS match exactly;72s cold playback and two5s replays have no gaps over250ms. Space/button advance from frame3; originals, labels and draft key unchanged.
 - **Decision:** use compatible copies for playback, original native frames for paused review/training; operator confirmation pending. No cloud spend or rig changes ([check](evidence/SCENE-PLAYER-20261018/chrome-compatible-playback-20261026.json)).
 
-## 2026-10-26 — Review playback uses source video; exact paused frames retained (SCENE-PLAYER-20261018)
-
-- **Ran:** replaced120-frame JPEG batches during playback with byte-range source video and video-clock overlays;128scene tests pass.
-- **Result:** cold72s playback on an85s source and two5s replays have no presented-frame gaps over250ms; starts1.57/0.32/0.16s. Late paused frame0.70s; seek pixels match canonical.
-- **Decision:** use native video for playback and exact original-PTS JPEGs for paused steps; preserve review drafts. No labels, models, cloud spend or rig state changed ([check](evidence/SCENE-PLAYER-20261018/review-playback-20261026.json)).
