@@ -93,7 +93,7 @@ def test_play_queues_frames_on_the_board_and_returns_its_lateness():
     queued = [l for l in sock.lines if l.startswith('Q ')]
     assert late == 230 and sock.lines[2] == 'QCLEAR' and len(queued) == 4
     assert queued[0] == 'Q '+' '.join(['0']*9) and queued[2].startswith('Q 1 5000 6000 0 0 0')
-    assert 'RUN 15000' in sock.lines
+    assert 'RUN 15000' in sock.lines and touch.run_sent_s is not None
 
 
 def test_play_refuses_paths_leaving_the_usable_region_before_queueing():

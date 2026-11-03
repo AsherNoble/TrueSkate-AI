@@ -46,6 +46,7 @@ class LiveTouch:
         self.pending, self.broken = b'', False
         self.previous = [None]*FINGERS     # last down position per finger
         self.sent = []                     # (sent_s, ok_s, line) for every frame
+        self.run_sent_s = None             # clock time the last play() sent RUN
 
     def __enter__(self):
         self._ask('HELLO T1', 'HELLO T1')
@@ -114,6 +115,7 @@ class LiveTouch:
         self._ask('QCLEAR')
         for line in lines:
             self._ask(line)
+        self.run_sent_s = self.clock()            # playback starts when the board reads this line
         self.sock.sendall(f'RUN {round(step_s*1e6)}\n'.encode('ascii'))
         reply = self._ask_reply('PLAYED', len(lines)*step_s+1.)
         self.previous = [None]*FINGERS
