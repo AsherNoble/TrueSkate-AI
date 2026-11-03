@@ -21,9 +21,13 @@ from .chunk_training import STILL_FRAMES, load_clips, lr_factor, still_start, st
 from .plan_policy import OUTCOMES, PlanConfig, PlanPolicy, plan_loss, plan_targets, save
 
 INPUT_JITTER = .01      # position noise on the planner's given states (fraction of the screen)
+BLANK = (.5, .3, .9)    # blank: share of clips, and range of the share of their chunks whose frames are blanked
 
 
-def batch(clips, model_cfg, device, augment=False, *, still=False, strong=False, rng=None):
+def batch(clips, model_cfg, device, augment=False, *, still=False, strong=False, blank=False, rng=None):
+    """blank: hide the frames of random chunks so only the touch history tells the model where it is in
+    the routine; otherwise the screen always does, and it never learns to use its own touches (it pushed
+    a 4th time live, and deleting pushes from its history did not change its pop)."""
     chunk, lag = model_cfg.chunk, clips[0]['lag']
     rows = []
     for c in clips:
@@ -47,6 +51,8 @@ def batch(clips, model_cfg, device, augment=False, *, still=False, strong=False,
         f = torch.from_numpy(f).permute(0, 1, 4, 2, 3).float()/255
         if augment:
             f = strong_jitter(f, rng) if strong else (f*random.uniform(.85, 1.15)+random.uniform(-.05, .05)).clamp(0, 1)
+        if augment and blank and rng.random() < BLANK[0]:
+            f = f*torch.from_numpy(rng.random(m_) >= rng.uniform(*BLANK[1:])).float()[:, None, None, None, None]
         frames[i, :m_] = f; states[i, :m_] = torch.from_numpy(s)
         given[i, :m_] = torch.from_numpy(g); target[i, :m_] = torch.from_numpy(t)
         mask[i, :m_] = torch.from_numpy(m) & torch.from_numpy(v)[:, None]; end[i, :m_] = torch.from_numpy(e)
@@ -96,7 +102,7 @@ def evaluate(model, clips, device, batch_size=4):
 
 
 def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=PlanConfig(), device='cpu', seed=0, log=print,
-          max_seconds=None, still=False, strong=False):
+          max_seconds=None, still=False, strong=False, blank=False):
     random.seed(seed); torch.manual_seed(seed); rng = np.random.default_rng(seed)
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
     manifest, train_clips = load_clips(dataset, 'train', cfg.chunk)
@@ -114,7 +120,7 @@ def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=PlanConfig(), d
             for g in opt.param_groups:
                 g['lr'] = lr*lr_factor(progress)
             frames, states, given, target, mask, end, valid, padding, outcome = batch(
-                train_clips[i:i+batch_size], cfg, device, augment=True, still=still, strong=strong, rng=rng)
+                train_clips[i:i+batch_size], cfg, device, augment=True, still=still, strong=strong, blank=blank, rng=rng)
             value, _ = plan_loss(forward(model, frames, states, given, valid, padding, outcome), target[valid], mask[valid],
                                  end[valid], cfg.bins)
             opt.zero_grad(); value.backward()
@@ -124,7 +130,7 @@ def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=PlanConfig(), d
         row = dict(epoch=epoch, train_loss=float(np.mean(parts)), **{f'val_{k}': v for k, v in metrics.items()},
                    seconds=time.monotonic()-start)
         history.append(row); log(json.dumps(row))
-        kept = dict(lag=manifest['lag'], dataset=str(dataset), val=metrics, max_chunks=max_chunks, still=still, strong=strong)
+        kept = dict(lag=manifest['lag'], dataset=str(dataset), val=metrics, max_chunks=max_chunks, still=still, strong=strong, blank=blank)
         score = metrics['change_f1']-metrics['xy_error']   # presses and lifts; plain down F1 rewards copying the input
         if best is None or score > best['val_change_f1']-best['val_xy_error']:
             best = row

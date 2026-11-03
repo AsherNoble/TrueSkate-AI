@@ -119,3 +119,21 @@ def test_training_mixes_landed_and_failed_clips(tmp_path):
     cfg = PlanConfig(width=32, layers=1, heads=2, image_hw=(64, 32), chunk=3, bins=16, horizon=24, outcomes=True)
     train(d, tmp_path/'run', epochs=1, batch_size=2, cfg=cfg, log=lambda s: None)
     assert load(tmp_path/'run'/'best.pt')[0].cfg.outcomes
+
+
+def test_blank_hides_whole_chunks_of_frames_but_not_touches(tmp_path):
+    from trueskate_ai.model2.chunk_training import load_clips
+    from trueskate_ai.model2.plan_training import batch, train
+    d = tmp_path/'ds'; d.mkdir(); rows = []
+    for i, split in enumerate(['train', 'validation']):
+        np.savez(d/f'c{i}.npz', frames=np.full((60, 64, 32, 3), 200, np.uint8), times=np.arange(60)/60, states=touch(20, 30))
+        rows.append(dict(id=f'c{i}', split=split))
+    (d/'manifest.json').write_text(json.dumps(dict(lag=4, recordings=rows)))
+    cfg = PlanConfig(width=32, layers=1, heads=2, image_hw=(64, 32), chunk=3, bins=16, horizon=24)
+    _, clips = load_clips(d, 'train', 3)
+    frames, states, *_ = batch(clips*8, cfg, 'cpu', augment=True, blank=True, rng=np.random.default_rng(0))
+    per_chunk = frames.flatten(2).amax(-1)
+    assert (per_chunk == 0).any() and (per_chunk > 0).any()            # whole chunks blanked, others kept
+    assert torch.equal(states, batch(clips*8, cfg, 'cpu')[1])           # touch history untouched
+    train(d, tmp_path/'run', epochs=1, batch_size=2, cfg=cfg, blank=True, log=lambda s: None)
+    assert load(tmp_path/'run'/'best.pt')[1]['blank']

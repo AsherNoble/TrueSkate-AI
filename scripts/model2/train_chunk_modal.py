@@ -23,11 +23,13 @@ def execute(args):
             raise ValueError(f'no {split} clips')
     if args.outcomes and not args.horizon:
         raise ValueError('--outcomes needs the planner (--horizon)')
+    if args.blank and not args.horizon:
+        raise ValueError('--blank needs the planner (--horizon)')
     if args.horizon and (args.bins <= 0 or args.chunk != 3):
         raise ValueError('the planner needs --bins > 0 and --chunk 3')   # fail here, not after paying
     ledger = reserve(args.sprint_root, args.run, args.max_seconds)
     options = dict(width=args.width, layers=args.layers, heads=args.heads, chunk=args.chunk, bins=args.bins,
-                   still=args.still, strong=args.strong, horizon=args.horizon, outcomes=args.outcomes)
+                   still=args.still, strong=args.strong, horizon=args.horizon, outcomes=args.outcomes, blank=args.blank)
     ledger['reservations'][-1].update(dataset=str(args.dataset), model='plan_policy' if args.horizon else 'chunk_policy', epochs=args.epochs, **options)
     (args.sprint_root/'cloud-budget.json').write_text(json.dumps(ledger, indent=1))
     import modal
@@ -60,12 +62,13 @@ def execute(args):
             if options['horizon']:                      # planning Model 2
                 from trueskate_ai.model2.plan_policy import PlanConfig
                 from trueskate_ai.model2.plan_training import train
+                extra = dict(blank=options['blank'])
                 cfg = PlanConfig(**shape, horizon=options['horizon'], outcomes=options['outcomes'])
             else:
-                cfg = Config(**shape)
+                cfg, extra = Config(**shape), {}
             best, history = train(Path('/models')/'chunk-policy'/data_run/'data', base/'training', epochs=epochs,
                                   batch_size=batch_size, device='cuda', max_seconds=max(60, seconds-180), cfg=cfg,
-                                  still=options['still'], strong=options['strong'])
+                                  still=options['still'], strong=options['strong'], **extra)
             return dict(best=best, history=history)
         finally:
             volume.commit()
@@ -93,6 +96,7 @@ def main():
     p.add_argument('--still', action='store_true', help='hold the board still 0.5-3 s before the first touch')
     p.add_argument('--horizon', type=int, default=0, help='planning Model 2: longest plan in frames (0 = plain chunked)')
     p.add_argument('--outcomes', action='store_true', help='planner: condition on attempt outcome (landed/failed)')
+    p.add_argument('--blank', action='store_true', help='planner: blank the frames of random chunks in training')
     p.add_argument('--strong', action='store_true', help='stronger per-clip colour/contrast/position changes')
     p.add_argument('--reuse-data', help="earlier run whose upload of this same dataset to reuse")
     execute(p.parse_args())
