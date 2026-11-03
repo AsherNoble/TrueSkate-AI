@@ -96,10 +96,12 @@ class LiveTouch:
         self.sent.append((sent, self.clock(), line))
         self.previous = [(x, y) if down else None for down, x, y in fingers]
 
-    def reset_tap(self, hold_s=.05, sleep=time.sleep):
-        """Tap True Skate's reset button: press, hold ~50 ms (re-sent inside the board's lift window), lift."""
+    def reset_tap(self, hold_s=.05, sleep=time.sleep, slot=0):
+        """Tap True Skate's reset button: press, hold ~50 ms (re-sent inside the board's lift window), lift.
+        slot: the contact slot to press with (a recovery tries the other one)."""
         x, y = (round(v*SCALE) for v in RESET_POINT)
-        press = f'F 1 {x} {y} 0 0 0 0 0 0'
+        contacts = [['0', '0', '0'] for _ in range(3)]; contacts[slot] = ['1', str(x), str(y)]
+        press = 'F '+' '.join(v for c in contacts for v in c)
         self._ask(press)
         sleep(hold_s)
         self._ask(press)

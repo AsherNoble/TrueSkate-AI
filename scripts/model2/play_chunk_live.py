@@ -36,6 +36,36 @@ def visible_within(reader, seconds, sleep=time.sleep):
     return True
 
 
+RESET_CHANGE = 3.                  # a reset that took effect moves the view by at least this (mean |diff|, 0-255)
+RESET_WAIT_S = 1.
+
+
+def reset_board(touch, reader, open_touch, sleep=time.sleep):
+    """Reset tap, then confirm from the screen that it took effect. Three times an attempt began with a reset that
+    did nothing and dead input (live-03/05/07); unconfirmed, it tries in turn: repeated lifts + UPALL, a new digitizer
+    session, the other contact slot. Returns (touch, rows): rows name each try and the screen change it made."""
+    from trueskate_ai.model2.live_capture import frame_change
+    rows = []
+
+    def tap(name, slot=0):
+        before, t = reader.latest()[2], time.monotonic()
+        touch.reset_tap(slot=slot); sleep(RESET_WAIT_S)
+        change = max((frame_change(before, f[2]) for f in reader.since(t)), default=0.)
+        rows.append(dict(step=name, change=round(change, 2))); return change >= RESET_CHANGE
+
+    touch.frame([(0, 0, 0), (0, 0, 0)]); sleep(.3)   # a hold cut off by the reset tap can wedge XR1's touch input
+    if tap('reset'): return touch, rows
+    for _ in range(10): touch.frame([(0, 0, 0), (0, 0, 0)]); sleep(1/60)
+    touch._ask('UPALL'); sleep(.3)
+    if tap('lifts+upall'): return touch, rows
+    try: touch.__exit__(None, None, None)
+    except Exception: pass
+    touch = open_touch(); sleep(.3)
+    if tap('new session'): return touch, rows
+    tap('slot 1', slot=1)
+    return touch, rows
+
+
 def glow_pixels(rgb):
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     (h0, h1), s0, v0 = GLOW_HSV
@@ -75,10 +105,12 @@ def main():
     if not gameplay_visible(reader.latest()[2]): raise RuntimeError('True Skate not on screen at start')
     summary = dict(checkpoint=str(args.checkpoint), meta={k: v for k, v in meta.items() if k != 'val'}, episodes=[])
     stop_reason = None
-    with LiveTouch() as touch:
+    touch = LiveTouch().__enter__()
+    try:
         for ep in range(args.episodes):
-            touch.frame([(0, 0, 0), (0, 0, 0)]); time.sleep(.3)   # a hold cut off by the reset tap can wedge XR1's touch input
-            touch.reset_tap(); time.sleep(args.settle_seconds)
+            touch, resets = reset_board(touch, reader, lambda: LiveTouch().__enter__())
+            print(json.dumps(dict(episode=ep, resets=resets)), flush=True)
+            time.sleep(args.settle_seconds)
             if not visible_within(reader, RESET_GRACE_S):
                 cv2.imwrite(str(args.out/f'episode-{ep:02d}-not-visible.jpg'), cv2.cvtColor(reader.latest()[2], cv2.COLOR_RGB2BGR))
                 stop_reason = 'True Skate not on screen after reset'; break
@@ -117,12 +149,14 @@ def main():
             if planned_down >= DEAD_INPUT_FRAMES and glow < .1*planned_down:   # live-04 ep 2: 5 glow / 79 planned
                 stop_reason = stop_reason or f'no touch glow on {planned_down} planned touch frames: the phone is not taking digitizer input'
             infer = [d['infer_ms'] for d in player.decisions]
-            row = dict(episode=ep, ticks=len(ticks), late_skips=late, decisions=len(player.decisions), frames_sent=sender.sent,
+            row = dict(episode=ep, resets=resets, ticks=len(ticks), late_skips=late, decisions=len(player.decisions), frames_sent=sender.sent,
                        region_refusals=len(sender.refusals), planned_down_frames=int(planned_down), glow_frames=int(glow), infer_ms_p50=float(np.median(infer)) if infer else None,
                        infer_ms_max=max(infer, default=None), stop_reason=stop_reason, video=str(path))
             (args.out/f'episode-{ep:02d}-decisions.json').write_text(json.dumps(player.decisions))
             summary['episodes'].append(row); print(json.dumps(row), flush=True)
             if stop_reason: break
+    finally:
+        touch.__exit__(None, None, None)
     summary['stop_reason'] = stop_reason
     (args.out/'summary.json').write_text(json.dumps(summary, indent=1))
 

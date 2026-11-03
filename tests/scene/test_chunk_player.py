@@ -107,3 +107,30 @@ def test_reset_check_looks_again_before_stopping(monkeypatch):
     assert live.visible_within(reader, 2., sleep=lambda s: None)      # one bad frame no longer stops the run
     monkeypatch.setattr(live_guard, 'gameplay_visible', lambda rgb: False)
     assert not live.visible_within(reader, 0., sleep=lambda s: None)  # a screen that stays wrong still stops it
+
+
+def test_unconfirmed_reset_climbs_the_recovery_ladder(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).parents[2]/'scripts/model2/play_chunk_live.py'
+    spec = importlib.util.spec_from_file_location('play_chunk_live', path); live = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(live)
+
+    class Touch:
+        def __init__(self, log): self.log = log
+        def frame(self, f): self.log.append('lift')
+        def _ask(self, line): self.log.append(line)
+        def reset_tap(self, slot=0): self.log.append(f'reset{slot}'); screen['moved'] = screen['works']
+        def __exit__(self, *a): self.log.append('close')
+
+    still, moved = np.zeros((4, 4, 3), np.uint8), np.full((4, 4, 3), 50, np.uint8)
+    screen = dict(moved=False, works=False)
+    reader = type('R', (), {'latest': lambda self: (0, 0, still),
+                            'since': lambda self, t: [(t+1, 0, moved if screen['moved'] else still)]})()
+    log = []
+    touch, rows = live.reset_board(Touch(log), reader, lambda: Touch(log), sleep=lambda s: None)
+    assert [r['step'] for r in rows] == ['reset', 'lifts+upall', 'new session', 'slot 1'] and 'UPALL' in log and 'close' in log
+    assert log[-1] == 'reset1'                                  # last try uses the other contact slot
+    screen['works'] = True; log.clear()
+    _, rows = live.reset_board(Touch(log), reader, lambda: Touch(log), sleep=lambda s: None)
+    assert [r['step'] for r in rows] == ['reset'] and rows[0]['change'] >= live.RESET_CHANGE

@@ -77,3 +77,10 @@ def test_reset_tap_presses_only_the_reset_button_then_lifts():
     presses = [l for l in sock.lines if l.startswith('F 1 5000 547 ')]
     last = max(i for i, l in enumerate(sock.lines) if l in presses)
     assert len(presses) == 2 and sock.lines[last+1] == 'F '+' '.join(['0']*9)
+
+
+def test_reset_tap_can_press_with_the_other_slot():
+    sock = FakeSocket()
+    with driver(sock) as touch:
+        touch.reset_tap(sleep=lambda s: None, slot=1)
+    assert sock.lines.count('F 0 0 0 1 5000 547 0 0 0') == 2
