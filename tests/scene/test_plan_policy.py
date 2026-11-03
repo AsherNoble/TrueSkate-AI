@@ -216,3 +216,57 @@ def test_motion_training_and_generation_run(tmp_path):
     assert model.cfg.motion and np.isfinite(best['val_xy_error'])
     plan, _ = model.eval().generate(torch.rand(32), torch.tensor([1., .5, .5, 0, 0, 0, 0]), torch.tensor([[1., .5, .5, 0, 0, 0, 0]]*4))
     assert plan.shape[1] == 7
+
+
+def test_flow_targets_follow_the_committed_frames_and_fill_lifted_positions():
+    from trueskate_ai.model2.plan_policy import fill_lifted, flow_targets
+    s = touch(20, 30)
+    s[40:50, :3] = [1., .2, .8]                                   # a second touch elsewhere
+    filled = fill_lifted(s)
+    assert np.allclose(filled[35, 1:3], s[29, 1:3]+(s[40, 1:3]-s[29, 1:3])*6/11)   # slides between the touches
+    assert np.allclose(filled[:20, 1:3], s[20, 1:3]) and np.allclose(filled[:, 4:6], .5)
+    given, target, mask, _, valid = flow_targets(s, 4, 3, 8)
+    k = 3                                                         # last frame 11: committed 12..15, plan 16..23
+    assert np.array_equal(given[k], s[11:16]) and np.array_equal(target[k], filled[16:24])
+    assert mask[k].all() and not mask[-1].any() and valid[k] and not valid[-1]
+    assert mask[15].sum() == 60-(16*3+4)                          # frames past the clip's end carry no loss
+
+
+def test_flow_plan_is_written_at_once_without_its_previous_answer():
+    m = small(flow=8).eval()
+    assert not hasattr(m, 'planner')
+    context, prefix = torch.rand(2, 32), torch.rand(2, 5, 7)
+    target = torch.zeros(2, 8, 7); target[:, 3:, :3] = torch.tensor([1., .4, .6])
+    loss = m.flow.loss(context, prefix, target, torch.ones(2, 8, dtype=torch.bool))
+    loss.backward()
+    assert torch.isfinite(loss) and m.flow.out.weight.grad.abs().sum() > 0
+    plan, probs = m.generate(torch.rand(32), torch.tensor([1., .5, .5, 0, 0, 0, 0]),
+                             torch.tensor([[1., .5, .5, 0, 0, 0, 0]]*4), sample=torch.Generator().manual_seed(3), max_steps=6)
+    assert plan.shape == (6, 7) and probs.shape == (6, 3)
+    assert set(plan[:, [0, 3, 6]].unique().tolist()) <= {0., 1.}
+    assert (plan[:, 1:3][plan[:, 0] == 0] == 0).all()             # a lifted finger has no position
+
+
+def test_flow_training_loads_and_plays(tmp_path):
+    from trueskate_ai.model2.plan_training import train
+    d = tmp_path/'ds'; d.mkdir(); rows = []
+    for i, split in enumerate(['train', 'train', 'validation']):
+        np.savez(d/f'c{i}.npz', frames=np.random.randint(0, 255, (60, 64, 32, 3), np.uint8), times=np.arange(60)/60,
+                 states=touch(20, 30))
+        rows.append(dict(id=f'c{i}', split=split))
+    (d/'manifest.json').write_text(json.dumps(dict(lag=4, recordings=rows)))
+    cfg = PlanConfig(width=32, layers=1, heads=2, image_hw=(64, 32), chunk=3, bins=16, flow=8, flow_layers=1,
+                     outcomes=True)
+    best, history = train(d, tmp_path/'run', epochs=2, batch_size=2, cfg=cfg, blank=True, log=lambda s: None)
+    assert len(history) == 2 and 0 <= best['val_change_f1'] <= 1 and np.isfinite(best['val_loss'])
+    model, meta = load(tmp_path/'run'/'best.pt')
+    assert model.cfg.flow == 8 and meta['lag'] == 4
+
+
+def test_player_plays_a_flow_plan():
+    from trueskate_ai.model2.chunk_player import FRAME_S, PLAN_AHEAD, Player
+    m = PlanPolicy(PlanConfig(width=32, layers=1, heads=2, dropout=0., chunk=3, bins=16, flow=16, flow_layers=1)).eval()
+    p = Player(m, 4, seed=1)
+    for c in range(3):
+        row = p.decide([(1.+(3*c+i)*FRAME_S, 3*c+i, np.zeros((448, 207, 3), np.uint8)) for i in range(3)])
+    assert len(row['states']) == PLAN_AHEAD*3 and len(row['states'][0]) == 7

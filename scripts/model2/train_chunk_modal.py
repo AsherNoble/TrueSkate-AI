@@ -21,16 +21,18 @@ def execute(args):
         manifest, clips = load_clips(args.dataset, split, args.chunk)
         if not clips:
             raise ValueError(f'no {split} clips')
-    if args.outcomes and not args.horizon:
-        raise ValueError('--outcomes needs the planner (--horizon)')
-    if (args.blank or args.motion) and not args.horizon:
-        raise ValueError('--blank and --motion need the planner (--horizon)')
-    if args.horizon and (args.bins <= 0 or args.chunk != 3):
+    planner = bool(args.horizon or args.flow)
+    if (args.outcomes or args.blank or args.motion) and not planner:
+        raise ValueError('--outcomes, --blank and --motion need the planner (--horizon or --flow)')
+    if args.motion and args.flow:
+        raise ValueError('--motion is for the frame-by-frame planner, not --flow')
+    if planner and (args.bins <= 0 or args.chunk != 3):
         raise ValueError('the planner needs --bins > 0 and --chunk 3')   # fail here, not after paying
     ledger = reserve(args.sprint_root, args.run, args.max_seconds)
     options = dict(width=args.width, layers=args.layers, heads=args.heads, chunk=args.chunk, bins=args.bins,
-                   still=args.still, strong=args.strong, horizon=args.horizon, outcomes=args.outcomes, blank=args.blank, motion=args.motion)
-    ledger['reservations'][-1].update(dataset=str(args.dataset), model='plan_policy' if args.horizon else 'chunk_policy', epochs=args.epochs, **options)
+                   still=args.still, strong=args.strong, horizon=args.horizon, outcomes=args.outcomes, blank=args.blank, motion=args.motion,
+                   flow=args.flow)
+    ledger['reservations'][-1].update(dataset=str(args.dataset), model='plan_policy' if planner else 'chunk_policy', epochs=args.epochs, **options)
     (args.sprint_root/'cloud-budget.json').write_text(json.dumps(ledger, indent=1))
     import modal
     volume = modal.Volume.from_name('trueskate-models')
@@ -59,11 +61,12 @@ def execute(args):
         try:
             shape = dict(width=options['width'], layers=options['layers'], heads=options['heads'],
                          chunk=options['chunk'], bins=options['bins'])
-            if options['horizon']:                      # planning Model 2
+            if options['horizon'] or options['flow']:   # planning Model 2
                 from trueskate_ai.model2.plan_policy import PlanConfig
                 from trueskate_ai.model2.plan_training import train
                 extra = dict(blank=options['blank'], saved=volume.commit)   # preemption resumes from here
-                cfg = PlanConfig(**shape, horizon=options['horizon'], outcomes=options['outcomes'], motion=options['motion'])
+                cfg = PlanConfig(**shape, horizon=options['horizon'] or 60, outcomes=options['outcomes'], motion=options['motion'],
+                                 flow=options['flow'])
             else:
                 cfg, extra = Config(**shape), {}
             best, history = train(Path('/models')/'chunk-policy'/data_run/'data', base/'training', epochs=epochs,
@@ -98,6 +101,7 @@ def main():
     p.add_argument('--outcomes', action='store_true', help='planner: condition on attempt outcome (landed/failed)')
     p.add_argument('--blank', action='store_true', help='planner: blank the frames of random chunks in training')
     p.add_argument('--motion', action='store_true', help='planner: a held finger moves by a predicted per-frame step')
+    p.add_argument('--flow', type=int, default=0, help='planner: frames per plan, written at once by flow matching')
     p.add_argument('--strong', action='store_true', help='stronger per-clip colour/contrast/position changes')
     p.add_argument('--reuse-data', help="earlier run whose upload of this same dataset to reuse")
     execute(p.parse_args())

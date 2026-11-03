@@ -1,4 +1,7 @@
-"""Planning Model 2: the chunked transformer's context, then a touch plan written frame by frame.
+"""Planning Model 2: the chunked transformer's context, then a touch plan.
+
+With cfg.flow the plan is the next `flow` frames after the committed ones, written all at once by
+flow matching (FlowHead). Otherwise (checkpoints up to plan-06) it is written frame by frame:
 
 The causal transformer over chunks (chunk_policy) reads the frames and own touches so far. A
 planner then writes the touch states of the frames after the chunk one at a time, each step
@@ -15,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
+import math
+
 import numpy as np
 import torch
 from torch import nn
@@ -26,6 +31,7 @@ from .touch_dataset import STATE_DIM
 HORIZON = 60            # longest plan in frames (1 s at 60 fps)
 OUTCOMES = {'failed': 0, 'landed': 1}   # attempt outcome input; live play always asks for 'landed'
 MOTION_RANGE = .16      # motion: largest per-frame move per axis (operator p99.9 0.12, max 0.23)
+FLOW_PREFIX = 32        # flow: most committed frames (lag+1) a plan can follow
 
 
 @dataclass
@@ -36,6 +42,9 @@ class PlanConfig(Config):
     motion: bool = False    # a held finger's position comes from a predicted per-frame move, not a fresh absolute
                             # cell each frame (absolute cells snapped between favourite spots: stair-step pushes)
     motion_bins: int = 64   # move cells per axis over +-MOTION_RANGE
+    flow: int = 0           # >0: frames per plan, all written at once by FlowHead (no frame-by-frame GRU)
+    flow_layers: int = 3
+    flow_steps: int = 10    # refinement passes from noise to plan
 
 
 class PlanPolicy(ChunkPolicy):
@@ -45,6 +54,11 @@ class PlanPolicy(ChunkPolicy):
         super().__init__(cfg)
         w = cfg.width
         self.head = nn.Identity()
+        if cfg.outcomes:
+            self.outcome = nn.Embedding(len(OUTCOMES), w)
+        if cfg.flow:
+            self.flow = FlowHead(w, cfg.heads, cfg.flow_layers, cfg.dropout, cfg.flow)
+            return
         self.step_state = nn.Linear(STATE_DIM, w)
         self.step_position = nn.Embedding(cfg.horizon+1, w)
         self.step_context = nn.Linear(w, w)
@@ -52,8 +66,6 @@ class PlanPolicy(ChunkPolicy):
         self.planner = nn.GRU(w, w, batch_first=True)
         self.out = nn.Linear(w, len(DOWN)+4*cfg.bins+(4*cfg.motion_bins if cfg.motion else 0)+1)
         # downs, x/y cells per finger, [x/y move cells per finger], plan ends here
-        if cfg.outcomes:
-            self.outcome = nn.Embedding(len(OUTCOMES), w)
 
     def forward(self, frames, states, padding=None, outcome=None):
         """Context per chunk; outcome (B,) long, OUTCOMES values (default landed)."""
@@ -115,6 +127,8 @@ class PlanPolicy(ChunkPolicy):
         everything when sample is None, use the threshold. max_steps: stop after this many frames (live play: the
         next decision replaces the plan a chunk later, and writing 50-frame plans took 46 ms a decision on the rig)."""
         given = torch.cat([last[None], prefix])[None].float()
+        if self.cfg.flow:
+            return self._flow_generate(context, given, threshold, sample, max_steps)
         before = given[0, -1].clone()
         raw, hidden = self._steps(context[None], given, 0)
         step, out, probs = given.shape[1], [], []
@@ -135,6 +149,85 @@ class PlanPolicy(ChunkPolicy):
             raw, hidden = self._steps(context[None], state[None, None], step, hidden)
             step += 1
         return torch.stack(out), torch.stack(probs)
+
+    def _flow_generate(self, context, given, threshold, sample, max_steps):
+        """One whole plan; sample: the torch.Generator for its starting noise."""
+        state = self.flow.sample(context[None], given, self.cfg.flow_steps, sample)[0]
+        probs = state[:, list(DOWN)].clone()
+        for i, d in enumerate(DOWN):
+            state[:, d] = (state[:, d] > threshold).float()
+            if i < len(XY):
+                state[:, list(XY[i])] *= state[:, d:d+1]
+        return state[:max_steps], probs[:max_steps]
+
+
+def time_features(t, width):
+    """Flow time (N,) in 0..1 -> sinusoidal features (N, width)."""
+    half = width//2
+    f = torch.exp(-math.log(1000.)*torch.arange(half, device=t.device)/half)
+    a = 1000*t[:, None]*f
+    return torch.cat([a.sin(), a.cos()], -1)
+
+
+def to_flow(states):
+    """Touch states (downs 0/1, positions 0..1) -> flow units, all -1..1."""
+    return 2*states-1
+
+
+def from_flow(x):
+    """Flow units -> touch states with downs as probabilities."""
+    return ((x+1)/2).clamp(0, 1)
+
+
+class FlowHead(nn.Module):
+    """Writes a whole plan at once by flow matching (as Diffusion Policy and pi0 do): starting from noise,
+    `steps` passes move every frame of the plan toward a likely one, each pass attending to the context, the
+    committed frames and the whole plan so far. The frame-by-frame planner was handed its previous frame's
+    answer, and at 60 fps 97% of finger-frames repeat it, so copying was nearly free: plan-06 never lifted its
+    pop (FAST, Pertsch et al. 2025, show the same for per-step action tokens). Here no answer is given."""
+
+    def __init__(self, width, heads, layers, dropout, window):
+        super().__init__()
+        self.width, self.window = width, window
+        self.context = nn.Linear(width, width)
+        self.state = nn.Linear(STATE_DIM, width)       # committed frames
+        self.noisy = nn.Linear(STATE_DIM, width)       # the plan being written
+        self.position = nn.Embedding(1+FLOW_PREFIX+window, width)
+        self.time = nn.Sequential(nn.Linear(width, width), nn.GELU(), nn.Linear(width, width))
+        layer = nn.TransformerEncoderLayer(width, heads, 4*width, dropout, batch_first=True, norm_first=True,
+                                           activation='gelu')
+        self.net = nn.TransformerEncoder(layer, layers)
+        self.out = nn.Linear(width, STATE_DIM)
+
+    def velocity(self, context, prefix, x, t):
+        """context (N, w); prefix (N, P, 7) committed states; x (N, W, 7) plan in flow units at flow time t (N,)
+        (0 noise .. 1 plan) -> its direction of travel (N, W, 7)."""
+        p, pos = prefix.shape[1], self.position.weight
+        if p > FLOW_PREFIX:
+            raise ValueError(f'{p} committed frames; at most {FLOW_PREFIX}')
+        c = self.context(context)[:, None]+pos[0]
+        pre = self.state(prefix)+pos[1+FLOW_PREFIX-p:1+FLOW_PREFIX]
+        win = self.noisy(x)+pos[1+FLOW_PREFIX:1+FLOW_PREFIX+x.shape[1]]+self.time(time_features(t, self.width))[:, None]
+        return self.out(self.net(torch.cat([c, pre, win], 1))[:, 1+p:])
+
+    def loss(self, context, prefix, target, mask, generator=None):
+        """Mean squared error of the direction from noise to the operator's plan target (N, W, 7) over frames in
+        mask (N, W). Flow time is drawn logit-normal (most passes are mid-way)."""
+        x1 = to_flow(target)
+        x0 = torch.randn(x1.shape, generator=generator, device=x1.device)
+        t = torch.sigmoid(torch.randn(len(x1), generator=generator, device=x1.device))
+        v = self.velocity(context, prefix, (1-t[:, None, None])*x0+t[:, None, None]*x1, t)
+        m = mask.float()
+        return (((v-(x1-x0))**2).mean(-1)*m).sum()/m.sum().clamp(min=1)
+
+    @torch.no_grad()
+    def sample(self, context, prefix, steps, generator=None):
+        """-> plans (N, W, 7), downs as probabilities."""
+        x = torch.randn((len(context), self.window, STATE_DIM), generator=generator, device=context.device)
+        for i in range(steps):
+            t = torch.full((len(x),), i/steps, device=x.device)
+            x = x+self.velocity(context, prefix, x, t)/steps
+        return from_flow(x)
 
 
 def split(raw, cfg):
@@ -197,6 +290,35 @@ def plan_targets(states, lag, chunk, horizon=HORIZON):
         length = min(max(length, lag+chunk), room)      # always cover frames up to the next decision
         mask[k, lag:length] = True; end[k, length-1] = 1.
     return given, target, mask, end, valid
+
+
+def fill_lifted(states):
+    """A lifted finger's position (0, 0 in the states) -> slides from where it last lifted to where it next
+    presses (held before its first and after its last touch; centre if it never touches), so a flow plan is
+    a smooth signal everywhere and its lifted frames say where the next touch lands."""
+    s = np.array(states, np.float32)
+    frames = np.arange(len(s))
+    for d, (cx, cy) in zip(DOWN[:2], XY):
+        on = s[:, d] > .5
+        for c in (cx, cy):
+            s[~on, c] = np.interp(frames[~on], frames[on], s[on, c]) if on.any() else .5
+    return s
+
+
+def flow_targets(states, lag, chunk, window):
+    """Per chunk k (last frame e): given (n, lag+1, 7) = states of frames e..e+lag (the chunk's last frame and
+    the committed ones), target (n, window, 7) = frames e+lag+1.. with lifted positions filled, mask (n, window)
+    = frames inside the clip, end (n, window) zeros, valid (n,) as plan_targets."""
+    states = np.asarray(states, np.float32)
+    t = len(states); n = t//chunk
+    pad = np.zeros((lag+1+window, states.shape[1]), np.float32)
+    raw, filled = np.concatenate([states, pad]), np.concatenate([fill_lifted(states), pad])
+    given = np.stack([raw[(k+1)*chunk-1:(k+1)*chunk+lag] for k in range(n)])
+    target = np.stack([filled[(k+1)*chunk+lag:(k+1)*chunk+lag+window] for k in range(n)])
+    first = (np.arange(n)+1)*chunk+lag                       # frame index of each plan's first frame
+    mask = first[:, None]+np.arange(window)[None] < t
+    valid = t-1-((np.arange(n)+1)*chunk-1) >= lag+chunk
+    return given, target, mask & valid[:, None], np.zeros((n, window), np.float32), valid
 
 
 def plan_loss(raw, target, mask, end, bins, given=None, cfg=None):

@@ -2,7 +2,7 @@
 
 Same clips, augmentations and learning-rate schedule as chunk_training; the planner is
 trained with teacher forcing (each step is given the operator's previous state, lightly
-jittered). Checkpoints are selected on validation: F1 of presses and lifts (frames where the
+jittered), or with cfg.flow by flow matching on whole plans. Checkpoints are selected on validation: F1 of presses and lifts (frames where the
 finger state changes; plain down F1 rewards copying the given state) minus position error.
 """
 from __future__ import annotations
@@ -15,10 +15,11 @@ from pathlib import Path
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 
 from .chunk_policy import DOWN, XY, decode
 from .chunk_training import STILL_FRAMES, load_clips, lr_factor, still_start, strong_jitter
-from .plan_policy import OUTCOMES, PlanConfig, PlanPolicy, decode_plan, plan_loss, plan_targets, save
+from .plan_policy import OUTCOMES, PlanConfig, PlanPolicy, decode_plan, flow_targets, plan_loss, plan_targets, save
 
 INPUT_JITTER = .01      # position noise on the planner's given states (fraction of the screen)
 BLANK = (.5, .3, .9)    # blank: share of clips, and range of the share of their chunks whose frames are blanked
@@ -35,15 +36,18 @@ def batch(clips, model_cfg, device, augment=False, *, still=False, strong=False,
         if augment and still and rng.random() >= 1/3:
             frames, states = still_start(frames, states, rng)
         k = len(states)//chunk
-        given, target, mask, end, valid = plan_targets(states, lag, chunk, model_cfg.horizon)
+        if model_cfg.flow:
+            given, target, mask, end, valid = flow_targets(states, lag, chunk, model_cfg.flow)
+        else:
+            given, target, mask, end, valid = plan_targets(states, lag, chunk, model_cfg.horizon)
         rows.append((frames[:k*chunk].reshape(k, chunk, *frames.shape[1:]), states[:k*chunk].reshape(k, chunk, -1),
                      given, target, mask, end, valid))
     k = max(len(r[-1]) for r in rows)
     h, w = rows[0][0].shape[2:4]
-    n, horizon = len(rows), model_cfg.horizon
+    n, (g_steps, t_steps) = len(rows), (rows[0][2].shape[1], rows[0][3].shape[1])
     frames = torch.zeros(n, k, chunk, 3, h, w); states = torch.zeros(n, k, chunk, 7)
-    given = torch.zeros(n, k, horizon, 7); target = torch.zeros_like(given)
-    mask = torch.zeros(n, k, horizon, dtype=torch.bool); end = torch.zeros(n, k, horizon)
+    given = torch.zeros(n, k, g_steps, 7); target = torch.zeros(n, k, t_steps, 7)
+    mask = torch.zeros(n, k, t_steps, dtype=torch.bool); end = torch.zeros(n, k, t_steps)
     valid = torch.zeros(n, k, dtype=torch.bool); padding = torch.ones(n, k, dtype=torch.bool)
     outcome = torch.tensor([OUTCOMES[c.get('outcome', 'landed')] for c in clips])
     for i, (f, s, g, t, m, e, v) in enumerate(rows):
@@ -62,6 +66,49 @@ def batch(clips, model_cfg, device, augment=False, *, still=False, strong=False,
             on = given[..., d:d+1]
             given[..., [cx, cy]] = (given[..., [cx, cy]]+torch.randn_like(given[..., [cx, cy]])*INPUT_JITTER*on).clamp(0, 1)
     return [x.to(device) for x in (frames, states, given, target, mask, end, valid, padding, outcome)]
+
+
+def batch_loss(model, frames, states, given, target, mask, end, valid, padding, outcome):
+    if model.cfg.flow:
+        context = model(frames, states, padding, outcome)[valid]
+        return model.flow.loss(context, given[valid], target[valid], mask[valid])
+    return plan_loss(forward(model, frames, states, given, valid, padding, outcome), target[valid], mask[valid],
+                     end[valid], model.cfg.bins, given[valid], model.cfg)[0]
+
+
+def events(down, before, mask):
+    """Presses and lifts: (N, W) bool downs after (N,) states -> (N, W) bool changes inside mask."""
+    prev = torch.cat([before[:, None], down[:, :-1]], 1)
+    return (down != prev) & mask
+
+
+@torch.no_grad()
+def evaluate_flow(model, clips, device, batch_size=4, tolerance=2, seed=0):
+    """Fixed-noise flow loss, and sampled plans against the operator's: presses and lifts matched within
+    `tolerance` frames (F1), mean position error where both are down. Keys as evaluate()."""
+    model.eval()
+    g = torch.Generator(device=device).manual_seed(seed)
+    totals = dict(loss=0., n=0, tp=0, fp=0, fn=0, xy_err=0., xy_n=0, ctp=0, cfp=0, cfn=0)
+    pool = lambda e: F.max_pool1d(e.float()[:, None], 2*tolerance+1, 1, tolerance)[:, 0] > 0
+    for i in range(0, len(clips), batch_size):
+        frames, states, given, target, mask, end, valid, padding, outcome = batch(clips[i:i+batch_size], model.cfg, device)
+        context = model(frames, states, padding, outcome)[valid]
+        given, target, mask = given[valid], target[valid], mask[valid]
+        totals['loss'] += float(model.flow.loss(context, given, target, mask, g))*int(mask.sum()); totals['n'] += int(mask.sum())
+        out = model.flow.sample(context, given, model.cfg.flow_steps, g)
+        for d, (cx, cy) in zip(DOWN[:2], XY):
+            pred, true = (out[..., d] > .5) & mask, (target[..., d] > .5) & mask
+            before = given[:, -1, d] > .5
+            pe, te = events(pred, before, mask), events(true, before, mask)
+            totals['ctp'] += int((te & pool(pe)).sum()); totals['cfn'] += int((te & ~pool(pe)).sum())
+            totals['cfp'] += int((pe & ~pool(te)).sum())
+            totals['tp'] += int((pred & true).sum()); totals['fp'] += int((pred & ~true).sum()); totals['fn'] += int((~pred & true).sum())
+            both = pred & true
+            totals['xy_err'] += float((out[..., [cx, cy]]-target[..., [cx, cy]]).norm(dim=-1)[both].sum()); totals['xy_n'] += int(both.sum())
+    p = totals['tp']/max(totals['tp']+totals['fp'], 1); r = totals['tp']/max(totals['tp']+totals['fn'], 1)
+    cp = totals['ctp']/max(totals['ctp']+totals['cfp'], 1); cr = totals['ctp']/max(totals['ctp']+totals['cfn'], 1)
+    return dict(loss=totals['loss']/max(totals['n'], 1), down_f1=2*p*r/max(p+r, 1e-9), down_precision=p, down_recall=r,
+                change_f1=2*cp*cr/max(cp+cr, 1e-9), xy_error=totals['xy_err']/max(totals['xy_n'], 1))
 
 
 def forward(model, frames, states, given, valid, padding, outcome=None):
@@ -128,14 +175,12 @@ def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=PlanConfig(), d
             progress = max(step/steps, (time.monotonic()-start)/max_seconds if max_seconds else 0)
             for g in opt.param_groups:
                 g['lr'] = lr*lr_factor(progress)
-            frames, states, given, target, mask, end, valid, padding, outcome = batch(
-                train_clips[i:i+batch_size], cfg, device, augment=True, still=still, strong=strong, blank=blank, rng=rng)
-            value, _ = plan_loss(forward(model, frames, states, given, valid, padding, outcome), target[valid], mask[valid],
-                                 end[valid], cfg.bins, given[valid], cfg)
+            value = batch_loss(model, *batch(train_clips[i:i+batch_size], cfg, device, augment=True, still=still,
+                                             strong=strong, blank=blank, rng=rng))
             opt.zero_grad(); value.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
             opt.step(); step += 1; parts.append(float(value))
-        metrics = evaluate(model, val_clips, device)
+        metrics = (evaluate_flow if cfg.flow else evaluate)(model, val_clips, device)
         row = dict(epoch=epoch, train_loss=float(np.mean(parts)), **{f'val_{k}': v for k, v in metrics.items()},
                    seconds=time.monotonic()-start)
         history.append(row); log(json.dumps(row))
