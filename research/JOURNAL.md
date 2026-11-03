@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-04 — The game looks deterministic; Bluetooth bursts change the trick (SCENE-ROUTINE-20261102)
+
+- **Ran:** the ESP32 now plays a queued gesture on its own clock (Q/RUN, 15 ms step, 0.3 s warm-up; `LiveTouch.play`). Same pop 29× on XR1 after reset + settle, 6 no-touch controls; tricks read by eye (the trick reader invented combos at 414×896).
+- **Result:** board timing exact (<0.1 ms late), but touch onset sd still 13.6 ms and 8/29 pops stall 2 frames then jump (iOS/radio delivers reports in a burst). Outcomes: nothing 16, OLLIE 5, FAKIE OLLIE 4, FS POP SHOVE-IT 2 landed / 2 failed. The 10 closest-input pairs got the same trick 9/10 (chance 34%); 3 of the 4 FAKIE OLLIEs and both failed shove-its were burst pops, while smooth pops gave nothing or OLLIE. No sign of engine noise: the trick follows the touch the phone actually received.
+- **Decision:** treat True Skate as deterministic enough; the remaining spread is delivery. Next: find the bursts' cause (phone Wi-Fi/Bluetooth coexistence first), and move live Model 2 to board playback so rig load stops moving its timing.
+
 ## 2026-11-04 — The ESP32 doesn't repeat a gesture; a cold Bluetooth link is most of it (SCENE-ROUTINE-20261102)
 
 - **Ran:** operator declined self-practice and the critic for now ("the architecture is wrong" stays open). Label replays on the iPhone 11 (ESP32 only worked after a full power cycle and Zoom engaged at 1x). One pop from 025 repeated 61× after reset + settle (iPhone 11, raw 414×896 frames, phone frame times, no-touch controls); XR1 timing runs (send rate, idle vs warm link, firmware asking 15 ms with a 7 s timeout per Apple ADG R32).
@@ -178,8 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Result:** run2NLL953.829/366of488valid versus run1NLL555.624/488valid. Selected run1 CPU143.6/161.2ms median/p95; totalUS$2.12reservation, not billing.
 - **Decision:** keep run1epoch26; two jobs used. WDA profile renewed, obsolete XR1 helper replaced; iOS launch verification pending. No learned rig plan attempted yet.
 
-## 2026-10-26 — First unified timed run stays valid but moves paths (SCENE-PLAYER-20261018)
-
-- **Ran:** approved1800s Modal run, width64/layer1/seed0;36epochs, validation selects26;1042repository tests pass/two skipped.
-- **Result:**488/488validation candidates compile; blank/shuffle sensitivity negligible. A same-structure seeded path drifts16.5%; provisional rig CPU benchmark99.5/101.1ms median/p95.
-- **Decision:** use the approved second run with coordinates/timing/initial-delay LR3e-5, all else fixed;US$2.12total reservation. Both phones now unlocked in Workshop; await WDA before bounded sessions.
