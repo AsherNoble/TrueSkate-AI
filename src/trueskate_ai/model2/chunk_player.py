@@ -106,7 +106,10 @@ class Player:
         # What actually took effect on these frames (the timeline at their arrival times).
         states = torch.from_numpy(np.stack([binarize(self.timeline.at(f[0]), self.threshold) for f in chunk]))
         self.states.append(states)
-        self.tokens.append(self.model.tokens(frames, states[None, None].to(self.device))[0, 0])
+        token = self.model.tokens(frames, states[None, None].to(self.device))
+        if hasattr(self.model, 'condition'):       # planner: ask for a landed attempt
+            token = self.model.condition(token)
+        self.tokens.append(token[0, 0])
         if len(self.tokens) > self.max_chunks:
             raise RuntimeError(f'episode longer than the {self.max_chunks} chunks of trained context')
         tokens = torch.stack(self.tokens)[None]

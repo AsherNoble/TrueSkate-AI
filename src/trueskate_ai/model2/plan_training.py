@@ -18,7 +18,7 @@ import torch
 
 from .chunk_policy import DOWN, XY, decode
 from .chunk_training import STILL_FRAMES, load_clips, lr_factor, still_start, strong_jitter
-from .plan_policy import PlanConfig, PlanPolicy, plan_loss, plan_targets, save
+from .plan_policy import OUTCOMES, PlanConfig, PlanPolicy, plan_loss, plan_targets, save
 
 INPUT_JITTER = .01      # position noise on the planner's given states (fraction of the screen)
 
@@ -41,6 +41,7 @@ def batch(clips, model_cfg, device, augment=False, *, still=False, strong=False,
     given = torch.zeros(n, k, horizon, 7); target = torch.zeros_like(given)
     mask = torch.zeros(n, k, horizon, dtype=torch.bool); end = torch.zeros(n, k, horizon)
     valid = torch.zeros(n, k, dtype=torch.bool); padding = torch.ones(n, k, dtype=torch.bool)
+    outcome = torch.tensor([OUTCOMES[c.get('outcome', 'landed')] for c in clips])
     for i, (f, s, g, t, m, e, v) in enumerate(rows):
         m_ = len(v)
         f = torch.from_numpy(f).permute(0, 1, 4, 2, 3).float()/255
@@ -54,12 +55,12 @@ def batch(clips, model_cfg, device, augment=False, *, still=False, strong=False,
         for d, (cx, cy) in zip(DOWN[:2], XY):
             on = given[..., d:d+1]
             given[..., [cx, cy]] = (given[..., [cx, cy]]+torch.randn_like(given[..., [cx, cy]])*INPUT_JITTER*on).clamp(0, 1)
-    return [x.to(device) for x in (frames, states, given, target, mask, end, valid, padding)]
+    return [x.to(device) for x in (frames, states, given, target, mask, end, valid, padding, outcome)]
 
 
-def forward(model, frames, states, given, valid, padding):
+def forward(model, frames, states, given, valid, padding, outcome=None):
     """Planner raw outputs for the valid chunks only: (V, H, outputs)."""
-    context = model(frames, states, padding)
+    context = model(frames, states, padding, outcome)
     return model.plan_raw(context[valid], given[valid])
 
 
@@ -68,8 +69,8 @@ def evaluate(model, clips, device, batch_size=4):
     model.eval()
     totals = dict(loss=0., n=0, tp=0, fp=0, fn=0, xy_err=0., xy_n=0, end_hit=0, end_n=0, ctp=0, cfp=0, cfn=0)
     for i in range(0, len(clips), batch_size):
-        frames, states, given, target, mask, end, valid, padding = batch(clips[i:i+batch_size], model.cfg, device)
-        raw = forward(model, frames, states, given, valid, padding)
+        frames, states, given, target, mask, end, valid, padding, outcome = batch(clips[i:i+batch_size], model.cfg, device)
+        raw = forward(model, frames, states, given, valid, padding, outcome)
         target, mask, end = target[valid], mask[valid], end[valid]
         value, _ = plan_loss(raw, target, mask, end, model.cfg.bins)
         totals['loss'] += float(value)*int(mask.sum()); totals['n'] += int(mask.sum())
@@ -112,9 +113,9 @@ def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=PlanConfig(), d
             progress = max(step/steps, (time.monotonic()-start)/max_seconds if max_seconds else 0)
             for g in opt.param_groups:
                 g['lr'] = lr*lr_factor(progress)
-            frames, states, given, target, mask, end, valid, padding = batch(
+            frames, states, given, target, mask, end, valid, padding, outcome = batch(
                 train_clips[i:i+batch_size], cfg, device, augment=True, still=still, strong=strong, rng=rng)
-            value, _ = plan_loss(forward(model, frames, states, given, valid, padding), target[valid], mask[valid],
+            value, _ = plan_loss(forward(model, frames, states, given, valid, padding, outcome), target[valid], mask[valid],
                                  end[valid], cfg.bins)
             opt.zero_grad(); value.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)

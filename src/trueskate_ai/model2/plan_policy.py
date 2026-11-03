@@ -24,12 +24,14 @@ from .chunk_policy import DOWN, XY, ChunkPolicy, Config, _axis_logits, decode, s
 from .touch_dataset import STATE_DIM
 
 HORIZON = 60            # longest plan in frames (1 s at 60 fps)
+OUTCOMES = {'failed': 0, 'landed': 1}   # attempt outcome input; live play always asks for 'landed'
 
 
 @dataclass
 class PlanConfig(Config):
     bins: int = 128
     horizon: int = HORIZON
+    outcomes: bool = False  # condition on the attempt's outcome (failed attempts teach what not to do)
 
 
 class PlanPolicy(ChunkPolicy):
@@ -45,6 +47,20 @@ class PlanPolicy(ChunkPolicy):
         self.start = nn.Linear(w, w)
         self.planner = nn.GRU(w, w, batch_first=True)
         self.out = nn.Linear(w, len(DOWN)+4*cfg.bins+1)       # downs, x/y cells per finger, plan ends here
+        if cfg.outcomes:
+            self.outcome = nn.Embedding(len(OUTCOMES), w)
+
+    def forward(self, frames, states, padding=None, outcome=None):
+        """Context per chunk; outcome (B,) long, OUTCOMES values (default landed)."""
+        return self.readout(self.condition(self.tokens(frames, states), outcome), padding)
+
+    def condition(self, tokens, outcome=None):
+        """Add the outcome to every chunk token (B, K, w); no-op without cfg.outcomes."""
+        if not self.cfg.outcomes:
+            return tokens
+        if outcome is None:
+            outcome = torch.full(tokens.shape[:1], OUTCOMES['landed'], dtype=torch.long, device=tokens.device)
+        return tokens+self.outcome(outcome)[:, None]
 
     def readout(self, tokens, padding=None):
         """Context per chunk (B, K, width)."""

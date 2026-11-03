@@ -97,3 +97,25 @@ def test_plans_always_cover_the_next_decision():
         m.out.bias[-1] = 50.                         # end logit says "stop" at every step
     plan, _ = m.generate(torch.rand(32), torch.zeros(7), torch.zeros(4, 7))
     assert len(plan) == m.cfg.chunk
+
+
+def test_outcome_input_changes_the_context_and_live_play_asks_for_landed():
+    m = small(outcomes=True)
+    frames = torch.rand(1, 3, 3, 3, 64, 32); states = torch.zeros(1, 3, 3, 7)
+    landed, failed = m(frames, states, outcome=torch.tensor([1])), m(frames, states, outcome=torch.tensor([0]))
+    assert not torch.allclose(landed, failed) and torch.allclose(m(frames, states), landed)
+    plain = small()
+    assert torch.equal(plain.condition(torch.ones(1, 2, 32)), torch.ones(1, 2, 32))
+
+
+def test_training_mixes_landed_and_failed_clips(tmp_path):
+    from trueskate_ai.model2.plan_training import train
+    d = tmp_path/'ds'; d.mkdir(); rows = []
+    for i, (split, outcome) in enumerate([('train', 'landed'), ('train', 'failed'), ('validation', 'landed')]):
+        np.savez(d/f'c{i}.npz', frames=np.random.randint(0, 255, (60, 64, 32, 3), np.uint8), times=np.arange(60)/60,
+                 states=touch(20, 30))
+        rows.append(dict(id=f'c{i}', split=split, outcome=outcome))
+    (d/'manifest.json').write_text(json.dumps(dict(lag=4, recordings=rows)))
+    cfg = PlanConfig(width=32, layers=1, heads=2, image_hw=(64, 32), chunk=3, bins=16, horizon=24, outcomes=True)
+    train(d, tmp_path/'run', epochs=1, batch_size=2, cfg=cfg, log=lambda s: None)
+    assert load(tmp_path/'run'/'best.pt')[0].cfg.outcomes

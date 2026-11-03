@@ -21,11 +21,13 @@ def execute(args):
         manifest, clips = load_clips(args.dataset, split, args.chunk)
         if not clips:
             raise ValueError(f'no {split} clips')
+    if args.outcomes and not args.horizon:
+        raise ValueError('--outcomes needs the planner (--horizon)')
     if args.horizon and (args.bins <= 0 or args.chunk != 3):
         raise ValueError('the planner needs --bins > 0 and --chunk 3')   # fail here, not after paying
     ledger = reserve(args.sprint_root, args.run, args.max_seconds)
     options = dict(width=args.width, layers=args.layers, heads=args.heads, chunk=args.chunk, bins=args.bins,
-                   still=args.still, strong=args.strong, horizon=args.horizon)
+                   still=args.still, strong=args.strong, horizon=args.horizon, outcomes=args.outcomes)
     ledger['reservations'][-1].update(dataset=str(args.dataset), model='plan_policy' if args.horizon else 'chunk_policy', epochs=args.epochs, **options)
     (args.sprint_root/'cloud-budget.json').write_text(json.dumps(ledger, indent=1))
     import modal
@@ -58,7 +60,7 @@ def execute(args):
             if options['horizon']:                      # planning Model 2
                 from trueskate_ai.model2.plan_policy import PlanConfig
                 from trueskate_ai.model2.plan_training import train
-                cfg = PlanConfig(**shape, horizon=options['horizon'])
+                cfg = PlanConfig(**shape, horizon=options['horizon'], outcomes=options['outcomes'])
             else:
                 cfg = Config(**shape)
             best, history = train(Path('/models')/'chunk-policy'/data_run/'data', base/'training', epochs=epochs,
@@ -90,6 +92,7 @@ def main():
     p.add_argument('--bins', type=int, default=0, help='position cells per axis (0 = regressed positions)')
     p.add_argument('--still', action='store_true', help='hold the board still 0.5-3 s before the first touch')
     p.add_argument('--horizon', type=int, default=0, help='planning Model 2: longest plan in frames (0 = plain chunked)')
+    p.add_argument('--outcomes', action='store_true', help='planner: condition on attempt outcome (landed/failed)')
     p.add_argument('--strong', action='store_true', help='stronger per-clip colour/contrast/position changes')
     p.add_argument('--reuse-data', help="earlier run whose upload of this same dataset to reuse")
     execute(p.parse_args())

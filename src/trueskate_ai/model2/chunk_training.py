@@ -34,7 +34,8 @@ def load_clips(directory, split, chunk=CHUNK):
         k = len(valid)
         frames = d['frames'][:k*chunk].reshape(k, chunk, *d['frames'].shape[1:])
         clips.append(dict(id=row['id'], frames=frames, inputs=inputs, targets=targets, valid=valid,
-                          raw_frames=d['frames'], raw_states=d['states'], lag=manifest['lag'], chunk=chunk))
+                          raw_frames=d['frames'], raw_states=d['states'], lag=manifest['lag'], chunk=chunk,
+                          outcome=row.get('outcome', 'landed')))
     return manifest, clips
 
 

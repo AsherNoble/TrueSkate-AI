@@ -84,7 +84,8 @@ def build(recordings_path, raw_path, out, *, lag=DEFAULT_LAG, video_times=None):
         _, _, mask = chunk_targets(states, lag)
         np.savez_compressed(out/f'{rid}.npz', frames=frames, times=times, states=states)
         rows.append(dict(id=rid, split=rec['split'], frames=len(frames), chunks=len(mask), target_chunks=int(mask.sum()),
-                         touch_frames=int((states[:, 0] > 0).sum()+(states[:, 3] > 0).sum())))
+                         touch_frames=int((states[:, 0] > 0).sum()+(states[:, 3] > 0).sum()),
+                         **({'outcome': rec['outcome']} if 'outcome' in rec else {})))
     manifest = dict(schema='touch_state_v1', chunk=CHUNK, lag=lag, size=list(SIZE), state_dim=STATE_DIM,
                     state_layout=['f0_down', 'f0_x', 'f0_y', 'f1_down', 'f1_x', 'f1_y', 'spin'],
                     recordings=rows, skipped=skipped)
