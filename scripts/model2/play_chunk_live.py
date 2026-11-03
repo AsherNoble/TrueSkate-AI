@@ -22,6 +22,20 @@ GLOW_HSV = ((5, 25), 120, 150)    # True Skate's orange touch glow: hue range, m
 DEAD_INPUT_FRAMES = 20             # planned touch frames, under 10% glowing -> the phone is not taking input
 
 
+RESET_GRACE_S = 2.                 # a single frame after a reset can fail the guard (one stop, 2026-11-03); look again
+
+
+def visible_within(reader, seconds, sleep=time.sleep):
+    """Gameplay on screen in some frame within `seconds` (checked every 0.1 s); the guard itself is unchanged."""
+    from trueskate_ai.model2.live_guard import gameplay_visible
+    end = time.monotonic()+seconds
+    while not gameplay_visible(reader.latest()[2]):
+        if time.monotonic() >= end:
+            return False
+        sleep(.1)
+    return True
+
+
 def glow_pixels(rgb):
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     (h0, h1), s0, v0 = GLOW_HSV
@@ -65,7 +79,9 @@ def main():
         for ep in range(args.episodes):
             touch.frame([(0, 0, 0), (0, 0, 0)]); time.sleep(.3)   # a hold cut off by the reset tap can wedge XR1's touch input
             touch.reset_tap(); time.sleep(args.settle_seconds)
-            if not gameplay_visible(reader.latest()[2]): stop_reason = 'True Skate not on screen after reset'; break
+            if not visible_within(reader, RESET_GRACE_S):
+                cv2.imwrite(str(args.out/f'episode-{ep:02d}-not-visible.jpg'), cv2.cvtColor(reader.latest()[2], cv2.COLOR_RGB2BGR))
+                stop_reason = 'True Skate not on screen after reset'; break
             player.reset()
             monitor = StuckMonitor(gameplay_visible=gameplay_visible)
             sender = Sender(touch, lambda: player.timeline, args.command_delay,

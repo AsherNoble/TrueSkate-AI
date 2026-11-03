@@ -92,3 +92,18 @@ def test_timeline_lookups_at_summed_frame_times_get_that_frame():
     for j in range(20):
         assert tl.at(t)[0] == j, j
         t += FRAME_S
+
+
+def test_reset_check_looks_again_before_stopping(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+    from trueskate_ai.model2 import live_guard
+    path = Path(__file__).parents[2]/'scripts/model2/play_chunk_live.py'
+    spec = importlib.util.spec_from_file_location('play_chunk_live', path); live = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(live)
+    seen = iter([False, False, True])
+    monkeypatch.setattr(live_guard, 'gameplay_visible', lambda rgb: next(seen))
+    reader = type('R', (), {'latest': lambda self: (0, 0, None)})()
+    assert live.visible_within(reader, 2., sleep=lambda s: None)      # one bad frame no longer stops the run
+    monkeypatch.setattr(live_guard, 'gameplay_visible', lambda rgb: False)
+    assert not live.visible_within(reader, 0., sleep=lambda s: None)  # a screen that stays wrong still stops it
