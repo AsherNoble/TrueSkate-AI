@@ -10,7 +10,7 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran:** the ESP32 now plays a queued gesture on its own clock (Q/RUN, 15 ms step, 0.3 s warm-up; `LiveTouch.play`). Same pop 29× on XR1 after reset + settle, 6 no-touch controls; tricks read by eye (the trick reader invented combos at 414×896).
 - **Result:** board timing exact (<0.1 ms late), but touch onset sd still 13.6 ms and 8/29 pops stall 2 frames then jump (iOS/radio delivers reports in a burst). Outcomes: nothing 16, OLLIE 5, FAKIE OLLIE 4, FS POP SHOVE-IT 2 landed / 2 failed. The 10 closest-input pairs got the same trick 9/10 (chance 34%); 3 of the 4 FAKIE OLLIEs and both failed shove-its were burst pops, while smooth pops gave nothing or OLLIE. No sign of engine noise: the trick follows the touch the phone actually received.
-- **Decision:** treat True Skate as deterministic enough; the remaining spread is delivery. Next: find the bursts' cause (phone Wi-Fi/Bluetooth coexistence first), and move live Model 2 to board playback so rig load stops moving its timing.
+- **Decision:** treat True Skate as deterministic enough; the remaining spread is delivery. Playback steps of 20/30 ms (off the 15 ms slot) didn't help (onset sd 10.8/15.2 vs 11.0 ms), so 15 ms stays; that's near the slot + frame floor (~6.5 ms). Next: move live Model 2 to board playback so rig load stops moving its timing.
 
 ## 2026-11-04 — The ESP32 doesn't repeat a gesture; a cold Bluetooth link is most of it (SCENE-ROUTINE-20261102)
 
