@@ -10,6 +10,11 @@
 //   F d0 x0 y0 d1 x1 y1 d2 x2 y2   whole frame in one line (d: 1 down, 0 up) -> OK
 //   UPALL             lift every contact now -> OK
 //   STATUS
+//   QCLEAR            empty the playback queue -> OK
+//   Q d0 x0 y0 d1 x1 y1 d2 x2 y2   append one frame to the queue (as F, not sent) -> OK
+//   RUN <step_us>     play the queue on the board's own clock, one frame every step_us, then lift
+//                     -> OK, and when done: PLAYED <frames> late_max_us=<worst lateness>
+//                     (the rig's sends ran up to ~30 ms late under load; the board's clock does not)
 // Any contact held with no command for 100 ms is lifted (ABORT live-timeout); C is then
 // refused until UPALL. CANCEL (sent by the bridge when its owner disconnects) lifts and locks.
 #include <BLEDevice.h>
@@ -52,6 +57,11 @@ static bool down[kSlots] = {}, lifting[kSlots] = {};
 static uint16_t px[kSlots] = {}, py[kSlots] = {};
 static uint32_t lastCommandMs = 0;
 static esp_bd_addr_t peer = {0};
+constexpr int kQueueMax = 600;
+static int16_t queue[kQueueMax][9];
+static int queued = 0, playPos = 0;
+static bool playing = false;
+static uint32_t stepUs = 0, nextUs = 0, lateMaxUs = 0;
 static bool paramsRequested = false;
 
 class Security : public BLESecurityCallbacks {
@@ -119,6 +129,23 @@ static void liftAll() {
   for (int i = 0; i < kSlots; ++i) down[i] = lifting[i] = false;
 }
 
+static bool parseFrame(const char *text, long v[9]) {
+  if (sscanf(text, "%ld %ld %ld %ld %ld %ld %ld %ld %ld", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7, v + 8) != 9)
+    return false;
+  for (int i = 0; i < kSlots; ++i) {
+    long d = v[3 * i], x = v[3 * i + 1], y = v[3 * i + 2];
+    if ((d != 0 && d != 1) || x < 0 || x > 10000 || y < 0 || y > 10000) return false;
+  }
+  return true;
+}
+
+static void applyFrame(const long v[9]) {
+  for (int i = 0; i < kSlots; ++i) {
+    if (v[3 * i]) { down[i] = true; lifting[i] = false; px[i] = v[3 * i + 1]; py[i] = v[3 * i + 2]; }
+    else if (down[i]) lifting[i] = true;
+  }
+}
+
 static void handle(char *line) {
   int id; long x, y;
   if (strcmp(line, "HELLO T1") == 0) { protocolReady = true; Serial.println("HELLO T1"); return; }
@@ -141,17 +168,24 @@ static void handle(char *line) {
     Serial.println(!locked && sendFrame() ? "OK" : "ERR send");
   } else if (strncmp(line, "F ", 2) == 0) {
     long v[9];
-    if (locked || sscanf(line + 2, "%ld %ld %ld %ld %ld %ld %ld %ld %ld", v, v + 1, v + 2, v + 3, v + 4, v + 5,
-                         v + 6, v + 7, v + 8) != 9) { Serial.println("ERR frame"); return; }
-    for (int i = 0; i < kSlots; ++i) {
-      long d = v[3 * i], x = v[3 * i + 1], y = v[3 * i + 2];
-      if ((d != 0 && d != 1) || x < 0 || x > 10000 || y < 0 || y > 10000) { Serial.println("ERR frame"); return; }
-    }
-    for (int i = 0; i < kSlots; ++i) {
-      if (v[3 * i]) { down[i] = true; lifting[i] = false; px[i] = v[3 * i + 1]; py[i] = v[3 * i + 2]; }
-      else if (down[i]) lifting[i] = true;
-    }
+    if (locked || playing || !parseFrame(line + 2, v)) { Serial.println("ERR frame"); return; }
+    applyFrame(v);
     Serial.println(sendFrame() ? "OK" : "ERR send");
+  } else if (strcmp(line, "QCLEAR") == 0) {
+    if (playing) { Serial.println("ERR busy"); return; }
+    queued = 0; Serial.println("OK");
+  } else if (strncmp(line, "Q ", 2) == 0) {
+    long v[9];
+    if (playing || queued >= kQueueMax || !parseFrame(line + 2, v)) { Serial.println("ERR queue"); return; }
+    for (int i = 0; i < 9; ++i) queue[queued][i] = v[i];
+    ++queued; Serial.println("OK");
+  } else if (strncmp(line, "RUN ", 4) == 0) {
+    unsigned long step = 0;
+    if (sscanf(line + 4, "%lu", &step) != 1 || locked || playing || !queued || step < 1000 || !ready()) {
+      Serial.println("ERR run"); return;
+    }
+    stepUs = step; playing = true; playPos = 0; lateMaxUs = 0; nextUs = micros();
+    Serial.println("OK");
   } else {
     Serial.println("ERR unknown");
   }
@@ -204,6 +238,21 @@ void loop() {
     }
     if (c < 32 || c > 126 || len == sizeof(line) - 1) { discard = true; continue; }
     if (!discard) line[len++] = c;
+  }
+  if (playing && static_cast<int32_t>(micros() - nextUs) >= 0) {   // queued playback on the board's clock
+    uint32_t late = micros() - nextUs;
+    if (late > lateMaxUs) lateMaxUs = late;
+    long v[9];
+    for (int i = 0; i < 9; ++i) v[i] = queue[playPos][i];
+    applyFrame(v);
+    bool sent = sendFrame();
+    lastCommandMs = millis();
+    nextUs += stepUs;
+    if (!sent || ++playPos >= queued) {
+      playing = false; liftAll();
+      if (sent) Serial.printf("PLAYED %d late_max_us=%lu\n", playPos, static_cast<unsigned long>(lateMaxUs));
+      else { locked = true; Serial.println("ABORT play-send"); }
+    }
   }
   if (anyDown() && static_cast<uint32_t>(millis() - lastCommandMs) > kLiftMs) {
     liftAll(); locked = true; Serial.println("ABORT live-timeout");

@@ -84,3 +84,29 @@ def test_reset_tap_can_press_with_the_other_slot():
     with driver(sock) as touch:
         touch.reset_tap(sleep=lambda s: None, slot=1)
     assert sock.lines.count('F 0 0 0 1 5000 547 0 0 0') == 2
+
+
+def test_play_queues_frames_on_the_board_and_returns_its_lateness():
+    sock = FakeSocket({'RUN 15000': 'OK\nPLAYED 4 late_max_us=230'})
+    with driver(sock) as touch:
+        late = touch.play([[(1, .5, .6), (0, 0, 0)], [(1, .5, .7), (0, 0, 0)]], .015, lead_frames=2)
+    queued = [l for l in sock.lines if l.startswith('Q ')]
+    assert late == 230 and sock.lines[2] == 'QCLEAR' and len(queued) == 4
+    assert queued[0] == 'Q '+' '.join(['0']*9) and queued[2].startswith('Q 1 5000 6000 0 0 0')
+    assert 'RUN 15000' in sock.lines
+
+
+def test_play_refuses_paths_leaving_the_usable_region_before_queueing():
+    sock = FakeSocket()
+    with driver(sock) as touch:
+        with pytest.raises(ValueError, match='usable'):
+            touch.play([[(1, .50, .50), (0, 0, 0)], [(1, .05, .40), (0, 0, 0)]], .015)
+    assert not any(l.startswith(('Q', 'RUN')) for l in sock.lines)
+
+
+def test_play_failure_marks_the_driver_broken():
+    sock = FakeSocket({'RUN 15000': 'OK\nABORT play-send'})
+    with driver(sock) as touch:
+        with pytest.raises(RuntimeError, match='playback'):
+            touch.play([[(1, .5, .6), (0, 0, 0)]], .015)
+        assert touch.broken

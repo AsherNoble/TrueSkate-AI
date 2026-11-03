@@ -59,15 +59,16 @@ class LiveTouch:
             self.sock.close()
         return False
 
-    def _ask(self, line, expect='OK'):
+    def _ask(self, line, expect='OK', timeout_s=None, prefix=False):
+        """Send a command and wait for the reply `expect` (or one starting with it); returns that reply."""
         if self.broken: raise RuntimeError('live touch driver is broken; contacts were lifted by the board')
         self.sock.sendall((line+'\n').encode('ascii'))
-        end = self.clock()+self.reply_timeout_s
+        end = self.clock()+(self.reply_timeout_s if timeout_s is None else timeout_s)
         while self.clock() < end:
             while b'\n' in self.pending:
                 raw, self.pending = self.pending.split(b'\n', 1)
                 reply = raw.decode('ascii', 'replace').strip()
-                if reply == expect: return
+                if reply == expect or (prefix and reply.startswith(expect)): return reply
                 if reply.startswith(('ERR', 'ABORT')):
                     self.broken = True
                     raise RuntimeError(f'digitizer refused {line!r}: {reply}')
@@ -95,6 +96,51 @@ class LiveTouch:
         self._ask(line)
         self.sent.append((sent, self.clock(), line))
         self.previous = [(x, y) if down else None for down, x, y in fingers]
+
+    def play(self, frames, step_s, *, lead_frames=0):
+        """Play whole frames (each FINGERS (down, x, y) tuples) from the board's own clock, one every step_s, then
+        lift: the rig's per-frame sends ran up to ~30 ms late under load, the board's clock doesn't. lead_frames
+        no-finger frames go first: a quiet Bluetooth link wakes late (onset sd 25 ms cold vs 11 ms warm, XR1).
+        Returns the board's worst lateness in microseconds."""
+        up = [(0, 0., 0.)]*FINGERS
+        previous, lines = [None]*FINGERS, []
+        for fingers in [up]*lead_frames+list(frames):
+            for i, (down, x, y) in enumerate(fingers):
+                if down and not path_is_usable([p for p in (previous[i], (x, y)) if p is not None]):
+                    raise ValueError(f'finger {i} would leave the usable region')
+            previous = [(x, y) if down else None for down, x, y in fingers]
+            lines.append('Q'+frame_line(fingers, False)[1:])
+        if not lines: raise ValueError('nothing to play')
+        self._ask('QCLEAR')
+        for line in lines:
+            self._ask(line)
+        self.sock.sendall(f'RUN {round(step_s*1e6)}\n'.encode('ascii'))
+        reply = self._ask_reply('PLAYED', len(lines)*step_s+1.)
+        self.previous = [None]*FINGERS
+        return int(reply.split('late_max_us=')[1])
+
+    def _ask_reply(self, expect, timeout_s):
+        """Wait for a reply starting with `expect` after a command already sent (RUN answers OK, then PLAYED)."""
+        end = self.clock()+timeout_s
+        while self.clock() < end:
+            while b'\n' in self.pending:
+                raw, self.pending = self.pending.split(b'\n', 1)
+                reply = raw.decode('ascii', 'replace').strip()
+                if reply.startswith(expect): return reply
+                if reply.startswith(('ERR', 'ABORT')):
+                    self.broken = True
+                    raise RuntimeError(f'digitizer refused playback: {reply}')
+            self.sock.settimeout(max(.001, end-self.clock()))
+            try:
+                chunk = self.sock.recv(4096)
+            except socket.timeout:
+                continue
+            if not chunk:
+                self.broken = True
+                raise ConnectionError('digitizer bridge closed')
+            self.pending += chunk
+        self.broken = True
+        raise TimeoutError(f'no {expect!r} after playback')
 
     def reset_tap(self, hold_s=.05, sleep=time.sleep, slot=0):
         """Tap True Skate's reset button: press, hold ~50 ms (re-sent inside the board's lift window), lift.
