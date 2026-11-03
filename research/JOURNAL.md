@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-03 — plan-06: smooth gestures, but the pop is never lifted (SCENE-ROUTINE-20261102)
+
+- **Ran:** plan-06 = plan-05 + `motion` (97 epochs, 45 min L4); offline check and push-deletion probe on best (epoch 10) and last; XR1 live-12 with last.
+- **Result:** jump p95 5.2% offline, ~5% live (operator 7.7%, plan-05 12.9%); last still counts pushes (best does not). Press/lift F1 collapsed after epoch 10 (0.21 → 0.01). Live 5/5: 2–3 pushes, a clean pop (operator), then the pop finger is never lifted: held 4.5–5 s, pinned at the screen edge, plus one-frame second-finger blips ("teleporting"). Offline pop 6/29, flick 3/29.
+- **Decision:** proposed plan-07 with presses and lifts weighted up in the loss.
+
 ## 2026-11-03 — Smooth live frames; plan-05 counts pushes but jagged gestures, no kickflip (SCENE-ROUTINE-20261102)
 
 - **Ran:** plan-05 (frames of random chunks blanked in training) and live XR1 runs live-06..11; no-model ESP32 probes (holds, second-contact blips, resets); capture timing with and without the model.
@@ -177,10 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** implemented scene_plan_v1/dataset_v3/policy_v4, causal500ms targets, masked pause losses and input-anchored execution;1037repository tests/two skipped,159final scene checks pass.
 - **Result:** fake clocks consume inference from pauses; zero-count plans send no touches; legacy loaders/execution pass. Latest review exported with raw approval; separate artifact inspection covers50,464frames/189samples.
 - **Decision:** inspect originals only for menus/artifacts, build honest planning examples, then run the approved bounded training and Workshop rollout; no new paid or rig result yet.
-
-## 2026-10-26 — Operator approves remaining raw labels without more review (SCENE-PLAYER-20261018)
-
-- **Ran:** added corpus-scoped admission and partial export for explicitly approved raw labels;140scene tests pass.
-- **Result:** operator reports62/95broad checks and trusts remaining labels. Unchecked status, boundary values and entered verdicts remain; approval is recorded in datasets/checkpoints.
-- **Decision:** export progress and include unchecked raw targets, then train; automatic validity/causality checks and prior bad verdicts remain. No fine human-verification claim ([decision](evidence/SCENE-PLAYER-20261018/raw-admission-20261026.json)).
-
