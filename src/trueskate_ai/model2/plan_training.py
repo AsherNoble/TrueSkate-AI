@@ -102,7 +102,9 @@ def evaluate(model, clips, device, batch_size=4):
 
 
 def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=PlanConfig(), device='cpu', seed=0, log=print,
-          max_seconds=None, still=False, strong=False, blank=False):
+          max_seconds=None, still=False, strong=False, blank=False, saved=None):
+    """Resumes from out/resume.pt when present (a preempted cloud worker restarts the call); saved() runs
+    after each epoch's files are written (the cloud worker commits its volume there)."""
     random.seed(seed); torch.manual_seed(seed); rng = np.random.default_rng(seed)
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
     manifest, train_clips = load_clips(dataset, 'train', cfg.chunk)
@@ -111,9 +113,16 @@ def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=PlanConfig(), d
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=.01)
     steps, step = epochs*math.ceil(len(train_clips)/batch_size), 0
     max_chunks = max(len(c['valid']) for c in train_clips)+(STILL_FRAMES[1]//cfg.chunk+1 if still else 0)
-    history, best = [], None
+    history, best, first = [], None, 0
     start = time.monotonic()
-    for epoch in range(epochs):
+    if (out/'resume.pt').exists():
+        r = torch.load(out/'resume.pt', map_location=device, weights_only=False)
+        model.load_state_dict(r['model']); opt.load_state_dict(r['opt'])
+        history, best, first, step = r['history'], r['best'], r['epoch']+1, r['step']
+        random.setstate(r['random']); torch.set_rng_state(r['torch']); rng.bit_generator.state = r['numpy']
+        start -= r['seconds']                         # the time cap and schedule count the earlier attempts too
+        log(f'resumed after epoch {r["epoch"]}')
+    for epoch in range(first, epochs):
         model.train(); random.shuffle(train_clips); parts = []
         for i in range(0, len(train_clips), batch_size):
             progress = max(step/steps, (time.monotonic()-start)/max_seconds if max_seconds else 0)
@@ -137,6 +146,12 @@ def train(dataset, out, *, epochs=60, batch_size=4, lr=3e-4, cfg=PlanConfig(), d
             save(model, out/'best.pt', epoch=epoch, **kept)
         save(model, out/'last.pt', epoch=epoch, **kept)
         (out/'history.json').write_text(json.dumps(dict(best=best, history=history), indent=1))
+        torch.save(dict(model=model.state_dict(), opt=opt.state_dict(), epoch=epoch, step=step, history=history, best=best,
+                        random=random.getstate(), torch=torch.get_rng_state(), numpy=rng.bit_generator.state,
+                        seconds=time.monotonic()-start), out/'resume.tmp')
+        (out/'resume.tmp').replace(out/'resume.pt')
+        if saved:
+            saved()
         if max_seconds and time.monotonic()-start > max_seconds:
             log('time cap reached'); break
     return best, history

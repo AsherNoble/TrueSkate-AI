@@ -62,7 +62,7 @@ def execute(args):
             if options['horizon']:                      # planning Model 2
                 from trueskate_ai.model2.plan_policy import PlanConfig
                 from trueskate_ai.model2.plan_training import train
-                extra = dict(blank=options['blank'])
+                extra = dict(blank=options['blank'], saved=volume.commit)   # preemption resumes from here
                 cfg = PlanConfig(**shape, horizon=options['horizon'], outcomes=options['outcomes'])
             else:
                 cfg, extra = Config(**shape), {}

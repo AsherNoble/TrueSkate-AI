@@ -137,3 +137,29 @@ def test_blank_hides_whole_chunks_of_frames_but_not_touches(tmp_path):
     assert torch.equal(states, batch(clips*8, cfg, 'cpu')[1])           # touch history untouched
     train(d, tmp_path/'run', epochs=1, batch_size=2, cfg=cfg, blank=True, log=lambda s: None)
     assert load(tmp_path/'run'/'best.pt')[1]['blank']
+
+
+def test_training_resumes_after_an_interruption(tmp_path):
+    from trueskate_ai.model2.plan_training import train
+    d = tmp_path/'ds'; d.mkdir(); rows = []
+    for i, split in enumerate(['train', 'train', 'validation']):
+        np.savez(d/f'c{i}.npz', frames=np.random.randint(0, 255, (60, 64, 32, 3), np.uint8), times=np.arange(60)/60,
+                 states=touch(20, 30))
+        rows.append(dict(id=f'c{i}', split=split))
+    (d/'manifest.json').write_text(json.dumps(dict(lag=4, recordings=rows)))
+    cfg = PlanConfig(width=32, layers=1, heads=2, image_hw=(64, 32), chunk=3, bins=16, horizon=24)
+    whole = train(d, tmp_path/'a', epochs=3, batch_size=2, cfg=cfg, log=lambda s: None)[1]
+    done = []
+    def preempt():
+        done.append(1)
+        if len(done) == 2:
+            raise KeyboardInterrupt                    # the container dies after epoch 1's files are saved
+    try:
+        train(d, tmp_path/'b', epochs=3, batch_size=2, cfg=cfg, log=lambda s: None, saved=preempt)
+    except KeyboardInterrupt:
+        pass
+    calls = []
+    resumed = train(d, tmp_path/'b', epochs=3, batch_size=2, cfg=cfg, log=calls.append, saved=lambda: calls.append('saved'))[1]
+    assert calls[0] == 'resumed after epoch 1' and calls.count('saved') == 1
+    assert [r['epoch'] for r in resumed] == [0, 1, 2]
+    assert abs(resumed[-1]['train_loss']-whole[-1]['train_loss']) < 1e-4        # same as never stopping
