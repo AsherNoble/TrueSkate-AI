@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-03 — Smooth live frames; plan-05 counts pushes but jagged gestures, no kickflip (SCENE-ROUTINE-20261102)
+
+- **Ran:** plan-05 (frames of random chunks blanked in training) and live XR1 runs live-06..11; no-model ESP32 probes (holds, second-contact blips, resets); capture timing with and without the model.
+- **Result:** deleting pushes from its history now makes it push (pop before). Live: 3 pushes then not a kickflip (one pop shove-it, operator). "Dead input" did not reproduce off-model; the planner's 42 ms decisions stalled capture delivery (worst 1% 166 ms, 13–48% repeated frames vs 0% in training). Incremental context + 12-frame plans: 12–16 ms, 0 dropped, 0–5% repeated, 0/5 dead. Plans themselves are stair-stepped (0.30, 0.30, 0.53, 0.53…), labels are smooth.
+- **Decision:** plan-06 predicts a held finger's per-frame move (`motion`); pass = offline jump p95 near the operator's 7.7%, push count still used.
+
 ## 2026-11-03 — Failed attempts don't stop the flailing; the planner ignores its own touches (SCENE-ROUTINE-20261102)
 
 - **Ran:** plan-04 = planner + attempt-outcome input (160 landed, 37 failed: 23 operator, 14 ESP32 replays labelled from sent touches); offline check, then XR1 live-05. Probe: at the decision that plans the pop, delete pushes from the touch-history input, frames unchanged.
@@ -177,10 +183,4 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** added corpus-scoped admission and partial export for explicitly approved raw labels;140scene tests pass.
 - **Result:** operator reports62/95broad checks and trusts remaining labels. Unchecked status, boundary values and entered verdicts remain; approval is recorded in datasets/checkpoints.
 - **Decision:** export progress and include unchecked raw targets, then train; automatic validity/causality checks and prior bad verdicts remain. No fine human-verification claim ([decision](evidence/SCENE-PLAYER-20261018/raw-admission-20261026.json)).
-
-## 2026-10-26 — Chrome black playback reproduced; compatible copies verified (SCENE-PLAYER-20261018)
-
-- **Ran:** reproduced HEVC clock-without-frames in GPU-disabled Chrome; built68full-size H.264 playback copies;136scene tests pass.
-- **Result:** all frame counts/PTS match exactly;72s cold playback and two5s replays have no gaps over250ms. Space/button advance from frame3; originals, labels and draft key unchanged.
-- **Decision:** use compatible copies for playback, original native frames for paused review/training; operator confirmation pending. No cloud spend or rig changes ([check](evidence/SCENE-PLAYER-20261018/chrome-compatible-playback-20261026.json)).
 

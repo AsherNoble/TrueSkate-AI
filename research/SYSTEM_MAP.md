@@ -58,9 +58,7 @@ phone records the video, and the known gesture becomes the label.
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Model 2 timed policy v4** (`codex/scene-policy`, superseded): six frames in, one
-  whole plan out. On 99 routines it learned the structure (15/15) but every kickflip
-  was caught upside down (0/15); no mid-trick feedback.
+- **Model 2 timed policy v4** (superseded): one whole plan per routine; kickflips 0/15.
 - **Model 2 chunked v1** (`chunk_policy.py`, built 2026-10-29): CNN per 6-frame chunk at
   104×224 plus its touch states, causal transformer over ≤300 chunks, 1.39M parameters;
   12 ms per decision on the rig CPU. `chunk-01` (98 routines): validation down F1 0.62,
@@ -68,6 +66,14 @@ phone records the video, and the known gesture becomes the label.
   `chunk-03` (2026-10-31) is the live candidate: offline it pushes on recorded XR frames.
   v2 options (2026-11-02): a decision every 3 frames (`chunk`) and positions picked from
   128 cells per axis (`bins`) instead of one averaged value; older checkpoints unchanged.
+- **Planning Model 2** (`plan_policy.py`, 2026-11-03, current): the chunked transformer's
+  context, then a GRU writes the touch plan frame by frame after the 10 committed frames
+  and decides its own length (≤60). Every 3 frames it re-plans; live plans stop at 12
+  frames. Options: attempt outcome as an input (failed attempts; live asks for landed),
+  frames of random chunks blanked in training (`blank`: otherwise it ignores its own
+  touches and pushed a 4th time), a held finger moved by a predicted per-frame step
+  (`motion`: absolute cells gave stair-step pushes). plan-05 (outcome + blank) does 3
+  pushes live, then no kickflip; plan-06 adds motion.
 
 ## Executors
 
@@ -79,6 +85,9 @@ phone records the video, and the known gesture becomes the label.
   positions every frame (`control/live_touch.py`, `hardware/hid_digitizer`). Needs XR2
   Zoom **on** at 1x and AssistiveTouch off; no cursor. Command to touch in the live
   stream ~250–340 ms, ~50 ms sooner than WDA on the same measure. Pico/mouse parked.
+  The rig CPU must keep up: a planner costing 42 ms a decision stalled the capture (up to
+  48% repeated frames) and caused the "dead input" attempts; at 12–16 ms both are gone.
+  Each attempt starts once the view is still after the reset, as in the demonstrations.
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
   gestures through a WDA-shaped API, so Model 2 never knows which executor
   played. Its accuracy spec is ~2% of the screen (the outcome tolerance above).
