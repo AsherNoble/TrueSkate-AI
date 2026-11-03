@@ -85,6 +85,13 @@ static bool subscribed() {
 }
 static bool ready() { return connected && authStatus == 1 && subscribed(); }
 
+// The interval iOS actually grants (it may refuse a request and keep its default).
+static void gapEvent(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p) {
+  if (event == ESP_GAP_BLE_UPDATE_CONN_PARAMS_EVT)
+    Serial.printf("PARAMS status=%d interval_us=%u latency=%u timeout_ms=%u\n", p->update_conn_params.status,
+                  p->update_conn_params.conn_int * 1250u, p->update_conn_params.latency, p->update_conn_params.timeout * 10u);
+}
+
 // One snapshot: every down contact, lifting ones with tip=0 (then forgotten).
 static bool sendFrame() {
   if (!ready() || linkFault) return false;
@@ -157,6 +164,7 @@ void setup() {
   for (int i = 0; i < kSlots; ++i) { memcpy(reportMap + n, kContact, sizeof(kContact)); n += sizeof(kContact); }
   memcpy(reportMap + n, kTail, sizeof(kTail));
   BLEDevice::init("TrueSkate Touch");
+  BLEDevice::setCustomGapHandler(gapEvent);
   BLEDevice::setSecurityCallbacks(new Security());
   BLEServer *server = BLEDevice::createServer();
   server->setCallbacks(new ServerEvents());
@@ -200,11 +208,11 @@ void loop() {
   if (anyDown() && static_cast<uint32_t>(millis() - lastCommandMs) > kLiftMs) {
     liftAll(); locked = true; Serial.println("ABORT live-timeout");
   }
-  if (ready() && !paramsRequested) {  // ask for the 15 ms interval iOS granted the mouse
-    paramsRequested = true;
+  if (ready() && !paramsRequested) {  // ask for 15 ms (Apple accepts min = max = 15 ms); the timeout must be 6-18 s
+    paramsRequested = true;           // (Accessory Design Guidelines R32 57.6): the old 4 s got the request refused
     esp_ble_conn_update_params_t prm = {};
     memcpy(prm.bda, peer, sizeof(peer));
-    prm.min_int = 12; prm.max_int = 12; prm.latency = 0; prm.timeout = 400;
+    prm.min_int = 12; prm.max_int = 12; prm.latency = 0; prm.timeout = 700;
     Serial.printf("PARAMS request=%d\n", esp_ble_gap_update_conn_params(&prm) == ESP_OK);
   }
   if (linkFault) {
