@@ -121,16 +121,19 @@ class PlanPolicy(ChunkPolicy):
         return self._steps(context, given, 0)[0]
 
     @torch.no_grad()
-    def generate(self, context, last, prefix, threshold=.5, sample=None, max_steps=None):
+    def generate(self, context, last, prefix, threshold=.5, sample=None, max_steps=None, guide=None, keep=None,
+                 noise=None, candidates=1):
         """context (w,); last (7,) state of the chunk's last frame; prefix (lag, 7) committed states of
         frames 1..lag. Returns (states (L, 7) for frames lag+1..lag+L with downs 0/1, down probabilities).
         sample: a torch.Generator to draw presses (a finger that was up) from their probability: a press
         is a rare per-frame event, so a 0.5 threshold almost never starts one. Holds and lifts, and
         everything when sample is None, use the threshold. max_steps: stop after this many frames (live play: the
-        next decision replaces the plan a chunk later, and writing 50-frame plans took 46 ms a decision on the rig)."""
+        next decision replaces the plan a chunk later, and writing 50-frame plans took 46 ms a decision on the rig).
+        Flow only: guide = (states (G, 7), weights (G,)) the plan's first G frames should keep to (FlowHead.sample);
+        keep: a list that receives the whole unthresholded plan (W, 7), to guide the next one."""
         given = torch.cat([last[None], prefix])[None].float()
         if self.cfg.flow:
-            return self._flow_generate(context, given, threshold, sample, max_steps)
+            return self._flow_generate(context, given, threshold, sample, max_steps, guide, keep, noise, candidates)
         before = given[0, -1].clone()
         raw, hidden = self._steps(context[None], given, 0)
         step, out, probs = given.shape[1], [], []
@@ -152,9 +155,23 @@ class PlanPolicy(ChunkPolicy):
             step += 1
         return torch.stack(out), torch.stack(probs)
 
-    def _flow_generate(self, context, given, threshold, sample, max_steps):
-        """One whole plan; sample: the torch.Generator for its starting noise."""
-        state = self.flow.sample(context[None], given, self.cfg.flow_steps, sample)[0]
+    def _flow_generate(self, context, given, threshold, sample, max_steps, guide=None, keep=None, noise=None,
+                       candidates=1, pull=False):
+        """One whole plan; sample: the torch.Generator for its starting noise. noise: (G, 7) starting noise for the
+        first G frames (the rest drawn). candidates > 1 with guide: draw that many, keep the one nearest the guide."""
+        n = candidates if guide is not None else 1
+        x0 = torch.randn((n, self.flow.window, STATE_DIM), generator=sample)
+        if noise is not None:
+            x0[:, :len(noise)] = noise[:self.flow.window]
+        plans = self.flow.sample(context[None].expand(n, -1), given.expand(n, -1, -1), self.cfg.flow_steps, sample,
+                                 (guide[0][None].expand(n, -1, -1), guide[1]) if guide is not None and pull else None, x0)
+        i = 0
+        if n > 1:
+            g = min(len(guide[0]), plans.shape[1])
+            i = int((((plans[:, :g]-guide[0][None, :g]).abs().amax(-1))*guide[1][None, :g]).sum(1).argmin())
+        state = plans[i].clone()
+        if keep is not None:
+            keep.append(dict(plan=state.clone(), noise=x0[i]))
         probs = state[:, list(DOWN)].clone()
         for i, d in enumerate(DOWN):
             state[:, d] = (state[:, d] > threshold).float()
@@ -233,13 +250,26 @@ class FlowHead(nn.Module):
         return (((v-(x1-x0))**2).mean(-1)*m).sum()/m.sum().clamp(min=1)
 
     @torch.no_grad()
-    def sample(self, context, prefix, steps, generator=None):
-        """-> plans (N, W, 7), downs as probabilities."""
-        x = torch.randn((len(context), self.window, STATE_DIM), generator=generator, device=context.device)
+    def sample(self, context, prefix, steps, generator=None, guide=None, x0=None):
+        """-> plans (N, W, 7), downs as probabilities. guide: (states (N, G, 7), weights (G,) in 0..1): each
+        pass pulls the predicted finished plan's first G frames toward those states, so that over all passes
+        frame j ends weights[j] of the way there (real-time chunking, Black et al. 2025, with the model's
+        Jacobian taken as identity): consecutive live plans then agree unless the screen says otherwise."""
+        shift = self.shift(prefix)
+        x = torch.randn((len(context), self.window, STATE_DIM), generator=generator, device=context.device) if x0 is None else x0.clone()
+        if guide is not None:
+            target, w = guide
+            g = min(target.shape[1], self.window)
+            target = to_flow(target[:, :g], shift)
+            per_pass = (1-(1-w[:g].clamp(0, .999))**(1/steps))[None, :, None]   # compounds to w over the passes
         for i in range(steps):
             t = torch.full((len(x),), i/steps, device=x.device)
-            x = x+self.velocity(context, prefix, x, t)/steps
-        return from_flow(x, self.shift(prefix))
+            v = self.velocity(context, prefix, x, t)
+            if guide is not None:
+                end = x[:, :g]+(1-i/steps)*v[:, :g]                             # where this pass heads
+                v[:, :g] = v[:, :g]+per_pass*(target-end)/(1-i/steps)
+            x = x+v/steps
+        return from_flow(x, shift)
 
 
 def split(raw, cfg):

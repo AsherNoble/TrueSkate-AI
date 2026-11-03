@@ -46,6 +46,8 @@ def binarize(state, threshold=.5):
 
 
 PLAN_AHEAD = 4          # live plans cover this many decisions; only the first is played unless decisions run late
+KEEP_TAU = 8.           # flow plans: frame j of a new plan keeps exp(-j/KEEP_TAU) of the previous plan's matching frame
+                        # (fresh plans every 50 ms disagreed on 15-28% of shared frames: sporadic gestures, live-13)
 
 
 @dataclass
@@ -84,10 +86,12 @@ def frame_input(rgb):
 
 
 class Player:
-    def __init__(self, model, lag, *, command_delay_s=.16, threshold=.5, release=None, device='cpu', max_chunks=300, seed=None):
+    def __init__(self, model, lag, *, command_delay_s=.16, threshold=.5, release=None, device='cpu', max_chunks=300, seed=None,
+                 keep_tau=KEEP_TAU, keep_mode='noise', candidates=8):
         """max_chunks: decisions per episode; keep it within the clip lengths seen in training, whose
         later position embeddings are untrained. release: a finger that is down stays down until its
-        probability falls below this (default: threshold), so a hesitant model does not flicker."""
+        probability falls below this (default: threshold), so a hesitant model does not flicker.
+        keep_tau: see KEEP_TAU; None plans each flow plan afresh."""
         self.model, self.lag, self.delay, self.threshold = model.eval(), lag, command_delay_s, threshold
         self.release = threshold if release is None else release
         self.sampler = None if seed is None else torch.Generator().manual_seed(seed)   # planner: sample presses and lifts
@@ -96,9 +100,12 @@ class Player:
         self.chunk = model.cfg.chunk
         self.tokens, self.states = [], []          # per chunk: cached input token and (chunk, 7) fed-back states
         self.decisions, self.cache = [], []        # cache: planner's per-layer keys (readout_step)
+        self.keep_tau, self.previous = keep_tau, None   # previous: (start_s, whole unthresholded flow plan, its noise)
+        self.keep_mode, self.candidates = keep_mode, candidates
 
     def reset(self):
         self.tokens.clear(); self.states.clear(); self.decisions = []; self.timeline = Timeline(); self.cache = []
+        self.previous = None
 
     @torch.no_grad()
     def decide(self, chunk):
@@ -122,8 +129,17 @@ class Player:
             context = self.model.readout_step(token[0, 0], self.cache)   # same as readout(tokens)[0, -1], flat cost
             prefix = torch.from_numpy(np.stack([binarize(self.timeline.at(last_arrival+j*FRAME_S), self.threshold)
                                                 for j in range(1, self.lag+1)]))
-            planned, probs = self.model.generate(context, states[-1], prefix, self.threshold, sample=self.sampler,
-                                                 max_steps=PLAN_AHEAD*self.chunk)
+            guide, keep = self.guide(start), []
+            noise = self.shifted_noise(start) if 'noise' in self.keep_mode else None
+            planned, probs = self.model._flow_generate(context, torch.cat([states[-1][None], prefix])[None].float(),
+                                                       self.threshold, self.sampler, PLAN_AHEAD*self.chunk, guide, keep,
+                                                       noise, self.candidates if 'bid' in self.keep_mode else 1,
+                                                       pull='guide' in self.keep_mode) \
+                if getattr(self.model.cfg, 'flow', 0) else \
+                self.model.generate(context, states[-1], prefix, self.threshold, sample=self.sampler,
+                                    max_steps=PLAN_AHEAD*self.chunk)
+            if keep:
+                self.previous = (start, keep[0]['plan'], keep[0]['noise'])
             out = planned.cpu().numpy()
             self.timeline.plan(start, out)
         else:
@@ -134,6 +150,25 @@ class Player:
         self.decisions.append(row)
         return row
 
+
+    def guide(self, start):
+        """The previous flow plan's frames from `start` on, and how much the new plan keeps to each."""
+        if self.keep_tau is None or self.previous is None:
+            return None
+        start0, plan, _ = self.previous
+        skip = round((start-start0)/FRAME_S)
+        if skip < 0 or skip >= len(plan):
+            return None
+        rest = plan[skip:]
+        return rest, torch.exp(-torch.arange(len(rest), dtype=torch.float32)/self.keep_tau)
+
+    def shifted_noise(self, start):
+        """The previous flow plan's starting noise from `start` on (the same draw continues the same gesture)."""
+        if self.keep_tau is None or self.previous is None:
+            return None
+        start0, _, noise = self.previous
+        skip = round((start-start0)/FRAME_S)
+        return noise[skip:] if 0 <= skip < len(noise) else None
 
     def hold(self, planned, before):
         """Down columns -> 0/1: press above threshold, stay down while above release."""

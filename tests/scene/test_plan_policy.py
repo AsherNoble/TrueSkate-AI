@@ -283,3 +283,13 @@ def test_relative_flow_plans_a_held_finger_as_offsets_from_where_it_is():
     assert torch.allclose(x[1], 2*target[1]-1) and torch.allclose(x[0, :, 0], 2*target[0, :, 0]-1)
     assert torch.allclose(from_flow(x, shift), target)
     assert torch.isfinite(m.flow.loss(torch.rand(2, 32), prefix, target, torch.ones(2, 8, dtype=torch.bool)))
+
+
+def test_player_continues_a_flow_plan_from_its_shifted_noise():
+    from trueskate_ai.model2.chunk_player import FRAME_S, Player
+    m = PlanPolicy(PlanConfig(width=32, layers=1, heads=2, dropout=0., chunk=3, bins=16, flow=16, flow_layers=1)).eval()
+    frames = lambda c: [(1.+(3*c+i)*FRAME_S, 3*c+i, np.zeros((448, 207, 3), np.uint8)) for i in range(3)]
+    shared, fresh = Player(m, 4, seed=1), Player(m, 4, seed=1, keep_tau=None)
+    for p in (shared, fresh):
+        p.decide(frames(0)); first = p.previous[2].clone(); p.decide(frames(1))
+        assert torch.equal(p.previous[2][:13], first[3:]) == (p is shared)
