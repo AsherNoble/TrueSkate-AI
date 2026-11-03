@@ -66,6 +66,26 @@ def reset_board(touch, reader, open_touch, sleep=time.sleep):
     return touch, rows
 
 
+SETTLE = dict(gap_s=.2, change=.5, still_s=.3, max_s=5.)   # start only once the view is still and the reset trail gone
+
+
+def wait_settled(reader, sleep=time.sleep, clock=time.monotonic):
+    """Wait until the camera has stopped swinging back after a reset and the reset button's trail has faded, as the
+    operator did before every demonstration (live-09 ep 3 started mid-swing, 0.5 s after the tap, and its touches
+    did nothing). Returns seconds waited, or None when it never settled within max_s (play starts anyway)."""
+    from trueskate_ai.model2.live_capture import frame_change
+    start = clock(); still_from = None
+    while clock()-start < SETTLE['max_s']:
+        now = clock(); f = reader.latest()[2]
+        past = reader.since(now-SETTLE['gap_s']-.05)
+        quiet = bool(past) and frame_change(past[0][2], f) < SETTLE['change'] and glow_pixels(f) <= 15
+        still_from = (still_from or now) if quiet else None
+        if still_from is not None and now-still_from >= SETTLE['still_s']:
+            return round(now-start, 2)
+        sleep(.05)
+    return None
+
+
 DEAD_LIMIT = 2                     # dead attempts in a row before the run stops
 
 
@@ -137,8 +157,9 @@ def main():
     try:
         for ep in range(args.episodes):
             touch, resets = reset_board(touch, reader, lambda: LiveTouch().__enter__())
-            print(json.dumps(dict(episode=ep, resets=resets)), flush=True)
             time.sleep(args.settle_seconds)
+            settled = wait_settled(reader)
+            print(json.dumps(dict(episode=ep, resets=resets, settled_s=settled)), flush=True)
             if not visible_within(reader, RESET_GRACE_S):
                 cv2.imwrite(str(args.out/f'episode-{ep:02d}-not-visible.jpg'), cv2.cvtColor(reader.latest()[2], cv2.COLOR_RGB2BGR))
                 stop_reason = 'True Skate not on screen after reset'; break
@@ -188,7 +209,7 @@ def main():
             else:
                 dead_streak = 0
             infer = [d['infer_ms'] for d in player.decisions]
-            row = dict(episode=ep, resets=resets, ticks=len(ticks), late_skips=late, decisions=len(player.decisions), frames_sent=sender.sent,
+            row = dict(episode=ep, resets=resets, settled_s=settled, ticks=len(ticks), late_skips=late, decisions=len(player.decisions), frames_sent=sender.sent,
                        region_refusals=len(sender.refusals), planned_down_frames=int(planned_down), glow_frames=int(glow), infer_ms_p50=float(np.median(infer)) if infer else None,
                        infer_ms_max=max(infer, default=None), stop_reason=stop_reason, dead=dead, revive=revived, video=str(path))
             (args.out/f'episode-{ep:02d}-decisions.json').write_text(json.dumps(player.decisions))

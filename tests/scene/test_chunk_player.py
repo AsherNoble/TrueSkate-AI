@@ -159,3 +159,24 @@ def test_dead_input_recovery_tries_each_step_until_a_test_tap_glows():
     state.update(sessions=0, works_from=9)
     _, rows, alive = live.revive(Touch(), reader, open_touch, sleep=lambda s: None)
     assert not alive and [r['step'] for r in rows] == ['lifts+upall', 'new session', 'slot 1', 'slot 0 after slot 1']
+
+
+def test_play_waits_for_the_view_to_settle_after_a_reset():
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).parents[2]/'scripts/model2/play_chunk_live.py'
+    spec = importlib.util.spec_from_file_location('play_chunk_live', path); live = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(live)
+    clock = dict(t=0.)
+    def frame(t):                                  # camera swings for 1 s, then still; reset trail until 1.5 s
+        f = np.full((40, 40, 3), 0 if t >= 1 else int(t*200) % 255, np.uint8)
+        if t < 1.5: f[:10, :10] = (255, 120, 0)
+        return f
+    reader = type('R', (), {'latest': lambda self: (clock['t'], 0, frame(clock['t'])),
+                            'since': lambda self, t: [(t, 0, frame(max(t, 0)))]})()
+    def sleep(s): clock['t'] += s
+    waited = live.wait_settled(reader, sleep=sleep, clock=lambda: clock['t'])
+    assert 1.5+live.SETTLE["still_s"] <= waited < 2.2      # the fading trail is change too: still from about 1.75 s
+    clock['t'] = 0.
+    reader.latest = lambda: (clock['t'], 0, frame(.5))  # never settles: give up after max_s, play anyway
+    assert live.wait_settled(reader, sleep=sleep, clock=lambda: clock['t']) is None
