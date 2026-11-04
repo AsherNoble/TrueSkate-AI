@@ -19,6 +19,8 @@
 //                     TLOG_BEGIN n; TLOG rows; TLOG_END n overflow=0. Status 1 is SUCCESS_NOTIFY:
 //                     stack submission, NOT phone receipt. -1 means callback missing; -2 not ready.
 //   CLOCK             CLOCK us=<board micros()> while idle, for host RTT clock brackets (no BLE send)
+//   CONN <min> <max> <latency> <timeout>   ask the phone again for connection parameters while idle (intervals in
+//                     1.25 ms units, timeout in 10 ms units) -> PARAMS request=1; the phone answers in a PARAMS line
 //   TXP <0..7>        radio transmit power while idle (0 = -12 dBm ... 5 = +3 dBm default ... 7 = +9 dBm), for
 //                     the default, advertising and first connection handles -> TXP level=<read back for handle 0>
 // Any contact held with no command for 100 ms is lifted (ABORT live-timeout); C is then
@@ -214,6 +216,14 @@ static void handle(char *line) {
   } else if (strcmp(line, "CLOCK") == 0) {
     if (playing) { Serial.println("ERR busy"); return; }
     Serial.printf("CLOCK us=%lu\n", static_cast<unsigned long>(micros()));
+  } else if (strncmp(line, "CONN ", 5) == 0) {
+    unsigned mn, mx, lat, to;
+    if (playing || !ready() || sscanf(line + 5, "%u %u %u %u", &mn, &mx, &lat, &to) != 4 || mn < 6 || mx < mn || mx > 3200 ||
+        lat > 499 || to < 10 || to > 3200) { Serial.println("ERR conn"); return; }
+    esp_ble_conn_update_params_t prm = {};
+    memcpy(prm.bda, peer, sizeof(peer));
+    prm.min_int = mn; prm.max_int = mx; prm.latency = lat; prm.timeout = to;
+    Serial.printf("PARAMS request=%d\n", esp_ble_gap_update_conn_params(&prm) == ESP_OK);
   } else if (sscanf(line, "TXP %d", &id) == 1) {
     if (playing || id < ESP_PWR_LVL_N12 || id > ESP_PWR_LVL_P9) { Serial.println("ERR txp"); return; }
     const esp_ble_power_type_t types[] = {ESP_BLE_PWR_TYPE_DEFAULT, ESP_BLE_PWR_TYPE_ADV, ESP_BLE_PWR_TYPE_CONN_HDL0,
