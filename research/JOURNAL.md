@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — USB Pico digitizer on XR2: 20/20 tricks landed, 16 of them kickflips (ESP32-CADENCE-CONTROL-20261104)
+
+- **Ran:** Pico (TinyUSB, the ESP32's touch descriptor) through the powered Lightning camera adapter on XR2, Zoom 1x; the board's own clock, 2 ms steps; 20 kickflip attempts with Pico reset taps; iOS screen recording.
+- **Result:** resets 20/20 once lifts are sent at the last down position (lifting at 0,0 reads as sliding off the icon, so reset, which fires on release, ignored it; 0/2 when the contact is just dropped). Landed 20/20: 16 KICKFLIP, 4 HARD FLIP.
+- **Decision:** USB removes the Bluetooth slips. Next: check USB trail offsets against commanded paths on XR2 and why 4/20 read as hard flips, then a like-for-like count against ESP32 board playback.
+
 ## 2026-11-04 — Slips happen inside the iPhone; the board can't prevent them (ESP32-CADENCE-CONTROL-20261104)
 
 - **Ran:** Wi-Fi off on XR1 (20 kickflips + logged sweep); scripted flick skip vs hold (30 kickflips); ESP32 controller buffer log (`CLOG`) against bluetoothd arrivals (2,400 reports).
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** inspected current v4/corpus/Modal runner and published rates; no paid job or rig touch.
 - **Result:** all68clips (~14min),254train/61validation already used; previous36epochs took610s. L4+4cores+16GiB ~US$1.12/hour; old two-job cap belongs to the completed pass. New footage location pending.
 - **Decision:** same network/loss, more distinct human play, preserve working baseline; proposed US$2preflight/16training/4overhead within requested US$22. Build/measure expanded data before scheduling spend ([proposal](experiments/SCENE-SCALE-20261027.md)).
-
-## 2026-10-26 — Two distinct unforced live tricks confirmed (SCENE-PLAYER-20261018)
-
-- **Ran:** operator reviewed session11/000and005, then explicitly confirmed both shove-its landed upright; session14/000and005failed. Calibration and unforced temperature4selection retained.
-- **Result:** restored epoch0baseline lands stationary Varial(head4, temperature1) and Pop shove-it(head1, twice, temperature4):Explore milestone reached. Later Heelflips fail; reliable play/scene conditioning remain weak. No accepted training update.
-- **Decision:** retain baseline as working reference and original as validation-preferred model; next improve when to wait/stop while preserving working paths. Rig stays idle; no training launched ([summary](evidence/SCENE-PLAYER-20261018/live-baseline-summary-20261026.json)).
