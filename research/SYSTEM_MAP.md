@@ -94,6 +94,8 @@ phone records the video, and the known gesture becomes the label.
   (the 15 ms slot / 16.7 ms frame floor). Live play's sender keeps it busy; replays must too.
   The board can play a queued gesture on its own clock (`LiveTouch.play`). Same pop, same
   start: the game gives the same trick; pops that differ slightly in arrival give different tricks.
+  Delivery (phone logs): a 15 ms slot wait plus random 3–8% one-slot slips. The kickflip's catch lands
+  over ~+15 to +90 ms of shift (best +30), so a constant offset matters, not this jitter.
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
   gestures through a WDA-shaped API, so Model 2 never knows which executor
   played. Its accuracy spec is ~2% of the screen (the outcome tolerance above).

@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-04 — The kickflip's catch window is ~+15 to +90 ms wide; jitter is not the problem (SCENE-ROUTINE-20261102)
+
+- **Ran:** routine 021 + 031's catch (landed 3/3 on 2026-11-02 when the rig sent 8 ms frames) played by the board at 15 ms on XR1 after reset + settle: one report slipped a slot at pop / flick / catch (34 attempts), then the whole catch shifted 0–90 ms (36 attempts). Landed = board upright afterwards (red-graphic check, matches eye reading).
+- **Result:** as labelled 1/15. Catch +15 ms 5/14; +30 6/6; +30 to +90 ms 17/24. One slipped pop report 3/9, flick 0/8. The 8 ms rig stream of 2026-11-02 backlogged the board, which delayed its catch: likely why it landed.
+- **Decision:** the outcome tolerates tens of ms around a constant offset; the slot wait (0–15 ms) and 3–8% one-slot slips sit inside it. Slot-locked delivery is not needed for the kickflip; calibrating the constant offset is. Next: same sweep on pop timing, then build the offset into replays/Model 2's executor.
+
 ## 2026-11-04 — Where ESP32 touch latency varies: a 15 ms slot, random slips, the game's frame (SCENE-ROUTINE-20261102)
 
 - **Ran:** phone-side logs per process (pymobiledevice3 `syslog live --pid`: bluetoothd, BTLEServer, backboardd) during board-played ramps and no-touch slot sweeps on XR1; slow ramps with a decoded glow edge; Codex's candidate firmware (CANCEL fix, TLOG) plus `TXP`/`CONN` commands (branch codex/latency-predictability).
@@ -177,10 +183,4 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** added timed replay/reset/evidence support;79focused checks pass. Approved two recordings/four additional rig minutes, no cloud spend; first target recording started.
 - **Result:** zero gesture requests:stream-interruption guard rejects at51ms input age;93.4s/240s charged. Target/output both12gestures; worst path difference0.75%,onsets70ms,initial pauses321/136ms.
 - **Decision:** stop without retry/second replay; Appium off, healthy WDAs preserved. Comparison unanswered; offline check reproduces lifetime gap rejection after fresh input. Scope monitoring from input time and retain gap evidence before another trial ([record](experiments/SCENE-PLAYER-20261018.md)).
-
-## 2026-10-26 — Timed policy runs live; partial flips fail (SCENE-PLAYER-20261018)
-
-- **Ran:** tagged WDA restored; selected run1epoch26 on XR1 Workshop; five successful calibrated recordings,15complete plans and18pauses.
-- **Result:**15operator reviews:14fail/one unclear,zero landed;three half-kickflips land upside down. One stale-input failure before touch.29min33s/30min charged; all rig recorders idle.
-- **Decision:** rollout complete; no more rig session fits/no third paid job. Temporary Appium stopped, WDAs preserved. Compare unchanged target versus learned output next ([record](experiments/SCENE-PLAYER-20261018.md)).
 
