@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-04 — Same commands, ~55% landings: the spread isn't delivery we can see (SCENE-ROUTINE-20261102)
+
+- **Ran:** the best plan (021 + 031's catch, catch +30 ms) by board playback on XR1: 4 sessions unlogged (6, 6, 10, 40 attempts) and 40 with bluetoothd logged; a flick sweep (−30…+30 ms). Per attempt: game frame repeats, pre-start and pop-time frames, routine start phase vs the game's frames, slipped reports.
+- **Result:** landings 6/6, 0/6, 9/10, 21/40, logged 22/40. The game's frame rate is steady (2.5–4% repeats, same for landed/failed); the scene before the start is identical (0.02 diff) and at pop indistinguishable; start phase vs frames and pop/flick slips don't predict landing (pop slip 4/9 vs 18/31). Phone and rig wall clocks wander ~100 ms over 15 min, so per-attempt slot phase can't be read from logs.
+- **Decision:** identical board commands land about half the time, and nothing in the visible delivery explains which; open-loop timing precision has hit diminishing returns. A closed-loop Model 2 that reacts to the board is the way to absorb it.
+
 ## 2026-11-04 — The kickflip's catch window is ~+15 to +90 ms wide; jitter is not the problem (SCENE-ROUTINE-20261102)
 
 - **Ran:** routine 021 + 031's catch (landed 3/3 on 2026-11-02 when the rig sent 8 ms frames) played by the board at 15 ms on XR1 after reset + settle: one report slipped a slot at pop / flick / catch (34 attempts), then the whole catch shifted 0–90 ms (36 attempts). Landed = board upright afterwards (red-graphic check, matches eye reading).
@@ -177,10 +183,4 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** operator revoked blanket no-retry stops; fixed gap monitoring from actual input timestamp,82focused checks pass; paired target/output replay after independent guarded resets.
 - **Result:** both12gesture arms execute; inputs52/55ms, lateness35/39ms, calibration−0.8ms. Both operator-judged failed half-kickflips/upside down;186.4/240s charged. Initial failure retained.
 - **Decision:** diagnose/retry recoverable failures within authorized resources; safety guards stay. Target transfer from reset fails without learned drift; prepare proven candidate19control. WDAs healthy, Appium stopped ([record](experiments/SCENE-PLAYER-20261018.md)).
-
-## 2026-10-26 — Target comparison stops before touch (SCENE-PLAYER-20261018)
-
-- **Ran:** added timed replay/reset/evidence support;79focused checks pass. Approved two recordings/four additional rig minutes, no cloud spend; first target recording started.
-- **Result:** zero gesture requests:stream-interruption guard rejects at51ms input age;93.4s/240s charged. Target/output both12gestures; worst path difference0.75%,onsets70ms,initial pauses321/136ms.
-- **Decision:** stop without retry/second replay; Appium off, healthy WDAs preserved. Comparison unanswered; offline check reproduces lifetime gap rejection after fresh input. Scope monitoring from input time and retain gap evidence before another trial ([record](experiments/SCENE-PLAYER-20261018.md)).
 
