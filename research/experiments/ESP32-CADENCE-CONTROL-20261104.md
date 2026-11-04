@@ -131,3 +131,19 @@ the random one-slot slips (3–8% per report, ~20% of 4-report flicks). Rig-time
 their own jitter and skip twice as often. So live Model 2 needs the board to time its frames
 (the rig streams states a little ahead; the board plays them on its clock), and its command
 lead should be ~85–90 ms, not 160 ms.
+
+## Follow-up: what a slip is, and whether the board can prevent it
+
+- **Wi-Fi off (phone, operator):** 17/20 landed; flick skips 3/20 (all failed) vs 7/42 before;
+  logged doubled slots 4.3% at 17.5 ms, 3.0% at 15 ms (Wi-Fi-on sessions 3.5–10%). No clear gain.
+- **Scripted flick slips (`kick-frames-7/`, 6 each):** exact 6/6; skip (repeat, then jump) at
+  report 1 or 2: 0/12; hold (repeat, then everything one slot later) at report 1: 6/6, at
+  report 2: 3/6 (two of the failures also had a natural skip). A skip is fatal; a hold mostly isn't.
+- **Controller credit log (firmware `56c3f971` on `codex/latency-predictability-20261104`, `CLOG`;
+  `esp32-trace/credit-1/`, 4 × 600 no-finger reports with bluetoothd logged):** the controller
+  frees a report's buffer only on the phone's link-layer acknowledgement, at a fixed time one
+  event later (spread ±0.3 ms). 1–2% return one interval late (lost acknowledgement, resent),
+  yet those reports reached bluetoothd on time. The ~3% that reached bluetoothd 10+ ms late
+  were all acknowledged on time. **Slips happen inside the iPhone after the radio delivered
+  the report**, so the board cannot see them, and acknowledgement-gated playback cannot turn
+  them into holds. Not built.

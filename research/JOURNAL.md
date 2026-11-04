@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-04 — Slips happen inside the iPhone; the board can't prevent them (ESP32-CADENCE-CONTROL-20261104)
+
+- **Ran:** Wi-Fi off on XR1 (20 kickflips + logged sweep); scripted flick skip vs hold (30 kickflips); ESP32 controller buffer log (`CLOG`) against bluetoothd arrivals (2,400 reports).
+- **Result:** Wi-Fi off 17/20, skips unchanged. Skip 0/12, hold 9/12, exact 6/6. Buffers return on the phone's acknowledgement; reports that bluetoothd got 10+ ms late were acknowledged on time.
+- **Decision:** ack-gated playback can't help; drop it. 17.5 ms board playback (~84%) is the executor's ceiling over Bluetooth; Model 2's closed loop has to absorb the rest. USB digitizer test pending.
+
 ## 2026-11-04 — Live path at 17.5 ms: lead ~85–90 ms, and the board must time the frames (ESP32-CADENCE-CONTROL-20261104)
 
 - **Ran:** 20 interleaved kickflips on XR1 over a held 17.5 ms link: board playback vs rig-sent frames (the live player's way).
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** operator reviewed session11/000and005, then explicitly confirmed both shove-its landed upright; session14/000and005failed. Calibration and unforced temperature4selection retained.
 - **Result:** restored epoch0baseline lands stationary Varial(head4, temperature1) and Pop shove-it(head1, twice, temperature4):Explore milestone reached. Later Heelflips fail; reliable play/scene conditioning remain weak. No accepted training update.
 - **Decision:** retain baseline as working reference and original as validation-preferred model; next improve when to wait/stop while preserving working paths. Rig stays idle; no training launched ([summary](evidence/SCENE-PLAYER-20261018/live-baseline-summary-20261026.json)).
-
-## 2026-10-26 — Unforced exploration completes (SCENE-PLAYER-20261018)
-
-- **Ran:** six finite recordings using restored epoch0, temperature4complete-candidate sampling; gestures unchanged, raw/effective probabilities retained, no forced head or cloud.
-- **Result:**34plans/253requests,19pauses, all six calibrate. Head1review:two failures/two shove-it descriptions with upright landing unconfirmed; acceptance ages55–177ms, unplanned lateness11–107ms. Follow-up1727.43/1800s, prior1200sledger snapshot retained.
-- **Decision:** confirm upright landing in11/000and005 before claiming a second unforced trick. Appium stopped, both WDAhealthy/recorders idle; preserve restored baseline separately from parent ([summary](evidence/SCENE-PLAYER-20261018/live-baseline-summary-20261026.json)).
