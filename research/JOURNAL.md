@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Direct UART and Debug Probe simplify Pico-to-rig hardware (USB-HARDWARE-LINKS-20261105)
+
+- **Ran:** three hardware research threads, manufacturer schematic/SDK checks, AU price checks and idle read-only rig inventory; no device/serial actions.
+- **Result:** 3.3 V USB-UART directly into Pico removes ESP32 forwarding; Debug Probe adds SWD flashing while phone USB remains attached (A$17.30 before shipping). Rig is Intel Air/macOS14.8.5. Pico W is closest wireless option; live video remains separate/unmeasured.
+- **Decision:** prefer preserving existing Pico output; use an available bridge, existing ESP32 for zero purchase, or optional Debug Probe. Inspect headers then propose bounded queue/receiver work. No wiring, flashing, purchases or training. [Record](experiments/USB-HARDWARE-LINKS-20261105.md).
+
 ## 2026-11-05 — Large trail offset is mostly a colour-mask artifact; USB live links separated (USB-CAUSE-AND-LIVE-PATH-20261105)
 
 - **Ran:** reproduced Claude's estimator on existing USB footage; saturation-only sweep, native/bright-core checks on three attempts; expert-label comparison; double-reset/history audit; primary-source video/MCU research.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** reviewed speed/length/audit/model records and retained unmerged executor-transfer, physical-helper and learning-pilot reports; no new scoring or rig/cloud use.
 - **Result:** native helper shows repeatable400–800ms W3Cdelivery warps; simulator short-segment distortion, trail observability and model endpoint errors are distinct. Actual short direct-gesture delivery is not established by that helper cohort.
 - **Decision:** reuse existing helper for current75ms pop/60+40ms flick before blind scaling; preserve physical/simulator/rendering distinctions and unmerged-source provenance ([map](experiments/SHORT-GESTURES-20261027.md)).
-
-## 2026-10-27 — Compare labeler and policy scale-up (SCENE-SCALE-20261027)
-
-- **Ran:** reviewed archived Model1path/endpoint errors and Model2raw-versus-generated replay evidence; no new scoring, spend or rig use.
-- **Result:** both links are weak:Model1has endpoint/label mismatch; Model2loses a known working target and barely uses scene changes. Neither proves which model benefits more from data scale-up; whole-plan execution remains open loop.
-- **Decision:** direct Model2scale-up remains provisional. Recommend targeted Model1pilot first, then unchanged Model2on re-labelled existing footage if transfer improves; reserve most of US$22 pending that signal ([comparison](experiments/SCENE-SCALE-20261027.md)).

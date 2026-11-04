@@ -2,8 +2,7 @@
 
 Updated 2026-11-05. The loop, blocker and next decision; links support numbers, `[unsure]` marks unchecked findings, and unmerged work is named.
 
-**North star: by 2026-11-20, a working whole project, even a crap one** (set 2026-10-16).
-Model 2 plays True Skate live, and the intended trick lands through WDA or the hand.
+**North star: by 2026-11-20, a working whole project, even a crap one** (set 2026-10-16): Model 2 plays live and the intended trick lands through WDA or the hand.
 
 ## The loop
 
@@ -30,7 +29,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
 | Back-to-back WDA gestures | the next starts at least ~0.25–0.3 s after the last ends, with ~100 ms jitter ([kickflip](experiments/KICKFLIP-REPEATABILITY-20261009.md)) | No, it's an XCTest limit. The Pico avoids it, and the kickflip lands anyway |
 | Pico USB touchscreen (2026-11-05) | XR2, powered Lightning adapter, Zoom 1x, 2 ms local reports: fixed replay 20/20 upright (16 KICKFLIP, 4 HARD FLIP; operator says essentially kickflips), resets 20/20 | Promising standalone executor; live loop pending. Preserve last-position lifts. The reported 7 pt offset mostly came from a colour threshold, not demonstrated input displacement ([audit](experiments/USB-CAUSE-AND-LIVE-PATH-20261105.md)) |
 | Video capture | 30 fps for collection (33 ms per frame); 60 fps for diagnostics and curved v1 | Choice made |
-| Live frames for Model 2 | **60 fps USB capture** (`scripts/ops/ioscap`, 2026-10-29): 828×1792, a touch shows 110–199 ms (median 162) after the command, against 209–338 ms in WDA's 25–29 fps MJPEG stream. Starting it drops the phone's WDA connections, so live play takes frames from the capture and touches from the ESP32 | Use the capture for the per-frame Model 2; WDA's stream stays for the timed-plan policy |
+| Live frames for Model 2 | **60 fps USB capture** (`scripts/ops/ioscap`, 2026-10-29): 828×1792, a touch shows 110–199 ms (median 162) after the command, against 209–338 ms in WDA's 25–29 fps MJPEG stream. Starting it drops the phone's WDA connections, so live play takes frames from the capture and touches from the ESP32 | Current BLE live path only; Pico USB requires separate live video, with MJPEG/AirPlay candidates |
 | What linear Model 1 sees | 32 frames over 2.3 s: one frame every ~73 ms | Too sparse for trick gestures ([check](JOURNAL.md)); tricks use every 60 Hz frame, as curved v1 does |
 | Shortest gesture the game counts | the board moves at ≥15 ms, not at 10 ms ([length](experiments/LINEAR-LENGTH-20261003.md)) | Known |
 | Finger trail on screen | fades to half in ~92 ms, gone by ~194 ms (branch record EXEC-TRANSFER-20261013); on your filmed kickflip, visible by eye for ~130–150 ms | Known, rough |
@@ -93,11 +92,12 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   Sync: command → moving-trail **capture arrival** is 71–79 ms at15 ms, 81–91 ms
   at17.5 ms. This is not a USB calibration or full reactive latency. Current Model 2
   still uses160 ms; its timing/history contract needs an offline audit before changing it.
-- **USB live path, open decision:** existing ESP32→UART→Pico can carry rig commands;
-  Pico W can replace both for wireless ingress, or a dual-port S3 for one wired board.
-  Video must travel separately: Wi-Fi native movies work offline; MJPEG/AirPlay are
-  unmeasured live candidates. No MCU change restores XR Mac USB capture while it hosts
-  Pico. Preserve the unshifted replay; defer the7 pt shift ([cause/routes](experiments/USB-CAUSE-AND-LIVE-PATH-20261105.md)).
+- **USB live hardware, open decision:** a direct3.3 V USB-UART bridge can command the
+  existing Pico; Debug Probe also adds optional SWD programming without phone unplugging.
+  Existing ESP32→UART is the no-purchase alternative; Pico W is the single-wireless option.
+  Video remains separate: offline movies work; live MJPEG/AirPlay still need measurement.
+  Rig confirmed Intel Mac/macOS14.8.5; wired HDMI fallback needs a compatible USB-C phone
+  ([hardware/proposal](experiments/USB-HARDWARE-LINKS-20261105.md)). Preserve unshifted replay; defer7 pt shift.
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
   gestures through a WDA-shaped API, so Model 2 never knows which executor
   played. Its accuracy spec is ~2% of the screen (the outcome tolerance above).
