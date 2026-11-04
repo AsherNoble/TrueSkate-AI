@@ -93,7 +93,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   at17.5 ms. This is not a USB calibration or full reactive latency. Current Model 2
   still uses160 ms; its timing/history contract needs an offline audit before changing it.
 - **USB live hardware, open decision:** a direct3.3 V USB-UART bridge can command the
-  existing Pico; Debug Probe also adds optional SWD programming without phone unplugging.
+  existing Pico; Debug Probe adds SWD access. Live ingress needs bounded RX/USB scheduling ([audit](experiments/PICO-UART-SCHEDULER-AUDIT-20261105.md)); current replay has no UART loss measurement.
   Existing ESP32→UART is the no-purchase alternative; Pico W is the single-wireless option.
   Video remains separate: offline movies work; live MJPEG/AirPlay still need measurement.
   Rig confirmed Intel Mac/macOS14.8.5; wired HDMI fallback needs a compatible USB-C phone

@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Pico wait/receive conflict confirmed as a live-integration hazard (PICO-UART-SCHEDULER-AUDIT-20261105)
+
+- **Ran:** retained kick-build metadata audit, pinned4.4.4 UART IRQ-handler tests and five host-native tests of actual unshifted replay send/loop code; no device actions.
+- **Result:** default31 usable RX bytes (~2.69 ms at115200); full ring drops incoming bytes despite IRQ service. Injected USB busy blocks app service, produces catch-up submissions and advances contact state before acceptance. No current UART receiver or measured serial loss.
+- **Decision:** preserve replay; propose separate bounded receiver/credit, timestamped queue and nonblocking USB state machine with explicit faults/lifts. Larger buffer alone is insufficient. Corrected prior32-byte/current-failure wording. [Record](experiments/PICO-UART-SCHEDULER-AUDIT-20261105.md).
+
 ## 2026-11-05 — Direct UART and Debug Probe simplify Pico-to-rig hardware (USB-HARDWARE-LINKS-20261105)
 
 - **Ran:** three hardware research threads, manufacturer schematic/SDK checks, AU price checks and idle read-only rig inventory; no device/serial actions.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** Model 2 timed policy trained on 99 operator routines (3 pushes then kickflip); 15 clean live routines on XR1 after fixing act-path latency (`c6700e00`) and per-plan resets (`5118522d`).
 - **Result:** structure 15/15, kickflip landed 0/15 (all caught upside down). WDA stretched pop→flick to ~0.44 s vs planned 0.25 s; the plan has no mid-trick feedback.
 - **Decision:** rebuild Model 2 to the operator's Feb-2026 design: frames plus own touch states in, next frames' touch states out, re-decided every step.
-
-## 2026-10-27 — Recover fast-gesture research and development (SHORT-GESTURES-20261027)
-
-- **Ran:** reviewed speed/length/audit/model records and retained unmerged executor-transfer, physical-helper and learning-pilot reports; no new scoring or rig/cloud use.
-- **Result:** native helper shows repeatable400–800ms W3Cdelivery warps; simulator short-segment distortion, trail observability and model endpoint errors are distinct. Actual short direct-gesture delivery is not established by that helper cohort.
-- **Decision:** reuse existing helper for current75ms pop/60+40ms flick before blind scaling; preserve physical/simulator/rendering distinctions and unmerged-source provenance ([map](experiments/SHORT-GESTURES-20261027.md)).

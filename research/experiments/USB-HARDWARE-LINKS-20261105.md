@@ -73,10 +73,12 @@ Send short future chunks; Pico supplies the 2 ms reports locally. This decouples
 ingress variability from already-buffered execution, while leaving a real deadline
 for new plans. More buffering also postpones reactions to fresh frames.
 
-The [Arduino-Pico UART](https://arduino-pico.readthedocs.io/en/stable/serial.html)
-default receive buffer is 32 bytes: 2.78 ms at 115200 baud. The existing standalone
-HID sender can wait up to 20 ms for readiness. A nonblocking receiver/executor,
-bounded buffers and measured overrun/deadline counters are needed before live use.
+The [actual kick-build audit](PICO-UART-SCHEDULER-AUDIT-20261105.md) identifies
+Arduino-Pico4.4.4: default software allocation32, **31 usable bytes**, about2.69 ms
+of continuous unconsumed115200-baud traffic. The sender can busy-wait about20–21 ms;
+there is currently no UART receiver or observed serial loss. This is a future
+integration hazard, requiring bounded receive service, admission credit and USB
+scheduling rather than just a bigger buffer. Five host-native fault checks pass.
 Debug Probe forwarding needs host DTR asserted; the old WROVER DTR-low reset
 workaround is not a drop-in host configuration for it. USB completion remains
 different from a touch received or used by the game.
