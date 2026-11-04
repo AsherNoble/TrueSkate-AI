@@ -137,6 +137,11 @@ int main(int argc, char **argv) {
     fakeNowUs=(1ULL<<32)*1000-50000; queueDown(); loop();
     fakeNowUs += 101000; loop(); assert(locked && !playing && !anyDown());
     assertNeverRetouches(1);
+  } else if (test==18) { // transmit power: set and read back while idle, refused while playing or out of range
+    command("TXP 7"); assert(Serial.output.find("TXP level=7")!=std::string::npos && fakeReports.empty());
+    command("TXP 8"); assert(Serial.output.find("ERR txp")!=std::string::npos);
+    queueDown(); const auto before=Serial.output; command("TXP 0");
+    assert(Serial.output.substr(before.size())=="ERR txp\n" && stub_tx_power==ESP_PWR_LVL_P9);
   } else { assert(false); }
 }
 '''.replace('SKETCH_PATH', str(ROOT / 'hardware/hid_digitizer/hid_digitizer.ino')))
@@ -146,12 +151,12 @@ int main(int argc, char **argv) {
     return executable
 
 
-@pytest.mark.parametrize('scenario', range(18), ids=[
+@pytest.mark.parametrize('scenario', range(19), ids=[
     'owner-disconnect-cancel', 'upall-stops-playback', 'link-down', 'latched-link-fault',
     'timeout-before-due-frame', 'notify-error', 'missing-notify-status', 'legacy-terminal-lift',
     'scheduled-terminal-up', 'buffered-submission-telemetry', 'failed-terminal-lift',
     'no-live-command-interleaving', 'micros-wrap', 'live-notify-error', 'step-watchdog-cap', 'clock-no-ble-send',
-    'fault-during-warmup', 'millis-wrap-watchdog',
+    'fault-during-warmup', 'millis-wrap-watchdog', 'tx-power',
 ])
 def test_actual_firmware_safety_and_telemetry(firmware, scenario):
     subprocess.run([str(firmware), str(scenario)], check=True, capture_output=True)

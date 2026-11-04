@@ -19,6 +19,8 @@
 //                     TLOG_BEGIN n; TLOG rows; TLOG_END n overflow=0. Status 1 is SUCCESS_NOTIFY:
 //                     stack submission, NOT phone receipt. -1 means callback missing; -2 not ready.
 //   CLOCK             CLOCK us=<board micros()> while idle, for host RTT clock brackets (no BLE send)
+//   TXP <0..7>        radio transmit power while idle (0 = -12 dBm ... 5 = +3 dBm default ... 7 = +9 dBm), for
+//                     the default, advertising and first connection handles -> TXP level=<read back for handle 0>
 // Any contact held with no command for 100 ms is lifted (ABORT live-timeout); C is then
 // refused until UPALL. CANCEL (sent by the bridge when its owner disconnects) lifts and locks.
 #include <BLEDevice.h>
@@ -212,6 +214,12 @@ static void handle(char *line) {
   } else if (strcmp(line, "CLOCK") == 0) {
     if (playing) { Serial.println("ERR busy"); return; }
     Serial.printf("CLOCK us=%lu\n", static_cast<unsigned long>(micros()));
+  } else if (sscanf(line, "TXP %d", &id) == 1) {
+    if (playing || id < ESP_PWR_LVL_N12 || id > ESP_PWR_LVL_P9) { Serial.println("ERR txp"); return; }
+    const esp_ble_power_type_t types[] = {ESP_BLE_PWR_TYPE_DEFAULT, ESP_BLE_PWR_TYPE_ADV, ESP_BLE_PWR_TYPE_CONN_HDL0,
+                                          ESP_BLE_PWR_TYPE_CONN_HDL1, ESP_BLE_PWR_TYPE_CONN_HDL2};
+    for (esp_ble_power_type_t t : types) esp_ble_tx_power_set(t, static_cast<esp_power_level_t>(id));
+    Serial.printf("TXP level=%d\n", static_cast<int>(esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_CONN_HDL0)));
   } else if (strcmp(line, "TLOG") == 0) {
     if (playing) { Serial.println("ERR busy"); return; }
     Serial.printf("TLOG_BEGIN %d\n", submissionCount);

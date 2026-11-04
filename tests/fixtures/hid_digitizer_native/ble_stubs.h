@@ -38,6 +38,12 @@ struct esp_ble_gap_cb_param_t {
 };
 struct esp_ble_conn_update_params_t { uint8_t bda[6]; unsigned min_int, max_int, latency, timeout; };
 inline int esp_ble_gap_update_conn_params(esp_ble_conn_update_params_t *) { return ESP_OK; }
+enum esp_power_level_t { ESP_PWR_LVL_N12 = 0, ESP_PWR_LVL_P3 = 5, ESP_PWR_LVL_P9 = 7 };
+enum esp_ble_power_type_t { ESP_BLE_PWR_TYPE_CONN_HDL0, ESP_BLE_PWR_TYPE_CONN_HDL1, ESP_BLE_PWR_TYPE_CONN_HDL2,
+                            ESP_BLE_PWR_TYPE_ADV = 9, ESP_BLE_PWR_TYPE_DEFAULT = 11 };
+inline esp_power_level_t stub_tx_power = ESP_PWR_LVL_P3;
+inline int esp_ble_tx_power_set(esp_ble_power_type_t, esp_power_level_t level) { stub_tx_power = level; return ESP_OK; }
+inline esp_power_level_t esp_ble_tx_power_get(esp_ble_power_type_t) { return stub_tx_power; }
 
 class BLECharacteristic;
 class BLECharacteristicCallbacks {
