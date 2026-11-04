@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-04 — Where ESP32 touch latency varies: a 15 ms slot, random slips, the game's frame (SCENE-ROUTINE-20261102)
+
+- **Ran:** phone-side logs per process (pymobiledevice3 `syslog live --pid`: bluetoothd, BTLEServer, backboardd) during board-played ramps and no-touch slot sweeps on XR1; slow ramps with a decoded glow edge; Codex's candidate firmware (CANCEL fix, TLOG) plus `TXP`/`CONN` commands (branch codex/latency-predictability).
+- **Result:** every report arrives; each waits for the next 15.000 ms slot (wait 0–15 ms, fixed for seconds: board and phone clocks agree to <60 ppm). 3–8% of reports slip one slot (+15 ms) at random (not phase-, power- (−12/+9 dBm) or latency- (0/4) dependent; rate varies by run). Phone adds ~5 ms to backboardd. The game's glow fades in (~100–200 ms), so glow onset is not touch arrival; moving reports show a steady delay consistent to ~±4 ms across ramps. backboardd debug logging slows the game ~1 s and even bluetoothd-only logging adds ~10 ms: no phone logging while timing matters. iOS refuses 11.25 ms; re-requesting latency 0 is accepted.
+- **Decision:** remaining unpredictability = slot phase + random slips. Testing whether a one-slot slip changes a known-good kickflip (021 + 031's catch) before building slot-locked delivery.
+
 ## 2026-11-04 — The game looks deterministic; the trick follows small input differences (SCENE-ROUTINE-20261102)
 
 - **Ran:** the ESP32 now plays a queued gesture on its own clock (Q/RUN, 15 ms step, 0.3 s warm-up; `LiveTouch.play`). Same pop 29× on XR1 after reset + settle, 6 no-touch controls; tricks read by eye (the trick reader invented combos at 414×896).
@@ -177,10 +183,4 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** tagged WDA restored; selected run1epoch26 on XR1 Workshop; five successful calibrated recordings,15complete plans and18pauses.
 - **Result:**15operator reviews:14fail/one unclear,zero landed;three half-kickflips land upside down. One stale-input failure before touch.29min33s/30min charged; all rig recorders idle.
 - **Decision:** rollout complete; no more rig session fits/no third paid job. Temporary Appium stopped, WDAs preserved. Compare unchanged target versus learned output next ([record](experiments/SCENE-PLAYER-20261018.md)).
-
-## 2026-10-26 — Lower-rate comparison loses; keep timed run1 (SCENE-PLAYER-20261018)
-
-- **Ran:** second approved Modal job, same data/architecture/seed;22epochs, selects12; selected run1 checkpoint benchmarked on rig;60later execution checks pass.
-- **Result:** run2NLL953.829/366of488valid versus run1NLL555.624/488valid. Selected run1 CPU143.6/161.2ms median/p95; totalUS$2.12reservation, not billing.
-- **Decision:** keep run1epoch26; two jobs used. WDA profile renewed, obsolete XR1 helper replaced; iOS launch verification pending. No learned rig plan attempted yet.
 
