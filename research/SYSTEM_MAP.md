@@ -1,11 +1,9 @@
 # System map
 
-Updated 2026-11-04. The loop, blocker and next decision; numbers link to records.
-`[unsure]` marks unchecked findings; unmerged work is named explicitly.
+Updated 2026-11-05. The loop, blocker and next decision; links support numbers, `[unsure]` marks unchecked findings, and unmerged work is named.
 
-**North star: by 2026-11-20, a working version of the whole project, even a
-crap one** (set by you on 2026-10-16). Model 2 plays True Skate live, and the
-intended trick lands through WDA or the robotic hand.
+**North star: by 2026-11-20, a working whole project, even a crap one** (set 2026-10-16).
+Model 2 plays True Skate live, and the intended trick lands through WDA or the hand.
 
 ## The loop
 
@@ -15,13 +13,12 @@ intended trick lands through WDA or the robotic hand.
    design (your Feb-2026 plan): every 6 frames (100 ms) it reads those frames plus the
    touches it made, with up to ~30 s of earlier chunks, and outputs the next 6 frames'
    touch states (two fingers plus spin), timed to land ~170 ms ahead.
-4. An **executor** plays the touches: for live Model 2, a touchscreen board fed every frame
-   (USB Pico leads since 2026-11-05; ESP32 Bluetooth before), frames from the 60 fps USB capture; WDA for the
-   older whole-plan policy and recordings. The robotic hand is built in the hardware repo.
+4. An **executor** plays the touches. Current live Model 2 uses ESP32 Bluetooth
+   with Mac USB video. **Pico USB leads for fixed replay**, but rig command ingress
+   and a coexisting live video route remain unbuilt. The hand is built in the hardware repo.
 5. **Outcome:** did the intended trick land?
 
-Model 1 learns from self-labelled data: the executor plays random gestures, the
-phone records the video, and the known gesture becomes the label.
+Model 1 learns from self-labelled data: the executor plays random gestures, the phone records video, and the known gesture becomes the label.
 
 ## Clock and latency chain
 
@@ -31,7 +28,7 @@ phone records the video, and the known gesture becomes the label.
 | Phone clock vs video clock | drifts about −1,900 ppm, one frame off after ~23 s ([ALIGN](experiments/ALIGN-20260913-wda-onset.md)) | Yes: start and end anchors; held-out middle checks land within ~6–25 ms ([length](experiments/LINEAR-LENGTH-20261003.md)) |
 | Gesture label time vs the visible trail | direct trick gestures timed by the rig clock sat −23 to +25 ms off their trail (10–90%), mostly a per-recording offset; the pilot's phone-timestamped touches sat −16 to +4 ms (middle half). No clear speed error once the trail's glow is allowed for ([journal](JOURNAL.md)) | Yes for trick gestures: admission re-times each gesture to its own trail. Speed-ups seen after bends, and pops whose trail stops ~10–20 pt short (about a quarter of pops), remain |
 | Back-to-back WDA gestures | the next starts at least ~0.25–0.3 s after the last ends, with ~100 ms jitter ([kickflip](experiments/KICKFLIP-REPEATABILITY-20261009.md)) | No, it's an XCTest limit. The Pico avoids it, and the kickflip lands anyway |
-| Pico USB touchscreen (2026-11-05) | XR2 via powered Lightning camera adapter, Zoom 1x, ESP32's touch descriptor, 2 ms reports on the board's clock: kickflip replay 20/20 landed (16 KICKFLIP, 4 HARD FLIP that look like kickflips), resets 20/20 | Yes: no Bluetooth slips. Send each lift at the last down position (a lift at 0,0 reads as sliding off, so release-fired buttons like reset ignore it) |
+| Pico USB touchscreen (2026-11-05) | XR2, powered Lightning adapter, Zoom 1x, 2 ms local reports: fixed replay 20/20 upright (16 KICKFLIP, 4 HARD FLIP; operator says essentially kickflips), resets 20/20 | Promising standalone executor; live loop pending. Preserve last-position lifts. The reported 7 pt offset mostly came from a colour threshold, not demonstrated input displacement ([audit](experiments/USB-CAUSE-AND-LIVE-PATH-20261105.md)) |
 | Video capture | 30 fps for collection (33 ms per frame); 60 fps for diagnostics and curved v1 | Choice made |
 | Live frames for Model 2 | **60 fps USB capture** (`scripts/ops/ioscap`, 2026-10-29): 828×1792, a touch shows 110–199 ms (median 162) after the command, against 209–338 ms in WDA's 25–29 fps MJPEG stream. Starting it drops the phone's WDA connections, so live play takes frames from the capture and touches from the ESP32 | Use the capture for the per-frame Model 2; WDA's stream stays for the timed-plan policy |
 | What linear Model 1 sees | 32 frames over 2.3 s: one frame every ~73 ms | Too sparse for trick gestures ([check](JOURNAL.md)); tricks use every 60 Hz frame, as curved v1 does |
@@ -78,9 +75,8 @@ phone records the video, and the known gesture becomes the label.
 
 ## Executors
 
-- **WDA** (current): one request per gesture, a hard rule in
-  [GESTURES.md](../GESTURES.md). It delivered your 75 ms pop and 60 + 40 ms
-  flick well enough to land 19/19.
+- **WDA**: one request per gesture ([GESTURES](../GESTURES.md)); it delivered your
+  75 ms pop and 60 + 40 ms flick well enough to land 19/19.
 - **ESP32 Bluetooth touchscreen** (2026-10-29, for live Model 2): the board poses as a
   multi-touch digitizer, so the rig sends two fingers plus a held spin press as absolute
   positions every frame (`control/live_touch.py`, `hardware/hid_digitizer`). Needs XR2
@@ -89,17 +85,19 @@ phone records the video, and the known gesture becomes the label.
   The rig CPU must keep up: a planner costing 42 ms a decision stalled the capture (up to
   48% repeated frames) and caused the "dead input" attempts; at 12–16 ms both are gone.
   Settling counts glow at its 207×448 reference size; a 414×896 capture otherwise counts fixed orange scenery as a lingering touch ([fix](experiments/ESP32-CADENCE-CONTROL-20261104.md)).
-  Timing (2026-11-04): the game reads one touch per 16.7 ms frame. On a 15 ms link, about every 150 ms
-  two reports land in one frame, so the flick jumps a sample: identical commands then land about half
-  the time. **A 17.5 ms link (board requests min = max = 17.5 ms; iOS grants it) never puts two reports in a
-  frame: 12/12 landed vs 3/12 at 15 ms, and 8/12 with the same samples over the 15 ms link** (board playback 35/42
-  over three runs; leftover flick skips fit the random slips). Rig-timed frames, as live play sends them, land 3/10.
-  Keep the link busy (a quiet link wakes late), play on the board's clock (`LiveTouch.play`), and step at the
-  link interval ([record](experiments/ESP32-CADENCE-CONTROL-20261104.md)). Not yet the default; live Model 2's
-  sender still runs at 15 ms frames.
-  Sync: command → visible moving trail is 71–79 ms on a warm 15 ms link (81–91 ms at 17.5 ms) (pushes, pop, flick alike; touch-down glow
-  fades in, 65–180 ms). Labels are moving-trail times, but the live player sends touches 160 ms early (a cold,
-  touch-down-glow figure), so live touches likely land ~70 ms early `[unsure]`: use ~85–90 ms and board-timed frames.
+  Timing: controlled A board15/link15 landed 3/12; B board17.5/link15 8/12;
+  C same bytes as B/link17.5 12/12. Across three sessions, board17.5/link17.5
+  landed 35/42 upright; rig-timed frames 3/10. Keep the link warm and use the board's
+  clock. Cadence/coalescing is a plausible mechanism; game input handling and an
+  absolute Bluetooth reliability ceiling are unproven ([record](experiments/ESP32-CADENCE-CONTROL-20261104.md)).
+  Sync: command → moving-trail **capture arrival** is 71–79 ms at15 ms, 81–91 ms
+  at17.5 ms. This is not a USB calibration or full reactive latency. Current Model 2
+  still uses160 ms; its timing/history contract needs an offline audit before changing it.
+- **USB live path, open decision:** existing ESP32→UART→Pico can carry rig commands;
+  Pico W can replace both for wireless ingress, or a dual-port S3 for one wired board.
+  Video must travel separately: Wi-Fi native movies work offline; MJPEG/AirPlay are
+  unmeasured live candidates. No MCU change restores XR Mac USB capture while it hosts
+  Pico. Preserve the unshifted replay; defer the7 pt shift ([cause/routes](experiments/USB-CAUSE-AND-LIVE-PATH-20261105.md)).
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
   gestures through a WDA-shaped API, so Model 2 never knows which executor
   played. Its accuracy spec is ~2% of the screen (the outcome tolerance above).

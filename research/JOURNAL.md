@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Large trail offset is mostly a colour-mask artifact; USB live links separated (USB-CAUSE-AND-LIVE-PATH-20261105)
+
+- **Ran:** reproduced Claude's estimator on existing USB footage; saturation-only sweep, native/bright-core checks on three attempts; expert-label comparison; double-reset/history audit; primary-source video/MCU research.
+- **Result:** same first flick changes −7.62→−0.95 pt by changing only saturation cutoff120→100. Bright-core checks agree. Historical replay lies ~4 pt below expert visible glow; yaw cause unresolved. Double reset was an old workaround; second contact has no separate visible restart in three pairs.
+- **Decision:** defer7 pt shift, preserve unshifted replay. Prefer existing ESP32→UART→Pico for ingress; video is separate (native offline recording works, MJPEG/AirPlay live need measurement). No rig/firmware/player changes. [Record](experiments/USB-CAUSE-AND-LIVE-PATH-20261105.md).
+
 ## 2026-11-05 — USB Pico digitizer on XR2: 20/20 tricks landed, 16 of them kickflips (ESP32-CADENCE-CONTROL-20261104)
 
 - **Ran:** Pico (TinyUSB, the ESP32's touch descriptor) through the powered Lightning camera adapter on XR2, Zoom 1x; the board's own clock, 2 ms steps; 20 kickflip attempts with Pico reset taps; iOS screen recording.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** reviewed archived Model1path/endpoint errors and Model2raw-versus-generated replay evidence; no new scoring, spend or rig use.
 - **Result:** both links are weak:Model1has endpoint/label mismatch; Model2loses a known working target and barely uses scene changes. Neither proves which model benefits more from data scale-up; whole-plan execution remains open loop.
 - **Decision:** direct Model2scale-up remains provisional. Recommend targeted Model1pilot first, then unchanged Model2on re-labelled existing footage if transfer improves; reserve most of US$22 pending that signal ([comparison](experiments/SCENE-SCALE-20261027.md)).
-
-## 2026-10-27 — Prepare same-design data scale-up (SCENE-SCALE-20261027)
-
-- **Ran:** inspected current v4/corpus/Modal runner and published rates; no paid job or rig touch.
-- **Result:** all68clips (~14min),254train/61validation already used; previous36epochs took610s. L4+4cores+16GiB ~US$1.12/hour; old two-job cap belongs to the completed pass. New footage location pending.
-- **Decision:** same network/loss, more distinct human play, preserve working baseline; proposed US$2preflight/16training/4overhead within requested US$22. Build/measure expanded data before scheduling spend ([proposal](experiments/SCENE-SCALE-20261027.md)).
