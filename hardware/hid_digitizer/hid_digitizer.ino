@@ -18,6 +18,10 @@
 //   TLOG              dump buffered RUN submission telemetry while idle (no logging in the timed loop)
 //                     TLOG_BEGIN n; TLOG rows; TLOG_END n overflow=0. Status 1 is SUCCESS_NOTIFY:
 //                     stack submission, NOT phone receipt. -1 means callback missing; -2 not ready.
+//   CLOG              dump the controller transmit-window log of the last RUN while idle: every change of
+//                     esp_ble_get_sendable_packets_num() (free controller buffers; a notify takes one, the
+//                     controller's packets-completed event returns it) from RUN until CLOG, with board micros()
+//                     -> CLOG_BEGIN n; CLOG <i> us=<t> window=<w>; CLOG_END n overflow=0
 //   CLOCK             CLOCK us=<board micros()> while idle, for host RTT clock brackets (no BLE send)
 //   CONN <min> <max> <latency> <timeout>   ask the phone again for connection parameters while idle (intervals in
 //                     1.25 ms units, timeout in 10 ms units) -> PARAMS request=1; the phone answers in a PARAMS line
@@ -30,6 +34,7 @@
 #include <BLE2902.h>
 #include <BLESecurity.h>
 #include <BLEServer.h>
+#include <esp_gatt_common_api.h>
 
 constexpr int kSlots = 3;
 constexpr int kContactBytes = 6;
@@ -83,6 +88,22 @@ constexpr int kTraceMax = kQueueMax + 2;
 static Submission submissions[kTraceMax];
 static int submissionCount = 0;
 static bool tracing = false, traceOverflow = false;
+// When the controller returns a report's buffer (on hand-off, on transmit or on the phone's acknowledgement)
+// decides whether playback can wait for delivery; log each window change from RUN until CLOG.
+struct Credit { uint32_t us; uint16_t window; };
+constexpr int kCreditMax = 2400;
+static Credit credits[kCreditMax];
+static int creditCount = 0;
+static bool creditTracing = false, creditOverflow = false;
+static uint16_t lastWindow = 0xFFFF;
+static void sampleCredits() {
+  if (!creditTracing) return;
+  const uint16_t w = esp_ble_get_sendable_packets_num();
+  if (w == lastWindow) return;
+  lastWindow = w;
+  if (creditCount < kCreditMax) credits[creditCount++] = {micros(), w};
+  else creditOverflow = true;
+}
 static volatile int notifyStatus = -1;
 static volatile uint32_t notifyCode = 0;
 
@@ -156,6 +177,7 @@ static bool sendFrame(uint32_t scheduledUs = 0) {
     input->notify();
   }
   uint32_t after = micros();
+  sampleCredits();
   const int status = notifyStatus;
   bool sent = status == BLECharacteristicCallbacks::SUCCESS_NOTIFY && ready() && !linkFault;
   if (tracing) {
@@ -230,6 +252,13 @@ static void handle(char *line) {
                                           ESP_BLE_PWR_TYPE_CONN_HDL1, ESP_BLE_PWR_TYPE_CONN_HDL2};
     for (esp_ble_power_type_t t : types) esp_ble_tx_power_set(t, static_cast<esp_power_level_t>(id));
     Serial.printf("TXP level=%d\n", static_cast<int>(esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_CONN_HDL0)));
+  } else if (strcmp(line, "CLOG") == 0) {
+    if (playing) { Serial.println("ERR busy"); return; }
+    creditTracing = false;
+    Serial.printf("CLOG_BEGIN %d\n", creditCount);
+    for (int i = 0; i < creditCount; ++i)
+      Serial.printf("CLOG %d us=%lu window=%u\n", i, static_cast<unsigned long>(credits[i].us), credits[i].window);
+    Serial.printf("CLOG_END %d overflow=%d\n", creditCount, creditOverflow);
   } else if (strcmp(line, "TLOG") == 0) {
     if (playing) { Serial.println("ERR busy"); return; }
     Serial.printf("TLOG_BEGIN %d\n", submissionCount);
@@ -274,6 +303,7 @@ static void handle(char *line) {
     }
     stepUs = step; playing = true; playPos = 0; lateMaxUs = 0; nextUs = micros();
     submissionCount = 0; traceOverflow = false; tracing = true;
+    creditCount = 0; creditOverflow = false; lastWindow = 0xFFFF; creditTracing = true; sampleCredits();
     Serial.println("OK");
   } else {
     Serial.println("ERR unknown");
@@ -316,6 +346,7 @@ void setup() {
 }
 
 void loop() {
+  sampleCredits();
   static char line[64];
   static size_t len = 0;
   static bool discard = false;

@@ -62,6 +62,9 @@ public:
   bool getNotifications() const { return notifications; }
 };
 
+inline uint16_t fakeWindow = 10;   // controller transmit window (esp_gatt_common_api.h)
+inline uint16_t esp_ble_get_sendable_packets_num() { return fakeWindow; }
+
 struct FakeReport { uint32_t timeUs; std::vector<uint8_t> bytes; };
 inline std::vector<FakeReport> fakeReports;
 inline int fakeNotifyStatus = BLECharacteristicCallbacks::SUCCESS_NOTIFY;

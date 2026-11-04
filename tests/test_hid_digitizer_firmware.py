@@ -18,7 +18,7 @@ def firmware(tmp_path_factory):
     compiler = shutil.which('clang++') or shutil.which('g++')
     assert compiler, 'native C++ compiler required for digitizer safety tests'
     stub = ROOT / 'tests/fixtures/hid_digitizer_native/ble_stubs.h'
-    for name in ('BLEDevice.h', 'BLEHIDDevice.h', 'BLE2902.h', 'BLESecurity.h', 'BLEServer.h'):
+    for name in ('BLEDevice.h', 'BLEHIDDevice.h', 'BLE2902.h', 'BLESecurity.h', 'BLEServer.h', 'esp_gatt_common_api.h'):
         (directory / name).write_text(f'#include "{stub}"\n')
     source = directory / 'sketch_test.cpp'
     source.write_text(r'''
@@ -146,6 +146,16 @@ int main(int argc, char **argv) {
     command("CONN 9 12 0 700"); assert(Serial.output.find("PARAMS request=1")!=std::string::npos && fakeReports.empty());
     auto before=Serial.output; command("CONN 9 12 0"); assert(Serial.output.substr(before.size())=="ERR conn\n");
     queueDown(); before=Serial.output; command("CONN 12 12 0 700"); assert(Serial.output.substr(before.size())=="ERR conn\n");
+  } else if (test==20) { // credit log: window changes from RUN are timestamped and dumped only while idle
+    fakeNowUs=2000000; queueDown(2); fakeWindow=9; loop();
+    fakeNowUs+=1500; fakeWindow=10; loop();
+    auto before=Serial.output; command("CLOG"); assert(Serial.output.substr(before.size())=="ERR busy\n");
+    for (int i=0; i<10; ++i) { fakeNowUs+=20000; loop(); }
+    command("CLOG");
+    assert(Serial.output.find("CLOG 0 us=2000000 window=10")!=std::string::npos);
+    assert(Serial.output.find("CLOG 1 us=2000000 window=9")!=std::string::npos);
+    assert(Serial.output.find("CLOG 2 us=2001507 window=10")!=std::string::npos);
+    assert(Serial.output.find("CLOG_END 3 overflow=0")!=std::string::npos);
   } else { assert(false); }
 }
 '''.replace('SKETCH_PATH', str(ROOT / 'hardware/hid_digitizer/hid_digitizer.ino')))
@@ -155,12 +165,12 @@ int main(int argc, char **argv) {
     return executable
 
 
-@pytest.mark.parametrize('scenario', range(20), ids=[
+@pytest.mark.parametrize('scenario', range(21), ids=[
     'owner-disconnect-cancel', 'upall-stops-playback', 'link-down', 'latched-link-fault',
     'timeout-before-due-frame', 'notify-error', 'missing-notify-status', 'legacy-terminal-lift',
     'scheduled-terminal-up', 'buffered-submission-telemetry', 'failed-terminal-lift',
     'no-live-command-interleaving', 'micros-wrap', 'live-notify-error', 'step-watchdog-cap', 'clock-no-ble-send',
-    'fault-during-warmup', 'millis-wrap-watchdog', 'tx-power', 'conn-params',
+    'fault-during-warmup', 'millis-wrap-watchdog', 'tx-power', 'conn-params', 'credit-log',
 ])
 def test_actual_firmware_safety_and_telemetry(firmware, scenario):
     subprocess.run([str(firmware), str(scenario)], check=True, capture_output=True)
