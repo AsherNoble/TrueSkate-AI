@@ -2,20 +2,22 @@
 
 Question: can XR2 supply wired live video while retaining Pico USB touches?
 Result: supported Lightning Ethernet ingredients exist; combined Pico/NIC operation and usable frame age are untested.
-Decision: retain XR2 and its camera adapter; use the existing powered hub with a compatible phone NIC and a Mac NIC.
-Next: obtain/borrow the two missing Ethernet adapters, then run a bounded enumeration/video/coexistence probe.
+Decision: retain XR2; keep rig CHU810 on Mac. Phone needs a separate hub or a tested multiport Lightning adapter.
+Next: obtain/borrow the phone hub and Ethernet adapters, then run a bounded enumeration/video/coexistence probe.
 Link: fresh phone frames → Model 2 → Pico executor → intended kickflip, without replacing the phone.
 
 Explore. Three parallel source-research threads, retained-video bandwidth analysis
 and read-only rig inventory. No phone gestures, wiring, recording, installation,
 service changes, firmware flash, purchases or training. Operator rejects a new
 USB-C phone and redirects the Wi-Fi probe to XR2 wired Ethernet. Operator confirms
-a powered USB hub is available and no Ethernet dongles are currently owned.
+a powered USB hub is owned and no Ethernet dongles are currently owned. Re-reading
+HID-USB-20261006 lines121–129 identifies it as Simplecom CHU810, already serving
+the rig. The earlier assumption that it was spare was wrong; it must stay on Mac.
 
 ## Recommended physical arrangement
 
 ```text
-XR2 Lightning → existing powered Apple camera adapter → powered USB hub
+XR2 Lightning → existing powered Lightning camera adapter → separate powered USB hub
                                                        ├─ Pico USB HID
                                                        └─ compatible USB-A Ethernet NIC
 Phone NIC → Ethernet LAN/switch → Mac Ethernet NIC → rig
@@ -26,7 +28,9 @@ Keep the camera adapter's Lightning charging input powered. The hub belongs to
 the phone for this test; its upstream data connection cannot also go to the Mac.
 Use downstream data ports, not charge-only sockets. Do not unplug the rig's active
 hub or join extra Pico power rails as a shortcut. Exact hub model/power capacity
-remains to inspect. A hub appearing on the Mac does not establish phone compatibility.
+remains to inspect for the phone-side unit. Existing camera-adapter brand is not
+established as Apple by the retained setup record; Apple's support establishes
+its own adapter's ingredients. A Mac-visible hub does not prove phone compatibility.
 
 [Apple's support list](https://support.apple.com/en-gb/111811) explicitly covers
 iPhone, USB hubs, Ethernet adapters and powered-hub/camera-adapter power options.
@@ -60,6 +64,13 @@ Do not buy either as a combined Ethernet/Pico solution.
 No manufacturer-verified integrated Lightning Ethernet + USB host + charging
 replacement was found in this search. Unverified three-in-one splitters remain
 test candidates, not established substitutes for the modular Apple route.
+
+## Buy-list check, 2026-11-05 ([inventory and smaller adapter alternatives](XR2-WIRED-PARTS-20261105.md))
+
+- Phone NIC: [genuine Apple A1277, refurbished, A$19](https://www.secondbyte.com.au/products/genuine-apple-usb-ethernet-adapter-a1277); public product JSON reports available.
+- Mac NIC: [TP-Link UE300C, A$22](https://www.umart.com.au/product/tp-link-usb-c-to-rj45-gigabit-ethernet-adapter-ue300c-58657); direct page reports post stock. Manufacturer lists macOS support; do not substitute it for the phone NIC.
+- Separate phone hub: [Simplecom CH345C, A$29](https://www.ple.com.au/products/678034/simplecom-ch345c-4-port-usb-30-hub-with-individual-switches-and-power-adapter); four data ports, includes5V3A supply, USB-A upstream option. Exact iPhone combination remains untested.
+- Total A$70 before shipping. Existing Ethernet cables are recorded in HID-USB-20261006; direct NIC-to-NIC link can avoid buying a router/switch. Preserve Mac default route; configure private phone link. No purchase made.
 
 ## What runs over the cable
 
@@ -132,7 +143,7 @@ If MJPEG remains slow despite headroom, compare the compressed source rather tha
 buying faster Ethernet blindly. Integrate Model2 only after output and observations
 coexist; calibrate their new timeline rather than importing BLE latency numbers.
 
-Recommendation: borrow or choose an exact supported phone NIC plus a Mac NIC,
-reuse the powered hub, and validate this wiring before committing to video software.
+Recommendation: retain CHU810 on the rig; obtain a separate powered phone hub and
+two NICs, then validate this wiring before committing to video software.
 Evidence: `SCENE-ROUTINE-20261102/xr2-wired-video/`; the INDEX identifies scratch
 research threads, bandwidth calculation and the earlier source arrays.

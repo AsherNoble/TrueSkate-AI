@@ -95,7 +95,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
 - **USB live hardware, open decision:** a direct3.3 V USB-UART bridge can command the
   existing Pico; Debug Probe adds SWD access. Live ingress needs bounded RX/USB scheduling ([audit](experiments/PICO-UART-SCHEDULER-AUDIT-20261105.md)); current replay has no UART loss measurement.
   Existing ESP32→UART is the no-purchase alternative; Pico W is the single-wireless option.
-  **XR2 wired Ethernet is the chosen investigation**; operator has a powered hub, no NICs.
+  **XR2 wired Ethernet is the chosen investigation**; keep CHU810 on rig; add phone USB/Ethernet branching plus Mac NIC.
   Phone-side compatible USB-A NIC plus Mac NIC can carry MJPEG/AirPlay or a screen broadcaster;
   coexistence/freshness untested ([wired plan](experiments/XR2-WIRED-VIDEO-20261105.md)). No new phone; preserve unshifted replay, defer7pt shift.
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same

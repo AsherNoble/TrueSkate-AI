@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Existing hub identified: CHU810 belongs to rig; separate phone hub needed (XR2-WIRED-VIDEO-20261105)
+
+- **Ran:** searched current/archived journals and research records; checked exact manufacturer specs and current retailer pages/product data.
+- **Result:** HID-USB records Simplecom CHU81010-port48W data hub, upstream reserved for rig, Ethernet cables already owned. Prior spare-hub assumption was wrong. A1277refurb19 + UE300C22 + poweredCH345C29 = A$70 before shipping.
+- **Decision:** keep CHU810 on rig; separate phone hub or tested dual-USB Lightning adapter. Operator links resolved: Sharllen integrated Ethernet/USB/HDMI, WASRUYI dual-USB+charge. Simultaneous Pico/Ethernet untested; no purchase. [Parts](experiments/XR2-WIRED-PARTS-20261105.md).
+
 ## 2026-11-05 — Retain XR2: wired Ethernet can share a phone hub with Pico, pending parts test (XR2-WIRED-VIDEO-20261105)
 
 - **Ran:** three parallel primary-source threads, read-only rig Ethernet/USB inventory, retained MJPEG payload calculation; no device or purchase actions.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** `chunk-01` on Modal L4 (120 epochs, 15 min); 2×5 live 6 s episodes on XR2 (settle 3 s, then 0.1 s).
 - **Result:** validation down F1 0.62 (precision 0.77, recall 0.52), position error 0.087 of the screen. Live: finger-down probability peaked 0.47, then 0.49–0.50 when play started during the post-reset camera settle; zero touches. Offline the same loop on validation clips touches at 0.96–0.99; a still training frame reaches only 0.42. Training clips: iPhone 11 with a maximally worn deck graphic, every clip starting mid-settle; XR2 shows the same graphic fresh.
 - **Decision:** operator repairs all three decks and records 100–200 fresh routines starting after the camera settles; retrain and rerun. Later, rotate the operator's few deck graphics like parks.
-
-## 2026-10-29 — Chunked Model 2 and a WDA-free live stack on XR2 (MODEL2-LIVE-TOUCH-20261029)
-
-- **Ran:** 60 fps USB capture (`scripts/ops/ioscap`), frame-only guard and stuck check, digitizer reset tap, per-frame touch-state dataset from 98 routines (79/19), chunked transformer Model 2, live player smoke runs with a 1-epoch checkpoint.
-- **Result:** command→visible 110–199 ms in the capture vs 209–338 ms in WDA's stream; 12 ms decisions on the rig; 3×6 s episodes ran 360/360 frames with no stops. Capture wedges XR2's WDA (agent restart kills True Skate); SSH-launched rig processes overshoot sleeps by ~150 ms. Guard is Workshop-only (11/13 other-park frames wrongly rejected).
-- **Decision:** live sessions stop the services agent and launch the player via `gui_run` after the capture; train `chunk-01` on Modal, then judge live episodes.
