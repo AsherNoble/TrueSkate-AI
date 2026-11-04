@@ -89,15 +89,15 @@ phone records the video, and the known gesture becomes the label.
   The rig CPU must keep up: a planner costing 42 ms a decision stalled the capture (up to
   48% repeated frames) and caused the "dead input" attempts; at 12–16 ms both are gone.
   Each attempt starts once the view is still after the reset, as in the demonstrations.
-  Timing (2026-11-04): iOS gives a 15 ms link; a quiet link wakes late, so a gesture's onset
+  Timing (2026-11-04): default link 15 ms (17.5 ms also accepted); a quiet link wakes late, so onset
   jitters ~75 ms and its start bunches up. Kept busy with no-finger frames, onset sd is ~7–11 ms
   (the 15 ms slot / 16.7 ms frame floor). Live play's sender keeps it busy; replays must too.
-  The board can play a queued gesture on its own clock (`LiveTouch.play`). Same pop, same
-  start: the game gives the same trick; pops that differ slightly in arrival give different tricks.
-  Delivery (phone logs): a 15 ms slot wait plus random 3–8% one-slot slips. Catch +30 ms helps,
-  but does not explain all failures. In 39 identical-command attempts, displayed flicks without
-  an inferred report gap land 24/25, with a gap 2/14. Glow remains a proxy for delivery;
-  the 15/17.5 ms comparison is running ([record](experiments/ESP32-FRAME-DELIVERY-20261104.md)).
+  The board plays queued gestures on its own clock (`LiveTouch.play`). Phone logs show a
+  15 ms slot wait plus random 3–8% one-slot slips. Catch +30 ms helps, but does not fix all failures.
+  Displayed flicks without inferred report gaps land 24/25; with gaps 2/14. A separate interleaved
+  run gives 9/20 upright at 15 ms vs 17/20 at 17.5 ms. This also changes the flick from 6 samples
+  to 4; glow is a proxy. Next isolate timing with identical samples before changing live Model 2
+  ([record](experiments/ESP32-FRAME-DELIVERY-20261104.md)).
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
   gestures through a WDA-shaped API, so Model 2 never knows which executor
   played. Its accuracy spec is ~2% of the screen (the outcome tolerance above).
@@ -145,13 +145,6 @@ phone records the video, and the known gesture becomes the label.
    operator, but on the XR the board comes round later, so a copied catch is early; a later
    catch takes 021 from 1/3 to 5/6. The catch must react to the board: Model 2 v2 is next.
 
-## Superseded: repeating WDA player (2026-10-18 tranche)
-
-- Timed whole-plan policy v4 over WDA: 15 plans / 76 requests in a 30-minute rig cap, zero
-  kickflips. The restored baseline landed a stationary Varial and two upright Pop shove-its
-  live, unforced. Replaced by the per-frame Model 2 above ([record](experiments/SCENE-PLAYER-20261018.md)).
-
 ## Parked
 - Linear scaling, simulation fitting, other parks, instrumented touch/Android and Pico accuracy.
-- Timing refinements unless failures point to them. The pop end-pause experiment
-  remains dropped by the operator (2026-10-16).
+- The pop end-pause experiment remains dropped by the operator (2026-10-16).
