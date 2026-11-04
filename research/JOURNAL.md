@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Pico live-video probe prepared; phone readiness/authentication pending (PICO-LIVE-VIDEO-20261105)
+
+- **Ran:** approved read-only rig preflight and bounded MJPEG logger synthetic socket check; no phone gestures, recordings, flashes or service changes.
+- **Result:** XR2 RemotePairing reachable; WDA/MJPEG unavailable, no active tunnel. Existing tunnel environment works but needs administrator authentication; phone/Pico topology unconfirmed.
+- **Decision:** release booking while awaiting setup; rebook and capture moving baseline after readiness. Logger passed fragmented/repeated/changed-frame smoke; no video freshness result yet. [Record](experiments/PICO-LIVE-VIDEO-20261105.md).
+
 ## 2026-11-05 — Pico wait/receive conflict confirmed as a live-integration hazard (PICO-UART-SCHEDULER-AUDIT-20261105)
 
 - **Ran:** retained kick-build metadata audit, pinned4.4.4 UART IRQ-handler tests and five host-native tests of actual unshifted replay send/loop code; no device actions.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** ESP32 re-flashed as a 3-contact BLE digitizer (layout from sakx7/iOSBleDigitizer); XR2 moving and held contacts, screenshots; 24 alternating BLE/WDA moving gestures timed in the MJPEG stream on one rig clock.
 - **Result:** Zoom off: no touches. Zoom on (1x): two moving contacts plus a held one appear at the commanded places, no cursor; spin hold turns the view. Command→visible touch BLE 250–338 ms vs WDA 307–449 ms (glow-detection upper bounds). Frames sent every ~10 ms; 100 ms auto-lift tested.
 - **Decision:** this is the executor for the Feb-2026 per-frame touch-state Model 2 (two fingers + spin); WDA keeps resets and recording.
-
-## 2026-10-29 — Routine policy: right structure, kickflip never lands (SCENE-ROUTINE-20261029)
-
-- **Ran:** Model 2 timed policy trained on 99 operator routines (3 pushes then kickflip); 15 clean live routines on XR1 after fixing act-path latency (`c6700e00`) and per-plan resets (`5118522d`).
-- **Result:** structure 15/15, kickflip landed 0/15 (all caught upside down). WDA stretched pop→flick to ~0.44 s vs planned 0.25 s; the plan has no mid-trick feedback.
-- **Decision:** rebuild Model 2 to the operator's Feb-2026 design: frames plus own touch states in, next frames' touch states out, re-decided every step.
