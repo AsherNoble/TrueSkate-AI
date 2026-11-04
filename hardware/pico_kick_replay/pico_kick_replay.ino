@@ -51,11 +51,15 @@ static uint16_t onGetReport(uint8_t id, hid_report_type_t type, uint8_t *buf, ui
 static void onSetReport(uint8_t, hid_report_type_t, uint8_t const *, uint16_t) {}
 
 // One finger (slot 0) is enough: the routine's gestures never overlap.
+// A lift is sent at the last down position: a lift reported elsewhere (e.g. 0, 0) reads as the finger sliding off
+// before release, so the reset button (fires on release) ignores it.
 static bool send(const Contact &c) {
   static bool wasDown = false;
+  static float lastX = 0, lastY = 0;
   uint8_t r[kSlots * 6 + 1] = {};
+  if (c.down) { lastX = c.x; lastY = c.y; }
   if (c.down || wasDown) {
-    uint16_t x = constrain(int(c.x * 10000), 0, 10000), y = constrain(int(c.y * 10000), 0, 10000);
+    uint16_t x = constrain(int(lastX * 10000), 0, 10000), y = constrain(int(lastY * 10000), 0, 10000);
     r[0] = c.down ? 0x03 : 0x02; r[1] = 0; r[2] = x & 0xFF; r[3] = x >> 8; r[4] = y & 0xFF; r[5] = y >> 8;
     r[kSlots * 6] = 1;
   }
