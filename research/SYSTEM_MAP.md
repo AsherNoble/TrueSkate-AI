@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-10-16. Read this page first: what we're building, how the parts
+Updated 2026-11-04 (executor audit; newer model work remains on codex/scene-policy). Read this page first: what we're building, how the parts
 connect, what's blocking and the decision in front of you. Numbers link to their
 records; `[unsure]` marks the unchecked; unmerged work is named in plain text.
 
@@ -31,6 +31,7 @@ phone records the video, and the known gesture becomes the label.
 | Gesture label time vs the visible trail | direct trick gestures timed by the rig clock sat −23 to +25 ms off their trail (10–90%), mostly a per-recording offset; the pilot's phone-timestamped touches sat −16 to +4 ms (middle half). No clear speed error once the trail's glow is allowed for ([journal](JOURNAL.md)) | Yes for trick gestures: admission re-times each gesture to its own trail. Speed-ups seen after bends, and pops whose trail stops ~10–20 pt short (about a quarter of pops), remain |
 | Back-to-back WDA gestures | the next starts at least ~0.25–0.3 s after the last ends, with ~100 ms jitter ([kickflip](experiments/KICKFLIP-REPEATABILITY-20261009.md)) | No, it's an XCTest limit. The Pico avoids it, and the kickflip lands anyway |
 | Pico USB mouse → touch | ≤32 µs board lateness at 3 ms reports; 1 ms unvalidated ([HID-USB](experiments/HID-USB-20261006.md)) | Timing yes; visible contact accuracy unproven |
+| ESP32 queued BLE digitizer (unmerged codex/scene-policy) | Warm board playback has ~11 ms visible-onset SD at 15 ms cadence despite 47–49 µs board lateness. Cadence sweeps also shortened the pop and omitted threshold non-crossers ([audit](experiments/ESP32-LATENCY-AUDIT-20261104.md)) | Predictable phone delivery remains open: test lift spacing and log notification errors before more cadence tuning; coordinate XR1 through RIG-BOARD.json |
 | Video capture | 30 fps for collection (33 ms per frame); 60 fps for diagnostics and curved v1 | Choice made |
 | Live frames for Model 2 (WDA's MJPEG stream) | tops out at 27–29 new frames a second whether asked for 30 or 60 fps, at half (414×896) or quarter (207×448) size; none stale (0 of 374 spans where the screen moved), and the 60 fps recording runs unaffected. A tap shows in the stream about as soon as in the recording, 0.11–0.16 s after WDA sends it ([journal](JOURNAL.md)) | Yes: ask for 30 fps at 25%; the live reader always takes the newest frame and drops any backlog |
 | What linear Model 1 sees | 32 frames over 2.3 s: one frame every ~73 ms | Too sparse for trick gestures ([check](JOURNAL.md)); tricks use every 60 Hz frame, as curved v1 does |

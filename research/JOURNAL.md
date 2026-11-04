@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-04 — ESP32 latency audit: onset spread survives; cadence trials changed the pop (SCENE-ROUTINE-20261102)
+
+- **Ran:** offline audit of determinism-xr1-board, run-7, and scene-policy firmware at f81d6921; no phone access.
+- **Result:** common-clock onset SD 11.3/10.9/15.0 ms at 15/20/30 ms. Final down samples stop at 105/100/90 ms of a 118 ms pop, then lift immediately. Only 13/2/2 of 14 reach y=.735; old duration statistics omit non-crossers. Notification errors are unchecked.
+- **Decision:** keep warm playback; propose a bounded lift-spacing comparison plus submission telemetry before more cadence sweeps. [Record](experiments/ESP32-LATENCY-AUDIT-20261104.md); coordinate with Claude via the rig booking board.
+
 ## 2026-11-01 — XR remote control recovered; instrumented XR1 retained
 
 - **Ran:** restored the stopped control service, reconnected XRs, enabled private Appium discovery; bounded Connect/Disconnect on both, no gestures or recordings.
