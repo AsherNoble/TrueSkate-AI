@@ -67,6 +67,14 @@ def reset_board(touch, reader, open_touch, sleep=time.sleep):
 
 
 SETTLE = dict(gap_s=.2, change=.5, still_s=.3, max_s=5.)   # start only once the view is still and the reset trail gone
+SETTLE_GLOW_SIZE = (207, 448)    # the live player's reference capture size for its 15-pixel threshold
+
+
+def settle_glow_pixels(rgb):
+    """Count orange pixels at the live reference size, independent of capture resolution."""
+    if (rgb.shape[1], rgb.shape[0]) != SETTLE_GLOW_SIZE:
+        rgb = cv2.resize(rgb, SETTLE_GLOW_SIZE, interpolation=cv2.INTER_AREA)
+    return glow_pixels(rgb)
 
 
 def wait_settled(reader, sleep=time.sleep, clock=time.monotonic):
@@ -78,7 +86,7 @@ def wait_settled(reader, sleep=time.sleep, clock=time.monotonic):
     while clock()-start < SETTLE['max_s']:
         now = clock(); f = reader.latest()[2]
         past = reader.since(now-SETTLE['gap_s']-.05)
-        quiet = bool(past) and frame_change(past[0][2], f) < SETTLE['change'] and glow_pixels(f) <= 15
+        quiet = bool(past) and frame_change(past[0][2], f) < SETTLE['change'] and settle_glow_pixels(f) <= 15
         still_from = (still_from or now) if quiet else None
         if still_from is not None and now-still_from >= SETTLE['still_s']:
             return round(now-start, 2)

@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-04 — Camera-settle glow cutoff used the wrong resolution (ESP32-CADENCE-CONTROL-20261104)
+
+- **Ran:** strict A/B/C preflight stopped before gameplay; one-reset, 20 s passive diagnostic; previous settle metadata audit; synthetic control checks.
+- **Result:** stationary scene has 18 orange pixels at 414×896 but 2 at 207×448. The cutoff 15 belongs to the live reference size. Previous best-effort runs continued after no settle in 33/39 and 36/40 attempts.
+- **Decision:** normalize the settle glow count to 207×448, retain threshold/motion/still-time limits; 22 tests pass. Restart identical-sample interval comparison in isolated staging. [Record](experiments/ESP32-CADENCE-CONTROL-20261104.md).
+
 ## 2026-11-04 — Displayed flick gaps predict failures (ESP32-FRAME-DELIVERY-20261104)
 
 - **Ran:** recovered Claude's 39 XR1/Workshop attempts and reproduced trail progress; completed its 40-attempt interleaved 15/17.5 ms comparison, same routine and catch +30 ms, no phone logging.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** approved free local head4+mixture repair, same315examples;10epochs/16.7s, training-only Varial anchor;30focused loader/repair checks pass.
 - **Result:** validation selects epoch0(NLL594.896,parent555.624). All7other candidates exact;2520/2520compile; restored WDA payloads exactly match landed raw Varial. No accepted gradient update.
 - **Decision:** retain original model; test restored-path baseline separately under normal live sampling. No cloud job or label change ([summary](evidence/SCENE-PLAYER-20261018/local-repair-summary-20261026.json)).
-
-## 2026-10-26 — Working raw Varial is lost by Model2 (SCENE-PLAYER-20261018)
-
-- **Ran:** exact training sequence003 versus its best-fit current head4; original kickflip control and four untried complete candidates, all calibrated.
-- **Result:** operator:raw stationary Varial lands, head4does not attempt a trick; control Kickflip lands. Head1lands Pop shove-it in saved replay;2/3/5flip halfway and land upside down.
-- **Decision:** approved free≤30minute local repair:restore head4from that training target, freeze encoder/other bodies including head1, train head4+mixture, validation selection. No paid job or label changes ([record](experiments/SCENE-PLAYER-20261018.md)).

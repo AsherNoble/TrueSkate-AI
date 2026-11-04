@@ -88,7 +88,7 @@ phone records the video, and the known gesture becomes the label.
   stream ~250–340 ms, ~50 ms sooner than WDA on the same measure. Pico/mouse parked.
   The rig CPU must keep up: a planner costing 42 ms a decision stalled the capture (up to
   48% repeated frames) and caused the "dead input" attempts; at 12–16 ms both are gone.
-  Each attempt starts once the view is still after the reset, as in the demonstrations.
+  Settling counts glow at its 207×448 reference size; a 414×896 capture otherwise counts fixed orange scenery as a lingering touch ([fix](experiments/ESP32-CADENCE-CONTROL-20261104.md)).
   Timing (2026-11-04): default link 15 ms (17.5 ms also accepted); a quiet link wakes late, so onset
   jitters ~75 ms and its start bunches up. Kept busy with no-finger frames, onset sd is ~7–11 ms
   (the 15 ms slot / 16.7 ms frame floor). Live play's sender keeps it busy; replays must too.
