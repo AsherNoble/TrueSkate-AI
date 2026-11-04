@@ -68,9 +68,9 @@ test candidates, not established substitutes for the modular Apple route.
 ## Buy-list check, 2026-11-05 ([inventory and smaller adapter alternatives](XR2-WIRED-PARTS-20261105.md))
 
 - Phone NIC: [genuine Apple A1277, refurbished, A$19](https://www.secondbyte.com.au/products/genuine-apple-usb-ethernet-adapter-a1277); public product JSON reports available.
-- Mac NIC: [TP-Link UE300C, A$22](https://www.umart.com.au/product/tp-link-usb-c-to-rj45-gigabit-ethernet-adapter-ue300c-58657); direct page reports post stock. Manufacturer lists macOS support; do not substitute it for the phone NIC.
+- Mac NIC: [USB-A TP-Link UE300, A$19](https://www.umart.com.au/product/tp-link-usb-3-0-10-100-1000-ethernet-adapter-ue300-33026); plugs into rig CHU810, preserving Mac charging/host ports. Store availability varies; not the phone NIC.
 - Separate phone hub: [Simplecom CH345C, A$29](https://www.ple.com.au/products/678034/simplecom-ch345c-4-port-usb-30-hub-with-individual-switches-and-power-adapter); four data ports, includes5V3A supply, USB-A upstream option. Exact iPhone combination remains untested.
-- Total A$70 before shipping. Existing Ethernet cables are recorded in HID-USB-20261006; direct NIC-to-NIC link can avoid buying a router/switch. Preserve Mac default route; configure private phone link. No purchase made.
+- Total A$67 before shipping. Existing Ethernet cables are recorded in HID-USB-20261006; direct NIC-to-NIC link can avoid buying a router/switch. Preserve Mac default route; configure private phone link. No purchase made.
 
 ## What runs over the cable
 

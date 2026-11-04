@@ -19,13 +19,17 @@ documents10 data ports,48W12V4A supply; six blue ports up to0.9A, four red up to
 and data. Its sole upstream stays on rig; charging a phone from a downstream port
 does not make that phone the USB host for the other ports.
 
+Mac has only two USB-C ports: one charging, the other CHU810 upstream. The prior
+UE300C recommendation did not fit this layout. Use a USB-A NIC through CHU810;
+no extra Mac port or USB-C splitter is required.
+
 ## Checked modular buy links
 
 - [Apple A1277 USB Ethernet, Second Byte](https://www.secondbyte.com.au/products/genuine-apple-usb-ethernet-adapter-a1277): A$19 refurbished, public `.js` product data reports available. Also [local eBay seller](https://www.ebay.com.au/itm/394939225191), A$19 used, returns accepted in checked listing. Apple's111811 supports Apple USB Ethernet through its camera adapter.
-- [Mac-side TP-Link UE300C, Umart](https://www.umart.com.au/product/tp-link-usb-c-to-rj45-gigabit-ethernet-adapter-ue300c-58657): direct page A$22, post stock. [Manufacturer](https://www.tp-link.com/au/home-networking/computer-accessory/ue300c/) lists Mac plug-and-play; revisions/chipsets vary, no phone-side substitution inferred.
+- [Mac-side USB-A TP-Link UE300, Umart](https://www.umart.com.au/product/tp-link-usb-3-0-10-100-1000-ethernet-adapter-ue300-33026): A$19 listed, availability varies by store. Connect to a spare CHU810 data port. [Manufacturer](https://www.tp-link.com/au/home-networking/computer-accessory/ue300/) lists Mac plug-and-play; no phone-side substitution inferred.
 - [Separate powered Simplecom CH345C, PLE](https://www.ple.com.au/products/678034/simplecom-ch345c-4-port-usb-30-hub-with-individual-switches-and-power-adapter): direct product A$29; [manufacturer](https://www.simplecom.com.au/simplecom-ch345c-superspeed-usb-a-and-usb-c-to-4-port-usb-3-0-hub-5gbps-individual-switches-and-power-adapter.html) confirms USB-A upstream option, four data ports and included5V3A supply. No explicit XR endorsement; combined setup needs a test.
 
-Modular subtotal A$70 before delivery, reusing current Lightning camera adapter
+Modular subtotal A$67 before delivery, reusing current Lightning camera adapter
 and Ethernet cable for direct phone-to-rig link. No router/switch purchase is
 intrinsically needed; configure a private direct link without changing Mac's
 existing Wi-Fi/default route. This is a test-parts recommendation, not measured

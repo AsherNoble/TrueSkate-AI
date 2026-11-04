@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Mac-side Ethernet must use rig hub: both USB-C ports occupied (XR2-WIRED-PARTS-20261105)
+
+- **Ran:** operator port-layout clarification and current USB-A UE300 manufacturer/retailer check.
+- **Result:** Mac has two USB-C ports: charging and CHU810 upstream. Previous UE300C buy recommendation did not fit. UE300 USB-A can connect via CHU810; listedA$19, stock varies.
+- **Decision:** replace Mac-side recommendation with USB-A UE300; preserve charging/hub, update parts/map. Modular subtotalA$67 before shipping; compact dual-USB optionA$38 plus Lightning adapter/shipping. No purchase.
+
 ## 2026-11-05 — Existing hub identified: CHU810 belongs to rig; separate phone hub needed (XR2-WIRED-VIDEO-20261105)
 
 - **Ran:** searched current/archived journals and research records; checked exact manufacturer specs and current retailer pages/product data.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** three capped L4 runs from chunk-01's data, all holding the board still 0.5–3 s before the first touch: A longer (232 epochs), B bigger (5.7M parameters), C plus strong colour/position changes (82 epochs, too slow). Offline closed-loop test: hold the frame before the operator's first touch still for 6 s.
 - **Result:** A best on validation (loss 0.569 vs 0.678, down F1 0.73 vs 0.62, position error 0.072 vs 0.087). But chunk-01 pushes from a settled still frame (19/19, after 1.7–2.9 s) while A pushes 1/19, B 0/19: with a random wait, the push probability spreads to 0.1–0.3 per decision and never crosses the 0.5 threshold. Live XR2 replay: A ≤0.28, chunk-01 ≤0.50 — the worn-deck mismatch stays the main live blocker.
 - **Decision:** keep A as the starting checkpoint. A human's wait before pushing is arbitrary, so start touches by sampling that probability instead of a fixed 0.5 threshold (proposal to operator). Fresh-deck clips are still needed.
-
-## 2026-10-29 — First trained chunked Model 2 live: never touches (MODEL2-LIVE-TOUCH-20261029)
-
-- **Ran:** `chunk-01` on Modal L4 (120 epochs, 15 min); 2×5 live 6 s episodes on XR2 (settle 3 s, then 0.1 s).
-- **Result:** validation down F1 0.62 (precision 0.77, recall 0.52), position error 0.087 of the screen. Live: finger-down probability peaked 0.47, then 0.49–0.50 when play started during the post-reset camera settle; zero touches. Offline the same loop on validation clips touches at 0.96–0.99; a still training frame reaches only 0.42. Training clips: iPhone 11 with a maximally worn deck graphic, every clip starting mid-settle; XR2 shows the same graphic fresh.
-- **Decision:** operator repairs all three decks and records 100–200 fresh routines starting after the camera settles; retrain and rerun. Later, rotate the operator's few deck graphics like parks.
