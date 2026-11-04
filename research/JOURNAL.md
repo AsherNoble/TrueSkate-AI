@@ -6,10 +6,10 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
-## 2026-11-04 — The game looks deterministic; Bluetooth bursts change the trick (SCENE-ROUTINE-20261102)
+## 2026-11-04 — The game looks deterministic; the trick follows small input differences (SCENE-ROUTINE-20261102)
 
 - **Ran:** the ESP32 now plays a queued gesture on its own clock (Q/RUN, 15 ms step, 0.3 s warm-up; `LiveTouch.play`). Same pop 29× on XR1 after reset + settle, 6 no-touch controls; tricks read by eye (the trick reader invented combos at 414×896).
-- **Result:** board timing exact (<0.1 ms late), but touch onset sd still 13.6 ms and 8/29 pops stall 2 frames then jump (iOS/radio delivers reports in a burst). Outcomes: nothing 16, OLLIE 5, FAKIE OLLIE 4, FS POP SHOVE-IT 2 landed / 2 failed. The 10 closest-input pairs got the same trick 9/10 (chance 34%); 3 of the 4 FAKIE OLLIEs and both failed shove-its were burst pops, while smooth pops gave nothing or OLLIE. No sign of engine noise: the trick follows the touch the phone actually received.
+- **Result:** board timing exact (<0.1 ms late), but touch onset sd still 13.6 ms and 8/29 pops' glow stalls 2 frames then jumps (later phone logs: that is how the game draws a new touch, not late delivery). Outcomes: nothing 16, OLLIE 5, FAKIE OLLIE 4, FS POP SHOVE-IT 2 landed / 2 failed. The 10 closest-input pairs got the same trick 9/10 (chance 34%); 3 of the 4 FAKIE OLLIEs and both failed shove-its were stall pops, while smooth pops gave nothing or OLLIE. No sign of engine noise: the trick follows what differs in the received touch, still unidentified.
 - **Decision:** treat True Skate as deterministic enough; the remaining spread is delivery. Playback steps of 20/30 ms (off the 15 ms slot) didn't help onset (sd 10.8/15.2 vs 11.0 ms; they also cut the pop's last samples, so their path timings don't count), so 15 ms stays; that's near the slot + frame floor (~6.5 ms). Next: move live Model 2 to board playback so rig load stops moving its timing.
 
 ## 2026-11-04 — The ESP32 doesn't repeat a gesture; a cold Bluetooth link is most of it (SCENE-ROUTINE-20261102)
