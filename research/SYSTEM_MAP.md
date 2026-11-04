@@ -15,8 +15,8 @@ intended trick lands through WDA or the robotic hand.
    design (your Feb-2026 plan): every 6 frames (100 ms) it reads those frames plus the
    touches it made, with up to ~30 s of earlier chunks, and outputs the next 6 frames'
    touch states (two fingers plus spin), timed to land ~170 ms ahead.
-4. An **executor** plays the touches: for live Model 2, the ESP32 as a Bluetooth
-   touchscreen fed every frame, with frames from the 60 fps USB capture; WDA for the
+4. An **executor** plays the touches: for live Model 2, a touchscreen board fed every frame
+   (USB Pico leads since 2026-11-05; ESP32 Bluetooth before), frames from the 60 fps USB capture; WDA for the
    older whole-plan policy and recordings. The robotic hand is built in the hardware repo.
 5. **Outcome:** did the intended trick land?
 
@@ -31,7 +31,7 @@ phone records the video, and the known gesture becomes the label.
 | Phone clock vs video clock | drifts about −1,900 ppm, one frame off after ~23 s ([ALIGN](experiments/ALIGN-20260913-wda-onset.md)) | Yes: start and end anchors; held-out middle checks land within ~6–25 ms ([length](experiments/LINEAR-LENGTH-20261003.md)) |
 | Gesture label time vs the visible trail | direct trick gestures timed by the rig clock sat −23 to +25 ms off their trail (10–90%), mostly a per-recording offset; the pilot's phone-timestamped touches sat −16 to +4 ms (middle half). No clear speed error once the trail's glow is allowed for ([journal](JOURNAL.md)) | Yes for trick gestures: admission re-times each gesture to its own trail. Speed-ups seen after bends, and pops whose trail stops ~10–20 pt short (about a quarter of pops), remain |
 | Back-to-back WDA gestures | the next starts at least ~0.25–0.3 s after the last ends, with ~100 ms jitter ([kickflip](experiments/KICKFLIP-REPEATABILITY-20261009.md)) | No, it's an XCTest limit. The Pico avoids it, and the kickflip lands anyway |
-| Pico USB mouse → touch | ≤32 µs board lateness at 3 ms reports; 1 ms unvalidated ([HID-USB](experiments/HID-USB-20261006.md)) | Timing yes; visible contact accuracy unproven |
+| Pico USB touchscreen (2026-11-05) | XR2 via powered Lightning camera adapter, Zoom 1x, ESP32's touch descriptor, 2 ms reports on the board's clock: kickflip replay 20/20 landed (16 KICKFLIP, 4 HARD FLIP that look like kickflips), resets 20/20 | Yes: no Bluetooth slips. Send each lift at the last down position (a lift at 0,0 reads as sliding off, so release-fired buttons like reset ignore it) |
 | Video capture | 30 fps for collection (33 ms per frame); 60 fps for diagnostics and curved v1 | Choice made |
 | Live frames for Model 2 | **60 fps USB capture** (`scripts/ops/ioscap`, 2026-10-29): 828×1792, a touch shows 110–199 ms (median 162) after the command, against 209–338 ms in WDA's 25–29 fps MJPEG stream. Starting it drops the phone's WDA connections, so live play takes frames from the capture and touches from the ESP32 | Use the capture for the per-frame Model 2; WDA's stream stays for the timed-plan policy |
 | What linear Model 1 sees | 32 frames over 2.3 s: one frame every ~73 ms | Too sparse for trick gestures ([check](JOURNAL.md)); tricks use every 60 Hz frame, as curved v1 does |
@@ -85,7 +85,7 @@ phone records the video, and the known gesture becomes the label.
   multi-touch digitizer, so the rig sends two fingers plus a held spin press as absolute
   positions every frame (`control/live_touch.py`, `hardware/hid_digitizer`). Needs XR2
   Zoom **on** at 1x and AssistiveTouch off; no cursor. Command to touch in the live
-  stream ~250–340 ms, ~50 ms sooner than WDA on the same measure. Pico/mouse parked.
+  stream ~250–340 ms, ~50 ms sooner than WDA on the same measure. Now second to the USB Pico (table above).
   The rig CPU must keep up: a planner costing 42 ms a decision stalled the capture (up to
   48% repeated frames) and caused the "dead input" attempts; at 12–16 ms both are gone.
   Settling counts glow at its 207×448 reference size; a 414×896 capture otherwise counts fixed orange scenery as a lingering touch ([fix](experiments/ESP32-CADENCE-CONTROL-20261104.md)).
@@ -148,5 +148,5 @@ phone records the video, and the known gesture becomes the label.
    catch takes 021 from 1/3 to 5/6. The catch must react to the board: Model 2 v2 is next.
 
 ## Parked
-- Linear scaling, simulation fitting, other parks, instrumented touch/Android and Pico accuracy.
+- Linear scaling, simulation fitting, other parks, instrumented touch/Android.
 - The pop end-pause experiment remains dropped by the operator (2026-10-16).
