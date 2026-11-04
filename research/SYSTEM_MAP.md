@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-11-02. The loop, blocker and next decision; numbers link to records.
+Updated 2026-11-04. The loop, blocker and next decision; numbers link to records.
 `[unsure]` marks unchecked findings; unmerged work is named explicitly.
 
 **North star: by 2026-11-20, a working version of the whole project, even a
@@ -94,8 +94,10 @@ phone records the video, and the known gesture becomes the label.
   (the 15 ms slot / 16.7 ms frame floor). Live play's sender keeps it busy; replays must too.
   The board can play a queued gesture on its own clock (`LiveTouch.play`). Same pop, same
   start: the game gives the same trick; pops that differ slightly in arrival give different tricks.
-  Delivery (phone logs): a 15 ms slot wait plus random 3–8% one-slot slips. The kickflip's catch lands
-  over ~+15 to +90 ms of shift (best +30), so a constant offset matters, not this jitter.
+  Delivery (phone logs): a 15 ms slot wait plus random 3–8% one-slot slips. Catch +30 ms helps,
+  but does not explain all failures. In 39 identical-command attempts, displayed flicks without
+  an inferred report gap land 24/25, with a gap 2/14. Glow remains a proxy for delivery;
+  the 15/17.5 ms comparison is running ([record](experiments/ESP32-FRAME-DELIVERY-20261104.md)).
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
   gestures through a WDA-shaped API, so Model 2 never knows which executor
   played. Its accuracy spec is ~2% of the screen (the outcome tolerance above).

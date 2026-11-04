@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-04 — Displayed flick gaps predict failures (ESP32-FRAME-DELIVERY-20261104)
+
+- **Ran:** recovered Claude's 39 XR1/Workshop attempts, same 15 ms board-played routine and catch +30 ms; reproduced the trail-progress analysis and varied report-index rounding.
+- **Result:** no inferred flick-report gap: 24/25 upright; gap: 2/14. All verdicts and probe times reproduced; rounding 0–0.4 leaves grouping unchanged. Rendered glow is a proxy, not delivery telemetry.
+- **Decision:** supersedes the earlier "visible delivery doesn't explain it" conclusion. Finish the existing interleaved 15/17.5 ms comparison; its resampling also changes the short flick. [Record](experiments/ESP32-FRAME-DELIVERY-20261104.md).
+
 ## 2026-11-04 — Same commands, ~55% landings: the spread isn't delivery we can see (SCENE-ROUTINE-20261102)
 
 - **Ran:** the best plan (021 + 031's catch, catch +30 ms) by board playback on XR1: 4 sessions unlogged (6, 6, 10, 40 attempts) and 40 with bluetoothd logged; a flick sweep (−30…+30 ms). Per attempt: game frame repeats, pre-start and pop-time frames, routine start phase vs the game's frames, slipped reports.
@@ -177,10 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** exact training sequence003 versus its best-fit current head4; original kickflip control and four untried complete candidates, all calibrated.
 - **Result:** operator:raw stationary Varial lands, head4does not attempt a trick; control Kickflip lands. Head1lands Pop shove-it in saved replay;2/3/5flip halfway and land upside down.
 - **Decision:** approved free≤30minute local repair:restore head4from that training target, freeze encoder/other bodies including head1, train head4+mixture, validation selection. No paid job or label changes ([record](experiments/SCENE-PLAYER-20261018.md)).
-
-## 2026-10-26 — Recover and continue paired target comparison (SCENE-PLAYER-20261018)
-
-- **Ran:** operator revoked blanket no-retry stops; fixed gap monitoring from actual input timestamp,82focused checks pass; paired target/output replay after independent guarded resets.
-- **Result:** both12gesture arms execute; inputs52/55ms, lateness35/39ms, calibration−0.8ms. Both operator-judged failed half-kickflips/upside down;186.4/240s charged. Initial failure retained.
-- **Decision:** diagnose/retry recoverable failures within authorized resources; safety guards stay. Target transfer from reset fails without learned drift; prepare proven candidate19control. WDAs healthy, Appium stopped ([record](experiments/SCENE-PLAYER-20261018.md)).
-
