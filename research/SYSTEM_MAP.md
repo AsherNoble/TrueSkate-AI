@@ -89,15 +89,16 @@ phone records the video, and the known gesture becomes the label.
   The rig CPU must keep up: a planner costing 42 ms a decision stalled the capture (up to
   48% repeated frames) and caused the "dead input" attempts; at 12–16 ms both are gone.
   Settling counts glow at its 207×448 reference size; a 414×896 capture otherwise counts fixed orange scenery as a lingering touch ([fix](experiments/ESP32-CADENCE-CONTROL-20261104.md)).
-  Timing (2026-11-04): default link 15 ms (17.5 ms also accepted); a quiet link wakes late, so onset
-  jitters ~75 ms and its start bunches up. Kept busy with no-finger frames, onset sd is ~7–11 ms
-  (the 15 ms slot / 16.7 ms frame floor). Live play's sender keeps it busy; replays must too.
-  The board plays queued gestures on its own clock (`LiveTouch.play`). Phone logs show a
-  15 ms slot wait plus random 3–8% one-slot slips. Catch +30 ms helps, but does not fix all failures.
-  Displayed flicks without inferred report gaps land 24/25; with gaps 2/14. A separate interleaved
-  run gives 9/20 upright at 15 ms vs 17/20 at 17.5 ms. This also changes the flick from 6 samples
-  to 4; glow is a proxy. Next isolate timing with identical samples before changing live Model 2
-  ([record](experiments/ESP32-FRAME-DELIVERY-20261104.md)).
+  Timing (2026-11-04): the game reads one touch per 16.7 ms frame. On a 15 ms link, about every 150 ms
+  two reports land in one frame, so the flick jumps a sample: identical commands then land about half
+  the time. **A 17.5 ms link (board requests min = max = 17.5 ms; iOS grants it) never puts two reports in a
+  frame: 12/12 landed vs 3/12 at 15 ms, and 8/12 with the same samples over the 15 ms link** (29/32 over two runs).
+  Keep the link busy (a quiet link wakes late), play on the board's clock (`LiveTouch.play`), and step at the
+  link interval ([record](experiments/ESP32-CADENCE-CONTROL-20261104.md)). Not yet the default; live Model 2's
+  sender still runs at 15 ms frames.
+  Sync: command → visible moving trail is 71–79 ms on a warm link (pushes, pop, flick alike; touch-down glow
+  fades in, 65–180 ms). Labels are moving-trail times, but the live player sends touches 160 ms early (a cold,
+  touch-down-glow figure), so live touches likely land ~85 ms early `[unsure]`: recalibrate before the next live run.
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
   gestures through a WDA-shaped API, so Model 2 never knows which executor
   played. Its accuracy spec is ~2% of the screen (the outcome tolerance above).

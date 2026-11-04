@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-04 — A 17.5 ms Bluetooth link makes the kickflip repeatable: 12/12 vs 3/12 (ESP32-CADENCE-CONTROL-20261104)
+
+- **Ran:** A/B/C on XR1, 12 each, interleaved: A 15 ms board step/15 ms link; B 17.5 ms step/15 ms link; C the same bytes as B over a 17.5 ms link. Codex's run stopped at attempt 13 on a one-frame guard false alarm; resumed 13–35 unchanged. Plus trail-delay check per gesture (39 attempts).
+- **Result:** landed A 3/12, B 8/12, C 12/12; all 10 displayed flick skips in A/B failed. Command → moving trail 71–79 ms for pushes, pop and flick alike (touch-down glow 65–180 ms).
+- **Decision:** the 15 ms link vs 16.7 ms frame beat was the dice. Make 17.5 ms link + step the ESP32 default; measure the live path at 17.5 ms and recalibrate the live player's 160 ms lead (likely ~85 ms too early).
+
 ## 2026-11-04 — Camera-settle glow cutoff used the wrong resolution (ESP32-CADENCE-CONTROL-20261104)
 
 - **Ran:** strict A/B/C preflight stopped before gameplay; one-reset, 20 s passive diagnostic; previous settle metadata audit; synthetic control checks.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** restored epoch0 with fresh live frames and ordinary mixture sampling; later six finite sessions;1062repository checks pass/two skipped (20loopback checks rerun with permission).
 - **Result:** operator confirms stationary Varial from head4; head2half-heelflip fails. Head1lands Pop shove-it with forced diagnostic choice; that remains separate. One later stream gap aborts; two completed recordings fail video calibration.
 - **Decision:** retain parent and restored baseline separately. Use operator's discretionary extra time for bounded600s temperature4complete-candidate sampling, raw/effective probabilities retained; no cloud training.
-
-## 2026-10-26 — Local repair selects restored initialization (SCENE-PLAYER-20261018)
-
-- **Ran:** approved free local head4+mixture repair, same315examples;10epochs/16.7s, training-only Varial anchor;30focused loader/repair checks pass.
-- **Result:** validation selects epoch0(NLL594.896,parent555.624). All7other candidates exact;2520/2520compile; restored WDA payloads exactly match landed raw Varial. No accepted gradient update.
-- **Decision:** retain original model; test restored-path baseline separately under normal live sampling. No cloud job or label change ([summary](evidence/SCENE-PLAYER-20261018/local-repair-summary-20261026.json)).

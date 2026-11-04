@@ -1,9 +1,9 @@
 # ESP32-CADENCE-CONTROL-20261104
 
 Question: did the slower playback help through Bluetooth cadence or changed touch samples?
-Result so far: the first strict preflight exposed a resolution bug in camera settling; fixed and tested, controlled run under way.
-Decision: preserve identical samples for the interval comparison; do not infer packet loss from a displayed gap.
-Next step: finish A/B/C, then follow the factor that changes the outcome.
+Result: the link interval decides it. Landed A 3/12, B 8/12, C 12/12; every displayed flick skip in A and B failed (0/10).
+Decision: make the 17.5 ms link plus a 17.5 ms board step the ESP32 default for replays and live Model 2.
+Next step: measure the live (rig-sent) path's trail delay at 17.5 ms, recalibrate the player's 160 ms lead, then a live run.
 Link: executor → game outcome; separate delivery faults from Model 2's decisions.
 
 Explore. The operator explicitly requested continued research and useful parallel
@@ -95,3 +95,23 @@ runners, launchers, source snapshot, metadata, raw frames and analysis outputs.
 Laptop audit folders are `flick-gap-audit/`, `delivery-research/` and
 `delivery-control-design/` under the same evidence ID. Temporary working copies
 remain in this worktree's `tmp/` until the branch merges.
+
+## Result (36/36 attempts, 2026-11-04)
+
+Attempts 0–12 ran in `kick-frames-4/`. A one-frame false "gameplay not visible" stop after
+attempt 12 (that frame and the screen afterwards pass the same guard) ended it. The same
+runner resumed attempts 13–35 in `kick-frames-4b/` with the same order, payloads and guard.
+Every 17.5/15 ms request was granted and logged; cleanup restored 15 ms.
+
+| Condition | Landed (upright check) | Displayed flick skip: landed | No skip: landed |
+|---|---:|---:|---:|
+| A 15/15 | 3/12 | 0/7 | 3/5 |
+| B 17.5 board / 15 link | 8/12 | 0/3 | 8/9 |
+| C 17.5 / 17.5 | **12/12** | 1/1 (likely a misread) | 11/11 |
+
+C beats A (Fisher p < 0.001) and B, whose command bytes are identical (p ≈ 0.09 alone;
+with the earlier run, 17.5 ms totals 29/32 vs 12/32 at 15 ms). Fewer samples (B) reduce
+the skips, and the 17.5 ms link removes them. This fits the beat mechanism: a link slower
+than the 16.7 ms frame never delivers two reports into one frame, while 15 ms does every ~150 ms.
+Skips come from trail progress (`kick_recv.py`/`kick_pattern.py`, Claude scratch copied to
+`SCENE-ROUTINE-20261102/esp32-trace/`), a rendered proxy for what the game read.
