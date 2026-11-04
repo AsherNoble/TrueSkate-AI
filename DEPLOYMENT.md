@@ -36,6 +36,16 @@ before collecting. The tunnel daemon must be reachable before recording.
 Keep segments at one minute. Service templates live in `scripts/ops`;
 the pre-migration installed definitions are preserved in ARCH-004.
 
+## Sharing the rig between agent sessions
+
+Claude and Codex sessions book the rig in `/Users/training-server/Desktop/RIG-BOARD.json`
+(not in Git). Read it before any phone or service work. `now` says who holds the rig
+and what may run alongside; `requests` holds bookings (`who`, `need`, `exclusive`,
+`minutes`, `earliest`, `status`: pending, granted, scheduled, running, done). Edit only
+your own entries, write times in UTC with Sydney time in brackets, and set `done` when
+you release. Heavy or timing-critical work also holds
+`trueskate-ai-runtime/tmp/RIG-BUSY-curved-recording`; nothing else runs while it exists.
+
 ## Deploy a committed revision
 
 1. Check the current SHA, tracked/untracked source changes, active jobs, USB,
