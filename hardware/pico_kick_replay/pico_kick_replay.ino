@@ -2,7 +2,8 @@
 // Question: with touches reported every 2 ms over USB (no 15/17.5 ms Bluetooth cadence), does an identical
 // kickflip land every time? Plays routine 021 with 031's catch +30 ms (SCENE-ROUTINE-20261029 replay-swap-021c031,
 // the plan the XR1 Bluetooth runs used) ATTEMPTS times: reset tap, 5.5 s settle, routine, 6 s to judge, then stops
-// until a power cycle. Same descriptor/report layout as hardware/hid_digitizer; iOS needs Zoom on (1x).
+// until a power cycle. Odd attempts send the flick 7.3 pt across its path (2.0 pt left, 7.0 pt down): its trail
+// drew that far above the command on XR2 (pico-usb-6), so this puts the trail on the labelled line. Same descriptor/report layout as hardware/hid_digitizer; iOS needs Zoom on (1x).
 // LED: slow blinks = 8 s lead; on = routine playing; short blink per attempt boundary; solid = done;
 // double blinks = host lost (aborted, contacts never re-pressed).
 #include <Adafruit_TinyUSB.h>
@@ -70,14 +71,16 @@ static bool send(const Contact &c) {
   return true;
 }
 
+static float flickDx = 0, flickDy = 0;   // added to the flick (kRoutine[4]) only
 static Contact at(uint32_t ms) {
   for (const Gesture &g : kRoutine) {
+    const float dx = &g == &kRoutine[4] ? flickDx : 0, dy = &g == &kRoutine[4] ? flickDy : 0;
     if (ms < g.onset || ms > uint32_t(g.onset + g.t[g.n - 1])) continue;
     uint32_t rel = ms - g.onset;
     for (int i = 0; i + 1 < g.n; ++i)
       if (rel <= g.t[i + 1]) {
         float f = g.t[i + 1] > g.t[i] ? float(rel - g.t[i]) / (g.t[i + 1] - g.t[i]) : 1.f;
-        return {true, g.x[i] + (g.x[i + 1] - g.x[i]) * f, g.y[i] + (g.y[i + 1] - g.y[i]) * f};
+        return {true, g.x[i] + (g.x[i + 1] - g.x[i]) * f + dx, g.y[i] + (g.y[i + 1] - g.y[i]) * f + dy};
       }
   }
   return {false, 0, 0};
@@ -118,6 +121,7 @@ void loop() {
   for (const Gesture &g : kRoutine) end = max(end, uint32_t(g.onset + g.t[g.n - 1]));
   for (int a = 0; a < kAttempts && !failed; ++a) {
     blink(1, 80);
+    flickDx = a % 2 ? -2.0f / 414 : 0; flickDy = a % 2 ? 7.0f / 896 : 0;
     if (!hold(kReset, 100) || !hold(up, 300) || !hold(kReset, 100) || !hold(up, kSettleMs)) break;   // reset tap twice, then settle
     digitalWrite(LED_BUILTIN, HIGH);
     uint32_t t0 = millis(), next = t0;
