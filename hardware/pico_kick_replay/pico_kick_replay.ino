@@ -3,7 +3,8 @@
 // kickflip land every time? Plays routine 021 with 031's catch +30 ms (SCENE-ROUTINE-20261029 replay-swap-021c031,
 // the plan the XR1 Bluetooth runs used) ATTEMPTS times: reset tap, 5.5 s settle, routine, 6 s to judge, then stops
 // until a power cycle. Odd attempts send the flick 7.3 pt across its path (2.0 pt left, 7.0 pt down): its trail
-// drew that far above the command on XR2 (pico-usb-6), so this puts the trail on the labelled line. Same descriptor/report layout as hardware/hid_digitizer; iOS needs Zoom on (1x).
+// drew that far above the command on XR2 (pico-usb-6), so this puts the trail on the labelled line.
+// Same descriptor/report layout as hardware/hid_digitizer; iOS needs Zoom on (1x).
 // LED: slow blinks = 8 s lead; on = routine playing; short blink per attempt boundary; solid = done;
 // double blinks = host lost (aborted, contacts never re-pressed).
 #include <Adafruit_TinyUSB.h>
