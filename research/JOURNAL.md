@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Retain XR2: wired Ethernet can share a phone hub with Pico, pending parts test (XR2-WIRED-VIDEO-20261105)
+
+- **Ran:** three parallel primary-source threads, read-only rig Ethernet/USB inventory, retained MJPEG payload calculation; no device or purchase actions.
+- **Result:** Apple supports Lightning iPhone hubs/selected NICs; full Pico+NIC setup untested. Prior MJPEG used~22.5/6.9Mbps at~28fps. AirPlay can use Ethernet; existing screen apps avoid custom-build-first, but buffering/overlays remain.
+- **Decision:** user retains XR2 and has powered hub, no NICs. Choose compatible phone NIC plus Mac NIC, then bounded coexistence/video check. Belkin Lightning Ethernet-only adapter loses Pico; no purchase or new phone. [Record](experiments/XR2-WIRED-VIDEO-20261105.md).
+
 ## 2026-11-05 — Pico live-video probe prepared; phone readiness/authentication pending (PICO-LIVE-VIDEO-20261105)
 
 - **Ran:** approved read-only rig preflight and bounded MJPEG logger synthetic socket check; no phone gestures, recordings, flashes or service changes.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** 60 fps USB capture (`scripts/ops/ioscap`), frame-only guard and stuck check, digitizer reset tap, per-frame touch-state dataset from 98 routines (79/19), chunked transformer Model 2, live player smoke runs with a 1-epoch checkpoint.
 - **Result:** command→visible 110–199 ms in the capture vs 209–338 ms in WDA's stream; 12 ms decisions on the rig; 3×6 s episodes ran 360/360 frames with no stops. Capture wedges XR2's WDA (agent restart kills True Skate); SSH-launched rig processes overshoot sleeps by ~150 ms. Guard is Workshop-only (11/13 other-park frames wrongly rejected).
 - **Decision:** live sessions stop the services agent and launch the player via `gui_run` after the capture; train `chunk-01` on Modal, then judge live episodes.
-
-## 2026-10-29 — Live multi-touch executor: ESP32 as a Bluetooth touchscreen (MODEL2-LIVE-TOUCH-20261029)
-
-- **Ran:** ESP32 re-flashed as a 3-contact BLE digitizer (layout from sakx7/iOSBleDigitizer); XR2 moving and held contacts, screenshots; 24 alternating BLE/WDA moving gestures timed in the MJPEG stream on one rig clock.
-- **Result:** Zoom off: no touches. Zoom on (1x): two moving contacts plus a held one appear at the commanded places, no cursor; spin hold turns the view. Command→visible touch BLE 250–338 ms vs WDA 307–449 ms (glow-detection upper bounds). Frames sent every ~10 ms; 100 ms auto-lift tested.
-- **Decision:** this is the executor for the Feb-2026 per-frame touch-state Model 2 (two fingers + spin); WDA keeps resets and recording.

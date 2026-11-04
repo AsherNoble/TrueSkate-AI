@@ -12,6 +12,8 @@ Operator approved the bounded existing-hardware video probe on 2026-11-05.
 Start with MJPEG alongside Pico; compare AirPlay if necessary. Collection stays
 off. No purchases, paid training, firmware flashing or healthy WDA restart/build.
 Existing held Model 2 integration changes are outside this first probe.
+Operator subsequently redirected this to [XR2 wired Ethernet](XR2-WIRED-VIDEO-20261105.md);
+Wi-Fi probe is deferred. Powered hub available; Ethernet adapters still missing.
 
 ## Preflight, around 23:25–23:30 UTC on 2026-11-04
 
