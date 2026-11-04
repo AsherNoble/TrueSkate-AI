@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-04 — Live path at 17.5 ms: lead ~85–90 ms, and the board must time the frames (ESP32-CADENCE-CONTROL-20261104)
+
+- **Ran:** 20 interleaved kickflips on XR1 over a held 17.5 ms link: board playback vs rig-sent frames (the live player's way).
+- **Result:** board 6/10, rig-sent 3/10 (flick skips 3 vs 6, all failed; rig loop up to 15–39 ms late). Command → moving trail 81–89 ms (board), 86–91 ms (rig). Board playback at 17.5 ms totals 35/42 across three runs; leftover skips fit random slips.
+- **Decision:** live Model 2: 17.5 ms link, board-timed streaming, lead ~85–90 ms instead of 160 ms. Slips (~1 flick in 5) remain the next limit.
+
 ## 2026-11-04 — A 17.5 ms Bluetooth link makes the kickflip repeatable: 12/12 vs 3/12 (ESP32-CADENCE-CONTROL-20261104)
 
 - **Ran:** A/B/C on XR1, 12 each, interleaved: A 15 ms board step/15 ms link; B 17.5 ms step/15 ms link; C the same bytes as B over a 17.5 ms link. Codex's run stopped at attempt 13 on a one-frame guard false alarm; resumed 13–35 unchanged. Plus trail-delay check per gesture (39 attempts).
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** six finite recordings using restored epoch0, temperature4complete-candidate sampling; gestures unchanged, raw/effective probabilities retained, no forced head or cloud.
 - **Result:**34plans/253requests,19pauses, all six calibrate. Head1review:two failures/two shove-it descriptions with upright landing unconfirmed; acceptance ages55–177ms, unplanned lateness11–107ms. Follow-up1727.43/1800s, prior1200sledger snapshot retained.
 - **Decision:** confirm upright landing in11/000and005 before claiming a second unforced trick. Appium stopped, both WDAhealthy/recorders idle; preserve restored baseline separately from parent ([summary](evidence/SCENE-PLAYER-20261018/live-baseline-summary-20261026.json)).
-
-## 2026-10-26 — Restored baseline lands live Varial (SCENE-PLAYER-20261018)
-
-- **Ran:** restored epoch0 with fresh live frames and ordinary mixture sampling; later six finite sessions;1062repository checks pass/two skipped (20loopback checks rerun with permission).
-- **Result:** operator confirms stationary Varial from head4; head2half-heelflip fails. Head1lands Pop shove-it with forced diagnostic choice; that remains separate. One later stream gap aborts; two completed recordings fail video calibration.
-- **Decision:** retain parent and restored baseline separately. Use operator's discretionary extra time for bounded600s temperature4complete-candidate sampling, raw/effective probabilities retained; no cloud training.

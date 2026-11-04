@@ -115,3 +115,19 @@ the skips, and the 17.5 ms link removes them. This fits the beat mechanism: a li
 than the 16.7 ms frame never delivers two reports into one frame, while 15 ms does every ~150 ms.
 Skips come from trail progress (`kick_recv.py`/`kick_pattern.py`, Claude scratch copied to
 `SCENE-ROUTINE-20261102/esp32-trace/`), a rendered proxy for what the game read.
+
+## Follow-up: live path at 17.5 ms (`kick-frames-5/`, 20 attempts, interleaved)
+
+Same routine over a 17.5 ms link held throughout (bridge log): board playback vs the rig sending
+each frame itself at 17.5 ms, as the live player does.
+
+| Path | Landed | Flick skip: landed | Command → moving trail (median, push/pop/flick) |
+|---|---:|---:|---|
+| Board clock | 6/10 | 0/3 | 81 / 81 / 89 ms |
+| Rig-sent frames (loop up to 15–39 ms late) | 3/10 | 0/6 | 91 / 88 / 86 ms |
+
+Board playback at 17.5 ms now totals 35/42 over three runs; its remaining skips (7/42 flicks) fit
+the random one-slot slips (3–8% per report, ~20% of 4-report flicks). Rig-timed frames add
+their own jitter and skip twice as often. So live Model 2 needs the board to time its frames
+(the rig streams states a little ahead; the board plays them on its clock), and its command
+lead should be ~85–90 ms, not 160 ms.

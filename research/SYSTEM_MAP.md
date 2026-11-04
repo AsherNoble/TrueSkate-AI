@@ -92,13 +92,14 @@ phone records the video, and the known gesture becomes the label.
   Timing (2026-11-04): the game reads one touch per 16.7 ms frame. On a 15 ms link, about every 150 ms
   two reports land in one frame, so the flick jumps a sample: identical commands then land about half
   the time. **A 17.5 ms link (board requests min = max = 17.5 ms; iOS grants it) never puts two reports in a
-  frame: 12/12 landed vs 3/12 at 15 ms, and 8/12 with the same samples over the 15 ms link** (29/32 over two runs).
+  frame: 12/12 landed vs 3/12 at 15 ms, and 8/12 with the same samples over the 15 ms link** (board playback 35/42
+  over three runs; leftover flick skips fit the random slips). Rig-timed frames, as live play sends them, land 3/10.
   Keep the link busy (a quiet link wakes late), play on the board's clock (`LiveTouch.play`), and step at the
   link interval ([record](experiments/ESP32-CADENCE-CONTROL-20261104.md)). Not yet the default; live Model 2's
   sender still runs at 15 ms frames.
-  Sync: command → visible moving trail is 71–79 ms on a warm link (pushes, pop, flick alike; touch-down glow
+  Sync: command → visible moving trail is 71–79 ms on a warm 15 ms link (81–91 ms at 17.5 ms) (pushes, pop, flick alike; touch-down glow
   fades in, 65–180 ms). Labels are moving-trail times, but the live player sends touches 160 ms early (a cold,
-  touch-down-glow figure), so live touches likely land ~85 ms early `[unsure]`: recalibrate before the next live run.
+  touch-down-glow figure), so live touches likely land ~70 ms early `[unsure]`: use ~85–90 ms and board-timed frames.
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
   gestures through a WDA-shaped API, so Model 2 never knows which executor
   played. Its accuracy spec is ~2% of the screen (the outcome tolerance above).
