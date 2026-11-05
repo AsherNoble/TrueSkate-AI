@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Model2 execution/history audit identifies work independent of Ethernet parts (MODEL2-EXECUTION-CONTRACT-20261105)
+
+- **Ran:** actual player/runner/flow source audit, unchanged Timeline synthetic replacement probe and retained live14/15 timing recalculation; no model or rig actions.
+- **Result:** live12 means12 new states after10-prefix; current160ms compensation leaves23.333ms ideal first-state budget versus35.149ms inferencep95 (1214logs). Source identities are overwritten; mutable forecast can disagree with sender-selected history. Not a measured phone failure.
+- **Decision:** propose0.5–1 offline day queue/trace/ledger and fault checks before Pico streaming; preserve checkpoints/replay and held lead changes, no spend. [Record](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md).
+
 ## 2026-11-05 — Mac-side Ethernet must use rig hub: both USB-C ports occupied (XR2-WIRED-PARTS-20261105)
 
 - **Ran:** operator port-layout clarification and current USB-A UE300 manufacturer/retailer check.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** `chunk-03`, A's settings without the still-start hold (L4, 40 min cap; last October credit). Same offline still and live-replay tests, plus a still frame from XR1 after its deck repair.
 - **Result:** best epoch 110 (overfits after): validation loss 0.668, down F1 0.69, position error 0.087 — worse than A (0.569), so the hold also regularised. But it pushes from a settled still frame 19/19 (0.6–2.9 s), reaches 0.59–0.69 on all 10 recorded XR2 episodes (chunk-01 ≤0.50, A ≤0.28) and pushes at 1.7 s on the XR1 still frame. October Modal spend ~US$30 of the free 30.
 - **Decision:** chunk-03 is the live candidate; run it on XR2 when it is reconnected (digitizer is paired to XR2). Fresh-deck clips remain the real fix; train them from scratch without the hold, or with a fixed hold.
-
-## 2026-10-31 — Still-start augmentation: better validation, never pushes from stillness (SCENE-ROUTINE-20261029)
-
-- **Ran:** three capped L4 runs from chunk-01's data, all holding the board still 0.5–3 s before the first touch: A longer (232 epochs), B bigger (5.7M parameters), C plus strong colour/position changes (82 epochs, too slow). Offline closed-loop test: hold the frame before the operator's first touch still for 6 s.
-- **Result:** A best on validation (loss 0.569 vs 0.678, down F1 0.73 vs 0.62, position error 0.072 vs 0.087). But chunk-01 pushes from a settled still frame (19/19, after 1.7–2.9 s) while A pushes 1/19, B 0/19: with a random wait, the push probability spreads to 0.1–0.3 per decision and never crosses the 0.5 threshold. Live XR2 replay: A ≤0.28, chunk-01 ≤0.50 — the worn-deck mismatch stays the main live blocker.
-- **Decision:** keep A as the starting checkpoint. A human's wait before pushing is arbitrary, so start touches by sampling that probability instead of a fixed 0.5 threshold (proposal to operator). Fresh-deck clips are still needed.

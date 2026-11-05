@@ -67,7 +67,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   committed frames (`flow`; plan-07/08). The older GRU wrote plans frame by frame and,
   handed its previous frame, learned to copy it (plan-06 never lifted its pop). A held
   finger plans offsets from where it is (`flow_relative`). Every 3 frames it re-plans;
-  live plays the first 12 frames. Options: attempt outcome as input, frames of random
+  live uses12 NEW frames after the10-prefix frames. Options: attempt outcome as input, frames of random
   chunks blanked in training (`blank`, so it counts its own pushes). plan-08: offline
   pop/flick/catch 29/22/28 of 29, smooth; live 3 pushes and a rough pop + flick, still
   sporadic (consecutive plans disagree on 14–20% of frames), 28–33 ms a decision.
@@ -90,8 +90,8 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   clock. Cadence/coalescing is a plausible mechanism; game input handling and an
   absolute Bluetooth reliability ceiling are unproven ([record](experiments/ESP32-CADENCE-CONTROL-20261104.md)).
   Sync: command → moving-trail **capture arrival** is 71–79 ms at15 ms, 81–91 ms
-  at17.5 ms. This is not a USB calibration or full reactive latency. Current Model 2
-  still uses160 ms; its timing/history contract needs an offline audit before changing it.
+  at17.5 ms. Not USB calibration/full reactive latency. Current160ms leaves23ms first-state budget versus35ms inference p95;
+  source times are overwritten and history is mutable predictions. Offline execution contract is next ([audit](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md)).
 - **USB live hardware, open decision:** a direct3.3 V USB-UART bridge can command the
   existing Pico; Debug Probe adds SWD access. Live ingress needs bounded RX/USB scheduling ([audit](experiments/PICO-UART-SCHEDULER-AUDIT-20261105.md)); current replay has no UART loss measurement.
   Existing ESP32→UART is the no-purchase alternative; Pico W is the single-wireless option.
