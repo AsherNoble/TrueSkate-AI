@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-11-05. The loop, blocker and next decision; links support numbers, `[unsure]` marks unchecked findings, and unmerged work is named.
+Updated 2026-11-06. The loop, blocker and next decision; links support numbers, `[unsure]` marks unchecked findings, and unmerged work is named.
 
 **North star: by 2026-11-20, a working whole project, even a crap one** (set 2026-10-16): Model 2 plays live and the intended trick lands through WDA or the hand.
 
@@ -95,9 +95,9 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
 - **USB live hardware, open decision:** a direct3.3 V USB-UART bridge can command the
   existing Pico; Debug Probe adds SWD access. Bounded ingress matches1,342 replay reports; UART/HID + clock/receipt candidates flashed; Pico→ESP is CRC-clean; physical TX readback1973B but Mac1129B at2M;115200 exact ([bench](experiments/PICO-STREAM-ADAPTER-20261105.md)); fix/bypass the USB host path next ([boundary result](experiments/PICO-BOUNDARY-COUNTS-20261105.md)).
   WROVER runs UART bridge (BLE backup retained); WCH is bound but still loses high-rate replies ([comparison](experiments/WCH-DRIVER-COMPARE-20261105.md)). Independent USB-UART route versus compact receipts is open.
-  **XR2 wired Ethernet is the chosen investigation**; keep CHU810 on rig; add phone USB/Ethernet branching plus Mac NIC.
+  [Broader hardware review](experiments/HARDWARE-OPTIONS-20261106.md): preserve Pico USB + independent bridge first; W5500-Pico and dual-native-USB P4 remain alternatives requiring bounded I/O/new USB validation.
   Phone-side compatible USB-A NIC plus Mac USB-A NIC through CHU810 can carry MJPEG/AirPlay or a screen broadcaster;
-  coexistence/freshness untested ([wired plan](experiments/XR2-WIRED-VIDEO-20261105.md)). No new phone; preserve unshifted replay, defer7pt shift.
+  XR2 wired video coexistence/freshness untested ([wired plan](experiments/XR2-WIRED-VIDEO-20261105.md)); keep CHU810 Mac-owned. No new phone; preserve unshifted replay, defer7pt shift.
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
   gestures through a WDA-shaped API, so Model 2 never knows which executor
   played. Its accuracy spec is ~2% of the screen (the outcome tolerance above).

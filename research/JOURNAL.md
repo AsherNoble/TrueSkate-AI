@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Broader hardware review separates link replacement from USB backend migration (HARDWARE-OPTIONS-20261106)
+
+- **Ran:** primary-source review of independent USB-UART, W5500/Pico, wireless MCU, P4 dual USB, Teensy, PIO USB, STM32 and Linux gadget routes; inspected P4 schematic and network source. No rig changes.
+- **Result:** stock networking can block; probe forwarding can overflow; genuine P4 dual-native-USB exists but needs a new phone backend. No replacement has passed XR2 replay or video coexistence.
+- **Decision:** recommend independent bridge while preserving successful Pico output; retain Ethernet-Pico/P4 alternatives, exact SKU/stock and bounded validation unresolved. [Comparison](experiments/HARDWARE-OPTIONS-20261106.md).
+
 ## 2026-11-05 — Confirmed WCH binding does not fix high-rate USB return loss (WCH-DRIVER-COMPARE-20261105)
 
 - **Ran:** user approved driver locally; targeted USB re-enumeration bound WCH; same retained1973B transmit/readback diagnostics at2M/1M/115200, no Pico reflash or phone downs.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** planner (causal transformer context, GRU writes the touch plan frame by frame after the 10 committed frames, own plan length); targets cover only the touch under way or due before the next decision; red-team fixes (exact timeline lookups, select on presses/lifts); 145 train clips (+50 plain). Offline closed-loop check, then XR1 via ESP32 (live-03, live-04).
 - **Result:** thresholded at 0.5 it never presses (a press is a rare per-frame event; p ≤ 0.13). Drawing presses (holds/lifts thresholded): still-board push 36/36, median 6 touches/routine (operator 6), most pushes/pops/flicks/catches matched, mid-touch jumps 10% vs operator 7.7% (old model 17.5%). Live: whole pushes then presses on the tail, no pop yet; 2 of 8 episodes registered no touches at all (digitizer), one session ended on the safety guard.
 - **Decision:** keep sampled presses; operator verdicts on live-03/04; chase the intermittent digitizer drop before more live runs.
-
-## 2026-11-02 — Model 2 v2 plays live on XR1: pushes, but the board turns (SCENE-ROUTINE-20261102)
-
-- **Ran:** v2 (3-frame decisions, 128-cell positions) on 99 old + 33 plain-deck routines (rainbow grip dropped: Model 1 split 30/56 catches); Modal L4, epoch 140 kept (runs cut by laptop sleep; checkpoint choice fixed to score decoded touches). Live XR1 via ESP32, 5 runs plain, 5 with a press/release hold (down >0.5, up <0.3).
-- **Result:** offline, it pushes from a still board 26/26 and times pop/flick/catch on footage (median 0–16 ms). Live, it pushes ~1.5 s after reset, but touches flickered (down probability ~0.5); with the hold, pushes are whole, yet the board turns sideways after them in most runs; one run popped and the board came down upside down. No kickflip.
-- **Decision:** more plain routines from the operator (recording now), retrain within the $6, keep the hold; find out why live pushes turn the board.
