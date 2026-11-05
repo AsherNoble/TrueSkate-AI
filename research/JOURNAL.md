@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Slow-link audit exposes clock/burst limits; software BOOTSEL works (PICO-SLOW-LINK-20261106)
+
+- **Ran:** actual Runtime paced-UART load fixture, isolated exact-compression prototype, disarmed split-baud WROVER/Pico tests, native CDC1200 BOOTSEL readback/verify/reboot;176 checks pass.
+- **Result:** raw84,720B/s; declared60Hz compact loads9.1–9.7KB/s, per-report changes do not fit115200. Slow paced replies exact but320/320 miss10ms clock gate; grouped2M replies incomplete, slow grouped handshake failed.
+- **Decision:** preserve independent-bridge recommendation; no clock-gate weakening or codec deployment. Software BOOTSEL avoids manual help while Pico USB responds. Original ESP bridge restored, Pico unchanged/disarmed, locks released. [Record](experiments/PICO-SLOW-LINK-20261106.md).
+
 ## 2026-11-06 — Broader hardware review separates link replacement from USB backend migration (HARDWARE-OPTIONS-20261106)
 
 - **Ran:** primary-source review of independent USB-UART, W5500/Pico, wireless MCU, P4 dual USB, Teensy, PIO USB, STM32 and Linux gadget routes; inspected P4 schematic and network source. No rig changes.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** plan-04 = planner + attempt-outcome input (160 landed, 37 failed: 23 operator, 14 ESP32 replays labelled from sent touches); offline check, then XR1 live-05. Probe: at the decision that plans the pop, delete pushes from the touch-history input, frames unchanged.
 - **Result:** offline as plan-03 (still push 36/36). Live: a few pushes, >3 pushes in one clip, barely a kickflip attempt; one of 3 episodes dead input again (bridge OK every frame). Probe: deleting 1-2 pushes leaves the planned pop where it was (0.04 from it); only an empty history moves it toward a push. It reads the routine's phase from the screen.
 - **Decision:** train with random chunks' frames blanked so the touch history must carry the phase (plan-05); pass = deleted pushes make it plan a push. Then the dead input.
-
-## 2026-11-03 — Planning Model 2 pushes live; presses must be sampled (SCENE-ROUTINE-20261102)
-
-- **Ran:** planner (causal transformer context, GRU writes the touch plan frame by frame after the 10 committed frames, own plan length); targets cover only the touch under way or due before the next decision; red-team fixes (exact timeline lookups, select on presses/lifts); 145 train clips (+50 plain). Offline closed-loop check, then XR1 via ESP32 (live-03, live-04).
-- **Result:** thresholded at 0.5 it never presses (a press is a rare per-frame event; p ≤ 0.13). Drawing presses (holds/lifts thresholded): still-board push 36/36, median 6 touches/routine (operator 6), most pushes/pops/flicks/catches matched, mid-touch jumps 10% vs operator 7.7% (old model 17.5%). Live: whole pushes then presses on the tail, no pop yet; 2 of 8 episodes registered no touches at all (digitizer), one session ended on the safety guard.
-- **Decision:** keep sampled presses; operator verdicts on live-03/04; chase the intermittent digitizer drop before more live runs.

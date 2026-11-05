@@ -14,7 +14,7 @@ Updated 2026-11-06. The loop, blocker and next decision; links support numbers, 
    touch states (two fingers plus spin), timed to land ~170 ms ahead.
 4. An **executor** plays the touches. Current live Model 2 uses ESP32 Bluetooth
    with Mac USB video. **Pico USB leads for fixed replay**, but rig command ingress
-   has flashed UART/HID candidates (151 checks); high-rate CH340→Mac receipt loss and coexisting video still block live use. The hand is built in the hardware repo.
+   has flashed UART/HID candidates (176 checks); high-rate CH340→Mac receipt loss and coexisting video still block live use. The hand is built in the hardware repo.
 5. **Outcome:** did the intended trick land?
 
 Model 1 learns from self-labelled data: the executor plays random gestures, the phone records video, and the known gesture becomes the label.
@@ -94,7 +94,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   source times are overwritten and history is mutable predictions. UART/clock/receipt candidate builds and passes150 checks; live integration held ([audit](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md)).
 - **USB live hardware, open decision:** a direct3.3 V USB-UART bridge can command the
   existing Pico; Debug Probe adds SWD access. Bounded ingress matches1,342 replay reports; UART/HID + clock/receipt candidates flashed; Pico→ESP is CRC-clean; physical TX readback1973B but Mac1129B at2M;115200 exact ([bench](experiments/PICO-STREAM-ADAPTER-20261105.md)); fix/bypass the USB host path next ([boundary result](experiments/PICO-BOUNDARY-COUNTS-20261105.md)).
-  WROVER runs UART bridge (BLE backup retained); WCH is bound but still loses high-rate replies ([comparison](experiments/WCH-DRIVER-COMPARE-20261105.md)). Independent USB-UART route versus compact receipts is open.
+  WROVER runs UART bridge (BLE backup retained); independent bridge recommended. [Audit](experiments/PICO-SLOW-LINK-20261106.md): raw84.7KB/s; exact offline compression fits declared60Hz loads, but115200 fails10ms clock gate. Software BOOTSEL/readback/reboot verified on Mac; no button press needed while USB responds.
   [Broader hardware review](experiments/HARDWARE-OPTIONS-20261106.md): preserve Pico USB + independent bridge first; W5500-Pico and dual-native-USB P4 remain alternatives requiring bounded I/O/new USB validation.
   Phone-side compatible USB-A NIC plus Mac USB-A NIC through CHU810 can carry MJPEG/AirPlay or a screen broadcaster;
   XR2 wired video coexistence/freshness untested ([wired plan](experiments/XR2-WIRED-VIDEO-20261105.md)); keep CHU810 Mac-owned. No new phone; preserve unshifted replay, defer7pt shift.

@@ -64,7 +64,7 @@ static void bounded_loop(int host_space,int pico_space) {
 }
 int main() {
   reset(); setup();
-  assert(bridgeReady && Serial0.baud==2000000 && Serial2.baud==2000000);
+  assert(bridgeReady && Serial0.baud==PICO_BRIDGE_HOST_BAUD && Serial2.baud==2000000);
   assert(Serial2.rx_pin==26 && Serial2.tx_pin==25);
   assert(!Serial0.debug && !Serial2.debug);
   feed(Serial0,8192,11); feed(Serial2,8192,127);
@@ -114,8 +114,9 @@ def compile_surface(surface, defines):
     return subprocess.run([compiler,"-std=c++17","-Wall","-Wextra","-Werror","-I",str(folder),*['-D'+value for value in defines],str(source),"-o",str(folder / "bridge")],capture_output=True,text=True)
 
 
-def test_actual_sketch_bounded_bidirectional_forwarding(surface):
-    result=compile_surface(surface,["ARDUINO_ARCH_ESP32=1","CONFIG_IDF_TARGET_ESP32=1","CORE_DEBUG_LEVEL=0"])
+@pytest.mark.parametrize("baud", [115200, 2000000])
+def test_actual_sketch_bounded_bidirectional_forwarding(surface, baud):
+    result=compile_surface(surface,["ARDUINO_ARCH_ESP32=1","CONFIG_IDF_TARGET_ESP32=1","CORE_DEBUG_LEVEL=0",f"PICO_BRIDGE_HOST_BAUD={baud}"])
     assert result.returncode==0,result.stderr
     subprocess.run([str(surface[1] / "bridge")],check=True,capture_output=True,text=True)
 

@@ -1,10 +1,14 @@
 // Candidate classic ESP32 WROVER/WROOM bridge; flashed, but receipt loss blocks use.
-// Installed API reference: Arduino-ESP32 3.3.8. No Wi-Fi/BLE or stream logging.
+// API reference: Arduino-ESP323.3.8; slow-host diagnostic built on3.3.12.
+// No Wi-Fi/BLE or stream logging.
 // Conditional wiring after exact board/pin inspection:
 // ESP32 GPIO25 TX -> Pico GP1 RX (physical pin2)
 // ESP32 GPIO26 RX <- Pico GP0 TX (physical pin1)
 // ESP32 GND       -- Pico GND (physical pin3); NO power-rail wire.
-// Both UARTs use3.3V logic,2,000,000baud8N1. The board USB connector reaches
+// Both UARTs use3.3V logic,default2,000,000baud8N1. A disarmed slow-host
+// diagnostic may override PICO_BRIDGE_HOST_BAUD without changing Pico baud.
+// This does not make full-rate uncompressed execution receipts fit115200.
+// The board USB connector reaches
 // UART0 through its external USB-UART bridge; it is NOT native ESP32 USB.
 // A CH340/other bridge and its Mac driver must be tested at2M: build success
 // does not prove baud accuracy, sustained throughput or lossless delivery.
@@ -31,7 +35,12 @@
 #endif
 
 namespace {
-constexpr unsigned long kBaud = 2000000;
+#ifndef PICO_BRIDGE_HOST_BAUD
+#define PICO_BRIDGE_HOST_BAUD 2000000
+#endif
+static_assert(PICO_BRIDGE_HOST_BAUD == 115200 || PICO_BRIDGE_HOST_BAUD == 2000000,
+              "Only qualified diagnostic host baud profiles are supported");
+constexpr unsigned long kHostBaud = PICO_BRIDGE_HOST_BAUD, kPicoBaud = 2000000;
 constexpr int8_t kPicoRx = 26, kPicoTx = 25;
 constexpr size_t kRxBufferBytes = 4096;
 constexpr size_t kChunkBytes = 64;
@@ -84,8 +93,8 @@ void setup() {
   if (Serial0.setRxBufferSize(kRxBufferBytes) != kRxBufferBytes ||
       Serial2.setRxBufferSize(kRxBufferBytes) != kRxBufferBytes ||
       Serial0.setTxBufferSize(0) != 0 || Serial2.setTxBufferSize(0) != 0) return;
-  Serial0.begin(kBaud, SERIAL_8N1);
-  Serial2.begin(kBaud, SERIAL_8N1, kPicoRx, kPicoTx);
+  Serial0.begin(kHostBaud, SERIAL_8N1);
+  Serial2.begin(kPicoBaud, SERIAL_8N1, kPicoRx, kPicoTx);
   bridgeReady = static_cast<bool>(Serial0) && static_cast<bool>(Serial2);
   //4096 requested RX bytes nominally budget20.48ms at200KB/s or51.2ms
   // at80KB/s receipts; usable driver capacity/service gaps require measurement.
