@@ -1,0 +1,228 @@
+"""Session gate and host consumer across real compiled runtime wire packets."""
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+from trueskate_ai.control import pico_link_protocol as link
+from trueskate_ai.control import pico_protocol as motion
+from trueskate_ai.control.pico_transport import ClockBounds, HostSession
+from trueskate_ai.model2.execution_trace import Completion, Fault, Submission
+
+ROOT=Path(__file__).resolve().parents[1]
+
+@pytest.fixture(scope='module')
+def runtime(tmp_path_factory):
+    binary=tmp_path_factory.mktemp('pico-runtime')/'runtime'
+    build=subprocess.run([shutil.which('c++'),'-std=c++17','-Wall','-Wextra','-Werror','-pedantic',
+                          '-I',str(ROOT),str(ROOT/'tests/fixtures/pico_stream_runtime.cpp'),'-o',str(binary)],
+                         capture_output=True,text=True)
+    assert build.returncode==0,build.stderr
+    def run(operations):
+        result=subprocess.run([str(binary)],input='\n'.join(operations)+'\n',capture_output=True,text=True,timeout=5)
+        assert result.returncode==0,result.stderr
+        return result.stdout.splitlines()
+    run.binary=binary
+    return run
+
+def feed(m,now=1_000_000):
+    wire=motion.encode(m) if isinstance(m,motion.Command) else link.encode(m)
+    return f'feed {now} {wire.hex()}'
+
+def handshake(neutral=True,arm_time=1_004_000,**arm_kw):
+    base=dict(session=12345,seq=3,host_nonce=99,boot_challenge=12345,origin_us=920000)
+    base.update(arm_kw)
+    return (['neutral 999999'] if neutral else [])+[
+        'service 1000000',feed(link.Message(link.Type.HELLO,seq=1,host_nonce=99)),
+        feed(link.Message(link.Type.PING,seq=2,host_nonce=99,boot_challenge=12345,host_tx_us=1_001_000),1_002_000),
+        feed(link.Message(link.Type.ARM,**base),arm_time),'service '+str(arm_time)]
+
+def packets(rows):
+    result=[]
+    for row in rows:
+        if row.startswith('wire '):
+            raw=bytes.fromhex(row.split()[1])[:-1]
+            try: result.append(link.decode(raw))
+            except ValueError: result.append(motion.decode(raw))
+    return result
+
+def test_real_runtime_handshake_reports_and_host_ledger(runtime):
+    rows=runtime(handshake()+[
+        feed(motion.Command(motion.Type.REPLACE,12345,1,source_us=1_004_000,start_tick=6,
+                            expected_revision=1,knots=(motion.Knot(1,(3000,5000,0,0,0,0)),
+                                                      motion.Knot(0,(0,0,0,0,0,0)))),1_005_000),
+        'service 1020000','service 1022000',
+        feed(motion.Command(motion.Type.CANCEL,12345,2),1_023_000),'service 1024000'])
+    decoded=packets(rows)
+    host=HostSession(nonce=99);host.hello()
+    challenge=next(m for m in decoded if m.kind==link.Type.CHALLENGE)
+    host.receive(link.encode(challenge)[:-1],received_at_host_us=1_001_000)
+    pong=next(m for m in decoded if m.kind==link.Type.PONG)
+    host.receive(link.encode(pong)[:-1],received_at_host_us=1_003_000)
+    host.arm(origin_board_us=920000,now_host_us=1_003_000)
+    armed=next(m for m in decoded if m.kind==link.Type.ARMED)
+    host.receive(link.encode(armed)[:-1],received_at_host_us=1_004_100)
+    for m in decoded:
+        if isinstance(m,link.Message) and m.kind==link.Type.EVENT:
+            host.receive(link.encode(m)[:-1],received_at_host_us=max(1_004_100,m.event.timestamp_us+100))
+    events=[r.receipt for r in host.ledger.events]
+    assert any(isinstance(e,Submission) and e.state[0][0] for e in events)
+    assert any(isinstance(e,Completion) for e in events)
+    assert any(isinstance(e,Fault) for e in events)
+    assert not host.armed
+
+@pytest.mark.parametrize('kw',[{'neutral':False},{'boot_challenge':54321},{'host_nonce':100},
+                               {'session':12346},{'arm_time':3_003_000}])
+def test_arm_rejects_unconfirmed_or_stale_authority(runtime,kw):
+    rows=runtime(handshake(**kw))
+    assert not any(m.kind==link.Type.ARMED for m in packets(rows))
+    assert rows[-1].split()[1]=='0'
+
+def test_replayed_arm_cannot_rearm_after_cancel(runtime):
+    rows=runtime(handshake()+[feed(motion.Command(motion.Type.CANCEL,12345,1),1_005_000),
+                            'service 1005000',*handshake()[2:]])
+    assert sum(m.kind==link.Type.ARMED for m in packets(rows))==1
+
+def test_stalled_uart_tx_and_rx_overflow_disarm(runtime):
+    rows=runtime(handshake()+['holdtx 1005000',
+        feed(link.Message(link.Type.PING,seq=9,host_nonce=99,boot_challenge=12345),1_006_000),
+        'overflow 1007000','service 1007000'])
+    assert rows[-1].split()[1]=='0'
+    # Queue an admission reply without draining, then stall beyond20ms.
+    # runtime fixture holdtx drains no data; Armed event is enough pending telemetry.
+    rows=runtime(handshake()[:-1]+['holdtx 1004000','holdtx 1025000','service 1025000'])
+    assert rows[-1].split()[1]=='0'
+
+def test_asymmetric_clock_interval():
+    bounds=ClockBounds.from_exchange(1000,6100,6120,1500)
+    assert (bounds.minimum_offset_us,bounds.maximum_offset_us)==(4620,5100)
+    assert bounds.width_us==480
+    with pytest.raises(ValueError):ClockBounds.from_exchange(1000,6100,6120,1001)
+
+def armed_host():
+    h=HostSession(nonce=99);h.hello()
+    h.receive(link.encode(link.Message(link.Type.CHALLENGE,session=12345,seq=1,host_nonce=99,boot_challenge=12345))[:-1],received_at_host_us=1000)
+    h.receive(link.encode(link.Message(link.Type.PONG,seq=2,host_nonce=99,boot_challenge=12345,host_tx_us=1000,device_rx_us=1100,device_tx_us=1100))[:-1],received_at_host_us=1200)
+    h.arm(origin_board_us=1000,now_host_us=1200)
+    h.receive(link.encode(link.Message(link.Type.ARMED,session=12345,seq=3,host_nonce=99,boot_challenge=12345,origin_us=1000,device_us=1300,neutral_flags=3))[:-1],received_at_host_us=1400)
+    return h
+
+def event(kind,seq,token=0):
+    return link.encode(link.Message(link.Type.EVENT,session=12345,event_seq=seq,
+         event=link.Event(kind,session=12345,token=token,timestamp_us=1500)))[:-1]
+
+def test_missing_event_latches_unknown_and_retains_cancel_escape():
+    h=armed_host();h.receive(event(link.EventKind.ARMED,1),received_at_host_us=1500)
+    with pytest.raises(ValueError,match='missing'):h.receive(event(link.EventKind.COMPLETE,3,1),received_at_host_us=1600)
+    assert h.failed and not h.armed
+    assert motion.decode(h.cancel_packet()[:-1]).kind==motion.Type.CANCEL
+    assert isinstance(h.ledger.events[-1].receipt,Fault)
+
+def test_one_command_credit_and_expired_clock():
+    h=armed_host();cmd=motion.Command(motion.Type.RESERVE,12345,1,frozen_tick=10,expected_revision=1)
+    h.command(cmd)
+    with pytest.raises(ValueError,match='credit'):h.command(cmd)
+    reply=motion.Command(motion.Type.ACK,12345,1,queue_revision=2,credit=1)
+    h.receive(motion.encode(reply)[:-1],received_at_host_us=1500)
+    assert h.revision==2
+
+def test_cancel_ack_is_expected_and_release_receipts_continue():
+    h=armed_host();h.receive(event(link.EventKind.ARMED,1),received_at_host_us=1500)
+    h.command(motion.Command(motion.Type.CANCEL,12345,9))
+    reply=motion.Command(motion.Type.ACK,12345,9,queue_revision=2,credit=0,flags=2)
+    h.receive(motion.encode(reply)[:-1],received_at_host_us=1600)
+    h.receive(event(link.EventKind.DISARMED,2),received_at_host_us=1700)
+    assert not h.failed and not h.armed and h.phase=='cancelled'
+
+
+def test_forged_initial_receipt_and_stale_handshake_are_rejected():
+    h=armed_host()
+    with pytest.raises(ValueError,match='first execution'):
+        h.receive(event(link.EventKind.SUBMITTED,8,1),received_at_host_us=1500)
+    h=HostSession(nonce=99);h.hello()
+    forged=link.Message(link.Type.CHALLENGE,session=12345,seq=1,host_nonce=100,boot_challenge=12345)
+    with pytest.raises(ValueError,match='nonce'):
+        h.receive(link.encode(forged)[:-1],received_at_host_us=1000)
+
+
+def test_clock_expiry_and_uncertainty_cap():
+    h=HostSession(nonce=99,max_clock_width_us=5);h.hello()
+    h.receive(link.encode(link.Message(link.Type.CHALLENGE,session=12345,seq=1,host_nonce=99,boot_challenge=12345))[:-1],received_at_host_us=1000)
+    pong=link.Message(link.Type.PONG,seq=2,host_nonce=99,boot_challenge=12345,
+                      host_tx_us=1000,device_rx_us=1100,device_tx_us=1100)
+    with pytest.raises(ValueError,match='too wide'):
+        h.receive(link.encode(pong)[:-1],received_at_host_us=1200)
+    h=armed_host();h.phase='neutral'
+    with pytest.raises(ValueError,match='expired'):
+        h.arm(origin_board_us=1000,now_host_us=1_001_201)
+
+
+def test_runtime_fragmentation_and_corruption_stop_future_downs(runtime):
+    command=motion.encode(motion.Command(motion.Type.REPLACE,12345,1,source_us=1_004_000,start_tick=6,
+                          expected_revision=1,knots=(motion.Knot(1,(3000,5000,0,0,0,0)),)))
+    rows=runtime(handshake()+[f'feed 1005000 {b:02x}' for b in command])
+    assert rows[-1].split()[1:] == ['1','0','1']
+    bad=bytearray(command);bad[10]^=4
+    rows=runtime(handshake()+[f'feed 1005000 {command.hex()}',f'feed 1006000 {bad.hex()}',
+                            'service 1020000'])
+    assert rows[-1].split()[1]=='0'
+
+
+def test_bench_driver_against_native_runtime_with_partial_writes(runtime,monkeypatch):
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('bench_pico_stream',ROOT/'scripts/ops/bench_pico_stream.py')
+    bench=importlib.util.module_from_spec(spec);spec.loader.exec_module(bench)
+    class Clock:
+        us=1_000_000
+        def monotonic_ns(self):
+            self.us+=1
+            return self.us*1000
+        def monotonic(self):return self.monotonic_ns()/1e9
+        def sleep(self,seconds):self.us+=round(seconds*1e6)
+    clock=Clock()
+    process=subprocess.Popen([str(runtime.binary)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+    pending=bytearray();tx=bytearray();last_service=clock.us+5000
+    def operation(line):
+        process.stdin.write(line+'\n');process.stdin.flush()
+        while True:
+            row=process.stdout.readline()
+            assert row, 'native endpoint exited'
+            if row.startswith('wire '):pending.extend(bytes.fromhex(row.split()[1]))
+            if row.startswith('state '):break
+    operation('neutral 1000000')
+    operation('service 1000000')
+    def service_until():
+        nonlocal last_service
+        target=clock.us+5000
+        while last_service+100<=target:
+            last_service+=100;operation(f'service {last_service}')
+    fd=98765
+    original_read,original_write=bench.os.read,bench.os.write
+    def write(number,data):
+        if number!=fd:return original_write(number,data)
+        service_until()
+        # Deliberate partial POSIX writes, not packet-atomic delivery.
+        data=data[:7];tx.extend(data)
+        while 0 in tx:
+            stop=tx.index(0);packet=bytes(tx[:stop+1]);del tx[:stop+1]
+            if len(packet)>1:operation(f'feed {clock.us+5000} {packet.hex()}')
+        return len(data)
+    def read(number,size):
+        if number!=fd:return original_read(number,size)
+        service_until()
+        result=bytes(pending[:size]);del pending[:size]
+        return result
+    monkeypatch.setattr(bench.time,'monotonic',clock.monotonic)
+    monkeypatch.setattr(bench.time,'monotonic_ns',clock.monotonic_ns)
+    monkeypatch.setattr(bench.time,'sleep',clock.sleep)
+    monkeypatch.setattr(bench.os,'read',read)
+    monkeypatch.setattr(bench.os,'write',write)
+    class Port:
+        def fileno(self):return fd
+    try:
+        result=bench.run(Port(),all_up=True)
+        assert result['submitted']>=10 and result['submitted']==result['completed']
+        assert result['phone_effect_measured'] is False
+    finally:
+        process.stdin.close();process.wait(timeout=5)
