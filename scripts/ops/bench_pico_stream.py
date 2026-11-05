@@ -7,6 +7,8 @@ sequence and cancels. Evidence is stdout JSON; no video-effect delay is inferred
 """
 import argparse
 from collections import deque
+from dataclasses import asdict
+from pathlib import Path
 import json
 import os
 import time
@@ -16,7 +18,7 @@ from trueskate_ai.control import pico_protocol as motion
 from trueskate_ai.control.pico_transport import HostSession
 
 
-def run(port, *, all_up=False, duration=5.):
+def run(port, *, all_up=False, duration=5., evidence_path=None):
     if not 0 < duration <= 10:
         raise ValueError('bench duration must be in (0,10] seconds')
     host=HostSession()
@@ -99,6 +101,15 @@ def run(port, *, all_up=False, duration=5.):
             # fallback if the OS/link cannot accept cancellation during teardown.
             try:os.write(port.fileno(),b'\0'+cancel)
             except OSError:pass
+        if evidence_path is not None:
+            output=Path(evidence_path)
+            output.parent.mkdir(parents=True,exist_ok=True)
+            receipts=[] if host.ledger is None else [
+                {'kind':type(r.receipt).__name__,**asdict(r.receipt),
+                 'received_at_host_ns':r.received_at_host_ns} for r in host.ledger.events]
+            output.write_text(json.dumps({'phase':host.phase,'failed':host.failed,
+                'clock':None if host.clock is None else asdict(host.clock),
+                'execution_receipts':receipts,'summary':result},indent=2)+'\n')
 
 
 def main():
@@ -106,6 +117,7 @@ def main():
     parser.add_argument('--port',required=True,help='ESP32 bridge serial device; Pico USB stays on Mac')
     parser.add_argument('--all-up',action='store_true',help='explicitly arm a short neutral queue; never down contacts')
     parser.add_argument('--duration',type=float,default=5.)
+    parser.add_argument('--evidence-output',help='write receipt evidence even if the bounded test fails')
     args=parser.parse_args()
     import serial
     with serial.Serial(args.port,baudrate=2_000_000,timeout=0,write_timeout=0,
@@ -114,7 +126,7 @@ def main():
         # bounded boot interval, then discard boot-ROM diagnostics before HELLO.
         time.sleep(1.)
         port.reset_input_buffer()
-        print(json.dumps(run(port,all_up=args.all_up,duration=args.duration),sort_keys=True))
+        print(json.dumps(run(port,all_up=args.all_up,duration=args.duration,evidence_path=args.evidence_output),sort_keys=True))
 
 
 if __name__=='__main__':main()

@@ -169,7 +169,7 @@ def test_runtime_fragmentation_and_corruption_stop_future_downs(runtime):
     assert rows[-1].split()[1]=='0'
 
 
-def test_bench_driver_against_native_runtime_with_partial_writes(runtime,monkeypatch):
+def test_bench_driver_against_native_runtime_with_partial_writes(runtime,monkeypatch,tmp_path):
     import importlib.util
     spec=importlib.util.spec_from_file_location('bench_pico_stream',ROOT/'scripts/ops/bench_pico_stream.py')
     bench=importlib.util.module_from_spec(spec);spec.loader.exec_module(bench)
@@ -221,8 +221,12 @@ def test_bench_driver_against_native_runtime_with_partial_writes(runtime,monkeyp
     class Port:
         def fileno(self):return fd
     try:
-        result=bench.run(Port(),all_up=True)
+        result=bench.run(Port(),all_up=True,evidence_path=tmp_path/'receipts.json')
         assert result['submitted']>=10 and result['submitted']==result['completed']
         assert result['phone_effect_measured'] is False
+        import json
+        saved=json.loads((tmp_path/'receipts.json').read_text())
+        assert saved['phase']=='cancelled' and not saved['failed']
+        assert sum(r['kind']=='Submission' for r in saved['execution_receipts'])==result['submitted']
     finally:
         process.stdin.close();process.wait(timeout=5)
