@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Vendor-driver app prepared; OS activation blocks SSH-only comparison (WCH-DRIVER-COMPARE-20261105)
+
+- **Ran:** user-authorized official WCH2.1 package/signature inspection, Intel DriverKit app install/open, SSH and existing GUI-helper authorization checks.
+- **Result:** app ready, vendor extension inactive; Apple path remains. Apple Events denied(-1743), Accessibility false from both contexts; no supported headless activation found. No comparison, reboot, service or firmware change claimed.
+- **Decision:** local Install/Allow or authorized Accessibility is required; then verify actual WCH binding and replay retained1973B test. Reservation released. [Record](experiments/WCH-DRIVER-COMPARE-20261105.md).
+
 ## 2026-11-05 — Byte captures isolate high-rate loss to USB host return path (PICO-BOUNDARY-COUNTS-20261105)
 
 - **Ran:** checked boundary captures, local known-burst generator and passive UART0 TX readback; same1973B payload at2M/1M/115200, no phone downs;151 offline checks pass.
@@ -178,8 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** ESP32 on XR1: 021 with 025's or 031's catch (each ~115 ms later than 021's own), 8 tries. Offline: catch and pop/flick speed features on the footage; catch onsets re-checked with sequential decoding and ffprobe frame times.
 - **Result:** operator: later borrowed catches land 5/6; 021's own 1/3. Catch labels match the operator: board grip-up ~25–40 ms before the labelled catch, glow at 0–+25 ms (055, 056, 060, 031). A first offline pass reporting catches 60–200 ms early was a frame-seek error (OpenCV seek by time). Pop/flick speed, length and gaps don't separate landed from failed. The game's trick text called two landed kickflips "HARD FLIP".
 - **Decision:** labels are right; replayed on the XR the board comes round later than in the operator's run, so a catch copied at the operator's time arrives early. No label re-timing. Model 2 must time the catch from the board on screen (its design); build v2 on the existing labels plus fresh-deck clips.
-## 2026-11-02 — Landed labels land again; label accuracy doesn't separate them (SCENE-ROUTINE-20261029)
-
-- **Ran:** ESP32 on XR1, labels 025 and 031 ×5 each, alternating; offline label-vs-trail distance on the operator footage (13 routines) and floor glow brightness, iPhone 11 vs XR1.
-- **Result:** operator: 7/10 landed (025 3/5, 031 4/5; with the first run 4/6, 5/6) vs 0/8 for the other labels. Pop labels sit 1.1–1.4% and flicks 0.6–1.2% from the trail, landed and failed alike (~1% resolution). Floor glow is identical on both phones (V95 216–228); the dimmer glow seen earlier was the dark worn deck.
-- **Decision:** the outcome is mostly fixed by the label, not chance, but by something finer than ~1% or outside pop/flick position. Next: the catch (long, steered, 4-segment fit flagged) and the speed profile within pop and flick.

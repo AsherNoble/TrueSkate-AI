@@ -94,7 +94,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   source times are overwritten and history is mutable predictions. UART/clock/receipt candidate builds and passes150 checks; live integration held ([audit](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md)).
 - **USB live hardware, open decision:** a direct3.3 V USB-UART bridge can command the
   existing Pico; Debug Probe adds SWD access. Bounded ingress matches1,342 replay reports; UART/HID + clock/receipt candidates flashed; Pico→ESP is CRC-clean; physical TX readback1973B but Mac1129B at2M;115200 exact ([bench](experiments/PICO-STREAM-ADAPTER-20261105.md)); fix/bypass the USB host path next ([boundary result](experiments/PICO-BOUNDARY-COUNTS-20261105.md)).
-  WROVER now runs UART bridge (BLE backup retained); driver/adapter versus compact receipts is open. Pico W remains an alternative.
+  WROVER runs UART bridge (BLE backup retained); WCH2.1 app installed, activation needs local OS UI approval ([status](experiments/WCH-DRIVER-COMPARE-20261105.md)). Driver/adapter versus compact receipts remains open.
   **XR2 wired Ethernet is the chosen investigation**; keep CHU810 on rig; add phone USB/Ethernet branching plus Mac NIC.
   Phone-side compatible USB-A NIC plus Mac USB-A NIC through CHU810 can carry MJPEG/AirPlay or a screen broadcaster;
   coexistence/freshness untested ([wired plan](experiments/XR2-WIRED-VIDEO-20261105.md)). No new phone; preserve unshifted replay, defer7pt shift.
