@@ -21,8 +21,6 @@ struct HardwareSerial {
   size_t write_limit=64, read_limit=64;
   int room=0, rx_pin=-1, tx_pin=-1;
   unsigned long baud=0;
-  uint8_t fifo_threshold=120;
-  bool setRxFIFOFull(uint8_t value) { assert(initialized);fifo_threshold=value;return true; }
   bool initialized=false, debug=false, fail_resize=false, fail_begin=false;
   size_t setRxBufferSize(size_t size) { assert(!initialized); rx_size=size; return fail_resize ? 0 : size; }
   size_t setTxBufferSize(size_t size) { assert(!initialized); tx_size=size; return size; }
@@ -68,7 +66,6 @@ int main() {
   reset(); setup();
   assert(bridgeReady && Serial0.baud==2000000 && Serial2.baud==2000000);
   assert(Serial2.rx_pin==26 && Serial2.tx_pin==25);
-  assert(Serial2.fifo_threshold==16 && Serial0.fifo_threshold==120);
   assert(!Serial0.debug && !Serial2.debug);
   feed(Serial0,8192,11); feed(Serial2,8192,127);
   // A full destination never consumes new input. Opposite direction progresses.

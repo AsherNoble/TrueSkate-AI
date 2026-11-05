@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Wired Pico candidates build; return-packet loss blocks playback (PICO-STREAM-ADAPTER-20261105)
+
+- **Ran:**150 offline checks, both target builds, full flash backups, verified uploads and bounded all-UP/disarmed Mac-host probes via operator-wired WROVER; no phone downs.
+- **Result:** bidirectional link/ARM works; first neutral run stops on corrupt receipt. Disarmed bursts lose16B reply tails. UART2 threshold120→16 did not fix it; USB-only echo8/8 exact; UART error callbacks report0.
+- **Decision:** normal bridge restored, Pico unarmed on Mac, live integration held. Next boundary byte counters/checksums, not gesture/baud tuning. [Record](experiments/PICO-STREAM-ADAPTER-20261105.md).
+
 ## 2026-11-05 — Offline Pico queue and truthful execution history pass integration (MODEL2-EXECUTION-CONTRACT-20261105)
 
 - **Ran:** user-approved offline Python/C++ packet→receiver→queue→USB-backend→history prototype and unchanged replay reference; no rig/flash/training/spend.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** ESP32 BLE digitizer on XR1 (after engaging Zoom once: three-finger double-tap in and out) replaying the same 10 routine labels plus the control at their labelled timing (8 ms frames, max send 11 ms). Glow-vs-path offsets measured from the recordings.
 - **Result:** operator: labels 2/10 (025, 031; WDA landed 023 only); control fails (lands 19/19 via WDA, so it was tuned to WDA's spacing). ESP32 touches sit 0.6–1.4% of the screen from the sent paths, bias ≤0.2% (WDA 1.9%, +1.1% x); positions are not the problem.
 - **Decision:** neither the executor nor WDA gaps explain the failures; open-loop replay of the operator's steered kickflips fails either way. Next: repeat 025/031 to see whether a landed replay lands again (deterministic) or by chance.
-
-## 2026-11-02 — Accurate routine kickflip labels land 1/10 when replayed on the XR (SCENE-ROUTINE-20261029)
-
-- **Ran:** XR1 WDA replay of Model 1 (epoch 46) labels from 10 more landed operator routines (3 pushes + kickflip), plus the proven control; deck repaired. ESP32 replay on XR1 attempted.
-- **Result:** operator: control landed, labels 1/10 (023; others fail, upside down). With 2026-10-29: 2/13. Label timing matches the control (pop→flick ~0.11 s vs 0.13 s); flicks run much further (end x 0.76–0.91 vs 0.72). ESP32 paired to XR1 (connected, pressing) but XR1 shows no touch at all on a 60 fps recording, Zoom on at 1x.
-- **Decision:** overlays (`label-overlay/`) put pop, flick and catch labels on the operator's trails, landed and failed alike: labels are right. WDA is the loss: each request takes ~420 ms, so pop→flick starts 417–427 ms apart (labels 217–254) and the catch comes earlier than labelled in 7/10. Next: ESP32 replay (XR1 still shows no touches after a restart).

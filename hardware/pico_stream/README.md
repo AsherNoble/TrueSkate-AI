@@ -1,8 +1,8 @@
-# Offline Pico streaming prototype
+# Pico UART streaming candidate
 
-**Not installed or ready for phone playback.** The successful fixed replay and
-production Model2 player are untouched. No serial, Arduino or TinyUSB adapter is
-provided here. User approved the offline block in MODEL2-EXECUTION-CONTRACT-20261105.
+**Not ready for phone playback.** The successful replay source and production
+Model2 player are preserved. The operator approved the UART/TinyUSB implementation
+and a bounded all-UP Mac-host bench after the offline block.
 
 The prototype separates observation identity, policy ticks, future admission,
 USB submissions/completions and uncertain phone effect. It does not fix the
@@ -16,6 +16,10 @@ current160ms live compensation by changing a constant.
 - `model2/execution_trace.py`: immutable source/decision metadata and receipt
   history, with callback age and receipt knowledge cutoffs (not phone image age).
 - `model2/pico_adapter.py`: offline plan validation and explicit2ms quantization.
+- `link_protocol.h` / `control/pico_link_protocol.py`: challenge/clock/ARM and events.
+- `runtime.h` / `control/pico_transport.py`: session gate and causal receipt consumer.
+- `usb_backend.h` / `pico_stream.ino`: single-core UART/TinyUSB adapter and XR guard.
+- `hardware/pico_uart_bridge/`: classic WROVER/WROOM USB-UART bridge, no Bluetooth.
 
 ## Wire v1, experimental and unreleased
 
@@ -36,8 +40,19 @@ reservation revision; it is superseded by189 here. One maximum data+CANCEL is
 209 bytes, fitting an explicitly configured256-byte usable RX ring.20Hz maximum
 REPLACE is3780B/s,32.8% of115200/8N1. This is bandwidth arithmetic, not a latency
 bound for OS/bridge/USB service. The live host must obey one end-to-end credit;
-CDC write success is not admission. Current codec supplies no physical ARM/clock
-handshake or execution-receipt transport. ACK means admission, never phone effect.
+A successful serial write is not admission. ACK means admission, never phone effect.
+The physical candidate uses2,000,000baud:1,000 submit/completion events/s at80B
+consume80KB/s,40% of8N1 capacity;115200 cannot carry these full receipts.
+SubmitStarted is omitted from wire telemetry; accepted/rejected attempts remain
+explicit, with contiguous transmitted event sequence numbers. Missing events fail
+host context. RX is256 usable bytes, runtime TX16 frames; TX stalls at20ms disarm.
+
+Link types16–23 share framing: HELLO28B, CHALLENGE53B, PING44B, PONG60B,
+ARM44B, ARMED53B, EVENT80B, NEUTRAL45B. A hardware-random boot challenge and host
+nonce gate a monotonically advanced session. ARM requires a fresh ping and an
+actual completed neutral USB report, plus no in-flight transfer/lift obligation.
+Clock exchange yields an offset interval, without assuming symmetric delays.
+This does not calibrate phone/video effect or bound long-term oscillator drift.
 
 ## Core contract
 
@@ -76,7 +91,7 @@ python -m pytest -q tests/test_execution_trace.py tests/test_pico_policy_adapter
   tests/test_pico_stream_receiver.py tests/test_pico_stream_baseline.py
 ```
 
-90 prototype checks pass, including host-compiled C++ with warnings as errors.
+150 prototype/adapter checks pass, including host-compiled C++ with warnings as errors.
 The unchanged successful replay sketch is retained as an offline reference from
 commit48f2a9bfea1dff7d8b2716a8e937a6a094525bb8. All1,342 reports (0–2,682,000us)
 match payload, reportID and submission time, including6 presses and6 last-position
@@ -91,11 +106,43 @@ repair invalid context. Missing submission receipts and token gaps remain unknow
 backend non-submissions have their own receipt type. Calibration must cover the
 whole admitted horizon, and queued observations cannot renew source freshness.
 
-Still required before live use: Arduino UART/TinyUSB binding; a fresh-session ARM
-and clock handshake; execution-event telemetry and receipt-loss handling; hardware
-protected-region/spin profile; measured UART/USB service limits and route-specific
-video/effect calibration. The fixture's explicit begin() is not an ARM protocol.
+The real targets build with Arduino-Pico4.4.4/TinyUSB3.4.2 and Arduino-ESP32 3.3.8.
+Pico FQBN: `rp2040:rp2040:rpipico:usbstack=tinyusb`.
+Bridge FQBN: `esp32:esp32:esp32wrover:DebugLevel=none`.
+No library/core upgrade is needed. The physical edge-lateness cap is provisionally
+500us; this is a bench choice, not a measured game tolerance. No catch-up bursts.
+
+## Wiring and bounded Mac-host bench
+
+Unplug BOTH boards before wiring. Classic WROVER IO25(TX)→Pico GP1(RX,pin2),
+IO26(RX)←Pico GP0(TX,pin1), GND↔Pico GND(pin3). No3V3/5V/VBUS/VSYS wire:
+each board is USB powered. Pico pin1 is upper-left with USB at top, component
+side facing you. GPIO16/17 are not used. Both USB cables go to the rig hub for
+this bench; the Pico must stay off the phone. Preserve full flash readbacks before
+replacing either board; restoring retained BLE/replay builds is a separate option.
+
+Isolated staged driver, using the rig's existing environment plus staged pyserial3.5 and `PYTHONPATH=src:vendor`:
+
+```text
+python bench_pico_stream.py --port "$PICO_BRIDGE_PORT"
+python bench_pico_stream.py --port "$PICO_BRIDGE_PORT" --all-up
+```
+
+Each invocation is bounded to5s (+1s ESP32 startup wait), never flashes, and sends
+no down contacts. All-UP arms5 neutral knots and cancels after75ms; future knots
+prevent an accidental queue underrun before cancellation. No recording/services.
+Clock-only first; if that fails, inspect the link rather than attempting motion.
 ACK flags: bit0 rejected/error status, bit1 disarmed, bit2 in flight, bit3 lift due.
-No hardware timing guarantee or phone-effect claim follows from these checks.
-Next: propose a bounded bench after completing/reviewing that physical binding;
-do not attach to phone or flash this prototype merely because offline checks pass.
+
+Still required: physical2Mbaud reliability and sustained receipt/service checks,
+route-specific video/effect calibration, clock-drift allowance and controlled phone
+coexistence. Model2 live integration remains held. See the adapter experiment
+record for actual bench results; builds/offline tests alone are not hardware proof.
+
+Actual Mac-host bench: backups and both uploads verified; wiring is bidirectional.
+Clock-only intervals9.884–18.022ms; the unchanged10ms gate is intermittent. A fresh
+qualifying sample armed the all-UP test, which stopped on received-frame corruption.
+Disarmed bursts reproducibly lose16B reply tails. Lowering ESP UART2 interrupt
+threshold did not fix it; USB-only echo passed8/8, UART error callbacks reported0.
+Normal bridge is restored; Pico remains unarmed on Mac. Do not attach to phone for
+playback yet. [Bench record](../../research/experiments/PICO-STREAM-ADAPTER-20261105.md).

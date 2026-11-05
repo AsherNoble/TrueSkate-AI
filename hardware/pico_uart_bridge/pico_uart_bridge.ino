@@ -1,4 +1,4 @@
-// Experimental classic ESP32 WROVER/WROOM byte bridge; not flashed or bench-proven.
+// Candidate classic ESP32 WROVER/WROOM bridge; flashed, but receipt loss blocks use.
 // Installed API reference: Arduino-ESP32 3.3.8. No Wi-Fi/BLE or stream logging.
 // Conditional wiring after exact board/pin inspection:
 // ESP32 GPIO25 TX -> Pico GP1 RX (physical pin2)
@@ -76,11 +76,6 @@ void setup() {
       Serial0.setTxBufferSize(0) != 0 || Serial2.setTxBufferSize(0) != 0) return;
   Serial0.begin(kBaud, SERIAL_8N1);
   Serial2.begin(kBaud, SERIAL_8N1, kPicoRx, kPicoTx);
-  // Controlled diagnostic: change ONLY Pico-facing UART2 RX interrupt threshold.
-  // Core3.3.8 defaults120/128 at2Mbaud:8 bytes=40us IRQ headroom.
-  //16/128 leaves112 bytes=560us; software ring size is unchanged.
-  if (!static_cast<bool>(Serial0) || !static_cast<bool>(Serial2) ||
-      !Serial2.setRxFIFOFull(16)) return;
   bridgeReady = static_cast<bool>(Serial0) && static_cast<bool>(Serial2);
   //4096 requested RX bytes nominally budget20.48ms at200KB/s or51.2ms
   // at80KB/s receipts; usable driver capacity/service gaps require measurement.
