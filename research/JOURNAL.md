@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Offline Pico queue and truthful execution history pass integration (MODEL2-EXECUTION-CONTRACT-20261105)
+
+- **Ran:** user-approved offline Python/C++ packet→receiver→queue→USB-backend→history prototype and unchanged replay reference; no rig/flash/training/spend.
+- **Result:**90 prototype +49 existing checks pass; all1,342 unshifted replay reports match bytes/ID/time,6 presses/6 last-position lifts. Faults invalidate context; stale/late plans cannot trim or rewrite submitted history.
+- **Decision:** preserve prototype, leave live player/checkpoints/replay intact. Next physical UART/HID binding with ARM/clock/receipts, then propose a bounded bench. [Record](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md).
+
 ## 2026-11-05 — Model2 execution/history audit identifies work independent of Ethernet parts (MODEL2-EXECUTION-CONTRACT-20261105)
 
 - **Ran:** actual player/runner/flow source audit, unchanged Timeline synthetic replacement probe and retained live14/15 timing recalculation; no model or rig actions.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** XR1 WDA replay of Model 1 (epoch 46) labels from 10 more landed operator routines (3 pushes + kickflip), plus the proven control; deck repaired. ESP32 replay on XR1 attempted.
 - **Result:** operator: control landed, labels 1/10 (023; others fail, upside down). With 2026-10-29: 2/13. Label timing matches the control (pop→flick ~0.11 s vs 0.13 s); flicks run much further (end x 0.76–0.91 vs 0.72). ESP32 paired to XR1 (connected, pressing) but XR1 shows no touch at all on a 60 fps recording, Zoom on at 1x.
 - **Decision:** overlays (`label-overlay/`) put pop, flick and catch labels on the operator's trails, landed and failed alike: labels are right. WDA is the loss: each request takes ~420 ms, so pop→flick starts 417–427 ms apart (labels 217–254) and the catch comes earlier than labelled in 7/10. Next: ESP32 replay (XR1 still shows no touches after a restart).
-
-## 2026-10-31 — Without still-start: first model that would push on XR frames (SCENE-ROUTINE-20261029)
-
-- **Ran:** `chunk-03`, A's settings without the still-start hold (L4, 40 min cap; last October credit). Same offline still and live-replay tests, plus a still frame from XR1 after its deck repair.
-- **Result:** best epoch 110 (overfits after): validation loss 0.668, down F1 0.69, position error 0.087 — worse than A (0.569), so the hold also regularised. But it pushes from a settled still frame 19/19 (0.6–2.9 s), reaches 0.59–0.69 on all 10 recorded XR2 episodes (chunk-01 ≤0.50, A ≤0.28) and pushes at 1.7 s on the XR1 still frame. October Modal spend ~US$30 of the free 30.
-- **Decision:** chunk-03 is the live candidate; run it on XR2 when it is reconnected (digitizer is paired to XR2). Fresh-deck clips remain the real fix; train them from scratch without the hold, or with a fixed hold.

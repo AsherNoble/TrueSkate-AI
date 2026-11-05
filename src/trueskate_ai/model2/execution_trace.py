@@ -209,6 +209,14 @@ class Fault:
 
 
 @dataclass(frozen=True)
+class NoSubmission:
+    session: int
+    report_id: int
+    board_us: int
+    reason: str                 # bounded backend Busy/Rejected, no USB acceptance
+
+
+@dataclass(frozen=True)
 class HistoryEstimate:
     state: State | None
     report_ids: tuple[int, ...]
@@ -219,7 +227,7 @@ class HistoryEstimate:
 
 @dataclass(frozen=True)
 class RecordedReceipt:
-    receipt: Submission | Completion | Fault
+    receipt: Submission | Completion | Fault | NoSubmission
     received_at_host_ns: int
 
 
@@ -236,6 +244,7 @@ class ReceiptLedger:
         self._events: list[RecordedReceipt] = []
         self._submitted: dict[int, Submission] = {}
         self._completed: dict[int, Completion] = {}
+        self._not_submitted: dict[int, NoSubmission] = {}
         self._received: dict[tuple[type, int], int] = {}
         self.context_generation = 0
         self._invalid_at_ns: int | None = None
@@ -254,8 +263,8 @@ class ReceiptLedger:
         self._invalidate()
         raise ValueError(message)
 
-    def append(self, event: Submission | Completion | Fault, *, received_at_host_ns: int):
-        if type(event) not in (Submission, Completion, Fault):
+    def append(self, event: Submission | Completion | Fault | NoSubmission, *, received_at_host_ns: int):
+        if type(event) not in (Submission, Completion, Fault, NoSubmission):
             raise TypeError('only execution receipts may enter the ledger')
         _integer(received_at_host_ns, 'received_at_host_ns')
         if received_at_host_ns < self._last_received_ns:
@@ -273,10 +282,18 @@ class ReceiptLedger:
             if type(event) is Submission:
                 event = Submission(event.session, event.report_id, event.board_us, freeze_state(event.state))
                 own, other = self._submitted, self._completed
-            else:
+            elif type(event) is Completion:
                 if type(event.success) is not bool:
                     raise ValueError('completion success must be boolean')
                 own, other = self._completed, self._submitted
+            else:
+                if not event.reason:
+                    raise ValueError('non-submission reason required')
+                if event.report_id in self._submitted or event.report_id in self._completed:
+                    self._poison('non-submission contradicts USB receipt')
+                own, other = self._not_submitted, {}
+            if type(event) is not NoSubmission and event.report_id in self._not_submitted:
+                self._poison('USB receipt contradicts non-submission')
             if event.report_id in own:
                 if own[event.report_id] != event:
                     self._poison('conflicting duplicate receipt')
@@ -300,11 +317,14 @@ class ReceiptLedger:
         elif type(event) is Submission:
             self._submitted[event.report_id] = event
             self._received[(Submission, event.report_id)] = received_at_host_ns
-        else:
+        elif type(event) is Completion:
             self._completed[event.report_id] = event
             self._received[(Completion, event.report_id)] = received_at_host_ns
             if not event.success:
                 self._invalidate()
+        else:
+            self._not_submitted[event.report_id] = event
+            self._received[(NoSubmission, event.report_id)] = received_at_host_ns
 
     def history_at(self, host_ns: int, calibration: Calibration, *,
                    known_at_host_ns: int,
@@ -331,10 +351,6 @@ class ReceiptLedger:
             lo, hi = calibration.effect_interval_ns(submission.board_us)
             if lo > host_ns:
                 continue
-            completion = self._completed.get(submission.report_id)
-            if stage == 'completed' and (completion is None or not completion.success
-                    or self._received[(Completion, submission.report_id)] > known_at_host_ns):
-                return unknown('missing successful USB completion', (submission.report_id,))
             if hi <= host_ns:
                 definite, uncertain = submission, []
             else:
@@ -344,6 +360,22 @@ class ReceiptLedger:
             return unknown('no submitted state at this time')
         if definite is None:
             return unknown('state before first uncertain receipt is unknown', [r.report_id for r in candidates])
+        known_submissions = {r.report_id for r in self._submitted.values()
+                             if self._received[(Submission, r.report_id)] <= known_at_host_ns}
+        known_non_submissions = {r.report_id for r in self._not_submitted.values()
+                                 if self._received[(NoSubmission, r.report_id)] <= known_at_host_ns}
+        known_completions = {r.report_id for r in self._completed.values()
+                             if self._received[(Completion, r.report_id)] <= known_at_host_ns}
+        if any(i > definite.report_id for i in known_completions - known_submissions):
+            return unknown('completion has no matching submitted state')
+        covered = known_submissions | known_non_submissions
+        latest = max(covered, default=definite.report_id)
+        if sum(definite.report_id <= i <= latest for i in covered) != latest-definite.report_id+1:
+            return unknown('missing attempt receipts could hide a state transition')
+        if stage == 'completed':
+            for candidate in candidates:
+                if candidate.report_id not in known_completions:
+                    return unknown('missing successful USB completion', (candidate.report_id,))
         _, newest_hi = calibration.effect_interval_ns(candidates[-1].board_us)
         if host_ns - newest_hi > max_receipt_gap_us * 1000:
             return unknown('receipt gap exceeds declared history validity')

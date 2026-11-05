@@ -35,6 +35,12 @@ def test_late_full_plan_is_rejected_not_trimmed_or_shifted():
     assert caught.value.timing.deadline_slack_ns < 0
 
 
+def test_entire_suffix_must_fit_calibration_validity_not_only_first_state():
+    with pytest.raises(ValueError, match='expired'):
+        prepare([(1, .3, .5, 0, 0, 0, 0)]*12,
+                cal=replace(calibration(), valid_until_host_ns=1_200_000_000))
+
+
 def test_same_session_grid_origin_for_successive_policy_ticks():
     first = prepare([(0, 0, 0, 0, 0, 0, 0)]*12)
     next_obs = replace(observation(), source_index=3, source_arrival_ns=1_045_000_000,
@@ -50,6 +56,12 @@ def test_duplicate_or_stale_source_metadata_is_not_disguised_as_a_new_image():
     obs = replace(observation(), consumed_at_ns=1_020_000_000)
     with pytest.raises(ValueError, match='too old'):
         prepare([(0, 0, 0, 0, 0, 0, 0)], obs=obs, started_ns=1_021_000_000)
+
+
+def test_freshly_consumed_frame_cannot_age_in_queue_then_renew_from_new_start():
+    with pytest.raises(ValueError, match='too old'):
+        prepare([(0, 0, 0, 0, 0, 0, 0)], cal=calibration(delay=0),
+                started_ns=1_100_000_000, finished_ns=1_101_000_000)
 
 
 @pytest.mark.parametrize('row', [(1, float('nan'), .5, 0, 0, 0, 0),

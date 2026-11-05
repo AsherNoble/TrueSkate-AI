@@ -14,7 +14,7 @@ Updated 2026-11-05. The loop, blocker and next decision; links support numbers, 
    touch states (two fingers plus spin), timed to land ~170 ms ahead.
 4. An **executor** plays the touches. Current live Model 2 uses ESP32 Bluetooth
    with Mac USB video. **Pico USB leads for fixed replay**, but rig command ingress
-   and a coexisting live video route remain unbuilt. The hand is built in the hardware repo.
+   and a coexisting live video route remain unbuilt; offline queue/history prototype passes90 checks. The hand is built in the hardware repo.
 5. **Outcome:** did the intended trick land?
 
 Model 1 learns from self-labelled data: the executor plays random gestures, the phone records video, and the known gesture becomes the label.
@@ -91,9 +91,9 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   absolute Bluetooth reliability ceiling are unproven ([record](experiments/ESP32-CADENCE-CONTROL-20261104.md)).
   Sync: command → moving-trail **capture arrival** is 71–79 ms at15 ms, 81–91 ms
   at17.5 ms. Not USB calibration/full reactive latency. Current160ms leaves23ms first-state budget versus35ms inference p95;
-  source times are overwritten and history is mutable predictions. Offline execution contract is next ([audit](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md)).
+  source times are overwritten and history is mutable predictions. Offline queue/history prototype now passes90 checks; live integration held ([audit](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md)).
 - **USB live hardware, open decision:** a direct3.3 V USB-UART bridge can command the
-  existing Pico; Debug Probe adds SWD access. Live ingress needs bounded RX/USB scheduling ([audit](experiments/PICO-UART-SCHEDULER-AUDIT-20261105.md)); current replay has no UART loss measurement.
+  existing Pico; Debug Probe adds SWD access. Offline bounded ingress matches1,342 replay reports; physical UART/HID binding and clock/receipt transport remain next ([audit](experiments/PICO-UART-SCHEDULER-AUDIT-20261105.md)); current replay has no UART loss measurement.
   Existing ESP32→UART is the no-purchase alternative; Pico W is the single-wireless option.
   **XR2 wired Ethernet is the chosen investigation**; keep CHU810 on rig; add phone USB/Ethernet branching plus Mac NIC.
   Phone-side compatible USB-A NIC plus Mac USB-A NIC through CHU810 can carry MJPEG/AirPlay or a screen broadcaster;

@@ -341,12 +341,32 @@ static void completion_clock() {
   assert(!immediate.in_flight() && immediate.completed()[0].down);
   for(const auto&v:drain(immediate)) if(v.kind==EventKind::Complete)
     assert(v.completion_timestamp_known && v.timestamp_us==4000);
+  Executor preempted({},allow);Backend bp{preempted};start(preempted);
+  plan(preempted,{{4000,touch()},{10000,{}}});
+  bp.callback_time=4500;preempted.service(4000,bp);
+  assert(preempted.in_flight() && preempted.armed());
+  assert(preempted.poll(4500) && !preempted.in_flight() && preempted.completed()[0].down);
+  Executor future({},allow);Backend bf{future};start(future);
+  plan(future,{{4000,touch()},{10000,{}}});
+  bf.callback_time=100000;future.service(4000,bf);future.poll(24000);
+  assert(!future.armed() && future.fault()==Fault::TransferFailed && future.in_flight());
+  Executor stalled({},allow);Backend bs{stalled};start(stalled);
+  plan(stalled,{{4000,touch()},{100000,{}}});
+  bs.immediate=false;stalled.service(4000,bs);stalled.complete(bs.tokens.back(),true,30000);
+  stalled.poll(30000);
+  assert(!stalled.armed() && stalled.fault()==Fault::TransferFailed);
+  assert(stalled.completed()[0].down && stalled.release_pending());
+  Executor late_drain({},allow);Backend bd{late_drain};start(late_drain);
+  plan(late_drain,{{4000,touch()},{100000,{}}});
+  bd.immediate=false;late_drain.service(4000,bd);late_drain.complete(bd.tokens.back(),true,4500);
+  late_drain.poll(30000);
+  assert(late_drain.armed() && late_drain.fault()==Fault::None && late_drain.completed()[0].down);
   Executor unknown({},allow);Backend bu{unknown};start(unknown);plan(unknown,{{4000,touch()}});
   bu.immediate=false;unknown.service(4000,bu);unknown.complete(bu.tokens.back(),true);
   unknown.service(5500,bu);
   for(const auto&v:drain(unknown)) if(v.kind==EventKind::Complete)
     assert(!v.completion_timestamp_known && v.timestamp_us==5500);
-  for(std::uint64_t badtime:{3999u,6000u}) {
+  for(std::uint64_t badtime:{3999u}) {
     Executor bad({},allow);Backend bb{bad};start(bad);plan(bad,{{4000,touch()},{10000,{}}});
     bb.immediate=false;bad.service(4000,bb);bad.complete(bb.tokens.back(),true,badtime);
     bad.service(5000,bb);

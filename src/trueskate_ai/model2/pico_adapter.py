@@ -78,7 +78,7 @@ def prepare_plan(observation: Observation, states, retained_predecessor: State,
                  max_callback_age_us: int, lag_frames=10, ingress_guard_us=0) -> PreparedPlan:
     if type(max_callback_age_us) is not int or max_callback_age_us < 0:
         raise ValueError('explicit nonnegative callback-age allowance required')
-    if observation.callback_age_ns > max_callback_age_us * 1000:
+    if max(observation.callback_age_ns, started_ns-observation.source_arrival_ns) > max_callback_age_us * 1000:
         raise ValueError('source callback is too old for this decision profile')
     timing = decision_trace(observation, started_ns, finished_ns, calibration,
                             lag_frames=lag_frames, ingress_guard_us=ingress_guard_us)
@@ -96,6 +96,8 @@ def prepare_plan(observation: Observation, states, retained_predecessor: State,
                   for i in range(len(knots)))
     if slots[0] != timing.first_board_slot_us:
         raise ValueError('policy/grid precision mismatch; do not silently retime')
+    calibration.require_valid(calibration.effect_interval_ns(slots[0])[0])
+    calibration.require_valid(calibration.effect_interval_ns(slots[-1])[1])
     source_us = started_ns // 1000 + calibration.board_minus_host_us
     if source_us < 0:
         raise ValueError('decision source predates board epoch')

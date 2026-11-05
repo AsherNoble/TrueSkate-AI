@@ -1,9 +1,9 @@
 # MODEL2-EXECUTION-CONTRACT-20261105
 
 Question: what can progress before Ethernet parts arrive, without retuning the trick?
-Result: current player loses source-frame identity, uses mutable predictions as history, and has insufficient ideal first-state time at its configured160ms compensation.
-Decision: next proposed implementation is an offline execution/timing prototype; retain model checkpoints, fixed replay and held live changes.
-Next:0.5–1 offline day,$0, fake-clock queue/ledger/adapter and fault checks, before a bounded hardware test.
+Result: source/history/deadline gaps confirmed; offline packet→queue→USB-evidence prototype passes90 checks and exactly matches1,342 unshifted replay reports.
+Decision: preserve the offline prototype; model checkpoints, fixed replay and production live player remain unchanged.
+Next: physical UART/HID binding, ARM/clock and receipt transport, then propose a bounded bench; no flash/rig work done.
 Link: live observations → Model2 → timed executor → outcome; distinguish policy errors from scheduling/history errors.
 
 Explore. Parent verified existing agent research against source at da45f1e7 and
@@ -89,3 +89,37 @@ Evidence under `SCENE-ROUTINE-20261102/model2-execution-contract/`: parent resul
 agent committed-contract/probe, UART budget and pinned Pico scheduler research.
 Source locations: `chunk_player.py` Timeline/Player/Sender; `plan_policy.py`
 `_flow_generate`; `play_chunk_live.py` policy tick loop; `live_capture.py` reader.
+
+## Approved offline implementation, completed 2026-11-05
+
+User approved the offline work block above. `hardware/pico_stream/` now contains
+portable C++17 framing, bounded receiver and executor; Python matching wire codec,
+`model2/execution_trace.py` and `pico_adapter.py` supply source identity, decision
+slots and immutable receipt-based history. This is an isolated prototype, not a
+replacement for the working player, checkpoint or replay firmware.
+
+-90 new checks pass; real Python packets drive compiled C++ queue/backend events,
+ then return to Python history.49 existing capture/touch/model checks pass.
+-Actual unchanged unshifted replay source from48f2a9bfea1dff7d8b2716a8e937a6a094525bb8
+ yields1,342 matching payloads/reportIDs/submission times from0 to2,682,000us;
+6 presses/6 lifts. Reference includes gesture routine, not reset-button execution.
+-Local2ms hold reports, frozen prefix and revisioned whole-plan replacement retain
+ last-position lifts. Busy/expiry/cancel/corrupt packets stop future downs; explicit
+ lift retry persists across pending transfers. No callback waits for host readiness.
+-Unknown/missing receipts and cancellation invalidate own-action context. Review
+ fixed orphan completions, missing token gaps, stale queued source reuse, calibration
+ expiring within the12-state horizon, callbacks preempting submit return, and
+ late completions bypassing timeout after a foreground stall.
+-Wire maximum is189B (revision included), RESERVE28B, ACK38B, CANCEL20B.
+ One maximum data+CANCEL209B fits a configured256B usable RX ring. Reserve/ACK adds
+ round trips;115200 bandwidth arithmetic does not establish a hardware service bound.
+
+No phone/rig action, flash, training, purchase or live timing-constant change ran.
+Next recommendation: bind the portable core to UART/TinyUSB with explicit neutral
+ARM/session/clock establishment, protected-region profile and execution receipts;
+then propose≤30min bounded bench. Existing20ms replay wait is not used by this
+prototype, but eliminating its physical ingress hazard remains unproven until the
+adapter and real UART/USB behavior are measured. Offline choices are not hardware
+latency guarantees. See `hardware/pico_stream/README.md` for wire and test commands.
+
+Validation summary: evidence `model2-execution-contract/offline-prototype-validation.txt`.

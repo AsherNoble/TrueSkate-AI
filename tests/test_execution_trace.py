@@ -3,7 +3,7 @@ from dataclasses import FrozenInstanceError, replace
 import pytest
 
 from trueskate_ai.model2.execution_trace import (
-    Calibration, Completion, Fault, NEUTRAL, Observation, ObservationTrace,
+    Calibration, Completion, Fault, NoSubmission, NEUTRAL, Observation, ObservationTrace,
     ReceiptLedger, Submission, decision_trace,
 )
 
@@ -130,6 +130,29 @@ def test_out_of_order_receipt_arrival_and_missing_completion():
     append(ledger, Submission(1, 2, 1_020_000, NEUTRAL))
     assert 'missing' in history(ledger, 1_110_000_000, stage='completed').reason
     assert history(ledger, 1_110_000_000).state == NEUTRAL
+
+
+def test_orphan_completion_cannot_fabricate_a_hold_while_submission_is_missing():
+    ledger = ReceiptLedger(1)
+    append(ledger, Submission(1, 1, 1_000_000, state()))
+    append(ledger, Completion(1, 1, 1_001_000, True))
+    append(ledger, Completion(1, 2, 1_021_000, True))
+    for stage in ['submitted', 'completed']:
+        assert history(ledger, 1_110_000_000, stage=stage).state is None
+    append(ledger, Submission(1, 2, 1_020_000, NEUTRAL))
+    assert history(ledger, 1_110_000_000, stage='completed').state == NEUTRAL
+
+
+def test_attempt_gaps_are_unknown_unless_backend_non_submission_is_recorded():
+    ledger = ReceiptLedger(1)
+    append(ledger, Submission(1, 1, 1_000_000, state()))
+    append(ledger, Submission(1, 3, 1_040_000, NEUTRAL))
+    assert history(ledger, 1_110_000_000).state is None
+    append(ledger, NoSubmission(1, 2, 1_020_000, 'backend busy'))
+    assert history(ledger, 1_110_000_000).state == state()
+    assert history(ledger, 1_130_000_000).state == NEUTRAL
+    with pytest.raises(ValueError, match='contradicts'):
+        append(ledger, Completion(1, 2, 1_021_000, True))
 
 
 def test_uncertainty_crossing_lift_is_unknown_not_a_fabricated_hold():

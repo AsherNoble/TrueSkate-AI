@@ -74,6 +74,8 @@ class Executor {
   std::uint64_t telemetry_overflows() const { return overflow_count_; }
   std::uint64_t omitted_repeats() const { return omitted_repeats_; }
   std::uint64_t fresh_source_us() const { return fresh_us_; }
+  // Foreground clock/mailbox/watchdog service without attempting USB output.
+  bool poll(std::uint64_t now) { return check_time(now); }
 
   // Fresh monotonically increasing session, only after release completed. Events
   // must be drained first; do not erase a previous session's execution receipts.
@@ -310,11 +312,15 @@ class Executor {
     const std::uint32_t token = mail & 0x7fffffffu;
     const auto completed_at = mailbox_completed_at_us_;
     const bool time_known = completed_at != std::numeric_limits<std::uint64_t>::max();
+    // A callback may preempt try_submit after the caller sampled service time.
+    // Keep the mailbox until a fresh foreground clock reaches it. Timeout still
+    // bounds an inconsistent future clock; never manufacture a receipt time.
+    if (time_known && completed_at > now) return;
     expected_token_.store(0, std::memory_order_release);
     mailbox_.store(0, std::memory_order_release);
     if (!outstanding_ || token != pending_token_) { disarm(Fault::CompletionProtocol, now); return; }
     outstanding_ = false;
-    if (time_known && (completed_at < pending_started_us_ || completed_at > now)) {
+    if (time_known && completed_at < pending_started_us_) {
       emit(EventKind::UncertainFailure, now, Fault::CompletionProtocol, token,
            pending_release_, pending_action_us_, pending_state_, pending_repeat_);
       disarm(Fault::CompletionProtocol, now);
@@ -323,6 +329,15 @@ class Executor {
     }
     const auto receipt_time = time_known ? completed_at : now;
     const bool success = (mail & 0x80000000u) == 0;
+    // Foreground may have stalled past the deadline before seeing the mailbox.
+    // An on-time timestamped callback survives a late drain; a late transfer (or
+    // unknown callback time first observed late) must still invalidate context.
+    if (!timeout_reported_ && receipt_time - pending_started_us_ >= config_.completion_timeout_us) {
+      timeout_reported_ = true;
+      emit(EventKind::UncertainFailure, receipt_time, Fault::TransferFailed, token,
+           pending_release_, pending_action_us_, pending_state_, pending_repeat_);
+      disarm(Fault::TransferFailed, now);
+    }
     if (success) {
       completed_ = pending_state_;
       last_maybe_down_ = completed_;
