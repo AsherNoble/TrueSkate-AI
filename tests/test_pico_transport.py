@@ -169,7 +169,8 @@ def test_runtime_fragmentation_and_corruption_stop_future_downs(runtime):
     assert rows[-1].split()[1]=='0'
 
 
-def test_bench_driver_against_native_runtime_with_partial_writes(runtime,monkeypatch,tmp_path):
+@pytest.mark.parametrize('split,load_seconds', [(False,0.),(True,0.),(True,.3)])
+def test_bench_driver_against_native_runtime_with_partial_writes(runtime,monkeypatch,tmp_path,split,load_seconds):
     import importlib.util
     spec=importlib.util.spec_from_file_location('bench_pico_stream',ROOT/'scripts/ops/bench_pico_stream.py')
     bench=importlib.util.module_from_spec(spec);spec.loader.exec_module(bench)
@@ -198,6 +199,7 @@ def test_bench_driver_against_native_runtime_with_partial_writes(runtime,monkeyp
         while last_service+100<=target:
             last_service+=100;operation(f'service {last_service}')
     fd=98765
+    receive_fd=98766 if split else fd
     original_read,original_write=bench.os.read,bench.os.write
     def write(number,data):
         if number!=fd:return original_write(number,data)
@@ -209,7 +211,7 @@ def test_bench_driver_against_native_runtime_with_partial_writes(runtime,monkeyp
             if len(packet)>1:operation(f'feed {clock.us+5000} {packet.hex()}')
         return len(data)
     def read(number,size):
-        if number!=fd:return original_read(number,size)
+        if number!=receive_fd:return original_read(number,size)
         service_until()
         result=bytes(pending[:size]);del pending[:size]
         return result
@@ -220,13 +222,23 @@ def test_bench_driver_against_native_runtime_with_partial_writes(runtime,monkeyp
     monkeypatch.setattr(bench.os,'write',write)
     class Port:
         def fileno(self):return fd
+    class Receiver:
+        def fileno(self):return receive_fd
     try:
-        result=bench.run(Port(),all_up=True,evidence_path=tmp_path/'receipts.json')
+        result=bench.run(Port(),all_up=True,evidence_path=tmp_path/'receipts.json',
+                         receive_port=Receiver() if split else None,
+                         neutral_load_seconds=load_seconds)
         assert result['submitted']>=10 and result['submitted']==result['completed']
         assert result['phone_effect_measured'] is False
+        assert result['split_telemetry'] is split
+        if load_seconds:
+            assert result['submitted']>60
+            assert result['reserve_acks']>=4 and result['plan_acks']>=4
         import json
         saved=json.loads((tmp_path/'receipts.json').read_text())
         assert saved['phase']=='cancelled' and not saved['failed']
         assert sum(r['kind']=='Submission' for r in saved['execution_receipts'])==result['submitted']
+        assert all(not c[0] for row in saved['execution_receipts'] if row['kind']=='Submission'
+                   for c in row['state'])
     finally:
         process.stdin.close();process.wait(timeout=5)

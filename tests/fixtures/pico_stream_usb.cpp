@@ -158,6 +158,27 @@ static void uart_overflow() {
   assert(!executor.armed() && executor.fault()==pico_stream::Fault::Cancelled);
   assert(!fake_uart::overflow && fake_usb::submits<=1);
 }
+static void cdc_telemetry() {
+  init();connected();fake_usb::immediate=true;
+  pico_link::Message hello{};hello.kind=pico_link::Type::Hello;
+  hello.host_nonce=123;hello.seq=1;
+  std::array<std::uint8_t,pico_link::kMaxWire> bytes{};
+  const auto length=pico_link::encode(hello,bytes.data(),bytes.size());
+  for(std::size_t i=0;i<length;++i) fake_uart::rx.push_back(bytes[i]);
+  fake_cdc::room=128;loop();
+  assert(runtime().tx_size()==53 && fake_cdc::tx.empty());
+  fake_cdc::connected=true;fake_cdc::room=0;loop();
+  assert(runtime().tx_size()==53 && fake_cdc::tx.empty());
+  fake_cdc::room=8;loop();
+  assert(runtime().tx_size()==45 && fake_cdc::tx.size()==8);
+  fake_cdc::room=128;loop();
+  assert(runtime().tx_size()==13 && fake_cdc::tx.size()==40);
+  loop();assert(!runtime().tx_size() && fake_cdc::tx.size()==53);
+  assert(fake_uart::tx.empty() && !executor.armed());
+  pico_link::Message response;
+  assert(pico_link::decode(fake_cdc::tx.data(),52,response)==pico_link::Error::None);
+  assert(response.kind==pico_link::Type::Challenge && response.host_nonce==123);
+}
 int main(int argc,char** argv) {
   assert(argc==2);const std::string test=argv[1];
   if(test=="descriptor") {feature_and_descriptor();return 0;}
@@ -168,6 +189,7 @@ int main(int argc,char** argv) {
   else if(test=="reenumeration") reenumeration();else if(test=="sketch_budgets") sketch_budgets();
   else if(test=="physical_profile") physical_profile();
   else if(test=="edge_at_limit") edge_limit(true);else if(test=="edge_past_limit") edge_limit(false);
-  else if(test=="uart_overflow") uart_overflow();else return 2;
+  else if(test=="uart_overflow") uart_overflow();
+  else if(test=="cdc_telemetry") cdc_telemetry();else return 2;
   std::cout<<test<<" passed\n";
 }

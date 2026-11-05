@@ -47,3 +47,12 @@ def test_descriptor_matches_actual_successful_replay(usb_binary):
 ])
 def test_real_sketch_binding_with_injected_hardware(usb_binary, case):
     assert invoke(usb_binary, case) == f"{case} passed"
+
+
+def test_mac_only_cdc_telemetry_is_bounded_and_retains_backpressured_bytes(tmp_path):
+    binary=tmp_path/'cdc-telemetry'
+    subprocess.run([shutil.which('c++'),'-std=c++17','-Wall','-Wextra','-Werror',
+        '-DPICO_STREAM_CDC_TELEMETRY=1','-I',str(ROOT/'tests/fixtures/pico_usb_stubs'),
+        '-I',str(ROOT),str(ROOT/'tests/fixtures/pico_stream_usb.cpp'),'-o',str(binary)],
+        check=True,capture_output=True,text=True)
+    assert invoke(binary,'cdc_telemetry')=='cdc_telemetry passed'

@@ -1,4 +1,20 @@
 #pragma once
+#include <vector>
+#include <cstdint>
+namespace fake_cdc {
+inline bool connected=false;
+inline std::size_t room=0,flushes=0;
+inline std::vector<std::uint8_t> tx;
+}
+inline bool tud_cdc_connected() {return fake_cdc::connected;}
+inline std::uint32_t tud_cdc_write_available() {return fake_cdc::room;}
+inline std::uint32_t tud_cdc_write(const void* bytes,std::uint32_t size) {
+  assert(size==1 && fake_cdc::room);
+  --fake_cdc::room;
+  fake_cdc::tx.push_back(*static_cast<const std::uint8_t*>(bytes));
+  return size;
+}
+inline std::uint32_t tud_cdc_write_flush() {++fake_cdc::flushes;return 0;}
 #include <array>
 #include <cassert>
 #include <cstddef>

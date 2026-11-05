@@ -5,6 +5,7 @@ Host baud may differ from the bridge's Pico-side baud. A clean result does not
 establish execution-receipt bandwidth, USB scheduling or phone outcomes.
 """
 import argparse
+from contextlib import ExitStack
 from dataclasses import asdict
 import json
 from pathlib import Path
@@ -68,7 +69,7 @@ class Probe:
                 raise ValueError('unexpected response type; no execution authorized')
 
 
-def run(port, *, mode, count, output):
+def run(port, *, mode, count, output, receive_port=None):
     if mode not in ('burst', 'paced', 'read-pause') or not 1 <= count <= 320:
         raise ValueError('bounded mode/count required')
     if mode != 'paced' and count > 32:
@@ -78,10 +79,12 @@ def run(port, *, mode, count, output):
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     summary = {'mode':mode,'requested':count,'armed':False,'status':'failed',
-               'app_read_pause_s':.25 if mode == 'read-pause' else 0}
+               'app_read_pause_s':.25 if mode == 'read-pause' else 0,
+               'split_telemetry':receive_port is not None}
+    reader=port if receive_port is None else receive_port
 
     def read():
-        data = port.read(512)
+        data = reader.read(512)
         if data:
             probe.feed(data, time.monotonic_ns()//1000)
 
@@ -158,13 +161,21 @@ def main():
     parser.add_argument('--mode',choices=('burst','paced','read-pause'),required=True)
     parser.add_argument('--count',type=int,default=32)
     parser.add_argument('--output',required=True)
+    parser.add_argument('--receive-port',help='Mac-only Pico native CDC diagnostic receipt port')
     args = parser.parse_args()
     import serial
-    with serial.Serial(args.port,baudrate=args.baud,timeout=0,write_timeout=0,
-                       rtscts=False,dsrdtr=False,exclusive=True) as port:
+    with ExitStack() as stack:
+        port=stack.enter_context(serial.Serial(args.port,baudrate=args.baud,timeout=0,write_timeout=0,
+                       rtscts=False,dsrdtr=False,exclusive=True))
+        receiver=None
+        if args.receive_port:
+            if args.receive_port==args.port:raise ValueError('split diagnostic needs distinct ports')
+            receiver=stack.enter_context(serial.Serial(args.receive_port,baudrate=115200,
+                timeout=0,write_timeout=0,rtscts=False,dsrdtr=False,exclusive=True))
         time.sleep(1)
         port.reset_input_buffer()
-        print(json.dumps(run(port,mode=args.mode,count=args.count,output=args.output)))
+        if receiver is not None:receiver.reset_input_buffer()
+        print(json.dumps(run(port,mode=args.mode,count=args.count,output=args.output,receive_port=receiver)))
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
 // Experimental XR2 live executor. Build only until separately approved bench.
 // Arduino-Pico4.4.4 + AdafruitTinyUSB; UART0 GP0 TX / GP1 RX,3.3V logic.
-// This sketch never resets the game, starts collection, writes CDC, or rearms
-// because USB recovers. The wire challenge/clock/neutral/ARM gate is Runtime.
+// This sketch never resets the game, starts collection or rearms because USB
+// recovers. Normal profile never writes CDC. Runtime owns the wire gates.
 #include <Arduino.h>
 #include <Adafruit_TinyUSB.h>
 #include <hardware/uart.h>
@@ -9,6 +9,15 @@
 #include <pico/rand.h>
 #include "runtime.h"
 #include "usb_backend.h"
+
+// Mac-only diagnostic: commands still arrive on UART, receipts bypass the
+// CH340 via native CDC. Never use this profile with Pico USB on the phone.
+// Normal/phone profile remains UART in both directions.
+#ifndef PICO_STREAM_CDC_TELEMETRY
+#define PICO_STREAM_CDC_TELEMETRY 0
+#endif
+static_assert(PICO_STREAM_CDC_TELEMETRY==0 || PICO_STREAM_CDC_TELEMETRY==1,
+              "invalid diagnostic telemetry profile");
 
 namespace {
 constexpr unsigned kUartBaud=2000000; // full500Hz receipts do not fit115200
@@ -85,8 +94,19 @@ void loop() {
   // availableForWrite is only0/1. This sketch is the SOLE UART0 TX producer:
   // check hardware space then store one byte directly, never wait or flush.
   for(std::size_t i=0;i<kTxBudget && link.tx_size();++i) {
+#if PICO_STREAM_CDC_TELEMETRY
+    if(!tud_cdc_connected() || !tud_cdc_write_available()) break;
+    const std::uint8_t byte=*link.tx_data();
+    if(tud_cdc_write(&byte,1)!=1) break;
+#else
     if(!uart_is_writable(uart0)) break;
     uart_get_hw(uart0)->dr=*link.tx_data();
+#endif
     link.tx_progress(1,time_us_64());
   }
+#if PICO_STREAM_CDC_TELEMETRY
+  // Low-level TinyUSB flush submits an available bulk endpoint once and
+  // returns; unlike Serial.write's full-FIFO loop, it never waits for a host.
+  if(tud_cdc_connected()) (void)tud_cdc_write_flush();
+#endif
 }

@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Native CDC separates receipt corruption from a local Late fault (PICO-CDC-ISOLATION-20261106)
+
+- **Ran:** Mac-only UART ingress/native CDC receipt image and matched UART control; fixed bench packet pacing and used existing GUI runner;180 tests pass. No phone downs.
+- **Result:** requested0.5ms sleep median4.57ms overSSH vs0.66msGUI. GUI CDC smoke15/15 completes; UART smoke corrupts. Longer CDC run stops after22 report pairs with Late; slow GUI clock13.3–13.5ms still fails10ms gate.
+- **Decision:** profile local service/decode/USB gaps before choosing hardware; no gate weakening. Original Pico/ESP firmwares verified/restored; reservations released. [Record](experiments/PICO-CDC-ISOLATION-20261106.md).
+
 ## 2026-11-06 — Slow-link audit exposes clock/burst limits; software BOOTSEL works (PICO-SLOW-LINK-20261106)
 
 - **Ran:** actual Runtime paced-UART load fixture, isolated exact-compression prototype, disarmed split-baud WROVER/Pico tests, native CDC1200 BOOTSEL readback/verify/reboot;176 checks pass.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** plan-05 (frames of random chunks blanked in training) and live XR1 runs live-06..11; no-model ESP32 probes (holds, second-contact blips, resets); capture timing with and without the model.
 - **Result:** deleting pushes from its history now makes it push (pop before). Live: 3 pushes then not a kickflip (one pop shove-it, operator). "Dead input" did not reproduce off-model; the planner's 42 ms decisions stalled capture delivery (worst 1% 166 ms, 13–48% repeated frames vs 0% in training). Incremental context + 12-frame plans: 12–16 ms, 0 dropped, 0–5% repeated, 0/5 dead. Plans themselves are stair-stepped (0.30, 0.30, 0.53, 0.53…), labels are smooth.
 - **Decision:** plan-06 predicts a held finger's per-frame move (`motion`); pass = offline jump p95 near the operator's 7.7%, push count still used.
-
-## 2026-11-03 — Failed attempts don't stop the flailing; the planner ignores its own touches (SCENE-ROUTINE-20261102)
-
-- **Ran:** plan-04 = planner + attempt-outcome input (160 landed, 37 failed: 23 operator, 14 ESP32 replays labelled from sent touches); offline check, then XR1 live-05. Probe: at the decision that plans the pop, delete pushes from the touch-history input, frames unchanged.
-- **Result:** offline as plan-03 (still push 36/36). Live: a few pushes, >3 pushes in one clip, barely a kickflip attempt; one of 3 episodes dead input again (bridge OK every frame). Probe: deleting 1-2 pushes leaves the planned pop where it was (0.04 from it); only an empty history moves it toward a push. It reads the routine's phase from the screen.
-- **Decision:** train with random chunks' frames blanked so the touch history must carry the phase (plan-05); pass = deleted pushes make it plan a push. Then the dead input.

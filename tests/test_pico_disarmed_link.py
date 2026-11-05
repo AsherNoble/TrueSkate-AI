@@ -54,7 +54,8 @@ def test_capacity_corruption_and_slow_clock_not_hidden():
     with pytest.raises(ValueError,match='corrupt'):probe.feed(wire,20_401)
 
 
-def test_actual_bench_partial_io_only_sends_hello_and_ping(tmp_path):
+@pytest.mark.parametrize('split',[False,True])
+def test_actual_bench_partial_io_only_sends_hello_and_ping(tmp_path,split):
     class Port:
         def __init__(self):
             self.rx=p.Receiver();self.output=bytearray();self.types=[]
@@ -81,7 +82,14 @@ def test_actual_bench_partial_io_only_sends_hello_and_ping(tmp_path):
             return data
 
     port=Port()
-    result=bench.run(port,mode='burst',count=4,output=tmp_path/'probe.json')
+    class Reader:
+        def read(self,size):return Port.read(port,size)
+    if split:
+        def forbidden_read(size):raise AssertionError('sender must not receive split telemetry')
+        port.read=forbidden_read
+    result=bench.run(port,mode='burst',count=4,output=tmp_path/'probe.json',
+                     receive_port=Reader() if split else None)
     assert result['status']=='passed' and result['armed'] is False
     assert result['response_bytes']==53+4*60
     assert port.types==[p.Type.HELLO]+[p.Type.PING]*4
+    assert result['split_telemetry'] is split
