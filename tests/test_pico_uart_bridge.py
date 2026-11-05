@@ -131,3 +131,38 @@ def test_unsupported_compile_surfaces_rejected(surface,defines,reason):
     result=compile_surface(surface,defines)
     assert result.returncode!=0
     assert reason in result.stderr
+
+
+def test_boundary_capture_and_observers_count_accepted_bytes(surface):
+    compiler,folder,_=surface
+    source=folder/'audit.cpp'
+    source.write_text(r'''
+#include <Arduino.h>
+#include "AUDIT_HEADER"
+pico_audit::Capture<2048> input_capture,output_capture;
+#define PICO_BRIDGE_AFTER_READ(p,b,n) input_capture.append(b,n)
+#define PICO_BRIDGE_AFTER_WRITE(p,b,n) output_capture.append(b,n)
+#include "SKETCH_PATH"
+int main(){
+  setup();assert(bridgeReady);
+  for(unsigned i=0;i<1000;++i)Serial2.incoming.push_back(uint8_t(i));
+  Serial0.write_limit=1;
+  for(unsigned i=0;i<2000;++i){Serial0.room=128;Serial2.room=128;loop();}
+  assert(input_capture.count==1000 && output_capture.count==1000);
+  assert(input_capture.complete() && output_capture.complete());
+  for(unsigned i=0;i<1000;++i)assert(input_capture.bytes[i]==uint8_t(i) && output_capture.bytes[i]==uint8_t(i));
+  pico_audit::Capture<4> bounded;
+  const uint8_t bytes[]={0,1,2,3,4,5};
+  bounded.append(bytes,3);bounded.append(bytes+3,3);
+  assert(bounded.count==6 && bounded.used==4 && !bounded.complete());
+  pico_audit::Capture<9> known;
+  const uint8_t check[]={'1','2','3','4','5','6','7','8','9'};
+  known.append(check,9);assert(known.crc32c()==0xe3069283u);
+  assert(bounded.bytes[3]==3); // never wrap/drop the beginning of evidence
+}
+'''.replace('SKETCH_PATH',str(SKETCH)).replace('AUDIT_HEADER',str(ROOT/'hardware/pico_uart_bridge/boundary_audit.h')))
+    build=subprocess.run([compiler,'-std=c++17','-Wall','-Wextra','-Werror','-I',str(folder),
+        '-DARDUINO_ARCH_ESP32=1','-DCONFIG_IDF_TARGET_ESP32=1','-DCORE_DEBUG_LEVEL=0',
+        str(source),'-o',str(folder/'audit')],capture_output=True,text=True)
+    assert build.returncode==0,build.stderr
+    subprocess.run([str(folder/'audit')],check=True,capture_output=True,text=True)

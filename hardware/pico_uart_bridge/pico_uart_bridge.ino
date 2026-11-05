@@ -22,6 +22,14 @@
 #error "Select Core Debug Level: None; debug logging would corrupt the protocol stream"
 #endif
 
+// Compile-out observers for bounded diagnostics; production has no callbacks.
+#ifndef PICO_BRIDGE_AFTER_READ
+#define PICO_BRIDGE_AFTER_READ(port, bytes, size) ((void)0)
+#endif
+#ifndef PICO_BRIDGE_AFTER_WRITE
+#define PICO_BRIDGE_AFTER_WRITE(port, bytes, size) ((void)0)
+#endif
+
 namespace {
 constexpr unsigned long kBaud = 2000000;
 constexpr int8_t kPicoRx = 26, kPicoTx = 25;
@@ -51,12 +59,14 @@ void forward(HardwareSerial& input, HardwareSerial& output, Pending& pending) {
       if (count > static_cast<size_t>(room)) count = static_cast<size_t>(room);
       // HardwareSerial::read(buffer,n) uses uartReadBytes(...,timeout=0).
       pending.size = input.read(pending.bytes, count);
+      PICO_BRIDGE_AFTER_READ(input, pending.bytes, pending.size);
       if (!pending.size) return;
     }
     size_t count = pending.size - pending.offset;
     if (count > static_cast<size_t>(room)) count = static_cast<size_t>(room);
     const size_t written = output.write(pending.bytes + pending.offset, count);
     if (written > count) { bridgeReady = false; return; }
+    PICO_BRIDGE_AFTER_WRITE(output, pending.bytes + pending.offset, written);
     pending.offset += written;
     if (!written) return;
   }
