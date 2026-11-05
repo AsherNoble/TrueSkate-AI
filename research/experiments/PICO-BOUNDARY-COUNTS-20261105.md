@@ -79,3 +79,6 @@ Evidence: rig `SCENE-ROUTINE-20261102/model2-execution-contract/hardware-adapter
 `INDEX.md` maps exact sources, images, raw captures, checked JSON and upload logs;
 `SUMMARY.json` holds the verified totals. Previous full flash readbacks remain in
 adjacent `bench/`. No diagnostic bulk output was added to Git.
+
+Follow-up: [WCH-DRIVER-COMPARE-20261105](WCH-DRIVER-COMPARE-20261105.md)
+confirmed actual vendor binding but reproduced high-rate loss; driver switch is not the fix.

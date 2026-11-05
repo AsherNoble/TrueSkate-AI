@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Confirmed WCH binding does not fix high-rate USB return loss (WCH-DRIVER-COMPARE-20261105)
+
+- **Ran:** user approved driver locally; targeted USB re-enumeration bound WCH; same retained1973B transmit/readback diagnostics at2M/1M/115200, no Pico reflash or phone downs.
+- **Result:** WCH Mac receives1119/1743/1973B versus Apple1129/1829/1973B; all physical TX readbacks1973B and115200 exact. One vendor extension active. Both high-rate paths fail; no driver-ranking claim.
+- **Decision:** independent USB-UART route next, or exact receipt batching for slow serial. Normal bridge restored; WCH remains active; no reboot/services changed. [Record](experiments/WCH-DRIVER-COMPARE-20261105.md).
+
 ## 2026-11-05 — Vendor-driver app prepared; OS activation blocks SSH-only comparison (WCH-DRIVER-COMPARE-20261105)
 
 - **Ran:** user-authorized official WCH2.1 package/signature inspection, Intel DriverKit app install/open, SSH and existing GUI-helper authorization checks.
@@ -179,8 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** v2 (3-frame decisions, 128-cell positions) on 99 old + 33 plain-deck routines (rainbow grip dropped: Model 1 split 30/56 catches); Modal L4, epoch 140 kept (runs cut by laptop sleep; checkpoint choice fixed to score decoded touches). Live XR1 via ESP32, 5 runs plain, 5 with a press/release hold (down >0.5, up <0.3).
 - **Result:** offline, it pushes from a still board 26/26 and times pop/flick/catch on footage (median 0–16 ms). Live, it pushes ~1.5 s after reset, but touches flickered (down probability ~0.5); with the hold, pushes are whole, yet the board turns sideways after them in most runs; one run popped and the board came down upside down. No kickflip.
 - **Decision:** more plain routines from the operator (recording now), retrain within the $6, keep the hold; find out why live pushes turn the board.
-## 2026-11-02 — On the XR the board comes round later; a copied catch is too early (SCENE-ROUTINE-20261029)
-
-- **Ran:** ESP32 on XR1: 021 with 025's or 031's catch (each ~115 ms later than 021's own), 8 tries. Offline: catch and pop/flick speed features on the footage; catch onsets re-checked with sequential decoding and ffprobe frame times.
-- **Result:** operator: later borrowed catches land 5/6; 021's own 1/3. Catch labels match the operator: board grip-up ~25–40 ms before the labelled catch, glow at 0–+25 ms (055, 056, 060, 031). A first offline pass reporting catches 60–200 ms early was a frame-seek error (OpenCV seek by time). Pop/flick speed, length and gaps don't separate landed from failed. The game's trick text called two landed kickflips "HARD FLIP".
-- **Decision:** labels are right; replayed on the XR the board comes round later than in the operator's run, so a catch copied at the operator's time arrives early. No label re-timing. Model 2 must time the catch from the board on screen (its design); build v2 on the existing labels plus fresh-deck clips.
