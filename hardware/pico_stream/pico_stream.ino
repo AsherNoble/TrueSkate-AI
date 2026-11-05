@@ -18,6 +18,9 @@
 #endif
 static_assert(PICO_STREAM_CDC_TELEMETRY==0 || PICO_STREAM_CDC_TELEMETRY==1,
               "invalid diagnostic telemetry profile");
+#if PICO_STREAM_CDC_TELEMETRY
+#include "bench_timing.h"
+#endif
 
 namespace {
 constexpr unsigned kUartBaud=2000000; // full500Hz receipts do not fit115200
@@ -53,6 +56,11 @@ pico_stream::Executor executor(executor_config(),xr_profile);
 pico_stream::UsbBackend backend(executor);
 std::uint64_t boot_challenge=0;
 bool startup_ok=false;
+#if PICO_STREAM_CDC_TELEMETRY
+pico_bench::Timing timing;
+std::array<char,512> timing_dump{};
+std::size_t dump_size=0,dump_offset=0;
+#endif
 pico_stream::Runtime& runtime() {
   static pico_stream::Runtime value(executor,boot_challenge);
   return value;
@@ -82,14 +90,33 @@ void setup() {
 void loop() {
   if(!startup_ok) return;
   auto& link=runtime();
+#if PICO_STREAM_CDC_TELEMETRY
+  const auto loop_started=time_us_64();timing.begin(loop_started);
+  auto service_started=time_us_64();
+#endif
   link.service(time_us_64(),backend);
+#if PICO_STREAM_CDC_TELEMETRY
+  timing.sample(pico_bench::Stage::Service,service_started,time_us_64());
+#endif
   if(Serial1.overflow()) link.ingress_fault(time_us_64());
   for(std::size_t i=0;i<kRxBudget && Serial1.available()>0;++i) {
     const auto byte=Serial1.read();
     if(byte<0) break;
+#if PICO_STREAM_CDC_TELEMETRY
+    const auto feed_started=time_us_64();
+#endif
     link.feed(static_cast<std::uint8_t>(byte),time_us_64());
+#if PICO_STREAM_CDC_TELEMETRY
+    timing.sample(pico_bench::Stage::Feed,feed_started,time_us_64());
+#endif
   }
+#if PICO_STREAM_CDC_TELEMETRY
+  service_started=time_us_64();
+#endif
   link.service(time_us_64(),backend);
+#if PICO_STREAM_CDC_TELEMETRY
+  timing.sample(pico_bench::Stage::Service,service_started,time_us_64());
+#endif
   // SerialUART::write(buffer,len) blocks byte-by-byte in core4.4.4. Even its
   // availableForWrite is only0/1. This sketch is the SOLE UART0 TX producer:
   // check hardware space then store one byte directly, never wait or flush.
@@ -107,6 +134,24 @@ void loop() {
 #if PICO_STREAM_CDC_TELEMETRY
   // Low-level TinyUSB flush submits an available bulk endpoint once and
   // returns; unlike Serial.write's full-FIFO loop, it never waits for a host.
+  const auto flush_started=time_us_64();
   if(tud_cdc_connected()) (void)tud_cdc_write_flush();
+  timing.sample(pico_bench::Stage::Flush,flush_started,time_us_64());
+  timing.finish(loop_started,time_us_64(),executor.armed(),executor.fault());
+  // This CDC input is diagnostic-only, never a source of motion or ARM. A
+  // checked ASCII snapshot can be requested after neutral cancellation/fault.
+  if(!executor.armed() && !executor.in_flight() && !executor.release_pending() &&
+     backend.neutral_confirmed() && !link.tx_size()) {
+    if(dump_offset==dump_size && tud_cdc_available() && tud_cdc_read_char()=='?') {
+      dump_size=timing.format(timing_dump.data(),timing_dump.size());dump_offset=0;
+      dump_size+=timing.format(timing_dump.data()+dump_size,timing_dump.size()-dump_size,true);
+    }
+    for(std::size_t i=0;i<kTxBudget && dump_offset<dump_size;++i) {
+      if(!tud_cdc_connected() || !tud_cdc_write_available()) break;
+      if(tud_cdc_write(timing_dump.data()+dump_offset,1)!=1) break;
+      ++dump_offset;
+    }
+    if(tud_cdc_connected()) (void)tud_cdc_write_flush();
+  }
 #endif
 }

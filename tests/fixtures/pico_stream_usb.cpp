@@ -1,5 +1,6 @@
 // Compile the REAL experimental sketch and backend with host hardware boundaries.
 #include "hardware/pico_stream/pico_stream.ino"
+#include "hardware/pico_stream/bench_timing.h"
 #include <cassert>
 #include <iomanip>
 #include <iostream>
@@ -178,6 +179,35 @@ static void cdc_telemetry() {
   pico_link::Message response;
   assert(pico_link::decode(fake_cdc::tx.data(),52,response)==pico_link::Error::None);
   assert(response.kind==pico_link::Type::Challenge && response.host_nonce==123);
+  fake_cdc::rx.push_back('?');
+  for(unsigned i=0;i<16;++i) {fake_cdc::room=32;loop();}
+  const std::string exported(fake_cdc::tx.begin()+53,fake_cdc::tx.end());
+  assert(exported.rfind("\nPICO-TIMING,",0)==0 && exported.back()=='\n');
+  assert(exported.size()==430 && fake_cdc::rx.empty() && !executor.armed());
+  assert(exported.find("\nPICO-CYCLES,")==215);
+}
+static void timing_logic() {
+  pico_bench::Timing t;
+  t.begin(100);t.sample(pico_bench::Stage::Feed,110,140);
+  t.finish(100,150,true,pico_stream::Fault::None);
+  t.begin(300);t.sample(pico_bench::Stage::Feed,310,410);
+  t.finish(300,420,true,pico_stream::Fault::None);
+  t.begin(900);t.finish(900,1200,false,pico_stream::Fault::Late);
+  assert(t.latched && t.fault_at==1200 && t.fault==pico_stream::Fault::Late);
+  assert(t.spans[0].maximum==600 && t.spans[1].maximum==100);
+  assert(t.spans[4].maximum==300);
+  assert(t.fault_cycle[0].maximum==600 && t.fault_cycle[4].maximum==300);
+  assert(t.fault_cycle[1].maximum==0);
+  t.begin(999999);t.sample(pico_bench::Stage::Feed,0,999999);
+  assert(t.spans[0].maximum==600 && t.spans[1].maximum==100);
+  std::array<char,256> out{};assert(!t.format(out.data(),214));
+  const auto n=t.format(out.data(),out.size());assert(n==215);
+  std::array<std::uint8_t,96> raw{};
+  for(unsigned i=0;i<96;++i) raw[i]=std::stoul(std::string(out.data()+13+2*i,2),nullptr,16);
+  assert(pico_stream::readLE(raw.data(),8)==4 && pico_stream::readLE(raw.data()+8,8)==1200);
+  assert(pico_stream::crc32c(raw.data(),raw.size())==std::stoul(std::string(out.data()+206,8),nullptr,16));
+  t.finish(1000000,1000100,true,pico_stream::Fault::None);
+  assert(!t.latched && t.fault_at==0 && t.spans[0].maximum==0);
 }
 int main(int argc,char** argv) {
   assert(argc==2);const std::string test=argv[1];
@@ -190,6 +220,7 @@ int main(int argc,char** argv) {
   else if(test=="physical_profile") physical_profile();
   else if(test=="edge_at_limit") edge_limit(true);else if(test=="edge_past_limit") edge_limit(false);
   else if(test=="uart_overflow") uart_overflow();
-  else if(test=="cdc_telemetry") cdc_telemetry();else return 2;
+  else if(test=="cdc_telemetry") cdc_telemetry();
+  else if(test=="timing_logic") timing_logic();else return 2;
   std::cout<<test<<" passed\n";
 }

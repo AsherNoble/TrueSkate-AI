@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Local Late cycles include1.32ms packet handling (PICO-FOREGROUND-TIMING-20261106)
+
+- **Ran:** two GUI/Mac all-UP loads with in-RAM foreground spans; post-disarm CRC-checked maximum/fault-cycle exports.181 targeted checks pass.
+- **Result:** both Late cycles contain1.317/1.319ms Runtime.feed and2.476/2.330ms loop; CDC flush37us. Timing includes interrupts; source validates motion CRC three times bitwise.
+- **Decision:** test faster bit-identical CRC without dropping checks or changing500us cap. Original Pico verified/restored; ESP unchanged; no operator help or phone downs. [Record](experiments/PICO-FOREGROUND-TIMING-20261106.md).
+
 ## 2026-11-06 — Native CDC separates receipt corruption from a local Late fault (PICO-CDC-ISOLATION-20261106)
 
 - **Ran:** Mac-only UART ingress/native CDC receipt image and matched UART control; fixed bench packet pacing and used existing GUI runner;180 tests pass. No phone downs.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** plan-06 = plan-05 + `motion` (97 epochs, 45 min L4); offline check and push-deletion probe on best (epoch 10) and last; XR1 live-12 with last.
 - **Result:** jump p95 5.2% offline, ~5% live (operator 7.7%, plan-05 12.9%); last still counts pushes (best does not). Press/lift F1 collapsed after epoch 10 (0.21 → 0.01). Live 5/5: 2–3 pushes, a clean pop (operator), then the pop finger is never lifted: held 4.5–5 s, pinned at the screen edge, plus one-frame second-finger blips ("teleporting"). Offline pop 6/29, flick 3/29.
 - **Decision:** proposed plan-07 with presses and lifts weighted up in the loss.
-
-## 2026-11-03 — Smooth live frames; plan-05 counts pushes but jagged gestures, no kickflip (SCENE-ROUTINE-20261102)
-
-- **Ran:** plan-05 (frames of random chunks blanked in training) and live XR1 runs live-06..11; no-model ESP32 probes (holds, second-contact blips, resets); capture timing with and without the model.
-- **Result:** deleting pushes from its history now makes it push (pop before). Live: 3 pushes then not a kickflip (one pop shove-it, operator). "Dead input" did not reproduce off-model; the planner's 42 ms decisions stalled capture delivery (worst 1% 166 ms, 13–48% repeated frames vs 0% in training). Incremental context + 12-frame plans: 12–16 ms, 0 dropped, 0–5% repeated, 0/5 dead. Plans themselves are stair-stepped (0.30, 0.30, 0.53, 0.53…), labels are smooth.
-- **Decision:** plan-06 predicts a held finger's per-frame move (`motion`); pass = offline jump p95 near the operator's 7.7%, push count still used.

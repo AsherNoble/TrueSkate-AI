@@ -43,7 +43,7 @@ def test_descriptor_matches_actual_successful_replay(usb_binary):
     "immediate", "callback_filters", "short", "wrong_id", "wrong_payload",
     "failed", "neutral", "bootstrap_failure", "disconnect_pending", "rejects",
     "reenumeration", "sketch_budgets", "physical_profile",
-    "edge_at_limit", "edge_past_limit", "uart_overflow",
+    "edge_at_limit", "edge_past_limit", "uart_overflow", "timing_logic",
 ])
 def test_real_sketch_binding_with_injected_hardware(usb_binary, case):
     assert invoke(usb_binary, case) == f"{case} passed"
