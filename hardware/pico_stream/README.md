@@ -91,7 +91,7 @@ python -m pytest -q tests/test_execution_trace.py tests/test_pico_policy_adapter
   tests/test_pico_stream_receiver.py tests/test_pico_stream_baseline.py
 ```
 
-150 prototype/adapter checks pass, including host-compiled C++ with warnings as errors.
+151 prototype/adapter checks pass, including host-compiled C++ with warnings as errors.
 The unchanged successful replay sketch is retained as an offline reference from
 commit48f2a9bfea1dff7d8b2716a8e937a6a094525bb8. All1,342 reports (0–2,682,000us)
 match payload, reportID and submission time, including6 presses and6 last-position
@@ -146,3 +146,9 @@ Disarmed bursts reproducibly lose16B reply tails. Lowering ESP UART2 interrupt
 threshold did not fix it; USB-only echo passed8/8, UART error callbacks reported0.
 Normal bridge is restored; Pico remains unarmed on Mac. Do not attach to phone for
 playback yet. [Bench record](../../research/experiments/PICO-STREAM-ADAPTER-20261105.md).
+
+Checked boundary follow-up: all33 Pico responses reach ESP intact. Local UART0
+TX readback matches all1973B, but Mac gets1129B at2M/1829B at1M;115200 is exact.
+This isolates the current fault to the CH340/AppleUSBCHCOM USB host path, not
+Pico response encoding.115200 cannot carry80KB/s full receipts without exact
+batching. No driver change installed. See [boundary result](../../research/experiments/PICO-BOUNDARY-COUNTS-20261105.md).

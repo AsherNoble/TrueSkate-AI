@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-05 — Byte captures isolate high-rate loss to USB host return path (PICO-BOUNDARY-COUNTS-20261105)
+
+- **Ran:** checked boundary captures, local known-burst generator and passive UART0 TX readback; same1973B payload at2M/1M/115200, no phone downs;151 offline checks pass.
+- **Result:**33 CRC-valid Pico responses reach ESP intact. TX readback matches1973B; Mac receives1129B at2M,1829B at1M,1973B exact at115200. Active driver AppleUSBCHCOM; exact chip/driver defect not isolated.
+- **Decision:** stop Pico/gesture changes for this fault; compare driver/independent USB-UART route, or implement exact batched receipts for slow serial. Normal bridge restored; live held. [Record](experiments/PICO-BOUNDARY-COUNTS-20261105.md).
+
 ## 2026-11-05 — Wired Pico candidates build; return-packet loss blocks playback (PICO-STREAM-ADAPTER-20261105)
 
 - **Ran:**150 offline checks, both target builds, full flash backups, verified uploads and bounded all-UP/disarmed Mac-host probes via operator-wired WROVER; no phone downs.
@@ -177,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** ESP32 on XR1, labels 025 and 031 ×5 each, alternating; offline label-vs-trail distance on the operator footage (13 routines) and floor glow brightness, iPhone 11 vs XR1.
 - **Result:** operator: 7/10 landed (025 3/5, 031 4/5; with the first run 4/6, 5/6) vs 0/8 for the other labels. Pop labels sit 1.1–1.4% and flicks 0.6–1.2% from the trail, landed and failed alike (~1% resolution). Floor glow is identical on both phones (V95 216–228); the dimmer glow seen earlier was the dark worn deck.
 - **Decision:** the outcome is mostly fixed by the label, not chance, but by something finer than ~1% or outside pop/flick position. Next: the catch (long, steered, 4-segment fit flagged) and the speed profile within pop and flick.
-
-## 2026-11-02 — Labelled timing via ESP32 lands 2/10; WDA timing was not the main loss (SCENE-ROUTINE-20261029)
-
-- **Ran:** ESP32 BLE digitizer on XR1 (after engaging Zoom once: three-finger double-tap in and out) replaying the same 10 routine labels plus the control at their labelled timing (8 ms frames, max send 11 ms). Glow-vs-path offsets measured from the recordings.
-- **Result:** operator: labels 2/10 (025, 031; WDA landed 023 only); control fails (lands 19/19 via WDA, so it was tuned to WDA's spacing). ESP32 touches sit 0.6–1.4% of the screen from the sent paths, bias ≤0.2% (WDA 1.9%, +1.1% x); positions are not the problem.
-- **Decision:** neither the executor nor WDA gaps explain the failures; open-loop replay of the operator's steered kickflips fails either way. Next: repeat 025/031 to see whether a landed replay lands again (deterministic) or by chance.

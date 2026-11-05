@@ -106,3 +106,6 @@ Keep phone/Model2 integration held; more timing/geometry tuning cannot fix CRC l
 
 Reservation clock reported270.7min at release across the interactive continuation;
 each I/O probe was bounded to≤5s. This was not continuous gameplay/collection.
+
+Update: [PICO-BOUNDARY-COUNTS-20261105](PICO-BOUNDARY-COUNTS-20261105.md)
+clears Pico→ESP and localizes loss after ESP TX readback in the USB host path.
