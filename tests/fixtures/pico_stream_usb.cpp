@@ -1,0 +1,173 @@
+// Compile the REAL experimental sketch and backend with host hardware boundaries.
+#include "hardware/pico_stream/pico_stream.ino"
+#include <cassert>
+#include <iomanip>
+#include <iostream>
+#include <string>
+#include <vector>
+
+static void init() {
+  fake_usb::completed=tud_hid_report_complete_cb;
+  fake_usb::failed=tud_hid_report_failed_cb;
+  setup();assert(startup_ok);
+  assert(fake_uart::baud==2000000 && fake_uart::capacity==256);
+  assert(fake_uart::tx_pin==0 && fake_uart::rx_pin==1);
+  assert(executor_config().lateness_us==500);
+}
+static void connected() {fake_usb::mounted=true;backend.poll_link(fake_usb::now);}
+static void drain_core() {pico_stream::Event e;while(executor.drain_event(e)) {}}
+static void arm_plan() {
+  assert(executor.arm(1,0));
+  pico_stream::State down{};down[0]={true,5000,6000};
+  const pico_stream::Action plan[]={{4000,down},{10000,{}}};
+  assert(executor.replace_suffix(1,executor.revision(),4000,plan,2,0,0));
+}
+static void service(std::uint64_t now) {
+  fake_usb::now=now;backend.poll_link(now);executor.service(now,backend);
+}
+static void finish(std::uint64_t now) {
+  fake_usb::now=now;
+  tud_hid_report_complete_cb(fake_usb::last_instance,fake_usb::last_report.data(),20);
+}
+static void feature_and_descriptor() {
+  init();assert(fake_usb::product=="TrueSkate Pico Kick Replay" && fake_usb::interval==1);
+  std::uint8_t count=0;
+  assert(Adafruit_USBD_HID::get(2,HID_REPORT_TYPE_FEATURE,&count,1)==1 && count==3);
+  assert(Adafruit_USBD_HID::get(2,HID_REPORT_TYPE_INPUT,&count,1)==0);
+  assert(Adafruit_USBD_HID::get(1,HID_REPORT_TYPE_FEATURE,&count,1)==0);
+  assert(Adafruit_USBD_HID::get(2,HID_REPORT_TYPE_FEATURE,nullptr,1)==0);
+  for(auto b:fake_usb::descriptor) std::cout<<std::hex<<std::setfill('0')<<std::setw(2)<<unsigned(b);
+  std::cout<<'\n';
+}
+static void immediate() {
+  init();connected();arm_plan();fake_usb::immediate=true;service(4000);
+  assert(!executor.in_flight() && executor.completed()[0].down);
+  assert(fake_usb::last_id==1 && fake_usb::last_report[0]==1 && fake_usb::last_report[1]==3);
+  assert(fake_usb::last_report[3]==0x88 && fake_usb::last_report[4]==0x13);
+  service(10000);assert(executor.fault()==pico_stream::Fault::None);
+  assert(fake_usb::last_report[1]==2 && fake_usb::last_report[3]==0x88 && fake_usb::last_report[4]==0x13);
+  assert(!executor.completed()[0].down);
+}
+static void callback_filters() {
+  init();connected();arm_plan();service(4000);assert(executor.in_flight());
+  tud_hid_report_complete_cb(std::uint8_t(backend.instance()+1),fake_usb::last_report.data(),20);
+  tud_hid_report_failed_cb(backend.instance(),HID_REPORT_TYPE_OUTPUT,fake_usb::last_report.data(),20);
+  executor.poll(4100);assert(executor.in_flight() && executor.armed());
+  finish(4200);executor.poll(4300);
+  assert(!executor.in_flight() && executor.completed()[0].down);
+  bool actual=false;pico_stream::Event event;
+  while(executor.drain_event(event)) if(event.kind==pico_stream::EventKind::Complete) {
+    assert(event.timestamp_us==4200 && event.completion_timestamp_known);actual=true;
+  }
+  assert(actual);
+}
+static void malformed(const std::string& which) {
+  init();connected();arm_plan();service(4000);
+  auto report=fake_usb::last_report;fake_usb::now=4100;
+  if(which=="short") tud_hid_report_complete_cb(backend.instance(),report.data(),19);
+  else if(which=="wrong_id") {report[0]=2;tud_hid_report_complete_cb(backend.instance(),report.data(),20);}
+  else if(which=="wrong_payload") {report[3]^=1;tud_hid_report_complete_cb(backend.instance(),report.data(),20);}
+  else if(which=="failed") tud_hid_report_failed_cb(backend.instance(),HID_REPORT_TYPE_INPUT,report.data(),0);
+  else assert(false);
+  executor.poll(4200);assert(!executor.armed() && executor.release_pending());
+  assert(!executor.completed()[0].down);
+  fake_usb::immediate=true;service(6000);
+  assert(fake_usb::last_report[1]==2 && !executor.release_pending());
+}
+static void neutral() {
+  init();connected();
+  assert(!backend.neutral_confirmed());
+  assert(backend.request_neutral(0)==pico_stream::SubmitResult::Accepted);
+  assert(backend.bootstrap_pending() && !backend.neutral_confirmed());
+  for(std::size_t i=1;i<20;++i) assert(fake_usb::last_report[i]==0);
+  finish(100);assert(backend.neutral_confirmed() && !backend.bootstrap_pending());
+  assert(!executor.in_flight() && executor.fault()==pico_stream::Fault::None);
+  // No bootstrap token0 enters core receipts or could masquerade as a motion.
+  pico_stream::Event event;assert(!executor.drain_event(event));
+  fake_usb::suspended=true;backend.poll_link(200);
+  assert(!backend.neutral_confirmed() && !backend.ready());
+  fake_usb::suspended=false;backend.poll_link(300);
+  assert(!backend.neutral_confirmed());
+}
+static void bootstrap_failure() {
+  init();connected();assert(backend.request_neutral(0)==pico_stream::SubmitResult::Accepted);
+  auto report=fake_usb::last_report;report[0]=2;fake_usb::now=100;
+  tud_hid_report_complete_cb(backend.instance(),report.data(),20);
+  backend.poll_link(200);assert(!backend.neutral_confirmed());
+  assert(executor.fault()==pico_stream::Fault::Disconnected);
+  drain_core();fake_usb::immediate=true;
+  assert(backend.request_neutral(300)==pico_stream::SubmitResult::Accepted);
+  assert(backend.neutral_confirmed());
+}
+static void disconnect_pending() {
+  init();connected();arm_plan();service(4000);assert(executor.in_flight());
+  fake_usb::mounted=false;backend.poll_link(4500);executor.poll(4500);
+  assert(executor.fault()==pico_stream::Fault::Disconnected && !executor.in_flight());
+  assert(executor.release_pending() && !executor.completed()[0].down);
+  assert(!backend.neutral_confirmed() && !backend.ready());
+  fake_usb::mounted=true;fake_usb::immediate=true;service(6000);
+  assert(fake_usb::submits==2 && fake_usb::last_report[1]==2 && !executor.release_pending());
+  assert(!executor.armed()); // reconnect never resumes queued DOWN
+}
+static void rejects() {
+  init();connected();arm_plan();fake_usb::accept=false;service(4000);
+  assert(executor.fault()==pico_stream::Fault::Rejected && !executor.in_flight());
+  assert(!executor.submitted()[0].down && !executor.release_pending());
+}
+static void reenumeration() {
+  fake_usb::mounted=true;init();assert(fake_usb::detach_count==1 && fake_usb::attach_count==0);
+  backend.poll_link(9999);assert(fake_usb::attach_count==0);
+  backend.poll_link(10000);assert(fake_usb::attach_count==1);
+  assert(!backend.ready());connected();assert(backend.ready());
+}
+static void sketch_budgets() {
+  init();connected();fake_usb::immediate=true;
+  pico_link::Message hello{};hello.kind=pico_link::Type::Hello;hello.host_nonce=123;hello.seq=1;
+  std::array<std::uint8_t,pico_link::kMaxWire> bytes{};
+  const auto length=pico_link::encode(hello,bytes.data(),bytes.size());assert(length);
+  // Provide one complete HELLO followed by noise; repeated loops remain bounded.
+  for(std::size_t i=0;i<length;++i) fake_uart::rx.push_back(bytes[i]);
+  for(unsigned i=0;i<100;++i) fake_uart::rx.push_back(0x55);
+  const auto before=fake_uart::reads;loop();
+  assert(fake_uart::reads-before<=32 && fake_uart::tx.size()<=32);
+  auto reads=fake_uart::reads,tx=fake_uart::tx.size();
+  fake_usb::now=1000;loop();assert(fake_uart::reads-reads<=32 && fake_uart::tx.size()-tx<=32);
+  // Hardware full means zero writes and no wait; consumer retains whole tail.
+  fake_uart::tx_space=0;reads=fake_uart::reads;tx=fake_uart::tx.size();
+  fake_usb::now=2000;loop();assert(fake_uart::reads-reads<=32 && fake_uart::tx.size()==tx);
+  assert(!executor.armed());
+}
+static void physical_profile() {
+  init();pico_stream::State prev{};pico_stream::Action next{};
+  prev[0]={true,1000,4650};next.contacts[0]={true,5000,1000};
+  assert(!xr_profile(prev,next,nullptr)); // protected top endpoint
+  next.contacts[0]={true,5000,1500};assert(!xr_profile(prev,next,nullptr)); // missing corner
+  next.contacts[0]={true,5000,7000};assert(xr_profile(prev,next,nullptr));
+  next.contacts[2]={true,916,4118};assert(xr_profile(prev,next,nullptr));
+  next.contacts[2].x=917;assert(!xr_profile(prev,next,nullptr));
+  prev={};next={};next.contacts[0]={true,5000,700};assert(!xr_profile(prev,next,nullptr)); // reset forbidden
+}
+static void edge_limit(bool at_limit) {
+  init();connected();arm_plan();fake_usb::immediate=true;service(at_limit?4500:4501);
+  if(at_limit) assert(executor.armed() && executor.completed()[0].down && fake_usb::submits==1);
+  else assert(!executor.armed() && executor.fault()==pico_stream::Fault::Late && fake_usb::submits==0);
+}
+static void uart_overflow() {
+  init();connected();arm_plan();fake_uart::overflow=true;
+  fake_usb::now=1000;loop();
+  assert(!executor.armed() && executor.fault()==pico_stream::Fault::Cancelled);
+  assert(!fake_uart::overflow && fake_usb::submits<=1);
+}
+int main(int argc,char** argv) {
+  assert(argc==2);const std::string test=argv[1];
+  if(test=="descriptor") {feature_and_descriptor();return 0;}
+  if(test=="immediate") immediate();else if(test=="callback_filters") callback_filters();
+  else if(test=="short" || test=="wrong_id" || test=="wrong_payload" || test=="failed") malformed(test);
+  else if(test=="neutral") neutral();else if(test=="bootstrap_failure") bootstrap_failure();
+  else if(test=="disconnect_pending") disconnect_pending();else if(test=="rejects") rejects();
+  else if(test=="reenumeration") reenumeration();else if(test=="sketch_budgets") sketch_budgets();
+  else if(test=="physical_profile") physical_profile();
+  else if(test=="edge_at_limit") edge_limit(true);else if(test=="edge_past_limit") edge_limit(false);
+  else if(test=="uart_overflow") uart_overflow();else return 2;
+  std::cout<<test<<" passed\n";
+}

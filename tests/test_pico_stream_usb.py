@@ -1,0 +1,49 @@
+"""Host compile real sketch + TinyUSB binding; no target or device claims."""
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="module")
+def usb_binary(tmp_path_factory):
+    compiler = shutil.which("c++")
+    assert compiler, "C++17 compiler required"
+    binary = tmp_path_factory.mktemp("pico-usb") / "usb"
+    build = subprocess.run([
+        compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic",
+        "-I", str(ROOT / "tests/fixtures/pico_usb_stubs"), "-I", str(ROOT),
+        str(ROOT / "tests/fixtures/pico_stream_usb.cpp"), "-o", str(binary),
+    ], capture_output=True, text=True)
+    assert build.returncode == 0, build.stdout + build.stderr
+    return binary
+
+
+def invoke(binary, case):
+    run = subprocess.run([str(binary), case], capture_output=True, text=True, timeout=5)
+    assert run.returncode == 0, run.stdout + run.stderr
+    return run.stdout.strip()
+
+
+def test_descriptor_matches_actual_successful_replay(usb_binary):
+    source = (ROOT / "tests/fixtures/pico_replay_reference.ino").read_text()
+    def part(name):
+        body = re.search(rf"static const uint8_t {name}\[\] = \{{(.*?)\}};", source, re.S)[1]
+        return bytes(3 if value.strip() == "kSlots" else int(value.strip(), 0)
+                     for value in body.split(",") if value.strip())
+    expected = part("kHeader") + 3 * part("kContact") + part("kTail")
+    assert bytes.fromhex(invoke(usb_binary, "descriptor")) == expected
+
+
+@pytest.mark.parametrize("case", [
+    "immediate", "callback_filters", "short", "wrong_id", "wrong_payload",
+    "failed", "neutral", "bootstrap_failure", "disconnect_pending", "rejects",
+    "reenumeration", "sketch_budgets", "physical_profile",
+    "edge_at_limit", "edge_past_limit", "uart_overflow",
+])
+def test_real_sketch_binding_with_injected_hardware(usb_binary, case):
+    assert invoke(usb_binary, case) == f"{case} passed"
