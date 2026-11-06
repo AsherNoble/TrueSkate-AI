@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — SSH trace review narrows Late before same-loop flush (PICO-UART-OVERFLOW-20261106)
+
+- **Ran:** read-only rig USB/reservation inventory and guarded failure trace/source review; no ports opened, flashing, service changes or phone actions.
+- **Result:** Pico/WROVER present, no active lock. Fault-cycle feed ends15us before device Late; CDC flush starts247us afterward. Host reply error follows device fault; exact queued deadline/substages absent.
+- **Decision:** investigate receive/admission→executor service gap next on Mac/offline, keeping IRQ effects distinct; same-loop flush is not the initiating operation. No operator reconnection needed. [Trace analysis](experiments/PICO-UART-OVERFLOW-20261106.md).
+
 ## 2026-11-06 — Owned Pi offers UART/SWD; Xerxes needs Compute Module (XERXES-UTILITY-20261106)
 
 - **Ran:** manufacturer shop/docs/pinned KiCad wiring and official Pi UART,OTG,OpenOCD review; user reports likely bare Xerxes and full Pi(possibly3B+).
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** routine 021 + 031's catch (landed 3/3 on 2026-11-02 when the rig sent 8 ms frames) played by the board at 15 ms on XR1 after reset + settle: one report slipped a slot at pop / flick / catch (34 attempts), then the whole catch shifted 0–90 ms (36 attempts). Landed = board upright afterwards (red-graphic check, matches eye reading).
 - **Result:** as labelled 1/15. Catch +15 ms 5/14; +30 6/6; +30 to +90 ms 17/24. One slipped pop report 3/9, flick 0/8. The 8 ms rig stream of 2026-11-02 backlogged the board, which delayed its catch: likely why it landed.
 - **Decision:** the outcome tolerates tens of ms around a constant offset; the slot wait (0–15 ms) and 3–8% one-slot slips sit inside it. Slot-locked delivery is not needed for the kickflip; calibrating the constant offset is. Next: same sweep on pop timing, then build the offset into replays/Model 2's executor.
-
-## 2026-11-04 — Where ESP32 touch latency varies: a 15 ms slot, random slips, the game's frame (SCENE-ROUTINE-20261102)
-
-- **Ran:** phone-side logs per process (pymobiledevice3 `syslog live --pid`: bluetoothd, BTLEServer, backboardd) during board-played ramps and no-touch slot sweeps on XR1; slow ramps with a decoded glow edge; Codex's candidate firmware (CANCEL fix, TLOG) plus `TXP`/`CONN` commands (branch codex/latency-predictability).
-- **Result:** every report arrives; each waits for the next 15.000 ms slot (wait 0–15 ms, fixed for seconds: board and phone clocks agree to <60 ppm). 3–8% of reports slip one slot (+15 ms) at random (not phase-, power- (−12/+9 dBm) or latency- (0/4) dependent; rate varies by run). Phone adds ~5 ms to backboardd. The game's glow fades in (~100–200 ms), so glow onset is not touch arrival; moving reports show a steady delay consistent to ~±4 ms across ramps. backboardd debug logging slows the game ~1 s and even bluetoothd-only logging adds ~10 ms: no phone logging while timing matters. iOS refuses 11.25 ms; re-requesting latency 0 is accepted.
-- **Decision:** remaining unpredictability = slot phase + random slips. Testing whether a one-slot slip changes a known-good kickflip (021 + 031's catch) before building slot-locked delivery.

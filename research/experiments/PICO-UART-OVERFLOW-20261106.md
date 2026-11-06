@@ -44,3 +44,14 @@ This supports the localized FIFO/IRQ mechanism and is the first full3s Mac diagn
 This mechanism exists in normal UART receive code too; its observed manifestation was on Mac-only native CDC diagnostics. The exact historical hangs cannot all be attributed retroactively. A comparison that merely stops Late before a hang is not sustained qualification, and fixing this window does not solve the independent CH340 high-rate return loss or separate video coexistence.
 
 Primary source: installed cores/rp2040/SerialUART.cpp for version4.4.4, retained in evidence. [Upstream source path](https://github.com/earlephilhower/arduino-pico/blob/4.4.4/cores/rp2040/SerialUART.cpp); [RP2040 UART register definitions](https://raw.githubusercontent.com/raspberrypi/pico-sdk/master/src/rp2040/hardware_regs/include/hardware/regs/uart.h). Source version is pinned; no claim about newer releases.
+
+## Read-only follow-up: where to probe the remaining Late
+
+SSH inventory still sees native Pico CDC and WROVER, no busy lock/active reservation; no port was opened or device/service changed. Retained final guarded failure gives:
+
+- Fault-cycle loop begins10,725,925us; longest feed span ends10,726,506us after253us.
+- Device Late event is10,726,521us,15us after that feed span ends. Longest service span ends10,726,742us after222us.
+- CDC flush ends10,726,794us after26us: it starts10,726,768us,247us AFTER the fault. That flush cannot cause the earlier fault in this loop; earlier flushes/USB interrupts are not excluded.
+- Last prior completed report is10,722,194us. Host's unexpected-command-reply error follows the device Late event; it is not evidence that the host reply error initiated the device fault.
+
+Next probe should separate UART receive/per-packet admission and executor-service gaps, with timing still including IRQ effects. This can use retained/offline traces and Mac-only all-UP work without connecting Pico to a phone. Exact queued action timestamp/individual substage cost was not retained here, so do not infer the precise lateness amount from timestamp modulo alone. Phone outcome and video coexistence still require later physical setup.
