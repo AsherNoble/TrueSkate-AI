@@ -13,7 +13,8 @@ def prepare(rows, obs=None, cal=None, **extra):
     args = dict(started_ns=1_001_000_000, finished_ns=1_036_000_000,
                 session=1, seq=2, expected_revision=2, max_callback_age_us=10_000)
     chosen_cal = cal or calibration()
-    args['session_timing'] = SessionTiming(1, observation().policy_epoch_ns, chosen_cal)
+    args['session_timing'] = extra.get('session_timing') or SessionTiming(1, observation().policy_epoch_ns, chosen_cal,
+        source_offset_bounds_us=(chosen_cal.board_minus_host_us,)*2)
     args.update(extra)
     return prepare_plan(obs or observation(), rows, NEUTRAL, chosen_cal, **args)
 
@@ -104,7 +105,7 @@ def timed_case(epoch_ns, index, *, delay_us=80_000):
     obs = replace(observation(), policy_index=index, policy_tick_ns=tick,
                   source_arrival_ns=tick-5_000_000, consumed_at_ns=tick+1_000_000)
     cal = calibration(delay=delay_us)
-    context = SessionTiming(1, epoch_ns, cal)
+    context = SessionTiming(1, epoch_ns, cal, source_offset_bounds_us=(cal.board_minus_host_us,)*2)
     return obs, cal, context, dict(started_ns=tick+1_000_000, finished_ns=tick+36_000_000)
 
 
@@ -169,3 +170,33 @@ def test_all_suffix_slots_match_compiled_receiver_across_grid_phases(tmp_path):
     assert result.returncode == 0, result.stderr
     actual = [tuple(map(int, line.split())) for line in result.stdout.splitlines()]
     assert actual == expected  #30,000 plans,360,000 actual receiver slots
+
+
+def test_uncertain_effect_calibration_does_not_supply_a_source_clock_interval():
+    cal = calibration(offset=1000, uncertainty=1000)
+    with pytest.raises(TypeError, match='source_offset_bounds_us'):
+        SessionTiming(1, 1_000_000_000, cal)
+    context = SessionTiming(1, 1_000_000_000, cal, source_offset_bounds_us=(0,2000))
+    # True clock may be at0: the nominal+1000us point would date a fast
+    # decision900us into the receiver future. Lower-bound stamping does not.
+    plan = prepare([(0,0,0,0,0,0,0)]*12, cal=cal, session_timing=context,
+                   finished_ns=1_001_100_000)
+    assert plan.command.source_us == 1_001_000
+    assert plan.command.source_us <= 1_001_100
+    # True clock may instead be at2000: lease age includes full interval width.
+    with pytest.raises(ValueError, match='source expires'):
+        prepare([(0,0,0,0,0,0,0)]*12, cal=cal, session_timing=context,
+                finished_ns=1_075_000_000)
+
+
+def test_capture_delay_uncertainty_is_separate_from_exact_synthetic_clock():
+    cal = calibration(uncertainty=5000)
+    context = SessionTiming(1, 1_000_000_000, cal, source_offset_bounds_us=(0,0))
+    plan = prepare([(0,0,0,0,0,0,0)]*12, cal=cal, session_timing=context)
+    assert plan.command.source_us==1_001_000
+
+
+@pytest.mark.parametrize('bounds', [(2,1), (True,2), (1,), [-1,1], (1,2)])
+def test_source_offset_bounds_are_explicit_ordered_and_consistent(bounds):
+    with pytest.raises(ValueError, match='source clock bounds'):
+        SessionTiming(1, 1_000_000_000, calibration(), source_offset_bounds_us=bounds)

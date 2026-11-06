@@ -109,9 +109,9 @@ def armed_host():
     h.receive(link.encode(link.Message(link.Type.ARMED,session=12345,seq=3,host_nonce=99,boot_challenge=12345,origin_us=1000,device_us=1300,neutral_flags=3))[:-1],received_at_host_us=1400)
     return h
 
-def event(kind,seq,token=0,*,fault=link.Fault.NONE):
+def event(kind,seq,token=0,*,fault=link.Fault.NONE,revision=0):
     return link.encode(link.Message(link.Type.EVENT,session=12345,event_seq=seq,
-         event=link.Event(kind,session=12345,token=token,timestamp_us=1500,fault=fault)))[:-1]
+         event=link.Event(kind,session=12345,token=token,timestamp_us=1500,fault=fault,revision=revision)))[:-1]
 
 def test_missing_event_latches_unknown_and_retains_cancel_escape():
     h=armed_host();h.receive(event(link.EventKind.ARMED,1),received_at_host_us=1500)
@@ -366,3 +366,68 @@ def test_non_cancel_device_fault_during_cancel_never_becomes_normal_cancel(ack_f
         h.receive(packet,received_at_host_us=1600+index*100)
     assert h.phase=='stopped' and not h.armed and not h.failed
     assert [r.receipt.reason for r in h.ledger.events if isinstance(r.receipt,Fault)]==['4']
+
+
+def test_runtime_revision_race_rejection_is_exposed_and_retry_uses_current_revision(runtime):
+    plan=motion.Command(motion.Type.REPLACE,12345,1,source_us=1_004_000,start_tick=6,
+        expected_revision=1,knots=(motion.Knot(1,(3000,5000,0,0,0,0)),
+                                 motion.Knot(0,(0,0,0,0,0,0))))
+    stale=motion.Command(motion.Type.RESERVE,12345,2,expected_revision=2,frozen_tick=11)
+    retry=motion.Command(motion.Type.RESERVE,12345,3,expected_revision=3,frozen_tick=11)
+    decoded=packets(runtime(handshake()+[feed(plan,1_005_000),'service 1020000',
+        feed(stale,1_020_200),feed(retry,1_020_400),'service 1020400']))
+    h=armed_host();assert h.last_command_reply is None;h.command(plan)
+    rejected=False
+    for index,message in enumerate(decoded):
+        if isinstance(message,motion.Command):
+            pending=h._pending
+            h.receive(motion.encode(message)[:-1],received_at_host_us=2_000_000+index)
+            assert h.last_command_reply==message and h._pending is None
+            if message.seq==1:
+                assert h.revision==2
+                assert h.command(stale)==motion.encode(stale)
+            elif message.seq==2:
+                assert pending==2 and message.kind==motion.Type.STATUS and message.flags&1
+                assert h.revision==3 and h.armed  # refusal is visible, never a successful reservation
+                assert h.command(retry)==motion.encode(retry)
+                rejected=True
+            else:
+                assert rejected and message.kind==motion.Type.ACK and message.flags==0
+                assert h.revision==4 and message.committed_until==11 and message.stored_until==8
+                assert message.device_us==1_020_400 and message.credit==1
+        elif message.kind==link.Type.EVENT:
+            pending=h._pending
+            h.receive(link.encode(message)[:-1],received_at_host_us=2_000_000+index)
+            assert h._pending==pending  # physical events never grant command credit
+            if message.event.kind==link.EventKind.SUBMITTED:
+                assert message.event.revision==3 and h.revision==3 and pending==2
+    with pytest.raises(AttributeError):h.last_command_reply.credit=0
+
+
+def test_active_revision_never_regresses_on_older_generated_event_or_reply():
+    h=armed_host();h.receive(event(link.EventKind.ARMED,1,revision=1),received_at_host_us=1500)
+    h.command(motion.Command(motion.Type.RESERVE,12345,7,expected_revision=1,frozen_tick=11))
+    reply=motion.Command(motion.Type.ACK,12345,7,queue_revision=10,credit=1,committed_until=11)
+    h.receive(motion.encode(reply)[:-1],received_at_host_us=1600)
+    h.receive(event(link.EventKind.ADMITTED,2,revision=2),received_at_host_us=1700)
+    assert h.revision==10 and h.last_command_reply==reply
+    h.command(motion.Command(motion.Type.RESERVE,12345,8,expected_revision=10,frozen_tick=14))
+    h.receive(event(link.EventKind.RESERVED,3,revision=11),received_at_host_us=1800)
+    assert h.revision==11 and h._pending==8
+    with pytest.raises(ValueError,match='credit'):
+        h.command(motion.Command(motion.Type.RESERVE,12345,9,expected_revision=11,frozen_tick=17))
+    older=motion.Command(motion.Type.STATUS,12345,8,queue_revision=10,credit=1,flags=1)
+    h.receive(motion.encode(older)[:-1],received_at_host_us=1900)
+    assert h.revision==11 and h.last_command_reply==older and h._pending is None
+
+
+def test_stopped_reply_and_release_event_are_visible_without_changing_revision_authority():
+    h=armed_host();h.receive(event(link.EventKind.ARMED,1,revision=1),received_at_host_us=1500)
+    h.command(motion.Command(motion.Type.RESERVE,12345,7,expected_revision=1,frozen_tick=11))
+    h.receive(event(link.EventKind.DISARMED,2,fault=link.Fault.LATE,revision=99),received_at_host_us=1600)
+    reply=motion.Command(motion.Type.STATUS,12345,7,queue_revision=100,credit=1,flags=1)
+    h.receive(motion.encode(reply)[:-1],received_at_host_us=1700)
+    h.receive(event(link.EventKind.SUBMITTED,3,1,revision=101),received_at_host_us=1800)
+    assert h.last_command_reply==reply and h.revision==1
+    assert h.phase=='stopped' and not h.armed and not h.failed
+    assert h.ledger.context_generation==1

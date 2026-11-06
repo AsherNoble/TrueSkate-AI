@@ -41,6 +41,10 @@ class HostSession:
 
     Device stops retain a checked receipt-drain phase. Transport/protocol errors
     latch ``failed`` and reject further input because that stream is untrusted.
+    ``last_command_reply`` is the immutable last session/sequence-matched reply,
+    not proof of admission: callers must check its seq, ACK/STATUS kind, flags
+    and current phase. ``revision`` is an active-session monotonic watermark;
+    execution events can advance it but never acknowledge a pending command.
     """
     def __init__(self, *, nonce=None, max_clock_width_us=10_000, capacity=16_384):
         self.nonce = (secrets.randbits(64) or 1) if nonce is None else nonce
@@ -62,6 +66,7 @@ class HostSession:
         self._ping_tx = None
         self._origin = None
         self.revision = None
+        self.last_command_reply = None
         self.armed_device_us = None
         self._last_received_us = -1
 
@@ -98,15 +103,16 @@ class HostSession:
                     reply.seq != self._pending or reply.kind not in (motion.Type.ACK, motion.Type.STATUS)):
                 return self._fault(at, 'unexpected command reply')
             self._pending = None
+            self.last_command_reply = reply
             if self.phase == 'stopped':
                 # An already-issued command may be answered after DISARMED.
                 # Drain that exact reply, but never regain credit/context or
                 # overwrite the first device fault with a host protocol error.
                 return None
-            self.revision = reply.queue_revision
             if self.phase == 'cancelling':
                 self.phase = 'cancelled'
                 return None
+            self.revision = max(self.revision, reply.queue_revision)
             if reply.flags & 2 or not reply.credit:
                 return self._fault(at, 'executor disarmed or admission credit lost')
             return None
@@ -205,6 +211,11 @@ class HostSession:
                     event.fault != link.Fault.CANCELLED):
                 self.phase = 'stopped'
             item = Fault(self.session, event.timestamp_us, str(event.fault))
+        if self.armed and self.phase == 'armed':
+            # Older generated events can drain after a newer command ACK.
+            # Learn submission-induced revisions without regressing or granting
+            # admission credit; only its matched ACK/STATUS clears _pending.
+            self.revision = max(self.revision, event.revision)
         if item is not None:
             self.ledger.append(item, received_at_host_ns=at*1000)
         return None

@@ -27,3 +27,6 @@ The source-age check includes inference elapsed time rounded conservatively to u
 Tests cover all2,000 integer-us origin phases, epoch residues0/333/999ns and indices0/1/2/5/8. Each prepared12-state suffix is compared with actual compiled StreamReceiver::slot_us:30,000 plans and360,000 matching slots. Regression checks keep the real1,138,000us slot, reject an inference finishing between the formerly conflicting deadlines, reject sub-us/us epoch and calibration/session drift, and reject stale source independently of first-slot timing. Existing Python→C++→receipt-history test now binds SessionTiming explicitly.
 
 This is offline prototype/API work. Repository search finds only test callers; no production runner, inference/checkpoint, holdout, firmware, rig service or device changed. The existing full-player observation/history integration remains held; physical clock/video calibration and transport qualification are still necessary.
+
+
+Follow-up: [closed-loop integration/source clock check](PICO-MODEL2-LOOP-20261106.md) now requires explicit source-offset bounds in SessionTiming. A video timing point is not a source-clock interval; lower-bound stamping and full-width source-age budgeting prevent future-dated or already-expired decisions. Firmware/target slot mapping is unchanged.

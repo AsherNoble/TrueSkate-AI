@@ -68,10 +68,17 @@ def policy_state(history: HistoryEstimate) -> tuple[float, ...]:
 
 @dataclass(frozen=True)
 class SessionTiming:
-    """Immutable policy epoch/calibration bound to one explicit board session."""
+    """Immutable policy epoch/calibration bound to one explicit board session.
+
+    Source offset bounds are separate from video-effect uncertainty. They must
+    conservatively hold throughout calibration validity, including clock drift;
+    a one-time handshake does not establish indefinite bounds. Even exact
+    synthetic clocks supply their bounds explicitly.
+    """
     session: int
     policy_epoch_ns: int
     calibration: Calibration
+    source_offset_bounds_us: tuple[int, int]
 
     def __post_init__(self):
         if type(self.session) is not int or not 0 < self.session < 1 << 64:
@@ -80,6 +87,12 @@ class SessionTiming:
             raise ValueError('nonnegative policy epoch required')
         if not isinstance(self.calibration, Calibration):
             raise TypeError('session requires immutable calibration')
+        bounds = self.source_offset_bounds_us
+        if (not isinstance(bounds, tuple) or len(bounds) != 2 or
+                any(type(value) is not int for value in bounds) or bounds[0] > bounds[1] or
+                not bounds[0] <= self.calibration.board_minus_host_us <= bounds[1]):
+            raise ValueError('source clock bounds must contain the declared offset')
+        object.__setattr__(self, 'source_offset_bounds_us', bounds)
         if self.origin_board_us < 0:
             raise ValueError('policy origin precedes board epoch')
 
@@ -129,10 +142,13 @@ def prepare_plan(observation: Observation, states, retained_predecessor: State,
     calibration.require_valid(calibration.effect_interval_ns(slots[-1])[1])
     # Same decision-start source lease enforced by the receiver. Include the
     # declared ingress budget; future coordinator must account for real link time.
-    source_age_us = (finished_ns-started_ns+999)//1000 + ingress_guard_us
+    lower, upper = session_timing.source_offset_bounds_us
+    source_age_us = (finished_ns-started_ns+999)//1000 + ingress_guard_us + upper-lower
     if source_age_us > max_source_age_us:
         raise ValueError('decision source expires before bounded admission')
-    source_us = started_ns // 1000 + calibration.board_minus_host_us
+    # Lower clock bound avoids future-dating source time. At admission the
+    # true offset may be at its upper bound, hence the full interval above.
+    source_us = started_ns // 1000 + lower
     if source_us < 0:
         raise ValueError('decision source predates board epoch')
     command = Command(Type.REPLACE, session, seq, source_us=source_us & 0xffffffff,

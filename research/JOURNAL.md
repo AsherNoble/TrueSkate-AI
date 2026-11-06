@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Offline replanning loop exposes replies and source-clock bounds (PICO-MODEL2-LOOP-20261106)
+
+- **Ran:** actual Runtime/XR-profile synthetic warmup, six overlapping replans, two-finger/spin, rejected-path/watchdog/lift and uncertainty cases; full replies + monotonic revision/source bounds added.287 related checks pass.
+- **Result:** admitted future remains separate from actual history; rejection neither rewrites it nor renews lease. Lower-bound source accepted where old point stamp is future/rejected; source-age includes full clock width. No inferred physical clock/latency profile.
+- **Decision:** keep isolated glue prerequisites; coordinator/live calibration and independent physical transport still required. No model/checkpoint/device changes. [Record](experiments/PICO-MODEL2-LOOP-20261106.md).
+
 ## 2026-11-06 — Receipt indexes remove growing own-history cost (MODEL2-RECEIPT-COST-20261106)
 
 - **Ran:** local arm64/Python3.11 synthetic500Hz6s/30s receipt workload before/after ordered indexes; differential historical/current/uncertainty/ordering tests pass.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** reproduced Claude's estimator on existing USB footage; saturation-only sweep, native/bright-core checks on three attempts; expert-label comparison; double-reset/history audit; primary-source video/MCU research.
 - **Result:** same first flick changes −7.62→−0.95 pt by changing only saturation cutoff120→100. Bright-core checks agree. Historical replay lies ~4 pt below expert visible glow; yaw cause unresolved. Double reset was an old workaround; second contact has no separate visible restart in three pairs.
 - **Decision:** defer7 pt shift, preserve unshifted replay. Prefer existing ESP32→UART→Pico for ingress; video is separate (native offline recording works, MJPEG/AirPlay live need measurement). No rig/firmware/player changes. [Record](experiments/USB-CAUSE-AND-LIVE-PATH-20261105.md).
-
-## 2026-11-05 — USB Pico digitizer on XR2: 20/20 tricks landed, 16 of them kickflips (ESP32-CADENCE-CONTROL-20261104)
-
-- **Ran:** Pico (TinyUSB, the ESP32's touch descriptor) through the powered Lightning camera adapter on XR2, Zoom 1x; the board's own clock, 2 ms steps; 20 kickflip attempts with Pico reset taps; iOS screen recording.
-- **Result:** resets 20/20 once lifts are sent at the last down position (lifting at 0,0 reads as sliding off the icon, so reset, which fires on release, ignored it; 0/2 when the contact is just dropped). Landed 20/20: 16 KICKFLIP, 4 HARD FLIP.
-- **Decision:** USB removes the Bluetooth slips. Next: check USB trail offsets against commanded paths on XR2 and why 4/20 read as hard flips, then a like-for-like count against ESP32 board playback.

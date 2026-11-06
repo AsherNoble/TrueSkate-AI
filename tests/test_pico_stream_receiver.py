@@ -58,7 +58,7 @@ def test_policy_packet_to_native_reports_to_host_history(bridge):
     plan = prepare_plan(observation(), [(1, .3, .5, 0, 0, 0, 0)]*12, NEUTRAL, cal,
                         started_ns=1_001_000_000, finished_ns=1_036_000_000,
                         session=1, seq=2, expected_revision=2,
-                        session_timing=SessionTiming(1, observation().policy_epoch_ns, cal), max_callback_age_us=10_000)
+                        session_timing=SessionTiming(1, observation().policy_epoch_ns, cal, source_offset_bounds_us=(0,0)), max_callback_age_us=10_000)
     rows = bridge([f'begin 1 {plan.timeline_origin_board_us} 1000000',
                    feed(reserve(), 1_000_000), feed(plan.command, 1_036_000),
                    'service 1104000', 'service 1106000',
