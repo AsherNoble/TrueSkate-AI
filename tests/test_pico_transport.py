@@ -137,6 +137,77 @@ def test_cancel_ack_is_expected_and_release_receipts_continue():
     assert not h.failed and not h.armed and h.phase=='cancelled'
 
 
+@pytest.mark.parametrize('cancel_first',[False,True])
+@pytest.mark.parametrize('old_kind',[motion.Type.ACK,motion.Type.STATUS])
+def test_cancel_keeps_one_motion_reply_in_either_order_and_drains_release(cancel_first,old_kind):
+    h=armed_host();h.receive(event(link.EventKind.ARMED,1,revision=1),received_at_host_us=1500)
+    h.command(motion.Command(motion.Type.RESERVE,12345,7,expected_revision=1,frozen_tick=10))
+    h.command(motion.Command(motion.Type.CANCEL,12345,9))
+    assert h._pending==7 and h._cancel_pending==9
+    old=motion.Command(old_kind,12345,7,queue_revision=999,credit=1,
+                       flags=1 if old_kind==motion.Type.STATUS else 0)
+    cancel=motion.Command(motion.Type.ACK,12345,9,queue_revision=1000,credit=0,flags=2)
+    for index,reply in enumerate([cancel,old] if cancel_first else [old,cancel]):
+        h.receive(motion.encode(reply)[:-1],received_at_host_us=1600+100*index)
+        assert not h.failed and not h.armed and h.revision==1
+        assert h.phase==('cancelled' if cancel_first or index else 'cancelling')
+    assert h._pending is None and h._cancel_pending is None
+    h.receive(event(link.EventKind.DISARMED,2,fault=link.Fault.CANCELLED),received_at_host_us=1800)
+    for seq,kind in ((3,link.EventKind.SUBMITTED),(4,link.EventKind.COMPLETE)):
+        receipt=link.Event(kind,session=12345,token=1,timestamp_us=1800+seq,
+                           release=True,completion_timestamp_known=kind==link.EventKind.COMPLETE)
+        h.receive(link.encode(link.Message(link.Type.EVENT,session=12345,event_seq=seq,event=receipt))[:-1],
+                  received_at_host_us=1800+seq*100)
+    assert h.phase=='cancelled' and not h.failed and h.ledger.context_generation==1
+    assert [type(row.receipt) for row in h.ledger.events]==[Fault,Submission,Completion]
+    with pytest.raises(ValueError,match='armed session'):
+        h.command(motion.Command(motion.Type.CANCEL,12345,10))
+    # Neither exact sequence is reusable after its one pending reply drained.
+    with pytest.raises(ValueError,match='unexpected command reply'):
+        h.receive(motion.encode(old)[:-1],received_at_host_us=2300)
+
+
+@pytest.mark.parametrize('cancel_first',[False,True])
+@pytest.mark.parametrize('fault_position',[0,1,2])
+def test_device_fault_with_two_pending_replies_stays_stopped(cancel_first,fault_position):
+    h=armed_host();h.receive(event(link.EventKind.ARMED,1,revision=1),received_at_host_us=1500)
+    h.command(motion.Command(motion.Type.RESERVE,12345,7,expected_revision=1,frozen_tick=10))
+    h.command(motion.Command(motion.Type.CANCEL,12345,9))
+    old=motion.Command(motion.Type.STATUS,12345,7,queue_revision=999,credit=1,flags=1)
+    cancel=motion.Command(motion.Type.ACK,12345,9,queue_revision=1000,credit=0,flags=2)
+    packets=[motion.encode(reply)[:-1] for reply in ([cancel,old] if cancel_first else [old,cancel])]
+    packets.insert(fault_position,event(link.EventKind.DISARMED,2,fault=link.Fault.LATE))
+    for index,packet in enumerate(packets):
+        h.receive(packet,received_at_host_us=1600+100*index)
+        assert not h.armed and not h.failed and h.revision==1
+        if index>=fault_position:assert h.phase=='stopped'
+    assert h._pending is None and h._cancel_pending is None
+    assert [r.receipt.reason for r in h.ledger.events if isinstance(r.receipt,Fault)]==['4']
+
+
+def test_cancel_rejects_ambiguous_sequence_before_changing_authority():
+    h=armed_host()
+    h.command(motion.Command(motion.Type.RESERVE,12345,7,expected_revision=1,frozen_tick=10))
+    with pytest.raises(ValueError,match='distinct pending sequence'):
+        h.command(motion.Command(motion.Type.CANCEL,12345,7))
+    assert h.armed and not h.failed and h.phase=='armed' and h._pending==7 and h._cancel_pending is None
+    h.command(motion.Command(motion.Type.CANCEL,12345,9))
+    with pytest.raises(ValueError,match='armed session'):
+        h.command(motion.Command(motion.Type.CANCEL,12345,10))
+    assert h._pending==7 and h._cancel_pending==9
+    unmatched=motion.Command(motion.Type.ACK,12345,10,queue_revision=999,credit=1)
+    with pytest.raises(ValueError,match='unexpected command reply'):
+        h.receive(motion.encode(unmatched)[:-1],received_at_host_us=1500)
+    assert h.failed and not h.armed
+
+
+def test_arm_origin_is_read_only_and_matches_confirmed_handshake():
+    assert HostSession(nonce=99).origin_board_us is None
+    h=armed_host()
+    assert h.origin_board_us==1000 and h.armed
+    with pytest.raises(AttributeError):h.origin_board_us=1001
+
+
 def test_forged_initial_receipt_and_stale_handshake_are_rejected():
     h=armed_host()
     with pytest.raises(ValueError,match='first execution'):

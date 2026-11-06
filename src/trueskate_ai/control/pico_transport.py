@@ -45,6 +45,8 @@ class HostSession:
     not proof of admission: callers must check its seq, ACK/STATUS kind, flags
     and current phase. ``revision`` is an active-session monotonic watermark;
     execution events can advance it but never acknowledge a pending command.
+    The reserved CANCEL credit retains at most one earlier motion reply plus
+    its own distinct reply; neither can restore authority once stopping begins.
     """
     def __init__(self, *, nonce=None, max_clock_width_us=10_000, capacity=16_384):
         self.nonce = (secrets.randbits(64) or 1) if nonce is None else nonce
@@ -63,12 +65,18 @@ class HostSession:
         self._event_seq = None
         self._last_event = None
         self._pending = None
+        self._cancel_pending = None
         self._ping_tx = None
         self._origin = None
         self.revision = None
         self.last_command_reply = None
         self.armed_device_us = None
         self._last_received_us = -1
+
+    @property
+    def origin_board_us(self):
+        """Requested immutable ARM origin; confirmed when this session is armed."""
+        return self._origin
 
     def hello(self):
         if self.phase != 'new':
@@ -98,19 +106,28 @@ class HostSession:
                 reply = motion.decode(packet)
             except ValueError:
                 return self._fault(at, 'corrupt or oversized receive frame')
-            if ((not self.armed and self.phase not in ('cancelling', 'stopped')) or
-                    reply.session != self.session or self._pending is None or
-                    reply.seq != self._pending or reply.kind not in (motion.Type.ACK, motion.Type.STATUS)):
+            motion_reply = self._pending is not None and reply.seq == self._pending
+            cancel_reply = self._cancel_pending is not None and reply.seq == self._cancel_pending
+            if ((not self.armed and self.phase not in ('cancelling', 'cancelled', 'stopped')) or
+                    reply.session != self.session or not (motion_reply or cancel_reply) or
+                    reply.kind not in (motion.Type.ACK, motion.Type.STATUS)):
                 return self._fault(at, 'unexpected command reply')
-            self._pending = None
+            if cancel_reply:
+                self._cancel_pending = None
+            else:
+                self._pending = None
             self.last_command_reply = reply
             if self.phase == 'stopped':
                 # An already-issued command may be answered after DISARMED.
                 # Drain that exact reply, but never regain credit/context or
                 # overwrite the first device fault with a host protocol error.
                 return None
-            if self.phase == 'cancelling':
-                self.phase = 'cancelled'
+            if self.phase in ('cancelling', 'cancelled'):
+                # CANCEL uses its reserved wire credit without overwriting an
+                # already-issued motion command. Both exact replies may drain
+                # in either order, but only CANCEL's reply completes the stop.
+                if cancel_reply:
+                    self.phase = 'cancelled'
                 return None
             self.revision = max(self.revision, reply.queue_revision)
             if reply.flags & 2 or not reply.credit:
@@ -164,8 +181,10 @@ class HostSession:
         if self.failed or not self.armed or command.session != self.session:
             raise ValueError('command requires this armed session')
         if command.kind == motion.Type.CANCEL:
+            if self._cancel_pending is not None or command.seq == self._pending:
+                raise ValueError('CANCEL requires its own distinct pending sequence')
             self.phase = 'cancelling'
-            self._pending = command.seq
+            self._cancel_pending = command.seq
             self.armed = False
             return motion.encode(command)
         if command.kind not in (motion.Type.REPLACE, motion.Type.RESERVE) or self._pending is not None:

@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Actual learned outputs through receipt-backed Pico coordinator (PICO-COORDINATOR-20261106)
+
+- **Ran:** transport-free coordinator/planner, actual plan-08 checkpoint + historical live review video through native Runtime/XR profile; synthetic80/160ms clocks and charged rig inference time. 347 related tests pass; no device actions.
+- **Result:**6 neutral replans pass; extended run stops on first nonneutral suffix at protected y0.020;160ms profile stops late inference. ACK mirror/past receipts stay separate; pending CANCEL drain and4ms admission budget fixed.
+- **Decision:** retain candidate, explicit stops and unchanged checkpoint; Pi UART and measured coexisting video remain required before phone deployment. [Record](experiments/PICO-COORDINATOR-20261106.md).
+
 ## 2026-11-06 — Receipt indexing checked on actual Intel rig (MODEL2-RECEIPT-COST-20261106)
 
 - **Ran:** retained baseline/indexed code on rig, synthetic500Hz6s/30s ledger and six current queries; histories match exactly. No device/deployment changes.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** approved read-only rig preflight and bounded MJPEG logger synthetic socket check; no phone gestures, recordings, flashes or service changes.
 - **Result:** XR2 RemotePairing reachable; WDA/MJPEG unavailable, no active tunnel. Existing tunnel environment works but needs administrator authentication; phone/Pico topology unconfirmed.
 - **Decision:** release booking while awaiting setup; rebook and capture moving baseline after readiness. Logger passed fragmented/repeated/changed-frame smoke; no video freshness result yet. [Record](experiments/PICO-LIVE-VIDEO-20261105.md).
-
-## 2026-11-05 — Pico wait/receive conflict confirmed as a live-integration hazard (PICO-UART-SCHEDULER-AUDIT-20261105)
-
-- **Ran:** retained kick-build metadata audit, pinned4.4.4 UART IRQ-handler tests and five host-native tests of actual unshifted replay send/loop code; no device actions.
-- **Result:** default31 usable RX bytes (~2.69 ms at115200); full ring drops incoming bytes despite IRQ service. Injected USB busy blocks app service, produces catch-up submissions and advances contact state before acceptance. No current UART receiver or measured serial loss.
-- **Decision:** preserve replay; propose separate bounded receiver/credit, timestamped queue and nonblocking USB state machine with explicit faults/lifts. Larger buffer alone is insufficient. Corrected prior32-byte/current-failure wording. [Record](experiments/PICO-UART-SCHEDULER-AUDIT-20261105.md).

@@ -118,8 +118,13 @@ class PreparedPlan:
 def prepare_plan(observation: Observation, states, retained_predecessor: State,
                  calibration: Calibration, *, started_ns: int, finished_ns: int,
                  session: int, seq: int, expected_revision: int, session_timing: SessionTiming,
-                 max_callback_age_us: int, lag_frames=10, ingress_guard_us=0, max_source_age_us=75_000) -> PreparedPlan:
+                 max_callback_age_us: int, lag_frames=10, ingress_guard_us=0,
+                 admission_guard_us=4_000, max_source_age_us=75_000) -> PreparedPlan:
     session_timing.require_match(observation, calibration, session)
+    if type(admission_guard_us) is not int or admission_guard_us < 0:
+        raise ValueError('explicit nonnegative device admission guard required')
+    if type(ingress_guard_us) is not int or ingress_guard_us < 0:
+        raise ValueError('explicit nonnegative ingress guard required')
     if type(max_source_age_us) is not int or not 0 <= max_source_age_us < 1 << 31:
         raise ValueError('explicit nonnegative source-age profile required')
     if type(max_callback_age_us) is not int or max_callback_age_us < 0:
@@ -127,7 +132,7 @@ def prepare_plan(observation: Observation, states, retained_predecessor: State,
     if max(observation.callback_age_ns, started_ns-observation.source_arrival_ns) > max_callback_age_us * 1000:
         raise ValueError('source callback is too old for this decision profile')
     timing = decision_trace(observation, started_ns, finished_ns, calibration,
-                            lag_frames=lag_frames, ingress_guard_us=ingress_guard_us)
+                            lag_frames=lag_frames, ingress_guard_us=ingress_guard_us+admission_guard_us)
     if not timing.feasible:
         raise LatePlan(timing)
     knots = policy_knots(states, retained_predecessor)

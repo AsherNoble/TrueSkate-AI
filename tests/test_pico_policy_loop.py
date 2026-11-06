@@ -29,11 +29,11 @@ def policy_loop_binary(tmp_path_factory):
 
 
 class NativeLoop:
-    def __init__(self, binary, *, uncertainty_us=100):
+    def __init__(self, binary, *, uncertainty_us=100, delay_us=80_000):
         self.process = subprocess.Popen([str(binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, text=True, bufsize=1)
         self.host = HostSession(nonce=99)
-        self.cal = Calibration('SYNTHETIC-profile-loop', 'fixture-1', 80_000, 0, uncertainty_us,
+        self.cal = Calibration('SYNTHETIC-profile-loop', 'fixture-1', delay_us, 0, uncertainty_us,
                                0, 10_000_000_000)
         self.board_us = 1_000_000
         self.seq = 0
@@ -66,7 +66,7 @@ class NativeLoop:
                 self.native_state = tuple(map(int, row.split()[1:]));break
             assert row.startswith('wire ')
             packet = bytes.fromhex(row.split()[1])[:-1]
-            response = self.host.receive(packet, received_at_host_us=at)
+            response = self.consume(packet, at)
             try:
                 message = link.decode(packet)
             except ValueError:
@@ -81,6 +81,9 @@ class NativeLoop:
             response = self.auto_response;self.auto_response = None
             self.send(response, at+100)
         return replies
+
+    def consume(self, packet, at):
+        return self.host.receive(packet, received_at_host_us=at)
 
     def send(self, packet, at):
         return self.operation('feed', at, packet.hex())
