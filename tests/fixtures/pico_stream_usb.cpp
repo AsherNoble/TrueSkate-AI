@@ -160,15 +160,22 @@ static void edge_limit(bool at_limit) {
   else assert(!executor.armed() && executor.fault()==pico_stream::Fault::Late && fake_usb::submits==0);
 }
 static void uart_overflow() {
+  fake_uart::inject_overflow_irq=true;
+  (void)Serial1.overflow();assert(fake_uart::overflow_would_starve==1);
+  fake_uart::overflow_would_starve=0;
+  (void)uart_overflowed();assert(fake_uart_irq::enabled);
+  fake_uart_irq::enabled=false;(void)uart_overflowed();
+  assert(!fake_uart_irq::enabled);fake_uart_irq::enabled=true;
   init();connected();arm_plan();fake_uart::overflow=true;
   fake_usb::now=1000;loop();
   assert(!executor.armed() && executor.fault()==pico_stream::Fault::Cancelled);
   assert(!fake_uart::overflow && fake_usb::submits<=1);
+  assert(!fake_uart::overflow_would_starve && fake_uart_irq::enabled);
 }
 static void cdc_telemetry() {
   // Forced reset differs from an enable-caused watchdog timeout. Capture
   // before enabling this boot watchdog overwrites its distinguishing marker.
-  watchdog_hw->reason=1;watchdog_hw->scratch[4]=0;
+  watchdog_hw->reason=1;watchdog_hw->scratch[4]=0;watchdog_hw->scratch[2]=0x5453000du;
   fake_endpoint::inject=true;
   init();connected();fake_usb::immediate=true;
   pico_link::Message hello{};hello.kind=pico_link::Type::Hello;
@@ -204,7 +211,8 @@ static void cdc_telemetry() {
   for(unsigned i=0;i<96;++i) reset_bytes[i]=std::stoul(reset_hex.substr(2*i,2),nullptr,16);
   assert(pico_stream::readLE(reset_bytes.data(),8)==1 &&
          pico_stream::readLE(reset_bytes.data()+8,8)==0 &&
-         pico_stream::readLE(reset_bytes.data()+16,8)==0);
+         pico_stream::readLE(reset_bytes.data()+16,8)==0 &&
+         pico_stream::readLE(reset_bytes.data()+24,8)==0x5453000du);
   assert(pico_stream::crc32c(reset_bytes.data(),96)==std::stoul(exported.substr(636,8),nullptr,16));
   assert(fake_endpoint::would_block==0 && fake_endpoint::irq_progress>0 && fake_irq::enabled);
 }

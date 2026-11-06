@@ -6,6 +6,7 @@
 #include <Adafruit_TinyUSB.h>
 #include <hardware/sync.h>
 #include "executor.h"
+#include "bench_progress.h"
 
 namespace pico_stream {
 class UsbBackend {
@@ -123,9 +124,11 @@ class UsbBackend {
     // can claim the SAME device mutex used by foreground HID submission.
     // Do not let that IRQ preempt this bounded20B copy/endpoint submission
     // while a non-IRQ-safe TinyUSB mutex is held. No host wait/task pumping.
+    pico_bench::progress(pico_bench::Progress::HidSend);
     const auto irq=save_and_disable_interrupts();
     const bool accepted=hid_.sendReport(kReportId,report.data(),report.size());
     restore_interrupts(irq);
+    pico_bench::progress(pico_bench::Progress::HidSendDone);
     return accepted;
   }
   static constexpr std::uint32_t kIdle=0,kCore=1,kBootstrap=2;

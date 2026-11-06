@@ -14,7 +14,7 @@ Updated 2026-11-06. The loop, blocker and next decision; links support numbers, 
    touch states (two fingers plus spin), timed to land ~170 ms ahead.
 4. An **executor** plays the touches. Current live Model 2 uses ESP32 Bluetooth
    with Mac USB video. **Pico USB leads for fixed replay**, but rig command ingress
-   has UART/HID candidates (223 related checks; short Mac smoke passes, sustained diagnostic stalls); high-rate CH340→Mac receipt loss and coexisting video still block live use. The hand is built in the hardware repo.
+   has UART/HID candidates (223 checks; first3s Mac pass, Late still occurs); high-rate CH340→Mac receipt loss and coexisting video still block live use. The hand is built in the hardware repo.
 5. **Outcome:** did the intended trick land?
 
 Model 1 learns from self-labelled data: the executor plays random gestures, the phone records video, and the known gesture becomes the label.
@@ -95,7 +95,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
 - **USB live hardware, open decision:** a direct3.3 V USB-UART bridge can command the
   existing Pico; Debug Probe adds SWD access. Bounded ingress matches1,342 replay reports; UART/HID + clock/receipt candidates flashed; Pico→ESP is CRC-clean; physical TX readback1973B but Mac1129B at2M;115200 exact ([bench](experiments/PICO-STREAM-ADAPTER-20261105.md)); fix/bypass the USB host path next ([boundary result](experiments/PICO-BOUNDARY-COUNTS-20261105.md)).
   WROVER runs UART bridge (BLE backup retained); independent bridge recommended. [Audit](experiments/PICO-SLOW-LINK-20261106.md): raw84.7KB/s; exact offline compression fits declared60Hz loads, but115200 fails10ms clock gate. Software BOOTSEL/readback/reboot verified on Mac; no button press needed while USB responds.
-  [Route isolation](experiments/PICO-CDC-ISOLATION-20261106.md): GUI-context native CDC smoke15/15 USB completions; UART return corrupts. Longer Mac-only CDC load hits Late; [profiling](experiments/PICO-FOREGROUND-TIMING-20261106.md) finds1.32ms packet handling inside2.3–2.5ms fault loops. [Packet candidate](experiments/PICO-PACKET-PROCESSING-20261106.md) short smoke passes; [USB diagnosis](experiments/PICO-USB-CONCURRENCY-20261106.md) proves diagnostic watchdog reset, blocking call unresolved; original restored. [Board alternatives](experiments/HARDWARE-OPTIONS-20261106.md) remain untested.
+  [Route isolation](experiments/PICO-CDC-ISOLATION-20261106.md): GUI-context native CDC smoke15/15 USB completions; UART return corrupts. Longer Mac-only CDC load hits Late; [profiling](experiments/PICO-FOREGROUND-TIMING-20261106.md) finds1.32ms packet handling inside2.3–2.5ms fault loops. [UART diagnosis](experiments/PICO-UART-OVERFLOW-20261106.md) locates watchdog stall at overflow-check IRQ/mutex gap; focused guard passes3s/1275 completions once, next run Late. Keep Pico; deadline budget remains open, original restored. [Board alternatives](experiments/HARDWARE-OPTIONS-20261106.md) remain untested.
   Phone-side compatible USB-A NIC plus Mac USB-A NIC through CHU810 can carry MJPEG/AirPlay or a screen broadcaster;
   XR2 wired video coexistence/freshness untested ([wired plan](experiments/XR2-WIRED-VIDEO-20261105.md)); keep CHU810 Mac-owned. No new phone; preserve unshifted replay, defer7pt shift.
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
@@ -105,7 +105,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
 ## Data and rig
 
 - Linear corpus:18,394training clips, screened and audited ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).
-- Collection OFF. Operator BOOTSEL recovered Pico; saved original image restored/verified after bounded Mac tests. ESP normal UART bridge retained. Candidate passes0.3s; longer USB diagnostic watchdog-resets; no phone downs.
+- Collection OFF. Operator BOOTSEL recovered Pico; saved original image restored/verified after bounded Mac tests. ESP normal UART bridge retained. UART-guard candidate passes3s once; next run Late, no reset. No phone downs.
 - Trick-speed trials:125clips per XR (TRICK-SPEED-20261015); labels re-timed to trails.
 - Prior Modal tranche reserves US$2.12, not billing. US$22scale-up allocation is
   under review:better Model1labels versus more Model2expert data; no spend ([comparison](experiments/SCENE-SCALE-20261027.md)).

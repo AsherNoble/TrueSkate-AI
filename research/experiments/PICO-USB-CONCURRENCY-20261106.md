@@ -3,7 +3,7 @@
 Question: do redundant parsing and foreground/USB-IRQ exclusion explain the native-CDC diagnostic failures?
 Result: parsing removal reduces measured feed spans; guarded short smoke passes, but longer load still hits Late and batched CDC can disconnect. No complete cause or fix established.
 Decision: preserve saved Pico output firmware; retain candidate guards and byte-exact batching as unqualified changes, not a phone deployment.
-Next: use one retained progress marker to locate the watchdog stall before another performance change.
+Next: follow the [UART overflow localization/fix](PICO-UART-OVERFLOW-20261106.md); its first3s pass does not clear the remaining Late fault.
 Link: Model2 → command admission/USB service → trustworthy executed-action history; independent receipt bridge and wired video remain separate blockers.
 
 ## Bounded Mac results
@@ -30,6 +30,8 @@ Installed Arduino-Pico4.4.4/AdafruitTinyUSB3.4.2 runs tud_task in a same-core so
 - [SDK interrupt API](https://www.raspberrypi.com/documentation/pico-sdk/hardware.html#hardware_sync) saves/restores the calling core interrupt state.
 
 Candidate masks interrupts only around bounded low-level HID submission, raw CDC write/read and flush. It never pumps tasks, waits for the host or wraps Arduino Serial.write, whose wrapper can yield while waiting. This single-core mechanism is not an upstream-endorsed Adafruit patch; it does not protect another core. It also delays UART interrupts:32B FIFO at2Mbaud8N1 represents160us of ingress. Maximum masked duration still needs measurement, comfortably below that bound.
+
+Follow-up retained progress located a watchdog stall at Serial1.overflow, exposing a separate UART interrupt exclusion gap. [Focused guard](PICO-UART-OVERFLOW-20261106.md) then passed1,275/1,275 in3s, while a second run stopped Late without reset. USB guards alone were not the demonstrated fix.
 
 Native CDC adds84,720B/s on the same USB device as500Hz HID. A32B loop drain requires≥2648 iterations/s (mean≤378us apart). Raw batching reduces API calls but does not change that bound. TinyUSB auto-flushes at64 queued bytes and continues from completion; explicit32B flushes can increase short-packet/completion overhead ([CDC source architecture](https://raw.githubusercontent.com/hathach/tinyusb/0.17.0/src/class/cdc/cdc_device.c)). Actual packet lengths/IRQ time were not captured. Normal UART/phone firmware lacks this bulk CDC traffic, and Mac HID scheduling differs from XR2. These failures cannot establish a phone-side CPU ceiling or justify a faster board.
 

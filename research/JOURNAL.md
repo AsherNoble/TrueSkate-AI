@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — UART overflow IRQ gap localized; first3s pass after guard (PICO-UART-OVERFLOW-20261106)
+
+- **Ran:** retained foreground marker/reset capture, installed4.4.4 UART-source audit, focused UART0 IRQ exclusion around overflow;223 related tests and both builds pass.
+- **Result:** watchdog-reset marker stops at overflow; same-core mutex/level-IRQ starvation window in source. Guarded3s passes1,275/1,275; next run clean Late, no reboot. Sustained/phone timing unqualified.
+- **Decision:** keep focused guard, preserve Pico; next deadline-aware work measurement, independent bridge/video still open. Saved Pico restored/verified, normal ESP retained, lock released. [Record](experiments/PICO-UART-OVERFLOW-20261106.md).
+
 ## 2026-11-06 — Short admission passes; longer diagnostic watchdog-resets (PICO-USB-CONCURRENCY-20261106)
 
 - **Ran:** operator BOOTSEL recovery, saved-image verification, direct-admission/IRQ-guard/CDC-batch comparisons and first-boot reset export;223 related tests/builds pass.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** the ESP32 now plays a queued gesture on its own clock (Q/RUN, 15 ms step, 0.3 s warm-up; `LiveTouch.play`). Same pop 29× on XR1 after reset + settle, 6 no-touch controls; tricks read by eye (the trick reader invented combos at 414×896).
 - **Result:** board timing exact (<0.1 ms late), but touch onset sd still 13.6 ms and 8/29 pops' glow stalls 2 frames then jumps (later phone logs: that is how the game draws a new touch, not late delivery). Outcomes: nothing 16, OLLIE 5, FAKIE OLLIE 4, FS POP SHOVE-IT 2 landed / 2 failed. The 10 closest-input pairs got the same trick 9/10 (chance 34%); 3 of the 4 FAKIE OLLIEs and both failed shove-its were stall pops, while smooth pops gave nothing or OLLIE. No sign of engine noise: the trick follows what differs in the received touch, still unidentified.
 - **Decision:** treat True Skate as deterministic enough; the remaining spread is delivery. Playback steps of 20/30 ms (off the 15 ms slot) didn't help onset (sd 10.8/15.2 vs 11.0 ms; they also cut the pop's last samples, so their path timings don't count), so 15 ms stays; that's near the slot + frame floor (~6.5 ms). Next: move live Model 2 to board playback so rig load stops moving its timing.
-
-## 2026-11-04 — The ESP32 doesn't repeat a gesture; a cold Bluetooth link is most of it (SCENE-ROUTINE-20261102)
-
-- **Ran:** operator declined self-practice and the critic for now ("the architecture is wrong" stays open). Label replays on the iPhone 11 (ESP32 only worked after a full power cycle and Zoom engaged at 1x). One pop from 025 repeated 61× after reset + settle (iPhone 11, raw 414×896 frames, phone frame times, no-touch controls); XR1 timing runs (send rate, idle vs warm link, firmware asking 15 ms with a 7 s timeout per Apple ADG R32).
-- **Result:** same pop command → OLLIE 30, nothing 18, FS 180 failed 4, pop shove-it 3; no two pops drew the same touch (best glow overlap ~0.35), so game determinism stays untested; closer inputs gave closer outcomes. Touch onset after send ranged 78–195 ms on the 11 (phone time; capture not the cause). On XR1: send rate changes nothing; a link kept busy for 0.3 s first halves onset jitter (sd 25 → 11 ms; path crossing sd 6.8 ms) and stops the start of the gesture being squashed. iOS grants 15 ms (latency 4), refuses 11.25 ms.
-- **Decision:** every ESP32 player keeps the link warm (the live Model 2 sender already does; replays didn't). Rerun the determinism test warm on XR1.

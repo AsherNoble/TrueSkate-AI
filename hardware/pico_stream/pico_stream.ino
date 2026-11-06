@@ -5,6 +5,7 @@
 #include <Arduino.h>
 #include <Adafruit_TinyUSB.h>
 #include <hardware/uart.h>
+#include <hardware/irq.h>
 #include <pico/time.h>
 #include <pico/rand.h>
 #include "runtime.h"
@@ -64,13 +65,17 @@ std::array<char,768> timing_dump{};
 std::size_t dump_size=0,dump_offset=0;
 std::uint32_t cdc_write_some(const void* bytes,std::uint32_t size) {
   const auto irq=save_and_disable_interrupts();
+  pico_bench::progress(pico_bench::Progress::CdcWrite);
   const auto count=tud_cdc_write(bytes,size);
-  restore_interrupts(irq);return count;
+  restore_interrupts(irq);
+  pico_bench::progress(pico_bench::Progress::CdcWriteDone);return count;
 }
 void cdc_flush_once() {
   const auto irq=save_and_disable_interrupts();
+  pico_bench::progress(pico_bench::Progress::CdcFlush);
   (void)tud_cdc_write_flush();
   restore_interrupts(irq);
+  pico_bench::progress(pico_bench::Progress::CdcFlushDone);
 }
 int cdc_read_one() {
   const auto irq=save_and_disable_interrupts();
@@ -78,6 +83,16 @@ int cdc_read_one() {
   restore_interrupts(irq);return value;
 }
 #endif
+bool uart_overflowed() {
+  // Core4.4.4 overflow() holds _fifoMutex outside _pumpFIFO's IRQ guard.
+  // UART IRQ try-lock returns with a still-pending level interrupt if this
+  // core holds it, starving the foreground owner. Match _pumpFIFO exclusion.
+  const bool enabled=irq_is_enabled(UART0_IRQ);
+  irq_set_enabled(UART0_IRQ,false);
+  const bool overflow=Serial1.overflow();
+  irq_set_enabled(UART0_IRQ,enabled);
+  return overflow;
+}
 pico_stream::Runtime& runtime() {
   static pico_stream::Runtime value(executor,boot_challenge);
   return value;
@@ -97,7 +112,8 @@ void setup() {
 #if PICO_STREAM_CDC_TELEMETRY
   // watchdog_enable overwrites scratch[4]; capture provenance BEFORE it.
   timing.boot_reset={watchdog_hw->reason,watchdog_hw->scratch[4],
-                     watchdog_enable_caused_reboot()?1u:0u};
+                     watchdog_enable_caused_reboot()?1u:0u,watchdog_hw->scratch[2]};
+  pico_bench::progress(pico_bench::Progress::Setup);
 #endif
   // SDK hardware entropy-backed PRNG, called only at boot. Arduino4.4.4 pins
   // pico-sdk95ea6acad... and links pico_rand. No constant fallback challenge.
@@ -117,6 +133,7 @@ void setup() {
 void loop() {
   if(!startup_ok) return;
 #if PICO_STREAM_CDC_TELEMETRY
+  pico_bench::progress(pico_bench::Progress::Loop);
   watchdog_update();
 #endif
   auto& link=runtime();
@@ -124,18 +141,30 @@ void loop() {
   const auto loop_started=time_us_64();timing.begin(loop_started);
   auto service_started=time_us_64();
 #endif
+  pico_bench::progress(pico_bench::Progress::Service);
   link.service(time_us_64(),backend);
+  pico_bench::progress(pico_bench::Progress::ServiceDone);
 #if PICO_STREAM_CDC_TELEMETRY
   timing.sample(pico_bench::Stage::Service,service_started,time_us_64());
 #endif
-  if(Serial1.overflow()) link.ingress_fault(time_us_64());
-  for(std::size_t i=0;i<kRxBudget && Serial1.available()>0;++i) {
+  pico_bench::progress(pico_bench::Progress::Overflow);
+  if(uart_overflowed()) link.ingress_fault(time_us_64());
+  pico_bench::progress(pico_bench::Progress::OverflowDone);
+  for(std::size_t i=0;i<kRxBudget;++i) {
+    pico_bench::progress(pico_bench::Progress::Available);
+    const auto available=Serial1.available();
+    pico_bench::progress(pico_bench::Progress::AvailableDone);
+    if(available<=0) break;
+    pico_bench::progress(pico_bench::Progress::Read);
     const auto byte=Serial1.read();
+    pico_bench::progress(pico_bench::Progress::ReadDone);
     if(byte<0) break;
 #if PICO_STREAM_CDC_TELEMETRY
     const auto feed_started=time_us_64();
 #endif
+    pico_bench::progress(pico_bench::Progress::Feed);
     link.feed(static_cast<std::uint8_t>(byte),time_us_64());
+    pico_bench::progress(pico_bench::Progress::FeedDone);
 #if PICO_STREAM_CDC_TELEMETRY
     timing.sample(pico_bench::Stage::Feed,feed_started,time_us_64());
 #endif
@@ -143,7 +172,9 @@ void loop() {
 #if PICO_STREAM_CDC_TELEMETRY
   service_started=time_us_64();
 #endif
+  pico_bench::progress(pico_bench::Progress::Service);
   link.service(time_us_64(),backend);
+  pico_bench::progress(pico_bench::Progress::ServiceDone);
 #if PICO_STREAM_CDC_TELEMETRY
   timing.sample(pico_bench::Stage::Service,service_started,time_us_64());
 #endif

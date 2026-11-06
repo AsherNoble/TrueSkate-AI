@@ -6,7 +6,7 @@ Decision: keep CRC and direct decoded-command candidate, remove ineffective math
 Next: operator BOOTSEL reconnect → restore saved image → watchdog-protected Mac all-UP0.3s/3s validation; keep500us/10ms gates unchanged.
 Link: Model2 → packet admission → timely USB service → own-action history; independent receipt-link qualification/video still required.
 
-**State at this record’s cutoff:** a later Mac-only substage diagnostic stopped servicing USB; original Pico image was not restored and physical BOOTSEL was requested. **Resolved in the follow-up:** operator supplied BOOTSEL; saved image restored/verified and disarmed PING passed. Subsequent bounded candidate tests also restored that saved image. WROVER retains normal UART bridge; no phone actions or other-device resets. Longer candidate qualification is still open.
+**State at this record’s cutoff:** a later Mac-only substage diagnostic stopped servicing USB; original Pico image was not restored and physical BOOTSEL was requested. **Resolved in the follow-up:** operator supplied BOOTSEL; saved image restored/verified and disarmed PING passed. Subsequent bounded candidate tests also restored that saved image. WROVER retains normal UART bridge; no phone actions or other-device resets. Follow-up [UART overflow guard](PICO-UART-OVERFLOW-20261106.md) produces the first3s Mac diagnostic pass; a second run still stops Late, so sustained qualification remains open.
 
 ## Measured steps, including negative results
 

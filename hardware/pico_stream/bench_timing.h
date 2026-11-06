@@ -7,7 +7,7 @@ enum class Stage { Gap, Feed, Service, Flush, Loop };
 struct Span {std::uint64_t maximum=0,at=0;};
 struct Timing {
   // Captured before enabling this boot watchdog; never reset on ARM.
-  std::array<std::uint64_t,3> boot_reset{}; // reason,scratch[4],enable-caused flag
+  std::array<std::uint64_t,4> boot_reset{}; // reason,scratch4,enable-caused,scratch2
   std::array<Span,5> spans{};
   std::array<Span,5> current{},fault_cycle{};
   std::uint64_t last_loop=0,fault_at=0;
@@ -52,7 +52,7 @@ struct Timing {
     }
     if(reset) {
       raw={};
-      for(unsigned i=0;i<3;++i) pico_stream::writeLE(raw.data()+8*i,boot_reset[i],8);
+      for(unsigned i=0;i<boot_reset.size();++i) pico_stream::writeLE(raw.data()+8*i,boot_reset[i],8);
     }
     std::size_t at=0;
     for(std::size_t i=0;i<prefix_size;++i) out[at++]=prefix[i];
