@@ -55,3 +55,10 @@ SSH inventory still sees native Pico CDC and WROVER, no busy lock/active reserva
 - Last prior completed report is10,722,194us. Host's unexpected-command-reply error follows the device Late event; it is not evidence that the host reply error initiated the device fault.
 
 Next probe should separate UART receive/per-packet admission and executor-service gaps, with timing still including IRQ effects. This can use retained/offline traces and Mac-only all-UP work without connecting Pico to a phone. Exact queued action timestamp/individual substage cost was not retained here, so do not infer the precise lateness amount from timestamp modulo alone. Phone outcome and video coexistence still require later physical setup.
+
+
+## Upstream source follow-up
+
+Read-only review of Arduino-Pico master pinned at ca7b727df0e1b4266d6e09f93800ac839c2f4052 still finds overflow's separate FIFO-mutex window and IRQ early-return-before-clear pattern. The newer outer CoreMutex(_mutex) does not hold a blanket interrupt mask in the non-FreeRTOS implementation; it is not exclusion against the UART handler's separate FIFO mutex. A newer lockless RX queue alone does not establish that this window is fixed. No newer SDK binary was built/flashed or physically reproduced. Keep4.4.4 plus the focused wrapper; do not assume a core upgrade is the remedy. No exact upstream issue/fix release was established or external message sent.
+
+[Pinned UART source](https://github.com/earlephilhower/arduino-pico/blob/ca7b727df0e1b4266d6e09f93800ac839c2f4052/cores/rp2040/SerialUART.cpp), [CoreMutex implementation](https://github.com/earlephilhower/arduino-pico/blob/ca7b727df0e1b4266d6e09f93800ac839c2f4052/cores/rp2040/CoreMutex.cpp). Exact public sources/commit metadata retained in laptop PICO-UART-UPSTREAM-20261106/INDEX.md evidence.

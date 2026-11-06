@@ -23,6 +23,7 @@ to test a refactor. `--help` on each entrypoint describes its existing flags.
 | Trick-speed batch (XR1, Workshop) | Explore; each rig run needs operator authorization | `scripts/collection/trick_speed_batch.py` ([protocol](../research/protocols/trick_speed_batch.md)) |
 | Trick Model 1 MVP v0 (1–4 fast gestures per clip) | Explore; each Modal run needs an approved budget | `scripts/model1/train_trick_modal.py` (freeze, pack, upload, train, test once) |
 | Corpus preview/progress | Supported | `scripts/train_dashboard.py` |
+| Pi/Pico UART inventory | Read-only preparation; no port opens/settings changes | `scripts/ops/pico_pi_preflight.py` ([bench guide](PI_PICO_BENCH.md)) |
 
 ## Offline verification
 

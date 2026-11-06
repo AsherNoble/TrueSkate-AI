@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Pi preflight prepared; SDK upgrade not an established UART fix (PICO-UART-OVERFLOW-20261106)
+
+- **Ran:** stdlib read-only Pi inventory/runbook and synthetic privacy/ownership check; pinned upstream UART/CoreMutex source review. No Pi/rig mutation or SDK upgrade.
+- **Result:** preflight opens no ports; actual Pi still unavailable. Newer non-FreeRTOS source retains relevant FIFO IRQ exclusion gap; no newer binary reproduction/fix-release claim. Existing scene CPU optimization already measured, left intact.
+- **Decision:** use inventory before Pi wiring; retain tested local UART wrapper/SDK pin. Native UART→network→phone qualification remains staged. [Pi preparation](experiments/XERXES-UTILITY-20261106.md), [UART follow-up](experiments/PICO-UART-OVERFLOW-20261106.md).
+
 ## 2026-11-06 — Host adapter now matches immutable receiver time grid (MODEL2-PICO-TIMING-20261106)
 
 - **Ran:** synthetic grid/epoch/source-age audit, shared receiver-exact host mapping and explicit immutable SessionTiming;30,000 plans/360,000 slots checked against compiled C++,255 related tests pass.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** Wi-Fi off on XR1 (20 kickflips + logged sweep); scripted flick skip vs hold (30 kickflips); ESP32 controller buffer log (`CLOG`) against bluetoothd arrivals (2,400 reports).
 - **Result:** Wi-Fi off 17/20, skips unchanged. Skip 0/12, hold 9/12, exact 6/6. Buffers return on the phone's acknowledgement; reports that bluetoothd got 10+ ms late were acknowledged on time.
 - **Decision:** ack-gated playback can't help; drop it. 17.5 ms board playback (~84%) is the executor's ceiling over Bluetooth; Model 2's closed loop has to absorb the rest. USB digitizer test pending.
-
-## 2026-11-04 — Live path at 17.5 ms: lead ~85–90 ms, and the board must time the frames (ESP32-CADENCE-CONTROL-20261104)
-
-- **Ran:** 20 interleaved kickflips on XR1 over a held 17.5 ms link: board playback vs rig-sent frames (the live player's way).
-- **Result:** board 6/10, rig-sent 3/10 (flick skips 3 vs 6, all failed; rig loop up to 15–39 ms late). Command → moving trail 81–89 ms (board), 86–91 ms (rig). Board playback at 17.5 ms totals 35/42 across three runs; leftover skips fit random slips.
-- **Decision:** live Model 2: 17.5 ms link, board-timed streaming, lead ~85–90 ms instead of 160 ms. Slips (~1 flick in 5) remain the next limit.

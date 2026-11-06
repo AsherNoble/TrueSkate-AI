@@ -39,3 +39,8 @@ Full Pi GPIO can also drive Pico SWD with OpenOCD. [OpenOCD adapter guide](https
 Neither board automatically obtains phone screen video. Phone Ethernet NIC/hub and a working MJPEG/AirPlay/broadcaster feed are still required. Pi can potentially relay/record compressed video; latency/frame continuity must be measured. Keep Model2 inference on the working Mac until hardware-specific benchmarking justifies a move. For two phones retain one Pico per phone; only one readily exposed Xerxes UART was verified, and dual-phone forwarding is not a ready feature.
 
 Evidence: laptop /Users/ashernoble/TrueSkate-evidence/XERXES-UTILITY-20261106/INDEX.md retains unmodified pinned953KB schematic and upstream tree outside Git. No screenshots, device identifiers or bulk captures committed.
+
+
+## Prepared while operator is away
+
+[Pi bench runbook](../../docs/PI_PICO_BENCH.md) and stdlib-only scripts/ops/pico_pi_preflight.py are ready. Inventory reads model, UART node/config/console/service/pin-mux state without opening ports or changing settings; Mac execution correctly identifies no Pi, and a synthetic Pi inventory verifies private cmdline/config fields are excluded. Native Pi behavior/wiring/2Mbaud remain untested. Project bench dependencies require Python3.11+; no SD formatting, OS upgrade or daemon install authorized by this preparation. Existing protocol/bench scripts are reused after model/UART selection rather than creating a second transport protocol.
