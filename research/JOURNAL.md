@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Host adapter now matches immutable receiver time grid (MODEL2-PICO-TIMING-20261106)
+
+- **Ran:** synthetic grid/epoch/source-age audit, shared receiver-exact host mapping and explicit immutable SessionTiming;30,000 plans/360,000 slots checked against compiled C++,255 related tests pass.
+- **Result:** fixes spurious2ms slot mismatch and accepted same-session origin drift; source lease now checked separately from first-slot feasibility. Firmware/model/live player unchanged.
+- **Decision:** future coordinator must ARM with bound origin and measured ingress/clock calibration; no silent retiming or prefix trimming. Offline integration fixes, not physical latency evidence. [Record](experiments/MODEL2-PICO-TIMING-20261106.md).
+
 ## 2026-11-06 — Keep release receipts after device stop; harden bench verdict (PICO-STOPPED-RECEIPTS-20261106)
 
 - **Ran:** compiled Runtime Late→pending STATUS→release reproduction, terminal host receipt-drain fix, strict bench outcomes and retained-pass revalidation;83 combined checks pass.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** 20 interleaved kickflips on XR1 over a held 17.5 ms link: board playback vs rig-sent frames (the live player's way).
 - **Result:** board 6/10, rig-sent 3/10 (flick skips 3 vs 6, all failed; rig loop up to 15–39 ms late). Command → moving trail 81–89 ms (board), 86–91 ms (rig). Board playback at 17.5 ms totals 35/42 across three runs; leftover skips fit random slips.
 - **Decision:** live Model 2: 17.5 ms link, board-timed streaming, lead ~85–90 ms instead of 160 ms. Slips (~1 flick in 5) remain the next limit.
-
-## 2026-11-04 — A 17.5 ms Bluetooth link makes the kickflip repeatable: 12/12 vs 3/12 (ESP32-CADENCE-CONTROL-20261104)
-
-- **Ran:** A/B/C on XR1, 12 each, interleaved: A 15 ms board step/15 ms link; B 17.5 ms step/15 ms link; C the same bytes as B over a 17.5 ms link. Codex's run stopped at attempt 13 on a one-frame guard false alarm; resumed 13–35 unchanged. Plus trail-delay check per gesture (39 attempts).
-- **Result:** landed A 3/12, B 8/12, C 12/12; all 10 displayed flick skips in A/B failed. Command → moving trail 71–79 ms for pushes, pop and flick alike (touch-down glow 65–180 ms).
-- **Decision:** the 15 ms link vs 16.7 ms frame beat was the dice. Make 17.5 ms link + step the ESP32 default; measure the live path at 17.5 ms and recalibrate the live player's 160 ms lead (likely ~85 ms too early).

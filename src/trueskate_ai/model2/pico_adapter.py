@@ -2,6 +2,8 @@
 
 Keeps 60 Hz policy knots, explicitly quantizes board slots to 2 ms, and validates
 the whole new suffix from its retained predecessor using the current live region.
+Create SessionTiming once before ARM, use its origin_board_us for that handshake,
+and retain it for every plan; this module does not perform or verify hardware ARM.
 """
 from dataclasses import dataclass
 import math
@@ -11,7 +13,7 @@ from trueskate_ai.control.pico_protocol import Command, Knot, Type
 from trueskate_ai.data.usable_region import path_is_usable
 from trueskate_ai.model2.execution_trace import (
     Calibration, DecisionTrace, HistoryEstimate, Observation, State,
-    decision_trace, freeze_state,
+    decision_trace, freeze_state, receiver_slot_us,
 )
 
 
@@ -65,6 +67,34 @@ def policy_state(history: HistoryEstimate) -> tuple[float, ...]:
 
 
 @dataclass(frozen=True)
+class SessionTiming:
+    """Immutable policy epoch/calibration bound to one explicit board session."""
+    session: int
+    policy_epoch_ns: int
+    calibration: Calibration
+
+    def __post_init__(self):
+        if type(self.session) is not int or not 0 < self.session < 1 << 64:
+            raise ValueError('nonzero uint64 session required')
+        if type(self.policy_epoch_ns) is not int or self.policy_epoch_ns < 0:
+            raise ValueError('nonnegative policy epoch required')
+        if not isinstance(self.calibration, Calibration):
+            raise TypeError('session requires immutable calibration')
+        if self.origin_board_us < 0:
+            raise ValueError('policy origin precedes board epoch')
+
+    @property
+    def origin_board_us(self):
+        return (self.policy_epoch_ns // 1000 + self.calibration.board_minus_host_us -
+                self.calibration.delay_us)
+
+    def require_match(self, observation, calibration, session):
+        if (session != self.session or observation.policy_epoch_ns != self.policy_epoch_ns or
+                calibration != self.calibration):
+            raise ValueError('session timing changed; fresh session required')
+
+
+@dataclass(frozen=True)
 class PreparedPlan:
     command: Command
     timing: DecisionTrace
@@ -74,8 +104,11 @@ class PreparedPlan:
 
 def prepare_plan(observation: Observation, states, retained_predecessor: State,
                  calibration: Calibration, *, started_ns: int, finished_ns: int,
-                 session: int, seq: int, expected_revision: int,
-                 max_callback_age_us: int, lag_frames=10, ingress_guard_us=0) -> PreparedPlan:
+                 session: int, seq: int, expected_revision: int, session_timing: SessionTiming,
+                 max_callback_age_us: int, lag_frames=10, ingress_guard_us=0, max_source_age_us=75_000) -> PreparedPlan:
+    session_timing.require_match(observation, calibration, session)
+    if type(max_source_age_us) is not int or not 0 <= max_source_age_us < 1 << 31:
+        raise ValueError('explicit nonnegative source-age profile required')
     if type(max_callback_age_us) is not int or max_callback_age_us < 0:
         raise ValueError('explicit nonnegative callback-age allowance required')
     if max(observation.callback_age_ns, started_ns-observation.source_arrival_ns) > max_callback_age_us * 1000:
@@ -87,17 +120,18 @@ def prepare_plan(observation: Observation, states, retained_predecessor: State,
     knots = policy_knots(states, retained_predecessor)
     # This origin MUST remain fixed for the session. A new calibration/grid origin
     # needs a new explicit session; the offline adapter does not send a handshake.
-    origin_host_ns = observation.policy_tick_ns - observation.policy_index * 1_000_000_000 // 60
-    origin = origin_host_ns // 1000 + calibration.board_minus_host_us - calibration.delay_us
-    if origin < 0:
-        raise ValueError('policy origin precedes board epoch')
+    origin = session_timing.origin_board_us
     first_tick = observation.policy_index + lag_frames + 1
-    slots = tuple(((origin + (first_tick+i)*1_000_000//60 + 1999)//2000)*2000
-                  for i in range(len(knots)))
+    slots = tuple(receiver_slot_us(origin, first_tick+i) for i in range(len(knots)))
     if slots[0] != timing.first_board_slot_us:
         raise ValueError('policy/grid precision mismatch; do not silently retime')
     calibration.require_valid(calibration.effect_interval_ns(slots[0])[0])
     calibration.require_valid(calibration.effect_interval_ns(slots[-1])[1])
+    # Same decision-start source lease enforced by the receiver. Include the
+    # declared ingress budget; future coordinator must account for real link time.
+    source_age_us = (finished_ns-started_ns+999)//1000 + ingress_guard_us
+    if source_age_us > max_source_age_us:
+        raise ValueError('decision source expires before bounded admission')
     source_us = started_ns // 1000 + calibration.board_minus_host_us
     if source_us < 0:
         raise ValueError('decision source predates board epoch')

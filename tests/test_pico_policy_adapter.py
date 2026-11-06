@@ -5,15 +5,17 @@ import pytest
 from trueskate_ai.control.live_touch import SPIN_POINT
 from trueskate_ai.control.pico_protocol import decode, encode
 from trueskate_ai.model2.execution_trace import HistoryEstimate, NEUTRAL
-from trueskate_ai.model2.pico_adapter import LatePlan, policy_knots, policy_state, prepare_plan
+from trueskate_ai.model2.pico_adapter import LatePlan, SessionTiming, policy_knots, policy_state, prepare_plan
 from test_execution_trace import calibration, observation
 
 
 def prepare(rows, obs=None, cal=None, **extra):
     args = dict(started_ns=1_001_000_000, finished_ns=1_036_000_000,
                 session=1, seq=2, expected_revision=2, max_callback_age_us=10_000)
+    chosen_cal = cal or calibration()
+    args['session_timing'] = SessionTiming(1, observation().policy_epoch_ns, chosen_cal)
     args.update(extra)
-    return prepare_plan(obs or observation(), rows, NEUTRAL, cal or calibration(), **args)
+    return prepare_plan(obs or observation(), rows, NEUTRAL, chosen_cal, **args)
 
 
 def test_prepared_plan_preserves_twelve_new_knots_and_explicit_board_grid():
@@ -95,3 +97,75 @@ def test_model_history_requires_receipts_and_keeps_original_seven_columns():
         policy_state(unknown)
     known = replace(unknown, state=((True, 3000, 5000), (False, 0, 0), (True, 1000, 4000)))
     assert policy_state(known) == (1., .3, .5, 0., 0., 0., 1.)
+
+
+def timed_case(epoch_ns, index, *, delay_us=80_000):
+    tick = epoch_ns + index * 1_000_000_000 // 60
+    obs = replace(observation(), policy_index=index, policy_tick_ns=tick,
+                  source_arrival_ns=tick-5_000_000, consumed_at_ns=tick+1_000_000)
+    cal = calibration(delay=delay_us)
+    context = SessionTiming(1, epoch_ns, cal)
+    return obs, cal, context, dict(started_ns=tick+1_000_000, finished_ns=tick+36_000_000)
+
+
+def test_rounding_regression_uses_receiver_slot_without_a_two_ms_shift():
+    obs, cal, context, times = timed_case(1_001_334_000, 2)
+    plan = prepare([(0, 0, 0, 0, 0, 0, 0)]*12, obs=obs, cal=cal,
+                   session_timing=context, **times)
+    assert plan.timing.first_board_slot_us == plan.board_slots_us[0] == 1_138_000
+    assert plan.timing.quantization_ns == -666
+    # Completion between the old rounded slot and the real slot is genuinely late.
+    with pytest.raises(LatePlan):
+        prepare([(0, 0, 0, 0, 0, 0, 0)]*12, obs=obs, cal=cal,
+                session_timing=context, started_ns=times['started_ns'], finished_ns=1_139_000_000)
+
+
+@pytest.mark.parametrize('drift', ['epoch_ns', 'epoch_us', 'session', 'offset', 'delay', 'version', 'validity'])
+def test_one_session_cannot_silently_change_epoch_or_calibration(drift):
+    obs, cal, context, times = timed_case(1_000_000_000, 3)
+    if drift.startswith('epoch'):
+        obs = replace(obs, policy_tick_ns=obs.policy_tick_ns+(1 if drift=='epoch_ns' else 1000))
+    elif drift == 'offset':cal = replace(cal, board_minus_host_us=1)
+    elif drift == 'delay':cal = replace(cal, delay_us=80_001)
+    elif drift == 'version':cal = replace(cal, version='different')
+    elif drift == 'validity':cal = replace(cal, valid_until_host_ns=9_000_000_000)
+    with pytest.raises(ValueError, match='fresh session'):
+        prepare([(0, 0, 0, 0, 0, 0, 0)]*12, obs=obs, cal=cal,
+                session_timing=context, session=2 if drift=='session' else 1, **times)
+
+
+def test_source_lease_is_separate_from_first_slot_deadline():
+    rows = [(0, 0, 0, 0, 0, 0, 0)]*12
+    # Still before the first slot, but too old for the receiver's75ms source lease.
+    with pytest.raises(ValueError, match='source expires'):
+        prepare(rows, cal=calibration(delay=0), finished_ns=1_101_000_000)
+    assert prepare(rows, cal=calibration(delay=0), finished_ns=1_076_000_000)
+    with pytest.raises(ValueError, match='source expires'):
+        prepare(rows, cal=calibration(delay=0), finished_ns=1_076_000_000, ingress_guard_us=1)
+
+
+def test_all_suffix_slots_match_compiled_receiver_across_grid_phases(tmp_path):
+    import shutil
+    import subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    binary = tmp_path/'slot-mapping'
+    subprocess.run([shutil.which('c++'), '-std=c++17', '-Wall', '-Wextra', '-Werror', '-pedantic',
+        '-I', str(root), str(root/'tests/fixtures/pico_slot_mapping.cpp'), '-o', str(binary)],
+        check=True, capture_output=True, text=True)
+    operations, expected = [], []
+    rows = [(0, 0, 0, 0, 0, 0, 0)]*12
+    # Every integer-us phase in the2ms grid, sub-us epochs and all index residues.
+    for phase_us in range(2000):
+        for residual_ns in (0, 333, 999):
+            for index in (0, 1, 2, 5, 8):
+                obs, cal, context, times = timed_case(1_000_000_000+1000*phase_us+residual_ns, index)
+                plan = prepare(rows, obs=obs, cal=cal, session_timing=context, **times)
+                assert plan.timing.first_board_slot_us == plan.board_slots_us[0]
+                operations.append(f'{plan.timeline_origin_board_us} {plan.command.start_tick}')
+                expected.append(plan.board_slots_us)
+    result = subprocess.run([str(binary)], input='\n'.join(operations)+'\n',
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    actual = [tuple(map(int, line.split())) for line in result.stdout.splitlines()]
+    assert actual == expected  #30,000 plans,360,000 actual receiver slots

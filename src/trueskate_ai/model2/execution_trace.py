@@ -61,6 +61,12 @@ class Observation:
             _integer(self.source_pts_ns, 'source_pts_ns')
 
     @property
+    def policy_epoch_ns(self):
+        """Epoch implied by the checkpoint's rational60Hz tick/index pair."""
+        epoch = self.policy_tick_ns - self.policy_index * 1_000_000_000 // 60
+        return _integer(epoch, 'policy_epoch_ns')
+
+    @property
     def callback_age_ns(self):
         """Age since callback, NOT since phone rendered the image."""
         return self.consumed_at_ns - self.source_arrival_ns
@@ -153,14 +159,34 @@ class DecisionTrace:
     calibration_version: str
 
 
+def receiver_slot_us(origin_board_us, tick, *, quantum_us=2000, report_grid_origin_us=0):
+    """Match StreamReceiver.slot_us: integer-us60Hz offset, then grid ceiling."""
+    _integer(origin_board_us, 'origin_board_us')
+    _integer(tick, 'tick')
+    _integer(quantum_us, 'quantum_us', 1)
+    _integer(report_grid_origin_us, 'report_grid_origin_us')
+    maximum = (1 << 64) - 1
+    if tick > maximum // 1_000_000:
+        raise ValueError('receiver tick overflows uint64 conversion')
+    nominal = origin_board_us + tick * 1_000_000 // 60
+    if nominal > maximum - (quantum_us - 1):
+        raise ValueError('receiver slot overflows uint64 grid')
+    if nominal < report_grid_origin_us:
+        raise ValueError('new plan precedes board report epoch')
+    return report_grid_origin_us + ((nominal - report_grid_origin_us + quantum_us - 1)
+                                  // quantum_us) * quantum_us
+
+
 def decision_trace(observation: Observation, started_ns: int, finished_ns: int,
                    calibration: Calibration, *, lag_frames=10, quantum_us=2000,
                    ingress_guard_us=0, report_grid_origin_us=0) -> DecisionTrace:
     """Audit one decision without silently moving a late touch-down/lift.
 
-    Twelve live outputs start AFTER lag10, at e+11. Convert the nominal effect
-    time to a board slot and explicitly ceil to its report grid. Feasibility
-    includes caller-supplied ingress/guard and conservative timing uncertainty.
+    Twelve live outputs start AFTER lag10, at e+11. Derive the wire slot with
+    the receiver's integer-us conversion before the report-grid ceiling.
+    quantization_ns is SIGNED relative to the ideal ns policy grid: truncating
+    epoch/offset to us can be slightly early. Feasibility uses the actual slot,
+    caller-supplied ingress guard and conservative timing uncertainty.
     """
     for name, value in [('started_ns', started_ns), ('finished_ns', finished_ns),
                         ('lag_frames', lag_frames), ('ingress_guard_us', ingress_guard_us),
@@ -170,13 +196,14 @@ def decision_trace(observation: Observation, started_ns: int, finished_ns: int,
     if not observation.consumed_at_ns <= started_ns <= finished_ns:
         raise ValueError('decision must follow observation consumption')
     calibration.require_valid(finished_ns)
-    effect_ns = observation.policy_tick_ns + (lag_frames + 1) * 1_000_000_000 // 60
+    first_tick = observation.policy_index + lag_frames + 1
+    effect_ns = observation.policy_epoch_ns + first_tick * 1_000_000_000 // 60
     calibration.require_valid(effect_ns)
     nominal_board_ns = effect_ns + (calibration.board_minus_host_us - calibration.delay_us) * 1000
-    origin_ns, quantum_ns = report_grid_origin_us * 1000, quantum_us * 1000
-    if nominal_board_ns < origin_ns:
-        raise ValueError('new plan precedes board report epoch')
-    slot_ns = origin_ns + ((nominal_board_ns - origin_ns + quantum_ns - 1) // quantum_ns) * quantum_ns
+    timeline_origin_us = (observation.policy_epoch_ns // 1000 +
+                          calibration.board_minus_host_us - calibration.delay_us)
+    slot_ns = receiver_slot_us(timeline_origin_us, first_tick, quantum_us=quantum_us,
+                               report_grid_origin_us=report_grid_origin_us) * 1000
     # Conservative latest arrival, compared with earliest possible target slot.
     latest_admission_ns = finished_ns + (calibration.board_minus_host_us + ingress_guard_us) * 1000
     slack_ns = slot_ns - calibration.uncertainty_us * 1000 - latest_admission_ns

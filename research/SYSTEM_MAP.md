@@ -14,7 +14,7 @@ Updated 2026-11-06. The loop, blocker and next decision; links support numbers, 
    touch states (two fingers plus spin), timed to land ~170 ms ahead.
 4. An **executor** plays the touches. Current live Model 2 uses ESP32 Bluetooth
    with Mac USB video. **Pico USB leads for fixed replay**, but rig command ingress
-   has UART/HID candidates (224 checks; deadline-aware RX passes two3s Mac loads); high-rate CH340→Mac receipt loss and coexisting video still block live use. The hand is built in the hardware repo.
+   has UART/HID candidates (255 related checks; deadline-aware RX passes two3s Mac loads); high-rate CH340→Mac receipt loss and coexisting video still block live use. The hand is built in the hardware repo.
 5. **Outcome:** did the intended trick land?
 
 Model 1 learns from self-labelled data: the executor plays random gestures, the phone records video, and the known gesture becomes the label.
@@ -91,7 +91,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   absolute Bluetooth reliability ceiling are unproven ([record](experiments/ESP32-CADENCE-CONTROL-20261104.md)).
   Sync: command → moving-trail **capture arrival** is 71–79 ms at15 ms, 81–91 ms
   at17.5 ms. Not USB calibration/full reactive latency. Current160ms leaves23ms first-state budget versus35ms inference p95;
-  source times are overwritten and history is mutable predictions. UART/clock/receipt candidate built; live integration held ([audit](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md)). [Stopped-session fix](experiments/PICO-STOPPED-RECEIPTS-20261106.md) retains fault/release evidence without restoring model context; bench pass checks exact pairs and device faults.
+  source times are overwritten and history is mutable predictions. UART/clock/receipt candidate built; live integration held ([audit](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md)). [Host fixes](experiments/PICO-STOPPED-RECEIPTS-20261106.md) retain stop/release evidence; [time-grid fix](experiments/MODEL2-PICO-TIMING-20261106.md) binds session/calibration, matches receiver slots and checks75ms source lease. Live coordinator still held.
 - **USB live hardware, open decision:** a direct3.3 V USB-UART bridge can command the
   existing Pico; Debug Probe adds SWD access. Bounded ingress matches1,342 replay reports; UART/HID + clock/receipt candidates flashed; Pico→ESP is CRC-clean; physical TX readback1973B but Mac1129B at2M;115200 exact ([bench](experiments/PICO-STREAM-ADAPTER-20261105.md)); fix/bypass the USB host path next ([boundary result](experiments/PICO-BOUNDARY-COUNTS-20261105.md)).
   WROVER runs UART bridge (BLE backup retained); independent bridge recommended. [Owned full Pi](experiments/XERXES-UTILITY-20261106.md) may supply UART/SWD (model unconfirmed); Xerxes needs a Compute Module, not the full Pi. [Audit](experiments/PICO-SLOW-LINK-20261106.md): raw84.7KB/s; exact offline compression fits declared60Hz loads, but115200 fails10ms clock gate. Software BOOTSEL/readback/reboot verified on Mac; no button press needed while USB responds.

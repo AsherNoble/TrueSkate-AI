@@ -8,7 +8,7 @@ import pytest
 
 from trueskate_ai.control.pico_protocol import Command, Knot, Type, decode, encode
 from trueskate_ai.model2.execution_trace import Completion, Fault, NEUTRAL, ReceiptLedger, Submission
-from trueskate_ai.model2.pico_adapter import prepare_plan
+from trueskate_ai.model2.pico_adapter import SessionTiming, prepare_plan
 from test_execution_trace import calibration, observation
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,7 +57,8 @@ def test_policy_packet_to_native_reports_to_host_history(bridge):
     cal = calibration()
     plan = prepare_plan(observation(), [(1, .3, .5, 0, 0, 0, 0)]*12, NEUTRAL, cal,
                         started_ns=1_001_000_000, finished_ns=1_036_000_000,
-                        session=1, seq=2, expected_revision=2, max_callback_age_us=10_000)
+                        session=1, seq=2, expected_revision=2,
+                        session_timing=SessionTiming(1, observation().policy_epoch_ns, cal), max_callback_age_us=10_000)
     rows = bridge([f'begin 1 {plan.timeline_origin_board_us} 1000000',
                    feed(reserve(), 1_000_000), feed(plan.command, 1_036_000),
                    'service 1104000', 'service 1106000',
