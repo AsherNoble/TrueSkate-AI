@@ -1,6 +1,7 @@
 // Compile the REAL experimental sketch and backend with host hardware boundaries.
 #include "hardware/pico_stream/pico_stream.ino"
 #include "hardware/pico_stream/bench_timing.h"
+#include "hardware/pico_stream/bench_packet.h"
 #include <hardware/watchdog.h>
 #include <cassert>
 #include <iomanip>
@@ -199,12 +200,13 @@ static void cdc_telemetry() {
   assert(response.kind==pico_link::Type::Challenge && response.host_nonce==123);
   assert(fake_watchdog::updates>=5);
   fake_cdc::rx.push_back('?');
-  for(unsigned i=0;i<24;++i) {fake_cdc::room=32;loop();}
+  for(unsigned i=0;i<32;++i) {fake_cdc::room=32;loop();}
   const std::string exported(fake_cdc::tx.begin()+53,fake_cdc::tx.end());
   assert(exported.rfind("\nPICO-TIMING,",0)==0 && exported.back()=='\n');
-  assert(exported.size()==645 && fake_cdc::rx.empty() && !executor.armed());
+  assert(exported.size()==860 && fake_cdc::rx.empty() && !executor.armed());
   assert(exported.find("\nPICO-CYCLES,")==215);
   assert(exported.find("\nPICO-REBOOT,")==430);
+  assert(exported.find("\nPICO-PACKET,")==645);
   assert(watchdog_enable_caused_reboot()); // current marker was overwritten
   const auto reset_hex=exported.substr(443,192);
   std::array<std::uint8_t,96> reset_bytes{};
@@ -230,6 +232,15 @@ static void usb_preemption() {
   restore_interrupts(previous);assert(fake_irq::enabled);
 }
 static void timing_logic() {
+  pico_bench::PacketTiming packet;
+  packet.begin(189,100);packet.mark(0,110);packet.mark(1,140);
+  packet.kind(1);packet.mark(2,190);packet.mark(3,200);packet.end(201);
+  packet.service(210,0,false);packet.service(751,250,true);
+  assert(packet.latched && packet.words[0]==751 && packet.words[1]==250 && packet.words[2]==210);
+  assert(packet.words[3]==201 && packet.words[5]==189 && packet.words[6]==10 && packet.words[8]==50);
+  packet.begin(20,800);packet.mark(0,900);packet.service(999,500,true);
+  assert(packet.words[0]==751 && packet.words[3]==201);
+  packet.reset();assert(!packet.latched && packet.previous_service==0);
   pico_bench::Timing t;
   t.begin(100);t.sample(pico_bench::Stage::Feed,110,140);
   t.finish(100,150,true,pico_stream::Fault::None);

@@ -5,6 +5,22 @@
 namespace pico_bench {
 enum class Stage { Gap, Feed, Service, Flush, Loop };
 struct Span {std::uint64_t maximum=0,at=0;};
+// Fixed-size ASCII export, used only after disarm. All frames have12LEu64.
+inline std::size_t format_words(const char* prefix,const std::array<std::uint64_t,12>& words,
+                              char* out,std::size_t capacity) {
+  constexpr std::size_t prefix_size=13,bytes=96,required=215;
+  constexpr char hex[]="0123456789abcdef";
+  if(capacity<required) return 0;
+  std::array<std::uint8_t,bytes> raw{};
+  for(unsigned i=0;i<words.size();++i) pico_stream::writeLE(raw.data()+8*i,words[i],8);
+  std::size_t at=0;
+  for(std::size_t i=0;i<prefix_size;++i) out[at++]=prefix[i];
+  for(auto b:raw) {out[at++]=hex[b>>4];out[at++]=hex[b&15];}
+  out[at++]=',';
+  const auto crc=pico_stream::crc32c(raw.data(),raw.size());
+  for(int shift=28;shift>=0;shift-=4) out[at++]=hex[(crc>>shift)&15];
+  out[at++]='\n';return at;
+}
 struct Timing {
   // Captured before enabling this boot watchdog; never reset on ARM.
   std::array<std::uint64_t,4> boot_reset{}; // reason,scratch4,enable-caused,scratch2
@@ -38,29 +54,14 @@ struct Timing {
   // ASCII export is requested only AFTER execution stops; CRC protects export.
   std::size_t format(char* out,std::size_t capacity,bool cycle=false,bool reset=false) const {
     const char* prefix=reset?"\nPICO-REBOOT,":cycle?"\nPICO-CYCLES,":"\nPICO-TIMING,";
-    constexpr std::size_t prefix_size=13;
-    constexpr char hex[]="0123456789abcdef";
-    constexpr std::size_t bytes=12*8,required=prefix_size+bytes*2+10;
-    if(capacity<required) return 0;
-    std::array<std::uint8_t,bytes> raw{};
-    pico_stream::writeLE(raw.data(),unsigned(fault),8);
-    pico_stream::writeLE(raw.data()+8,fault_at,8);
+    std::array<std::uint64_t,12> words{};
+    words[0]=unsigned(fault);words[1]=fault_at;
     for(unsigned i=0;i<5;++i) {
       const auto& span=cycle?fault_cycle[i]:spans[i];
-      pico_stream::writeLE(raw.data()+16+i*16,span.maximum,8);
-      pico_stream::writeLE(raw.data()+24+i*16,span.at,8);
+      words[2+2*i]=span.maximum;words[3+2*i]=span.at;
     }
-    if(reset) {
-      raw={};
-      for(unsigned i=0;i<boot_reset.size();++i) pico_stream::writeLE(raw.data()+8*i,boot_reset[i],8);
-    }
-    std::size_t at=0;
-    for(std::size_t i=0;i<prefix_size;++i) out[at++]=prefix[i];
-    for(auto b:raw) {out[at++]=hex[b>>4];out[at++]=hex[b&15];}
-    out[at++]=',';
-    const auto crc=pico_stream::crc32c(raw.data(),raw.size());
-    for(int shift=28;shift>=0;shift-=4) out[at++]=hex[(crc>>shift)&15];
-    out[at++]='\n';return at;
+    if(reset) {words={};for(unsigned i=0;i<boot_reset.size();++i) words[i]=boot_reset[i];}
+    return format_words(prefix,words,out,capacity);
   }
 };
 } // namespace pico_bench

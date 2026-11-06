@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Packet handling crosses queued action deadlines (PICO-DEADLINE-SERVICE-20261106)
+
+- **Ran:** RAM-only packet-stage + pre-fault deadline observer,0.3s/3s Mac-only all-UP loads;223 related tests and both builds pass.
+- **Result:** two Late faults567/515us past known queued deadlines;639/815us between executor services. Reserve280us/Replace523us stages overlap due time; no watchdog reset.
+- **Decision:** test deadline-aware RX admission, preserving timestamps, CRC/receipt contracts and500us/10ms caps. Saved original restored/verified, ESP retained, lock released. [Record](experiments/PICO-DEADLINE-SERVICE-20261106.md).
+
 ## 2026-11-06 — SSH trace review narrows Late before same-loop flush (PICO-UART-OVERFLOW-20261106)
 
 - **Ran:** read-only rig USB/reservation inventory and guarded failure trace/source review; no ports opened, flashing, service changes or phone actions.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** the best plan (021 + 031's catch, catch +30 ms) by board playback on XR1: 4 sessions unlogged (6, 6, 10, 40 attempts) and 40 with bluetoothd logged; a flick sweep (−30…+30 ms). Per attempt: game frame repeats, pre-start and pop-time frames, routine start phase vs the game's frames, slipped reports.
 - **Result:** landings 6/6, 0/6, 9/10, 21/40, logged 22/40. The game's frame rate is steady (2.5–4% repeats, same for landed/failed); the scene before the start is identical (0.02 diff) and at pop indistinguishable; start phase vs frames and pop/flick slips don't predict landing (pop slip 4/9 vs 18/31). Phone and rig wall clocks wander ~100 ms over 15 min, so per-attempt slot phase can't be read from logs.
 - **Decision:** identical board commands land about half the time, and nothing in the visible delivery explains which; open-loop timing precision has hit diminishing returns. A closed-loop Model 2 that reacts to the board is the way to absorb it.
-
-## 2026-11-04 — The kickflip's catch window is ~+15 to +90 ms wide; jitter is not the problem (SCENE-ROUTINE-20261102)
-
-- **Ran:** routine 021 + 031's catch (landed 3/3 on 2026-11-02 when the rig sent 8 ms frames) played by the board at 15 ms on XR1 after reset + settle: one report slipped a slot at pop / flick / catch (34 attempts), then the whole catch shifted 0–90 ms (36 attempts). Landed = board upright afterwards (red-graphic check, matches eye reading).
-- **Result:** as labelled 1/15. Catch +15 ms 5/14; +30 6/6; +30 to +90 ms 17/24. One slipped pop report 3/9, flick 0/8. The 8 ms rig stream of 2026-11-02 backlogged the board, which delayed its catch: likely why it landed.
-- **Decision:** the outcome tolerates tens of ms around a constant offset; the slot wait (0–15 ms) and 3–8% one-slot slips sit inside it. Slot-locked delivery is not needed for the kickflip; calibrating the constant offset is. Next: same sweep on pop timing, then build the offset into replays/Model 2's executor.

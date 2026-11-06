@@ -68,6 +68,7 @@ class Executor {
   std::uint64_t revision() const { return revision_; }
   std::uint64_t freeze_before_us() const { return frozen_; }
   std::size_t queued() const { return count_; }
+  std::uint64_t next_action_us() const { return count_ ? queue_[0].timestamp_us : 0; }
   const State& predicted() const { return predicted_; }
   const State& submitted() const { return submitted_; }
   const State& completed() const { return completed_; }

@@ -61,7 +61,7 @@ std::uint64_t boot_challenge=0;
 bool startup_ok=false;
 #if PICO_STREAM_CDC_TELEMETRY
 pico_bench::Timing timing;
-std::array<char,768> timing_dump{};
+std::array<char,1024> timing_dump{};
 std::size_t dump_size=0,dump_offset=0;
 std::uint32_t cdc_write_some(const void* bytes,std::uint32_t size) {
   const auto irq=save_and_disable_interrupts();
@@ -217,6 +217,7 @@ void loop() {
       dump_size=timing.format(timing_dump.data(),timing_dump.size());dump_offset=0;
       dump_size+=timing.format(timing_dump.data()+dump_size,timing_dump.size()-dump_size,true);
       dump_size+=timing.format(timing_dump.data()+dump_size,timing_dump.size()-dump_size,false,true);
+      dump_size+=pico_bench::packet_timing.format(timing_dump.data()+dump_size,timing_dump.size()-dump_size);
     }
     if(tud_cdc_connected() && dump_offset<dump_size) {
       auto count=dump_size-dump_offset;

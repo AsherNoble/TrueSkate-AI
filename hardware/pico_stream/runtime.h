@@ -2,6 +2,13 @@
 #pragma once
 #include "receiver.h"
 #include "link_protocol.h"
+#if defined(PICO_STREAM_CDC_TELEMETRY) && PICO_STREAM_CDC_TELEMETRY
+#include <pico/time.h>
+#include "bench_packet.h"
+#define PICO_PACKET_OBSERVE(code) do {code;} while(false)
+#else
+#define PICO_PACKET_OBSERVE(code) do {} while(false)
+#endif
 
 namespace pico_stream {
 class Runtime {
@@ -29,28 +36,40 @@ class Runtime {
     }
     if(discard_) { discard_=false;rx_size_=0;ingress_fault(now);discard_=false;return; }
     if(!rx_size_) return;
+    PICO_PACKET_OBSERVE(pico_bench::packet_timing.begin(rx_size_,time_us_64()));
     pico_link::Message message;
     const auto link_error=pico_link::decode(rx_.data(),rx_size_,message);
+    PICO_PACKET_OBSERVE(pico_bench::packet_timing.mark(0,time_us_64()));
     if(link_error==pico_link::Error::None) {
+      PICO_PACKET_OBSERVE(pico_bench::packet_timing.kind(unsigned(message.kind)));
       on_link(message,now);
     } else {
       Command command;
       const auto command_error=decode(rx_.data(),rx_size_,command);
+      PICO_PACKET_OBSERVE(pico_bench::packet_timing.mark(1,time_us_64()));
+      PICO_PACKET_OBSERVE(pico_bench::packet_timing.kind(unsigned(command.kind)));
       if(command_error!=Error::None || !active_nonce_ ||
          command.session!=executor_.session()) {
         // Stale well-formed sessions are ignored; corruption cannot authorize motion.
         if(command_error!=Error::None) ingress_fault(now);
       } else {
         receiver_.accept_decoded(command,now);
+        PICO_PACKET_OBSERVE(pico_bench::packet_timing.mark(2,time_us_64()));
         Command reply;
         while(receiver_.take_reply(reply)) queue_command(reply,now); // <=1 per packet
+        PICO_PACKET_OBSERVE(pico_bench::packet_timing.mark(3,time_us_64()));
       }
     }
+    PICO_PACKET_OBSERVE(pico_bench::packet_timing.end(time_us_64()));
     rx_size_=0;discard_=false;
   }
   template<class Backend> void service(std::uint64_t now,Backend& backend) {
     backend.poll_link(now);
+#if defined(PICO_STREAM_CDC_TELEMETRY) && PICO_STREAM_CDC_TELEMETRY
+    const auto due=executor_.next_action_us();
+#endif
     executor_.service(now,backend);
+    PICO_PACKET_OBSERVE(pico_bench::packet_timing.service(now,executor_.fault()==Fault::Late?due:0,executor_.fault()==Fault::Late));
     neutral_=backend.neutral_confirmed();
     if(!executor_.armed() && !executor_.in_flight() && !executor_.release_pending() &&
        !neutral_ && backend.ready()) backend.request_neutral(now);
@@ -107,6 +126,7 @@ class Runtime {
          m.origin_us>now || now-m.origin_us>1000000) return;
       // Pending old evidence must drain before executor.arm can succeed.
       if(!receiver_.begin(m.session,m.origin_us,now)) return;
+      PICO_PACKET_OBSERVE(pico_bench::packet_timing.reset());
       have_clock_=false;
       if(next_session_==std::numeric_limits<std::uint64_t>::max()) next_session_=0;
       else ++next_session_;
@@ -142,3 +162,5 @@ class Runtime {
   std::array<std::size_t,kFrames> sizes_{};std::size_t head_=0,count_=0,offset_=0;
 };
 } // namespace pico_stream
+
+#undef PICO_PACKET_OBSERVE
