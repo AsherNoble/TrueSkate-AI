@@ -72,3 +72,13 @@ def test_receive_guard_handles_arrival_phase_with_bounded_synthetic_work(usb_bin
     assert outcomes[True] == ["on_time"] * 40
     if packet_cost_us == 600:
         assert "late" in outcomes[False], "negative control must expose byte-only service gaps"
+
+
+def test_isolated_admission_probe_never_submits_benchmark_states(tmp_path):
+    binary=tmp_path/'admission-cost'
+    result=subprocess.run([shutil.which('c++'),'-std=c++17','-Wall','-Wextra','-Werror',
+        '-DPICO_STREAM_CDC_TELEMETRY=1','-DPICO_STREAM_ADMISSION_BENCH=1',
+        '-I',str(ROOT/'tests/fixtures/pico_usb_stubs'),'-I',str(ROOT),
+        str(ROOT/'tests/fixtures/pico_stream_usb.cpp'),'-o',str(binary)],capture_output=True,text=True)
+    assert result.returncode==0,result.stderr
+    assert invoke(binary,'admission_cpu')=='admission_cpu passed'

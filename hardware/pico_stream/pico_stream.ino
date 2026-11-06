@@ -19,6 +19,15 @@
 #endif
 static_assert(PICO_STREAM_CDC_TELEMETRY==0 || PICO_STREAM_CDC_TELEMETRY==1,
               "invalid diagnostic telemetry profile");
+#ifndef PICO_STREAM_ADMISSION_BENCH
+#define PICO_STREAM_ADMISSION_BENCH 0
+#endif
+static_assert(PICO_STREAM_ADMISSION_BENCH==0 ||
+              (PICO_STREAM_ADMISSION_BENCH==1 && PICO_STREAM_CDC_TELEMETRY==1),
+              "admission CPU probe is Mac-only diagnostic");
+#if PICO_STREAM_ADMISSION_BENCH
+#include "bench_admission.h"
+#endif
 #if PICO_STREAM_CDC_TELEMETRY
 #include "bench_timing.h"
 #include <hardware/watchdog.h>
@@ -224,11 +233,21 @@ void loop() {
   // checked ASCII snapshot can be requested after neutral cancellation/fault.
   if(!executor.armed() && !executor.in_flight() && !executor.release_pending() &&
      backend.neutral_confirmed() && !link.tx_size()) {
-    if(dump_offset==dump_size && tud_cdc_available() && cdc_read_one()=='?') {
-      dump_size=timing.format(timing_dump.data(),timing_dump.size());dump_offset=0;
-      dump_size+=timing.format(timing_dump.data()+dump_size,timing_dump.size()-dump_size,true);
-      dump_size+=timing.format(timing_dump.data()+dump_size,timing_dump.size()-dump_size,false,true);
-      dump_size+=pico_bench::packet_timing.format(timing_dump.data()+dump_size,timing_dump.size()-dump_size);
+    if(dump_offset==dump_size && tud_cdc_available()) {
+      const auto request=cdc_read_one();
+      if(request=='?') {
+        dump_size=timing.format(timing_dump.data(),timing_dump.size());dump_offset=0;
+        dump_size+=timing.format(timing_dump.data()+dump_size,timing_dump.size()-dump_size,true);
+        dump_size+=timing.format(timing_dump.data()+dump_size,timing_dump.size()-dump_size,false,true);
+        dump_size+=pico_bench::packet_timing.format(timing_dump.data()+dump_size,timing_dump.size()-dump_size);
+      }
+#if PICO_STREAM_ADMISSION_BENCH
+      else if(request=='!') {
+        // Global executor remains DISARMED. Isolated backend cannot send reports.
+        dump_size=pico_bench::admission_cost(executor_config(),xr_profile,
+                                          timing_dump.data(),timing_dump.size());dump_offset=0;
+      }
+#endif
     }
     if(tud_cdc_connected() && dump_offset<dump_size) {
       auto count=dump_size-dump_offset;

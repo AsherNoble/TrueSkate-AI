@@ -6,6 +6,18 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Receipt indexing checked on actual Intel rig (MODEL2-RECEIPT-COST-20261106)
+
+- **Ran:** retained baseline/indexed code on rig, synthetic500Hz6s/30s ledger and six current queries; histories match exactly. No device/deployment changes.
+- **Result:**30s baseline six queries104.684ms versus indexed0.090ms; append10.890→0.203s total. One CPU-only sample, not concurrent capture/inference timing.
+- **Decision:** keep indexing for future coordinator; default finite capacity unchanged. Actual live contention still needs integration measurement. [Record](experiments/MODEL2-RECEIPT-COST-20261106.md).
+
+## 2026-11-06 — Moving-plan admission cost measured without moving device touches (PICO-ADMISSION-COST-20261106)
+
+- **Ran:** Mac-attached Pico isolated Runtime, five12-knot plan shapes×16 repetitions×two queries, production XR validator, backend incapable of report output; normal/diagnostic builds pass.
+- **Result:** maximum indivisible admission516us; moving shapes≤403us. Full packet824us is divisible between bytes. No global ARM/phone downs; saved baseline restored/verified, reservation released.
+- **Decision:** retain750us exploratory guard, not a worst-case bound. Independent UART transport and phone/video qualification remain next. [Record](experiments/PICO-ADMISSION-COST-20261106.md).
+
 ## 2026-11-06 — Offline replanning loop exposes replies and source-clock bounds (PICO-MODEL2-LOOP-20261106)
 
 - **Ran:** actual Runtime/XR-profile synthetic warmup, six overlapping replans, two-finger/spin, rejected-path/watchdog/lift and uncertainty cases; full replies + monotonic revision/source bounds added.287 related checks pass.
@@ -173,15 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** retained kick-build metadata audit, pinned4.4.4 UART IRQ-handler tests and five host-native tests of actual unshifted replay send/loop code; no device actions.
 - **Result:** default31 usable RX bytes (~2.69 ms at115200); full ring drops incoming bytes despite IRQ service. Injected USB busy blocks app service, produces catch-up submissions and advances contact state before acceptance. No current UART receiver or measured serial loss.
 - **Decision:** preserve replay; propose separate bounded receiver/credit, timestamped queue and nonblocking USB state machine with explicit faults/lifts. Larger buffer alone is insufficient. Corrected prior32-byte/current-failure wording. [Record](experiments/PICO-UART-SCHEDULER-AUDIT-20261105.md).
-
-## 2026-11-05 — Direct UART and Debug Probe simplify Pico-to-rig hardware (USB-HARDWARE-LINKS-20261105)
-
-- **Ran:** three hardware research threads, manufacturer schematic/SDK checks, AU price checks and idle read-only rig inventory; no device/serial actions.
-- **Result:** 3.3 V USB-UART directly into Pico removes ESP32 forwarding; Debug Probe adds SWD flashing while phone USB remains attached (A$17.30 before shipping). Rig is Intel Air/macOS14.8.5. Pico W is closest wireless option; live video remains separate/unmeasured.
-- **Decision:** prefer preserving existing Pico output; use an available bridge, existing ESP32 for zero purchase, or optional Debug Probe. Inspect headers then propose bounded queue/receiver work. No wiring, flashing, purchases or training. [Record](experiments/USB-HARDWARE-LINKS-20261105.md).
-
-## 2026-11-05 — Large trail offset is mostly a colour-mask artifact; USB live links separated (USB-CAUSE-AND-LIVE-PATH-20261105)
-
-- **Ran:** reproduced Claude's estimator on existing USB footage; saturation-only sweep, native/bright-core checks on three attempts; expert-label comparison; double-reset/history audit; primary-source video/MCU research.
-- **Result:** same first flick changes −7.62→−0.95 pt by changing only saturation cutoff120→100. Bright-core checks agree. Historical replay lies ~4 pt below expert visible glow; yaw cause unresolved. Double reset was an old workaround; second contact has no separate visible restart in three pairs.
-- **Decision:** defer7 pt shift, preserve unshifted replay. Prefer existing ESP32→UART→Pico for ingress; video is separate (native offline recording works, MJPEG/AirPlay live need measurement). No rig/firmware/player changes. [Record](experiments/USB-CAUSE-AND-LIVE-PATH-20261105.md).

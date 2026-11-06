@@ -269,6 +269,25 @@ static void cdc_telemetry() {
   assert(pico_stream::crc32c(reset_bytes.data(),96)==std::stoul(exported.substr(636,8),nullptr,16));
   assert(fake_endpoint::would_block==0 && fake_endpoint::irq_progress>0 && fake_irq::enabled);
 }
+#if PICO_STREAM_ADMISSION_BENCH
+static void admission_cpu() {
+  init();connected();fake_usb::immediate=true;
+  fake_cdc::connected=true;fake_cdc::room=32;loop();
+  const auto submitted=fake_usb::submits;
+  fake_cdc::rx.push_back('!');
+  for(unsigned i=0;i<12;++i) {fake_cdc::room=32;loop();}
+  const std::string frame(fake_cdc::tx.begin(),fake_cdc::tx.end());
+  assert(frame.size()==215 && frame.rfind("\nPICO-RXCOST,",0)==0);
+  std::array<std::uint8_t,96> raw{};
+  for(unsigned i=0;i<96;++i)raw[i]=std::stoul(frame.substr(13+2*i,2),nullptr,16);
+  assert(pico_stream::readLE(raw.data(),8)==1 && pico_stream::readLE(raw.data()+8,8)==16);
+  assert(pico_stream::crc32c(raw.data(),96)==std::stoul(frame.substr(206,8),nullptr,16));
+  assert(fake_usb::submits==submitted && !executor.armed() && fake_cdc::rx.empty());
+  // Requests cannot execute while the global motion executor is armed.
+  arm_plan();fake_cdc::rx.push_back('!');fake_cdc::room=32;loop();
+  assert(fake_cdc::rx.size()==1 && fake_usb::submits==submitted);
+}
+#endif
 static void usb_preemption() {
   // Negative control: IRQ sees the endpoint mutex held by interrupted code.
   fake_endpoint::inject=true;fake_endpoint::probe();
@@ -332,6 +351,10 @@ int main(int argc,char** argv) {
   else if(test=="deadline_rx") deadline_rx();
   else if(test=="cdc_telemetry") cdc_telemetry();
   else if(test=="timing_logic") timing_logic();
-  else if(test=="usb_preemption") usb_preemption();else return 2;
+  else if(test=="usb_preemption") usb_preemption();
+#if PICO_STREAM_ADMISSION_BENCH
+  else if(test=="admission_cpu") admission_cpu();
+#endif
+  else return 2;
   std::cout<<test<<" passed\n";
 }
