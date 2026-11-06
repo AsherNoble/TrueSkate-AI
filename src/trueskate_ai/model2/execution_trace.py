@@ -6,6 +6,7 @@ never observed phone touches. All API times name their clock and unit explicitly
 """
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from typing import Literal
 
@@ -273,6 +274,12 @@ class ReceiptLedger:
         self._completed: dict[int, Completion] = {}
         self._not_submitted: dict[int, NoSubmission] = {}
         self._received: dict[tuple[type, int], int] = {}
+        # IDs and board timestamps have the same nondecreasing order once
+        # validated. Ordered arrival appends; arbitrary arrival uses insertion.
+        self._submission_ids: list[int] = []
+        self._submission_times: list[int] = []
+        self._covered_ids: list[int] = []
+        self._orphan_completion_ids: list[int] = []
         self.context_generation = 0
         self._invalid_at_ns: int | None = None
         self._last_received_ns = -1
@@ -331,10 +338,13 @@ class ReceiptLedger:
                 if completion.board_us < submission.board_us:
                     self._poison('completion predates submission')
             if type(event) is Submission:
-                for existing in own.values():
-                    if (event.report_id > existing.report_id and event.board_us < existing.board_us
-                            or event.report_id < existing.report_id and event.board_us > existing.board_us):
-                        self._poison('report ID/time ordering conflict')
+                position = bisect_left(self._submission_ids, event.report_id)
+                # Existing times are already ordered: the immediate neighbors
+                # enforce the same invariant as comparing every stored report.
+                if ((position and self._submission_times[position-1] > event.board_us)
+                        or (position < len(self._submission_times)
+                            and self._submission_times[position] < event.board_us)):
+                    self._poison('report ID/time ordering conflict')
         if len(self._events) >= self.capacity:
             self._invalidate()
             raise OverflowError('receipt ledger full; episode must stop/export')
@@ -344,14 +354,24 @@ class ReceiptLedger:
         elif type(event) is Submission:
             self._submitted[event.report_id] = event
             self._received[(Submission, event.report_id)] = received_at_host_ns
+            self._submission_ids.insert(position, event.report_id)
+            self._submission_times.insert(position, event.board_us)
+            self._covered_ids.insert(bisect_left(self._covered_ids, event.report_id), event.report_id)
+            if event.report_id in self._completed:
+                orphan = bisect_left(self._orphan_completion_ids, event.report_id)
+                self._orphan_completion_ids.pop(orphan)
         elif type(event) is Completion:
             self._completed[event.report_id] = event
             self._received[(Completion, event.report_id)] = received_at_host_ns
+            if event.report_id not in self._submitted:
+                self._orphan_completion_ids.insert(
+                    bisect_left(self._orphan_completion_ids, event.report_id), event.report_id)
             if not event.success:
                 self._invalidate()
         else:
             self._not_submitted[event.report_id] = event
             self._received[(NoSubmission, event.report_id)] = received_at_host_ns
+            self._covered_ids.insert(bisect_left(self._covered_ids, event.report_id), event.report_id)
 
     def history_at(self, host_ns: int, calibration: Calibration, *,
                    known_at_host_ns: int,
@@ -371,6 +391,50 @@ class ReceiptLedger:
             return HistoryEstimate(None, tuple(ids), stage + '_proxy_estimate', reason, generation)
         if invalid:
             return unknown('fault/receipt uncertainty invalidates context; start a fresh session')
+        query = (host_ns, calibration, known_at_host_ns, stage, max_receipt_gap_us, unknown)
+        if not self._events or known_at_host_ns >= self._events[-1].received_at_host_ns:
+            return self._history_current(*query)
+        # Arbitrary earlier knowledge cutoffs retain the original causal scan.
+        return self._history_scanned(*query)
+
+    def _history_current(self, host_ns, calibration, known_at_host_ns, stage,
+                         max_receipt_gap_us, unknown):
+        """Index only when every retained receipt is already known to caller."""
+        centre_offset_ns = (calibration.delay_us-calibration.board_minus_host_us)*1000
+        upper = (host_ns-centre_offset_ns+calibration.uncertainty_us*1000)//1000
+        definite_limit = (host_ns-centre_offset_ns-calibration.uncertainty_us*1000)//1000
+        definite_end = bisect_right(self._submission_times, definite_limit)
+        uncertain_end = bisect_right(self._submission_times, upper)
+        candidates = [self._submitted[i] for i in
+                      self._submission_ids[max(0, definite_end-1):uncertain_end]]
+        if not candidates:
+            return unknown('no submitted state at this time')
+        if not definite_end:
+            return unknown('state before first uncertain receipt is unknown',
+                           [r.report_id for r in candidates])
+        definite = candidates[0]
+        if self._orphan_completion_ids and self._orphan_completion_ids[-1] > definite.report_id:
+            return unknown('completion has no matching submitted state')
+        latest = self._covered_ids[-1]
+        covered_count = len(self._covered_ids)-bisect_left(self._covered_ids, definite.report_id)
+        if covered_count != latest-definite.report_id+1:
+            return unknown('missing attempt receipts could hide a state transition')
+        if stage == 'completed':
+            for candidate in candidates:
+                if candidate.report_id not in self._completed:
+                    return unknown('missing successful USB completion', (candidate.report_id,))
+        _, newest_hi = calibration.effect_interval_ns(candidates[-1].board_us)
+        if host_ns-newest_hi > max_receipt_gap_us*1000:
+            return unknown('receipt gap exceeds declared history validity')
+        if len({r.state for r in candidates}) != 1:
+            return unknown('clock/effect uncertainty crosses a state transition',
+                           [r.report_id for r in candidates])
+        return HistoryEstimate(candidates[-1].state, tuple(r.report_id for r in candidates),
+                               stage+'_proxy_estimate', 'not observed phone consumption', 0)
+
+    def _history_scanned(self, host_ns, calibration, known_at_host_ns, stage,
+                         max_receipt_gap_us, unknown):
+        """Original full scan for historical knowledge cutoffs (and reference)."""
         definite, uncertain = None, []
         for submission in sorted(self._submitted.values(), key=lambda r: r.report_id):
             if self._received[(Submission, submission.report_id)] > known_at_host_ns:
@@ -411,4 +475,4 @@ class ReceiptLedger:
             return unknown('clock/effect uncertainty crosses a state transition', [r.report_id for r in candidates])
         return HistoryEstimate(candidates[-1].state, tuple(r.report_id for r in candidates),
                                stage + '_proxy_estimate', 'not observed phone consumption',
-                               generation)
+                               0)

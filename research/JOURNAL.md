@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Receipt indexes remove growing own-history cost (MODEL2-RECEIPT-COST-20261106)
+
+- **Ran:** local arm64/Python3.11 synthetic500Hz6s/30s receipt workload before/after ordered indexes; differential historical/current/uncertainty/ordering tests pass.
+- **Result:**30s append3.463→0.079s total; six current-history queries34.974→0.038ms. Historical cutoffs retain original causal scan; no receipt/history semantics relaxed. Not Intel rig/live timing evidence.
+- **Decision:** retain indexed current path, finite capacity and sticky invalidation; measure on execution host during integration. No rig/model/holdout changes. [Record](experiments/MODEL2-RECEIPT-COST-20261106.md).
+
 ## 2026-11-06 — Pi preflight prepared; SDK upgrade not an established UART fix (PICO-UART-OVERFLOW-20261106)
 
 - **Ran:** stdlib read-only Pi inventory/runbook and synthetic privacy/ownership check; pinned upstream UART/CoreMutex source review. No Pi/rig mutation or SDK upgrade.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** Pico (TinyUSB, the ESP32's touch descriptor) through the powered Lightning camera adapter on XR2, Zoom 1x; the board's own clock, 2 ms steps; 20 kickflip attempts with Pico reset taps; iOS screen recording.
 - **Result:** resets 20/20 once lifts are sent at the last down position (lifting at 0,0 reads as sliding off the icon, so reset, which fires on release, ignored it; 0/2 when the contact is just dropped). Landed 20/20: 16 KICKFLIP, 4 HARD FLIP.
 - **Decision:** USB removes the Bluetooth slips. Next: check USB trail offsets against commanded paths on XR2 and why 4/20 read as hard flips, then a like-for-like count against ESP32 board playback.
-
-## 2026-11-04 — Slips happen inside the iPhone; the board can't prevent them (ESP32-CADENCE-CONTROL-20261104)
-
-- **Ran:** Wi-Fi off on XR1 (20 kickflips + logged sweep); scripted flick skip vs hold (30 kickflips); ESP32 controller buffer log (`CLOG`) against bluetoothd arrivals (2,400 reports).
-- **Result:** Wi-Fi off 17/20, skips unchanged. Skip 0/12, hold 9/12, exact 6/6. Buffers return on the phone's acknowledgement; reports that bluetoothd got 10+ ms late were acknowledged on time.
-- **Decision:** ack-gated playback can't help; drop it. 17.5 ms board playback (~84%) is the executor's ceiling over Bluetooth; Model 2's closed loop has to absorb the rest. USB digitizer test pending.

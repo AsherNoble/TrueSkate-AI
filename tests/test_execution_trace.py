@@ -211,3 +211,111 @@ def test_invalid_states_are_not_clipped_into_valid_contacts():
     for contact in [(True, 10001, 0), (True, float('nan'), 0), (True, True, 0), (2, 3, 4)]:
         with pytest.raises(ValueError):
             append(ReceiptLedger(1), Submission(1, 1, 1, (contact,) + NEUTRAL[1:]))
+
+
+class _ScanningLedger(ReceiptLedger):
+    """Original causal query algorithm, including when all evidence is current."""
+    def _history_current(self, *args):
+        return self._history_scanned(*args)
+
+
+@pytest.mark.parametrize('seed', [3, 17, 41])
+@pytest.mark.parametrize('omit_busy_receipt', [False, True])
+@pytest.mark.parametrize('orphan', [False, True])
+def test_indexed_current_history_matches_original_scan_with_varied_arrival(seed, omit_busy_receipt, orphan):
+    import random
+    receipts = []
+    for report_id in range(1, 13):
+        # Equal neighboring submission timestamps are valid, not duplicates.
+        board = 1_000_000 + ((report_id-1)//2)*4000
+        if report_id in (3, 7, 11):
+            if not (omit_busy_receipt and report_id == 7):
+                receipts.append(NoSubmission(1, report_id, board, 'busy'))
+        else:
+            receipts.append(Submission(1, report_id, board,
+                            NEUTRAL if report_id % 4 == 0 else state(3000+report_id)))
+            if report_id != 5:  # completed-stage uncertainty
+                receipts.append(Completion(1, report_id, board+100, True))
+    if orphan:
+        receipts.append(Completion(1, 13, 1_030_100, True))  # unresolved orphan
+    random.Random(seed).shuffle(receipts)
+    fast, scanned = ReceiptLedger(1), _ScanningLedger(1)
+    for index, receipt in enumerate(receipts):
+        arrival = 2_000_000_000 + index*1000
+        fast.append(receipt, received_at_host_ns=arrival)
+        scanned.append(receipt, received_at_host_ns=arrival)
+        if index % 3 == 0:  # identical replay never duplicates an index entry
+            fast.append(receipt, received_at_host_ns=arrival)
+            scanned.append(receipt, received_at_host_ns=arrival)
+    final_arrival = fast.events[-1].received_at_host_ns
+    cutoffs = (1_999_999_999, 2_000_006_000, final_arrival, final_arrival+10_000)
+    for cal in (calibration(delay=0), calibration(delay=80000, uncertainty=2000),
+                calibration(delay=0, uncertainty=500, offset=-7000)):
+        for stage in ('submitted', 'completed'):
+            for query in (990_000_001, 1_000_000_000, 1_003_500_999, 1_012_000_000,
+                          1_021_000_001, 1_040_000_000, 1_090_000_000, 1_200_000_000):
+                for cutoff in cutoffs:
+                    args = dict(known_at_host_ns=cutoff, stage=stage, max_receipt_gap_us=20_000)
+                    assert fast.history_at(query, cal, **args) == scanned.history_at(query, cal, **args)
+    # Later failure must not erase earlier causal histories, nor be repaired by
+    # any optimized current-evidence path. Indexes survive to serve old cutoffs.
+    for ledger in (fast, scanned):
+        ledger.append(Fault(1, 1_040_000, 'synthetic stop'),
+                      received_at_host_ns=final_arrival+20_000)
+    for cutoff in (final_arrival, final_arrival+20_000):
+        assert fast.history_at(1_020_000_000, calibration(delay=0), known_at_host_ns=cutoff) == \
+               scanned.history_at(1_020_000_000, calibration(delay=0), known_at_host_ns=cutoff)
+
+
+def test_indexed_orphan_completion_removal_and_coverage_match_reference():
+    fast, scanned = ReceiptLedger(1), _ScanningLedger(1)
+    sequence = [Completion(1, 4, 1_006_100, True), Completion(1, 2, 1_002_100, True),
+                Submission(1, 1, 1_000_000, state()), Submission(1, 4, 1_006_000, NEUTRAL),
+                NoSubmission(1, 3, 1_004_000, 'busy'), Submission(1, 2, 1_002_000, state())]
+    for step, receipt in enumerate(sequence):
+        for ledger in (fast, scanned):
+            ledger.append(receipt, received_at_host_ns=2_000_000_000+step)
+        for stage in ('submitted', 'completed'):
+            args = dict(known_at_host_ns=2_000_000_100, stage=stage)
+            assert fast.history_at(1_003_000_000, calibration(delay=0), **args) == \
+                   scanned.history_at(1_003_000_000, calibration(delay=0), **args)
+    assert fast._orphan_completion_ids == []
+    assert fast._submission_ids == [1, 2, 4] and fast._covered_ids == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize('seed', [5, 19, 71])
+def test_neighbor_order_validation_matches_all_previous_reports(seed):
+    import random
+    order = list(range(1, 51)); random.Random(seed).shuffle(order)
+    ledger = ReceiptLedger(1)
+    prior = {}
+    for index, report_id in enumerate(order):
+        board = 1_000_000+(report_id//2)*2000
+        receipt = Submission(1, report_id, board, state())
+        assert all(not (report_id > i and board < t or report_id < i and board > t)
+                   for i, t in prior.items())
+        ledger.append(receipt, received_at_host_ns=2_000_000_000+index)
+        prior[report_id] = board
+    assert ledger._submission_ids == sorted(prior)
+    assert ledger._submission_times == [prior[i] for i in sorted(prior)]
+    # Missing ID is inserted between two neighbors with a contradictory clock.
+    other = ReceiptLedger(1)
+    other.append(Submission(1, 1, 100, state()), received_at_host_ns=1000)
+    other.append(Submission(1, 3, 300, state()), received_at_host_ns=2000)
+    with pytest.raises(ValueError, match='ordering conflict'):
+        other.append(Submission(1, 2, 301, state()), received_at_host_ns=3000)
+    assert other._submission_ids == [1, 3] and other._covered_ids == [1, 3]
+
+
+def test_duplicate_arrival_and_poison_do_not_change_earlier_knowledge_index():
+    fast, scanned = ReceiptLedger(1), _ScanningLedger(1)
+    receipt = Submission(1, 1, 1_000_000, state())
+    for ledger in (fast, scanned):
+        ledger.append(receipt, received_at_host_ns=1_100_000_000)
+        ledger.append(receipt, received_at_host_ns=1_300_000_000)
+        with pytest.raises(ValueError, match='conflicting'):
+            ledger.append(replace(receipt, state=NEUTRAL), received_at_host_ns=1_400_000_000)
+    for cutoff in (1_099_999_999, 1_200_000_000, 1_350_000_000, 1_400_000_000):
+        assert fast.history_at(1_090_000_000, calibration(), known_at_host_ns=cutoff) == \
+               scanned.history_at(1_090_000_000, calibration(), known_at_host_ns=cutoff)
+    assert fast._submission_ids == [1] and fast._covered_ids == [1]
