@@ -46,8 +46,8 @@ def inventory():
             # sections/includes/model filters and current pin mux also matter.
             result['uart_config'][name] = [line.split('#', 1)[0].strip() for line in text.splitlines()
                                           if allow.match(line.split('#', 1)[0].strip())]
-    services = ['hciuart.service', 'serial-getty@serial0.service',
-                'serial-getty@ttyAMA0.service', 'serial-getty@ttyS0.service']
+    services = ['hciuart.service'] + [f'serial-getty@{device}.service'
+        for device in ('serial0', 'ttyAMA0', 'ttyS0')]
     result['services'] = {}
     if shutil.which('systemctl'):
         for service in services:
