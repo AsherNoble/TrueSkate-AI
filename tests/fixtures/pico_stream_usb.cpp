@@ -1,6 +1,7 @@
 // Compile the REAL experimental sketch and backend with host hardware boundaries.
 #include "hardware/pico_stream/pico_stream.ino"
 #include "hardware/pico_stream/bench_timing.h"
+#include <hardware/watchdog.h>
 #include <cassert>
 #include <iomanip>
 #include <iostream>
@@ -14,6 +15,11 @@ static void init() {
   assert(fake_uart::baud==2000000 && fake_uart::capacity==256);
   assert(fake_uart::tx_pin==0 && fake_uart::rx_pin==1);
   assert(executor_config().lateness_us==500);
+#if PICO_STREAM_CDC_TELEMETRY
+  assert(fake_watchdog::timeout_ms==1000 && fake_watchdog::pause_on_debug);
+#else
+  assert(fake_watchdog::timeout_ms==0 && fake_watchdog::updates==0);
+#endif
 }
 static void connected() {fake_usb::mounted=true;backend.poll_link(fake_usb::now);}
 static void drain_core() {pico_stream::Event e;while(executor.drain_event(e)) {}}
@@ -179,6 +185,7 @@ static void cdc_telemetry() {
   pico_link::Message response;
   assert(pico_link::decode(fake_cdc::tx.data(),52,response)==pico_link::Error::None);
   assert(response.kind==pico_link::Type::Challenge && response.host_nonce==123);
+  assert(fake_watchdog::updates>=5);
   fake_cdc::rx.push_back('?');
   for(unsigned i=0;i<16;++i) {fake_cdc::room=32;loop();}
   const std::string exported(fake_cdc::tx.begin()+53,fake_cdc::tx.end());

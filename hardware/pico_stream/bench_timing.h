@@ -1,6 +1,7 @@
 // Mac-only foreground timing observer. No I/O, allocation or motion authority.
 #pragma once
 #include "protocol.h"
+#include "executor.h"
 namespace pico_bench {
 enum class Stage { Gap, Feed, Service, Flush, Loop };
 struct Span {std::uint64_t maximum=0,at=0;};

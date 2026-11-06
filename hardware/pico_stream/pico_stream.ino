@@ -20,6 +20,7 @@ static_assert(PICO_STREAM_CDC_TELEMETRY==0 || PICO_STREAM_CDC_TELEMETRY==1,
               "invalid diagnostic telemetry profile");
 #if PICO_STREAM_CDC_TELEMETRY
 #include "bench_timing.h"
+#include <hardware/watchdog.h>
 #endif
 
 namespace {
@@ -85,10 +86,18 @@ void setup() {
   Serial1.begin(kUartBaud);
   startup_ok=backend.begin(time_us_64());
   if(startup_ok) (void)runtime();
+#if PICO_STREAM_CDC_TELEMETRY
+  // Mac-only diagnostic recovery: a wedged loop/USB IRQ reboots into a fresh
+  // unarmed challenge. This does not relax deadlines or make a test pass.
+  if(startup_ok) watchdog_enable(1000,true);
+#endif
 }
 
 void loop() {
   if(!startup_ok) return;
+#if PICO_STREAM_CDC_TELEMETRY
+  watchdog_update();
+#endif
   auto& link=runtime();
 #if PICO_STREAM_CDC_TELEMETRY
   const auto loop_started=time_us_64();timing.begin(loop_started);

@@ -30,17 +30,18 @@ class Runtime {
     if(discard_) { discard_=false;rx_size_=0;ingress_fault(now);discard_=false;return; }
     if(!rx_size_) return;
     pico_link::Message message;
-    if(pico_link::decode(rx_.data(),rx_size_,message)==pico_link::Error::None) {
+    const auto link_error=pico_link::decode(rx_.data(),rx_size_,message);
+    if(link_error==pico_link::Error::None) {
       on_link(message,now);
     } else {
       Command command;
-      if(decode(rx_.data(),rx_size_,command)!=Error::None || !active_nonce_ ||
+      const auto command_error=decode(rx_.data(),rx_size_,command);
+      if(command_error!=Error::None || !active_nonce_ ||
          command.session!=executor_.session()) {
         // Stale well-formed sessions are ignored; corruption cannot authorize motion.
-        if(decode(rx_.data(),rx_size_,command)!=Error::None) ingress_fault(now);
+        if(command_error!=Error::None) ingress_fault(now);
       } else {
-        rx_[rx_size_]=0;
-        receiver_.feed(rx_.data(),rx_size_+1,rx_size_+1,now);
+        receiver_.accept_decoded(command,now);
         Command reply;
         while(receiver_.take_reply(reply)) queue_command(reply,now); // <=1 per packet
       }
@@ -135,7 +136,7 @@ class Runtime {
   Executor& executor_;StreamReceiver receiver_;
   std::uint64_t boot_,next_session_,active_nonce_=0,clock_at_=0,event_seq_=0,last_progress_=0;
   bool have_clock_=false,neutral_=false,discard_=false;
-  // Extra byte permits appending command delimiter after a full encoded frame.
+  // Fixed common ingress storage; each codec still enforces its own length cap.
   std::array<std::uint8_t,pico_link::kMaxWire> rx_{};std::size_t rx_size_=0;
   std::array<std::array<std::uint8_t,pico_link::kMaxWire>,kFrames> tx_{};
   std::array<std::size_t,kFrames> sizes_{};std::size_t head_=0,count_=0,offset_=0;

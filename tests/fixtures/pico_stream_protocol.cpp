@@ -4,9 +4,17 @@
 #include <iomanip>
 #include <string>
 #include <vector>
-int main(int argc, char**) {
+int main(int argc, char** argv) {
     using namespace pico_stream;
     if (argc > 1) {
+        if(std::string(argv[1])=="crc-prefixes") {
+            std::array<uint8_t,4096> data{};
+            for(size_t i=0;i<data.size();++i) data[i]=uint8_t(i*37+(i>>8)*17);
+            for(size_t n=0;n<=256;++n) std::cout<<std::hex<<crc32c(data.data(),n)<<'\n';
+            for(size_t n:{size_t(511),size_t(1024),size_t(4096)})
+                std::cout<<std::hex<<crc32c(data.data(),n)<<'\n';
+            return 0;
+        }
         const uint8_t known[] = {'1','2','3','4','5','6','7','8','9'};
         std::cout << std::hex << crc32c(known, sizeof(known)) << '\n';
         return 0;

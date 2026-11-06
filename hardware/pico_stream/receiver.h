@@ -68,6 +68,20 @@ class StreamReceiver {
   }
 
  private:
+  friend class Runtime;
+  // Runtime has already framed, CRC-checked and decoded this immutable command.
+  // Preserve field/session/time/admission checks without feeding all bytes into
+  // a second parser and constructing a full Command result for every byte.
+  void accept_decoded(const Command& command,std::uint64_t now) {
+    if(!executor_.poll(now)) return;
+    if(now<began_ || now-began_>config_.max_session_us) {
+      executor_.cancel(executor_.session(),now);return;
+    }
+    if(validate(command)!=Error::None) {
+      executor_.cancel(executor_.session(),now);status(0,now,false);return;
+    }
+    accept(command,now);
+  }
   bool push(const Command& reply, std::uint64_t now) {
     if (reply_count_==replies_.size()) {
       // No unbounded telemetry backlog or unacknowledged continued movement.

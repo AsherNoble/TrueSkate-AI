@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Packet-admission candidate ready; Pico recovery needs BOOTSEL (PICO-PACKET-PROCESSING-20261106)
+
+- **Ran:** matched fast-CRC and exact timestamp-math profiles; finer diagnostic; prepared direct decoded-command admission + diagnostic watchdog,186 tests and both hardware builds pass.
+- **Result:** fast CRC reduces fault-cycle feed1.32→0.98ms but Late persists; math variant ineffective/removed. Finer diagnostic stalled USB; softwareBOOTSEL/targeted USB recovery did not restore Pico. New candidate remains unqualified.
+- **Decision:** physicalBOOTSEL then saved-image restore before bounded candidate test. No gate weakening or phone downs. ESP normal bridge retained; full-rig lock released. [Record/current state](experiments/PICO-PACKET-PROCESSING-20261106.md).
+
 ## 2026-11-06 — Local Late cycles include1.32ms packet handling (PICO-FOREGROUND-TIMING-20261106)
 
 - **Ran:** two GUI/Mac all-UP loads with in-RAM foreground spans; post-disarm CRC-checked maximum/fault-cycle exports.181 targeted checks pass.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** plan-07 = flow matching writes each 32-frame plan at once (no previous-frame answer to copy; FAST, Diffusion Policy, pi0); plan-08 + held finger planned relative to its position; live-13 (plan-07), live-14/15 (plan-08, fresh vs shared starting noise).
 - **Result:** offline plan-08 passes: pop/flick/catch 29/22/28 of 29 (plan-06 6/3/0), jump p95 7.3% (operator 7.7%), push counting holds. Live: lifts and keeps playing, 3 pushes and a rough pop + flick (operator), one fluke kickflip and nightmare flip (live-13), pop shove-its; still sporadic. Consecutive plans disagree on 14–20% of shared frames (4–8% with shared noise, which misses pushes offline). Decisions 28–33 ms live. The existing trick reader reads landed/failed tricks from the live clips.
 - **Decision:** proposed self-practice on the rig with automatic trick labels.
-
-## 2026-11-03 — plan-06: smooth gestures, but the pop is never lifted (SCENE-ROUTINE-20261102)
-
-- **Ran:** plan-06 = plan-05 + `motion` (97 epochs, 45 min L4); offline check and push-deletion probe on best (epoch 10) and last; XR1 live-12 with last.
-- **Result:** jump p95 5.2% offline, ~5% live (operator 7.7%, plan-05 12.9%); last still counts pushes (best does not). Press/lift F1 collapsed after epoch 10 (0.21 → 0.01). Live 5/5: 2–3 pushes, a clean pop (operator), then the pop finger is never lifted: held 4.5–5 s, pinned at the screen edge, plus one-frame second-finger blips ("teleporting"). Offline pop 6/29, flick 3/29.
-- **Decision:** proposed plan-07 with presses and lifts weighted up in the loss.

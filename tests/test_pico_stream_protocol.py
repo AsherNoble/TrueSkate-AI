@@ -56,6 +56,13 @@ def test_known_crc_and_golden(cpp):
     assert len(p.encode(p.Command(p.Type.ACK, 1, 1))) == 38
 
 
+def test_crc_table_matches_independent_bitwise_python_across_prefixes(cpp):
+    data=bytes((i*37+(i>>8)*17)&255 for i in range(4096))
+    lengths=[*range(257),511,1024,4096]
+    native=subprocess.check_output([str(cpp),'crc-prefixes'],text=True).splitlines()
+    assert [int(value,16) for value in native]==[p.crc32c(data[:n]) for n in lengths]
+
+
 def test_every_fragmentation_and_budget(cpp):
     wire = p.encode(command())
     # Every two-piece split and the maximally fragmented one-byte stream.

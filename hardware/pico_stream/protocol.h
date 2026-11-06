@@ -29,13 +29,25 @@ struct ReceiveResult {
     Error error = Error::None;
     Command command{};
 };
+namespace crc_detail {
+constexpr std::array<uint32_t,256> make_table() {
+    std::array<uint32_t,256> table{};
+    for (size_t i=0;i<table.size();++i) {
+        uint32_t value=uint32_t(i);
+        for (unsigned bit=0;bit<8;++bit)
+            value=(value>>1)^((value&1)?0x82f63b78u:0u);
+        table[i]=value;
+    }
+    return table;
+}
+inline constexpr auto table=make_table(); //1KB flash, no runtime initialization
+} // namespace crc_detail
 inline uint32_t crc32c(const uint8_t* data, size_t size) {
     uint32_t crc = 0xffffffffu;
-    for (size_t i = 0; i < size; ++i) {
-        crc ^= data[i];
-        for (unsigned bit = 0; bit < 8; ++bit)
-            crc = (crc >> 1) ^ ((crc & 1) ? 0x82f63b78u : 0u);
-    }
+    // Same reflected Castagnoli polynomial/init/final XOR and wire bytes.
+    // Keep every integrity check without eight branch steps per input byte.
+    for (size_t i=0;i<size;++i)
+        crc=(crc>>8)^crc_detail::table[(crc^data[i])&0xff];
     return crc ^ 0xffffffffu;
 }
 inline uint64_t readLE(const uint8_t* p, size_t n) {

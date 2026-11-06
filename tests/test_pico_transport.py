@@ -2,6 +2,7 @@
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 
 import pytest
 
@@ -167,6 +168,40 @@ def test_runtime_fragmentation_and_corruption_stop_future_downs(runtime):
     rows=runtime(handshake()+[f'feed 1005000 {command.hex()}',f'feed 1006000 {bad.hex()}',
                             'service 1020000'])
     assert rows[-1].split()[1]=='0'
+
+
+@pytest.mark.parametrize('invalid',['mask','coordinate','type'])
+def test_runtime_rejects_semantic_invalid_commands_even_with_valid_crc(runtime,invalid):
+    command=motion.Command(motion.Type.REPLACE,12345,1,source_us=1_004_000,start_tick=6,
+        expected_revision=1,knots=(motion.Knot(1,(3000,5000,0,0,0,0)),)*12)
+    raw=bytearray(motion._cobs_decode(motion.encode(command)[:-1])[:-4])
+    if invalid=='mask':raw[27]=8
+    elif invalid=='coordinate':raw[28:30]=struct.pack('<H',10001)
+    else:raw[1]=99
+    wire=motion._cobs_encode(raw+struct.pack('<I',motion.crc32c(raw)))+b'\0'
+    rows=runtime(handshake()+[f'feed 1005000 {wire.hex()}','service 1020000'])
+    assert rows[-1].split()[1]=='0'
+    assert not any(m.kind==link.Type.EVENT and m.event.kind==link.EventKind.SUBMITTED and
+                   any(c.down for c in m.event.contacts) for m in packets(rows))
+
+
+def test_runtime_direct_decoded_path_retains_session_revision_and_duplicate_rules(runtime):
+    plan=motion.Command(motion.Type.REPLACE,12345,1,source_us=1_004_000,start_tick=6,
+        expected_revision=1,knots=(motion.Knot(1,(3000,5000,0,0,0,0)),)*12)
+    # A byte-identical retransmission replays its ACK, never a second admission.
+    rows=runtime(handshake()+[feed(plan,1_005_000),feed(plan,1_006_000),'service 1006000'])
+    decoded=packets(rows)
+    assert rows[-1].split()[1:]==['1','0','12']
+    assert sum(m.kind==link.Type.EVENT and m.event.kind==link.EventKind.ADMITTED
+               for m in decoded)==1
+    assert sum(isinstance(m,motion.Command) and m.kind==motion.Type.ACK for m in decoded)==2
+    from dataclasses import replace
+    rows=runtime(handshake()+[feed(replace(plan,session=54321),1_005_000)])
+    assert rows[-1].split()[1:]==['1','0','0']  # stale session ignored
+    rows=runtime(handshake()+[feed(replace(plan,expected_revision=99),1_005_000)])
+    assert rows[-1].split()[1:]==['1','0','0']
+    assert any(isinstance(m,motion.Command) and m.kind==motion.Type.STATUS and m.flags&1
+               for m in packets(rows))
 
 
 @pytest.mark.parametrize('split,load_seconds', [(False,0.),(True,0.),(True,.3)])
