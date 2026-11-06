@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Correct two-phone scope: collection, not dual inference (XERXES-UTILITY-20261106)
+
+- **Ran:** operator clarification applied to hardware/system notes; previous dual-Model2 interpretation was agent error. No rig actions.
+- **Result:** two collection phones need separate high-fidelity Pico executors and shared command transport/recording support. Only one phone needs the Model2 live loop; dual low-latency video/inference is not required.
+- **Decision:** retain one-Pi/two-Pico target; test dual collection receipts + native recording/alignment, keep single-phone live-video qualification separate. No collection restart or purchase. [Record](experiments/XERXES-UTILITY-20261106.md).
+
 ## 2026-11-06 — Two phones must share one full Pi (XERXES-UTILITY-20261106)
 
 - **Ran:** official Pi3B+ UART/USB specifications and existing wiring/video inventory review; operator makes simultaneous two-phone use a requirement. No rig changes.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** searched current/archived journals and research records; checked exact manufacturer specs and current retailer pages/product data.
 - **Result:** HID-USB records Simplecom CHU81010-port48W data hub, upstream reserved for rig, Ethernet cables already owned. Prior spare-hub assumption was wrong. A1277refurb19 + UE300C22 + poweredCH345C29 = A$70 before shipping.
 - **Decision:** keep CHU810 on rig; separate phone hub or tested dual-USB Lightning adapter. Operator links resolved: Sharllen integrated Ethernet/USB/HDMI, WASRUYI dual-USB+charge. Simultaneous Pico/Ethernet untested; no purchase. [Parts](experiments/XR2-WIRED-PARTS-20261105.md).
-
-## 2026-11-05 — Retain XR2: wired Ethernet can share a phone hub with Pico, pending parts test (XR2-WIRED-VIDEO-20261105)
-
-- **Ran:** three parallel primary-source threads, read-only rig Ethernet/USB inventory, retained MJPEG payload calculation; no device or purchase actions.
-- **Result:** Apple supports Lightning iPhone hubs/selected NICs; full Pico+NIC setup untested. Prior MJPEG used~22.5/6.9Mbps at~28fps. AirPlay can use Ethernet; existing screen apps avoid custom-build-first, but buffering/overlays remain.
-- **Decision:** user retains XR2 and has powered hub, no NICs. Choose compatible phone NIC plus Mac NIC, then bounded coexistence/video check. Belkin Lightning Ethernet-only adapter loses Pico; no purchase or new phone. [Record](experiments/XR2-WIRED-VIDEO-20261105.md).
