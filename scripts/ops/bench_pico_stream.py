@@ -19,6 +19,26 @@ import time
 from trueskate_ai.control import pico_link_protocol as link
 from trueskate_ai.control import pico_protocol as motion
 from trueskate_ai.control.pico_transport import HostSession
+from trueskate_ai.model2.execution_trace import Completion, Fault, Submission
+
+
+def require_all_up_outcome(host, *, admitted, cancelled):
+    """Validate device evidence, not just equal wire counters or a cancel ACK."""
+    if host.failed or host.armed or host.phase != 'cancelled' or not admitted or not cancelled or host.ledger is None:
+        raise ValueError('all-UP admission/cancellation incomplete or session failed')
+    receipts = [row.receipt for row in host.ledger.events]
+    faults = [row for row in receipts if isinstance(row, Fault)]
+    if not faults or any(row.reason != '1' for row in faults):
+        raise ValueError('all-UP device fault is not the expected explicit cancellation')
+    submitted = {row.report_id: row for row in receipts if isinstance(row, Submission)}
+    completed = {row.report_id: row for row in receipts if isinstance(row, Completion)}
+    if not submitted or submitted.keys() != completed.keys():
+        raise ValueError('all-UP submission/completion identities do not match')
+    if any(any(contact[0] for contact in row.state) for row in submitted.values()):
+        raise ValueError('all-UP receipt contains a down contact')
+    if any(not row.success for row in completed.values()):
+        raise ValueError('all-UP transfer did not complete successfully')
+    return len(submitted), len(completed)
 
 
 def run(port, *, all_up=False, duration=5., evidence_path=None, receive_port=None,
@@ -129,8 +149,8 @@ def run(port, *, all_up=False, duration=5., evidence_path=None, receive_port=Non
             time.sleep(.0005)
         else:
             raise TimeoutError('bounded bench deadline expired')
-        if all_up and (not admitted or not submitted or submitted!=completed or host.armed):
-            raise ValueError('all-UP receipts/admission incomplete')
+        if all_up:
+            submitted,completed=require_all_up_outcome(host,admitted=admitted,cancelled=cancelled)
         result.update(mode='all-up' if all_up else 'clock-only',submitted=submitted,completed=completed,
                       elapsed_s=round(time.monotonic()-began,3),phone_effect_measured=False,
                       split_telemetry=receive_port is not None,neutral_load_seconds=neutral_load_seconds,

@@ -37,7 +37,11 @@ class ClockBounds:
 
 
 class HostSession:
-    """One fresh handshake and finite episode; errors latch until a new instance."""
+    """One fresh handshake and finite episode; faults never resume motion.
+
+    Device stops retain a checked receipt-drain phase. Transport/protocol errors
+    latch ``failed`` and reject further input because that stream is untrusted.
+    """
     def __init__(self, *, nonce=None, max_clock_width_us=10_000, capacity=16_384):
         self.nonce = (secrets.randbits(64) or 1) if nonce is None else nonce
         if type(self.nonce) is not int or not 0 < self.nonce < 1 << 64:
@@ -89,10 +93,16 @@ class HostSession:
                 reply = motion.decode(packet)
             except ValueError:
                 return self._fault(at, 'corrupt or oversized receive frame')
-            if ((not self.armed and self.phase != 'cancelling') or reply.session != self.session or self._pending is None
-                    or reply.seq != self._pending or reply.kind not in (motion.Type.ACK, motion.Type.STATUS)):
+            if ((not self.armed and self.phase not in ('cancelling', 'stopped')) or
+                    reply.session != self.session or self._pending is None or
+                    reply.seq != self._pending or reply.kind not in (motion.Type.ACK, motion.Type.STATUS)):
                 return self._fault(at, 'unexpected command reply')
             self._pending = None
+            if self.phase == 'stopped':
+                # An already-issued command may be answered after DISARMED.
+                # Drain that exact reply, but never regain credit/context or
+                # overwrite the first device fault with a host protocol error.
+                return None
             self.revision = reply.queue_revision
             if self.phase == 'cancelling':
                 self.phase = 'cancelled'
@@ -188,6 +198,12 @@ class HostSession:
             item = NoSubmission(self.session, event.token, event.timestamp_us, str(event.kind))
         elif event.kind in (10, 11):
             self.armed = False
+            # Expected cancellation can still await its ACK. Any other device
+            # stop is terminal for this session but its release receipts remain
+            # trustworthy while the sequence/CRC/session checks continue to pass.
+            if (self.phase not in ('cancelling', 'cancelled') or
+                    event.fault != link.Fault.CANCELLED):
+                self.phase = 'stopped'
             item = Fault(self.session, event.timestamp_us, str(event.fault))
         if item is not None:
             self.ledger.append(item, received_at_host_ns=at*1000)

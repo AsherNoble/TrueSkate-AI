@@ -27,6 +27,7 @@ int main(){
     else if(op=="neutral")backend.neutral=true;
     else if(op=="overflow")runtime.ingress_fault(now);
     else if(op=="busy")backend.ready_=false;
+    else if(op=="ready")backend.ready_=true;
     else if(op=="holdtx") {runtime.service(now,backend);continue;}
     else return 2;
     while(runtime.tx_size()) {

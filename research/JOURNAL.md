@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Keep release receipts after device stop; harden bench verdict (PICO-STOPPED-RECEIPTS-20261106)
+
+- **Ran:** compiled Runtime Late→pending STATUS→release reproduction, terminal host receipt-drain fix, strict bench outcomes and retained-pass revalidation;83 combined checks pass.
+- **Result:** exact device Fault4 survives while matching reply/lift evidence drains; no new authority/context. Fault/cancel races and mismatched report IDs cannot pass. Saved84/1274/1272-pair successes still pass stronger checks.
+- **Decision:** keep stopped drain and strict outcome check; no rig changes/new hardware tests. Unknown model history stays unknown until fresh session. [Record](experiments/PICO-STOPPED-RECEIPTS-20261106.md).
+
 ## 2026-11-06 — Receive guard handles synthetic arrival-phase sweep (PICO-DEADLINE-SERVICE-20261106)
 
 - **Ran:** actual sketch with fake UART/USB clock;40 arrival phases per2ms interval,10us/byte and300/600us delimiter work;23 USB binding tests pass.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** A/B/C on XR1, 12 each, interleaved: A 15 ms board step/15 ms link; B 17.5 ms step/15 ms link; C the same bytes as B over a 17.5 ms link. Codex's run stopped at attempt 13 on a one-frame guard false alarm; resumed 13–35 unchanged. Plus trail-delay check per gesture (39 attempts).
 - **Result:** landed A 3/12, B 8/12, C 12/12; all 10 displayed flick skips in A/B failed. Command → moving trail 71–79 ms for pushes, pop and flick alike (touch-down glow 65–180 ms).
 - **Decision:** the 15 ms link vs 16.7 ms frame beat was the dice. Make 17.5 ms link + step the ESP32 default; measure the live path at 17.5 ms and recalibrate the live player's 160 ms lead (likely ~85 ms too early).
-
-## 2026-11-04 — Camera-settle glow cutoff used the wrong resolution (ESP32-CADENCE-CONTROL-20261104)
-
-- **Ran:** strict A/B/C preflight stopped before gameplay; one-reset, 20 s passive diagnostic; previous settle metadata audit; synthetic control checks.
-- **Result:** stationary scene has 18 orange pixels at 414×896 but 2 at 207×448. The cutoff 15 belongs to the live reference size. Previous best-effort runs continued after no settle in 33/39 and 36/40 attempts.
-- **Decision:** normalize the settle glow count to 207×448, retain threshold/motion/still-time limits; 22 tests pass. Restart identical-sample interval comparison in isolated staging. [Record](experiments/ESP32-CADENCE-CONTROL-20261104.md).

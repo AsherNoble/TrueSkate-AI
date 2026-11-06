@@ -109,9 +109,9 @@ def armed_host():
     h.receive(link.encode(link.Message(link.Type.ARMED,session=12345,seq=3,host_nonce=99,boot_challenge=12345,origin_us=1000,device_us=1300,neutral_flags=3))[:-1],received_at_host_us=1400)
     return h
 
-def event(kind,seq,token=0):
+def event(kind,seq,token=0,*,fault=link.Fault.NONE):
     return link.encode(link.Message(link.Type.EVENT,session=12345,event_seq=seq,
-         event=link.Event(kind,session=12345,token=token,timestamp_us=1500)))[:-1]
+         event=link.Event(kind,session=12345,token=token,timestamp_us=1500,fault=fault)))[:-1]
 
 def test_missing_event_latches_unknown_and_retains_cancel_escape():
     h=armed_host();h.receive(event(link.EventKind.ARMED,1),received_at_host_us=1500)
@@ -133,7 +133,7 @@ def test_cancel_ack_is_expected_and_release_receipts_continue():
     h.command(motion.Command(motion.Type.CANCEL,12345,9))
     reply=motion.Command(motion.Type.ACK,12345,9,queue_revision=2,credit=0,flags=2)
     h.receive(motion.encode(reply)[:-1],received_at_host_us=1600)
-    h.receive(event(link.EventKind.DISARMED,2),received_at_host_us=1700)
+    h.receive(event(link.EventKind.DISARMED,2,fault=link.Fault.CANCELLED),received_at_host_us=1700)
     assert not h.failed and not h.armed and h.phase=='cancelled'
 
 
@@ -277,3 +277,92 @@ def test_bench_driver_against_native_runtime_with_partial_writes(runtime,monkeyp
                    for c in row['state'])
     finally:
         process.stdin.close();process.wait(timeout=5)
+
+
+def test_device_late_keeps_pending_status_and_release_receipts(runtime):
+    """Actual Runtime wire: Late precedes an in-flight reply and eventual lift."""
+    from trueskate_ai.model2.execution_trace import Calibration
+    plan=motion.Command(motion.Type.REPLACE,12345,1,source_us=1_004_000,start_tick=6,
+        expected_revision=1,knots=(motion.Knot(1,(3000,5000,0,0,0,0)),
+                                 motion.Knot(0,(0,0,0,0,0,0))))
+    reserve=motion.Command(motion.Type.RESERVE,12345,2,expected_revision=2,frozen_tick=10)
+    decoded=packets(runtime(handshake()+[
+        feed(plan,1_005_000),'service 1020000','busy 1038000',
+        'service 1038501',feed(reserve,1_038_600),'ready 1038700','service 1038700']))
+    fault_index=next(i for i,m in enumerate(decoded) if isinstance(m,link.Message) and
+                     m.kind==link.Type.EVENT and m.event.kind==link.EventKind.DISARMED)
+    status_index=next(i for i,m in enumerate(decoded) if isinstance(m,motion.Command) and m.seq==2)
+    release_index=next(i for i,m in enumerate(decoded) if isinstance(m,link.Message) and
+                       m.kind==link.Type.EVENT and m.event.kind==link.EventKind.SUBMITTED and m.event.release)
+    assert fault_index<status_index<release_index
+    h=armed_host();h.command(plan)
+    for index,message in enumerate(decoded):
+        if isinstance(message,motion.Command):
+            h.receive(motion.encode(message)[:-1],received_at_host_us=2_000_000+index)
+            if message.seq==1:h.command(reserve)  # pending before device Late arrives
+        elif message.kind==link.Type.EVENT:
+            h.receive(link.encode(message)[:-1],received_at_host_us=2_000_000+index)
+    receipts=[row.receipt for row in h.ledger.events]
+    faults=[row for row in receipts if isinstance(row,Fault)]
+    assert len(faults)==1 and faults[0].reason=='4' and faults[0].board_us==1_038_501
+    assert any(isinstance(row,Submission) and row.report_id==2 and not any(c[0] for c in row.state)
+               for row in receipts)
+    assert any(isinstance(row,Completion) and row.report_id==2 and row.success for row in receipts)
+    assert h.phase=='stopped' and not h.armed and not h.failed and h._pending is None
+    assert h.ledger.context_generation==1
+    cal=Calibration('SYNTHETIC','stopped-fixture',0,0,0,0,10_000_000_000)
+    history=h.ledger.history_at(2_100_000_000,cal,known_at_host_ns=2_100_000_000)
+    assert history.state is None and 'fresh session' in history.reason
+    with pytest.raises(ValueError,match='armed session'):h.command(reserve)
+    with pytest.raises(ValueError,match='fresh clock'):h.arm(origin_board_us=1000,now_host_us=2_100_000)
+    assert motion.decode(h.cancel_packet()[:-1]).kind==motion.Type.CANCEL
+
+
+@pytest.mark.parametrize('reply_kind',[motion.Type.ACK,motion.Type.STATUS])
+def test_stopped_session_drains_only_matched_pending_reply_without_new_authority(reply_kind):
+    h=armed_host();h.receive(event(link.EventKind.ARMED,1),received_at_host_us=1500)
+    request=motion.Command(motion.Type.RESERVE,12345,7,expected_revision=1,frozen_tick=10)
+    h.command(request)
+    h.receive(event(link.EventKind.DISARMED,2,fault=link.Fault.LATE),received_at_host_us=1600)
+    revision=h.revision
+    # This reply may have been encoded before the fault. Its credit/revision
+    # cannot revive the stopped session even if the bytes claim armed state.
+    reply=motion.Command(reply_kind,12345,7,queue_revision=999,credit=1)
+    h.receive(motion.encode(reply)[:-1],received_at_host_us=1700)
+    assert h.phase=='stopped' and not h.armed and not h.failed and h.revision==revision
+    assert h._pending is None
+    assert [r.receipt.reason for r in h.ledger.events if isinstance(r.receipt,Fault)]==['4']
+    with pytest.raises(ValueError,match='armed session'):h.command(request)
+    # A second reply is no longer matched; it is still a protocol fault.
+    with pytest.raises(ValueError,match='unexpected command reply'):
+        h.receive(motion.encode(reply)[:-1],received_at_host_us=1800)
+    assert h.failed and not h.armed
+
+
+@pytest.mark.parametrize('failure',['corrupt','wrong_session','wrong_seq','event_gap'])
+def test_stopped_session_keeps_protocol_integrity_checks(failure):
+    h=armed_host();h.receive(event(link.EventKind.ARMED,1),received_at_host_us=1500)
+    h.command(motion.Command(motion.Type.RESERVE,12345,7,expected_revision=1,frozen_tick=10))
+    h.receive(event(link.EventKind.DISARMED,2,fault=link.Fault.LATE),received_at_host_us=1600)
+    if failure=='event_gap':
+        packet=event(link.EventKind.COMPLETE,4,1)
+    else:
+        reply=motion.Command(motion.Type.ACK,12346 if failure=='wrong_session' else 12345,
+                             8 if failure=='wrong_seq' else 7,queue_revision=2,credit=0,flags=2)
+        packet=motion.encode(reply)[:-1]
+        if failure=='corrupt':packet=packet[:-1]+bytes([packet[-1]^1])
+    with pytest.raises(ValueError):h.receive(packet,received_at_host_us=1700)
+    assert h.failed and not h.armed and h.ledger.context_generation==1
+    assert [r.receipt.reason for r in h.ledger.events if isinstance(r.receipt,Fault)][0]=='4'
+
+
+@pytest.mark.parametrize('ack_first',[False,True])
+def test_non_cancel_device_fault_during_cancel_never_becomes_normal_cancel(ack_first):
+    h=armed_host();h.receive(event(link.EventKind.ARMED,1),received_at_host_us=1500)
+    h.command(motion.Command(motion.Type.CANCEL,12345,9))
+    ack=motion.encode(motion.Command(motion.Type.ACK,12345,9,queue_revision=2,credit=0,flags=2))[:-1]
+    fault=event(link.EventKind.DISARMED,2,fault=link.Fault.LATE)
+    for index,packet in enumerate([ack,fault] if ack_first else [fault,ack]):
+        h.receive(packet,received_at_host_us=1600+index*100)
+    assert h.phase=='stopped' and not h.armed and not h.failed
+    assert [r.receipt.reason for r in h.ledger.events if isinstance(r.receipt,Fault)]==['4']
