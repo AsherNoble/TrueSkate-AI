@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Receive guard handles synthetic arrival-phase sweep (PICO-DEADLINE-SERVICE-20261106)
+
+- **Ran:** actual sketch with fake UART/USB clock;40 arrival phases per2ms interval,10us/byte and300/600us delimiter work;23 USB binding tests pass.
+- **Result:**80 guarded cases keep the original action on time and consume all189B. Earlier byte-only driver fails some600us cases. This validates scheduling logic under stated synthetic costs, not hardware worst-case time.
+- **Decision:** retain guard; no extra physical runs or phone inference claimed. Broader arbitrary-load/IRQ/phone qualification remains open. [Record](experiments/PICO-DEADLINE-SERVICE-20261106.md).
+
 ## 2026-11-06 — Deadline-aware receive passes matched Mac loads (PICO-DEADLINE-SERVICE-20261106)
 
 - **Ran:**750us receive-work guard around queued actions; matched RAM observer,0.3s and two3s all-UP loads;224 related tests and both builds pass.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** strict A/B/C preflight stopped before gameplay; one-reset, 20 s passive diagnostic; previous settle metadata audit; synthetic control checks.
 - **Result:** stationary scene has 18 orange pixels at 414×896 but 2 at 207×448. The cutoff 15 belongs to the live reference size. Previous best-effort runs continued after no settle in 33/39 and 36/40 attempts.
 - **Decision:** normalize the settle glow count to 207×448, retain threshold/motion/still-time limits; 22 tests pass. Restart identical-sample interval comparison in isolated staging. [Record](experiments/ESP32-CADENCE-CONTROL-20261104.md).
-
-## 2026-11-04 — Displayed flick gaps predict failures (ESP32-FRAME-DELIVERY-20261104)
-
-- **Ran:** recovered Claude's 39 XR1/Workshop attempts and reproduced trail progress; completed its 40-attempt interleaved 15/17.5 ms comparison, same routine and catch +30 ms, no phone logging.
-- **Result:** first run: no inferred flick gap 24/25 upright, gap 2/14. Interleaved comparison completed 40/40: 15 ms 9/20 upright (clean 7/7, gap 2/13); 17.5 ms 17/20 (clean 17/18, gap 0/2). Granted intervals verified; glow remains a proxy.
-- **Decision:** supersedes "visible delivery doesn't explain it". Keep 17.5 ms as a candidate; it also changes the flick from 6 samples to 4. Next isolate timing with identical command samples before changing live Model 2. Rig released; services loaded but configured for absent XR2. [Record](experiments/ESP32-FRAME-DELIVERY-20261104.md).

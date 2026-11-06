@@ -9,6 +9,7 @@ inline bool overflow=false,inject_overflow_irq=false;
 inline unsigned overflow_would_starve=0;
 inline std::deque<std::uint8_t> rx;
 inline std::size_t reads=0;
+inline void (*on_read)(std::uint8_t)=nullptr;
 }
 struct FakeSerial {
   bool setTX(unsigned pin) {fake_uart::tx_pin=pin;return true;}
@@ -21,7 +22,7 @@ struct FakeSerial {
     bool result=fake_uart::overflow;fake_uart::overflow=false;return result;
   }
   int available() {return int(fake_uart::rx.size());}
-  int read() {if(fake_uart::rx.empty()) return -1;auto b=fake_uart::rx.front();fake_uart::rx.pop_front();++fake_uart::reads;return b;}
+  int read() {if(fake_uart::rx.empty()) return -1;auto b=fake_uart::rx.front();fake_uart::rx.pop_front();++fake_uart::reads;if(fake_uart::on_read)fake_uart::on_read(b);return b;}
   void write(std::uint8_t) {assert(false && "blocking UART write is forbidden");}
   void flush() {assert(false && "blocking UART flush is forbidden");}
 };

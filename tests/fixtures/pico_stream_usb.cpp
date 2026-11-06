@@ -144,6 +144,41 @@ static void deadline_rx() {
   fake_usb::ready=false;fake_usb::now=10501;loop();
   assert(executor.fault()==pico_stream::Fault::Late && !executor.armed());
 }
+// Test-only synthetic time: cost is injected during the RX slice, not measured
+// CPU time. Compare the real sketch to the earlier byte-only call pattern.
+static unsigned phase_packet_cost=0;
+static void phase_read(std::uint8_t byte) {
+  fake_usb::now+=10+(byte==0?phase_packet_cost:0);
+}
+static void byte_only_driver() {
+  auto& link=runtime();link.service(time_us_64(),backend);
+  for(unsigned i=0;i<32 && Serial1.available();++i) {
+    const auto byte=Serial1.read();
+    link.feed(static_cast<std::uint8_t>(byte),time_us_64());
+  }
+  link.service(time_us_64(),backend);
+}
+static void deadline_phase(unsigned phase,unsigned packet_cost,bool guarded) {
+  assert(phase<2000 && packet_cost<=2000);
+  init();connected();arm_plan();fake_usb::immediate=true;
+  pico_stream::Command command{};command.kind=pico_stream::Type::Replace;
+  command.session=1;command.seq=1;command.count=12;command.expected_revision=1;
+  std::array<std::uint8_t,pico_stream::kMaxWire> bytes{};
+  const auto size=pico_stream::encode(command,bytes.data(),bytes.size());assert(size==189);
+  phase_packet_cost=packet_cost;fake_uart::on_read=phase_read;
+  const auto arrival=2000+phase;fake_usb::now=2000;bool injected=false;
+  while(fake_usb::now<6000 && executor.armed()) {
+    if(!injected && fake_usb::now>=arrival) {
+      for(unsigned i=0;i<size;++i)fake_uart::rx.push_back(bytes[i]);injected=true;
+    }
+    if(guarded)loop();else byte_only_driver();
+    fake_usb::now+=10;
+  }
+  if(executor.armed()) {
+    assert(executor.completed()[0].down && fake_uart::reads==189 && fake_uart::rx.empty());
+  } else assert(executor.fault()==pico_stream::Fault::Late);
+  std::cout<<(executor.armed()?"on_time":"late")<<'\n';
+}
 static void sketch_budgets() {
   init();connected();fake_usb::immediate=true;
   pico_link::Message hello{};hello.kind=pico_link::Type::Hello;hello.host_nonce=123;hello.seq=1;
@@ -280,7 +315,11 @@ static void timing_logic() {
   assert(!t.latched && t.fault_at==0 && t.spans[0].maximum==0);
 }
 int main(int argc,char** argv) {
-  assert(argc==2);const std::string test=argv[1];
+  assert(argc>=2);const std::string test=argv[1];
+  if(test=="deadline_phase") {
+    assert(argc==5);deadline_phase(std::stoul(argv[2]),std::stoul(argv[3]),std::stoul(argv[4])!=0);return 0;
+  }
+  assert(argc==2);
   if(test=="descriptor") {feature_and_descriptor();return 0;}
   if(test=="immediate") immediate();else if(test=="callback_filters") callback_filters();
   else if(test=="short" || test=="wrong_id" || test=="wrong_payload" || test=="failed") malformed(test);

@@ -56,3 +56,19 @@ def test_mac_only_cdc_telemetry_is_bounded_and_retains_backpressured_bytes(tmp_p
         '-I',str(ROOT),str(ROOT/'tests/fixtures/pico_stream_usb.cpp'),'-o',str(binary)],
         check=True,capture_output=True,text=True)
     assert invoke(binary,'cdc_telemetry')=='cdc_telemetry passed'
+
+
+@pytest.mark.parametrize("packet_cost_us", [300, 600])
+def test_receive_guard_handles_arrival_phase_with_bounded_synthetic_work(usb_binary, packet_cost_us):
+    # This is an algorithmic phase sweep, not evidence of hardware WCET/IRQ bounds.
+    # Preserve the original action at4000us and500us cap in both drivers.
+    outcomes = {False: [], True: []}
+    for guarded in (False, True):
+        for phase_us in range(0, 2000, 50):
+            result = subprocess.run([str(usb_binary), "deadline_phase", str(phase_us),
+                str(packet_cost_us), str(int(guarded))], capture_output=True, text=True, timeout=5)
+            assert result.returncode == 0, result.stdout + result.stderr
+            outcomes[guarded].append(result.stdout.strip())
+    assert outcomes[True] == ["on_time"] * 40
+    if packet_cost_us == 600:
+        assert "late" in outcomes[False], "negative control must expose byte-only service gaps"

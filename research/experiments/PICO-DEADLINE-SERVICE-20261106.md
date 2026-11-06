@@ -49,3 +49,8 @@ All end with explicit cancellation(fault1), no Late export and no watchdog reset
 224 Pico/execution-trace tests pass. New real-sketch test retains209 pending bytes near deadline, submits the admitted action at the original4000us, resumes bounded32B RX afterward and still faults at10501us for a10000us obligation. Already present gate, corruption, byte-budget and1,342-report reference tests pass. Normal build88,968B/30,176B globals; diagnostic91,304B/31,632B.
 
 Evidence: hardware-adapter/packet-deadline-rx-20261106 retains complete source/build/UF2, checked post-run frames, all receipts and restoration logs. Saved original Pico image restored/verified/rebooted; normal ESP UART bridge retained; no phone actions or other services changed; exclusive reservation released. Independent CH340 high-rate loss, Linux/Pi forwarding and actual phone/video behavior remain separate unqualified items.
+
+
+## Offline arrival-phase check
+
+The real sketch runs against a fake UART/USB clock with10us cost per received byte and an additional300us or600us at the packet delimiter. A valid189B packet arrives at40 phases spanning one2ms report interval. All80 guarded cases retain/consume all189B and complete the original4000us action under the unchanged500us cap. The test-only earlier byte-only service pattern fails for some600us-work phases, giving a meaningful negative control. This is a synthetic algorithm check, not a CPU/IRQ/power/USB worst-case measurement. No firmware or rig state changed for this follow-up.
