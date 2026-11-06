@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Two phones must share one full Pi (XERXES-UTILITY-20261106)
+
+- **Ran:** official Pi3B+ UART/USB specifications and existing wiring/video inventory review; operator makes simultaneous two-phone use a requirement. No rig changes.
+- **Result:** target one shared Pi, separate Pico per phone; header PL011 serves one, second needs USB-UART/bridge path. Existing WROVER on Linux remains testable. Two-stream forwarding/Mac inference not qualified.
+- **Decision:** no second Pi purchase. Test owned Pi then WROVER/Linux; wired video still needs per-phone NIC/host arrangement and shared LAN/Mac NIC. [Record](experiments/XERXES-UTILITY-20261106.md).
+
 ## 2026-11-06 — Actual learned outputs through receipt-backed Pico coordinator (PICO-COORDINATOR-20261106)
 
 - **Ran:** transport-free coordinator/planner, actual plan-08 checkpoint + historical live review video through native Runtime/XR profile; synthetic80/160ms clocks and charged rig inference time. 347 related tests pass; no device actions.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** three parallel primary-source threads, read-only rig Ethernet/USB inventory, retained MJPEG payload calculation; no device or purchase actions.
 - **Result:** Apple supports Lightning iPhone hubs/selected NICs; full Pico+NIC setup untested. Prior MJPEG used~22.5/6.9Mbps at~28fps. AirPlay can use Ethernet; existing screen apps avoid custom-build-first, but buffering/overlays remain.
 - **Decision:** user retains XR2 and has powered hub, no NICs. Choose compatible phone NIC plus Mac NIC, then bounded coexistence/video check. Belkin Lightning Ethernet-only adapter loses Pico; no purchase or new phone. [Record](experiments/XR2-WIRED-VIDEO-20261105.md).
-
-## 2026-11-05 — Pico live-video probe prepared; phone readiness/authentication pending (PICO-LIVE-VIDEO-20261105)
-
-- **Ran:** approved read-only rig preflight and bounded MJPEG logger synthetic socket check; no phone gestures, recordings, flashes or service changes.
-- **Result:** XR2 RemotePairing reachable; WDA/MJPEG unavailable, no active tunnel. Existing tunnel environment works but needs administrator authentication; phone/Pico topology unconfirmed.
-- **Decision:** release booking while awaiting setup; rebook and capture moving baseline after readiness. Logger passed fragmented/repeated/changed-frame smoke; no video freshness result yet. [Record](experiments/PICO-LIVE-VIDEO-20261105.md).
