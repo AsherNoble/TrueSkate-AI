@@ -51,7 +51,7 @@ class UsbBackend {
     neutral_.store(false,std::memory_order_release);
     expected_=report;token_=token;
     active_.store(kCore,std::memory_order_release); // BEFORE sendReport: callback may preempt
-    if(hid_.sendReport(kReportId,report.data(),report.size())) return SubmitResult::Accepted;
+    if(send_report(report)) return SubmitResult::Accepted;
     active_.store(kIdle,std::memory_order_release);
     return SubmitResult::Rejected; // core handles contradictory callback-before-false
   }
@@ -64,7 +64,7 @@ class UsbBackend {
     expected_={};token_=0;
     neutral_.store(false,std::memory_order_release);
     active_.store(kBootstrap,std::memory_order_release);
-    if(hid_.sendReport(kReportId,expected_.data(),expected_.size())) return SubmitResult::Accepted;
+    if(send_report(expected_)) return SubmitResult::Accepted;
     active_.store(kIdle,std::memory_order_release);
     neutral_.store(false,std::memory_order_release);
     callback_fault_.store(true,std::memory_order_release);
@@ -118,6 +118,16 @@ class UsbBackend {
   }
 
  private:
+  bool send_report(const Report& report) {
+    // Arduino-Pico runs tud_task in a same-core softIRQ. Its CDC completion
+    // can claim the SAME device mutex used by foreground HID submission.
+    // Do not let that IRQ preempt this bounded20B copy/endpoint submission
+    // while a non-IRQ-safe TinyUSB mutex is held. No host wait/task pumping.
+    const auto irq=save_and_disable_interrupts();
+    const bool accepted=hid_.sendReport(kReportId,report.data(),report.size());
+    restore_interrupts(irq);
+    return accepted;
+  }
   static constexpr std::uint32_t kIdle=0,kCore=1,kBootstrap=2;
   static bool usable() { return TinyUSBDevice.mounted() && !tud_suspended(); }
   static std::uint16_t get_report(std::uint8_t id,hid_report_type_t type,

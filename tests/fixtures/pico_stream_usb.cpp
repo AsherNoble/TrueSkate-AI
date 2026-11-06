@@ -166,6 +166,10 @@ static void uart_overflow() {
   assert(!fake_uart::overflow && fake_usb::submits<=1);
 }
 static void cdc_telemetry() {
+  // Forced reset differs from an enable-caused watchdog timeout. Capture
+  // before enabling this boot watchdog overwrites its distinguishing marker.
+  watchdog_hw->reason=1;watchdog_hw->scratch[4]=0;
+  fake_endpoint::inject=true;
   init();connected();fake_usb::immediate=true;
   pico_link::Message hello{};hello.kind=pico_link::Type::Hello;
   hello.host_nonce=123;hello.seq=1;
@@ -176,9 +180,10 @@ static void cdc_telemetry() {
   assert(runtime().tx_size()==53 && fake_cdc::tx.empty());
   fake_cdc::connected=true;fake_cdc::room=0;loop();
   assert(runtime().tx_size()==53 && fake_cdc::tx.empty());
-  fake_cdc::room=8;loop();
+  // Advertised space can exceed the prefix actually accepted by the API.
+  fake_cdc::room=128;fake_cdc::write_limit=8;loop();
   assert(runtime().tx_size()==45 && fake_cdc::tx.size()==8);
-  fake_cdc::room=128;loop();
+  fake_cdc::room=128;fake_cdc::write_limit=32;loop();
   assert(runtime().tx_size()==13 && fake_cdc::tx.size()==40);
   loop();assert(!runtime().tx_size() && fake_cdc::tx.size()==53);
   assert(fake_uart::tx.empty() && !executor.armed());
@@ -187,11 +192,34 @@ static void cdc_telemetry() {
   assert(response.kind==pico_link::Type::Challenge && response.host_nonce==123);
   assert(fake_watchdog::updates>=5);
   fake_cdc::rx.push_back('?');
-  for(unsigned i=0;i<16;++i) {fake_cdc::room=32;loop();}
+  for(unsigned i=0;i<24;++i) {fake_cdc::room=32;loop();}
   const std::string exported(fake_cdc::tx.begin()+53,fake_cdc::tx.end());
   assert(exported.rfind("\nPICO-TIMING,",0)==0 && exported.back()=='\n');
-  assert(exported.size()==430 && fake_cdc::rx.empty() && !executor.armed());
+  assert(exported.size()==645 && fake_cdc::rx.empty() && !executor.armed());
   assert(exported.find("\nPICO-CYCLES,")==215);
+  assert(exported.find("\nPICO-REBOOT,")==430);
+  assert(watchdog_enable_caused_reboot()); // current marker was overwritten
+  const auto reset_hex=exported.substr(443,192);
+  std::array<std::uint8_t,96> reset_bytes{};
+  for(unsigned i=0;i<96;++i) reset_bytes[i]=std::stoul(reset_hex.substr(2*i,2),nullptr,16);
+  assert(pico_stream::readLE(reset_bytes.data(),8)==1 &&
+         pico_stream::readLE(reset_bytes.data()+8,8)==0 &&
+         pico_stream::readLE(reset_bytes.data()+16,8)==0);
+  assert(pico_stream::crc32c(reset_bytes.data(),96)==std::stoul(exported.substr(636,8),nullptr,16));
+  assert(fake_endpoint::would_block==0 && fake_endpoint::irq_progress>0 && fake_irq::enabled);
+}
+static void usb_preemption() {
+  // Negative control: IRQ sees the endpoint mutex held by interrupted code.
+  fake_endpoint::inject=true;fake_endpoint::probe();
+  assert(fake_endpoint::would_block==1);
+  fake_endpoint::would_block=0;
+  init();connected();arm_plan();fake_usb::immediate=true;service(4000);
+  assert(fake_endpoint::would_block==0 && fake_endpoint::irq_progress>0);
+  assert(fake_irq::enabled && fake_irq::pending.empty());
+  // Nested protection must restore the incoming interrupt state, not enable it.
+  const auto previous=save_and_disable_interrupts();
+  fake_usb::now=10000;service(10000);assert(!fake_irq::enabled);
+  restore_interrupts(previous);assert(fake_irq::enabled);
 }
 static void timing_logic() {
   pico_bench::Timing t;
@@ -228,6 +256,7 @@ int main(int argc,char** argv) {
   else if(test=="edge_at_limit") edge_limit(true);else if(test=="edge_past_limit") edge_limit(false);
   else if(test=="uart_overflow") uart_overflow();
   else if(test=="cdc_telemetry") cdc_telemetry();
-  else if(test=="timing_logic") timing_logic();else return 2;
+  else if(test=="timing_logic") timing_logic();
+  else if(test=="usb_preemption") usb_preemption();else return 2;
   std::cout<<test<<" passed\n";
 }

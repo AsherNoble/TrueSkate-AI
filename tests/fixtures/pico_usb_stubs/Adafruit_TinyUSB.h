@@ -2,23 +2,37 @@
 #include <vector>
 #include <cstdint>
 #include <deque>
+#include <hardware/sync.h>
+namespace fake_endpoint {
+inline bool inject=false,mutex_held=false;
+inline unsigned would_block=0,irq_progress=0;
+inline void usb_task() {if(mutex_held) ++would_block;else ++irq_progress;}
+inline void probe() {
+  if(!inject)return;
+  mutex_held=true;fake_irq::inject(usb_task);mutex_held=false;
+}
+}
 namespace fake_cdc {
 inline bool connected=false;
 inline std::size_t room=0,flushes=0;
+inline std::size_t write_limit=32;
 inline std::vector<std::uint8_t> tx;
 inline std::deque<std::uint8_t> rx;
 }
 inline std::uint32_t tud_cdc_available() {return fake_cdc::rx.size();}
-inline int tud_cdc_read_char() {auto b=fake_cdc::rx.front();fake_cdc::rx.pop_front();return b;}
+inline int tud_cdc_read_char() {fake_endpoint::probe();auto b=fake_cdc::rx.front();fake_cdc::rx.pop_front();return b;}
 inline bool tud_cdc_connected() {return fake_cdc::connected;}
 inline std::uint32_t tud_cdc_write_available() {return fake_cdc::room;}
 inline std::uint32_t tud_cdc_write(const void* bytes,std::uint32_t size) {
-  assert(size==1 && fake_cdc::room);
-  --fake_cdc::room;
-  fake_cdc::tx.push_back(*static_cast<const std::uint8_t*>(bytes));
-  return size;
+  assert(size && size<=32 && size<=fake_cdc::room);
+  fake_endpoint::probe();
+  const auto accepted=size<fake_cdc::write_limit?size:fake_cdc::write_limit;
+  fake_cdc::room-=accepted;
+  const auto* begin=static_cast<const std::uint8_t*>(bytes);
+  fake_cdc::tx.insert(fake_cdc::tx.end(),begin,begin+accepted);
+  return accepted;
 }
-inline std::uint32_t tud_cdc_write_flush() {++fake_cdc::flushes;return 0;}
+inline std::uint32_t tud_cdc_write_flush() {fake_endpoint::probe();++fake_cdc::flushes;return 0;}
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -62,6 +76,7 @@ class Adafruit_USBD_HID {
   bool begin() { instance_=fake_usb::instances++;return true; }
   bool ready() { return fake_usb::ready; }
   bool sendReport(std::uint8_t id,const void* bytes,std::uint8_t size) {
+    fake_endpoint::probe();
     assert(size==19);++fake_usb::submits;fake_usb::last_id=id;
     fake_usb::last_instance=instance_;
     fake_usb::last_report[0]=id;std::memcpy(fake_usb::last_report.data()+1,bytes,size);

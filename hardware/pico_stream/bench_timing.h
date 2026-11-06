@@ -6,6 +6,8 @@ namespace pico_bench {
 enum class Stage { Gap, Feed, Service, Flush, Loop };
 struct Span {std::uint64_t maximum=0,at=0;};
 struct Timing {
+  // Captured before enabling this boot watchdog; never reset on ARM.
+  std::array<std::uint64_t,3> boot_reset{}; // reason,scratch[4],enable-caused flag
   std::array<Span,5> spans{};
   std::array<Span,5> current{},fault_cycle{};
   std::uint64_t last_loop=0,fault_at=0;
@@ -34,8 +36,8 @@ struct Timing {
   }
   // TwelveLEu64 fields: fault, latch time, then max/time for each Stage.
   // ASCII export is requested only AFTER execution stops; CRC protects export.
-  std::size_t format(char* out,std::size_t capacity,bool cycle=false) const {
-    const char* prefix=cycle?"\nPICO-CYCLES,":"\nPICO-TIMING,";
+  std::size_t format(char* out,std::size_t capacity,bool cycle=false,bool reset=false) const {
+    const char* prefix=reset?"\nPICO-REBOOT,":cycle?"\nPICO-CYCLES,":"\nPICO-TIMING,";
     constexpr std::size_t prefix_size=13;
     constexpr char hex[]="0123456789abcdef";
     constexpr std::size_t bytes=12*8,required=prefix_size+bytes*2+10;
@@ -47,6 +49,10 @@ struct Timing {
       const auto& span=cycle?fault_cycle[i]:spans[i];
       pico_stream::writeLE(raw.data()+16+i*16,span.maximum,8);
       pico_stream::writeLE(raw.data()+24+i*16,span.at,8);
+    }
+    if(reset) {
+      raw={};
+      for(unsigned i=0;i<3;++i) pico_stream::writeLE(raw.data()+8*i,boot_reset[i],8);
     }
     std::size_t at=0;
     for(std::size_t i=0;i<prefix_size;++i) out[at++]=prefix[i];

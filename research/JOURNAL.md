@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Short admission passes; longer diagnostic watchdog-resets (PICO-USB-CONCURRENCY-20261106)
+
+- **Ran:** operator BOOTSEL recovery, saved-image verification, direct-admission/IRQ-guard/CDC-batch comparisons and first-boot reset export;223 related tests/builds pass.
+- **Result:**0.3s smoke85–86 report pairs; longer guarded run Late, other runs disconnect. New export proves watchdog-enable-caused reboot after loop stalls; exact blocking call unknown. CDC adds traffic absent on phone.
+- **Decision:** retained progress marker next; no faster-board conclusion or phone deployment. Saved Pico restored/verified, normal WROVER bridge retained, reservations released. [Record](experiments/PICO-USB-CONCURRENCY-20261106.md).
+
 ## 2026-11-06 — Packet-admission candidate ready; Pico recovery needs BOOTSEL (PICO-PACKET-PROCESSING-20261106)
 
 - **Ran:** matched fast-CRC and exact timestamp-math profiles; finer diagnostic; prepared direct decoded-command admission + diagnostic watchdog,186 tests and both hardware builds pass.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** operator declined self-practice and the critic for now ("the architecture is wrong" stays open). Label replays on the iPhone 11 (ESP32 only worked after a full power cycle and Zoom engaged at 1x). One pop from 025 repeated 61× after reset + settle (iPhone 11, raw 414×896 frames, phone frame times, no-touch controls); XR1 timing runs (send rate, idle vs warm link, firmware asking 15 ms with a 7 s timeout per Apple ADG R32).
 - **Result:** same pop command → OLLIE 30, nothing 18, FS 180 failed 4, pop shove-it 3; no two pops drew the same touch (best glow overlap ~0.35), so game determinism stays untested; closer inputs gave closer outcomes. Touch onset after send ranged 78–195 ms on the 11 (phone time; capture not the cause). On XR1: send rate changes nothing; a link kept busy for 0.3 s first halves onset jitter (sd 25 → 11 ms; path crossing sd 6.8 ms) and stops the start of the gesture being squashed. iOS grants 15 ms (latency 4), refuses 11.25 ms.
 - **Decision:** every ESP32 player keeps the link warm (the live Model 2 sender already does; replays didn't). Rerun the determinism test warm on XR1.
-
-## 2026-11-03 — Whole-plan flow planner fixes the stuck pop; live play still sporadic (SCENE-ROUTINE-20261102)
-
-- **Ran:** plan-07 = flow matching writes each 32-frame plan at once (no previous-frame answer to copy; FAST, Diffusion Policy, pi0); plan-08 + held finger planned relative to its position; live-13 (plan-07), live-14/15 (plan-08, fresh vs shared starting noise).
-- **Result:** offline plan-08 passes: pop/flick/catch 29/22/28 of 29 (plan-06 6/3/0), jump p95 7.3% (operator 7.7%), push counting holds. Live: lifts and keeps playing, 3 pushes and a rough pop + flick (operator), one fluke kickflip and nightmare flip (live-13), pop shove-its; still sporadic. Consecutive plans disagree on 14–20% of shared frames (4–8% with shared noise, which misses pushes offline). Decisions 28–33 ms live. The existing trick reader reads landed/failed tricks from the live clips.
-- **Decision:** proposed self-practice on the rig with automatic trick labels.

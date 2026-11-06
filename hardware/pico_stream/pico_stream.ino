@@ -21,6 +21,7 @@ static_assert(PICO_STREAM_CDC_TELEMETRY==0 || PICO_STREAM_CDC_TELEMETRY==1,
 #if PICO_STREAM_CDC_TELEMETRY
 #include "bench_timing.h"
 #include <hardware/watchdog.h>
+#include <hardware/structs/watchdog.h>
 #endif
 
 namespace {
@@ -59,8 +60,23 @@ std::uint64_t boot_challenge=0;
 bool startup_ok=false;
 #if PICO_STREAM_CDC_TELEMETRY
 pico_bench::Timing timing;
-std::array<char,512> timing_dump{};
+std::array<char,768> timing_dump{};
 std::size_t dump_size=0,dump_offset=0;
+std::uint32_t cdc_write_some(const void* bytes,std::uint32_t size) {
+  const auto irq=save_and_disable_interrupts();
+  const auto count=tud_cdc_write(bytes,size);
+  restore_interrupts(irq);return count;
+}
+void cdc_flush_once() {
+  const auto irq=save_and_disable_interrupts();
+  (void)tud_cdc_write_flush();
+  restore_interrupts(irq);
+}
+int cdc_read_one() {
+  const auto irq=save_and_disable_interrupts();
+  const auto value=tud_cdc_read_char();
+  restore_interrupts(irq);return value;
+}
 #endif
 pico_stream::Runtime& runtime() {
   static pico_stream::Runtime value(executor,boot_challenge);
@@ -78,6 +94,11 @@ extern "C" void tud_hid_report_failed_cb(std::uint8_t instance,hid_report_type_t
 }
 
 void setup() {
+#if PICO_STREAM_CDC_TELEMETRY
+  // watchdog_enable overwrites scratch[4]; capture provenance BEFORE it.
+  timing.boot_reset={watchdog_hw->reason,watchdog_hw->scratch[4],
+                     watchdog_enable_caused_reboot()?1u:0u};
+#endif
   // SDK hardware entropy-backed PRNG, called only at boot. Arduino4.4.4 pins
   // pico-sdk95ea6acad... and links pico_rand. No constant fallback challenge.
   boot_challenge=get_rand_64();
@@ -129,38 +150,53 @@ void loop() {
   // SerialUART::write(buffer,len) blocks byte-by-byte in core4.4.4. Even its
   // availableForWrite is only0/1. This sketch is the SOLE UART0 TX producer:
   // check hardware space then store one byte directly, never wait or flush.
-  for(std::size_t i=0;i<kTxBudget && link.tx_size();++i) {
 #if PICO_STREAM_CDC_TELEMETRY
-    if(!tud_cdc_connected() || !tud_cdc_write_available()) break;
-    const std::uint8_t byte=*link.tx_data();
-    if(tud_cdc_write(&byte,1)!=1) break;
+  if(tud_cdc_connected() && link.tx_size()) {
+    auto count=link.tx_size();
+    if(count>kTxBudget) count=kTxBudget;
+    const auto room=tud_cdc_write_available();
+    if(count>room) count=room;
+    if(count) {
+      // Same32B work budget, one FIFO/mutex operation rather than32. The
+      // native CDC API accepts a bounded prefix; retain every short-write tail.
+      const auto written=cdc_write_some(link.tx_data(),count);
+      if(written<=count) link.tx_progress(written,time_us_64());
+      else link.ingress_fault(time_us_64());
+    }
+  }
 #else
+  for(std::size_t i=0;i<kTxBudget && link.tx_size();++i) {
     if(!uart_is_writable(uart0)) break;
     uart_get_hw(uart0)->dr=*link.tx_data();
-#endif
     link.tx_progress(1,time_us_64());
   }
+#endif
 #if PICO_STREAM_CDC_TELEMETRY
   // Low-level TinyUSB flush submits an available bulk endpoint once and
   // returns; unlike Serial.write's full-FIFO loop, it never waits for a host.
   const auto flush_started=time_us_64();
-  if(tud_cdc_connected()) (void)tud_cdc_write_flush();
+  if(tud_cdc_connected()) cdc_flush_once();
   timing.sample(pico_bench::Stage::Flush,flush_started,time_us_64());
   timing.finish(loop_started,time_us_64(),executor.armed(),executor.fault());
   // This CDC input is diagnostic-only, never a source of motion or ARM. A
   // checked ASCII snapshot can be requested after neutral cancellation/fault.
   if(!executor.armed() && !executor.in_flight() && !executor.release_pending() &&
      backend.neutral_confirmed() && !link.tx_size()) {
-    if(dump_offset==dump_size && tud_cdc_available() && tud_cdc_read_char()=='?') {
+    if(dump_offset==dump_size && tud_cdc_available() && cdc_read_one()=='?') {
       dump_size=timing.format(timing_dump.data(),timing_dump.size());dump_offset=0;
       dump_size+=timing.format(timing_dump.data()+dump_size,timing_dump.size()-dump_size,true);
+      dump_size+=timing.format(timing_dump.data()+dump_size,timing_dump.size()-dump_size,false,true);
     }
-    for(std::size_t i=0;i<kTxBudget && dump_offset<dump_size;++i) {
-      if(!tud_cdc_connected() || !tud_cdc_write_available()) break;
-      if(tud_cdc_write(timing_dump.data()+dump_offset,1)!=1) break;
-      ++dump_offset;
+    if(tud_cdc_connected() && dump_offset<dump_size) {
+      auto count=dump_size-dump_offset;
+      if(count>kTxBudget) count=kTxBudget;
+      const auto room=tud_cdc_write_available();if(count>room) count=room;
+      if(count) {
+        const auto written=cdc_write_some(timing_dump.data()+dump_offset,count);
+        if(written<=count) dump_offset+=written;
+      }
     }
-    if(tud_cdc_connected()) (void)tud_cdc_write_flush();
+    if(tud_cdc_connected()) cdc_flush_once();
   }
 #endif
 }

@@ -6,7 +6,7 @@ Decision: keep CRC and direct decoded-command candidate, remove ineffective math
 Next: operator BOOTSEL reconnect → restore saved image → watchdog-protected Mac all-UP0.3s/3s validation; keep500us/10ms gates unchanged.
 Link: Model2 → packet admission → timely USB service → own-action history; independent receipt-link qualification/video still required.
 
-**Current hardware state:** a later Mac-only substage diagnostic stopped servicing USB. Original Pico image was NOT restored; native CDC did not return after Pico-only IOKit re-enumeration. Physical BOOTSEL requested. Do not attach this diagnostic Pico to the phone. WROVER retains normal UART bridge; no phone actions or other-device resets. Diagnostic process ended and its full-rig busy lock was released.
+**State at this record’s cutoff:** a later Mac-only substage diagnostic stopped servicing USB; original Pico image was not restored and physical BOOTSEL was requested. **Resolved in the follow-up:** operator supplied BOOTSEL; saved image restored/verified and disarmed PING passed. Subsequent bounded candidate tests also restored that saved image. WROVER retains normal UART bridge; no phone actions or other-device resets. Longer candidate qualification is still open.
 
 ## Measured steps, including negative results
 
