@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Deadline-aware receive passes matched Mac loads (PICO-DEADLINE-SERVICE-20261106)
+
+- **Ran:**750us receive-work guard around queued actions; matched RAM observer,0.3s and two3s all-UP loads;224 related tests and both builds pass.
+- **Result:**3s runs1,274/1,274 and1,272/1,272 submissions/completions,60+60 ACKs each; no Late/reset. Feed still581/593us: scheduling, not faster decode.500us lateness/10ms clock caps unchanged.
+- **Decision:** keep candidate; independent bridge/Pi then phone/video qualification next. Saved baseline restored/verified, normal ESP retained, lock released. Two short Mac passes are not phone/worst-case qualification. [Record](experiments/PICO-DEADLINE-SERVICE-20261106.md).
+
 ## 2026-11-06 — Packet handling crosses queued action deadlines (PICO-DEADLINE-SERVICE-20261106)
 
 - **Ran:** RAM-only packet-stage + pre-fault deadline observer,0.3s/3s Mac-only all-UP loads;223 related tests and both builds pass.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** recovered Claude's 39 XR1/Workshop attempts and reproduced trail progress; completed its 40-attempt interleaved 15/17.5 ms comparison, same routine and catch +30 ms, no phone logging.
 - **Result:** first run: no inferred flick gap 24/25 upright, gap 2/14. Interleaved comparison completed 40/40: 15 ms 9/20 upright (clean 7/7, gap 2/13); 17.5 ms 17/20 (clean 17/18, gap 0/2). Granted intervals verified; glow remains a proxy.
 - **Decision:** supersedes "visible delivery doesn't explain it". Keep 17.5 ms as a candidate; it also changes the flick from 6 samples to 4. Next isolate timing with identical command samples before changing live Model 2. Rig released; services loaded but configured for absent XR2. [Record](experiments/ESP32-FRAME-DELIVERY-20261104.md).
-
-## 2026-11-04 — Same commands, ~55% landings: the spread isn't delivery we can see (SCENE-ROUTINE-20261102)
-
-- **Ran:** the best plan (021 + 031's catch, catch +30 ms) by board playback on XR1: 4 sessions unlogged (6, 6, 10, 40 attempts) and 40 with bluetoothd logged; a flick sweep (−30…+30 ms). Per attempt: game frame repeats, pre-start and pop-time frames, routine start phase vs the game's frames, slipped reports.
-- **Result:** landings 6/6, 0/6, 9/10, 21/40, logged 22/40. The game's frame rate is steady (2.5–4% repeats, same for landed/failed); the scene before the start is identical (0.02 diff) and at pop indistinguishable; start phase vs frames and pop/flick slips don't predict landing (pop slip 4/9 vs 18/31). Phone and rig wall clocks wander ~100 ms over 15 min, so per-attempt slot phase can't be read from logs.
-- **Decision:** identical board commands land about half the time, and nothing in the visible delivery explains which; open-loop timing precision has hit diminishing returns. A closed-loop Model 2 that reacts to the board is the way to absorb it.

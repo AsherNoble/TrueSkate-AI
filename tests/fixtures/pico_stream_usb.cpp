@@ -128,6 +128,22 @@ static void reenumeration() {
   backend.poll_link(10000);assert(fake_usb::attach_count==1);
   assert(!backend.ready());connected();assert(backend.ready());
 }
+static void deadline_rx() {
+  init();connected();arm_plan();fake_usb::immediate=true;
+  assert(executor.next_action_us()==4000);
+  assert(receive_window(3249) && !receive_window(3250) && !receive_window(4001));
+  // Entire credited command plus reserved cancellation fits while RX is deferred.
+  for(unsigned i=0;i<209;++i)fake_uart::rx.push_back(0x55);
+  fake_usb::now=3250;loop();
+  assert(fake_uart::reads==0 && fake_uart::rx.size()==209 && fake_usb::submits==0);
+  fake_usb::now=3999;loop();assert(fake_uart::reads==0);
+  fake_usb::now=4000;loop();
+  assert(executor.armed() && executor.completed()[0].down && fake_usb::submits==1);
+  assert(executor.next_action_us()==10000 && fake_uart::reads==32 && fake_uart::rx.size()==177);
+  // Service still faults at unchanged cap if endpoint cannot take a due action.
+  fake_usb::ready=false;fake_usb::now=10501;loop();
+  assert(executor.fault()==pico_stream::Fault::Late && !executor.armed());
+}
 static void sketch_budgets() {
   init();connected();fake_usb::immediate=true;
   pico_link::Message hello{};hello.kind=pico_link::Type::Hello;hello.host_nonce=123;hello.seq=1;
@@ -274,6 +290,7 @@ int main(int argc,char** argv) {
   else if(test=="physical_profile") physical_profile();
   else if(test=="edge_at_limit") edge_limit(true);else if(test=="edge_past_limit") edge_limit(false);
   else if(test=="uart_overflow") uart_overflow();
+  else if(test=="deadline_rx") deadline_rx();
   else if(test=="cdc_telemetry") cdc_telemetry();
   else if(test=="timing_logic") timing_logic();
   else if(test=="usb_preemption") usb_preemption();else return 2;

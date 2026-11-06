@@ -1,9 +1,9 @@
 # Packet work crosses queued USB deadlines
 
 Question: which receive-to-service gap causes the remaining Mac-only Late faults?
-Result: two checked Late snapshots show packet handling across a queued action deadline; faults detect567us/515us late after639us/815us between executor services.
-Decision: byte budgets alone do not bound packet CPU time; test deadline-aware receive admission while retaining action times and500us/10ms gates.
-Next: defer RX near a queued action, keep executor/TX servicing, then matched0.3s/3s all-UP comparison and restore saved image.
+Result: two Late snapshots locate packet work crossing deadlines; deadline-aware RX then passes both3s loads with1,274/1,272 exact submission/completion pairs.
+Decision: keep deadline-aware receive scheduling as a candidate; preserve action times and500us/10ms gates. Do not replace Pico for a demonstrated scheduling problem.
+Next: qualify independent receipt transport (owned Pi when available) and later phone output/video coexistence; Mac-only all-UP passes do not establish those links.
 Link: Model2 → command processing → on-time Pico USB → reliable executed-action history.
 
 ## Direct measurements
@@ -27,6 +27,25 @@ Run1 last service was72us BEFORE the deadline, but the packet only began266us AF
 
 Short0.3s passes85/85; both longer runs stop Late, no watchdog reset. Saved image restored/verified/rebooted, normal ESP bridge unchanged and reservation released. Evidence: rig hardware-adapter/packet-detail-20261106/INDEX.md retains sources/binaries, full receipts, checked packet/timing/reset exports and restore logs.
 
-## Candidate next change
+## Deadline-aware receive candidate
 
 Use a receive-work guard before each byte, based on the next queued action and an explicit measured-work allowance; retain incoming bytes while near that deadline. Keep output/mailbox/link/TX service running. No sleep, busy wait for a packet, timestamp shift, merged obligation, dropped receipt or fault-limit change. The first allowance is an exploratory scheduling budget, not a proven worst-case CPU bound. Cancellation delay, RX headroom under one-credit command+reserved CANCEL, and service behavior must be tested before target comparison.
+
+
+The implemented allowance is750us, based on observed atomic feed peaks near600us including interrupts. Before EACH byte, the sketch checks the next queued action. Within750us before it, or while it is due, RX consumption pauses and executor/link/TX service keeps running. Bytes stay in the IRQ-fed256B ring; one credited189B command plus reserved20B CANCEL fits. After the obligation is serviced or faults, receive resumes. This is a measured exploratory allowance, not a proven worst-case bound or a new timing tolerance. Cancellation can also be deferred during that window; if output cannot complete, the unchanged500us cap still faults. No sleep/new buffer/receipt suppression.
+
+## Matched comparison
+
+Same source observer, UART bridge, native CDC receipt route,60Hz knots,20Hz reservations and500Hz local reports; only receive scheduling changes. All-UP Mac-only:
+
+| Run | Result | Submitted/complete | Clock width | Plan/reserve ACK |
+|---|---|---:|---:|---:|
+|0.3s smoke|pass|84/84|3808us|6/6|
+|3s1|pass|1274/1274|3767us|60/60|
+|3s2|pass|1272/1272|3826us|60/60|
+
+All end with explicit cancellation(fault1), no Late export and no watchdog reset. The2ms repeat setting is a minimum interval from actual submission, not a guarantee of500 completed reports/s. Service delays and explicit repeat omissions can reduce throughput; these runs average about425 completed reports/s, not1500 completions in3s. No raw maximum-rate telemetry qualification is inferred. No intended action was retimed/coalesced to pass. Atomic feed maxima581/593us, service345/348us and loop1369/1324us remain: the mechanism is avoiding receive work near actions, not demonstrating faster decoding. Two exploratory3s passes are not long-duration, arbitrary-load or phone qualification.
+
+224 Pico/execution-trace tests pass. New real-sketch test retains209 pending bytes near deadline, submits the admitted action at the original4000us, resumes bounded32B RX afterward and still faults at10501us for a10000us obligation. Already present gate, corruption, byte-budget and1,342-report reference tests pass. Normal build88,968B/30,176B globals; diagnostic91,304B/31,632B.
+
+Evidence: hardware-adapter/packet-deadline-rx-20261106 retains complete source/build/UF2, checked post-run frames, all receipts and restoration logs. Saved original Pico image restored/verified/rebooted; normal ESP UART bridge retained; no phone actions or other services changed; exclusive reservation released. Independent CH340 high-rate loss, Linux/Pi forwarding and actual phone/video behavior remain separate unqualified items.

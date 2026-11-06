@@ -28,6 +28,10 @@ static_assert(PICO_STREAM_CDC_TELEMETRY==0 || PICO_STREAM_CDC_TELEMETRY==1,
 namespace {
 constexpr unsigned kUartBaud=2000000; // full500Hz receipts do not fit115200
 constexpr std::size_t kRxBudget=32,kTxBudget=32;
+// Explore-only work allowance: measured atomic feed peaks~600us including IRQs.
+// Stop starting RX work750us before an action. This is NOT a lateness cap or
+// proven WCET; queued action times and500us fault gate remain unchanged.
+constexpr std::uint64_t kRxWorkGuardUs=750;
 bool usable_point(const pico_stream::Contact& c) {
   return !c.down || ((c.x>=1200 && c.y>=1200 && c.y<=9000) ||
                      (c.x<=1200 && c.y>=4650 && c.y<=9000));
@@ -83,6 +87,10 @@ int cdc_read_one() {
   restore_interrupts(irq);return value;
 }
 #endif
+bool receive_window(std::uint64_t now) {
+  const auto due=executor.next_action_us();
+  return !executor.armed() || !due || (now<due && due-now>kRxWorkGuardUs);
+}
 bool uart_overflowed() {
   // Core4.4.4 overflow() holds _fifoMutex outside _pumpFIFO's IRQ guard.
   // UART IRQ try-lock returns with a still-pending level interrupt if this
@@ -151,6 +159,9 @@ void loop() {
   if(uart_overflowed()) link.ingress_fault(time_us_64());
   pico_bench::progress(pico_bench::Progress::OverflowDone);
   for(std::size_t i=0;i<kRxBudget;++i) {
+    // Leave bytes in the256B IRQ-fed RX ring while executor service has priority.
+    // One credited189B command + reserved20B CANCEL fits without dropping bytes.
+    if(!receive_window(time_us_64())) break;
     pico_bench::progress(pico_bench::Progress::Available);
     const auto available=Serial1.available();
     pico_bench::progress(pico_bench::Progress::AvailableDone);
