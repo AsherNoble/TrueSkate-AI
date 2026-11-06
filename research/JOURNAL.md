@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-06 — Owned Pi offers UART/SWD; Xerxes needs Compute Module (XERXES-UTILITY-20261106)
+
+- **Ran:** manufacturer shop/docs/pinned KiCad wiring and official Pi UART,OTG,OpenOCD review; user reports likely bare Xerxes and full Pi(possibly3B+).
+- **Result:** carrier accepts CM4/CM5, not full Pi; exposed UART/USB verified in Rev2 schematic, shop USB description conflicts. Full3B+ can bridge GPIO UART/debug SWD but cannot USB gadget. No physical model/runtime verified.
+- **Decision:** confirm/try existing full Pi before buying a module; preserve Pico phone output, qualify UART/clock first. Wired phone video and Mac NIC/LAN still separate. No rig/spend changes. [Record](experiments/XERXES-UTILITY-20261106.md).
+
 ## 2026-11-06 — UART overflow IRQ gap localized; first3s pass after guard (PICO-UART-OVERFLOW-20261106)
 
 - **Ran:** retained foreground marker/reset capture, installed4.4.4 UART-source audit, focused UART0 IRQ exclusion around overflow;223 related tests and both builds pass.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** phone-side logs per process (pymobiledevice3 `syslog live --pid`: bluetoothd, BTLEServer, backboardd) during board-played ramps and no-touch slot sweeps on XR1; slow ramps with a decoded glow edge; Codex's candidate firmware (CANCEL fix, TLOG) plus `TXP`/`CONN` commands (branch codex/latency-predictability).
 - **Result:** every report arrives; each waits for the next 15.000 ms slot (wait 0–15 ms, fixed for seconds: board and phone clocks agree to <60 ppm). 3–8% of reports slip one slot (+15 ms) at random (not phase-, power- (−12/+9 dBm) or latency- (0/4) dependent; rate varies by run). Phone adds ~5 ms to backboardd. The game's glow fades in (~100–200 ms), so glow onset is not touch arrival; moving reports show a steady delay consistent to ~±4 ms across ramps. backboardd debug logging slows the game ~1 s and even bluetoothd-only logging adds ~10 ms: no phone logging while timing matters. iOS refuses 11.25 ms; re-requesting latency 0 is accepted.
 - **Decision:** remaining unpredictability = slot phase + random slips. Testing whether a one-slot slip changes a known-good kickflip (021 + 031's catch) before building slot-locked delivery.
-
-## 2026-11-04 — The game looks deterministic; the trick follows small input differences (SCENE-ROUTINE-20261102)
-
-- **Ran:** the ESP32 now plays a queued gesture on its own clock (Q/RUN, 15 ms step, 0.3 s warm-up; `LiveTouch.play`). Same pop 29× on XR1 after reset + settle, 6 no-touch controls; tricks read by eye (the trick reader invented combos at 414×896).
-- **Result:** board timing exact (<0.1 ms late), but touch onset sd still 13.6 ms and 8/29 pops' glow stalls 2 frames then jumps (later phone logs: that is how the game draws a new touch, not late delivery). Outcomes: nothing 16, OLLIE 5, FAKIE OLLIE 4, FS POP SHOVE-IT 2 landed / 2 failed. The 10 closest-input pairs got the same trick 9/10 (chance 34%); 3 of the 4 FAKIE OLLIEs and both failed shove-its were stall pops, while smooth pops gave nothing or OLLIE. No sign of engine noise: the trick follows what differs in the received touch, still unidentified.
-- **Decision:** treat True Skate as deterministic enough; the remaining spread is delivery. Playback steps of 20/30 ms (off the 15 ms slot) didn't help onset (sd 10.8/15.2 vs 11.0 ms; they also cut the pop's last samples, so their path timings don't count), so 15 ms stays; that's near the slot + frame floor (~6.5 ms). Next: move live Model 2 to board playback so rig load stops moving its timing.
