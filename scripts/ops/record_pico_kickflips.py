@@ -10,6 +10,7 @@ Run it through scripts/ops/gui_run so the player keeps precise timers.
 """
 import argparse
 import base64
+import contextlib
 import json
 from pathlib import Path
 import socket
@@ -83,32 +84,12 @@ def write_clip(frames, path):
             'size': [width, height], 'longest_gap_ms': round(max(gaps) * 1000)}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--port', required=True, help='Debug Probe UART serial device')
-    parser.add_argument('--baud', type=int, choices=(1000000, 2000000), default=2000000)
-    parser.add_argument('--phases', default='0', help='one attempt per listed phase in ms')
-    parser.add_argument('--tunnel-python', required=True, help='Python 3.13 with pymobiledevice3')
-    parser.add_argument('--player', type=Path,
-                        default=Path(__file__).with_name('play_pico_kickflip.py'))
-    parser.add_argument('--judge-seconds', type=float, default=5.)
-    parser.add_argument('--phone-ip', help="XR2's IPv4 address when its name does not resolve")
-    parser.add_argument('--neutral-seconds', type=float, default=0.)
-    parser.add_argument('--setup-only', action='store_true', help='tunnel, WDA and a screenshot')
-    args = parser.parse_args()
-    args.out.mkdir(parents=True, exist_ok=False)
-    log = (args.out / 'events.jsonl').open('a')
-
-    def event(event_name, **details):
-        row = {'event': event_name, 't': round(time.time(), 3), **details}
-        log.write(json.dumps(row) + '\n')
-        log.flush()
-        print(json.dumps(row), flush=True)
-
+@contextlib.contextmanager
+def phone_session(out, tunnel_python, phone_ip, event):
+    """Wi-Fi tunnel, installed WDA runner and True Skate in the foreground; yields (ready, phone, base)."""
     tunnel = wda = None
     try:
-        tunnel = subprocess.Popen(['sudo', '-n', WRAPPER, *([args.phone_ip] if args.phone_ip else [])], stdin=subprocess.PIPE,
+        tunnel = subprocess.Popen(['sudo', '-n', WRAPPER, *([phone_ip] if phone_ip else [])], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         ready = None
         for line in tunnel.stdout:
@@ -132,9 +113,9 @@ def main():
 
         if not wda_ready():
             wda = subprocess.Popen(
-                [args.tunnel_python, '-m', 'pymobiledevice3', 'developer', 'dvt', 'xcuitest', RUNNER,
+                [tunnel_python, '-m', 'pymobiledevice3', 'developer', 'dvt', 'xcuitest', RUNNER,
                  '--rsd', ready['address'], str(ready['rsd_port'])],
-                stdout=(args.out / 'wda.log').open('w'), stderr=subprocess.STDOUT)
+                stdout=(out / 'wda.log').open('w'), stderr=subprocess.STDOUT)
             deadline = time.monotonic() + 90
             while not wda_ready():
                 if wda.poll() is not None or time.monotonic() > deadline:
@@ -147,48 +128,11 @@ def main():
             http(base + '/wda/apps/activate', {'bundleId': GAME})
             time.sleep(4)
         active = http(phone + '/wda/activeAppInfo')['value']['bundleId']
-        (args.out / 'before.png').write_bytes(
-            base64.b64decode(http(phone + '/screenshot')['value']))
+        (out / 'before.png').write_bytes(base64.b64decode(http(phone + '/screenshot')['value']))
         event('foreground', bundle=active)
         if active != GAME:
             raise RuntimeError('True Skate is not in the foreground; no touches sent')
-        if args.setup_only:
-            return 0
-        http(base + '/appium/settings', {'settings': {
-            'mjpegServerFramerate': 30, 'mjpegScalingFactor': 50,
-            'mjpegServerScreenshotQuality': 40}})
-        for index, phase in enumerate(args.phases.split(), 1):
-            if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME:
-                raise RuntimeError('True Skate left the foreground; stopping')
-            name = f'attempt-{index:02d}-phase-{phase}'
-            video = Mjpeg(ready['host'])
-            video.start()
-            time.sleep(.5)
-            if len(video.frames) < 2 or video.error:
-                video.stop.set()
-                video.join(timeout=5)
-                raise RuntimeError('no live video; no touches sent')
-            mode_args = (['--neutral-seconds', str(args.neutral_seconds)]
-                         if args.neutral_seconds else ['--reset'])
-            player = subprocess.run(
-                [sys.executable, str(args.player), '--port', args.port, '--baud', str(args.baud), '--phase-ms', phase,
-                 *mode_args, '--evidence-output', str(args.out / f'{name}.receipts.json')],
-                capture_output=True, text=True, timeout=40)
-            (args.out / f'{name}.player.stdout').write_text(player.stdout)
-            (args.out / f'{name}.player.stderr').write_text(player.stderr)
-            time.sleep(args.judge_seconds)
-            video.stop.set()
-            video.join(timeout=5)
-            clip = write_clip(video.frames, args.out / f'{name}.mp4')
-            summary = player.stdout.strip().splitlines()[-1] if player.stdout.strip() else '{}'
-            event('attempt', name=name, player=json.loads(summary), clip=clip,
-                  video_error=video.error)
-            if player.returncode:
-                raise RuntimeError('player failed; stopping the batch')
-        return 0
-    except Exception as exc:
-        event('stopped', error=f'{type(exc).__name__}: {exc}')
-        return 1
+        yield ready, phone, base
     finally:
         if wda is not None:
             wda.terminate()
@@ -202,6 +146,71 @@ def main():
                 tunnel.wait(timeout=15)
             except Exception:
                 pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--port', required=True, help='Debug Probe UART serial device')
+    parser.add_argument('--baud', type=int, choices=(1000000, 2000000), default=2000000)
+    parser.add_argument('--phases', default='0', help='one attempt per listed phase in ms')
+    parser.add_argument('--tunnel-python', required=True, help='Python 3.13 with pymobiledevice3')
+    parser.add_argument('--player', type=Path,
+                        default=Path(__file__).with_name('play_pico_kickflip.py'))
+    parser.add_argument('--judge-seconds', type=float, default=5.)
+    parser.add_argument('--phone-ip', help="XR2's IPv4 address when its name does not resolve")
+    parser.add_argument('--neutral-seconds', type=float, default=0.)
+    parser.add_argument('--setup-only', action='store_true', help='tunnel, WDA and a screenshot')
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=False)
+    log = (args.out / 'events.jsonl').open('a')
+
+    def event(event_name, **details):
+        row = {'event': event_name, 't': round(time.time(), 3), **details}
+        log.write(json.dumps(row) + '\n')
+        log.flush()
+        print(json.dumps(row), flush=True)
+
+    try:
+        with phone_session(args.out, args.tunnel_python, args.phone_ip, event) as (ready, phone, base):
+            if args.setup_only:
+                return 0
+            http(base + '/appium/settings', {'settings': {
+                'mjpegServerFramerate': 30, 'mjpegScalingFactor': 50,
+                'mjpegServerScreenshotQuality': 40}})
+            for index, phase in enumerate(args.phases.split(), 1):
+                if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME:
+                    raise RuntimeError('True Skate left the foreground; stopping')
+                name = f'attempt-{index:02d}-phase-{phase}'
+                video = Mjpeg(ready['host'])
+                video.start()
+                time.sleep(.5)
+                if len(video.frames) < 2 or video.error:
+                    video.stop.set()
+                    video.join(timeout=5)
+                    raise RuntimeError('no live video; no touches sent')
+                mode_args = (['--neutral-seconds', str(args.neutral_seconds)]
+                             if args.neutral_seconds else ['--reset'])
+                player = subprocess.run(
+                    [sys.executable, str(args.player), '--port', args.port, '--baud', str(args.baud), '--phase-ms', phase,
+                     *mode_args, '--evidence-output', str(args.out / f'{name}.receipts.json')],
+                    capture_output=True, text=True, timeout=40)
+                (args.out / f'{name}.player.stdout').write_text(player.stdout)
+                (args.out / f'{name}.player.stderr').write_text(player.stderr)
+                time.sleep(args.judge_seconds)
+                video.stop.set()
+                video.join(timeout=5)
+                clip = write_clip(video.frames, args.out / f'{name}.mp4')
+                summary = player.stdout.strip().splitlines()[-1] if player.stdout.strip() else '{}'
+                event('attempt', name=name, player=json.loads(summary), clip=clip,
+                      video_error=video.error)
+                if player.returncode:
+                    raise RuntimeError('player failed; stopping the batch')
+            return 0
+    except Exception as exc:
+        event('stopped', error=f'{type(exc).__name__}: {exc}')
+        return 1
+    finally:
         event('finished')
 
 
