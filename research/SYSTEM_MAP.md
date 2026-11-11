@@ -14,7 +14,7 @@ Updated 2026-11-11. The loop, blocker and next decision; links support numbers, 
    touch states (two fingers plus spin), timed to land ~170 ms ahead.
 4. An **executor** plays the touches. Current live Model 2 uses ESP32 Bluetooth
    with Mac USB video. **Pico USB leads for fixed replay**, but rig command ingress
-   has UART/HID candidates (347 related checks; deadline-aware RX passes two3s Mac loads); Debug Probe replaces the lossy CH340 link. Wi-Fi WDA video now works beside Pico 2, and the streamed kickflip routine completes at 1 Mbaud (4/4 sent in full; 2M lost receipt bytes under gameplay); the first 2M attempt was judged a landed kickflip without its catch, the 1 Mbaud clips await review (11 Nov journal). The hand is built in the hardware repo.
+   has UART/HID candidates (347 related checks; deadline-aware RX passes two3s Mac loads); Debug Probe replaces the lossy CH340 link. Wi-Fi WDA video now works beside Pico 2, and the streamed kickflip routine completes at 1 Mbaud (4/4 sent in full; 2M lost receipt bytes under gameplay); the operator judged all four visible streamed attempts landed kickflips (11 Nov journal). Next: Model 2 live through this path. The hand is built in the hardware repo.
 5. **Outcome:** did the intended trick land?
 
 Model 1 learns from self-labelled data: the executor plays random gestures, the phone records video, and the known gesture becomes the label.

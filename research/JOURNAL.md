@@ -10,7 +10,8 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran:** Pico 2 on XR2, Debug Probe UART, Wi-Fi WDA video running. At 2M a second gameplay attempt again lost bytes at a receipt boundary (five bytes across two frames); three 10 s no-touch loads at 2M had passed. Rebuilt at 1 Mbaud (full receipts need ~85 of 100 KB/s): three 10 s no-touch loads, then four attempts (one reset tap, routine at 0/4/8/12 ms against the 60 Hz grid).
 - **Result:** 1 Mbaud: 3/3 loads and 4/4 attempts complete, submissions = completions (3,969–3,972), all seven gestures sent. The flick as sent is 62 ms (x 0.60–0.62 → 0.78–0.79) at 0/4 ms and 80 ms (x 0.58–0.59 → 0.81–0.82) at 8/12 ms; reference 78 ms, 0.56 → 0.83. Clips ~26 fps; attempt 1's clip is 5 s with a 1.4 s gap.
-- **Decision:** keep 1 Mbaud for phone runs; the 2M loss under gameplay plus video is unexplained (probe buffering suspected, not shown). Outcomes are the operator's: clips are in the review viewer, laptop `PICO-PROBE-LINK-20261111/streamed-four-phases-1m/`.
+- **Operator review** ([export](evidence/PICO-PROBE-LINK-20261111/review-1m.json)): attempts 2–4 each show three pushes and a landed kickflip with the catch; 2 (4 ms) clean, 3 and 4 (8/12 ms) labelled HARD FLIP by the game, which the operator disputes; 3 "a bit wonky". Attempt 1's short clip shows only the reset.
+- **Decision:** 60 Hz states through the Pico land the kickflip, so no firmware in-filling for now; keep 1 Mbaud (the 2M loss under gameplay plus video is unexplained). Next: Model 2's live output through this path.
 
 ## 2026-11-11 — Pico phone replay reaches recording; receipt corruption stops first attempt (PICO-PROBE-LINK-20261111)
 
