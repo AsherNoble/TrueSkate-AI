@@ -6,6 +6,13 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-11 — Model 2 plays live through the Pico from Wi-Fi frames (MODEL2-PICO-LIVE-20261111)
+
+- **Ran:** `scripts/model2/play_plan_pico.py`: the BLE player's closed loop with WDA's MJPEG stream over Wi-Fi as its frames and the Pico 2 (1 Mbaud, plans queued 60 ms ahead) as its touches; plan-08, 3 episodes of 6 s, one reset tap each. The model is fed its own planned states, not the Pico's receipts.
+- **Result:** 3/3 episodes ran to the end with clean cancels, every report completed, no rejected plans; 79–90 planned touch frames each, touch glow seen. Frames arrive at ~30 fps (59–61% of 60 Hz ticks repeat a frame) and a touch shows up in them ~200 ms after it is sent (six test pushes, 174–209 ms), so every plan lands roughly 100 ms after its first state was due. Inference 36–38 ms a decision.
+- **Fixes on the way:** a 35 ms queue lead got plans rejected (replies wait behind receipts at 1 Mbaud); a Python full collection stalled the Pico thread 62 ms and tripped its 100 ms watchdog (collection now off during an episode).
+- **Decision:** the whole loop now runs on the phone. The frame delay is the weak link, and it is WDA's screen capture, not the network (ping ~20 ms). Operator review of the clips pending; laptop `MODEL2-PICO-LIVE-20261111/plan08-run-4/`.
+
 ## 2026-11-11 — Streamed kickflip routine completes on XR2 at 1 Mbaud (PICO-PROBE-LINK-20261111)
 
 - **Ran:** Pico 2 on XR2, Debug Probe UART, Wi-Fi WDA video running. At 2M a second gameplay attempt again lost bytes at a receipt boundary (five bytes across two frames); three 10 s no-touch loads at 2M had passed. Rebuilt at 1 Mbaud (full receipts need ~85 of 100 KB/s): three 10 s no-touch loads, then four attempts (one reset tap, routine at 0/4/8/12 ms against the 60 Hz grid).
@@ -180,9 +187,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:**150 offline checks, both target builds, full flash backups, verified uploads and bounded all-UP/disarmed Mac-host probes via operator-wired WROVER; no phone downs.
 - **Result:** bidirectional link/ARM works; first neutral run stops on corrupt receipt. Disarmed bursts lose16B reply tails. UART2 threshold120→16 did not fix it; USB-only echo8/8 exact; UART error callbacks report0.
 - **Decision:** normal bridge restored, Pico unarmed on Mac, live integration held. Next boundary byte counters/checksums, not gesture/baud tuning. [Record](experiments/PICO-STREAM-ADAPTER-20261105.md).
-
-## 2026-11-05 — Offline Pico queue and truthful execution history pass integration (MODEL2-EXECUTION-CONTRACT-20261105)
-
-- **Ran:** user-approved offline Python/C++ packet→receiver→queue→USB-backend→history prototype and unchanged replay reference; no rig/flash/training/spend.
-- **Result:**90 prototype +49 existing checks pass; all1,342 unshifted replay reports match bytes/ID/time,6 presses/6 last-position lifts. Faults invalidate context; stale/late plans cannot trim or rewrite submitted history.
-- **Decision:** preserve prototype, leave live player/checkpoints/replay intact. Next physical UART/HID binding with ARM/clock/receipts, then propose a bounded bench. [Record](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md).

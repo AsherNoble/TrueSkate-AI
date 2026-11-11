@@ -12,6 +12,7 @@ Run through scripts/ops/gui_run.
 """
 import argparse
 from collections import deque
+import gc
 from dataclasses import asdict
 import importlib.util
 import json
@@ -108,6 +109,7 @@ class PicoStream(threading.Thread):
         self.host = HostSession(capacity=capacity)
         self.armed, self.stop_event, self.error = threading.Event(), threading.Event(), None
         self.reset_until = 0.
+        self.error_at = None
         self.refusals = self.rejected = self.plans = 0
         self.origin = None
         self.sent = {}
@@ -206,14 +208,14 @@ class PicoStream(threading.Thread):
                             motion.Type.RESERVE, host.session, seq,
                             expected_revision=host.revision, frozen_tick=boundary)))
                         pending = 'RESERVE'
-                        next_plan = now + 33_000
+                        next_plan = now + 25_000
                 if cancelled and host.phase == 'cancelled' and not outgoing:
                     drained_at = drained_at or now
                     if now - drained_at > 60_000:
                         break
                 time.sleep(.0005)
         except Exception as exc:
-            self.error = exc
+            self.error, self.error_at = exc, time.monotonic()
             cancel = host.cancel_packet()
             if cancel:
                 try:
@@ -242,6 +244,10 @@ class PicoStream(threading.Thread):
 
 
 def open_stream(port, state_fn, lead_us):
+    time.sleep(.25)                  # let the previous session's last replies arrive, then drop them
+    port.reset_input_buffer()
+    gc.collect()
+    gc.disable()                     # a full collection stalled the Pico thread for 62 ms and tripped its 100 ms watchdog
     stream = PicoStream(port, state_fn, lead_us=lead_us)
     stream.start()
     if not stream.armed.wait(5):
@@ -253,6 +259,7 @@ def open_stream(port, state_fn, lead_us):
 def close_stream(stream):
     stream.stop_event.set()
     stream.join(3)
+    gc.enable()
     return stream.summary()
 
 
@@ -274,12 +281,15 @@ def stream_stats(reader, seconds=3.):
                 median_gap_ms=round(float(np.median(gaps)) * 1000, 1) if gaps else None)
 
 
-def measure(port, reader, live, lead_us, taps, event):
-    """Short presses in the play area; delay = planned press time -> first frame with touch glow."""
+def measure(port, reader, live, lead_us, taps, event, out):
+    """Short pushes in the play area; delay = planned touch-down time -> first frame with touch glow."""
     press = {'from': 0., 'to': 0.}
 
     def state(at):
-        return (1, .78, .27, 0, 0, 0, 0) if press['from'] <= at < press['to'] else UP_ROW
+        if not press['from'] <= at < press['to']:
+            return UP_ROW
+        f = (at - press['from']) / (press['to'] - press['from'])
+        return (1, .80, .27 + .40 * f, 0, 0, 0, 0)
 
     stream = open_stream(port, state, lead_us)
     delays = []
@@ -287,18 +297,18 @@ def measure(port, reader, live, lead_us, taps, event):
         for index in range(taps):
             time.sleep(1.5)
             start = time.monotonic() + lead_us / 1e6 + .1
-            press.update({'from': start, 'to': start + .13})
-            seen = None
-            while time.monotonic() < start + 1.:
-                for frame in reader.since(start - .05):
-                    if live.glow_pixels(frame[2]) > 15:
-                        seen = frame[0]
-                        break
-                if seen:
-                    break
-                time.sleep(.005)
+            press.update({'from': start, 'to': start + .15})
+            time.sleep(lead_us / 1e6 + .1 + .8)
+            frames = reader.since(start - .1)
+            glow = [live.glow_pixels(f[2]) for f in frames]
+            base = max(glow[:2], default=0)
+            seen = next((f[0] for f, g in zip(frames, glow) if g > base + 15), None)
             delays.append(None if seen is None else round((seen - start) * 1000, 1))
-            event('press', index=index, delay_ms=delays[-1])
+            event('press', index=index, delay_ms=delays[-1], glow_before=base, glow_max=max(glow, default=0),
+                  frames=len(frames))
+            if index == 0 and frames:
+                best = frames[int(np.argmax(glow))][2]
+                cv2.imwrite(str(out / 'press-0-max-glow.jpg'), cv2.cvtColor(best, cv2.COLOR_RGB2BGR))
     finally:
         summary = close_stream(stream)
     good = [d for d in delays if d is not None]
@@ -327,6 +337,8 @@ def main():
     if not args.measure and not args.checkpoint:
         parser.error('--checkpoint required unless --measure')
     import serial
+    import sys
+    sys.setswitchinterval(.001)      # let the Pico thread in between the planner's Python steps
     record = load_script('ops/record_pico_kickflips.py')
     live = load_script('model2/play_chunk_live.py')
     from trueskate_ai.model2.live_guard import gameplay_visible
@@ -376,7 +388,7 @@ def main():
                 cv2.imwrite(str(args.out / 'not-visible.jpg'), cv2.cvtColor(reader.latest()[2], cv2.COLOR_RGB2BGR))
                 raise RuntimeError('True Skate gameplay not on screen; no touches sent')
             if args.measure:
-                summary['measure'] = measure(port, reader, live, lead_us, args.measure, event)
+                summary['measure'] = measure(port, reader, live, lead_us, args.measure, event, args.out)
                 event('measured', **{k: v for k, v in summary['measure'].items()})
                 return 0
             for episode in range(args.episodes):
@@ -390,7 +402,7 @@ def main():
                     return (*fingers[0], *fingers[1], int(spin))
 
                 stream = open_stream(port, state, lead_us)
-                stop_reason = None
+                stop_reason, played_until = None, time.monotonic()
                 frames, late, glow, planned_down, ticks = [], 0, 0, 0, []
                 try:
                     stream.reset_tap()
@@ -431,6 +443,7 @@ def main():
                             stop_reason = f'no touch glow on {planned_down} planned touch frames'
                         if stop_reason:
                             break
+                    played_until = time.monotonic()
                     playing['on'] = False
                     tail = time.monotonic()
                     while time.monotonic() - tail < 2.5:      # keep filming the outcome
@@ -449,10 +462,11 @@ def main():
                            decisions=len(player.decisions), repeated_frame_share=round(1 - unique / max(len(frames), 1), 2),
                            planned_down_frames=int(planned_down), glow_frames=int(glow),
                            infer_ms_p50=float(np.median(infer)) if infer else None,
-                           infer_ms_max=max(infer, default=None), stop_reason=stop_reason, pico=pico)
+                           infer_ms_max=max(infer, default=None), stop_reason=stop_reason, pico=pico,
+                           pico_stopped_after_play_s=None if stream.error_at is None else round(stream.error_at - played_until, 2))
                 summary['episodes'].append(row)
                 event('episode', **row)
-                if stop_reason or pico['error']:
+                if stop_reason:
                     break
             return 0
     except Exception as exc:
