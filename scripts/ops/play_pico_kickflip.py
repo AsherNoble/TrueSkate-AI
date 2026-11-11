@@ -4,8 +4,8 @@
 The routine is tests/fixtures/pico_replay_reference.ino (20/20 upright on XR2 as
 a fixed 2 ms replay). Here it is sampled on the 60 Hz policy grid and sent as
 ordinary RESERVE/REPLACE plans, the way Model 2 output would arrive. One fresh
-session per attempt. With --reset it first taps the reset icon twice and lets the
-skater settle, as the reference did; the firmware allows exactly that one control.
+session per attempt. With --reset it first taps the reset icon once and lets the
+skater settle; the firmware allows exactly that one control.
 On the rig, launch through scripts/ops/gui_run.
 """
 import argparse
@@ -34,8 +34,8 @@ ROUTINE = (
 )
 NEUTRAL_KNOT = motion.Knot(0, (0,) * 6)
 RESET_KNOT = motion.Knot(1, (5000, 692, 0, 0, 0, 0))   # icon centre, 207/414 by 62/896
-# The reference's reset: tap 100 ms, wait 300 ms, tap 100 ms, settle 5.5 s.
-RESET_KNOTS = (RESET_KNOT,) * 6 + (NEUTRAL_KNOT,) * 18 + (RESET_KNOT,) * 6 + (NEUTRAL_KNOT,) * 330
+# One 100 ms tap, then the reference's 5.5 s settle.
+RESET_KNOTS = (RESET_KNOT,) * 6 + (NEUTRAL_KNOT,) * 330
 
 
 def position(ms):
@@ -203,7 +203,7 @@ def main():
     parser.add_argument('--port', required=True, help='Debug Probe UART serial device')
     parser.add_argument('--phase-ms', type=float, default=0.,
                         help='shift the routine against the 60 Hz grid, 0 to 16.6 ms')
-    parser.add_argument('--reset', action='store_true', help='tap reset twice and settle first')
+    parser.add_argument('--reset', action='store_true', help='tap reset once and settle first')
     parser.add_argument('--evidence-output')
     args = parser.parse_args()
     import serial  # staged beside the rig's environment; not needed by the offline tests
