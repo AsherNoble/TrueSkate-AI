@@ -6,11 +6,17 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-11 — Streamed kickflip routine completes on XR2 at 1 Mbaud (PICO-PROBE-LINK-20261111)
+
+- **Ran:** Pico 2 on XR2, Debug Probe UART, Wi-Fi WDA video running. At 2M a second gameplay attempt again lost bytes at a receipt boundary (five bytes across two frames); three 10 s no-touch loads at 2M had passed. Rebuilt at 1 Mbaud (full receipts need ~85 of 100 KB/s): three 10 s no-touch loads, then four attempts (one reset tap, routine at 0/4/8/12 ms against the 60 Hz grid).
+- **Result:** 1 Mbaud: 3/3 loads and 4/4 attempts complete, submissions = completions (3,969–3,972), all seven gestures sent. The flick as sent is 62 ms (x 0.60–0.62 → 0.78–0.79) at 0/4 ms and 80 ms (x 0.58–0.59 → 0.81–0.82) at 8/12 ms; reference 78 ms, 0.56 → 0.83. Clips ~26 fps; attempt 1's clip is 5 s with a 1.4 s gap.
+- **Decision:** keep 1 Mbaud for phone runs; the 2M loss under gameplay plus video is unexplained (probe buffering suspected, not shown). Outcomes are the operator's: clips are in the review viewer, laptop `PICO-PROBE-LINK-20261111/streamed-four-phases-1m/`.
+
 ## 2026-11-11 — Pico phone replay reaches recording; receipt corruption stops first attempt (PICO-PROBE-LINK-20261111)
 
 - **Ran:** refreshed XR2 RemotePairing over trusted USB; Wi-Fi tunnel then worked with Pico 2 attached. WDA initially refused its signature/trust, then launched after the operator's phone-side check.
-- **Result:** Workshop foreground verified. Four-phase batch stopped in attempt 1 (phase 0): 6,921 retained receipt events, then corrupt/oversized receive frame. One MP4 saved; no outcome judgement. Console logging also crashed on a duplicate `name` argument.
-- **Decision:** fix logging, retain player stdout/stderr, and review the saved clip before more touches. Added the existing kickflip viewer for standalone streamed clips. Evidence on rig and laptop: `PICO-PROBE-LINK-20261111/streamed-four-phases/`; operator review pending.
+- **Result:** Workshop foreground verified. Four-phase batch stopped in attempt 1 (phase 0): 6,921 retained receipt events, then corrupt/oversized receive frame. One MP4 saved; operator later judged three pushes then a kickflip landing upright, with the catch absent. Console logging also crashed on a duplicate `name` argument.
+- **Decision:** fix logging, retain player stdout/stderr, and review the saved clip before more touches. Added the existing kickflip viewer for standalone streamed clips. Evidence on rig and laptop: `PICO-PROBE-LINK-20261111/streamed-four-phases/`; [export](evidence/PICO-PROBE-LINK-20261111/initial-review.json).
 
 ## 2026-11-11 — Debug Probe fixes the Mac↔Pico command link (PICO-PROBE-LINK-20261111)
 
@@ -179,10 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** user-approved offline Python/C++ packet→receiver→queue→USB-backend→history prototype and unchanged replay reference; no rig/flash/training/spend.
 - **Result:**90 prototype +49 existing checks pass; all1,342 unshifted replay reports match bytes/ID/time,6 presses/6 last-position lifts. Faults invalidate context; stale/late plans cannot trim or rewrite submitted history.
 - **Decision:** preserve prototype, leave live player/checkpoints/replay intact. Next physical UART/HID binding with ARM/clock/receipts, then propose a bounded bench. [Record](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md).
-
-## 2026-11-05 — Model2 execution/history audit identifies work independent of Ethernet parts (MODEL2-EXECUTION-CONTRACT-20261105)
-
-- **Ran:** actual player/runner/flow source audit, unchanged Timeline synthetic replacement probe and retained live14/15 timing recalculation; no model or rig actions.
-- **Result:** live12 means12 new states after10-prefix; current160ms compensation leaves23.333ms ideal first-state budget versus35.149ms inferencep95 (1214logs). Source identities are overwritten; mutable forecast can disagree with sender-selected history. Not a measured phone failure.
-- **Decision:** propose0.5–1 offline day queue/trace/ledger and fault checks before Pico streaming; preserve checkpoints/replay and held lead changes, no spend. [Record](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md).
-
