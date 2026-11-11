@@ -92,6 +92,7 @@ def main():
     parser.add_argument('--player', type=Path,
                         default=Path(__file__).with_name('play_pico_kickflip.py'))
     parser.add_argument('--judge-seconds', type=float, default=5.)
+    parser.add_argument('--phone-ip', help="XR2's IPv4 address when its name does not resolve")
     parser.add_argument('--setup-only', action='store_true', help='tunnel, WDA and a screenshot')
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
@@ -105,7 +106,7 @@ def main():
 
     tunnel = wda = None
     try:
-        tunnel = subprocess.Popen(['sudo', '-n', WRAPPER], stdin=subprocess.PIPE,
+        tunnel = subprocess.Popen(['sudo', '-n', WRAPPER, *([args.phone_ip] if args.phone_ip else [])], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         ready = None
         for line in tunnel.stdout:
