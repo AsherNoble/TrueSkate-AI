@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-11 — Debug Probe fixes the Mac↔Pico command link (PICO-PROBE-LINK-20261111)
+
+- **Ran:** Debug Probe UART in place of the WROVER/CH340, old RP2040 Pico on the rig hub (not on a phone), 2M baud, no contacts down. Disarmed ping bursts, then normal-receipt neutral loads from the desktop session with the current `pico_stream` build (byte-identical to the 6 Nov deadline-aware build).
+- **Result:** 4-ping bursts 149/150 exact (the one miss was a missing challenge straight after a deliberate 32-ping overflow), 8-ping 20/20, read-pause 20/20, 5×320 paced pings exact; CH340 gave 21 valid/6 damaged. Ten 3 s loads all pass: 1272–1274 submissions = completions each, clock width 3.3–4.3 ms. 16/32-ping bursts still drop at the Pico's 256 B buffer (by design; credits prevent them). The older flashed image disarmed under the same load.
+- **Decision:** the probe is the command link; WROVER retired from this path. Next: streamed kickflip on XR2 against the 20/20 fixed replay. Pico 2 (RP2350) build compiles, not yet flashed. Evidence: rig `PICO-PROBE-LINK-20261111/INDEX.md`.
+
 ## 2026-11-06 — Correct two-phone scope: collection, not dual inference (XERXES-UTILITY-20261106)
 
 - **Ran:** operator clarification applied to hardware/system notes; previous dual-Model2 interpretation was agent error. No rig actions.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** operator port-layout clarification and current USB-A UE300 manufacturer/retailer check.
 - **Result:** Mac has two USB-C ports: charging and CHU810 upstream. Previous UE300C buy recommendation did not fit. UE300 USB-A can connect via CHU810; listedA$19, stock varies.
 - **Decision:** replace Mac-side recommendation with USB-A UE300; preserve charging/hub, update parts/map. Modular subtotalA$67 before shipping; compact dual-USB optionA$38 plus Lightning adapter/shipping. No purchase.
-
-## 2026-11-05 — Existing hub identified: CHU810 belongs to rig; separate phone hub needed (XR2-WIRED-VIDEO-20261105)
-
-- **Ran:** searched current/archived journals and research records; checked exact manufacturer specs and current retailer pages/product data.
-- **Result:** HID-USB records Simplecom CHU81010-port48W data hub, upstream reserved for rig, Ethernet cables already owned. Prior spare-hub assumption was wrong. A1277refurb19 + UE300C22 + poweredCH345C29 = A$70 before shipping.
-- **Decision:** keep CHU810 on rig; separate phone hub or tested dual-USB Lightning adapter. Operator links resolved: Sharllen integrated Ethernet/USB/HDMI, WASRUYI dual-USB+charge. Simultaneous Pico/Ethernet untested; no purchase. [Parts](experiments/XR2-WIRED-PARTS-20261105.md).
