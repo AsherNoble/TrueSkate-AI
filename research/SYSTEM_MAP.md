@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-11-06. The loop, blocker and next decision; links support numbers, `[unsure]` marks unchecked findings, and unmerged work is named.
+Updated 2026-11-11. The loop, blocker and next decision; links support numbers, `[unsure]` marks unchecked findings, and unmerged work is named.
 
 **North star: by 2026-11-20, a working whole project, even a crap one** (set 2026-10-16): Model 2 plays live and the intended trick lands through WDA or the hand.
 
@@ -14,7 +14,7 @@ Updated 2026-11-06. The loop, blocker and next decision; links support numbers, 
    touch states (two fingers plus spin), timed to land ~170 ms ahead.
 4. An **executor** plays the touches. Current live Model 2 uses ESP32 Bluetooth
    with Mac USB video. **Pico USB leads for fixed replay**, but rig command ingress
-   has UART/HID candidates (347 related checks; deadline-aware RX passes two3s Mac loads); high-rate CH340→Mac receipt loss and coexisting video still block live use. The hand is built in the hardware repo.
+   has UART/HID candidates (347 related checks; deadline-aware RX passes two3s Mac loads); Debug Probe replaces the lossy CH340 link. Wi-Fi WDA video now works beside Pico 2, but the first streamed phone attempt stopped on receipt corruption; operator review is pending (11 Nov journal). The hand is built in the hardware repo.
 5. **Outcome:** did the intended trick land?
 
 Model 1 learns from self-labelled data: the executor plays random gestures, the phone records video, and the known gesture becomes the label.

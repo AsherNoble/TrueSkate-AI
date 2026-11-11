@@ -98,8 +98,8 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     log = (args.out / 'events.jsonl').open('a')
 
-    def event(name, **details):
-        row = {'event': name, 't': round(time.time(), 3), **details}
+    def event(event_name, **details):
+        row = {'event': event_name, 't': round(time.time(), 3), **details}
         log.write(json.dumps(row) + '\n')
         log.flush()
         print(json.dumps(row), flush=True)
@@ -166,6 +166,8 @@ def main():
                 [sys.executable, str(args.player), '--port', args.port, '--phase-ms', phase,
                  '--reset', '--evidence-output', str(args.out / f'{name}.receipts.json')],
                 capture_output=True, text=True, timeout=40)
+            (args.out / f'{name}.player.stdout').write_text(player.stdout)
+            (args.out / f'{name}.player.stderr').write_text(player.stderr)
             time.sleep(args.judge_seconds)
             video.stop.set()
             video.join(timeout=5)

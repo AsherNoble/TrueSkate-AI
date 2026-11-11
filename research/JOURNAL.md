@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-11 — Pico phone replay reaches recording; receipt corruption stops first attempt (PICO-PROBE-LINK-20261111)
+
+- **Ran:** refreshed XR2 RemotePairing over trusted USB; Wi-Fi tunnel then worked with Pico 2 attached. WDA initially refused its signature/trust, then launched after the operator's phone-side check.
+- **Result:** Workshop foreground verified. Four-phase batch stopped in attempt 1 (phase 0): 6,921 retained receipt events, then corrupt/oversized receive frame. One MP4 saved; no outcome judgement. Console logging also crashed on a duplicate `name` argument.
+- **Decision:** fix logging, retain player stdout/stderr, and review the saved clip before more touches. Added the existing kickflip viewer for standalone streamed clips. Evidence on rig and laptop: `PICO-PROBE-LINK-20261111/streamed-four-phases/`; operator review pending.
+
 ## 2026-11-11 — Debug Probe fixes the Mac↔Pico command link (PICO-PROBE-LINK-20261111)
 
 - **Ran:** Debug Probe UART in place of the WROVER/CH340, old RP2040 Pico on the rig hub (not on a phone), 2M baud, no contacts down. Disarmed ping bursts, then normal-receipt neutral loads from the desktop session with the current `pico_stream` build (byte-identical to the 6 Nov deadline-aware build).
@@ -180,8 +186,3 @@ them. Link a record only when one exists. Current state lives in
 - **Result:** live12 means12 new states after10-prefix; current160ms compensation leaves23.333ms ideal first-state budget versus35.149ms inferencep95 (1214logs). Source identities are overwritten; mutable forecast can disagree with sender-selected history. Not a measured phone failure.
 - **Decision:** propose0.5–1 offline day queue/trace/ledger and fault checks before Pico streaming; preserve checkpoints/replay and held lead changes, no spend. [Record](experiments/MODEL2-EXECUTION-CONTRACT-20261105.md).
 
-## 2026-11-05 — Mac-side Ethernet must use rig hub: both USB-C ports occupied (XR2-WIRED-PARTS-20261105)
-
-- **Ran:** operator port-layout clarification and current USB-A UE300 manufacturer/retailer check.
-- **Result:** Mac has two USB-C ports: charging and CHU810 upstream. Previous UE300C buy recommendation did not fit. UE300 USB-A can connect via CHU810; listedA$19, stock varies.
-- **Decision:** replace Mac-side recommendation with USB-A UE300; preserve charging/hub, update parts/map. Modular subtotalA$67 before shipping; compact dual-USB optionA$38 plus Lightning adapter/shipping. No purchase.
