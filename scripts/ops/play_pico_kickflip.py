@@ -65,8 +65,16 @@ def routine_knots(phase_ms=0.):
     return tuple(knots)
 
 
-def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None):
-    knots = (RESET_KNOTS if reset else ()) + routine_knots(phase_ms)
+def plan_knots(*, phase_ms=0., reset=False, neutral_seconds=0.):
+    if neutral_seconds:
+        if reset or not 0 < neutral_seconds <= 10:
+            raise ValueError('neutral run must be at most 10 seconds and cannot reset')
+        return (NEUTRAL_KNOT,) * round(neutral_seconds * 60)
+    return (RESET_KNOTS if reset else ()) + routine_knots(phase_ms)
+
+
+def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, neutral_seconds=0.):
+    knots = plan_knots(phase_ms=phase_ms, reset=reset, neutral_seconds=neutral_seconds)
     host = HostSession()
     outgoing = deque([host.hello()])
     offset = 0
@@ -77,7 +85,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None):
     cancelled = False
     drained_at = 0
     command_seq = decision_source = next_decision = rejected = 0
-    result = {'status': 'failed', 'phase_ms': phase_ms, 'reset': reset}
+    result = {'status': 'failed', 'phase_ms': phase_ms, 'reset': reset, 'neutral_seconds': neutral_seconds}
     try:
         while time.monotonic() < deadline:
             now = time.monotonic_ns() // 1000
@@ -104,7 +112,12 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None):
                     continue
                 packet = bytes(incoming)
                 incoming.clear()
-                response = host.receive(packet, received_at_host_us=time.monotonic_ns() // 1000)
+                try:
+                    response = host.receive(packet, received_at_host_us=time.monotonic_ns() // 1000)
+                except ValueError:
+                    result['failed_packet_hex'] = packet.hex()
+                    result['failed_packet_bytes'] = len(packet)
+                    raise
                 if response is not None:
                     outgoing.append(response)
                 try:
@@ -176,7 +189,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None):
             submitted=len(submitted), completed=len(completed),
             down_reports=len(down), planned_down_ticks=planned, faults=faults,
             status='passed' if (not host.failed and faults and set(faults) == {'1'} and
-                                submitted.keys() == completed and down) else 'failed')
+                                submitted.keys() == completed and (not down if neutral_seconds else bool(down))) else 'failed')
         return result
     except Exception as exc:
         result.update(error_type=type(exc).__name__, error=str(exc))
@@ -205,6 +218,7 @@ def main():
                         help='shift the routine against the 60 Hz grid, 0 to 16.6 ms')
     parser.add_argument('--reset', action='store_true', help='tap reset once and settle first')
     parser.add_argument('--evidence-output')
+    parser.add_argument('--neutral-seconds', type=float, default=0., help='all-up diagnostic, at most 10 seconds; no reset or gameplay')
     args = parser.parse_args()
     import serial  # staged beside the rig's environment; not needed by the offline tests
     if not 0 <= args.phase_ms < 1000 / 60:
@@ -215,7 +229,7 @@ def main():
         port.reset_input_buffer()
         try:
             print(json.dumps(run(port, phase_ms=args.phase_ms, reset=args.reset,
-                                 evidence_path=args.evidence_output), sort_keys=True))
+                                 evidence_path=args.evidence_output, neutral_seconds=args.neutral_seconds), sort_keys=True))
         except Exception as exc:
             print(json.dumps({'status': 'failed', 'error': f'{type(exc).__name__}: {exc}'}))
             return 1

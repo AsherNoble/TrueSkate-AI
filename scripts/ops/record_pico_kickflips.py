@@ -93,6 +93,7 @@ def main():
                         default=Path(__file__).with_name('play_pico_kickflip.py'))
     parser.add_argument('--judge-seconds', type=float, default=5.)
     parser.add_argument('--phone-ip', help="XR2's IPv4 address when its name does not resolve")
+    parser.add_argument('--neutral-seconds', type=float, default=0.)
     parser.add_argument('--setup-only', action='store_true', help='tunnel, WDA and a screenshot')
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
@@ -162,9 +163,15 @@ def main():
             video = Mjpeg(ready['host'])
             video.start()
             time.sleep(.5)
+            if len(video.frames) < 2 or video.error:
+                video.stop.set()
+                video.join(timeout=5)
+                raise RuntimeError('no live video; no touches sent')
+            mode_args = (['--neutral-seconds', str(args.neutral_seconds)]
+                         if args.neutral_seconds else ['--reset'])
             player = subprocess.run(
                 [sys.executable, str(args.player), '--port', args.port, '--phase-ms', phase,
-                 '--reset', '--evidence-output', str(args.out / f'{name}.receipts.json')],
+                 *mode_args, '--evidence-output', str(args.out / f'{name}.receipts.json')],
                 capture_output=True, text=True, timeout=40)
             (args.out / f'{name}.player.stdout').write_text(player.stdout)
             (args.out / f'{name}.player.stderr').write_text(player.stderr)

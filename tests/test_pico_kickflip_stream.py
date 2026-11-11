@@ -26,3 +26,14 @@ def test_knots_follow_the_reference_positions():
     x, y = play.position(1317 + 78)
     assert (round(x * 10000), round(y * 10000)) == (8318, 5314)
     assert play.position(1317 + 79) is None
+
+
+def test_neutral_diagnostic_never_emits_touch_or_reset():
+    import pytest
+    knots = play.plan_knots(neutral_seconds=10)
+    assert len(knots) == 600
+    assert all(k.mask == 0 and not any(k.coords) for k in knots)
+    with pytest.raises(ValueError):
+        play.plan_knots(neutral_seconds=10, reset=True)
+    with pytest.raises(ValueError):
+        play.plan_knots(neutral_seconds=11)
