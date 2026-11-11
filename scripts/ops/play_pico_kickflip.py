@@ -214,6 +214,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', required=True, help='Debug Probe UART serial device')
+    parser.add_argument('--baud', type=int, choices=(1000000, 2000000), default=2000000)
     parser.add_argument('--phase-ms', type=float, default=0.,
                         help='shift the routine against the 60 Hz grid, 0 to 16.6 ms')
     parser.add_argument('--reset', action='store_true', help='tap reset once and settle first')
@@ -223,7 +224,7 @@ def main():
     import serial  # staged beside the rig's environment; not needed by the offline tests
     if not 0 <= args.phase_ms < 1000 / 60:
         parser.error('phase must be within one 60 Hz tick')
-    with serial.Serial(args.port, baudrate=2_000_000, timeout=0, write_timeout=0,
+    with serial.Serial(args.port, baudrate=args.baud, timeout=0, write_timeout=0,
                        rtscts=False, dsrdtr=False) as port:
         time.sleep(.1)
         port.reset_input_buffer()

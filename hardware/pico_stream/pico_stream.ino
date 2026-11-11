@@ -35,7 +35,12 @@ static_assert(PICO_STREAM_ADMISSION_BENCH==0 ||
 #endif
 
 namespace {
-constexpr unsigned kUartBaud=2000000; // full500Hz receipts do not fit115200
+#ifndef PICO_STREAM_UART_BAUD
+#define PICO_STREAM_UART_BAUD 2000000
+#endif
+static_assert(PICO_STREAM_UART_BAUD == 1000000 || PICO_STREAM_UART_BAUD == 2000000,
+              "full receipts require a qualified high-rate link");
+constexpr unsigned kUartBaud=PICO_STREAM_UART_BAUD;
 constexpr std::size_t kRxBudget=32,kTxBudget=32;
 // Explore-only work allowance: measured atomic feed peaks~600us including IRQs.
 // Stop starting RX work750us before an action. This is NOT a lateness cap or

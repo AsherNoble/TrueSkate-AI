@@ -87,6 +87,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--port', required=True, help='Debug Probe UART serial device')
+    parser.add_argument('--baud', type=int, choices=(1000000, 2000000), default=2000000)
     parser.add_argument('--phases', default='0', help='one attempt per listed phase in ms')
     parser.add_argument('--tunnel-python', required=True, help='Python 3.13 with pymobiledevice3')
     parser.add_argument('--player', type=Path,
@@ -170,7 +171,7 @@ def main():
             mode_args = (['--neutral-seconds', str(args.neutral_seconds)]
                          if args.neutral_seconds else ['--reset'])
             player = subprocess.run(
-                [sys.executable, str(args.player), '--port', args.port, '--phase-ms', phase,
+                [sys.executable, str(args.player), '--port', args.port, '--baud', str(args.baud), '--phase-ms', phase,
                  *mode_args, '--evidence-output', str(args.out / f'{name}.receipts.json')],
                 capture_output=True, text=True, timeout=40)
             (args.out / f'{name}.player.stdout').write_text(player.stdout)
