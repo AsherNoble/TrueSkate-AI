@@ -47,7 +47,13 @@ bool usable_point(const pico_stream::Contact& c) {
 }
 bool xr_profile(const pico_stream::State& previous,const pico_stream::Action& action,void*) {
   // Mirrors data/usable_region.py RECTANGLE+LEFT_EDGE on XR414x896, including
-  // exact missing-corner segment rejection. No reset/control utility bypass.
+  // exact missing-corner segment rejection. One control is reachable: a
+  // stationary first-finger tap on the reset icon's centre (207/414, 62/896),
+  // with nothing else down, so the host can reset between attempts.
+  const auto& tap=action.contacts[0];
+  if(tap.down && tap.x==5000 && tap.y==692)
+    return !action.contacts[1].down && !action.contacts[2].down && !previous[1].down &&
+           !previous[2].down && (!previous[0].down || (previous[0].x==5000 && previous[0].y==692));
   for(std::size_t i=0;i<2;++i) {
     const auto& a=previous[i];const auto& b=action.contacts[i];
     if(!usable_point(b)) return false;

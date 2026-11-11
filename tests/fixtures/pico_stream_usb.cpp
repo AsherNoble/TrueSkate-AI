@@ -204,7 +204,12 @@ static void physical_profile() {
   next.contacts[0]={true,5000,7000};assert(xr_profile(prev,next,nullptr));
   next.contacts[2]={true,916,4118};assert(xr_profile(prev,next,nullptr));
   next.contacts[2].x=917;assert(!xr_profile(prev,next,nullptr));
-  prev={};next={};next.contacts[0]={true,5000,700};assert(!xr_profile(prev,next,nullptr)); // reset forbidden
+  prev={};next={};next.contacts[0]={true,5000,700};assert(!xr_profile(prev,next,nullptr)); // near reset: forbidden
+  prev={};next={};next.contacts[0]={true,5000,692};assert(xr_profile(prev,next,nullptr)); // exact reset tap
+  prev[0]={true,5000,692};assert(xr_profile(prev,next,nullptr)); // held in place
+  prev[0]={true,5000,2000};assert(!xr_profile(prev,next,nullptr)); // no sliding onto reset
+  prev={};next.contacts[1]={true,5000,5000};assert(!xr_profile(prev,next,nullptr)); // nothing else down
+  prev={};next={};next.contacts[1]={true,5000,692};assert(!xr_profile(prev,next,nullptr)); // first finger only
 }
 static void edge_limit(bool at_limit) {
   init();connected();arm_plan();fake_usb::immediate=true;service(at_limit?4500:4501);

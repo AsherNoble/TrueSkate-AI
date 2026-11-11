@@ -4,8 +4,9 @@
 The routine is tests/fixtures/pico_replay_reference.ino (20/20 upright on XR2 as
 a fixed 2 ms replay). Here it is sampled on the 60 Hz policy grid and sent as
 ordinary RESERVE/REPLACE plans, the way Model 2 output would arrive. One fresh
-session per attempt; the firmware's region guard still applies, so this cannot
-tap reset. On the rig, launch through scripts/ops/gui_run.
+session per attempt. With --reset it first taps the reset icon twice and lets the
+skater settle, as the reference did; the firmware allows exactly that one control.
+On the rig, launch through scripts/ops/gui_run.
 """
 import argparse
 from collections import deque
@@ -32,6 +33,9 @@ ROUTINE = (
      (.4945, .5247, .4935, .5034, .5341)),
 )
 NEUTRAL_KNOT = motion.Knot(0, (0,) * 6)
+RESET_KNOT = motion.Knot(1, (5000, 692, 0, 0, 0, 0))   # icon centre, 207/414 by 62/896
+# The reference's reset: tap 100 ms, wait 300 ms, tap 100 ms, settle 5.5 s.
+RESET_KNOTS = (RESET_KNOT,) * 6 + (NEUTRAL_KNOT,) * 18 + (RESET_KNOT,) * 6 + (NEUTRAL_KNOT,) * 330
 
 
 def position(ms):
@@ -61,19 +65,19 @@ def routine_knots(phase_ms=0.):
     return tuple(knots)
 
 
-def run(port, *, phase_ms=0., lead_ticks=30, evidence_path=None):
-    knots = routine_knots(phase_ms)
+def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None):
+    knots = (RESET_KNOTS if reset else ()) + routine_knots(phase_ms)
     host = HostSession()
     outgoing = deque([host.hello()])
     offset = 0
     incoming = bytearray()
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + len(knots) / 60 + 5
     armed_at = origin = first_tick = boundary = None
     pending = None
     cancelled = False
     drained_at = 0
     command_seq = decision_source = next_decision = rejected = 0
-    result = {'status': 'failed', 'phase_ms': phase_ms}
+    result = {'status': 'failed', 'phase_ms': phase_ms, 'reset': reset}
     try:
         while time.monotonic() < deadline:
             now = time.monotonic_ns() // 1000
@@ -199,6 +203,7 @@ def main():
     parser.add_argument('--port', required=True, help='Debug Probe UART serial device')
     parser.add_argument('--phase-ms', type=float, default=0.,
                         help='shift the routine against the 60 Hz grid, 0 to 16.6 ms')
+    parser.add_argument('--reset', action='store_true', help='tap reset twice and settle first')
     parser.add_argument('--evidence-output')
     args = parser.parse_args()
     import serial  # staged beside the rig's environment; not needed by the offline tests
@@ -209,7 +214,7 @@ def main():
         time.sleep(.1)
         port.reset_input_buffer()
         try:
-            print(json.dumps(run(port, phase_ms=args.phase_ms,
+            print(json.dumps(run(port, phase_ms=args.phase_ms, reset=args.reset,
                                  evidence_path=args.evidence_output), sort_keys=True))
         except Exception as exc:
             print(json.dumps({'status': 'failed', 'error': f'{type(exc).__name__}: {exc}'}))
