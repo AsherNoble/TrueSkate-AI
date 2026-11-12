@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-12 — Pico collector passes 84–94% of recordings; the rest are phone hiccups (PICO-WIFI-RECORDING-20261112)
+
+- **Ran:** soak 3 (125 min, session replaced before the tunnel limit) and soak 4 (97 min, disarm errors now name the Pico's fault). Then the control dashboard was pointed at XR2's WDA over Wi-Fi with a pause file shared with the collector.
+- **Result:** soak 3 94/112, soak 4 75/80; no tunnel-limit failures. Soak 3 lost 10 recordings to dropped frames (3,035–3,144 of ~3,300, clustered 40–53 min in) and 5 to Pico disarms; the one disarm named so far is `LATE`: the phone did not take a touch report in time, so the host link is not at fault. Others: 2 corrupt serial frames, 2 interrupted pulls, 2 brief foreground losses (probably the WDA runner starting). Dashboard: Connect pauses the collector within one recording, a drawn gesture, Open True Skate and Disconnect all worked on XR2 with no USB link.
+- **Decision:** keep discarding those recordings (their timing is suspect) and accept the ~10% loss; no fix needed before collection. Heat is the unconfirmed suspect for the phone hiccups. Next: gesture mix from the operator, then the recording-to-training-clip step.
+
 ## 2026-11-12 — Pico collector soak: the Pico holds, a 15-minute tunnel limit caused most failures (PICO-WIFI-RECORDING-20261112)
 
 - **Ran:** `scripts/ops/collect_pico_gestures.py` on XR2 (no USB link): per segment one reset tap, 3 s settle, ~50 s of random gestures (50–600 ms, 1–3 straight segments, one in five with a second finger; a placeholder mix), native 60 fps recording pulled and deleted over Wi-Fi. Soak 2 ran 97 minutes. `measure_pico_label_timing.py` on four segments: each gesture's first Pico report against the first frame its glow shows at the start point.
@@ -183,9 +189,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** user approved driver locally; targeted USB re-enumeration bound WCH; same retained1973B transmit/readback diagnostics at2M/1M/115200, no Pico reflash or phone downs.
 - **Result:** WCH Mac receives1119/1743/1973B versus Apple1129/1829/1973B; all physical TX readbacks1973B and115200 exact. One vendor extension active. Both high-rate paths fail; no driver-ranking claim.
 - **Decision:** independent USB-UART route next, or exact receipt batching for slow serial. Normal bridge restored; WCH remains active; no reboot/services changed. [Record](experiments/WCH-DRIVER-COMPARE-20261105.md).
-
-## 2026-11-05 — Vendor-driver app prepared; OS activation blocks SSH-only comparison (WCH-DRIVER-COMPARE-20261105)
-
-- **Ran:** user-authorized official WCH2.1 package/signature inspection, Intel DriverKit app install/open, SSH and existing GUI-helper authorization checks.
-- **Result:** app ready, vendor extension inactive; Apple path remains. Apple Events denied(-1743), Accessibility false from both contexts; no supported headless activation found. No comparison, reboot, service or firmware change claimed.
-- **Decision:** local Install/Allow or authorized Accessibility is required; then verify actual WCH binding and replay retained1973B test. Reservation released. [Record](experiments/WCH-DRIVER-COMPARE-20261105.md).
