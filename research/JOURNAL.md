@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-12 — Pico collector soak: the Pico holds, a 15-minute tunnel limit caused most failures (PICO-WIFI-RECORDING-20261112)
+
+- **Ran:** `scripts/ops/collect_pico_gestures.py` on XR2 (no USB link): per segment one reset tap, 3 s settle, ~50 s of random gestures (50–600 ms, 1–3 straight segments, one in five with a second finger; a placeholder mix), native 60 fps recording pulled and deleted over Wi-Fi. Soak 2 ran 97 minutes. `measure_pico_label_timing.py` on four segments: each gesture's first Pico report against the first frame its glow shows at the start point.
+- **Result:** 71/91 segments passed, 5,470 gestures, 3,298–3,325 frames each, every report completed. 17 failures were the root tunnel helper's own 900 s lifetime limit and the segments around it; 3 were the Pico link (one corrupt frame, two disarms, both disarms at a tunnel shutdown). Timing: fast, bright gestures scatter 7–10 ms sd around one offset and drift per segment (almost all within ±16 ms); slow gestures fade in and read up to ~110 ms late; fitted drift is poorly pinned (−535 to +507 ppm from 13–20 points). Gestures overlapping another in time were not measured.
+- **Decision:** operator agreed labels use the frame the trail appears. Label every gesture from the Pico's timestamps through a per-recording offset and drift fitted on fast gestures. The collector now replaces its session before the tunnel limit; soak 3 checks that.
+
 ## 2026-11-12 — Native 60 fps recording works with the Pico attached and no USB link (PICO-WIFI-RECORDING-20261112)
 
 - **Ran:** `scripts/ops/check_wifi_recording.py` on XR2 with the Pico 2 in its Lightning port and no USB link to the rig: WDA's `/wda/video/start` and `/stop` over the Wi-Fi tunnel, then `pull_phone_file.py` pulls `Attachments/<UUID>` from testmanagerd's container through the same tunnel. One 60 s recording while the Pico played four reset-and-kickflip routines.
@@ -183,9 +189,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** user-authorized official WCH2.1 package/signature inspection, Intel DriverKit app install/open, SSH and existing GUI-helper authorization checks.
 - **Result:** app ready, vendor extension inactive; Apple path remains. Apple Events denied(-1743), Accessibility false from both contexts; no supported headless activation found. No comparison, reboot, service or firmware change claimed.
 - **Decision:** local Install/Allow or authorized Accessibility is required; then verify actual WCH binding and replay retained1973B test. Reservation released. [Record](experiments/WCH-DRIVER-COMPARE-20261105.md).
-
-## 2026-11-05 — Byte captures isolate high-rate loss to USB host return path (PICO-BOUNDARY-COUNTS-20261105)
-
-- **Ran:** checked boundary captures, local known-burst generator and passive UART0 TX readback; same1973B payload at2M/1M/115200, no phone downs;151 offline checks pass.
-- **Result:**33 CRC-valid Pico responses reach ESP intact. TX readback matches1973B; Mac receives1129B at2M,1829B at1M,1973B exact at115200. Active driver AppleUSBCHCOM; exact chip/driver defect not isolated.
-- **Decision:** stop Pico/gesture changes for this fault; compare driver/independent USB-UART route, or implement exact batched receipts for slow serial. Normal bridge restored; live held. [Record](experiments/PICO-BOUNDARY-COUNTS-20261105.md).
