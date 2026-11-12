@@ -6,11 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
-## 2026-11-12 — Recording over Wi-Fi starts and stops, but the file cannot be pulled off the phone (PICO-WIFI-RECORDING-20261112)
+## 2026-11-12 — Native 60 fps recording works with the Pico attached and no USB link (PICO-WIFI-RECORDING-20261112)
 
-- **Ran:** `scripts/ops/check_wifi_recording.py` on XR2 with the Pico 2 in its Lightning port and no USB link to the rig: WDA's `/wda/video/start` and `/stop` over the Wi-Fi tunnel (60 fps, 15 s, no touches), then pymobiledevice3's CoreDevice file service to pull the file from testmanagerd's container.
-- **Result:** start and stop work (0.13–0.44 s and ~0.25 s calls) and both recordings are on the phone under `Attachments/<UUID>`. The pull fails: the phone drops the connection on the transfer request, for a small file too, so it is the tool's request on iOS 18.7 and not the network. Appium's own pull uses Apple's `devicectl`, which cannot see a phone on another subnet. iOS 18.7 has no screen-capture service on this route. Two 15 s recordings are left on the phone.
-- **Decision:** not usable yet. Next: either make the pull work in our own code (compare against what `devicectl` sends over USB), or put rig and phone on one link (direct Ethernet through a Lightning USB hub) so `devicectl` and the existing recorder work unchanged. Operator reviewing Model 1 collection plan: Pico-played data, one unscuffed deck, Workshop.
+- **Ran:** `scripts/ops/check_wifi_recording.py` on XR2 with the Pico 2 in its Lightning port and no USB link to the rig: WDA's `/wda/video/start` and `/stop` over the Wi-Fi tunnel, then `pull_phone_file.py` pulls `Attachments/<UUID>` from testmanagerd's container through the same tunnel. One 60 s recording while the Pico played four reset-and-kickflip routines.
+- **Result:** 828×1792 H.264, 3,595 frames in 60.1 s (59.8 fps), 70.5 MB pulled in 12 s; all four routines sent in full. Appium's own pull (`devicectl`) cannot see a phone on another subnet, and pymobiledevice3's `read-file` crashed the phone's file daemon (a second request on the session's connection; "non-reply msg on the reply channel" in the phone log). Sending the transfer request on a fresh connection works.
+- **Open:** recordings are not yet deleted from the phone after the pull (four are on it); label timing against the trails and a multi-hour soak are not run.
+- **Decision:** one phone can collect Pico-played clips with no new hardware. Next: delete after pull, clock anchors and label timing, then the soak. Operator's plan: new Model 1 data played by the Pico, one unscuffed deck, Workshop only.
 
 ## 2026-11-11 — Model 2 plays live through the Pico from Wi-Fi frames (MODEL2-PICO-LIVE-20261111)
 

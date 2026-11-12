@@ -11,8 +11,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from record_pico_kickflips import http, phone_session  # noqa: E402
 
-DOMAIN = ['appDataContainer', '--identifier', 'com.apple.testmanagerd']
-FOLDERS = ('Attachments', 'tmp/Attachments')
 
 
 def main():
@@ -35,11 +33,6 @@ def main():
         log.flush()
         print(json.dumps(row), flush=True)
 
-    def device(*command, timeout=300):
-        return subprocess.run([args.tunnel_python, '-m', 'pymobiledevice3', 'developer', 'core-device',
-                               *command, '--rsd', ready['address'], str(ready['rsd_port'])],
-                              capture_output=True, text=True, timeout=timeout)
-
     try:
         with phone_session(args.out, args.tunnel_python, args.phone_ip, event) as (ready, phone, base):
             host_start = time.time()
@@ -60,18 +53,14 @@ def main():
             stopped = http(phone + '/wda/video/stop', {})['value']
             event('recording-stopped', info=stopped, call_s=round(time.time() - stop_call, 3),
                   recorded_s=round(stop_call - host_start, 3))
-            # The phone names the file by the recording's UUID; iOS 18 cannot list the folder.
-            uuid = str((stopped or started)['uuid'])
+            # The phone names the file by the recording's UUID.
             movie = args.out / 'recording.mp4'
-            for folder in FOLDERS:
-                pull_start = time.time()
-                pulled = device('read-file', *DOMAIN, f'{folder}/{uuid}', '--output', str(movie))
-                size = movie.stat().st_size if movie.exists() else 0
-                event('pulled', folder=folder, code=pulled.returncode, seconds=round(time.time() - pull_start, 2),
-                      megabytes=round(size / 1e6, 2), stderr=pulled.stderr[-300:])
-                if size:
-                    break
-            else:
+            pulled = subprocess.run(
+                [args.tunnel_python, str(Path(__file__).with_name('pull_phone_file.py')), '--rsd', ready['address'],
+                 str(ready['rsd_port']), '--path', f"Attachments/{(stopped or started)['uuid']}", '--output', str(movie)],
+                capture_output=True, text=True, timeout=320)
+            event('pulled', code=pulled.returncode, result=pulled.stdout.strip()[-200:], stderr=pulled.stderr[-300:])
+            if pulled.returncode:
                 raise RuntimeError('recording could not be pulled from the phone')
             probe = subprocess.run(
                 ['/usr/local/bin/ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_frames',
