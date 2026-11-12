@@ -101,15 +101,22 @@ def collector_running():
     """
     result = subprocess.run(["/bin/ps", "-axo", "command="], capture_output=True,
                             text=True, timeout=3, check=True)
-    patterns = (r"(?:^|[/\s])collect_[\w-]+\.py(?:\s|$)",
+    patterns = (r"(?:^|[/\s])collect_(?!pico_)[\w-]+\.py(?:\s|$)",
                 r"(?:^|[/\s])(?:mvp_collect_[\w-]+|rig_collect|rig_run)\.sh(?:\s|$)")
     return any(re.search(pattern, line) for line in result.stdout.splitlines() for pattern in patterns)
 
 
+def pico_collector_running():
+    """The Pico collector plays only on the Wi-Fi phone, which it shares through a pause file."""
+    result = subprocess.run(["/bin/ps", "-axo", "command="], capture_output=True,
+                            text=True, timeout=3, check=True)
+    return bool(re.search(r"(?:^|[/\s])collect_pico_[\w-]+\.py(?:\s|$)", result.stdout, re.M))
+
+
 class FrameRelay:
     """Exactly one MJPEG upstream reader; all browsers share the newest JPEG."""
-    def __init__(self, port):
-        self.port = port
+    def __init__(self, port, host="127.0.0.1"):
+        self.url = f"http://{host}:{port}/"
         self.condition = threading.Condition()
         self.jpeg = None
         self.sequence = 0
@@ -150,7 +157,7 @@ class FrameRelay:
     def run(self):
         while not self.stop.is_set():
             try:
-                with urlopen(f"http://127.0.0.1:{self.port}/", timeout=3) as stream:
+                with urlopen(self.url, timeout=3) as stream:
                     buffer = b""
                     while not self.stop.is_set():
                         chunk = stream.read1(65536)
@@ -173,9 +180,14 @@ class FrameRelay:
 
 
 class Device:
-    def __init__(self, config, udid, relay=None, transport=None, ownership=collector_running):
+    def __init__(self, config, udid, relay=None, transport=None, ownership=collector_running,
+                 host=None, pause_file=None, pico=pico_collector_running):
+        """With `host` the phone has no USB link: WDA and its video are reached directly over
+        Wi-Fi with no Appium, and a running Pico collector is held off through `pause_file`."""
         self.config, self.udid = config, udid
-        self.relay = relay or FrameRelay(config.mjpeg)
+        self.host, self.pico = host, pico
+        self.pause_file = Path(pause_file) if pause_file else None
+        self.relay = relay or (FrameRelay(9100, host) if host else FrameRelay(config.mjpeg))
         self.transport = transport or requests.Session()
         self.transport.trust_env = False
         self.ownership = ownership
@@ -190,8 +202,8 @@ class Device:
 
     def rpc(self, method, path, body=None, *, wda=False):
         port = self.config.wda if wda else self.config.appium
-        response = self.transport.request(method, f"http://127.0.0.1:{port}{path}",
-                                          json=body, timeout=(3, 15))
+        base = f"http://{self.host}:8100" if self.host else f"http://127.0.0.1:{port}"
+        response = self.transport.request(method, base + path, json=body, timeout=(3, 15))
         response.raise_for_status()
         value = response.json()["value"]
         if isinstance(value, dict) and value.get("error"):
@@ -213,12 +225,44 @@ class Device:
     def guard(self, connected=False):
         if self.ownership():
             raise ControlError("Collector is running; control refused")
+        if self.host:
+            # The collector creates <pause file>.held once it is between recordings.
+            if self.pico():
+                if not self.pause_file or not self.pause_file.exists():
+                    raise ControlError("Pico collector is running and not paused; control refused")
+                if not Path(str(self.pause_file) + ".held").exists():
+                    raise ControlError("Pico collector is finishing a recording; try again in a minute")
+            return
         sessions = self.sessions()
         expected = [self.session] if connected else []
         if sessions != expected:
             if connected and self.session not in sessions:
                 self.session, self.epoch = None, None
             raise ControlError("Appium ownership changed or device is busy")
+
+    def direct_session(self):
+        sid = self.rpc("POST", "/session", {"capabilities": {"alwaysMatch": {}}})["sessionId"]
+        if not isinstance(sid, str) or not re.fullmatch(r"[\w-]+", sid):
+            raise RuntimeError("Invalid session identity")
+        return sid
+
+    def connect_direct(self):
+        """Ask the Pico collector to hold off, then attach once it has."""
+        if self.ownership():
+            raise ControlError("Collector is running; control refused")
+        if self.pause_file:
+            self.pause_file.touch()
+        try:
+            self.guard()
+            size = self.rpc("GET", f"/session/{self.direct_session()}/window/rect")
+        except ControlError:
+            raise   # the pause request stays, so Connect succeeds once the recording ends
+        if (size.get("width"), size.get("height")) != (414, 896):
+            raise ControlError("Device is not 414×896 portrait")
+        self.session, self.epoch, self.sequence = "wifi", secrets.token_hex(16), 0
+        self.available = True
+        self.message = "Connected over Wi-Fi; the Pico collector is paused until you disconnect"
+        return self.status()
 
     def poll_status(self):
         # Read-only ownership probes expose expiry/outages even before a gesture.
@@ -259,6 +303,8 @@ class Device:
             if kind == "connect":
                 if self.session:
                     raise ControlError("Already connected")
+                if self.host:
+                    return self.connect_direct()
                 if not self.udid:
                     raise ControlError("Device UDID missing from server environment", 503)
                 self.guard()
@@ -301,7 +347,11 @@ class Device:
             path = f"/session/{self.session}"
             if kind == "disconnect":
                 mutating = True
-                self.rpc("DELETE", path)
+                if self.host:
+                    if self.pause_file:
+                        self.pause_file.unlink(missing_ok=True)
+                else:
+                    self.rpc("DELETE", path)
                 self.session, self.epoch = None, None
                 self.message = "Disconnected"
             elif kind in ("gesture", "activate", *SYSTEM_COMMANDS):
@@ -313,6 +363,9 @@ class Device:
                     actions = None
                 if not self.relay.fresh(body.get("frame")):
                     raise ControlError("Displayed video is stale; command discarded")
+                if self.host:
+                    # WDA restarts with each collector session, so every command takes a new session.
+                    path = "/session/" + self.direct_session()
                 size = self.rpc("GET", path + "/window/rect")
                 if (size.get("width"), size.get("height")) != (414, 896):
                     raise ControlError("Device geometry changed; command discarded")
@@ -322,6 +375,9 @@ class Device:
                 mutating = True
                 if actions:
                     self.rpc("POST", path + "/actions", actions)
+                elif self.host:
+                    self.rpc("POST", path + ("/wda/pressButton" if kind == "home" else "/wda/apps/activate"),
+                             {"name": "home"} if kind == "home" else {"bundleId": BUNDLE})
                 elif kind == "home":
                     self.rpc("POST", path + "/execute/sync",
                              {"script": "mobile: pressButton", "args": [{"name": "home"}]})

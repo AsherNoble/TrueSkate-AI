@@ -50,9 +50,13 @@ def main():
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--max-sessions', type=int, default=6, help='sessions that may end in failure')
     parser.add_argument('--session-seconds', type=float, default=840.)
+    parser.add_argument('--pause-file', type=Path, help='default: PAUSE in --out')
     args = parser.parse_args()
     import serial
     args.out.mkdir(parents=True, exist_ok=True)
+    pause = args.pause_file or args.out / 'PAUSE'
+    held = Path(str(pause) + '.held')     # tells the control dashboard nothing is being played
+    held.unlink(missing_ok=True)
     log = (args.out / 'events.jsonl').open('a')
 
     def event(kind, **fields):
@@ -85,13 +89,17 @@ def main():
             if left['before']:
                 event('cleared-leftovers', **left)
             while time.monotonic() < min(end, session_end) and failed_in_a_row < 3 and start_failures < 3:
-                  # Nothing is played while the operator holds the phone (a PAUSE file beside
-                  # the segments) or while another app is in front; neither counts as a failure.
-                  reason = 'pause-file' if (args.out / 'PAUSE').exists() else \
+                  # Nothing is played while the operator holds the phone (the pause file) or
+                  # while another app is in front; neither counts as a failure.
+                  reason = 'pause-file' if pause.exists() else \
                       'not-foreground' if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME else None
                   if reason != waiting:
                       event('waiting' if reason else 'resumed', reason=reason)
                       waiting = reason
+                      if reason == 'pause-file':
+                          held.touch()
+                      else:
+                          held.unlink(missing_ok=True)
                   if reason:
                       time.sleep(5)
                       continue
@@ -163,6 +171,7 @@ def main():
         failed_sessions += 1
         event('session-stopped', error=f'{type(exc).__name__}: {exc}'[:300])
         time.sleep(20)
+    held.unlink(missing_ok=True)
     event('finished', segments=index, passed=passed, sessions=sessions, failed_sessions=failed_sessions,
           start_failures=start_failures)
     return 0 if passed == index else 1
