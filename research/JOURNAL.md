@@ -11,7 +11,8 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** `scripts/model2/play_plan_pico.py`: the BLE player's closed loop with WDA's MJPEG stream over Wi-Fi as its frames and the Pico 2 (1 Mbaud, plans queued 60 ms ahead) as its touches; plan-08, 3 episodes of 6 s, one reset tap each. The model is fed its own planned states, not the Pico's receipts.
 - **Result:** 3/3 episodes ran to the end with clean cancels, every report completed, no rejected plans; 79–90 planned touch frames each, touch glow seen. Frames arrive at ~30 fps (59–61% of 60 Hz ticks repeat a frame) and a touch shows up in them ~200 ms after it is sent (six test pushes, 174–209 ms), so every plan lands roughly 100 ms after its first state was due. Inference 36–38 ms a decision.
 - **Fixes on the way:** a 35 ms queue lead got plans rejected (replies wait behind receipts at 1 Mbaud); a Python full collection stalled the Pico thread 62 ms and tripped its 100 ms watchdog (collection now off during an episode).
-- **Decision:** the whole loop now runs on the phone. The frame delay is the weak link, and it is WDA's screen capture, not the network (ping ~20 ms). Operator review of the clips pending; laptop `MODEL2-PICO-LIVE-20261111/plan08-run-4/`.
+- **Operator review** ([export](evidence/MODEL2-PICO-LIVE-20261111/review.json)): all three episodes failed, "the same jittery, sporadic" play as before on the Bluetooth board.
+- **Decision:** the whole loop now runs on the phone, so the executor is no longer the blocker; plan-08's play is. The frame delay (~200 ms, probably WDA's screen capture: ping is ~20 ms) makes it worse but did not cause it. Next: retrain Model 2 on frames at the live rate and delay, planning further ahead. Clips: laptop `MODEL2-PICO-LIVE-20261111/plan08-run-4/`.
 
 ## 2026-11-11 — Streamed kickflip routine completes on XR2 at 1 Mbaud (PICO-PROBE-LINK-20261111)
 

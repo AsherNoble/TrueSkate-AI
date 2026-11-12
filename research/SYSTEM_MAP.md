@@ -70,7 +70,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   live uses12 NEW frames after the10-prefix frames. Options: attempt outcome as input, frames of random
   chunks blanked in training (`blank`, so it counts its own pushes). plan-08: offline
   pop/flick/catch 29/22/28 of 29, smooth; live 3 pushes and a rough pop + flick, still
-  sporadic (consecutive plans disagree on 14–20% of frames), 28–33 ms a decision.
+  sporadic (consecutive plans disagree on 14–20% of frames), 28–33 ms a decision. Through the Pico (11 Nov) you judged 3/3 episodes the same jittery play.
 
 ## Executors
 
