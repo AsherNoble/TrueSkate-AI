@@ -145,7 +145,10 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                 armed_at = now
             if armed_at is not None and not cancelled and not outgoing and pending is None:
                 if not host.armed:
-                    raise ValueError('executor disarmed during the routine')
+                    faults = [link.Fault(int(row.receipt.reason)).name for row in host.ledger.events
+                              if isinstance(row.receipt, Fault)]
+                    raise ValueError(f'executor disarmed during the routine: device fault {faults}, '
+                                     f'{(now - armed_at) / 1e6:.2f} s after arming, {command_seq} commands')
                 done = first_tick is not None and boundary is None and \
                     ((now + host.clock.minimum_offset_us - origin) * 60 // 1_000_000
                      > first_tick + len(knots) + 12)

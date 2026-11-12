@@ -72,6 +72,7 @@ def main():
     end = time.monotonic() + args.minutes * 60
     index = passed = failed_in_a_row = start_failures = 0
     sessions = failed_sessions = 0
+    waiting = None
     while time.monotonic() < end and failed_sessions < args.max_sessions and start_failures < 3:
       # The root tunnel helper stops itself after 900 s, so each session is replaced before
       # then; a session that ends on three failed segments in a row counts against the cap.
@@ -84,13 +85,21 @@ def main():
             if left['before']:
                 event('cleared-leftovers', **left)
             while time.monotonic() < min(end, session_end) and failed_in_a_row < 3 and start_failures < 3:
+                  # Nothing is played while the operator holds the phone (a PAUSE file beside
+                  # the segments) or while another app is in front; neither counts as a failure.
+                  reason = 'pause-file' if (args.out / 'PAUSE').exists() else \
+                      'not-foreground' if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME else None
+                  if reason != waiting:
+                      event('waiting' if reason else 'resumed', reason=reason)
+                      waiting = reason
+                  if reason:
+                      time.sleep(5)
+                      continue
                   index += 1
                   name = f'segment-{index:04d}'
                   recording = None
                   row = {'name': name}
                   try:
-                      if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME:
-                          raise RuntimeError('True Skate left the foreground')
                       gestures = pico_gestures.schedule(rng, args.play_seconds)
                       knots, first = pico_gestures.knots(gestures, args.play_seconds)
                       try:
