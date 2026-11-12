@@ -103,6 +103,13 @@ def phone_session(out, tunnel_python, phone_ip, event):
         if ready is None:
             raise RuntimeError('tunnel helper exited before it was ready')
         event('tunnel-ready', interface=ready['interface'])
+
+        def drain():   # an undrained pipe fills after ~15 minutes and stalls the tunnel
+            with (out / 'tunnel.log').open('a') as sink:
+                for text in tunnel.stdout:
+                    sink.write(text)
+                    sink.flush()
+        threading.Thread(target=drain, daemon=True).start()
         phone = f"http://{ready['host']}:8100"
 
         def wda_ready():

@@ -1,4 +1,5 @@
-"""Label timing: how steadily does the trail's leading edge follow the Pico's reports?"""
+"""Label timing for one collected segment: first Pico report of each gesture against the
+first frame its glow is visible at the start point. One-off analysis; prints one JSON row."""
 import json, subprocess, sys
 from pathlib import Path
 import cv2, numpy as np
@@ -17,7 +18,7 @@ while True:
     hsv = cv2.cvtColor(np.frombuffer(raw, np.uint8).reshape(H, W, 3), cv2.COLOR_BGR2HSV)
     masks.append(np.packbits(cv2.inRange(hsv, np.array([5, 120, 140], np.uint8), np.array([35, 255, 255], np.uint8)) > 0))
 n = min(len(masks), len(pts)); pts = pts[:n]
-print('frames', len(masks), 'pts', len(pts), 'median frame ms', round(float(np.median(np.diff(pts))) * 1000, 3))
+if False: print('frames', len(masks), 'pts', len(pts), 'median frame ms', round(float(np.median(np.diff(pts))) * 1000, 3))
 def mask(i): return np.unpackbits(masks[i])[:W * H].reshape(H, W).astype(bool)
 counts = np.array([int(np.unpackbits(m).sum()) for m in masks[:n]], float)
 
@@ -34,9 +35,9 @@ for a, b, d in zip(board[:-1], board[1:], any_down[:-1]):
     if d: down[(grid >= a) & (grid < b + .1)] = 1
 down -= down.mean()
 score = [float((orange[k:] * down[:len(orange) - k]).sum()) for k in range(0, 480)]
-best = int(np.argmax(score)); print('top lags', np.argsort(score)[-5:][::-1] / 60)
+best = int(np.argmax(score))
 lag = best / 60
-print('coarse lag s (video time of first transition)', round(lag, 3))
+
 
 
 P = meta['player']; ys, xs = np.mgrid[0:H, 0:W]
@@ -64,16 +65,17 @@ for g in meta['gestures']:
 samples = np.array(samples)
 print('gestures', len(meta['gestures']), 'measured', len(samples), 'dropped', dropped)
 delta = samples[:, 0] - samples[:, 1]
-keep = np.ones(len(delta), bool)
+bright = samples[:, 2] >= 60                      # a crisp first frame, not a dim fade-in
+keep = bright.copy()
 for _ in range(4):
     fit = np.polyfit(samples[keep, 1], delta[keep], 1)
     res = (delta - np.polyval(fit, samples[:, 1])) * 1000
-    keep = np.abs(res - np.median(res[keep])) < 30
-print('kept in fit', int(keep.sum()), 'of', len(keep))
-for r, smp in sorted(zip(res, samples.tolist())): print('  res ms', round(r, 1), 't', round(smp[1], 2), 'first count', int(smp[2]), 'duration ms', round(smp[3]))
-print('first report to first visible frame: offset s', round(fit[1], 4), 'drift ppm', round(fit[0] * 1e6))
-print('residual ms percentiles 0/5/25/50/75/95/100:', np.round(np.percentile(res, [0, 5, 25, 50, 75, 95, 100]), 1))
-print('residual sd ms', round(float(res.std()), 2))
-k = np.round(res / 16.667)
-print('whole-frame steps from the fit:', {int(v): int((k == v).sum()) for v in np.unique(k)})
-np.save(seg.with_suffix('.timing.npy'), samples)
+    keep = bright & (np.abs(res - np.median(res[keep])) < 30)
+def spread(sel):
+    return [round(float(v), 1) for v in np.percentile(res[sel], [0, 10, 50, 90, 100])] if sel.any() else None
+print(json.dumps({'segment': seg.stem, 'gestures': len(meta['gestures']), 'measured': len(samples),
+                  'dropped': dropped, 'bright': int(bright.sum()), 'in_fit': int(keep.sum()),
+                  'offset_s': round(float(fit[1]), 4), 'drift_ppm': round(float(fit[0]) * 1e6),
+                  'bright_residual_ms_min_p10_p50_p90_max': spread(bright),
+                  'dim_residual_ms_min_p10_p50_p90_max': spread(~bright),
+                  'bright_sd_ms': round(float(res[bright].std()), 1)}))

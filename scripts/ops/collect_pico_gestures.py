@@ -48,6 +48,7 @@ def main():
     parser.add_argument('--play-seconds', type=float, default=50.)
     parser.add_argument('--fps', type=int, default=60)
     parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--max-sessions', type=int, default=6)
     args = parser.parse_args()
     import serial
     args.out.mkdir(parents=True, exist_ok=True)
@@ -69,79 +70,86 @@ def main():
     rng = random.Random(args.seed)
     end = time.monotonic() + args.minutes * 60
     index = passed = failed_in_a_row = start_failures = 0
-    try:
+    sessions = 0
+    while time.monotonic() < end and sessions < args.max_sessions and start_failures < 3:
+      # A new tunnel and WDA session after three failed segments in a row.
+      sessions += 1
+      failed_in_a_row = 0
+      try:
         with phone_session(args.out, args.tunnel_python, args.phone_ip, event) as (ready, phone, base):
+            left = helper('delete_phone_recordings.py', '--all', timeout=150)
+            if left['before']:
+                event('cleared-leftovers', **left)
             while time.monotonic() < end and failed_in_a_row < 3 and start_failures < 3:
-                index += 1
-                name = f'segment-{index:04d}'
-                recording = None
-                row = {'name': name}
-                try:
-                    if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME:
-                        raise RuntimeError('True Skate left the foreground')
-                    gestures = pico_gestures.schedule(rng, args.play_seconds)
-                    knots, first = pico_gestures.knots(gestures, args.play_seconds)
-                    try:
-                        recording = http(phone + '/wda/video/start', {'fps': args.fps})['value']
-                    except Exception:
-                        start_failures += 1
-                        raise
-                    time.sleep(.5)
-                    changes = []
-                    with serial.Serial(args.port, baudrate=args.baud, timeout=0, write_timeout=0,
-                                       rtscts=False, dsrdtr=False) as port:
-                        time.sleep(.25)
-                        port.reset_input_buffer()
-                        gc.collect()
-                        gc.disable()
-                        try:
-                            played = run(port, knots=knots,
-                                         receipt_sink=lambda receipts: changes.extend(transitions(receipts)))
-                        finally:
-                            gc.enable()
-                    time.sleep(.5)
-                    stop_unix = time.time()
-                    http(phone + '/wda/video/stop', {})
-                    row.update(player=played, recording=recording, stop_unix_s=round(stop_unix, 3))
-                    (args.out / f'{name}.json').write_text(json.dumps({
-                        'name': name, 'recording': recording, 'player': played, 'first_gesture_tick': first,
-                        'knot_count': len(knots), 'gestures': gestures, 'transitions': changes}) + '\n')
-                    if played['status'] != 'passed':
-                        raise RuntimeError(f'player: {played}')
-                    movie = args.out / f'{name}.mp4'
-                    row['pull'] = helper('pull_phone_file.py', '--path', f"Attachments/{recording['uuid']}",
-                                         '--output', str(movie))
-                    probe = subprocess.run(
-                        ['/usr/local/bin/ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
-                         'stream=nb_frames,duration', '-of', 'json', str(movie)],
-                        capture_output=True, text=True, timeout=60)
-                    stream = json.loads(probe.stdout)['streams'][0]
-                    row.update(frames=int(stream['nb_frames']), video_s=float(stream['duration']),
-                               gestures=len(gestures))
-                    if row['frames'] < .95 * args.fps * row['video_s'] or row['video_s'] < args.play_seconds:
-                        raise RuntimeError(f"short video: {row['frames']} frames in {row['video_s']} s")
-                    passed += 1
-                    failed_in_a_row = 0
-                    event('segment', ok=True, **row)
-                except Exception as exc:
-                    failed_in_a_row += 1
-                    event('segment', ok=False, error=f'{type(exc).__name__}: {exc}'[:500], **row)
-                    time.sleep(3)
-                finally:
-                    if recording is not None:
-                        try:
-                            http(phone + '/wda/video/stop', {})   # a no-op when already stopped
-                            row['delete'] = helper('delete_phone_recordings.py', '--uuid', recording['uuid'],
-                                                   timeout=150)
-                            if row['delete']['after']:
-                                event('leftover', name=name, on_phone=row['delete']['after'])
-                        except Exception as exc:
-                            event('delete-failed', name=name, error=f'{type(exc).__name__}: {exc}'[:300])
-    except Exception as exc:
-        event('stopped', error=f'{type(exc).__name__}: {exc}')
-    finally:
-        event('finished', segments=index, passed=passed, failed_in_a_row=failed_in_a_row,
-              start_failures=start_failures)
+                  index += 1
+                  name = f'segment-{index:04d}'
+                  recording = None
+                  row = {'name': name}
+                  try:
+                      if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME:
+                          raise RuntimeError('True Skate left the foreground')
+                      gestures = pico_gestures.schedule(rng, args.play_seconds)
+                      knots, first = pico_gestures.knots(gestures, args.play_seconds)
+                      try:
+                          recording = http(phone + '/wda/video/start', {'fps': args.fps})['value']
+                      except Exception:
+                          start_failures += 1
+                          raise
+                      time.sleep(.5)
+                      changes = []
+                      with serial.Serial(args.port, baudrate=args.baud, timeout=0, write_timeout=0,
+                                         rtscts=False, dsrdtr=False) as port:
+                          time.sleep(.25)
+                          port.reset_input_buffer()
+                          gc.collect()
+                          gc.disable()
+                          try:
+                              played = run(port, knots=knots,
+                                           receipt_sink=lambda receipts: changes.extend(transitions(receipts)))
+                          finally:
+                              gc.enable()
+                      time.sleep(.5)
+                      stop_unix = time.time()
+                      http(phone + '/wda/video/stop', {})
+                      row.update(player=played, recording=recording, stop_unix_s=round(stop_unix, 3))
+                      (args.out / f'{name}.json').write_text(json.dumps({
+                          'name': name, 'recording': recording, 'player': played, 'first_gesture_tick': first,
+                          'knot_count': len(knots), 'gestures': gestures, 'transitions': changes}) + '\n')
+                      if played['status'] != 'passed':
+                          raise RuntimeError(f'player: {played}')
+                      movie = args.out / f'{name}.mp4'
+                      row['pull'] = helper('pull_phone_file.py', '--path', f"Attachments/{recording['uuid']}",
+                                           '--output', str(movie))
+                      probe = subprocess.run(
+                          ['/usr/local/bin/ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                           'stream=nb_frames,duration', '-of', 'json', str(movie)],
+                          capture_output=True, text=True, timeout=60)
+                      stream = json.loads(probe.stdout)['streams'][0]
+                      row.update(frames=int(stream['nb_frames']), video_s=float(stream['duration']),
+                                 gestures=len(gestures))
+                      if row['frames'] < .95 * args.fps * row['video_s'] or row['video_s'] < args.play_seconds:
+                          raise RuntimeError(f"short video: {row['frames']} frames in {row['video_s']} s")
+                      passed += 1
+                      failed_in_a_row = 0
+                      event('segment', ok=True, **row)
+                  except Exception as exc:
+                      failed_in_a_row += 1
+                      event('segment', ok=False, error=f'{type(exc).__name__}: {exc}'[:500], **row)
+                      time.sleep(3)
+                  finally:
+                      if recording is not None:
+                          try:
+                              http(phone + '/wda/video/stop', {})   # a no-op when already stopped
+                              row['delete'] = helper('delete_phone_recordings.py', '--uuid', recording['uuid'],
+                                                     timeout=150)
+                              if row['delete']['after']:
+                                  event('leftover', name=name, on_phone=row['delete']['after'])
+                          except Exception as exc:
+                              event('delete-failed', name=name, error=f'{type(exc).__name__}: {exc}'[:300])
+      except Exception as exc:
+        event('session-stopped', error=f'{type(exc).__name__}: {exc}'[:300])
+        time.sleep(20)
+    event('finished', segments=index, passed=passed, sessions=sessions, start_failures=start_failures)
     return 0 if passed == index else 1
 
 
