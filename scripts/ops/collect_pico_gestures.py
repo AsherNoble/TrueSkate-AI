@@ -48,7 +48,8 @@ def main():
     parser.add_argument('--play-seconds', type=float, default=50.)
     parser.add_argument('--fps', type=int, default=60)
     parser.add_argument('--seed', type=int, default=0)
-    parser.add_argument('--max-sessions', type=int, default=6)
+    parser.add_argument('--max-sessions', type=int, default=6, help='sessions that may end in failure')
+    parser.add_argument('--session-seconds', type=float, default=840.)
     args = parser.parse_args()
     import serial
     args.out.mkdir(parents=True, exist_ok=True)
@@ -70,17 +71,19 @@ def main():
     rng = random.Random(args.seed)
     end = time.monotonic() + args.minutes * 60
     index = passed = failed_in_a_row = start_failures = 0
-    sessions = 0
-    while time.monotonic() < end and sessions < args.max_sessions and start_failures < 3:
-      # A new tunnel and WDA session after three failed segments in a row.
+    sessions = failed_sessions = 0
+    while time.monotonic() < end and failed_sessions < args.max_sessions and start_failures < 3:
+      # The root tunnel helper stops itself after 900 s, so each session is replaced before
+      # then; a session that ends on three failed segments in a row counts against the cap.
       sessions += 1
       failed_in_a_row = 0
+      session_end = time.monotonic() + args.session_seconds - args.play_seconds - 30
       try:
         with phone_session(args.out, args.tunnel_python, args.phone_ip, event) as (ready, phone, base):
             left = helper('delete_phone_recordings.py', '--all', timeout=150)
             if left['before']:
                 event('cleared-leftovers', **left)
-            while time.monotonic() < end and failed_in_a_row < 3 and start_failures < 3:
+            while time.monotonic() < min(end, session_end) and failed_in_a_row < 3 and start_failures < 3:
                   index += 1
                   name = f'segment-{index:04d}'
                   recording = None
@@ -146,10 +149,13 @@ def main():
                                   event('leftover', name=name, on_phone=row['delete']['after'])
                           except Exception as exc:
                               event('delete-failed', name=name, error=f'{type(exc).__name__}: {exc}'[:300])
+        failed_sessions += failed_in_a_row >= 3
       except Exception as exc:
+        failed_sessions += 1
         event('session-stopped', error=f'{type(exc).__name__}: {exc}'[:300])
         time.sleep(20)
-    event('finished', segments=index, passed=passed, sessions=sessions, start_failures=start_failures)
+    event('finished', segments=index, passed=passed, sessions=sessions, failed_sessions=failed_sessions,
+          start_failures=start_failures)
     return 0 if passed == index else 1
 
 
