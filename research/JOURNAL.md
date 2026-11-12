@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-13 — WDA re-signed over Wi-Fi; the Debug Probe has hung and needs a replug (PICO-WIFI-RECORDING-20261112)
+
+- **Ran:** operator ran Build For Testing in the Xcode window (command-line `xcodebuild` cannot renew the profile on the rig: "No Accounts", as on 5 Nov). Then the version-stamped command-line build, `pymobiledevice3 apps install` through the Wi-Fi tunnel, and the collector.
+- **Result:** install over Wi-Fi worked; new profile expires 2026-11-19 13:10 UTC; WDA launches. Three "Runner Is No Longer Available" alerts covered the game; `phone_session` now dismisses alerts. The Pico then never answered: XR2 still lists it on USB, but the Debug Probe took no bytes and failed a string-descriptor read. A USB reset from the Mac made the probe vanish from the bus. The rig's hubs cannot switch port power.
+- **Decision:** collection waits for someone to unplug and replug the probe's USB cable. Cause of the hang unknown (it began ~132 minutes into soak 5, ~9 hours into use). Offline work continues on the ~290 passing recordings.
+
 ## 2026-11-12 — Soak 5 stopped at 143 minutes: XR2's WDA signing profile expired (PICO-WIFI-RECORDING-20261112)
 
 - **Ran:** soak 5 (10 h planned) straight after the dashboard began reading XR2's live video over Wi-Fi all the time.
@@ -183,9 +189,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** actual Runtime paced-UART load fixture, isolated exact-compression prototype, disarmed split-baud WROVER/Pico tests, native CDC1200 BOOTSEL readback/verify/reboot;176 checks pass.
 - **Result:** raw84,720B/s; declared60Hz compact loads9.1–9.7KB/s, per-report changes do not fit115200. Slow paced replies exact but320/320 miss10ms clock gate; grouped2M replies incomplete, slow grouped handshake failed.
 - **Decision:** preserve independent-bridge recommendation; no clock-gate weakening or codec deployment. Software BOOTSEL avoids manual help while Pico USB responds. Original ESP bridge restored, Pico unchanged/disarmed, locks released. [Record](experiments/PICO-SLOW-LINK-20261106.md).
-
-## 2026-11-06 — Broader hardware review separates link replacement from USB backend migration (HARDWARE-OPTIONS-20261106)
-
-- **Ran:** primary-source review of independent USB-UART, W5500/Pico, wireless MCU, P4 dual USB, Teensy, PIO USB, STM32 and Linux gadget routes; inspected P4 schematic and network source. No rig changes.
-- **Result:** stock networking can block; probe forwarding can overflow; genuine P4 dual-native-USB exists but needs a new phone backend. No replacement has passed XR2 replay or video coexistence.
-- **Decision:** recommend independent bridge while preserving successful Pico output; retain Ethernet-Pico/P4 alternatives, exact SKU/stock and bounded validation unresolved. [Comparison](experiments/HARDWARE-OPTIONS-20261106.md).

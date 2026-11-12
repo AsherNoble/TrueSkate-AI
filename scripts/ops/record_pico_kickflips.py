@@ -131,6 +131,17 @@ def phone_session(out, tunnel_python, phone_ip, event):
         event('wda-ready', launched=wda is not None)
         session = http(phone + '/session', {'capabilities': {'alwaysMatch': {}}})['value']['sessionId']
         base = f'{phone}/session/{session}'
+        # System alerts (one per failed runner launch, for example) sit over the game.
+        dismissed = 0
+        while dismissed < 100:
+            try:
+                text = http(base + '/alert/text', timeout=5)['value']
+                http(base + '/alert/accept', {})
+            except Exception:
+                break
+            dismissed += 1
+            event('alert-dismissed', text=str(text)[:120])
+            time.sleep(.5)
         if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME:
             http(base + '/wda/apps/activate', {'bundleId': GAME})
             time.sleep(4)
