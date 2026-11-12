@@ -10,8 +10,8 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran:** `scripts/ops/check_wifi_recording.py` on XR2 with the Pico 2 in its Lightning port and no USB link to the rig: WDA's `/wda/video/start` and `/stop` over the Wi-Fi tunnel, then `pull_phone_file.py` pulls `Attachments/<UUID>` from testmanagerd's container through the same tunnel. One 60 s recording while the Pico played four reset-and-kickflip routines.
 - **Result:** 828×1792 H.264, 3,595 frames in 60.1 s (59.8 fps), 70.5 MB pulled in 12 s; all four routines sent in full. Appium's own pull (`devicectl`) cannot see a phone on another subnet, and pymobiledevice3's `read-file` crashed the phone's file daemon (a second request on the session's connection; "non-reply msg on the reply channel" in the phone log). Sending the transfer request on a fresh connection works.
-- **Open:** recordings are not yet deleted from the phone after the pull (four are on it); label timing against the trails and a multi-hour soak are not run.
-- **Decision:** one phone can collect Pico-played clips with no new hardware. Next: delete after pull, clock anchors and label timing, then the soak. Operator's plan: new Model 1 data played by the Pico, one unscuffed deck, Workshop only.
+- **Delete after pull:** `delete_phone_recordings.py` (testmanagerd's delete call, as Appium uses) removed the three test recordings through the same tunnel; the phone lists none. Open: label timing against the trails and a multi-hour soak.
+- **Decision:** one phone can collect Pico-played clips with no new hardware. Next: clock anchors and label timing, then the soak. Operator's plan: new Model 1 data played by the Pico, one unscuffed deck, Workshop only.
 
 ## 2026-11-11 — Model 2 plays live through the Pico from Wi-Fi frames (MODEL2-PICO-LIVE-20261111)
 
