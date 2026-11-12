@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-12 — Recording over Wi-Fi starts and stops, but the file cannot be pulled off the phone (PICO-WIFI-RECORDING-20261112)
+
+- **Ran:** `scripts/ops/check_wifi_recording.py` on XR2 with the Pico 2 in its Lightning port and no USB link to the rig: WDA's `/wda/video/start` and `/stop` over the Wi-Fi tunnel (60 fps, 15 s, no touches), then pymobiledevice3's CoreDevice file service to pull the file from testmanagerd's container.
+- **Result:** start and stop work (0.13–0.44 s and ~0.25 s calls) and both recordings are on the phone under `Attachments/<UUID>`. The pull fails: the phone drops the connection on the transfer request, for a small file too, so it is the tool's request on iOS 18.7 and not the network. Appium's own pull uses Apple's `devicectl`, which cannot see a phone on another subnet. iOS 18.7 has no screen-capture service on this route. Two 15 s recordings are left on the phone.
+- **Decision:** not usable yet. Next: either make the pull work in our own code (compare against what `devicectl` sends over USB), or put rig and phone on one link (direct Ethernet through a Lightning USB hub) so `devicectl` and the existing recorder work unchanged. Operator reviewing Model 1 collection plan: Pico-played data, one unscuffed deck, Workshop.
+
 ## 2026-11-11 — Model 2 plays live through the Pico from Wi-Fi frames (MODEL2-PICO-LIVE-20261111)
 
 - **Ran:** `scripts/model2/play_plan_pico.py`: the BLE player's closed loop with WDA's MJPEG stream over Wi-Fi as its frames and the Pico 2 (1 Mbaud, plans queued 60 ms ahead) as its touches; plan-08, 3 episodes of 6 s, one reset tap each. The model is fed its own planned states, not the Pico's receipts.
@@ -182,9 +188,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** checked boundary captures, local known-burst generator and passive UART0 TX readback; same1973B payload at2M/1M/115200, no phone downs;151 offline checks pass.
 - **Result:**33 CRC-valid Pico responses reach ESP intact. TX readback matches1973B; Mac receives1129B at2M,1829B at1M,1973B exact at115200. Active driver AppleUSBCHCOM; exact chip/driver defect not isolated.
 - **Decision:** stop Pico/gesture changes for this fault; compare driver/independent USB-UART route, or implement exact batched receipts for slow serial. Normal bridge restored; live held. [Record](experiments/PICO-BOUNDARY-COUNTS-20261105.md).
-
-## 2026-11-05 — Wired Pico candidates build; return-packet loss blocks playback (PICO-STREAM-ADAPTER-20261105)
-
-- **Ran:**150 offline checks, both target builds, full flash backups, verified uploads and bounded all-UP/disarmed Mac-host probes via operator-wired WROVER; no phone downs.
-- **Result:** bidirectional link/ARM works; first neutral run stops on corrupt receipt. Disarmed bursts lose16B reply tails. UART2 threshold120→16 did not fix it; USB-only echo8/8 exact; UART error callbacks report0.
-- **Decision:** normal bridge restored, Pico unarmed on Mac, live integration held. Next boundary byte counters/checksums, not gesture/baud tuning. [Record](experiments/PICO-STREAM-ADAPTER-20261105.md).
