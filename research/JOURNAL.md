@@ -142,11 +142,11 @@ them. Link a record only when one exists. Current state lives in
 - **Result:** two Late faults567/515us past known queued deadlines;639/815us between executor services. Reserve280us/Replace523us stages overlap due time; no watchdog reset.
 - **Decision:** test deadline-aware RX admission, preserving timestamps, CRC/receipt contracts and500us/10ms caps. Saved original restored/verified, ESP retained, lock released. [Record](experiments/PICO-DEADLINE-SERVICE-20261106.md).
 
-## 2026-11-06 — SSH trace review narrows Late before same-loop flush (PICO-UART-OVERFLOW-20261106)
+## 2026-11-06 — SSH timing-log review narrows Late before same-loop flush (PICO-UART-OVERFLOW-20261106)
 
-- **Ran:** read-only rig USB/reservation inventory and guarded failure trace/source review; no ports opened, flashing, service changes or phone actions.
+- **Ran:** read-only rig USB/reservation inventory and guarded failure timing-log/source review; no ports opened, flashing, service changes or phone actions.
 - **Result:** Pico/WROVER present, no active lock. Fault-cycle feed ends15us before device Late; CDC flush starts247us afterward. Host reply error follows device fault; exact queued deadline/substages absent.
-- **Decision:** investigate receive/admission→executor service gap next on Mac/offline, keeping IRQ effects distinct; same-loop flush is not the initiating operation. No operator reconnection needed. [Trace analysis](experiments/PICO-UART-OVERFLOW-20261106.md).
+- **Decision:** investigate receive/admission→executor service gap next on Mac/offline, keeping IRQ effects distinct; same-loop flush is not the initiating operation. No operator reconnection needed. [Timing-log analysis](experiments/PICO-UART-OVERFLOW-20261106.md).
 
 ## 2026-11-06 — Owned Pi offers UART/SWD; Xerxes needs Compute Module (XERXES-UTILITY-20261106)
 
