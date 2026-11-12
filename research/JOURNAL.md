@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-13 — Operator decisions for the Model 1 retrain (PICO-WIFI-RECORDING-20261112)
+
+- **Ran:** decision round, no experiment. `label_pico_recordings.py` labels every passing recording from the Pico's report times (running on the rig).
+- **Result:** operator chose: leave two-finger gestures out of Model 1 for now; make the gesture mix as diverse as possible, as several random families (straight, many waypoints with uneven segment times, curves, taps, holds, mid-gesture pauses, 20–1500 ms); Modal cap US$15 for the retrain.
+- **Decision:** the collector plays the new mix from the next run (second finger one in ten). Retrain once the probe is replugged and new data is labelled.
+
 ## 2026-11-13 — WDA re-signed over Wi-Fi; the Debug Probe has hung and needs a replug (PICO-WIFI-RECORDING-20261112)
 
 - **Ran:** operator ran Build For Testing in the Xcode window (command-line `xcodebuild` cannot renew the profile on the rig: "No Accounts", as on 5 Nov). Then the version-stamped command-line build, `pymobiledevice3 apps install` through the Wi-Fi tunnel, and the collector.
@@ -183,9 +189,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** Mac-only UART ingress/native CDC receipt image and matched UART control; fixed bench packet pacing and used existing GUI runner;180 tests pass. No phone downs.
 - **Result:** requested0.5ms sleep median4.57ms overSSH vs0.66msGUI. GUI CDC smoke15/15 completes; UART smoke corrupts. Longer CDC run stops after22 report pairs with Late; slow GUI clock13.3–13.5ms still fails10ms gate.
 - **Decision:** profile local service/decode/USB gaps before choosing hardware; no gate weakening. Original Pico/ESP firmwares verified/restored; reservations released. [Record](experiments/PICO-CDC-ISOLATION-20261106.md).
-
-## 2026-11-06 — Slow-link audit exposes clock/burst limits; software BOOTSEL works (PICO-SLOW-LINK-20261106)
-
-- **Ran:** actual Runtime paced-UART load fixture, isolated exact-compression prototype, disarmed split-baud WROVER/Pico tests, native CDC1200 BOOTSEL readback/verify/reboot;176 checks pass.
-- **Result:** raw84,720B/s; declared60Hz compact loads9.1–9.7KB/s, per-report changes do not fit115200. Slow paced replies exact but320/320 miss10ms clock gate; grouped2M replies incomplete, slow grouped handshake failed.
-- **Decision:** preserve independent-bridge recommendation; no clock-gate weakening or codec deployment. Software BOOTSEL avoids manual help while Pico USB responds. Original ESP bridge restored, Pico unchanged/disarmed, locks released. [Record](experiments/PICO-SLOW-LINK-20261106.md).

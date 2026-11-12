@@ -32,3 +32,17 @@ def test_knots_start_with_one_reset_tap_and_label_every_played_gesture():
         coords = knots[g['down_tick']].coords[2 * g['finger']:2 * g['finger'] + 2]
         assert coords == (round(x * 10000), round(y * 10000))
     assert not any(k.mask & 4 for k in knots)   # the spin finger is never used
+
+
+def test_every_family_appears_and_keeps_its_shape():
+    gestures = [pg.sample_gesture(random.Random(seed)) for seed in range(600)]
+    by = {}
+    for g in gestures:
+        by.setdefault(g['family'], []).append(g)
+        assert all(pg.BOX[0] <= x <= pg.BOX[2] for x in g['xs']) and all(pg.BOX[1] <= y <= pg.BOX[3] for y in g['ys'])
+        assert pg.DURATION_MS[0] <= g['times_ms'][-1] <= pg.DURATION_MS[1]
+        assert all(b - a >= pg.MIN_SEGMENT_MS - 1e-6 for a, b in zip(g['times_ms'], g['times_ms'][1:]))
+    assert set(by) == set(pg.FAMILIES)
+    assert all(len(set(zip(g['xs'], g['ys']))) == 1 for g in by['tap'])
+    assert all(len(g['xs']) >= 4 for g in by['waypoints']) and all(len(g['xs']) >= 6 for g in by['curve'])
+    assert all(g['xs'][1] == g['xs'][2] for g in by['pause'])

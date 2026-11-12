@@ -1,8 +1,17 @@
 """Random gestures for Pico-played Model 1 data: 60 Hz touch states and their labels.
 
-A gesture is one finger down along 1-3 straight segments for 50-600 ms. About one in
-five has a second finger down at the same time. Every position stays inside BOX, which
-sits inside the operator-approved usable region.
+Each gesture comes from one of several families, each its own random model, so the mix
+covers both the shapes already collected and much more varied ones:
+
+- straight: 1-3 straight segments, 50-600 ms (the first collections' only family);
+- waypoints: 3-10 segments whose durations vary independently (short, then fast, ...);
+- curve: a smooth curve through 3-5 control points, sampled every 20 ms;
+- tap: a still touch of 20-150 ms;
+- hold: a still touch, or a still touch then a move, of 300-1500 ms;
+- pause: straight segments with a still stop between them.
+
+About one gesture in ten has a second finger down at the same time (Model 1 leaves those
+out for now). Every position stays inside BOX, inside the operator-approved usable region.
 """
 from __future__ import annotations
 
@@ -13,33 +22,110 @@ from trueskate_ai.model2.execution_trace import NEUTRAL
 from trueskate_ai.model2.pico_adapter import policy_knots
 
 BOX = (.14, .14, .96, .88)                      # x0, y0, x1, y1, normalised to the screen
-DURATION_MS = (50., 600.)
-MIN_SEGMENT_MS = 40.
+DURATION_MS = (20., 1500.)                      # over every family
+MIN_SEGMENT_MS = 20.
 GAP_MS = (150., 900.)
-SECOND_FINGER = .2
+SECOND_FINGER = .1
+FAMILIES = {'straight': .2, 'waypoints': .25, 'curve': .2, 'tap': .1, 'hold': .1, 'pause': .15}
 TICK_MS = 1000 / 60
 NEUTRAL_KNOT = motion.Knot(0, (0,) * 6)
 RESET_KNOT = motion.Knot(1, (5000, 692, 0, 0, 0, 0))   # the reset icon's centre
 RESET_TICKS, SETTLE_TICKS = 6, 180                      # one 100 ms tap, then 3 s
+ASPECT = 896 / 414                                      # lengths are fractions of the screen height
 
 
-def sample_gesture(rng, finger=0):
-    """{'finger', 'times_ms' (from 0), 'xs', 'ys'}; rng is a random.Random."""
-    duration = math.exp(rng.uniform(*map(math.log, DURATION_MS)))
-    segments = rng.randint(1, max(1, min(3, int(duration // MIN_SEGMENT_MS))))
-    cuts = sorted(rng.uniform(0, duration - segments * MIN_SEGMENT_MS) for _ in range(segments - 1))
-    times = [0.] + [cut + (i + 1) * MIN_SEGMENT_MS for i, cut in enumerate(cuts)] + [duration]
-    xs, ys = [rng.uniform(BOX[0], BOX[2])], [rng.uniform(BOX[1], BOX[3])]
+def _log_uniform(rng, low, high):
+    return math.exp(rng.uniform(math.log(low), math.log(high)))
+
+
+def _inside(x, y):
+    return BOX[0] <= x <= BOX[2] and BOX[1] <= y <= BOX[3]
+
+
+def _start(rng):
+    return rng.uniform(BOX[0], BOX[2]), rng.uniform(BOX[1], BOX[3])
+
+
+def _step(rng, x, y, low=.02, high=.45):
+    while True:
+        angle, length = rng.uniform(0, 2 * math.pi), _log_uniform(rng, low, high)
+        nx, ny = x + length * math.cos(angle) * ASPECT, y + length * math.sin(angle)
+        if _inside(nx, ny):
+            return nx, ny
+
+
+def _durations(rng, count, total):
+    """Split `total` into `count` segments of at least MIN_SEGMENT_MS, each weighted at
+    random over two orders of magnitude so slow and fast segments mix."""
+    weights = [_log_uniform(rng, 1, 100) for _ in range(count)]
+    spare = total - count * MIN_SEGMENT_MS
+    return [MIN_SEGMENT_MS + spare * w / sum(weights) for w in weights]
+
+
+def _polyline(rng, segments, total):
+    xs, ys = map(list, zip(_start(rng)))
     for _ in range(segments):
-        while True:
-            angle, length = rng.uniform(0, 2 * math.pi), rng.uniform(.03, .45)
-            # Lengths are fractions of the screen height; x is scaled by the 896/414 aspect.
-            x, y = xs[-1] + length * math.cos(angle) * 896 / 414, ys[-1] + length * math.sin(angle)
-            if BOX[0] <= x <= BOX[2] and BOX[1] <= y <= BOX[3]:
-                break
+        x, y = _step(rng, xs[-1], ys[-1])
         xs.append(x)
         ys.append(y)
-    return {'finger': finger, 'times_ms': [round(t, 3) for t in times],
+    return xs, ys, _durations(rng, segments, total)
+
+
+def _curve(rng, total):
+    """A Catmull-Rom curve through 3-5 control points, sampled every 20 ms."""
+    while True:
+        points = [_start(rng)]
+        for _ in range(rng.randint(2, 4)):
+            points.append(_step(rng, *points[-1], .05, .35))
+        count = max(2, int(total // MIN_SEGMENT_MS))
+        padded = [points[0]] + points + [points[-1]]
+        xs, ys = [], []
+        for k in range(count + 1):
+            u = k / count * (len(points) - 1)
+            i = min(int(u), len(points) - 2)
+            t = u - i
+            p0, p1, p2, p3 = padded[i:i + 4]
+            xs.append(.5 * (2 * p1[0] + (p2[0] - p0[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t * t
+                            + (3 * p1[0] - p0[0] - 3 * p2[0] + p3[0]) * t ** 3))
+            ys.append(.5 * (2 * p1[1] + (p2[1] - p0[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t * t
+                            + (3 * p1[1] - p0[1] - 3 * p2[1] + p3[1]) * t ** 3))
+        if all(_inside(x, y) for x, y in zip(xs, ys)):
+            return xs, ys, [total / count] * count
+
+
+def sample_gesture(rng, finger=0, family=None):
+    """{'finger', 'family', 'times_ms' (from 0), 'xs', 'ys'}; rng is a random.Random."""
+    family = family or rng.choices(list(FAMILIES), weights=list(FAMILIES.values()))[0]
+    if family == 'straight':
+        total = _log_uniform(rng, 50, 600)
+        xs, ys, durations = _polyline(rng, rng.randint(1, min(3, int(total // MIN_SEGMENT_MS))), total)
+    elif family == 'waypoints':
+        total = _log_uniform(rng, 150, 1200)
+        xs, ys, durations = _polyline(rng, rng.randint(3, min(10, int(total // MIN_SEGMENT_MS))), total)
+    elif family == 'curve':
+        xs, ys, durations = _curve(rng, _log_uniform(rng, 100, 1000))
+    elif family == 'tap':
+        x, y = _start(rng)
+        xs, ys, durations = [x, x], [y, y], [_log_uniform(rng, 20, 150)]
+    elif family == 'hold':
+        x, y = _start(rng)
+        xs, ys, durations = [x, x], [y, y], [_log_uniform(rng, 300, 1200)]
+        if rng.random() < .5:
+            nx, ny = _step(rng, x, y)
+            xs.append(nx)
+            ys.append(ny)
+            durations.append(_log_uniform(rng, 40, 300))
+    elif family == 'pause':
+        xs, ys, durations = _polyline(rng, 2, _log_uniform(rng, 100, 500))
+        xs.insert(2, xs[1])
+        ys.insert(2, ys[1])
+        durations.insert(1, _log_uniform(rng, 40, 400))
+    else:
+        raise ValueError(f'unknown gesture family {family!r}')
+    times = [0.]
+    for d in durations:
+        times.append(times[-1] + d)
+    return {'finger': finger, 'family': family, 'times_ms': [round(t, 3) for t in times],
             'xs': [round(x, 4) for x in xs], 'ys': [round(y, 4) for y in ys]}
 
 
