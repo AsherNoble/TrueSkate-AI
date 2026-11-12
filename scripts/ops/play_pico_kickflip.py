@@ -73,9 +73,13 @@ def plan_knots(*, phase_ms=0., reset=False, neutral_seconds=0.):
     return (RESET_KNOTS if reset else ()) + routine_knots(phase_ms)
 
 
-def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, neutral_seconds=0.):
-    knots = plan_knots(phase_ms=phase_ms, reset=reset, neutral_seconds=neutral_seconds)
-    host = HostSession()
+def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, neutral_seconds=0.,
+        knots=None, receipt_sink=None):
+    """Stream the routine, or the given knots. Knot i plays at board time
+    origin_board_us + (first_tick + i) / 60 s, both returned in the result."""
+    if knots is None:
+        knots = plan_knots(phase_ms=phase_ms, reset=reset, neutral_seconds=neutral_seconds)
+    host = HostSession(capacity=max(16_384, len(knots) * 24))
     outgoing = deque([host.hello()])
     offset = 0
     incoming = bytearray()
@@ -186,6 +190,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
         down = [r for r in submitted.values() if r.state[0][0]]
         planned = sum(k.mask & 1 for k in knots)
         result.update(
+            origin_board_us=origin, first_tick=first_tick,
             submitted=len(submitted), completed=len(completed),
             down_reports=len(down), planned_down_ticks=planned, faults=faults,
             status='passed' if (not host.failed and faults and set(faults) == {'1'} and
@@ -201,6 +206,8 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                 os.write(port.fileno(), b'\0' + cancel)
             except OSError:
                 pass
+        if receipt_sink is not None and host.ledger is not None:
+            receipt_sink([row.receipt for row in host.ledger.events])
         if evidence_path is not None:
             output = Path(evidence_path)
             output.parent.mkdir(parents=True, exist_ok=True)
