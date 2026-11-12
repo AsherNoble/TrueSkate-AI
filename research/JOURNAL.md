@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-12 — Soak 5 stopped at 143 minutes: XR2's WDA signing profile expired (PICO-WIFI-RECORDING-20261112)
+
+- **Ran:** soak 5 (10 h planned) straight after the dashboard began reading XR2's live video over Wi-Fi all the time.
+- **Result:** 48/125 passed. Frames per recording fell steadily from ~3,310 to ~2,500 over the first 80 minutes (49 short videos, 12 `LATE` disarms), then snapped back to 3,306–3,322 for 50 minutes with nothing changed by us. At 10:34 UTC the runner's 7-day profile expired; the phone's log says `Profile Expired` and every WDA launch is refused. This route relaunches WDA with each 13-minute session, so it stops the moment the profile lapses.
+- **Decision:** collection on XR2 waits for a re-signed WDA. The always-on video relay is the suspect for the slowdown (unconfirmed); the dashboard now reads a Wi-Fi phone's video only between Connect and Disconnect. Judge by the next soak's frame counts.
+
 ## 2026-11-12 — Pico collector passes 84–94% of recordings; the rest are phone hiccups (PICO-WIFI-RECORDING-20261112)
 
 - **Ran:** soak 3 (125 min, session replaced before the tunnel limit) and soak 4 (97 min, disarm errors now name the Pico's fault). Then the control dashboard was pointed at XR2's WDA over Wi-Fi with a pause file shared with the collector.
@@ -183,9 +189,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** primary-source review of independent USB-UART, W5500/Pico, wireless MCU, P4 dual USB, Teensy, PIO USB, STM32 and Linux gadget routes; inspected P4 schematic and network source. No rig changes.
 - **Result:** stock networking can block; probe forwarding can overflow; genuine P4 dual-native-USB exists but needs a new phone backend. No replacement has passed XR2 replay or video coexistence.
 - **Decision:** recommend independent bridge while preserving successful Pico output; retain Ethernet-Pico/P4 alternatives, exact SKU/stock and bounded validation unresolved. [Comparison](experiments/HARDWARE-OPTIONS-20261106.md).
-
-## 2026-11-05 — Confirmed WCH binding does not fix high-rate USB return loss (WCH-DRIVER-COMPARE-20261105)
-
-- **Ran:** user approved driver locally; targeted USB re-enumeration bound WCH; same retained1973B transmit/readback diagnostics at2M/1M/115200, no Pico reflash or phone downs.
-- **Result:** WCH Mac receives1119/1743/1973B versus Apple1129/1829/1973B; all physical TX readbacks1973B and115200 exact. One vendor extension active. Both high-rate paths fail; no driver-ranking claim.
-- **Decision:** independent USB-UART route next, or exact receipt batching for slow serial. Normal bridge restored; WCH remains active; no reboot/services changed. [Record](experiments/WCH-DRIVER-COMPARE-20261105.md).
