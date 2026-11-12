@@ -117,6 +117,7 @@ class FrameRelay:
     """Exactly one MJPEG upstream reader; all browsers share the newest JPEG."""
     def __init__(self, port, host="127.0.0.1"):
         self.url = f"http://{host}:{port}/"
+        self.wanted = lambda: True      # the phone encodes video only while someone is reading it
         self.condition = threading.Condition()
         self.jpeg = None
         self.sequence = 0
@@ -156,10 +157,13 @@ class FrameRelay:
 
     def run(self):
         while not self.stop.is_set():
+            if not self.wanted():
+                self.stop.wait(1)
+                continue
             try:
                 with urlopen(self.url, timeout=3) as stream:
                     buffer = b""
-                    while not self.stop.is_set():
+                    while not self.stop.is_set() and self.wanted():
                         chunk = stream.read1(65536)
                         if not chunk:
                             break
@@ -188,6 +192,9 @@ class Device:
         self.host, self.pico = host, pico
         self.pause_file = Path(pause_file) if pause_file else None
         self.relay = relay or (FrameRelay(9100, host) if host else FrameRelay(config.mjpeg))
+        if host:
+            # Reading the video loads the phone, so leave it alone while the collector records.
+            self.relay.wanted = lambda: bool(self.session) or bool(self.pause_file and self.pause_file.exists())
         self.transport = transport or requests.Session()
         self.transport.trust_env = False
         self.ownership = ownership

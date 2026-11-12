@@ -325,8 +325,9 @@ def test_wifi_phone_is_controlled_directly_and_pauses_the_pico_collector(tmp_pat
     device = Device(CONFIGS[1], None, relay, FakeTransport(), lambda: False,
                     host='phone.test', pause_file=pause, pico=lambda: running[0])
     # Connect asks for the pause and is refused until the collector has stopped playing.
+    assert not relay.wanted()                      # no video is pulled while the collector records
     with pytest.raises(ControlError, match='finishing a recording'): device.command('connect', {})
-    assert pause.exists() and not device.session
+    assert pause.exists() and not device.session and relay.wanted()
     held.touch()
     assert device.command('connect', {})['connected']
     device.command('gesture', body(device, points=PATH))
@@ -340,6 +341,6 @@ def test_wifi_phone_is_controlled_directly_and_pauses_the_pico_collector(tmp_pat
     with pytest.raises(ControlError, match='finishing'): device.command('home', body(device))
     held.touch()
     device.command('disconnect', body(device))
-    assert not pause.exists() and not device.session
+    assert not pause.exists() and not device.session and not relay.wanted()
     running[0] = False                             # with no Pico collector there is nothing to wait for
     assert device.command('connect', {})['connected']
