@@ -199,6 +199,7 @@ class Device:
         self.transport.trust_env = False
         self.ownership = ownership
         self.lock = threading.Lock()
+        self.probing = False
         self.session = None
         self.epoch = None
         self.sequence = 0
@@ -277,6 +278,7 @@ class Device:
         if (not self.session or self.uncertain or time.monotonic() - self.last_probe < 3
                 or not self.lock.acquire(blocking=False)):
             return
+        self.probing = True
         try:
             self.last_probe = time.monotonic()
             self.guard(connected=True)
@@ -290,6 +292,7 @@ class Device:
             self.available = False
             self.message = "Device ownership unavailable; input disabled"
         finally:
+            self.probing = False
             self.lock.release()
 
     def status(self):
@@ -301,8 +304,11 @@ class Device:
                 "fresh": bool(frame and age < STALE_SECONDS)}
 
     def command(self, kind, body):
+        # A status probe holds the lock briefly; wait it out rather than reject the command.
+        # Another command never queues behind a command.
         if not self.lock.acquire(blocking=False):
-            raise ControlError("Device command already executing")
+            if not (self.probing and self.lock.acquire(timeout=5)):
+                raise ControlError("Device command already executing")
         mutating = False
         try:
             if self.uncertain:

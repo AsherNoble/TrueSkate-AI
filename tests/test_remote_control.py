@@ -344,3 +344,22 @@ def test_wifi_phone_is_controlled_directly_and_pauses_the_pico_collector(tmp_pat
     assert not pause.exists() and not device.session and not relay.wanted()
     running[0] = False                             # with no Pico collector there is nothing to wait for
     assert device.command('connect', {})['connected']
+
+
+def test_a_command_waits_for_a_status_probe_but_not_for_another_command(tmp_path):
+    import threading
+    relay = FrameRelay(0)
+    relay.publish(jpeg())
+    device = Device(CONFIGS[1], None, relay, FakeTransport(), lambda: False,
+                    host='phone.test', pause_file=tmp_path / 'PAUSE', pico=lambda: False)
+    device.lock.acquire()
+    device.probing = True
+
+    def finish_probe():
+        device.probing = False
+        device.lock.release()
+    threading.Timer(.2, finish_probe).start()
+    assert device.command('connect', {})['connected']
+    device.lock.acquire()                          # a command in flight: the next is refused at once
+    with pytest.raises(ControlError, match='already executing'): device.command('home', body(device))
+    device.lock.release()
