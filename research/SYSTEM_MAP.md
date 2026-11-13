@@ -54,10 +54,8 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Pico-labelled Model 1 data** (13 Nov): the Pico's own report times label every
-  frame of 297 Workshop recordings (22,949 gestures; onset scatter 7.7 ms median).
-  Cut into 8,522 single-finger 120-frame clips (5,926 train) for the trick network
-  (`model1/pico_clips.py`); retrain on Modal within US$15 next.
+- **Pico-labelled data** (13 Nov): Pico report times label 297 recordings (22,949 gestures,
+  7.7 ms median scatter) → 8,522 single-finger clips for the trick network; retrain next.
 - **Model 2 timed policy v4** (superseded): one whole plan per routine; kickflips 0/15.
 - **Model 2 chunked v1** (`chunk_policy.py`, built 2026-10-29): CNN per 6-frame chunk at
   104×224 plus its touch states, causal transformer over ≤300 chunks, 1.39M parameters;
