@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-13 — Pico report times label 297 of 300 recordings (PICO-WIFI-RECORDING-20261112)
+
+- **Ran:** `label_pico_recordings.py` over the 300 passing recordings of soaks 1–5 on the rig (bright single-finger onsets fit one offset per recording; one pooled clock drift).
+- **Result:** 297 labelled, 22,949 gestures; drift −23 ppm; onset scatter about the fit 7.7 ms median, 10.8 ms p90 (under one 16.7 ms frame). Labels sit next to each video as `.labels.npz`.
+- **Decision:** cut single-finger Model 1 training clips from them next; retrain once the new gesture mix adds data.
+
 ## 2026-11-13 — Operator decisions for the Model 1 retrain (PICO-WIFI-RECORDING-20261112)
 
 - **Ran:** decision round, no experiment. `label_pico_recordings.py` labels every passing recording from the Pico's report times (running on the rig).
@@ -183,9 +189,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** two GUI/Mac all-UP loads with in-RAM foreground spans; post-disarm CRC-checked maximum/fault-cycle exports.181 targeted checks pass.
 - **Result:** both Late cycles contain1.317/1.319ms Runtime.feed and2.476/2.330ms loop; CDC flush37us. Timing includes interrupts; source validates motion CRC three times bitwise.
 - **Decision:** test faster bit-identical CRC without dropping checks or changing500us cap. Original Pico verified/restored; ESP unchanged; no operator help or phone downs. [Record](experiments/PICO-FOREGROUND-TIMING-20261106.md).
-
-## 2026-11-06 — Native CDC separates receipt corruption from a local Late fault (PICO-CDC-ISOLATION-20261106)
-
-- **Ran:** Mac-only UART ingress/native CDC receipt image and matched UART control; fixed bench packet pacing and used existing GUI runner;180 tests pass. No phone downs.
-- **Result:** requested0.5ms sleep median4.57ms overSSH vs0.66msGUI. GUI CDC smoke15/15 completes; UART smoke corrupts. Longer CDC run stops after22 report pairs with Late; slow GUI clock13.3–13.5ms still fails10ms gate.
-- **Decision:** profile local service/decode/USB gaps before choosing hardware; no gate weakening. Original Pico/ESP firmwares verified/restored; reservations released. [Record](experiments/PICO-CDC-ISOLATION-20261106.md).
