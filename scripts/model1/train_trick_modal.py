@@ -8,8 +8,9 @@ epoch; fetch them with `modal volume get trueskate-models trick-model1-v0/<run> 
   freeze   --data-root DIR --roots trial trial-xr2 --out manifest.json
   pack     --manifest manifest.json --data-root DIR --out BUNDLE [--width 64 --height 144]
   upload   --bundle BUNDLE
+  upload   --pico-bundle DIR   (a build_pico_bundle.py output; frames stay compressed on the volume)
   train    --bundle-hash H --run NAME --approved-budget-usd X --max-seconds S [--epochs N] [--batch-size N]
-           [--resume]
+           [--resume] [--pico]
   test     --bundle-hash H --run NAME --approved-budget-usd X --max-seconds S   (once per run)
   summary  --run-dir DIR   (a fetched run: the chosen epoch's validation, and test if scored)
 """
@@ -28,6 +29,7 @@ sys.path.insert(0, str(ROOT/"src"))
 DATA_VOLUME = "trueskate-trick-model1"
 MODELS_VOLUME = "trueskate-models"
 RUNS = "trick-model1-v0"
+PICO_RUNS = "pico-model1"
 OVERHEAD_USD = .5
 
 
@@ -63,21 +65,27 @@ def execute(args) -> dict:
     models = modal.Volume.from_name(MODELS_VOLUME)
 
     @app.function(image=image, gpu="L4", cpu=(4, 4), memory=(16384, 16384), timeout=seconds, serialized=True,
-                  retries=0, max_containers=1, scaledown_window=2, volumes={"/data": data, "/models": models})
-    def worker(mode, bundle_hash, run, resume, recipe):
+                  retries=0, max_containers=1, scaledown_window=2, ephemeral_disk=64*1024, volumes={"/data": data, "/models": models})
+    def worker(mode, bundle_hash, run, resume, recipe, pico):
         import torch
         from trueskate_ai.model1.trick.training import Recipe, test_once, train
         if not torch.cuda.is_available() or "L4" not in torch.cuda.get_device_name():
             raise RuntimeError("expected pinned L4")
         torch.set_num_threads(4)
-        bundle, out = Path("/data")/bundle_hash, Path("/models")/RUNS/run
+        bundle, out = Path("/data")/bundle_hash, Path("/models")/(PICO_RUNS if pico else RUNS)/run
+        if pico:  # frames are stored compressed; expand them onto local disk to memory-map
+            from trueskate_ai.model1.pico_clips import bundle_hash as pico_hash, expand
+            bundle = expand(bundle, Path("/tmp/bundle"))
+            if pico_hash(bundle) != bundle_hash:
+                raise ValueError("stored Pico bundle does not match its hash")
         if mode == "train":
             return train(bundle, out, recipe=Recipe(**recipe), device="cuda", resume=resume,
-                         on_commit=models.commit)
-        return test_once(bundle, out, device="cuda", on_commit=models.commit)
+                         on_commit=models.commit, pico=pico)
+        return test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
 
     with app.run():
-        return worker.remote(args.command, args.bundle_hash, args.run, getattr(args, "resume", False), recipe)
+        return worker.remote(args.command, args.bundle_hash, args.run, getattr(args, "resume", False), recipe,
+                             getattr(args, "pico", False))
 
 
 def upload(bundle: Path) -> dict:
@@ -93,6 +101,17 @@ def upload(bundle: Path) -> dict:
         batch.put_directory(str(bundle), "/" + index["sha256"])
     gib = sum(p.stat().st_size for p in Path(bundle).rglob("*") if p.is_file())/2**30
     return dict(volume=DATA_VOLUME, bundle_hash=index["sha256"], gib=round(gib, 3))
+
+
+def upload_pico(bundle: Path) -> dict:
+    from trueskate_ai.model1.pico_clips import bundle_hash
+    name = bundle_hash(bundle)
+    import modal
+    volume = modal.Volume.from_name(DATA_VOLUME, create_if_missing=True)
+    with volume.batch_upload(force=False) as batch:
+        batch.put_directory(str(bundle), "/" + name)
+    gib = sum(p.stat().st_size for p in Path(bundle).rglob("*") if p.is_file())/2**30
+    return dict(volume=DATA_VOLUME, bundle_hash=name, gib=round(gib, 3))
 
 
 def summary(run_dir: Path) -> dict:
@@ -120,13 +139,16 @@ def main(argv=None):
     p.add_argument("--height", type=int, default=144)
     p.add_argument("--jobs", type=int, default=4)
     u = sub.add_parser("upload")
-    u.add_argument("--bundle", type=Path, required=True)
+    which = u.add_mutually_exclusive_group(required=True)
+    which.add_argument("--bundle", type=Path)
+    which.add_argument("--pico-bundle", type=Path)
     for mode in ("train", "test"):
         r = sub.add_parser(mode)
         r.add_argument("--bundle-hash", required=True)
         r.add_argument("--run", required=True)
         r.add_argument("--approved-budget-usd", type=float, required=True)
         r.add_argument("--max-seconds", type=int, required=True)
+        r.add_argument("--pico", action="store_true", help="a Pico bundle (model1/pico_clips.py)")
         if mode == "train":
             r.add_argument("--epochs", type=int)
             r.add_argument("--base-channels", type=int)
@@ -144,7 +166,7 @@ def main(argv=None):
         index = pack(args.manifest, args.data_root, args.out, size=(args.width, args.height), jobs=args.jobs)
         result = dict(bundle_hash=index["sha256"], clips=len(index["files"]))
     elif args.command == "upload":
-        result = upload(args.bundle)
+        result = upload_pico(args.pico_bundle) if args.pico_bundle else upload(args.bundle)
     elif args.command == "summary":
         result = summary(args.run_dir)
     else:

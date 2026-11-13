@@ -1,0 +1,169 @@
+"""Model 1 training clips cut from Pico-played recordings.
+
+Each labelled recording (``<segment>.labels.npz`` from label_pico_recordings.py) holds
+the touch state every frame shows. A clip is 120 consecutive frames with one to four
+first-finger gestures, no finger down in its first and last five frames, and the second
+finger never down (operator decision: single-finger only for now). Clips give the same
+per-frame targets and scoring rows as the trick dataset, so the trick model, loss and
+scorer train on them unchanged. A whole recording is one split, so overlapping clips
+never cross splits.
+
+Frames are decoded once per recording at the model's input size and stored compressed
+(``.npz``); ``expand`` writes them out as ``.npy`` on the training machine, where the
+dataset memory-maps them, so it never holds every clip in RAM.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import zlib
+
+import numpy as np
+import torch
+from torch.utils.data import Dataset
+
+from trueskate_ai.model1.trick.contract import FRAME_COUNT, MAX_GESTURES
+from trueskate_ai.model1.trick.dataset import EVENT_SIGMA_S, IMAGE_HEIGHT, IMAGE_WIDTH, SPLITS
+
+KIND = "pico-model1-bundle"
+EDGE = 5                  # frames clear of any touch at both ends of a clip
+MAX_FRAME_GAP_S = .05     # the trick contract's longest allowed frame gap
+FAMILY = "random"         # scorer strata label; Pico gestures are not trick families
+
+
+def split_for(recording: str) -> str:
+    """A fixed split per recording name: crc32 mod 7, 1–5 train, 6 validation, 0 test."""
+    rest = zlib.crc32(recording.encode()) % 7
+    return "validation" if rest == 6 else "test" if rest == 0 else "train"
+
+
+def runs(contact) -> list[tuple[int, int]]:
+    """(first, last) frame of every run of touching frames."""
+    edges = np.diff(np.concatenate([[0], np.asarray(contact, int), [0]]))
+    return list(zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1) - 1))
+
+
+def clip_starts(states, video_s, *, stride=60) -> list[int]:
+    """First frame of every admissible clip, trying a start every `stride` frames and,
+    after a rejection, every frame until one passes or the next stride point is reached."""
+    states, video_s = np.asarray(states), np.asarray(video_s, float)
+    first, second = states[:, 0, 0] > 0, states[:, 1, 0] > 0
+    starts, start = [], 0
+    while start + FRAME_COUNT <= len(video_s):
+        window = slice(start, start + FRAME_COUNT)
+        contact, times = first[window], video_s[window]
+        gaps = np.diff(times)
+        ok = (not second[window].any() and not contact[:EDGE].any() and not contact[-EDGE:].any()
+              and 1 <= len(runs(contact)) <= MAX_GESTURES and gaps.min() > 0 and gaps.max() <= MAX_FRAME_GAP_S)
+        if ok:
+            starts.append(start)
+            start += stride
+        else:
+            start += 1
+    return starts
+
+
+def clip_meta(states, video_s, start: int, *, recording: str) -> dict:
+    """Frame times and one scorer row per gesture: onset at its first visible frame, release
+    at its last, and its path as the position every frame shows."""
+    window = slice(start, start + FRAME_COUNT)
+    times = np.asarray(video_s[window], float) - float(video_s[start])
+    contact, xy = np.asarray(states[window, 0, 0]) > 0, np.asarray(states[window, 0, 1:], float)
+    strokes = []
+    for a, b in runs(contact):
+        ms = (times[a:b + 1] - times[a]) * 1000
+        if b == a:   # a one-frame tap still needs a duration for the scorer's path
+            ms = np.array([0., 1000 / 60])
+            points = np.repeat(xy[a:a + 1], 2, axis=0)
+        else:
+            points = xy[a:b + 1]
+        strokes.append(dict(family=FAMILY, onset_s=float(times[a]), release_s=float(times[b]),
+                            times_ms=ms.tolist(), command_points=points.tolist()))
+    return dict(recording=recording, start=int(start), frame_times_s=times.tolist(), strokes=strokes)
+
+
+def targets(meta: dict, states) -> dict:
+    """The trick dataset's per-frame targets for one clip (states: that clip's 120 frames)."""
+    times = np.asarray(meta["frame_times_s"], float)
+    contact = (np.asarray(states)[:, 0, 0] > 0).astype(np.float32)
+    xy = np.asarray(states)[:, 0, 1:] * contact[:, None]
+    down, up = np.zeros(FRAME_COUNT), np.zeros(FRAME_COUNT)
+    for row in meta["strokes"]:
+        down = np.maximum(down, np.exp(-.5 * ((times - row["onset_s"]) / EVENT_SIGMA_S) ** 2))
+        up = np.maximum(up, np.exp(-.5 * ((times - row["release_s"]) / EVENT_SIGMA_S) ** 2))
+    return dict(times=times.astype(np.float32), contact=contact, down=down.astype(np.float32),
+                up=up.astype(np.float32), xy=xy.astype(np.float32), mask=contact.astype(bool),
+                count=np.int64(len(meta["strokes"])))
+
+
+def bundle_hash(bundle: Path) -> str:
+    """The bundle's identity: sha256 of its bundle.json (which names every file)."""
+    return hashlib.sha256((Path(bundle) / "bundle.json").read_bytes()).hexdigest()
+
+
+def expand(bundle: Path, dest: Path) -> Path:
+    """Copy a stored bundle (frames as compressed ``.npz``) to `dest` with every frames file
+    expanded to a ``.npy`` the dataset can memory-map. bundle.json is copied unchanged, so
+    the bundle hash stays the stored one; the dataset swaps the suffix."""
+    bundle, dest = Path(bundle), Path(dest)
+    (dest / "frames").mkdir(parents=True, exist_ok=True)
+    shutil.copytree(bundle / "labels", dest / "labels", dirs_exist_ok=True)
+    index = json.loads((bundle / "bundle.json").read_text())
+    for entry in index["recordings"]:
+        target = dest / Path(entry["frames"]).with_suffix(".npy")
+        if not target.exists():
+            with np.load(bundle / entry["frames"]) as data:
+                np.save(target, data["frames"])
+    shutil.copyfile(bundle / "bundle.json", dest / "bundle.json")
+    return dest
+
+
+class PicoClipDataset(Dataset):
+    """One split of an expanded Pico bundle: ``bundle.json`` lists recordings, each with a
+    frames ``.npy`` ([frames, H, W, 3] uint8), a labels ``.npz`` and its clip starts."""
+
+    def __init__(self, bundle: Path, split: str, *, limit=None):
+        bundle = Path(bundle)
+        index = json.loads((bundle / "bundle.json").read_text())
+        if index.get("kind") != KIND or split not in SPLITS:
+            raise ValueError("a Pico Model 1 bundle and a known split are required")
+        self.split, self.rows, self.meta, self._where = split, [], [], []
+        self._frames, self._states = [], []
+        for entry in index["recordings"]:
+            if entry["split"] != split:
+                continue
+            frames = np.load(bundle / Path(entry["frames"]).with_suffix(".npy"), mmap_mode="r")
+            with np.load(bundle / entry["labels"]) as data:
+                states, video_s = data["states"], data["video_s"]
+            if (frames.shape[1:] != (index["image_height"], index["image_width"], 3)
+                    or len(frames) < len(video_s) or frames.dtype != np.uint8):
+                raise ValueError(f"{entry['recording']}: frames do not match the labels")
+            slot = len(self._frames)
+            self._frames.append(frames)
+            self._states.append(states)
+            for start in entry["starts"]:
+                self.rows.append(dict(id=f"{entry['recording']}/{start:05d}", device="XR2",
+                                      recording=entry["recording"], run=int(start)))
+                self.meta.append(clip_meta(states, video_s, start, recording=entry["recording"]))
+                self._where.append((slot, start))
+        if limit is not None:
+            self.rows, self.meta, self._where = self.rows[:limit], self.meta[:limit], self._where[:limit]
+        if not self.rows:
+            raise ValueError("empty partition")
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, index):
+        slot, start = self._where[index]
+        window = slice(start, start + FRAME_COUNT)
+        video = np.array(self._frames[slot][window])
+        label = targets(self.meta[index], self._states[slot][window])
+        return dict(video=torch.from_numpy(video).permute(0, 3, 1, 2),
+                    **{k: torch.as_tensor(v) for k, v in label.items()}, index=index)
+
+
+__all__ = ["KIND", "IMAGE_WIDTH", "IMAGE_HEIGHT", "PicoClipDataset", "clip_meta", "clip_starts",
+           "runs", "split_for", "targets"]
