@@ -6,7 +6,7 @@ from trueskate_ai.model2.execution_trace import receiver_slot_us
 
 VERSION = 'scheduled-60hz-receiver-2ms-v1'
 SAMPLER = 'checked-continuous-contact-v1'
-METHOD = 'constant-speed-moving-trail-v3'
+METHOD = 'constant-speed-moving-trail-v4'
 
 
 def reconstruct(meta):

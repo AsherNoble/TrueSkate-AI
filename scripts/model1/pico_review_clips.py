@@ -23,8 +23,6 @@ def load_labels(path, *, legacy=False):
     if not legacy:
         return pc.read_labels(path)
     with np.load(path) as data:
-        if 'sampler_version' in data:
-            return pc.read_labels(path)
         return data['states'], data['video_s'], None, None
 
 
@@ -40,14 +38,21 @@ def main():
     for root in args.roots:
         for labels in sorted(root.glob('*.labels.npz')):
             states, video_s, contacts, _ = load_labels(labels, legacy=args.legacy_inspection)
-            clips += [(labels, s) for s in pc.clip_starts(states, video_s, contacts=contacts)]
+            if args.legacy_inspection:
+                starts = pc.clip_starts(states,video_s,contacts=contacts)
+            else:
+                source,uncertainty=pc.source_labels(labels)
+                starts,_=pc.admitted_starts(states,video_s,contacts,source,uncertainty)
+            clips += [(labels,s) for s in starts]
     if not clips: raise ValueError('no admissible review clips')
     picks = [clips[i] for i in np.linspace(0, len(clips) - 1, min(args.count,len(clips))).round().astype(int)]
     by_recording = {}
     for labels, start in picks:
         states, video_s, contacts, provenance = load_labels(labels, legacy=args.legacy_inspection)
         recording = f"{labels.parent.name}/{labels.name.split('.')[0]}"
-        meta = pc.clip_meta(states, video_s, start, recording=recording)
+        with np.load(labels) as data:
+            source = (data['knot_video_s'],data['knot_states'],contacts) if provenance else None
+        meta = pc.clip_meta(states, video_s, start, recording=recording,source=source)
         name = recording.replace('/', '_')
         folder = args.out / 'recordings' / name / f'run-{start:05d}'
         video = labels.with_name(labels.name.replace('.labels.npz', '.mp4'))
@@ -60,7 +65,7 @@ def main():
                        check=True)
         for row in meta['strokes']:
             row['schema'] = SCHEMA
-        meta.update(clip_sha256=hashlib.sha256((folder / 'clip.mp4').read_bytes()).hexdigest(), clock_rate=1.0,
+        meta.update(frame_states=states[start:start+pc.FRAME_COUNT,0].tolist(),clip_sha256=hashlib.sha256((folder / 'clip.mp4').read_bytes()).hexdigest(), clock_rate=1.0,
                     run_kind='pico-corrected-review' if provenance else 'pico-legacy-inspection',
                     label_provenance=provenance, park='Workshop', device='XR2', source_start_frame=int(start))
         (folder / 'meta.json').write_text(json.dumps(meta))

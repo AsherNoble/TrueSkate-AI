@@ -70,7 +70,7 @@ def test_hidden_second_finger_and_unsampled_first_finger_refuse_clip():
     g=dict(finger=0,family='straight',onset_ms=100.,times_ms=[0.,500.],xs=[.2,.6],ys=[.4,.4])
     h=dict(finger=1,family='tap',onset_ms=305.,times_ms=[0.,20.],xs=[.7,.7],ys=[.6,.6])
     pts=np.delete(np.arange(121)/60+.002,19)
-    m=production_meta([g,h]);_,_,c,_=reconstruct(m)
+    m=production_meta([g,h]);kt,ks,c,_=reconstruct(m)
     states=ma.aligned_states(m,pts,0,0)
     assert not states[:,1].any()
     assert pc.clip_starts(states,pts)==[0]
@@ -111,12 +111,13 @@ def test_speed_change_or_hold_is_not_a_spatial_anchor():
 
 def write_bundle(root, split='train'):
     root.mkdir();(root/'frames').mkdir();(root/'labels').mkdir()
-    m=production_meta([hold()]);pts=np.arange(150)/60;s=ma.aligned_states(m,pts,0,0);_,_,c,_=reconstruct(m)
+    m=production_meta([hold()]);pts=np.arange(150)/60;s=ma.aligned_states(m,pts,0,0);kt,ks,c,_=reconstruct(m)
     np.savez_compressed(root/'frames/r.npz',frames=np.zeros((150,pc.IMAGE_HEIGHT,pc.IMAGE_WIDTH,3),np.uint8))
-    np.savez_compressed(root/'labels/r.npz',states=s,video_s=pts,contacts=c,trajectory_version=VERSION,
+    np.savez_compressed(root/'labels/r.npz',states=s,video_s=pts,contacts=c,knot_video_s=kt,knot_states=ks,timing_uncertainty_s=0.,
+                        target_version='complete-source-v1',decoder_version='pico-path-v1',trajectory_version=VERSION,
                         sampler_version=SAMPLER,alignment_method=METHOD,source_identity='a'*64,source_video_identity='b'*64)
     provenance=pc.read_labels(root/'labels/r.npz')[-1]
-    entry=dict(recording='r',split=split,starts=pc.clip_starts(s,pts,contacts=c),frames='frames/r.npz',labels='labels/r.npz',
+    entry=dict(recording='r',split=split,starts=pc.admitted_starts(s,pts,c,(kt,ks,c),0.)[0],frames='frames/r.npz',labels='labels/r.npz',
                provenance=provenance,labels_sha256=pc.file_hash(root/'labels/r.npz'),frames_sha256=pc.frame_hash(root/'frames/r.npz')[0])
     (root/'bundle.json').write_text(json.dumps(dict(kind=pc.KIND,version=pc.VERSION,stride=60,
         image_height=pc.IMAGE_HEIGHT,image_width=pc.IMAGE_WIDTH,recordings=[entry])))
@@ -136,7 +137,8 @@ def test_bundle_expand_cpu_loader_and_label_tamper(tmp_path):
     index=json.loads((local/'bundle.json').read_text())
     index['recordings'][0]['labels_sha256']=pc.file_hash(local/'labels/r.npz')
     (local/'bundle.json').write_text(json.dumps(index))
-    assert pc.bundle_hash(local)!=identity
+    with pytest.raises(ValueError,match='admission changed'): pc.bundle_hash(local)
+    assert pc.file_hash(local/'bundle.json')!=identity
 
 
 @pytest.mark.parametrize('problem',['frame','duplicate','menu','legacy'])
@@ -297,9 +299,13 @@ def test_review_export_preserves_native_times_and_training_coordinates(tmp_path,
     reviewer.main()
     meta=json.loads(next((tmp_path/'review').glob('recordings/*/*/meta.json')).read_text())
     states,pts,contacts,_=pc.read_labels(source/'segment.labels.npz')
-    start=meta['source_start_frame'];expected=pc.clip_meta(states,pts,start,recording=meta['recording'])
+    start=meta['source_start_frame'];expected=pc.clip_meta(states,pts,start,recording=meta['recording'],source=pc.source_labels(source/'segment.labels.npz')[0])
     assert meta['strokes'][0]['times_ms']==expected['strokes'][0]['times_ms']
     target=pc.targets(meta,states[start:start+120])
-    assert np.array_equal(np.asarray(meta['strokes'][0]['command_points']),target['xy'][target['mask']])
+    row=meta['strokes'][0]
+    at=np.array(meta['frame_times_s'])[target['mask']]-row['onset_s']
+    points=np.array(row['command_points'])
+    ring=np.column_stack([np.interp(at,np.array(row['times_ms'])/1000,points[:,axis]) for axis in (0,1)])
+    assert np.allclose(ring,target['xy'][target['mask']],atol=1e-6)
     assert meta['run_kind']=='pico-corrected-review'
     assert json.loads(next((tmp_path/'review').glob('recordings/*/admission.json')).read_text())['review_only']

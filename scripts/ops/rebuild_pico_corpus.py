@@ -31,9 +31,10 @@ def one(job):
         # Builder uses the matching source video; symlink preserves original bytes.
         (destination/f'{segment.stem}.mp4').symlink_to(segment.with_suffix('.mp4').resolve())
         states,times,contacts,provenance = pc.read_labels(label)
-        starts = pc.clip_starts(states,times,contacts=contacts)
+        source,uncertainty = pc.source_labels(label)
+        starts,rejected = pc.admitted_starts(states,times,contacts,source,uncertainty)
         gestures = json.loads(segment.read_text())['gestures']
-        return row|dict(ok=True,labels=str(label),clips=len(starts),
+        return row|dict(ok=True,labels=str(label),clips=len(starts),rejected_clips=rejected,
                         families=dict(Counter(g.get('family','straight') for g in gestures)),
                         source_identity=file_sha256(segment))
     except Exception as exc:

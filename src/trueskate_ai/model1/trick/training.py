@@ -24,7 +24,7 @@ from trueskate_ai.model1.curved.training import atomic_checkpoint
 from .contract import SCHEMA
 from .dataset import TrickDataset, load_bundle
 from .decoder import LEVELS, decode, score_clip
-from .model import TrickModel, loss_function
+from .model import TrickModel, PicoModel, loss_function
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,7 @@ def implementation_hash():
     model1 = Path(__file__).parents[1]
     return digest({name: file_sha256(model1/name) for name in (
         "trick/training.py", "trick/model.py", "trick/dataset.py", "trick/decoder.py", "trick/contract.py",
-        "curved/model.py")})
+        "curved/model.py", "pico_clips.py", "pico_decoder.py")})
 
 
 def duration_bin(ms) -> str:
@@ -99,6 +99,10 @@ def predict(model, video, times, *, device) -> list[list[dict]]:
     model.eval()
     pred = model(video.to(device), times.to(device))
     values = {k: v.float().cpu().numpy() for k, v in pred.items() if k != "heatmap"}
+    if 'endpoints' in values:
+        from ..pico_decoder import decode as pico_decode
+        return [pico_decode(*(values[k][i] for k in ('xy','contact','down','up')), times[i].numpy(),
+                            values['endpoints'][i]) for i in range(len(video))]
     return [decode(values["xy"][i], values["contact"][i], values["down"][i], values["up"][i], times[i].numpy())
             for i in range(len(video))]
 
@@ -129,10 +133,13 @@ def fit(train, validation, out: Path, *, recipe=Recipe(), identity, device="cpu"
         torch.cuda.manual_seed_all(recipe.seed)
     torch.use_deterministic_algorithms(True)
     torch.backends.cudnn.benchmark = False
-    model = TrickModel(recipe.base_channels).to(device)
+    target_version = getattr(train,'target_version',None)
+    if target_version != getattr(validation,'target_version',None):
+        raise ValueError('training/validation target versions differ')
+    model = (PicoModel if target_version else TrickModel)(recipe.base_channels).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=recipe.lr, weight_decay=recipe.weight_decay)
     generator = torch.Generator().manual_seed(recipe.seed)
-    config = dict(recipe=asdict(recipe), identity=identity, implementation=implementation_hash(),
+    config = dict(target_version=target_version, recipe=asdict(recipe), identity=identity, implementation=implementation_hash(),
                   train_count=len(train), validation_count=len(validation), device=str(device),
                   torch_version=torch.__version__, numpy_version=np.__version__)
     start, history, best_key, best_epoch = 0, [], None, None
@@ -216,7 +223,9 @@ def train(bundle: Path, out: Path, *, recipe=Recipe(), device="cpu", resume=Fals
 
 def load_model(checkpoint: Path, *, device="cpu") -> TrickModel:
     payload = torch.load(checkpoint, map_location="cpu", weights_only=False)
-    model = TrickModel(payload["config"]["recipe"]["base_channels"]).to(device)
+    version = payload['config'].get('target_version')
+    if version not in (None,'complete-source-v1'): raise ValueError('unknown checkpoint target version')
+    model = (PicoModel if version else TrickModel)(payload["config"]["recipe"]["base_channels"]).to(device)
     model.load_state_dict(payload["model"])
     return model
 

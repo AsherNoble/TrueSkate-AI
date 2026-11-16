@@ -301,7 +301,8 @@ function draw(){
  const s=sample(),t=s.frame_times_s[frame],rings=$('rings').children;
  let active=-1;
  s.strokes.forEach((st,k)=>{
-  const p=point(st,t,s.clock_rate),ring=rings[k];if(!ring)return;
+  const state=s.frame_states?.[frame];
+  const p=state?(state[0]&&t>=st.onset_s&&t<st.release_s?state.slice(1):null):point(st,t,s.clock_rate),ring=rings[k];if(!ring)return;
   if(p){active=k;ring.setAttribute('cx',p[0]*W);ring.setAttribute('cy',p[1]*H)}
   ring.setAttribute('visibility',p&&ui.rings?'visible':'hidden');
  });
@@ -349,7 +350,7 @@ function renderPanel(){
  $('title').textContent=`${s.recording} · run ${s.run}`;
  const n=s.strokes.length;
  $('chips').replaceChildren(...[s.run_kind==='kickflip_shaped'?'Kickflip-shaped':s.run_kind==='mixed'?'Mixed':s.run_kind,
-  `${n} gesture${n===1?'':'s'}`,s.park,s.device].filter(Boolean).map(text=>{const c=document.createElement('span');c.className='chip';c.textContent=text;return c}));
+  `${n} gesture${n===1?'':'s'}`,s.park,s.device,s.quality_status].filter(Boolean).map(text=>{const c=document.createElement('span');c.className='chip';c.textContent=text;return c}));
  $('touches').replaceChildren(...s.strokes.map((st,k)=>{
   const b=document.createElement('button');b.className='touch';
   const name=document.createElement('span');const dot=document.createElement('span');dot.className='dot';

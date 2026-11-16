@@ -53,7 +53,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
 - **Pico-labelled data** (16 Nov): 143/300 recordings → 4,212 clips at 64×144; format verified, **not ready for training**. Originals/checkpoints unchanged.
-  Three-agent diagnosis: unstable timing, discarded source gesture starts and a decoder too restrictive for short paths. Next: source-to-decoder recovery and clock stability checks ([causes](experiments/PICO-LABEL-CAUSE-20261116.md)).
+  Complete-source targets and Pico endpoint head/decoder implemented on scene-policy; old WDA model unchanged. Same ten: nine rejected by clock/position gates, one review candidate. Human review and corpus rebuild remain held ([fix](experiments/PICO-COMPLETE-SOURCE-FIX-20261116.md)).
 - **Model 2 timed policy v4** (superseded): one whole plan per routine; kickflips 0/15.
 - **Model 2 chunked v1** (`chunk_policy.py`, built 2026-10-29): CNN per 6-frame chunk at
   104×224 plus its touch states, causal transformer over ≤300 chunks, 1.39M parameters;

@@ -496,3 +496,15 @@ delay separately, and keep the live stream fresh through waiting/execution.
 The actual request budget remains20seconds from first submission, bounded by
 the calibration deadline. Subsequent gestures keep the existing first-submission-
 relative, separate-request schedule. A pause-only plan obtains a new observation when its horizon ends.
+
+## Pico offline label recovery (complete-source-v1)
+
+Pico bundle version 3 retains complete executed knots and contact boundaries separately
+from frame states. The endpoint head supervises down/up positions at the first/last
+sampled contact frames; event Gaussians use the source contact times. The Pico decoder
+fits event times inside the surrounding contact transition and simplifies the timed
+path only within 1% normalized distance, retaining additional points as needed.
+It does not create a WDA payload or change model1_trick_v1's 40 ms execution constraint.
+Source paths that cannot survive frame reduction within 2% are excluded from training.
+Historical checkpoints use their original model and decoder; corrected Pico checkpoints
+explicitly carry complete-source-v1 and cannot silently resume the old format.

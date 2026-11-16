@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-16 — Complete Pico source recovery and timing refusals (PICO-COMPLETE-SOURCE-FIX-20261116)
+- **Ran:** local implementation, synthetic/CPU checks and cached-evidence recheck of the same ten clips; no corpus training, test scoring or rig actions.
+- **Result:** complete-source targets and Pico endpoint decoding recover all 11 TRAIN gestures within 2%; nine of ten clips now refused by clock/position gates, one review candidate.
+- **Decision:** training held; inspect the same ten with explicit rejection reasons before rebuilding. Old corpus and checkpoints retained. [Fix and review](experiments/PICO-COMPLETE-SOURCE-FIX-20261116.md).
+
 ## 2026-11-16 — Research explains the admitted Pico faults (PICO-LABEL-CAUSE-20261116)
 - **Ran:** three requested research agents and parent native-frame/oracle reproductions; offline, no models, training, rig actions or pipeline edits.
 - **Result:** 01 averages timing across a ~17 ms within-record shift; frame 40's label leads the edge by 84 pt. 10 loses 71/38 pt of source starts; 4/11 TRAIN oracle gestures also exceed 2% under the decoder's 40 ms limit.
@@ -176,9 +181,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** actual sketch with fake UART/USB clock;40 arrival phases per2ms interval,10us/byte and300/600us delimiter work;23 USB binding tests pass.
 - **Result:**80 guarded cases keep the original action on time and consume all189B. Earlier byte-only driver fails some600us cases. This validates scheduling logic under stated synthetic costs, not hardware worst-case time.
 - **Decision:** retain guard; no extra physical runs or phone inference claimed. Broader arbitrary-load/IRQ/phone qualification remains open. [Record](experiments/PICO-DEADLINE-SERVICE-20261106.md).
-
-## 2026-11-06 — Deadline-aware receive passes matched Mac loads (PICO-DEADLINE-SERVICE-20261106)
-
-- **Ran:**750us receive-work guard around queued actions; matched RAM observer,0.3s and two3s all-UP loads;224 related tests and both builds pass.
-- **Result:**3s runs1,274/1,274 and1,272/1,272 submissions/completions,60+60 ACKs each; no Late/reset. Feed still581/593us: scheduling, not faster decode.500us lateness/10ms clock caps unchanged.
-- **Decision:** keep candidate; independent bridge/Pi then phone/video qualification next. Saved baseline restored/verified, normal ESP retained, lock released. Two short Mac passes are not phone/worst-case qualification. [Record](experiments/PICO-DEADLINE-SERVICE-20261106.md).

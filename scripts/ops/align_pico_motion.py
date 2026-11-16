@@ -103,6 +103,8 @@ def _align(segment, out, drift):
         report['advance_ms']=(initial-fit['offset_s'])*1000
         np.savez_compressed(out/'labels.npz',video_s=pts,
             states=ma.aligned_states(meta,pts,fit['offset_s'],drift),
+            knot_video_s=seconds*(1+drift)+fit['offset_s'], knot_states=states,
+            timing_uncertainty_s=fit['timing_uncertainty_s'], target_version='complete-source-v1', decoder_version='pico-path-v1',
             contacts=np.column_stack([contacts[:,0], contacts[:,1:]*(1+drift)+fit['offset_s']]),
             trajectory_version=VERSION, sampler_version=SAMPLER, alignment_method=METHOD,
             source_identity=file_sha256(segment), source_video_identity=file_sha256(video))

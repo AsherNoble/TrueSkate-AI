@@ -39,8 +39,9 @@ def one(job):
         raise ValueError(f'{recording}: source contamination marker')
     if pc.file_hash(video) != provenance['source_video_identity']:
         raise ValueError(f'{recording}: source video changed after labelling')
-    starts = pc.clip_starts(states, video_s, stride=stride, contacts=contacts)
-    entry = dict(recording=recording, split=pc.split_for(recording), starts=starts,
+    source,uncertainty = pc.source_labels(labels)
+    starts,rejected = pc.admitted_starts(states,video_s,contacts,source,uncertainty,stride=stride)
+    entry = dict(recording=recording, split=pc.split_for(recording), starts=starts, rejected_clips=rejected,
                  frames=f'frames/{name}.npz', labels=f'labels/{name}.npz', provenance=provenance,
                  gestures=int(sum(len(pc.runs(states[s:s + pc.FRAME_COUNT, 0, 0] > 0)) for s in starts)))
     if starts and not dry:
