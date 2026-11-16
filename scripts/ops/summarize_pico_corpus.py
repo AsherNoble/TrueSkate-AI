@@ -68,6 +68,8 @@ def summary(evidence, bundle):
             for i,(finger,down,up) in enumerate(contacts):
                 if finger==0 and down<=t1 and up>t0:
                     families[family[i]]+=1;by_split[entry['split']][family[i]]+=1
+    if sum(families.values())!=sum(e['gestures'] for e in index['recordings']):
+        raise ValueError('source contact counts disagree with training gesture counts')
     # CPU input/target compatibility only; no model and no research-test evaluation.
     from tempfile import TemporaryDirectory
     import shutil
@@ -86,12 +88,18 @@ def summary(evidence, bundle):
             item=pc.PicoClipDataset(local,split,limit=1)[0]
             cpu[split]=dict(recording=entry['recording'],video_shape=list(item['video'].shape),
                             target_shape=list(item['xy'].shape),gesture_count=int(item['count']))
+    reasons=Counter(r['reason'] for r in rows if not r['ok'])
+    no_clips=sum(r['ok'] and not r.get('clips',0) for r in rows)
+    if no_clips: reasons['no admissible single-finger clips']=no_clips
+    expected_bundle={r['recording'] for r in rows if r['ok'] and r.get('clips',0)}
+    if {e['recording'] for e in index['recordings']}!=expected_bundle:
+        raise ValueError('bundle does not match accepted recording results')
     report=dict(source_verified_recordings=verified,source_recordings=len(inventory),
         source_failed_collection=sum(not r['passed'] for r in inventory),
         collection_rejection_reasons=dict(Counter(r['category'] for r in collection_failures)),
         collection_failed_recordings=collection_failures,rebuilt=len(rows),
-        accepted=sum(r['ok'] for r in rows),rejected=sum(not r['ok'] for r in rows),
-        rejection_reasons=dict(Counter(r['reason'] for r in rows if not r['ok'])),
+        labelled=sum(r['ok'] for r in rows),accepted=len(index['recordings']),rejected=len(rows)-len(index['recordings']),
+        rejection_reasons=dict(reasons),
         bundle_identity=identity,bundle_version=index['version'],splits=index['counts'],
         source_contacts_by_family=dict(source_families),target_gesture_occurrences_by_family=dict(families),
         target_families_by_split={s:dict(c) for s,c in by_split.items()},cpu_loading=cpu,
