@@ -1,9 +1,9 @@
 # Independent optical trace-delay pilot
 
 Question: how long after a known input position does the XR show the trace there?
-Result: optical-marker prototype compiles and passes 30 offline checks; live preparation blocked by missing serial replies and an unavailable phone tunnel.
-Decision: no gestures, native recording, label correction or training until the connections pass preflight.
-Next step: check wiring/phone connectivity, then film two framing taps before the 30-gesture pilot.
+Result: two framing taps complete 1,898/1,898 USB reports; operator sees both LED flashes and touch marks. Four LED edges match receipts; camera file analysis pending.
+Decision: hold further gestures while analysing the first camera file; native movie retrieval is blocked by the phone’s container access policy.
+Next step: measure onset intervals in the original camera file, then decide whether the larger pilot adds useful evidence.
 Link: establish the independent delay needed to interpret Model 1 trail labels, then label expert gestures for Model 2.
 
 ## Scope and interpretation
@@ -66,3 +66,43 @@ events, measure trace onset and centre crossings as intervals, and retain every
 failed/ambiguous observation. Compare early/late gestures and speeds, alongside
 native recording frames. Do not fit absolute delay using the trace itself as the
 clock anchor, or claim a single delay if the measurements vary by event/speed.
+
+## Connection recovery and live preflight
+
+The operator supplied the XR’s current Wi-Fi address (retained privately, not in
+Git). The tunnel connected; Developer Mode was enabled but no developer image
+was mounted. Mounting it restored the installed WDA runner; Workshop foreground
+and native screenshot were checked. No healthy WDA service was restarted.
+
+The original Pico image answered four pings at 1 Mbaud. A check at the older
+2 Mbaud setting stalled serial access; owned diagnostic processes were stopped.
+The operator reconnected the Debug Probe USB cable. The marker then flashed and
+verified, passed four pings at 1 Mbaud, and completed 757/757 neutral reports
+with zero down reports. Idle SWD readback returned the expected 5,136-byte log
+with version 1, zero edges and no overflow. Stay at the verified 1 Mbaud.
+
+The two-tap `framing3` session reached its explicit camera gate; no automatic
+release. Preserve failures alongside this recovery, rather than attributing all
+earlier failures to firmware.
+
+## Two-tap framing result
+
+The operator confirmed recording before the camera gate was released. Player
+passed: 1,898 submissions/completions, 95 down reports, 13 planned down ticks;
+only expected cancel reason 1. The operator confirmed both LED flashes and
+orange touch marks were clearly visible, then offered the original camera file.
+
+Four SRAM edges match unique successful completion receipts exactly. GPIO writes
+follow callbacks by 2–4 microseconds; writes are bracketed within 1–2 microseconds.
+Submission-to-callback intervals are 929–966 microseconds. These are reference
+timing checks, **not** input-to-trace latency measurements.
+
+Native recording started/stopped, but both the original pull and one recovery
+request were refused by the phone’s container access policy (error 11007). Its
+UUID and failure details are retained; no deletion or replacement recording.
+Camera-only measurements can establish display delay, but cannot yet quantify
+the native-recording timing offset. No claim of a complete paired capture.
+
+Evidence: `framing3/{plan,player,receipts,marker-edges,recording}.json`, raw
+`marker-log.bin`, readback log and `pull-recovery.log` in the rig evidence root.
+A local analysis copy lives under `/private/tmp/pico-trace-delay-20261117/rig/`.

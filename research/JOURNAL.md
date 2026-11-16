@@ -8,8 +8,8 @@ them. Link a record only when one exists. Current state lives in
 
 ## 2026-11-17 — Independent trace-delay pilot prepared (PICO-TRACE-DELAY-20261117)
 - **Ran:** opt-in Pico completion LED, bounded camera-gated schedules, 30 offline checks, isolated RP2350 build/flash and disarmed preflight; original flash preserved.
-- **Result:** build/flash verify; serial challenge absent on both marker and restored original; XR tunnel unavailable. No gestures or native recording started; physical latency unmeasured.
-- **Decision:** original firmware restored/verified; resolve connections before two framing taps; no corpus/training changes. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).
+- **Result:** connections recovered; two framing taps 1,898/1,898 reports, four receipt-matched LED edges. Operator sees both signals; native movie pull refused by phone access policy.
+- **Decision:** analyse operator’s original camera file before more gestures; no latency claim, corpus rebuild or training. Original firmware backup retained. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).
 
 ## 2026-11-17 — Pico timing regions recover part of the fault (PICO-TIMING-RECOVERY-20261117)
 - **Ran:** local median/L1 recovery, v4 label/loader contract, independent native edges and the same-ten reviewer; no rig, paid work or corpus training.
