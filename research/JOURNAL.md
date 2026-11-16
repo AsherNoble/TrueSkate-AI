@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-16 — Red team breaks Pico label generalization (PICO-ALIGN-REDTEAM-20261116)
+- **Ran:** four independent offline code/synthetic attacks, scoped to alignment and adjacent code; parent reproduced all main failures.
+- **Result:** valid hold smears by 101.4 points; contradictory observations can report zero scatter; static background passes; normal builder still selects old labels and its identity ignores changed contents; a short second-finger event can evade clip admission.
+- **Decision:** no corpus promotion/training yet. Fix shared path reconstruction, fitter admission and versioned training integration; retain three real clip approvals. All prior training being affected is unproven. [Audit](experiments/PICO-ALIGN-REDTEAM-20261116.md).
+
 ## 2026-11-16 — Operator approves continuous-path labels (PICO-MOVING-ALIGN-20261116)
 - **Ran:** read v3 export for the same three clips; confirmed temporary reviewer stopped. No fresh fitting, collection or training.
 - **Result:** all three marked OK, each with “Zero perceptible lag”. Offsets were fitted automatically; continuous sampling interpolates reported positions within contacts, with no manual timestamp or position edits.
@@ -180,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** manufacturer shop/docs/pinned KiCad wiring and official Pi UART,OTG,OpenOCD review; user reports likely bare Xerxes and full Pi(possibly3B+).
 - **Result:** carrier accepts CM4/CM5, not full Pi; exposed UART/USB verified in Rev2 schematic, shop USB description conflicts. Full3B+ can bridge GPIO UART/debug SWD but cannot USB gadget. No physical model/runtime verified.
 - **Decision:** confirm/try existing full Pi before buying a module; preserve Pico phone output, qualify UART/clock first. Wired phone video and Mac NIC/LAN still separate. No rig/spend changes. [Record](experiments/XERXES-UTILITY-20261106.md).
-
-## 2026-11-06 — UART overflow IRQ gap localized; first3s pass after guard (PICO-UART-OVERFLOW-20261106)
-
-- **Ran:** retained foreground marker/reset capture, installed4.4.4 UART-source audit, focused UART0 IRQ exclusion around overflow;223 related tests and both builds pass.
-- **Result:** watchdog-reset marker stops at overflow; same-core mutex/level-IRQ starvation window in source. Guarded3s passes1,275/1,275; next run clean Late, no reboot. Sustained/phone timing unqualified.
-- **Decision:** keep focused guard, preserve Pico; next deadline-aware work measurement, independent bridge/video still open. Saved Pico restored/verified, normal ESP retained, lock released. [Record](experiments/PICO-UART-OVERFLOW-20261106.md).
