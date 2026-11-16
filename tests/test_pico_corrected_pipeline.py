@@ -271,3 +271,10 @@ def test_within_gesture_scatter_cannot_be_hidden_by_consistent_medians():
     fit=ma.fit_motion_offset(rows,duration_s=30)
     assert not fit['ok']
     assert all(t['p90_observation_residual_ms']>39 for t in fit['track_diagnostics'])
+
+
+def test_separate_plans_without_an_executed_lift_are_ambiguous():
+    first=dict(finger=0,onset_ms=100.,times_ms=[0.,20.],xs=[.2,.3],ys=[.4,.4])
+    second=dict(finger=0,onset_ms=125.,times_ms=[0.,20.],xs=[.7,.8],ys=[.4,.4])
+    meta=production_meta([first,second])
+    with pytest.raises(ValueError,match='distinct executed lift'):reconstruct(meta)

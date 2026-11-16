@@ -35,6 +35,11 @@ def reconstruct(meta):
             raise ValueError('gesture ticks disagree with schedule')
     packed = np.array([[int(k.mask >> f & 1), k.coords[2*f], k.coords[2*f+1]]
                        for k in knots for f in (0, 1)], float).reshape(-1, 2, 3)
+    for g in gestures:
+        down, up, finger = g['down_tick'], g['up_tick'], g['finger']
+        if (down and packed[down-1,finger,0] or up >= len(packed)
+                or packed[up,finger,0]):
+            raise ValueError('planned gestures have no distinct executed lift')
     times = np.array([receiver_slot_us(origin, first+i) for i in range(count)], dtype=np.int64)
     if 'trajectory_version' in meta:
         if meta['trajectory_version'] != VERSION or meta.get('scheduled_knots') != [[k.mask, *k.coords] for k in knots]:
