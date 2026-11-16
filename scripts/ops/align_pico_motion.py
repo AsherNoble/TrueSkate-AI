@@ -53,7 +53,8 @@ def align(segment, out, drift):
     if i != len(pts):raise ValueError('decoded frame-count mismatch')
     fit=ma.fit_motion_offset(observations)
     report=dict(source=str(segment),method='moving-trail-end-v2',drift=drift,
-                old_offset_s=old['offset_s'],initial_exact_offset_s=initial,fit=fit,observations=observations)
+                old_offset_s=old['offset_s'],initial_exact_offset_s=initial,fit=fit,observations=observations,
+                position_sampling='linear-within-contact-v1')
     if fit['ok']:
         report['advance_ms']=(initial-fit['offset_s'])*1000
         np.savez_compressed(out/'labels.npz',video_s=pts,

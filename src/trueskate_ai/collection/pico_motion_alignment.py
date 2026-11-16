@@ -101,7 +101,11 @@ def fit_motion_offset(observations, *, min_gestures=8):
 
 
 def aligned_states(meta, pts, offset, drift):
-    """Sample original report states, including lifts, at exact video timestamps."""
+    """Sample the fitted continuous path; keep contact transitions discrete.
+
+    Position interpolation matches moving_tip, and never crosses a lift or
+    starts before a down. Holds remain holds; no extrapolation after the last
+    report and no interpolation between separate gestures. Offline labels only."""
     pts = np.asarray(pts, float)
     seconds, states = pl.board_seconds(meta)
     if (not np.isfinite(pts).all() or not np.isfinite(offset) or not np.isfinite(drift)
@@ -116,5 +120,15 @@ def aligned_states(meta, pts, offset, drift):
     out = np.zeros((len(pts), 2, 3), np.float32)
     valid = indices >= 0
     out[valid] = states[indices[valid]]
+    between = np.flatnonzero(valid & (indices < len(shown)-1))
+    left = indices[between]
+    span = shown[left+1]-shown[left]
+    for finger in (0, 1):
+        moving = ((states[left, finger, 0] == 1)
+                  & (states[left+1, finger, 0] == 1) & (span > 0))
+        frames, lo = between[moving], left[moving]
+        weight = np.clip((pts[frames]-shown[lo])/span[moving], 0., 1.)
+        out[frames, finger, 1:] = (states[lo, finger, 1:]
+            + weight[:, None]*(states[lo+1, finger, 1:]-states[lo, finger, 1:]))
     out[out[:,:,0] == 0] = 0
     return out

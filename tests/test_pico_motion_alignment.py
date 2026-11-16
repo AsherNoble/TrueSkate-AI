@@ -40,10 +40,10 @@ def test_exact_frame_sampling_no_half_frame_or_interpolated_lifts():
         [120000,1,5000,6000,0,0,0],[140000,0,5000,6000,0,0,0]])
     pts=np.array([.215,.219,.22,.239,.241])
     s=ma.aligned_states(meta,pts,.1,0)
-    assert np.allclose(s[:,0,1], [.3,.3,.5,.5,0])
+    assert np.allclose(s[:,0,1], [.45,.49,.5,.5,0])
     assert not s[:,1].any()
     with pytest.raises(ValueError): ma.aligned_states(meta,pts[::-1],.1,0)
-    # Advancing the map exposes a later original report, not an invented position.
+    # Advancing the map moves forward along the same reported path.
     assert ma.aligned_states(meta,[.215],.09,0)[0,0,1]==.5
 
 
@@ -64,3 +64,16 @@ def test_exact_sampler_keeps_both_fingers_and_last_duplicate_report():
     assert np.allclose(states[2],[[0,0,0],[1,.75,.85]])
     for pts,offset,drift in [([float('nan')],0,0),([.2,.2],0,0),([.2],float('inf'),0),([.2],0,-1)]:
         with pytest.raises(ValueError): ma.aligned_states(meta,pts,offset,drift)
+
+
+def test_continuous_sampling_matches_fitter_without_smoothing_lifts_or_holds():
+    meta=dict(player={'origin_board_us':0},transitions=[
+        [0,0,0,0,0,0,0], [100000,1,1000,2000,0,0,0],
+        [120000,1,3000,4000,0,0,0], [140000,1,3000,4000,0,0,0],
+        [160000,0,3000,4000,0,0,0], [180000,1,8000,9000,0,0,0]])
+    times=np.array([.099,.100,.105,.110,.115,.120,.130,.150,.160,.170,.180,.190])
+    states=ma.aligned_states(meta,times,0,0)
+    assert np.allclose(states[:,0,1],[0,.1,.15,.2,.25,.3,.3,.3,0,0,.8,.8])
+    # Explicitly compare motion to the interpolation used by the fitter.
+    assert np.allclose(states[1:6,0,1],np.interp(times[1:6],[.1,.12],[.1,.3]))
+    assert not states[:,1].any()

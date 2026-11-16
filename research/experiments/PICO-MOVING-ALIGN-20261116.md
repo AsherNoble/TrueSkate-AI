@@ -1,9 +1,9 @@
 # Moving-trail alignment — 2026-11-16
 
 Question: align Pico labels to moving trail endpoints rather than touch-down appearance.
-Result: candidate offsets advance three reviewed recordings by 9.6–13.3 ms; human review pending.
-Decision: preserve the corpus; review three replacements before wider relabelling or training.
-Next step: operator judges the same native clips with corrected rings.
+Result: operator rejected all three v2 clips; a fitter/output sampling mismatch is corrected in v3.
+Decision: reject v2 and preserve the corpus; review v3 before wider relabelling or training.
+Next step: operator judges the same native clips with continuous-path rings.
 Link: Model 1 training labels → expert gesture labels → Model 2 kickflip loop.
 
 The operator stopped after 15 of 30 clips intentionally. The [partial export](../evidence/PICO-MOVING-ALIGN-20261116/original-partial-review.json) records nine faults, one unsure and five OK (two OK are resets, one blank). This is feedback, not a recovery-rate benchmark. Training remains on hold.
@@ -34,3 +34,13 @@ PYTHONPATH=src <main-venv-python> scripts/model1/pico_realign_review.py --source
 ```
 
 Evidence: `~/TrueSkate-evidence/PICO-MOVING-ALIGN-20261116/INDEX.md` maps sources, failed prototype, isolated successful fits and `review-v2`. New codes 01/02/03 correspond to old 05/07/10. Recommendation: approve or reject these corrected clips before using the candidate for further labels; if disagreement remains concentrated at bends, inspect those frames rather than warping segments to force agreement.
+
+## Follow-up: v2 rejected; continuous-path output (v3)
+
+The [exported review](../evidence/PICO-MOVING-ALIGN-20261116/endpoint-v2-review.json) faults all three: repeated ring positions in clip 1, fast final segment escaping the ring in clip 2, and lag throughout clip 3. The temporary server stopped after export. Tests and low fitting residuals did not establish visual quality.
+
+The fitter interpolated reports but output selected the last report. That mismatch adds up to a report interval of delay and can duplicate positions across native frames. In the reviewed windows, seven moving pairs repeated in clip 1; continuous sampling changes points by up to 63.2/41.2/67.3 logical screen points in clips 1/2/3. These are changes, not measured accuracy improvements.
+
+V3 keeps the fitted offsets and interpolates position between adjacent down reports of the same finger. Contact remains discrete: no interpolation through a lift, across gestures or before onset; identical positions remain holds. There is no extrapolation past the last report. This matches the path used by the fitter, without changing segment timing or endpoints.
+
+Inspected eight consecutive frames around fast movement in each clip, using sequential decode and red v2/green v3 overlays. Stepping is removed but residual visual mismatch remains in places; v3 is still a candidate. Diagnostic strips and fits are under `PICO-MOVING-ALIGN-20261116`, `review-v3` holds the same original videos. Recommendation: judge v3's remaining lag, particularly clip 1's last gesture; do not promote the corpus based on synthetic tests or smoothness alone.

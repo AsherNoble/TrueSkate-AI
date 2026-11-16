@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-16 — Operator rejects endpoint v2; fix sampling mismatch (PICO-MOVING-ALIGN-20261116)
+- **Ran:** read three exported faults, confirmed viewer stopped; inspected consecutive native frames; compared continuous fitter against stepwise output.
+- **Result:** clip 1 had seven repeated-position moving pairs; interpolation changes some positions by up to 67 screen points across the three clips. Offset unchanged; residual visual mismatch remains in places.
+- **Decision:** v2 rejected, corpus/training unchanged. v3 interpolates only within a contact, retaining holds/lifts; same clips prepared for human review. [Record](experiments/PICO-MOVING-ALIGN-20261116.md).
+
 ## 2026-11-16 — Moving-trail labels prepared for review (PICO-MOVING-ALIGN-20261116)
 - **Ran:** operator's partial 15/30 review; offline endpoint fit on three existing recordings, one offset each, pooled drift retained; 29 targeted alignment/clip/review checks pass.
 - **Result:** old codes 05/07/10 advance 13.3/11.8/9.6 ms; equal-gesture fit residual p90 6.0/1.8/5.4 ms, not independent accuracy. Brightest-point prototype refused; fading-trail endpoint model passes.
@@ -182,9 +187,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** operator BOOTSEL recovery, saved-image verification, direct-admission/IRQ-guard/CDC-batch comparisons and first-boot reset export;223 related tests/builds pass.
 - **Result:**0.3s smoke85–86 report pairs; longer guarded run Late, other runs disconnect. New export proves watchdog-enable-caused reboot after loop stalls; exact blocking call unknown. CDC adds traffic absent on phone.
 - **Decision:** retained progress marker next; no faster-board conclusion or phone deployment. Saved Pico restored/verified, normal WROVER bridge retained, reservations released. [Record](experiments/PICO-USB-CONCURRENCY-20261106.md).
-
-## 2026-11-06 — Packet-admission candidate ready; Pico recovery needs BOOTSEL (PICO-PACKET-PROCESSING-20261106)
-
-- **Ran:** matched fast-CRC and exact timestamp-math profiles; finer diagnostic; prepared direct decoded-command admission + diagnostic watchdog,186 tests and both hardware builds pass.
-- **Result:** fast CRC reduces fault-cycle feed1.32→0.98ms but Late persists; math variant ineffective/removed. Finer diagnostic stalled USB; softwareBOOTSEL/targeted USB recovery did not restore Pico. New candidate remains unqualified.
-- **Decision:** physicalBOOTSEL then saved-image restore before bounded candidate test. No gate weakening or phone downs. ESP normal bridge retained; full-rig lock released. [Record/current state](experiments/PICO-PACKET-PROCESSING-20261106.md).

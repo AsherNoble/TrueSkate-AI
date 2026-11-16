@@ -42,6 +42,7 @@ def rebuild(source, alignment, out):
     for stroke in meta['strokes']:
         stroke['schema'] = SCHEMA
     meta['alignment'] = {k: report[k] for k in ('method', 'drift', 'fit', 'advance_ms')}
+    meta['alignment']['position_sampling'] = report.get('position_sampling', 'last-report')
     meta['run_kind'] = 'pico-motion-review-only'
     folder = out/'recordings'/recording.replace('/', '_')/source.name
     folder.mkdir(parents=True, exist_ok=False)
