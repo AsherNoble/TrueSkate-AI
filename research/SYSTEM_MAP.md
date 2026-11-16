@@ -31,6 +31,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
 | What linear Model 1 sees | 32 frames over 2.3 s: one frame every ~73 ms | Too sparse for trick gestures ([check](JOURNAL.md)); tricks use every 60 Hz frame, as curved v1 does |
 | Shortest gesture the game counts | the board moves at ≥15 ms, not at 10 ms ([length](experiments/LINEAR-LENGTH-20261003.md)) | Known |
 | Pico report → moving trail | Automatic median/L1 scan detects the ~17 ms change with the frame-1138 transient retained; pooled drift unchanged | At most two anchor-supported regions, with crossing contacts/clips excluded. Native frame-40 lead falls 84.4→9.3 pt, still 2.20%; later errors remain up to 8.1 ms. Three moving windows survive; same-ten human review 10/10 OK, including corrected 01. Empirical exclusions remain; rebuild/training held ([recovery](experiments/PICO-TIMING-RECOVERY-20261117.md)) |
+| Independent input → trace delay | Operator-approved 240 fps optical pilot prepared: Pico completion LED plus native video | Live preparation blocked by serial/tunnel checks; no gestures or latency result. Physical-finger delay remains separate ([pilot](experiments/PICO-TRACE-DELAY-20261117.md)) |
 | Finger trail on screen | fades to half in ~92 ms, gone by ~194 ms (branch record EXEC-TRANSFER-20261013); on your filmed kickflip, visible by eye for ~130–150 ms | Known, rough |
 | **Kickflip outcome tolerance** | timing: landed 19/19 with pop→flick starts 322–429 ms apart (you: ~205 ms) and ~100 ms jitter ([kickflip](experiments/KICKFLIP-REPEATABILITY-20261009.md)). Position, with the pop and flick moved a fixed distance: landed 10/10 at 0, 8/10 at 2% of the screen, 1/9 at 5%, 0/10 at 10% ([tolerance](experiments/KICKFLIP-TOLERANCE-20261015.md)) | Timing tolerance is wide. **Position must be within ~2% of the screen**: the bar for labels, Model 1 and the hand |
 ## Models: what goes in, what comes out
@@ -101,7 +102,6 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
 - **Robotic hand** (in parallel, in the hardware repo): it takes the same
   gestures through a WDA-shaped API, so Model 2 never knows which executor
   played. Its accuracy spec is ~2% of the screen (the outcome tolerance above).
-
 ## Data and rig
 
 - Linear corpus:18,394training clips, screened and audited ([audit](experiments/M1-CORPUS-AUDIT-20260927.md)).

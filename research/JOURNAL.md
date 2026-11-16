@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-17 — Independent trace-delay pilot prepared (PICO-TRACE-DELAY-20261117)
+- **Ran:** opt-in Pico completion LED, bounded camera-gated schedules, 30 offline checks, isolated RP2350 build/flash and disarmed preflight; original flash preserved.
+- **Result:** build/flash verify; serial challenge absent on both marker and restored original; XR tunnel unavailable. No gestures or native recording started; physical latency unmeasured.
+- **Decision:** original firmware restored/verified; resolve connections before two framing taps; no corpus/training changes. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).
+
 ## 2026-11-17 — Pico timing regions recover part of the fault (PICO-TIMING-RECOVERY-20261117)
 - **Ran:** local median/L1 recovery, v4 label/loader contract, independent native edges and the same-ten reviewer; no rig, paid work or corpus training.
 - **Result:** exact jump found after 1139 with transient retained; 01/frame 40 improves 84.4→9.3 pt but remains 2.20% (fast max 3.48%); three moving windows survive admission.
@@ -173,9 +178,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** stdlib read-only Pi inventory/runbook and synthetic privacy/ownership check; pinned upstream UART/CoreMutex source review. No Pi/rig mutation or SDK upgrade.
 - **Result:** preflight opens no ports; actual Pi still unavailable. Newer non-FreeRTOS source retains relevant FIFO IRQ exclusion gap; no newer binary reproduction/fix-release claim. Existing scene CPU optimization already measured, left intact.
 - **Decision:** use inventory before Pi wiring; retain tested local UART wrapper/SDK pin. Native UART→network→phone qualification remains staged. [Pi preparation](experiments/XERXES-UTILITY-20261106.md), [UART follow-up](experiments/PICO-UART-OVERFLOW-20261106.md).
-
-## 2026-11-06 — Host adapter now matches immutable receiver time grid (MODEL2-PICO-TIMING-20261106)
-
-- **Ran:** synthetic grid/epoch/source-age audit, shared receiver-exact host mapping and explicit immutable SessionTiming;30,000 plans/360,000 slots checked against compiled C++,255 related tests pass.
-- **Result:** fixes spurious2ms slot mismatch and accepted same-session origin drift; source lease now checked separately from first-slot feasibility. Firmware/model/live player unchanged.
-- **Decision:** future coordinator must ARM with bound origin and measured ingress/clock calibration; no silent retiming or prefix trimming. Offline integration fixes, not physical latency evidence. [Record](experiments/MODEL2-PICO-TIMING-20261106.md).

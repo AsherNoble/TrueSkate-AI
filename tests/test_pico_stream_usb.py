@@ -82,3 +82,15 @@ def test_isolated_admission_probe_never_submits_benchmark_states(tmp_path):
         str(ROOT/'tests/fixtures/pico_stream_usb.cpp'),'-o',str(binary)],capture_output=True,text=True)
     assert result.returncode==0,result.stderr
     assert invoke(binary,'admission_cpu')=='admission_cpu passed'
+
+
+def test_optical_marker_uses_successful_completion_without_changing_usb_contract(tmp_path):
+    binary=tmp_path/'optical-marker'
+    build=subprocess.run([shutil.which('c++'),'-std=c++17','-Wall','-Wextra','-Werror',
+        '-DPICO_STREAM_OPTICAL_MARKER=1','-I',str(ROOT/'tests/fixtures/pico_usb_stubs'),
+        '-I',str(ROOT),str(ROOT/'tests/fixtures/pico_stream_usb.cpp'),'-o',str(binary)],
+        capture_output=True,text=True)
+    assert build.returncode==0,build.stderr
+    for case in ('optical_marker','optical_bad_completion','immediate','failed','short','wrong_payload',
+                 'disconnect_pending','edge_at_limit','edge_past_limit','deadline_rx','usb_preemption'):
+        assert invoke(binary,case)==f'{case} passed'

@@ -7,6 +7,7 @@
 #include <hardware/sync.h>
 #include "executor.h"
 #include "bench_progress.h"
+#include "optical_marker.h"
 
 namespace pico_stream {
 class UsbBackend {
@@ -15,6 +16,7 @@ class UsbBackend {
 
   bool begin(std::uint64_t now) {
     if (began_) return true;
+    pico_optical::begin();
     std::size_t offset=0;
     for(auto b:kHeader) descriptor_[offset++]=b;
     for(std::size_t i=0;i<kContacts;++i) for(auto b:kContact) descriptor_[offset++]=b;
@@ -159,6 +161,7 @@ class UsbBackend {
       neutral_.store(success && valid,std::memory_order_release);
       if(!success || !valid) callback_fault_.store(true,std::memory_order_release);
     } else {
+      if(success && valid) pico_optical::complete(token_,expected_,now);
       executor_.complete(token_,success && valid,now);
     }
   }

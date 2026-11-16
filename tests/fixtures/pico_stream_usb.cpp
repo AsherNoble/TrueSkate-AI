@@ -338,6 +338,31 @@ static void timing_logic() {
   t.finish(1000000,1000100,true,pico_stream::Fault::None);
   assert(!t.latched && t.fault_at==0 && t.spans[0].maximum==0);
 }
+#if PICO_STREAM_OPTICAL_MARKER
+static void optical_marker() {
+  init();connected();assert(fake_gpio::pin==25 && fake_gpio::output);
+  assert(pico_optical_log.count==0 && fake_gpio::writes.size()==1 && !fake_gpio::writes[0]);
+  arm_plan();service(4000);assert(pico_optical_log.count==0); // no submission flash
+  finish(4200);executor.poll(4200);
+  assert(pico_optical_log.count==1 && pico_optical_log.edges[0].level==1);
+  assert(pico_optical_log.edges[0].callback_us==4200 && pico_optical_log.edges[0].before_us==4200);
+  assert(pico_optical_log.edges[0].after_us==4200 && pico_optical_log.edges[0].x==5000);
+  service(6200);finish(6300);executor.poll(6300);assert(pico_optical_log.count==1); // repeat
+  service(10000);finish(10100);executor.poll(10100);
+  assert(pico_optical_log.count==2 && pico_optical_log.edges[1].level==0);
+  auto report=pico_stream::Report{};report[0]=3;report[2]=0x10;report[3]=0x27;
+  for(unsigned i=0;i<130;++i) {
+    report[0]=(i%2)?2:3;pico_optical::complete(100+i,report,11000+i);
+  }
+  assert(pico_optical_log.count==128 && pico_optical_log.overflow==1);
+}
+static void optical_bad_completion() {
+  init();connected();arm_plan();service(4000);
+  auto report=fake_usb::last_report;report[3]^=1;fake_usb::now=4200;
+  tud_hid_report_complete_cb(backend.instance(),report.data(),20);
+  executor.poll(4200);assert(pico_optical_log.count==0);
+}
+#endif
 int main(int argc,char** argv) {
   assert(argc>=2);const std::string test=argv[1];
   if(test=="deadline_phase") {
@@ -359,6 +384,10 @@ int main(int argc,char** argv) {
   else if(test=="usb_preemption") usb_preemption();
 #if PICO_STREAM_ADMISSION_BENCH
   else if(test=="admission_cpu") admission_cpu();
+#endif
+#if PICO_STREAM_OPTICAL_MARKER
+  else if(test=="optical_marker") optical_marker();
+  else if(test=="optical_bad_completion") optical_bad_completion();
 #endif
   else return 2;
   std::cout<<test<<" passed\n";
