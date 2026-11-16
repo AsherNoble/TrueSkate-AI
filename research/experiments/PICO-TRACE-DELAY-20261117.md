@@ -1,9 +1,9 @@
 # Independent optical trace-delay pilot
 
 Question: how long after a known input position does the XR show the trace there?
-Result: two framing taps complete 1,898/1,898 USB reports; operator sees both LED flashes and touch marks. Four LED edges match receipts; camera file analysis pending.
-Decision: hold further gestures while analysing the first camera file; native movie retrieval is blocked by the phone’s container access policy.
-Next step: measure onset intervals in the original camera file, then decide whether the larger pilot adds useful evidence.
+Result: two visible-onset windows are approximately 126–147 ms and 84–105 ms after successful Pico USB completion; n=2, not a universal delay.
+Decision: camera method is usable; do not shift Model 1 labels from two stationary taps. Native movie retrieval remains blocked by phone access policy.
+Next step: resolve native recording export, then film the bounded moving/pause/reversal pilot to measure position-dependent trace-head delay.
 Link: establish the independent delay needed to interpret Model 1 trail labels, then label expert gestures for Model 2.
 
 ## Scope and interpretation
@@ -106,3 +106,35 @@ the native-recording timing offset. No claim of a complete paired capture.
 Evidence: `framing3/{plan,player,receipts,marker-edges,recording}.json`, raw
 `marker-log.bin`, readback log and `pull-recovery.log` in the rig evidence root.
 A local analysis copy lives under `/private/tmp/pico-trace-delay-20261117/rig/`.
+
+## Camera measurement: two stationary taps, provisional
+
+The supplied `IMG_9647.mov` was moved from the accidentally chosen SCENE-ROUTINE
+review folder to `/private/tmp/pico-trace-delay-20261117/IMG_9647.mov`, as requested.
+A retained copy is in the laptop evidence root at `camera/IMG_9647.mov`. Its
+5,900 decoded images play at 30 fps; the timestamps are slow playback times.
+The actual Pico LED (not Debug Probe activity LEDs) is visible at the right edge.
+
+Green-pixel thresholds 20/50/100/150 all locate LED pulses at zero-based frames
+2775–2802 and 2966–2989. Their known board-time edges fit a local sample spacing
+of 4.190 ms, consistent with approximately 240 fps capture within edge-sampling
+uncertainty. This calibrates the neighbourhood of these taps, not the whole movie.
+There are no identical adjacent decoded frames in the 300-frame event excerpt.
+
+| Tap | Last indistinct → clearly visible mark | Frame-derived delay from LED |
+|---|---|---|
+| 1 | 2805 → 2809 | approximately 126–147 ms |
+| 2 | 2986 → 2990 | approximately 84–105 ms |
+
+These are manually inspected visibility windows, not confidence intervals or
+accuracy guarantees. Exposure, rolling shutter, display scanout and the dimming
+Automation Running overlay are not calibrated. The roughly 40 ms difference
+does not support one universal constant; its cause is not established. This is
+**Pico USB completion → visible stationary trace**, not physical-finger latency
+or moving trace-head lag. Native-video time conversion remains unmeasured.
+
+Reproduce with `scripts/analysis/measure_pico_optical_framing.py`, the retained
+video, `rig/marker-edges.json`, and onset windows `2805 2809` / `2986 2990`.
+`analysis/measurement.json`, `scan.npy` and the two onset/contact sheets retain
+the numerical and visual evidence; `INDEX.md` maps the scratch paths. No labels,
+checkpoints, splits, corpus or training changed.

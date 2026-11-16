@@ -6,10 +6,10 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
-## 2026-11-17 — Independent trace-delay pilot prepared (PICO-TRACE-DELAY-20261117)
+## 2026-11-17 — Optical pilot measures two trace-onset delays (PICO-TRACE-DELAY-20261117)
 - **Ran:** opt-in Pico completion LED, bounded camera-gated schedules, 30 offline checks, isolated RP2350 build/flash and disarmed preflight; original flash preserved.
-- **Result:** connections recovered; two framing taps 1,898/1,898 reports, four receipt-matched LED edges. Operator sees both signals; native movie pull refused by phone access policy.
-- **Decision:** analyse operator’s original camera file before more gestures; no latency claim, corpus rebuild or training. Original firmware backup retained. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).
+- **Result:** two camera-visible taps, 1,898/1,898 reports and four receipt-matched LED edges: onset windows ≈126–147 / 84–105 ms; n=2, scanout/exposure uncalibrated. Native export refused by phone access policy.
+- **Decision:** method usable; no universal-delay or physical-finger claim. Resolve native export, then moving pilot; no label shifts, rebuild or training. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).
 
 ## 2026-11-17 — Pico timing regions recover part of the fault (PICO-TIMING-RECOVERY-20261117)
 - **Ran:** local median/L1 recovery, v4 label/loader contract, independent native edges and the same-ten reviewer; no rig, paid work or corpus training.
