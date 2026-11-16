@@ -20,6 +20,7 @@ from play_pico_kickflip import run  # noqa: E402
 from record_pico_kickflips import GAME, http, phone_session  # noqa: E402
 
 from trueskate_ai.collection import pico_gestures  # noqa: E402
+from trueskate_ai.collection.pico_trajectory import VERSION
 from trueskate_ai.model2.execution_trace import Submission  # noqa: E402
 
 HERE = Path(__file__).parent
@@ -134,7 +135,8 @@ def main():
                       row.update(player=played, recording=recording, stop_unix_s=round(stop_unix, 3))
                       (args.out / f'{name}.json').write_text(json.dumps({
                           'name': name, 'recording': recording, 'player': played, 'first_gesture_tick': first,
-                          'knot_count': len(knots), 'gestures': gestures, 'transitions': changes}) + '\n')
+                          'knot_count': len(knots), 'trajectory_version': VERSION,
+                          'scheduled_knots': [[k.mask, *k.coords] for k in knots], 'gestures': gestures, 'transitions': changes}) + '\n')
                       if played['status'] != 'passed':
                           raise RuntimeError(f'player: {played}')
                       movie = args.out / f'{name}.mp4'

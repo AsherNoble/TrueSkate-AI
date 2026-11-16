@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-16 — Checked Pico trajectory and stricter training admission (PICO-CORPUS-CORRECTED-20261116)
+- **Ran:** reconstruct scheduled 60 Hz knots through receiver 2 ms conversion; production compression/hold/contact/bundle regressions; stricter fits on the three reviewed recordings.
+- **Result:** all real state changes match within 8 µs; source contacts survive frame sampling. Three reviewed recordings fail automatic admission (4–6 consistent anchors, requires 8). Versioned bundles bind label/frame contents and reject legacy admission.
+- **Decision:** retain original labels/checkpoints and three visual approvals; rebuild a separate corpus locally with explicit refusals. No collection, phone actions or paid training. Corpus completion pending.
+
 ## 2026-11-16 — Red team breaks Pico label generalization (PICO-ALIGN-REDTEAM-20261116)
 - **Ran:** four independent offline code/synthetic attacks, scoped to alignment and adjacent code; parent reproduced all main failures.
 - **Result:** valid hold smears by 101.4 points; contradictory observations can report zero scatter; static background passes; normal builder still selects old labels and its identity ignores changed contents; a short second-finger event can evade clip admission.

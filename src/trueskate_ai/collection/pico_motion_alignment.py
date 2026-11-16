@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates
 from . import pico_labels as pl
+from .pico_trajectory import reconstruct
 
 
 def colour_score(bgr):
@@ -30,6 +31,15 @@ def moving_tip(score, times, xy, centre, *, radius=.080):
     from scipy.optimize import least_squares
     from scipy.special import log_ndtr
 
+    # Three-knot velocities expose holds and speed changes before spatial fitting.
+    t = np.asarray(times); points0 = np.asarray(xy)*[pl.WIDTH, pl.HEIGHT]
+    selected = np.flatnonzero((t >= centre-radius) & (t <= centre+radius))
+    if len(selected) < 4:
+        return None
+    a, b = selected[0], selected[-1]
+    velocities = np.linalg.norm(points0[a+3:b+1]-points0[a:b-2], axis=1)/(t[a+3:b+1]-t[a:b-2])
+    if not len(velocities) or velocities.min() < 250 or velocities.max()/velocities.min() > 1.10:
+        return None
     grid = np.arange(max(times[0], centre-radius), min(times[-1], centre+radius), .001)
     if len(grid) < 21:
         return None
@@ -79,25 +89,52 @@ def moving_tip(score, times, xy, centre, *, radius=.080):
                 blur_pt=float(sigma), decay_pt=float(decay), fit_rmse=error)
 
 
-def fit_motion_offset(observations, *, min_gestures=8):
-    """Robust equal-gesture fit; retain residual diagnostics and explicit refusal."""
+def fit_motion_offset(observations, *, min_gestures=8, duration_s=None, drift=0.):
+    """Admit moving tracks, then one offset with explicit observation/coverage gates."""
     groups = {}
-    for row in observations:
-        if not np.isfinite(row['offset_s']):
-            return dict(ok=False, reason='non-finite observation', gestures=0)
-        groups.setdefault(row['gesture'], []).append(row['offset_s'])
-    medians = np.array([np.median(v) for v in groups.values() if len(v) >= 2])
-    if len(medians) < min_gestures:
-        return dict(ok=False, reason='too few clear moving gestures', gestures=len(medians))
-    offset = float(np.median(medians))
+    rejected = []
+    for i, row in enumerate(observations):
+        if not np.isfinite([row.get(k, np.nan) for k in ('offset_s','video_s','board_s')]).all():
+            return dict(ok=False, reason='non-finite or missing observation evidence', gestures=0)
+        groups.setdefault(row['gesture'], []).append((i, row))
+    tracks = []
+    track_diagnostics = []
+    eligible = 0
+    for gesture, members in groups.items():
+        rows = sorted([r for _, r in members], key=lambda r:r['video_s'])
+        vt = np.array([r['video_s'] for r in rows]); bt = np.array([r['board_s'] for r in rows])
+        offsets = np.array([r['offset_s'] for r in rows]); median = float(np.median(offsets))
+        span = vt[-1]-vt[0]
+        eligible += int(len(rows)>=3 and len(set(vt))>=3 and span >= 2/60-.002)
+        track_diagnostics.append(dict(gesture=gesture, observations=len(rows), span_s=float(span),
+            progression_ratio=float((bt[-1]-bt[0])*(1+drift)/span) if span else None,
+            p90_observation_residual_ms=float(np.percentile(np.abs(offsets-median),90)*1000)))
+        valid = (len(rows) >= 3 and len(set(vt)) >= 3 and span >= 2/60-.002
+                 and np.all(np.diff(vt)>0) and np.all(np.diff(bt)>0)
+                 and abs((bt[-1]-bt[0])*(1+drift)/max(span,1e-9)-1) <= .20
+                 and np.percentile(np.abs(offsets-median),90) <= .015)
+        if valid: tracks.append((gesture, median, members))
+        else: rejected.extend(dict(observation=i, reason='track consistency/progression') for i,_ in members)
+    medians = np.array([v for _,v,_ in tracks])
+    offset = float(np.median(medians)) if len(medians) else 0.
     keep = np.abs(medians-offset) <= .025
-    if keep.sum() < min_gestures:
-        return dict(ok=False, reason='moving gestures disagree', gestures=int(keep.sum()))
-    offset = float(np.median(medians[keep]))
-    scatter = float(np.percentile(np.abs(medians[keep]-offset),90)*1000)
-    return dict(ok=scatter <= 15, reason='ok' if scatter <= 15 else 'moving gestures disagree',
-                offset_s=offset, gestures=int(keep.sum()), observed_gestures=len(medians),
-                p90_gesture_residual_ms=scatter, observations=len(observations))
+    retained = [t for t,k in zip(tracks,keep) if k]
+    for track,k in zip(tracks,keep):
+        if not k: rejected.extend(dict(observation=i, reason='25ms gesture outlier') for i,_ in track[2])
+    offset = float(np.median([v for _,v,_ in retained])) if retained else offset
+    scatter = float(np.percentile([abs(v-offset) for _,v,_ in retained],90)*1000) if retained else None
+    covered = sorted(set(min(2,int(r['video_s']/duration_s*3)) for _,_,members in retained
+                         for _,r in members)) if duration_s and duration_s > 0 else []
+    fraction = len(retained)/max(1,eligible)
+    ok = (len(retained)>=min_gestures and fraction>=.8 and scatter<=15 and covered==[0,1,2])
+    reason = ('too few agreeing moving gestures' if len(retained)<min_gestures else
+              'fewer than 80% retained anchor gestures' if fraction<.8 else
+              'between-gesture residual exceeds 15ms' if scatter>15 else
+              'missing recording-third coverage' if covered!=[0,1,2] else 'ok')
+    return dict(ok=bool(ok), reason=reason, eligible_gestures=eligible, track_diagnostics=track_diagnostics,
+                offset_s=offset, gestures=len(retained), observed_gestures=len(groups),
+                retained_fraction=fraction, p90_gesture_residual_ms=scatter,
+                observations=len(observations), rejected_observations=rejected, coverage_thirds=covered)
 
 
 def aligned_states(meta, pts, offset, drift):
@@ -107,7 +144,7 @@ def aligned_states(meta, pts, offset, drift):
     starts before a down. Holds remain holds; no extrapolation after the last
     report and no interpolation between separate gestures. Offline labels only."""
     pts = np.asarray(pts, float)
-    seconds, states = pl.board_seconds(meta)
+    seconds, states, contacts, diagnostics = reconstruct(meta)
     if (not np.isfinite(pts).all() or not np.isfinite(offset) or not np.isfinite(drift)
             or 1+drift <= 0 or np.any(np.diff(pts) <= 0)
             or pts.ndim != 1 or not len(seconds) or not np.isfinite(states).all()

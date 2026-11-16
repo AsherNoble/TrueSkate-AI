@@ -8,11 +8,14 @@ import cv2
 import numpy as np
 from trueskate_ai.collection import pico_labels as pl
 from trueskate_ai.collection import pico_motion_alignment as ma
+from trueskate_ai.collection.pico_trajectory import reconstruct, VERSION, SAMPLER, METHOD
+from trueskate_ai.model1.curved.capture import file_sha256
 
 
 def align(segment, out, drift):
     out.mkdir(parents=True, exist_ok=False)
     meta = json.loads(segment.read_text())
+    seconds, states, contacts, reconstruction = reconstruct(meta)
     old = pl.fit_offset(json.loads(segment.with_suffix('.onsets.json').read_text())['samples'], drift)
     if not old['ok']:
         raise ValueError('onset initialization failed')
@@ -20,7 +23,6 @@ def align(segment, out, drift):
     probe = json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0',
         '-show_entries','frame=best_effort_timestamp_time','-of','json',str(video)]))
     pts = np.array([float(f['best_effort_timestamp_time']) for f in probe['frames']])
-    seconds, states = pl.board_seconds(meta)
     downs = pl.touch_downs(meta)
     paths=[]
     for n,row in enumerate(downs):
@@ -41,9 +43,11 @@ def align(segment, out, drift):
             if not ok:break
             if i>=len(pts):raise ValueError('decoded more frames than timestamps')
             centre=(pts[i]-initial)/(1+drift)
+            score = None
             for n,t,xy in paths:
                 if t[0]+.025 < centre < t[-1]-.025:
-                    tip=ma.moving_tip(ma.colour_score(frame),t,xy,centre)
+                    if score is None: score = ma.colour_score(frame)
+                    tip=ma.moving_tip(score,t,xy,centre)
                     if tip:
                         observations.append(dict(gesture=n,frame=i,video_s=float(pts[i]),**tip,
                             offset_s=float(pts[i]-tip['board_s']*(1+drift))))
@@ -51,14 +55,17 @@ def align(segment, out, drift):
     finally:
         cap.release()
     if i != len(pts):raise ValueError('decoded frame-count mismatch')
-    fit=ma.fit_motion_offset(observations)
-    report=dict(source=str(segment),method='moving-trail-end-v2',drift=drift,
+    fit=ma.fit_motion_offset(observations, duration_s=float(pts[-1]), drift=drift)
+    report=dict(source=str(segment),method=METHOD, reconstruction=reconstruction,drift=drift,
                 old_offset_s=old['offset_s'],initial_exact_offset_s=initial,fit=fit,observations=observations,
-                position_sampling='linear-within-contact-v1')
+                position_sampling=SAMPLER)
     if fit['ok']:
         report['advance_ms']=(initial-fit['offset_s'])*1000
         np.savez_compressed(out/'labels.npz',video_s=pts,
-            states=ma.aligned_states(meta,pts,fit['offset_s'],drift))
+            states=ma.aligned_states(meta,pts,fit['offset_s'],drift),
+            contacts=np.column_stack([contacts[:,0], contacts[:,1:]*(1+drift)+fit['offset_s']]),
+            trajectory_version=VERSION, sampler_version=SAMPLER, alignment_method=METHOD,
+            source_identity=file_sha256(segment), source_video_identity=file_sha256(video))
     (out/'alignment.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps({k:v for k,v in report.items() if k!='observations'}),flush=True)
     return fit['ok']

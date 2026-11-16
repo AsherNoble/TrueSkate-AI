@@ -1,0 +1,145 @@
+"""Regressions through the real producer, compression, receiver clock and targets."""
+import ast
+from copy import deepcopy
+import json
+from pathlib import Path
+import random
+import numpy as np
+import pytest
+from trueskate_ai.collection import pico_gestures as pg, pico_motion_alignment as ma
+from trueskate_ai.collection.pico_trajectory import reconstruct, VERSION, SAMPLER, METHOD
+from trueskate_ai.model2.execution_trace import Submission, receiver_slot_us
+from trueskate_ai.model1 import pico_clips as pc
+
+
+def production_meta(gestures, seconds=2.5, reset=False):
+    knots, lead = pg.knots(gestures,seconds,reset=reset)
+    path=Path(__file__).resolve().parents[1]/'scripts/ops/collect_pico_gestures.py'
+    fn=next(n for n in ast.parse(path.read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='transitions')
+    ns={'Submission':Submission};exec(compile(ast.Module(body=[fn],type_ignores=[]),str(path),'exec'),ns)
+    receipts=[Submission(1,i,receiver_slot_us(0,i),tuple((bool(k.mask>>f&1),k.coords[2*f],k.coords[2*f+1]) for f in range(3))) for i,k in enumerate(knots)]
+    return dict(player=dict(origin_board_us=0,first_tick=0),first_gesture_tick=lead,knot_count=len(knots),
+                gestures=gestures,transitions=ns['transitions'](receipts))
+
+
+def hold():
+    return dict(finger=0,family='hold',onset_ms=100.,times_ms=[0.,800.,840.],xs=[.2,.2,.8],ys=[.4,.4,.4])
+
+
+def test_compressed_hold_reconstructs_without_smearing_through_training_targets():
+    meta=production_meta([hold()]);pts=np.arange(150)/60
+    t,s,c,d=reconstruct(meta)
+    sampled=ma.aligned_states(meta,pts,0,0)
+    assert np.allclose(sampled[6:55,0,1],.2)
+    starts=pc.clip_starts(sampled,pts,contacts=c)
+    assert starts
+    clip=pc.clip_meta(sampled,pts,starts[0],recording='hold')
+    targets=pc.targets(clip,sampled[starts[0]:starts[0]+120])
+    # Review rings use command_points, the exact same positions as training.
+    ring=np.array(clip['strokes'][0]['command_points'])
+    assert np.array_equal(ring,targets['xy'][targets['mask']])
+    assert d['max_execution_error_us']==0
+
+
+@pytest.mark.parametrize('family',list(pg.FAMILIES))
+def test_generated_families_and_overlapping_fingers_roundtrip(family):
+    rng=random.Random(18)
+    g=pg.sample_gesture(rng,family=family)|dict(onset_ms=100.)
+    h=pg.sample_gesture(rng,finger=1,family='tap')|dict(onset_ms=305.)
+    meta=production_meta([g,h],reset=True)
+    t,s,c,d=reconstruct(meta)
+    assert len(c)==3 # reset and both gestures
+    assert np.allclose(ma.aligned_states(meta,t,0,0),s)
+
+
+@pytest.mark.parametrize('problem',['truncated','duplicate','badstate','missingchange','late','ticks','version'])
+def test_incomplete_or_ambiguous_evidence_refused(problem):
+    m=production_meta([hold()])
+    if problem=='truncated':m['transitions'].pop()
+    if problem=='duplicate':m['transitions'].insert(1,m['transitions'][0])
+    if problem=='badstate':m['transitions'][1][2]=15000
+    if problem=='missingchange':m['transitions'].pop(2)
+    if problem=='late':m['transitions'][2][0]+=501
+    if problem=='ticks':m['gestures'][0]['up_tick']+=1
+    if problem=='version':m['trajectory_version']='unknown'
+    with pytest.raises(ValueError):reconstruct(m)
+
+
+def test_hidden_second_finger_and_unsampled_first_finger_refuse_clip():
+    g=dict(finger=0,family='straight',onset_ms=100.,times_ms=[0.,500.],xs=[.2,.6],ys=[.4,.4])
+    h=dict(finger=1,family='tap',onset_ms=305.,times_ms=[0.,20.],xs=[.7,.7],ys=[.6,.6])
+    pts=np.delete(np.arange(121)/60+.002,19)
+    m=production_meta([g,h]);_,_,c,_=reconstruct(m)
+    states=ma.aligned_states(m,pts,0,0)
+    assert not states[:,1].any()
+    assert pc.clip_starts(states,pts)==[0]
+    assert pc.clip_starts(states,pts,contacts=c)==[]
+    # A whole first-finger tap between frames is also rejected.
+    c=c.copy();c[1,0]=0;c[1,1:]=[.702,.710]
+    assert pc.clip_starts(states,pts,contacts=c)==[]
+
+
+def observations(offsets=None):
+    rows=[]
+    for g in range(10):
+        for j in range(4):
+            v=1+g*3+j/60
+            o=.8 if offsets is None else offsets(g,j)
+            rows.append(dict(gesture=g,video_s=v,board_s=v-o,offset_s=o))
+    return rows
+
+
+def test_motion_fit_rejects_contradictions_static_tracks_and_poor_coverage():
+    assert ma.fit_motion_offset(observations(),duration_s=30)['ok']
+    for rows in [observations(lambda g,j:.76 if j%2 else .84),
+                 observations(lambda g,j:.8 if g<5 else .9)]:
+        f=ma.fit_motion_offset(rows,duration_s=30)
+        assert not f['ok'] and f['rejected_observations']
+    rows=observations()
+    for r in rows:r['board_s']=r['gesture']*3+.2
+    assert not ma.fit_motion_offset(rows,duration_s=30)['ok']
+    assert not ma.fit_motion_offset(observations(),duration_s=300)['ok']
+
+
+def test_speed_change_or_hold_is_not_a_spatial_anchor():
+    t=np.arange(0,.501,1/60)
+    x=np.where(t<.2,t*.5,.1+(t-.2)*2)
+    xy=np.column_stack([x,np.full(len(t),.5)])
+    assert ma.moving_tip(np.full((896,414),100.),t,xy,.2) is None
+
+
+def write_bundle(root, split='train'):
+    root.mkdir();(root/'frames').mkdir();(root/'labels').mkdir()
+    m=production_meta([hold()]);pts=np.arange(150)/60;s=ma.aligned_states(m,pts,0,0);_,_,c,_=reconstruct(m)
+    np.savez_compressed(root/'frames/r.npz',frames=np.zeros((150,pc.IMAGE_HEIGHT,pc.IMAGE_WIDTH,3),np.uint8))
+    np.savez_compressed(root/'labels/r.npz',states=s,video_s=pts,contacts=c,trajectory_version=VERSION,
+                        sampler_version=SAMPLER,alignment_method=METHOD,source_identity='a'*64,source_video_identity='b'*64)
+    provenance=pc.read_labels(root/'labels/r.npz')[-1]
+    entry=dict(recording='r',split=split,starts=pc.clip_starts(s,pts,contacts=c),frames='frames/r.npz',labels='labels/r.npz',
+               provenance=provenance,labels_sha256=pc.file_hash(root/'labels/r.npz'),frames_sha256=pc.frame_hash(root/'frames/r.npz')[0])
+    (root/'bundle.json').write_text(json.dumps(dict(kind=pc.KIND,version=pc.VERSION,stride=60,
+        image_height=pc.IMAGE_HEIGHT,image_width=pc.IMAGE_WIDTH,recordings=[entry])))
+    return root
+
+
+def test_bundle_expand_cpu_loader_and_label_tamper(tmp_path):
+    root=write_bundle(tmp_path/'store');identity=pc.bundle_hash(root)
+    local=pc.expand(root,tmp_path/'expanded')
+    assert pc.bundle_hash(local)==identity
+    dataset=pc.PicoClipDataset(local,'train');item=dataset[0]
+    assert item['video'].shape==(120,3,pc.IMAGE_HEIGHT,pc.IMAGE_WIDTH)
+    with np.load(local/'labels/r.npz') as d:data={k:d[k] for k in d.files}
+    data['states'][10,0,1]=.8;np.savez(local/'labels/r.npz',**data)
+    with pytest.raises(ValueError,match='changed label'):pc.bundle_hash(local)
+    with pytest.raises(ValueError):pc.PicoClipDataset(local,'train')
+
+
+@pytest.mark.parametrize('problem',['frame','duplicate','menu','legacy'])
+def test_bundle_content_and_admission_guards(tmp_path,problem):
+    root=write_bundle(tmp_path/'store');p=root/'bundle.json';index=json.loads(p.read_text())
+    if problem=='frame':np.savez(root/'frames/r.npz',frames=np.zeros((149,pc.IMAGE_HEIGHT,pc.IMAGE_WIDTH,3),np.uint8))
+    if problem=='duplicate':index['recordings'].append(index['recordings'][0]|dict(split='validation'))
+    if problem=='menu':(root/'.menu').touch()
+    if problem=='legacy':index.pop('version')
+    p.write_text(json.dumps(index))
+    with pytest.raises(ValueError):pc.bundle_hash(root)

@@ -25,9 +25,11 @@ import torch
 from torch.utils.data import Dataset
 
 from trueskate_ai.model1.trick.contract import FRAME_COUNT, MAX_GESTURES
-from trueskate_ai.model1.trick.dataset import EVENT_SIGMA_S, IMAGE_HEIGHT, IMAGE_WIDTH, SPLITS
+from trueskate_ai.model1.trick.dataset import EVENT_SIGMA_S, IMAGE_HEIGHT, IMAGE_WIDTH, SPLITS, MARKERS
 
 KIND = "pico-model1-bundle"
+VERSION = 2
+from trueskate_ai.collection.pico_trajectory import VERSION as TRAJECTORY, SAMPLER, METHOD
 EDGE = 5                  # frames clear of any touch at both ends of a clip
 MAX_FRAME_GAP_S = .05     # the trick contract's longest allowed frame gap
 FAMILY = "random"         # scorer strata label; Pico gestures are not trick families
@@ -45,10 +47,13 @@ def runs(contact) -> list[tuple[int, int]]:
     return list(zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1) - 1))
 
 
-def clip_starts(states, video_s, *, stride=60) -> list[int]:
+def clip_starts(states, video_s, *, stride=60, contacts=None) -> list[int]:
     """First frame of every admissible clip, trying a start every `stride` frames and,
     after a rejection, every frame until one passes or the next stride point is reached."""
     states, video_s = np.asarray(states), np.asarray(video_s, float)
+    validate_states(states, video_s)
+    if stride <= 0: raise ValueError('positive stride required')
+    if contacts is not None: contacts = validate_contacts(contacts)
     first, second = states[:, 0, 0] > 0, states[:, 1, 0] > 0
     starts, start = [], 0
     while start + FRAME_COUNT <= len(video_s):
@@ -57,6 +62,15 @@ def clip_starts(states, video_s, *, stride=60) -> list[int]:
         gaps = np.diff(times)
         ok = (not second[window].any() and not contact[:EDGE].any() and not contact[-EDGE:].any()
               and 1 <= len(runs(contact)) <= MAX_GESTURES and gaps.min() > 0 and gaps.max() <= MAX_FRAME_GAP_S)
+        if ok and contacts is not None:
+            events = contacts[(contacts[:, 1] <= times[-1]) & (contacts[:, 2] > times[0])]
+            ok = not np.any(events[:, 0] == 1)
+            first_events = events[events[:, 0] == 0]
+            # Each source event must survive sampling as its own complete gesture.
+            ok = ok and len(first_events) == len(runs(contact))
+            for _, down, up in first_events:
+                ok = ok and times[EDGE-1] < down and up <= times[-EDGE]
+                ok = ok and bool(np.any((times >= down) & (times < up)))
         if ok:
             starts.append(start)
             start += stride
@@ -98,9 +112,95 @@ def targets(meta: dict, states) -> dict:
                 count=np.int64(len(meta["strokes"])))
 
 
+def validate_states(states, video_s):
+    states, times = np.asarray(states), np.asarray(video_s)
+    if (times.ndim != 1 or len(times) < 2 or states.shape != (len(times),2,3)
+            or not np.isfinite(states).all() or not np.isfinite(times).all()
+            or np.any(np.diff(times)<=0) or not np.isin(states[:,:,0],[0,1]).all()
+            or np.any(states[:,:,1:]<0) or np.any(states[:,:,1:]>1)):
+        raise ValueError('invalid normalized states or frame timestamps')
+
+
+def validate_contacts(contacts):
+    c = np.asarray(contacts, float)
+    if (c.ndim != 2 or c.shape[1] != 3 or not np.isfinite(c).all()
+            or not np.isin(c[:,0],[0,1]).all() or np.any(c[:,2]<=c[:,1])):
+        raise ValueError('invalid source contacts')
+    for f in (0,1):
+        rows = c[c[:,0]==f]
+        if len(rows)>1 and np.any(rows[1:,1] < rows[:-1,2]):
+            raise ValueError('unordered/overlapping source contacts')
+    return c
+
+
+def read_labels(path):
+    with np.load(path, allow_pickle=False) as d:
+        expected = dict(trajectory_version=TRAJECTORY, sampler_version=SAMPLER, alignment_method=METHOD)
+        if any(k not in d or str(d[k]) != v for k,v in expected.items()):
+            raise ValueError('unversioned or incompatible legacy labels')
+        for k in ('source_identity','source_video_identity'):
+            if k not in d or len(str(d[k])) != 64: raise ValueError('missing source identity')
+        states, times, contacts = d['states'], d['video_s'], d['contacts']
+        validate_states(states, times); validate_contacts(contacts)
+        return states, times, contacts, {k:str(d[k]) for k in (*expected,'source_identity','source_video_identity')}
+
+
+def file_hash(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as handle:
+        for block in iter(lambda:handle.read(1024*1024),b''): digest.update(block)
+    return digest.hexdigest()
+
+
+def frame_hash(path):
+    path = Path(path)
+    if path.suffix == '.npz':
+        with np.load(path, allow_pickle=False) as d: frames = d['frames']
+    else: frames = np.load(path, mmap_mode='r', allow_pickle=False)
+    if frames.ndim != 4 or frames.shape[1:] != (IMAGE_HEIGHT,IMAGE_WIDTH,3) or frames.dtype != np.uint8:
+        raise ValueError('invalid decoded frame dimensions or dtype')
+    digest = hashlib.sha256(str((frames.shape,frames.dtype.str)).encode())
+    for row in frames: digest.update(np.ascontiguousarray(row).tobytes())
+    return digest.hexdigest(), len(frames)
+
+
+def validate_bundle(bundle):
+    bundle = Path(bundle)
+    index = json.loads((bundle/'bundle.json').read_text())
+    if index.get('kind') != KIND or index.get('version') != VERSION:
+        raise ValueError('corrected versioned Pico bundle required; legacy is inspection-only')
+    if any((bundle/m).exists() for m in MARKERS): raise ValueError('bundle contamination marker')
+    seen, identities = set(), set()
+    for entry in index['recordings']:
+        if entry['recording'] in seen or entry['split'] not in SPLITS:
+            raise ValueError('duplicate recording or invalid split')
+        seen.add(entry['recording'])
+        for key in ('frames','labels'):
+            if not (bundle/entry[key]).resolve().is_relative_to(bundle.resolve()):
+                raise ValueError('bundle path escapes root')
+        label = bundle/entry['labels']
+        if any((label.parent/m).exists() or label.with_suffix(m).exists() for m in MARKERS):
+            raise ValueError('label contamination marker')
+        states, times, contacts, provenance = read_labels(label)
+        identity = provenance['source_video_identity']
+        if identity in identities: raise ValueError('duplicate source recording')
+        identities.add(identity)
+        if provenance != entry['provenance'] or file_hash(label) != entry['labels_sha256']:
+            raise ValueError('changed label contents/provenance')
+        frames = bundle/entry['frames']
+        if not frames.exists(): frames = frames.with_suffix('.npy')
+        digest, count = frame_hash(frames)
+        if digest != entry['frames_sha256'] or count != len(times):
+            raise ValueError('changed frames or decoded frame-count mismatch')
+        admitted = clip_starts(states,times,stride=index['stride'],contacts=contacts)
+        if entry['starts'] != admitted: raise ValueError('clip admission changed')
+    return index
+
+
 def bundle_hash(bundle: Path) -> str:
-    """The bundle's identity: sha256 of its bundle.json (which names every file)."""
-    return hashlib.sha256((Path(bundle) / "bundle.json").read_bytes()).hexdigest()
+    """Verify contents before using the manifest as upload/checkpoint identity."""
+    validate_bundle(bundle)
+    return file_hash(Path(bundle)/'bundle.json')
 
 
 def expand(bundle: Path, dest: Path) -> Path:
@@ -108,6 +208,7 @@ def expand(bundle: Path, dest: Path) -> Path:
     expanded to a ``.npy`` the dataset can memory-map. bundle.json is copied unchanged, so
     the bundle hash stays the stored one; the dataset swaps the suffix."""
     bundle, dest = Path(bundle), Path(dest)
+    validate_bundle(bundle)
     (dest / "frames").mkdir(parents=True, exist_ok=True)
     shutil.copytree(bundle / "labels", dest / "labels", dirs_exist_ok=True)
     index = json.loads((bundle / "bundle.json").read_text())
@@ -117,6 +218,7 @@ def expand(bundle: Path, dest: Path) -> Path:
             with np.load(bundle / entry["frames"]) as data:
                 np.save(target, data["frames"])
     shutil.copyfile(bundle / "bundle.json", dest / "bundle.json")
+    validate_bundle(dest)
     return dest
 
 
@@ -126,7 +228,7 @@ class PicoClipDataset(Dataset):
 
     def __init__(self, bundle: Path, split: str, *, limit=None):
         bundle = Path(bundle)
-        index = json.loads((bundle / "bundle.json").read_text())
+        index = validate_bundle(bundle)
         if index.get("kind") != KIND or split not in SPLITS:
             raise ValueError("a Pico Model 1 bundle and a known split are required")
         self.split, self.rows, self.meta, self._where = split, [], [], []
@@ -138,7 +240,7 @@ class PicoClipDataset(Dataset):
             with np.load(bundle / entry["labels"]) as data:
                 states, video_s = data["states"], data["video_s"]
             if (frames.shape[1:] != (index["image_height"], index["image_width"], 3)
-                    or len(frames) < len(video_s) or frames.dtype != np.uint8):
+                    or len(frames) != len(video_s) or frames.dtype != np.uint8):
                 raise ValueError(f"{entry['recording']}: frames do not match the labels")
             slot = len(self._frames)
             self._frames.append(frames)

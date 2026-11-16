@@ -34,7 +34,7 @@ def masks(video):
         hsv = cv2.cvtColor(np.frombuffer(raw, np.uint8).reshape(pl.HEIGHT, pl.WIDTH, 3), cv2.COLOR_BGR2HSV)
         packed.append(np.packbits(cv2.inRange(hsv, np.array(pl.ORANGE_LOW, np.uint8),
                                               np.array(pl.ORANGE_HIGH, np.uint8)) > 0))
-    proc.wait()
+    if proc.wait(): raise ValueError("frame decoder failed")
     return packed
 
 
@@ -45,7 +45,8 @@ def onsets(segment):
     meta = json.loads(segment.read_text())
     video = segment.with_suffix('.mp4')
     pts, packed = frame_times(video), masks(video)
-    n = min(len(pts), len(packed))
+    if len(pts) != len(packed): raise ValueError('decoded frame-count mismatch')
+    n = len(pts)
     samples = pl.onset_samples(meta, pts[:n], lambda i: np.unpackbits(packed[i])[:pl.WIDTH * pl.HEIGHT]
                                .reshape(pl.HEIGHT, pl.WIDTH).astype(bool))
     result = dict(frames=n, samples=samples)
@@ -60,38 +61,10 @@ def passed(root):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('roots', nargs='+', type=Path, help='collector output folders')
-    parser.add_argument('--out', type=Path, required=True, help='summary JSON')
-    parser.add_argument('--jobs', type=int, default=4)
-    args = parser.parse_args()
-    segments = [s for root in args.roots for s in passed(root)]
-    with ProcessPoolExecutor(args.jobs) as pool:
-        found = list(pool.map(onsets, segments))
-    drift = pl.pooled_drift([f['samples'] for f in found])
-    rows = []
-    for segment, result in zip(segments, found):
-        fit = pl.fit_offset(result['samples'], drift)
-        row = dict(segment=str(segment), frames=result['frames'], seen=len(result['samples']), **fit)
-        if fit['ok']:
-            meta = json.loads(segment.read_text())
-            pts = frame_times(segment.with_suffix('.mp4'))[:result['frames']]
-            np.savez_compressed(segment.with_suffix('.labels.npz'), video_s=pts,
-                                states=pl.frame_states(meta, pts, fit['offset_s'], drift))
-            events = pl.gesture_events(meta, fit['offset_s'], drift)
-            row['gestures'] = len(events)
-            # Residuals of every seen onset after the fit, split bright/dim, for the record.
-            res = [(s['video_s'] - s['board_s'] * (1 + drift) - fit['offset_s']) * 1000 for s in result['samples']]
-            bright = [r for r, s in zip(res, result['samples']) if s['first_count'] >= pl.BRIGHT and not s['overlaps']]
-            row['bright_p10_p50_p90_ms'] = [round(float(v), 1) for v in np.percentile(bright, [10, 50, 90])]
-        rows.append(row)
-    ok = [r for r in rows if r['ok']]
-    summary = dict(drift_ppm=round(drift * 1e6, 1), recordings=len(rows), labelled=len(ok),
-                   gestures=sum(r.get('gestures', 0) for r in ok),
-                   sd_ms_p50_p90=[round(float(v), 1) for v in np.percentile([r['sd_ms'] for r in ok], [50, 90])] if ok else None,
-                   rows=rows)
-    args.out.write_text(json.dumps(summary, indent=1))
-    print(json.dumps({k: v for k, v in summary.items() if k != 'rows'}))
+    # The old onset helpers remain available for inspection/initialization only.
+    # New labels always use checked reconstruction and moving-track admission.
+    from rebuild_pico_corpus import main as corrected_main
+    corrected_main()
 
 
 if __name__ == '__main__':

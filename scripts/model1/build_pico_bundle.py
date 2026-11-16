@@ -30,17 +30,23 @@ def one(job):
     labels, out, stride, dry = job
     recording = f'{labels.parent.name}/{labels.name.split(".")[0]}'
     name = recording.replace('/', '_')
-    with np.load(labels) as data:
-        states, video_s = data['states'], data['video_s']
-    starts = pc.clip_starts(states, video_s, stride=stride)
+    if any((labels.parent/m).exists() or labels.with_name(labels.name.replace('.labels.npz',m)).exists() for m in pc.MARKERS):
+        raise ValueError(f'{recording}: contamination marker')
+    states, video_s, contacts, provenance = pc.read_labels(labels)
+    video = labels.with_name(labels.name.replace('.labels.npz', '.mp4'))
+    if pc.file_hash(video) != provenance['source_video_identity']:
+        raise ValueError(f'{recording}: source video changed after labelling')
+    starts = pc.clip_starts(states, video_s, stride=stride, contacts=contacts)
     entry = dict(recording=recording, split=pc.split_for(recording), starts=starts,
-                 frames=f'frames/{name}.npz', labels=f'labels/{name}.npz',
+                 frames=f'frames/{name}.npz', labels=f'labels/{name}.npz', provenance=provenance,
                  gestures=int(sum(len(pc.runs(states[s:s + pc.FRAME_COUNT, 0, 0] > 0)) for s in starts)))
     if starts and not dry:
         count = decode(labels.with_name(labels.name.replace('.labels.npz', '.mp4')), out / entry['frames'])
-        if count < len(video_s):
+        if count != len(video_s):
             raise ValueError(f'{recording}: {count} decoded frames, {len(video_s)} labelled')
         shutil.copyfile(labels, out / entry['labels'])
+        entry['labels_sha256'] = pc.file_hash(out/entry['labels'])
+        entry['frames_sha256'] = pc.frame_hash(out/entry['frames'])[0]
     return entry
 
 
@@ -49,7 +55,7 @@ def main():
     parser.add_argument('roots', nargs='+', type=Path)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--stride', type=int, default=60)
-    parser.add_argument('--jobs', type=int, default=4)
+    parser.add_argument('--jobs', type=int, default=4, choices=range(1,5))
     parser.add_argument('--dry-run', action='store_true', help='count clips only')
     args = parser.parse_args()
     labels = sorted(p for root in args.roots for p in root.glob('*.labels.npz'))
@@ -61,10 +67,11 @@ def main():
     counts = {s: dict(recordings=sum(e['split'] == s for e in entries),
                       clips=sum(len(e['starts']) for e in entries if e['split'] == s),
                       gestures=sum(e['gestures'] for e in entries if e['split'] == s)) for s in pc.SPLITS}
-    index = dict(kind=pc.KIND, image_width=pc.IMAGE_WIDTH, image_height=pc.IMAGE_HEIGHT, stride=args.stride,
+    index = dict(kind=pc.KIND, version=pc.VERSION, image_width=pc.IMAGE_WIDTH, image_height=pc.IMAGE_HEIGHT, stride=args.stride,
                  counts=counts, recordings=entries)
     if not args.dry_run:
         (args.out / 'bundle.json').write_text(json.dumps(index))
+        pc.validate_bundle(args.out)
     print(json.dumps(dict(labelled=len(labels), counts=counts)))
 
 

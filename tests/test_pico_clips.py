@@ -1,6 +1,7 @@
 import json
 
 import numpy as np
+import pytest
 
 from trueskate_ai.model1 import pico_clips as pc
 from trueskate_ai.model1.trick.decoder import score_clip
@@ -42,38 +43,9 @@ def test_targets_and_scorer_agree_on_a_perfect_prediction():
     assert pc.split_for("soak-1/segment-0001") == pc.split_for("soak-1/segment-0001")
 
 
-def test_dataset_reads_memory_mapped_frames(tmp_path):
-    states, video_s = recording()
-    (tmp_path / "frames").mkdir()
-    (tmp_path / "labels").mkdir()
-    np.save(tmp_path / "frames/r.npy", np.zeros((600, pc.IMAGE_HEIGHT, pc.IMAGE_WIDTH, 3), np.uint8))
-    np.savez(tmp_path / "labels/r.npz", states=states, video_s=video_s)
-    starts = pc.clip_starts(states, video_s)
-    (tmp_path / "bundle.json").write_text(json.dumps(dict(
-        kind=pc.KIND, image_width=pc.IMAGE_WIDTH, image_height=pc.IMAGE_HEIGHT, recordings=[dict(
-            recording="r", split="train", starts=starts, frames="frames/r.npy", labels="labels/r.npz")])))
-    data = pc.PicoClipDataset(tmp_path, "train")
-    item = data[0]
-    assert len(data) == len(starts)
-    assert tuple(item["video"].shape) == (120, 3, pc.IMAGE_HEIGHT, pc.IMAGE_WIDTH)
-    assert tuple(item["xy"].shape) == (120, 2) and item["count"] >= 1
-
-
-def test_expand_and_a_tiny_training_run(tmp_path):
-    from trueskate_ai.model1.trick.training import Recipe, train
-    states, video_s = recording()
-    store = tmp_path / "store"
-    (store / "frames").mkdir(parents=True)
-    (store / "labels").mkdir()
-    rng = np.random.default_rng(0)
-    np.savez_compressed(store / "frames/r.npz", frames=rng.integers(0, 255, (600, pc.IMAGE_HEIGHT, pc.IMAGE_WIDTH, 3), np.uint8))
-    np.savez(store / "labels/r.npz", states=states, video_s=video_s)
-    starts = pc.clip_starts(states, video_s)
-    rows = [dict(recording=f"r{s}", split=s, starts=starts, frames="frames/r.npz", labels="labels/r.npz")
-            for s in ("train", "validation")]
-    (store / "bundle.json").write_text(json.dumps(dict(kind=pc.KIND, image_width=pc.IMAGE_WIDTH,
-                                                       image_height=pc.IMAGE_HEIGHT, recordings=rows)))
-    local = pc.expand(store, tmp_path / "local")
-    assert (local / "frames/r.npy").exists() and pc.bundle_hash(local) == pc.bundle_hash(store)
-    train(local, tmp_path / "run", recipe=Recipe(epochs=1, base_channels=4, batch_size=2), pico=True)
-    assert json.loads((tmp_path / "run/latest.json").read_text())["complete"]
+def test_legacy_bundle_remains_inspectable_but_cannot_train(tmp_path):
+    (tmp_path/'bundle.json').write_text(json.dumps(dict(kind=pc.KIND,recordings=[])))
+    assert json.loads((tmp_path/'bundle.json').read_text())['kind']==pc.KIND
+    with pytest.raises(ValueError,match='legacy'):
+        pc.PicoClipDataset(tmp_path,'train')
+    with pytest.raises(ValueError):pc.expand(tmp_path,tmp_path/'expanded')
