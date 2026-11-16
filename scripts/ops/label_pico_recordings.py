@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Write checked Pico labels to a separate, versioned corpus candidate.
 
-The normal CLI delegates to rebuild_pico_corpus: fixed pooled drift, one moving-track
-recording offset, checked scheduled knots and explicit source contacts. It never
+The normal CLI delegates to rebuild_pico_corpus: fixed pooled drift, bounded
+moving-track timing regions, checked scheduled knots and explicit source contacts. It never
 changes source labels. The onset helpers below remain available for inspection.
 """
 import argparse

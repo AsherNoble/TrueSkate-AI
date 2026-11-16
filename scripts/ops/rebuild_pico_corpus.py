@@ -14,14 +14,15 @@ from trueskate_ai.model1.curved.capture import file_sha256
 
 
 def one(job):
-    segment, out, drift = job
+    segment, out, drift, edges_root = job
     recording = f'{segment.parent.name}/{segment.stem}'
     folder = out/'diagnostics'/segment.parent.name/segment.stem
     row = dict(recording=recording, split=pc.split_for(recording), source=str(segment))
     try:
         if any((segment.parent/m).exists() or segment.with_suffix(m).exists() for m in pc.MARKERS):
             raise ValueError('source contamination marker')
-        if not align(segment,folder,drift):
+        edges=edges_root/segment.parent.name/f'{segment.stem}.json' if edges_root else None
+        if not align(segment,folder,drift,edges):
             report = json.loads((folder/'alignment.json').read_text())
             return row|dict(ok=False,reason=report['fit']['reason'],fit=report['fit'])
         destination = out/'labels'/segment.parent.name
@@ -50,11 +51,12 @@ def main():
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--jobs',type=int,choices=range(1,5),default=4)
     p.add_argument('--drift-ppm',type=float,default=-23.2)
+    p.add_argument('--independent-edges-root',type=Path,help='withheld native-edge JSON files at <root>/<soak>/<segment>.json')
     a=p.parse_args();a.out.mkdir(parents=True,exist_ok=False)
     sources=[s for root in a.roots for s in passed(root)]
     rows=[]
     with ProcessPoolExecutor(a.jobs) as pool:
-        for row in pool.map(one,[(s,a.out,a.drift_ppm/1e6) for s in sources]):
+        for row in pool.map(one,[(s,a.out,a.drift_ppm/1e6,a.independent_edges_root) for s in sources]):
             rows.append(row)
             with (a.out/'results.jsonl').open('a') as f:f.write(json.dumps(row)+'\n')
             print(json.dumps(row),flush=True)

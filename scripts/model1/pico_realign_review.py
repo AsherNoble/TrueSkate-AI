@@ -31,6 +31,14 @@ def rebuild(source, alignment, out):
     start = original['source_start_frame']
     with np.load(alignment/'labels.npz') as labels:
         states, pts = labels['states'], labels['video_s']
+        corrected='alignment_version' in labels
+    complete_source=None;valid=None
+    if corrected:
+        states,pts,contacts,_=pc.read_labels(alignment/'labels.npz')
+        complete_source,evidence=pc.source_labels(alignment/'labels.npz')
+        valid=evidence['frame_valid'][start:start+pc.FRAME_COUNT]
+        if not valid.all():
+            raise ValueError('review window contains unsupported timing frames; use explicit rejected diagnostics')
     if (states.shape != (len(pts), 2, 3) or start < 0 or start+pc.FRAME_COUNT > len(pts)
             or not np.isfinite(states).all() or not np.isfinite(pts).all()):
         raise ValueError('invalid aligned frame labels')
@@ -38,7 +46,11 @@ def rebuild(source, alignment, out):
                        original['frame_times_s'], atol=1e-6, rtol=0):
         raise ValueError('review frames and alignment timestamps differ')
     meta = dict(original)
-    meta.update(pc.clip_meta(states, pts, start, recording=recording))
+    meta.update(pc.clip_meta(states, pts, start, recording=recording,source=complete_source))
+    if corrected:
+        meta['frame_states']=states[start:start+pc.FRAME_COUNT,0].tolist()
+        meta['frame_valid']=valid.tolist()
+        meta['quality_status']='Timing candidate only; independent clip admission and human review required'
     for stroke in meta['strokes']:
         stroke['schema'] = SCHEMA
     meta['alignment'] = {k: report[k] for k in ('method', 'drift', 'fit', 'advance_ms')}

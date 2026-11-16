@@ -91,3 +91,59 @@ def test_missing_independent_evidence_and_unsupported_frames_excluded(tmp_path):
     assert not pc.admitted_starts(states,pts,contacts,source,evidence)[0]
     pts=pts.copy();pts[80:]+=.1
     assert not pc.clip_starts(states,pts,contacts=contacts)
+
+
+def test_four_anchor_floor_cannot_be_overridden():
+    rows=[r for r in observations() if r['gesture'] in (0,4,9)]
+    assert not t.fit_regions(rows,duration_s=30,min_gestures=1)['ok']
+
+
+def test_independent_measurements_cannot_reuse_fit_gestures(tmp_path):
+    root=write_bundle(tmp_path/'store');source,evidence=pc.source_labels(root/'labels/r.npz')
+    assert pc.region_error(evidence,0) is not None
+    evidence['spatial']['measurements'][0]['gesture']=1
+    assert pc.region_error(evidence,0) is None
+
+
+def test_observation_order_does_not_change_mapping():
+    rows=observations(lambda g,j:.8 if g<5 else .817)
+    forward=t.fit_regions(rows,duration_s=30)
+    reverse=t.fit_regions(rows[::-1],duration_s=30)
+    assert forward['regions']==reverse['regions']
+
+
+@pytest.mark.parametrize('slope',[.003,.006,.010])
+def test_gradual_unmodelled_drift_is_not_fitted_as_a_step(slope):
+    fit=t.fit_regions(observations(lambda g,j:.8+g*slope),duration_s=30)
+    assert not fit['ok'] or len(fit['regions'])==1
+
+
+def test_three_distinct_plateaus_refuse_two_region_recovery():
+    rows=[]
+    for g in range(18):
+        offset=.8+(g//6)*.020
+        rows.extend(dict(gesture=g,video_s=1+g*1.5+j/60,
+                         board_s=1+g*1.5+j/60-offset,offset_s=offset) for j in range(4))
+    fit=t.fit_regions(rows,duration_s=30)
+    assert not fit['ok'] and 'multiple timing changes' in fit['reason']
+
+
+def test_corpus_entrypoint_routes_independent_evidence_without_touching_source(tmp_path,monkeypatch):
+    import importlib.util
+    ops=Path(__file__).resolve().parents[1]/'scripts/ops'
+    monkeypatch.syspath_prepend(str(ops))
+    spec=importlib.util.spec_from_file_location('region_corpus_builder',ops/'rebuild_pico_corpus.py')
+    builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
+    segment=tmp_path/'source/soak-1/segment-0001.json'
+    segment.parent.mkdir(parents=True);segment.write_text('{}')
+    edges_root=tmp_path/'independent'
+    calls=[]
+    def refuse(source,out,drift,edges):
+        calls.append((source,drift,edges));out.mkdir(parents=True)
+        (out/'alignment.json').write_text(json.dumps(dict(fit=dict(ok=False,reason='fixture refusal'))))
+        return False
+    monkeypatch.setattr(builder,'align',refuse)
+    result=builder.one((segment,tmp_path/'output',-.0000232,edges_root))
+    assert not result['ok'] and result['reason']=='fixture refusal'
+    assert calls==[(segment,-.0000232,edges_root/'soak-1/segment-0001.json')]
+    assert segment.read_text()=='{}'

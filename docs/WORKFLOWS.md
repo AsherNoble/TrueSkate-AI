@@ -233,24 +233,32 @@ Run `python scripts/model2/scene_policy.py --help` for the command inventory.
 
 ## Corrected Pico labels and training bundles
 
+Rebuild and training are currently blocked pending the same-ten timing recovery review
+([status](../research/experiments/PICO-TIMING-RECOVERY-20261117.md)). The commands below
+document the workflow; they do not authorize a new run.
+
 Work on copies of the collector roots in local evidence storage. The normal label
 entrypoint now writes a **new output directory**, rather than changing labels beside
 source videos:
 
 ```sh
-PYTHONPATH=src <main-venv-python> scripts/ops/label_pico_recordings.py /absolute/copied/soak-1 --out /absolute/new-candidate --jobs 4 --drift-ppm -23.2
+PYTHONPATH=src <main-venv-python> scripts/ops/label_pico_recordings.py /absolute/copied/soak-1 --out /absolute/new-candidate --jobs 4 --drift-ppm -23.2 --independent-edges-root /absolute/native-edge-evidence
 PYTHONPATH=src <main-venv-python> scripts/model1/build_pico_bundle.py /absolute/new-candidate/labels/soak-1 --out /absolute/new-bundle --jobs 4
 ```
 
-Use the existing pooled drift; do not fit separate segment adjustments. Failed
-reconstructions/fits write diagnostics and no labels. Each fit needs eight agreeing
-moving gestures, at least 80% of eligible anchor tracks retained, observations in
-all three recording thirds, and the documented residual/progression gates.
+Use the existing pooled drift. The automatic fitter prefers one region; at most two
+are supported, with four independent anchor gestures per region and 40% held-out
+prediction improvement. A single region retains the eight-anchor minimum. Failed
+reconstructions/fits write diagnostics and no labels. At least 80% of eligible
+tracks and all recording thirds must remain supported. No per-gesture shifts.
 Single-frame observations cannot qualify as tracks. Source contacts exclude clips
 with hidden second-finger touches or unsampled first-finger gestures.
 
-Bundle version 2 requires checked trajectory/sampler/alignment provenance, exact
-decoded frame counts and label/frame content hashes. Loading, expansion, upload and
+Bundle version 4 retains board-time source knots, region mappings, exclusion intervals
+and frame-validity masks. Unsupported frames cannot enter training windows. Admission
+combines regional empirical timing errors, source speed and independently measured
+spatial error within 2%. Missing evidence excludes the clip. Checked provenance, exact
+decoded frame counts and label/frame content hashes are required. Loading, expansion, upload and
 checkpoint resume verify that identity. Old labels and bundles remain ordinary
 readable JSON/NumPy files for inspection; corrected training rejects them. This
 workflow performs no collection, phone actions, upload or paid training.
@@ -259,3 +267,14 @@ workflow performs no collection, phone actions, upload or paid training.
 video identity and uses the same contact-aware admission and unrounded frame times
 as training. `--legacy-inspection` explicitly permits old labels for review only.
 Review exports remain separate from the versioned Pico training bundle.
+
+Independent native-edge evidence lives at `<root>/<soak>/<segment>.json`. The aligner
+also accepts one file with `align_pico_motion.py --independent-edges <file>`. Its schema
+has `method: independent-native-edge-v1`, `source_video_identity` (video SHA-256), and
+`measurements`: `gesture`, `frame`, `video_s`, `region` (zero-based),
+`spatial_error_normalized`, `timing_error_s`, and `speed_normalized_s`. All measured
+gestures are withheld from fitting; evidence must cover at least two gestures and
+three native measurements per region. The loader checks the source/frame identity,
+independence and finite errors. Without evidence, output is inspection-only: no
+clips pass admission. Keep the native measurements and their extraction method in
+the run evidence folder. Empirical errors are not a guarantee for unseen motion.

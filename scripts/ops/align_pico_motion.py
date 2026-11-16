@@ -112,6 +112,8 @@ def _align(segment, out, drift, independent_edges=None):
             target_version='complete-source-v1', decoder_version='pico-path-v1',
             trajectory_version=VERSION, sampler_version=SAMPLER, alignment_method=METHOD,
             source_identity=file_sha256(segment), source_video_identity=file_sha256(video))
+        from trueskate_ai.model1.pico_clips import read_labels
+        read_labels(out/'labels.npz')
     (out/'alignment.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps({k:v for k,v in report.items() if k!='observations'}),flush=True)
     return fit['ok']

@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-17 — Pico timing regions recover part of the fault (PICO-TIMING-RECOVERY-20261117)
+- **Ran:** local median/L1 recovery, v4 label/loader contract, independent native edges and the same-ten reviewer; no rig, paid work or corpus training.
+- **Result:** exact jump found after 1139 with transient retained; 01/frame 40 improves 84.4→9.3 pt but remains 2.20% (fast max 3.48%); three moving windows survive admission.
+- **Decision:** all ten reviewed windows remain excluded; human review open. Keep correction/refusals, resolve fast sampling discrepancy before rebuild/training. [Record](experiments/PICO-TIMING-RECOVERY-20261117.md).
+
 ## 2026-11-16 — Lingering Pico fault and over-broad admission (PICO-LINGERING-ERROR-20261116)
 - **Ran:** imported nine OK/one Fault; three requested research agents plus parent exact-state, native-edge and clock-detector reproductions; server stopped.
 - **Result:** 01 retains the original 84 pt lead. The new midpoint detector misses its known 17 ms jump; broad gates reject eight reviewed-OK clips and admit only a stationary reset.
@@ -174,9 +179,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** synthetic grid/epoch/source-age audit, shared receiver-exact host mapping and explicit immutable SessionTiming;30,000 plans/360,000 slots checked against compiled C++,255 related tests pass.
 - **Result:** fixes spurious2ms slot mismatch and accepted same-session origin drift; source lease now checked separately from first-slot feasibility. Firmware/model/live player unchanged.
 - **Decision:** future coordinator must ARM with bound origin and measured ingress/clock calibration; no silent retiming or prefix trimming. Offline integration fixes, not physical latency evidence. [Record](experiments/MODEL2-PICO-TIMING-20261106.md).
-
-## 2026-11-06 — Keep release receipts after device stop; harden bench verdict (PICO-STOPPED-RECEIPTS-20261106)
-
-- **Ran:** compiled Runtime Late→pending STATUS→release reproduction, terminal host receipt-drain fix, strict bench outcomes and retained-pass revalidation;83 combined checks pass.
-- **Result:** exact device Fault4 survives while matching reply/lift evidence drains; no new authority/context. Fault/cancel races and mismatched report IDs cannot pass. Saved84/1274/1272-pair successes still pass stronger checks.
-- **Decision:** keep stopped drain and strict outcome check; no rig changes/new hardware tests. Unknown model history stays unknown until fresh session. [Record](experiments/PICO-STOPPED-RECEIPTS-20261106.md).

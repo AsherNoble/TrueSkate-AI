@@ -1,0 +1,541 @@
+{
+  "review_status": "pending; server on port 8774; no rebuild or training",
+  "exact_gesture17": {
+    "after_frame": 1139,
+    "jump_ms": -16.709911200580407,
+    "transient_retained": true
+  },
+  "frame40": {
+    "frame": 40,
+    "segment": 2,
+    "old_lead_pt": 84.41305552337542,
+    "corrected_lead_pt": 9.31692177513986,
+    "corrected_normalized_error": 0.02195810418722187,
+    "edge_halfpeak_pt": 85.5,
+    "old_along_pt": 169.91305552337542,
+    "corrected_along_pt": 94.81692177513986
+  },
+  "fast_segment": {
+    "count": 3,
+    "max_normalized_error": 0.034777385563487855
+  },
+  "surviving_windows": [
+    {
+      "start": 430,
+      "path_extent_normalized": 0.41378257575688226
+    },
+    {
+      "start": 687,
+      "path_extent_normalized": 0.2169479430646901
+    },
+    {
+      "start": 771,
+      "path_extent_normalized": 0.6178812911878786
+    }
+  ],
+  "later_independent": [
+    {
+      "edge_board_s": 28.793822206870487,
+      "frame": 1760,
+      "gesture": 31,
+      "native_xy": [
+        0.26303895816989276,
+        0.8033119778207618
+      ],
+      "peak": 92.11515605439104,
+      "region": 1,
+      "spatial_error_normalized": 0.010837132574383714,
+      "speed_normalized_s": 0.6532613559135213,
+      "timing_error_s": 0.008116430285891596,
+      "video_s": 29.633333,
+      "old_timing_error_s": 0.013737638829702803
+    },
+    {
+      "edge_board_s": 28.809841318004263,
+      "frame": 1761,
+      "gesture": 31,
+      "native_xy": [
+        0.25453895816989275,
+        0.8116119778207619
+      ],
+      "peak": 87.24172148673831,
+      "region": 1,
+      "spatial_error_normalized": 0.009701202955637762,
+      "speed_normalized_s": 0.7422173162716597,
+      "timing_error_s": 0.007468169776291944,
+      "video_s": 29.65,
+      "old_timing_error_s": 0.013089378320103151
+    },
+    {
+      "edge_board_s": 28.826753625006162,
+      "frame": 1762,
+      "gesture": 31,
+      "native_xy": [
+        0.24614010922074672,
+        0.8198122291739419
+      ],
+      "peak": 90.23611513328454,
+      "region": 1,
+      "spatial_error_normalized": 0.008492762493983863,
+      "speed_normalized_s": 0.7406202492847795,
+      "timing_error_s": 0.007713084412664273,
+      "video_s": 29.666667,
+      "old_timing_error_s": 0.01333429295647548
+    },
+    {
+      "edge_board_s": 41.287289590871325,
+      "frame": 2508,
+      "gesture": 51,
+      "native_xy": [
+        0.5458147151939038,
+        0.5664160462570156
+      ],
+      "peak": 101.78984140981991,
+      "region": 1,
+      "spatial_error_normalized": 0.0006424530464272956,
+      "speed_normalized_s": 2.9711300363301736,
+      "timing_error_s": 0.0012939658434234502,
+      "video_s": 42.133333,
+      "old_timing_error_s": 0.0069151743872311044
+    },
+    {
+      "edge_board_s": 41.30227830469241,
+      "frame": 2509,
+      "gesture": 51,
+      "native_xy": [
+        0.5872181133699548,
+        0.5499810220785161
+      ],
+      "peak": 104.19538321379252,
+      "region": 1,
+      "spatial_error_normalized": 0.0007487888479039393,
+      "speed_normalized_s": 2.9672411631089375,
+      "timing_error_s": 0.0003846680736572239,
+      "video_s": 42.15,
+      "old_timing_error_s": 0.005236540470157536
+    }
+  ],
+  "clips": [
+    {
+      "code": "01",
+      "recording": "soak-2/segment-0058",
+      "start": 559,
+      "split": "validation",
+      "status": "Corrected candidate: EXCLUDED \u2014 speed exceeds independent spatial evidence",
+      "withheld_gestures": [
+        6,
+        15,
+        31,
+        51
+      ],
+      "admitted_windows": 3,
+      "regions": [
+        {
+          "offset_s": 0.8658422343853034,
+          "board_start_s": 6.237293910208842,
+          "board_end_s": 18.319063280100085,
+          "anchor_gestures": [
+            2,
+            10,
+            12,
+            17
+          ],
+          "empirical_error": {
+            "unit": "seconds",
+            "statistic": "leave-one-gesture-out median offset",
+            "gestures": 4,
+            "observations": 22,
+            "p90_s": 0.002394880929877541,
+            "max_s": 0.002679091189190963,
+            "residuals_s": [
+              0.002679091189190963,
+              0.001438760201394551,
+              0.0017317236581462225,
+              0.001438760201394551
+            ],
+            "observation_p90_s": 0.00300145542807444,
+            "observation_max_s": 0.018263550309186805
+          },
+          "id": 0,
+          "video_start_s": 7.102991439375428,
+          "video_end_s": 19.18448051221729
+        },
+        {
+          "offset_s": 0.8482952400906036,
+          "board_start_s": 18.354549357336523,
+          "board_end_s": 46.86819777561187,
+          "anchor_gestures": [
+            17,
+            20,
+            40,
+            53,
+            62
+          ],
+          "empirical_error": {
+            "unit": "seconds",
+            "statistic": "leave-one-gesture-out median offset",
+            "gestures": 5,
+            "observations": 43,
+            "p90_s": 0.0016523616494586336,
+            "max_s": 0.001953519827343264,
+            "residuals_s": [
+              0.001953519827343264,
+              0.001164176881797374,
+              0.0011371838660148015,
+              0.0012006243826316876,
+              2.6993015782572627e-05
+            ],
+            "observation_p90_s": 0.0033159762088263993,
+            "observation_max_s": 0.006800416598606418
+          },
+          "id": 1,
+          "video_start_s": 19.202418771882037,
+          "video_end_s": 47.715405673514084
+        }
+      ]
+    },
+    {
+      "code": "02",
+      "recording": "soak-3/segment-0014",
+      "start": 412,
+      "split": "train",
+      "status": "UNCHANGED REJECTED DIAGNOSTIC \u2014 fewer than four independent anchors in a timing region; old timing shown",
+      "withheld_gestures": [],
+      "admitted_windows": 0,
+      "regions": []
+    },
+    {
+      "code": "03",
+      "recording": "soak-3/segment-0092",
+      "start": 2142,
+      "split": "train",
+      "status": "Corrected candidate: EXCLUDED \u2014 speed exceeds independent spatial evidence",
+      "withheld_gestures": [
+        50,
+        49
+      ],
+      "admitted_windows": 0,
+      "regions": [
+        {
+          "offset_s": 0.8761559062640032,
+          "board_start_s": 4.9855147877341865,
+          "board_end_s": 51.98354611815033,
+          "anchor_gestures": [
+            1,
+            3,
+            15,
+            23,
+            27,
+            47,
+            48,
+            62,
+            65,
+            69,
+            70,
+            74,
+            75
+          ],
+          "empirical_error": {
+            "unit": "seconds",
+            "statistic": "leave-one-gesture-out median offset",
+            "gestures": 13,
+            "observations": 68,
+            "p90_s": 0.013079334498283761,
+            "max_s": 0.014307145535997101,
+            "residuals_s": [
+              0.014174122800697742,
+              0.014307145535997101,
+              0.0025288228908371124,
+              0.0027178592661023515,
+              0.0024872030959741664,
+              0.00479833335003832,
+              0.0021019438693841153,
+              0.0024428128134417193,
+              0.000910066778573082,
+              0.003343868869471578,
+              0.0003681124126302393,
+              0.008700181288627817,
+              0.0005419543659428427
+            ],
+            "observation_p90_s": 0.012758828950239392,
+            "observation_max_s": 0.019047784290897596
+          },
+          "id": 0,
+          "video_start_s": 5.861555030055114,
+          "video_end_s": 52.85849600614439
+        }
+      ]
+    },
+    {
+      "code": "04",
+      "recording": "soak-3/segment-0111",
+      "start": 928,
+      "split": "validation",
+      "status": "Corrected candidate: EXCLUDED \u2014 speed exceeds independent spatial evidence",
+      "withheld_gestures": [
+        23,
+        15
+      ],
+      "admitted_windows": 0,
+      "regions": [
+        {
+          "offset_s": 0.8446860668916365,
+          "board_start_s": 9.651874028917284,
+          "board_end_s": 50.2035678370938,
+          "anchor_gestures": [
+            9,
+            10,
+            11,
+            33,
+            38,
+            39,
+            42,
+            45,
+            55,
+            59,
+            61,
+            67
+          ],
+          "empirical_error": {
+            "unit": "seconds",
+            "statistic": "leave-one-gesture-out median offset",
+            "gestures": 12,
+            "observations": 86,
+            "p90_s": 0.003902875911887094,
+            "max_s": 0.00406745183978785,
+            "residuals_s": [
+              0.0018736639874727956,
+              0.002361735982532309,
+              0.0018654754578868449,
+              0.0006660170238603769,
+              0.001432911126659775,
+              0.0012343893786521676,
+              0.0010986582270753331,
+              0.0032500453615966762,
+              0.00406745183978785,
+              0.0001094850674903114,
+              0.00397541263969714,
+              0.0001094850674903114
+            ],
+            "observation_p90_s": 0.0048609984096454895,
+            "observation_max_s": 0.014084955507069452
+          },
+          "id": 0,
+          "video_start_s": 10.49633617233145,
+          "video_end_s": 51.04708918121162
+        }
+      ]
+    },
+    {
+      "code": "05",
+      "recording": "soak-4/segment-0008",
+      "start": 1107,
+      "split": "validation",
+      "status": "Corrected candidate: EXCLUDED \u2014 timing uncertainty exceeds 2% position",
+      "withheld_gestures": [
+        21,
+        20
+      ],
+      "admitted_windows": 0,
+      "regions": [
+        {
+          "offset_s": 0.8462415835852823,
+          "board_start_s": 4.918909176061998,
+          "board_end_s": 52.955563414065125,
+          "anchor_gestures": [
+            2,
+            4,
+            9,
+            15,
+            18,
+            34,
+            49,
+            51,
+            53,
+            61,
+            72,
+            73,
+            74
+          ],
+          "empirical_error": {
+            "unit": "seconds",
+            "statistic": "leave-one-gesture-out median offset",
+            "gestures": 13,
+            "observations": 124,
+            "p90_s": 0.004535106185920413,
+            "max_s": 0.012888008765592929,
+            "residuals_s": [
+              0.001129527106445316,
+              0.0018133913048310468,
+              0.0011242707259930818,
+              0.0013524961363713395,
+              0.0013594850672067338,
+              0.0007753952789797403,
+              0.0038633507859131555,
+              0.002644665750203501,
+              0.0028310161830922276,
+              0.012888008765592929,
+              0.0003541318274655758,
+              0.002492761197018467,
+              0.0047030450359222264
+            ],
+            "observation_p90_s": 0.011940987870435783,
+            "observation_max_s": 0.02800884466366549
+          },
+          "id": 0,
+          "video_start_s": 5.765036640954396,
+          "video_end_s": 53.8005764285792
+        }
+      ]
+    },
+    {
+      "code": "06",
+      "recording": "soak-4/segment-0033",
+      "start": 2639,
+      "split": "test",
+      "status": "Corrected candidate: EXCLUDED \u2014 speed exceeds independent spatial evidence",
+      "withheld_gestures": [
+        66,
+        68
+      ],
+      "admitted_windows": 0,
+      "regions": [
+        {
+          "offset_s": 0.8510476325896477,
+          "board_start_s": 9.003480497945384,
+          "board_end_s": 46.63414107600273,
+          "anchor_gestures": [
+            8,
+            23,
+            24,
+            32,
+            39,
+            40,
+            41,
+            45,
+            69
+          ],
+          "empirical_error": {
+            "unit": "seconds",
+            "statistic": "leave-one-gesture-out median offset",
+            "gestures": 9,
+            "observations": 68,
+            "p90_s": 0.009806460988205503,
+            "max_s": 0.015426306428151904,
+            "residuals_s": [
+              0.015426306428151904,
+              0.003271266200149725,
+              0.003683879879462282,
+              0.0030206777457681966,
+              0.0084014996282189,
+              0.001644719278116824,
+              0.0018992414663880908,
+              0.0002545221882712667,
+              0.003221305109635253
+            ],
+            "observation_p90_s": 0.013068505668553426,
+            "observation_max_s": 0.017105678907650912
+          },
+          "id": 0,
+          "video_start_s": 9.85431924978748,
+          "video_end_s": 47.48410679651941
+        }
+      ]
+    },
+    {
+      "code": "07",
+      "recording": "soak-4/segment-0041",
+      "start": 60,
+      "split": "test",
+      "status": "UNCHANGED REJECTED DIAGNOSTIC \u2014 too few agreeing moving gestures; old timing shown",
+      "withheld_gestures": [
+        0,
+        7
+      ],
+      "admitted_windows": 0,
+      "regions": []
+    },
+    {
+      "code": "08",
+      "recording": "soak-4/segment-0041",
+      "start": 2092,
+      "split": "test",
+      "status": "UNCHANGED REJECTED DIAGNOSTIC \u2014 too few agreeing moving gestures; old timing shown",
+      "withheld_gestures": [
+        49,
+        38
+      ],
+      "admitted_windows": 0,
+      "regions": []
+    },
+    {
+      "code": "09",
+      "recording": "soak-4/segment-0049",
+      "start": 1522,
+      "split": "train",
+      "status": "Corrected candidate: EXCLUDED \u2014 speed exceeds independent spatial evidence",
+      "withheld_gestures": [
+        40,
+        29
+      ],
+      "admitted_windows": 0,
+      "regions": [
+        {
+          "offset_s": 0.8503780204759073,
+          "board_start_s": 7.474225058975175,
+          "board_end_s": 51.13431525100131,
+          "anchor_gestures": [
+            8,
+            19,
+            21,
+            28,
+            50,
+            57,
+            62,
+            63,
+            64,
+            70
+          ],
+          "empirical_error": {
+            "unit": "seconds",
+            "statistic": "leave-one-gesture-out median offset",
+            "gestures": 10,
+            "observations": 83,
+            "p90_s": 0.005555285630541638,
+            "max_s": 0.010960083892964434,
+            "residuals_s": [
+              0.0049547524902724405,
+              0.010960083892964434,
+              0.0034467953684682584,
+              0.0006044971091494489,
+              0.004407575786299134,
+              0.0007334481465921527,
+              0.003659309839990854,
+              0.0006044971091494489,
+              0.0027886885760661784,
+              0.0020359826349061194
+            ],
+            "observation_p90_s": 0.010182162573344653,
+            "observation_max_s": 0.022274305762516988
+          },
+          "id": 0,
+          "video_start_s": 8.324429677429713,
+          "video_end_s": 51.983506955363396
+        }
+      ]
+    },
+    {
+      "code": "10",
+      "recording": "soak-5/segment-0092",
+      "start": 2845,
+      "split": "train",
+      "status": "UNCHANGED REJECTED DIAGNOSTIC \u2014 too few agreeing moving gestures; old timing shown",
+      "withheld_gestures": [
+        75,
+        76
+      ],
+      "admitted_windows": 0,
+      "regions": []
+    }
+  ]
+}

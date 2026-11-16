@@ -307,10 +307,10 @@ function draw(){
   if(p){active=k;ring.setAttribute('cx',p[0]*W);ring.setAttribute('cy',p[1]*H)}
   ring.setAttribute('visibility',p&&ui.rings?'visible':'hidden');
  });
- $('paths').style.display=ui.paths?'':'none';
+ $('paths').style.display=ui.paths&&s.frame_valid?.[frame]!==false?'':'none';
  for(const [k,b] of [...document.querySelectorAll('.touch')].entries())b.classList.toggle('here',k===active);
  $('frameNo').textContent=frame;$('pts').textContent=t.toFixed(6);
- $('dt').textContent=frame?`Δ ${((t-s.frame_times_s[frame-1])*1000).toFixed(2)} ms`:'';
+ $('dt').textContent=s.frame_valid?.[frame]===false?'UNSUPPORTED TIMING':frame?`Δ ${((t-s.frame_times_s[frame-1])*1000).toFixed(2)} ms`:'';
  $('playhead').style.left=(100*(frame+.5)/FRAMES)+'%';$('timeline').setAttribute('aria-valuenow',frame);
 }
 function drawGrid(){

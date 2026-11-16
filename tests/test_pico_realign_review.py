@@ -54,3 +54,25 @@ def test_rebuild_refuses_mismatch_before_creating_output(tmp_path,problem):
     path.write_text(json.dumps(report))
     with pytest.raises(ValueError):module.rebuild(source,alignment,tmp_path/'new')
     assert not (tmp_path/'new').exists()
+
+
+def test_region_review_uses_complete_paths_and_refuses_unsupported_frames(tmp_path):
+    from test_pico_corrected_pipeline import write_bundle
+    from trueskate_ai.model1 import pico_clips as pc
+    from trueskate_ai.collection import pico_timing as timing
+    source,alignment=fixture(tmp_path)
+    bundle=write_bundle(tmp_path/'bundle')
+    with np.load(bundle/'labels/r.npz') as d:payload={k:d[k] for k in d.files}
+    np.savez(alignment/'labels.npz',**payload)
+    folder=module.rebuild(source,alignment,tmp_path/'valid')
+    meta=json.loads((folder/'meta.json').read_text())
+    expected=pc.clip_meta(payload['states'],payload['video_s'],0,recording='test',source=pc.source_labels(alignment/'labels.npz')[0])
+    assert meta['strokes'][0]['command_points']==expected['strokes'][0]['command_points']
+    assert meta['frame_states']==payload['states'][:120,0].tolist()
+    mapping=json.loads(str(payload['alignment_json']))
+    mapping['regions'][0].update(board_start_s=.05,video_start_s=.05)
+    replacement=timing.mapped_payload(payload['source_board_s'],payload['source_states'],payload['source_contacts'],
+        payload['video_s'],mapping,spatial_evidence=None)
+    payload.update(replacement);np.savez(alignment/'labels.npz',**payload)
+    with pytest.raises(ValueError,match='unsupported timing'):
+        module.rebuild(source,alignment,tmp_path/'unsupported')

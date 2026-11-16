@@ -24,9 +24,9 @@ def scan_change(rows):
         local_a,local_b=a[-3:],b[:3]
         local_jump=abs(np.median(local_b)-np.median(local_a))
         local_noise=max(np.median(abs(local_a-np.median(local_a))),np.median(abs(local_b-np.median(local_b))))
-        if (local_jump > .010 and local_jump > 3*local_noise
-                and rows[k-1]['video_s'] < rows[k]['video_s'] and jump > .010
-                and jump > 3*max(np.median(ra), np.median(rb)) and reduction >= .40
+        if (local_jump > .010+1e-9 and local_jump > 3*local_noise+1e-9
+                and rows[k-1]['video_s'] < rows[k]['video_s'] and jump > .010+1e-9
+                and jump > 3*max(np.median(ra), np.median(rb))+1e-9 and reduction >= .40
                 and residual.sum() < baseline.sum()):
             candidates.append((residual.sum(), k, reduction, mb-ma, residual))
     if not candidates:
@@ -72,7 +72,7 @@ def _region(tracks):
     return dict(offset_s=float(np.median(values)),
                 board_start_s=min(r['board_s'] for r in rows), board_end_s=max(r['board_s'] for r in rows),
                 anchor_gestures=[t['gesture'] for t in tracks],
-                empirical_error=dict(unit='seconds', statistic='leave-one-gesture-out median offset',
+                empirical_error=dict(unit='seconds', statistic='leave-one-gesture-out median offset; conditional on detected regions',
                     gestures=len(tracks), observations=len(rows), p90_s=float(np.percentile(residual,90)),
                     max_s=float(max(residual)), residuals_s=list(map(float,residual)),
                     observation_p90_s=float(np.percentile(observation_errors,90)),
@@ -80,6 +80,7 @@ def _region(tracks):
 
 
 def fit_regions(observations, *, min_gestures=8, duration_s=None, drift=0.):
+    min_gestures=max(4,min_gestures)
     result = dict(ok=False, reason='insufficient timing evidence', alignment_version=VERSION,
                   drift=drift, regions=[], excluded_intervals=[], contradictory_tracks=[],
                   rejected_observations=[], gestures=0, observations=len(observations))
@@ -119,7 +120,7 @@ def fit_regions(observations, *, min_gestures=8, duration_s=None, drift=0.):
         lo,hi=change['video_interval_s']
         parts=[[r for r in observations if r['video_s']<=lo],
                [r for r in observations if r['video_s']>=hi]]
-        pieces=[_tracks(part,drift)[0] for part in parts]
+        pieces=[sorted(_tracks(part,drift)[0],key=lambda r:r['video_s']) for part in parts]
         if any(len(p)<4 for p in pieces):
             return result | dict(reason='fewer than four independent anchors in a timing region')
         # Recursively inspect both sides, but never fit a third region.

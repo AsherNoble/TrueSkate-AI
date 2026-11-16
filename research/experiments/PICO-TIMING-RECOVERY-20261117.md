@@ -1,9 +1,9 @@
 # Pico timing recovery — 2026-11-17
 
 Question: can recording-level regions recover the timing fault without discarding transients or weakening 2% admission?
-Result: the exact gesture-17 regression detects the change after frame 1139; native checks are in progress.
-Decision: corpus rebuild and training remain blocked pending independent checks and human review.
-Next: measure clip 01's fast segment and later gestures; reopen the same ten native clips.
+Result: frame-40 lead falls from 84.4 to 9.3 pt (2.20%); three moving windows survive, but all ten reviewed windows remain excluded.
+Decision: retain the partial correction and explicit refusals; corpus rebuild and training remain blocked.
+Next: finish the same-ten human review, then investigate the remaining fast-segment sampling error before rebuilding.
 Link: Model 1 labels → expert gesture labels → Model 2's Workshop kickflip.
 
 ## Implementation
@@ -30,9 +30,61 @@ clips, including motion faster than measured coverage. The 2% position cap is un
 The standard aligner accepts an optional independent-edge file tied to the source video;
 without it, timing candidates can be inspected but cannot supply admitted training clips.
 
-## Verification in progress
+## Independent native checks
 
-74 focused checks passed before the final evidence-identity integration, including the
-real transient, two-region recovery, insufficient/multiple changes, gaps, crossing
-contacts, source endpoints, finite states, CPU loading and synthetic checkpoint resume.
-No rig actions, spending, recorded-corpus training or model test scoring.
+Whole gestures 6/15/31/51 were withheld from clip 01's recording fit. Four early
+and five late anchor gestures remain. Region offsets are 865.842 and 848.295 ms;
+pooled drift remains −23.2 ppm. Empirical held-out gesture p90/max errors are
+2.395/2.679 ms early and 1.652/1.954 ms late. These offset cross-validation values
+are conditional on detected region membership; independent native checks below
+are required to guard that limitation. The broad change interval is never labelled.
+
+A different spatial estimator reads the native trail's falling half-peak edge.
+Its discrepancy from the parametric tip supplies empirical spatial-fit error;
+its discrepancy from the clock prediction supplies an independent timing check.
+Whole measured gestures are omitted from the clock fit. This estimator is not
+physical touch ground truth: glow/sampling ambiguity remains. Speed coverage is
+limited to measured motion, and insufficient evidence excludes a clip.
+
+The retained native edge measurement at clip 01/frame 40 gives **84.413 → 9.317 pt**
+lead, or **2.196%** normalized error after correction. Among three checked fast
+frames (39–41), maximum error is **3.478%**. This fails the unchanged 2% bar; no
+manual shift, switch to held sampling or threshold relaxation was applied.
+Later withheld gesture 31's timing errors improve from 13.1–13.7 to 7.5–8.1 ms;
+gesture 51 improves from 5.2–6.9 to 0.4–1.3 ms. Improving the early part did not
+conceal those residual later discrepancies; they constrain admission.
+
+Three moving windows from the same recording survive empirical admission:
+starts 430, 687 and 771, with normalized path extents 0.414, 0.217 and 0.618.
+These are counts/geometry checks, not replacement review clips or model scores.
+No corpus was built, no recorded-corpus training or model test scoring occurred.
+
+## Same-ten review and verification
+
+The original codes, recording splits, frame windows and native clip bytes are
+unchanged. Six corrected candidates (01/03/04/05/06/09) remain excluded: 05 exceeds
+the combined position error cap; the others exceed independent speed coverage.
+Four (02/07/08/10) keep clearly marked unchanged rejected diagnostics because
+withholding independent gestures leaves insufficient timing-region support.
+No reviewed window is admitted. Unsupported frames are masked, never silently
+converted into valid no-touch training targets. Historical overlays are labelled.
+
+The same ten were reopened in Chrome on port 8774; Export saves the checked report
+and stops the temporary server. Human review is still pending. Browser automation
+was unavailable; the manifest and all ten native frame endpoints were checked.
+96 focused tests pass, including CPU loading, synthetic checkpoint training/resume,
+complete paths/endpoints, gaps, boundary contacts, identity tampering, gradual drift,
+and multiple changes. Originals and checkpoints are unchanged. Archive integrity and public-safety checks pass.
+
+## Evidence and recommendation
+
+Bulk evidence: `/Users/ashernoble/TrueSkate-evidence/PICO-TIMING-RECOVERY-20261117/`.
+`INDEX.md` maps the scratch paths; `review-run/diagnostics.json` retains all fits,
+independent measurements and exclusions. `native_validation.json` retains the fast
+and later checks. The small committed `research/evidence/PICO-TIMING-RECOVERY-20261117/summary.json`
+contains the decision evidence. No paid work or rig actions occurred.
+
+Recommend retaining the recovered mapping for inspection, finishing this same-ten
+review, and resolving the remaining fast-segment sampling/edge discrepancy before
+any rebuild. The approved recovery attempt has a useful partial correction and
+moving survivors, but it has **not met the full success condition for clip 01**.
