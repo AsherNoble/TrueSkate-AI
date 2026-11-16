@@ -230,3 +230,27 @@ commands above remain legacy paths. See [the scene-policy workflow](SCENE_POLICY
 for recording import, Model 1 windows, native-frame review, raw/assisted datasets,
 whole-sequence training, bounded Modal spend and one manually armed XR1 attempt.
 Run `python scripts/model2/scene_policy.py --help` for the command inventory.
+
+## Corrected Pico labels and training bundles
+
+Work on copies of the collector roots in local evidence storage. The normal label
+entrypoint now writes a **new output directory**, rather than changing labels beside
+source videos:
+
+```sh
+PYTHONPATH=src <main-venv-python> scripts/ops/label_pico_recordings.py /absolute/copied/soak-1 --out /absolute/new-candidate --jobs 4 --drift-ppm -23.2
+PYTHONPATH=src <main-venv-python> scripts/model1/build_pico_bundle.py /absolute/new-candidate/labels/soak-1 --out /absolute/new-bundle --jobs 4
+```
+
+Use the existing pooled drift; do not fit separate segment adjustments. Failed
+reconstructions/fits write diagnostics and no labels. Each fit needs eight agreeing
+moving gestures, at least 80% of eligible anchor tracks retained, observations in
+all three recording thirds, and the documented residual/progression gates.
+Single-frame observations cannot qualify as tracks. Source contacts exclude clips
+with hidden second-finger touches or unsampled first-finger gestures.
+
+Bundle version 2 requires checked trajectory/sampler/alignment provenance, exact
+decoded frame counts and label/frame content hashes. Loading, expansion, upload and
+checkpoint resume verify that identity. Old labels and bundles remain ordinary
+readable JSON/NumPy files for inspection; corrected training rejects them. This
+workflow performs no collection, phone actions, upload or paid training.

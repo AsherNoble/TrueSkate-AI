@@ -34,6 +34,9 @@ def one(job):
         raise ValueError(f'{recording}: contamination marker')
     states, video_s, contacts, provenance = pc.read_labels(labels)
     video = labels.with_name(labels.name.replace('.labels.npz', '.mp4'))
+    source_video = video.resolve()
+    if any((source_video.parent/m).exists() or source_video.with_suffix(m).exists() for m in pc.MARKERS):
+        raise ValueError(f'{recording}: source contamination marker')
     if pc.file_hash(video) != provenance['source_video_identity']:
         raise ValueError(f'{recording}: source video changed after labelling')
     starts = pc.clip_starts(states, video_s, stride=stride, contacts=contacts)
@@ -59,6 +62,9 @@ def main():
     parser.add_argument('--dry-run', action='store_true', help='count clips only')
     args = parser.parse_args()
     labels = sorted(p for root in args.roots for p in root.glob('*.labels.npz'))
+    names = [f'{p.parent.name}/{p.name.split(".")[0]}' for p in labels]
+    if len(names) != len(set(names)): raise ValueError('duplicate recording roots')
+    if not labels: raise ValueError('no corrected labels to bundle')
     if not args.dry_run:
         (args.out / 'frames').mkdir(parents=True, exist_ok=False)
         (args.out / 'labels').mkdir()

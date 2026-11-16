@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Verify a rebuilt corpus against its source inventory and report training readiness."""
+import argparse
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import numpy as np
+from trueskate_ai.model1 import pico_clips as pc
+from trueskate_ai.collection.pico_trajectory import reconstruct
+
+
+def summary(evidence, bundle):
+    inventory=json.loads((evidence/'source-inventory.json').read_text())['recordings']
+    # Every admitted original must be an exact copy, never a partially pulled movie.
+    verified=0
+    for row in inventory:
+        if not row['passed']:continue
+        root=evidence/'source'/row['recording'].split('/')[0]
+        for name, info in row['files'].items():
+            p=root/name
+            if p.stat().st_size!=info['bytes'] or pc.file_hash(p)!=info['sha256']:
+                raise ValueError(f'source copy differs: {row["recording"]}/{name}')
+        verified+=1
+    rows=[]
+    for p in sorted((evidence/'candidate').glob('part-*/results.jsonl')):
+        rows.extend(json.loads(line) for line in p.read_text().splitlines())
+    expected={r['recording'] for r in inventory if r['passed']}
+    if {r['recording'] for r in rows}!=expected or len(rows)!=len(expected):
+        raise ValueError('rebuild did not account for every passed source recording exactly once')
+    index=pc.validate_bundle(bundle);identity=pc.bundle_hash(bundle)
+    families=Counter();by_split=defaultdict(Counter)
+    for entry in index['recordings']:
+        recording=entry['recording'];root,name=recording.split('/')
+        meta=json.loads((evidence/'source'/root/f'{name}.json').read_text())
+        _,_,source_contacts,_=reconstruct(meta)
+        states,times,contacts,_=pc.read_labels(bundle/entry['labels'])
+        # Contacts stay in finger/time order across the same affine clock mapping.
+        family=[]
+        for finger,down,up in source_contacts:
+            matches=[g for g in meta['gestures'] if g['finger']==finger and
+                     abs((meta['player']['first_tick']+g['down_tick'])/60-down)<.003]
+            if len(matches)>1:raise ValueError('ambiguous gesture family')
+            family.append(matches[0].get('family','straight') if matches else 'reset')
+        for start in entry['starts']:
+            t0,t1=times[start],times[start+pc.FRAME_COUNT-1]
+            for i,(finger,down,up) in enumerate(contacts):
+                if finger==0 and down<=t1 and up>t0:
+                    families[family[i]]+=1;by_split[entry['split']][family[i]]+=1
+    # CPU input/target compatibility only; no model and no research-test evaluation.
+    from tempfile import TemporaryDirectory
+    import shutil
+    cpu={}
+    for split in ('train','validation'):
+        entries=[e for e in index['recordings'] if e['split']==split]
+        if not entries:raise ValueError(f'no corrected {split} recording')
+        entry=entries[0]
+        # Stage one complete recording in isolation rather than expand the whole corpus.
+        with TemporaryDirectory(prefix='pico-cpu-') as temp:
+            stage=Path(temp)/'store';(stage/'frames').mkdir(parents=True);(stage/'labels').mkdir()
+            shutil.copyfile(bundle/entry['frames'],stage/entry['frames'])
+            shutil.copyfile(bundle/entry['labels'],stage/entry['labels'])
+            (stage/'bundle.json').write_text(json.dumps(index|dict(recordings=[entry])))
+            local=pc.expand(stage,Path(temp)/'expanded')
+            item=pc.PicoClipDataset(local,split,limit=1)[0]
+            cpu[split]=dict(recording=entry['recording'],video_shape=list(item['video'].shape),
+                            target_shape=list(item['xy'].shape),gesture_count=int(item['count']))
+    report=dict(source_verified_recordings=verified,source_recordings=len(inventory),
+        source_failed_collection=sum(not r['passed'] for r in inventory),rebuilt=len(rows),
+        accepted=sum(r['ok'] for r in rows),rejected=sum(not r['ok'] for r in rows),
+        rejection_reasons=dict(Counter(r['reason'] for r in rows if not r['ok'])),
+        bundle_identity=identity,bundle_version=index['version'],splits=index['counts'],
+        target_gesture_occurrences_by_family=dict(families),
+        target_families_by_split={s:dict(c) for s,c in by_split.items()},cpu_loading=cpu,
+        training_ready=True,paid_training=False)
+    (evidence/'completion.json').write_text(json.dumps(report,indent=2)+'\n')
+    return report
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('evidence',type=Path);p.add_argument('--bundle',type=Path,required=True)
+    a=p.parse_args();print(json.dumps(summary(a.evidence,a.bundle),indent=2))

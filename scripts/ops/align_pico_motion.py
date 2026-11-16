@@ -13,7 +13,20 @@ from trueskate_ai.model1.curved.capture import file_sha256
 
 
 def align(segment, out, drift):
+    segment, out = Path(segment), Path(out)
     out.mkdir(parents=True, exist_ok=False)
+    try:
+        return _align(segment, out, drift)
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
+        # An incomplete output can never be mistaken for usable labels.
+        (out/'labels.npz').unlink(missing_ok=True)
+        report = dict(source=str(segment),method=METHOD,drift=drift,
+                      fit=dict(ok=False,reason=f'{type(exc).__name__}: {exc}'))
+        (out/'alignment.json').write_text(json.dumps(report,indent=2)+'\n')
+        return False
+
+
+def _align(segment, out, drift):
     meta = json.loads(segment.read_text())
     seconds, states, contacts, reconstruction = reconstruct(meta)
     old = pl.fit_offset(json.loads(segment.with_suffix('.onsets.json').read_text())['samples'], drift)
@@ -23,6 +36,8 @@ def align(segment, out, drift):
     probe = json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0',
         '-show_entries','frame=best_effort_timestamp_time','-of','json',str(video)]))
     pts = np.array([float(f['best_effort_timestamp_time']) for f in probe['frames']])
+    if len(pts)<2 or not np.isfinite(pts).all() or np.any(np.diff(pts)<=0):
+        raise ValueError('invalid video timestamps')
     downs = pl.touch_downs(meta)
     paths=[]
     for n,row in enumerate(downs):

@@ -132,6 +132,10 @@ def test_bundle_expand_cpu_loader_and_label_tamper(tmp_path):
     data['states'][10,0,1]=.8;np.savez(local/'labels/r.npz',**data)
     with pytest.raises(ValueError,match='changed label'):pc.bundle_hash(local)
     with pytest.raises(ValueError):pc.PicoClipDataset(local,'train')
+    index=json.loads((local/'bundle.json').read_text())
+    index['recordings'][0]['labels_sha256']=pc.file_hash(local/'labels/r.npz')
+    (local/'bundle.json').write_text(json.dumps(index))
+    assert pc.bundle_hash(local)!=identity
 
 
 @pytest.mark.parametrize('problem',['frame','duplicate','menu','legacy'])
@@ -143,3 +147,55 @@ def test_bundle_content_and_admission_guards(tmp_path,problem):
     if problem=='legacy':index.pop('version')
     p.write_text(json.dumps(index))
     with pytest.raises(ValueError):pc.bundle_hash(root)
+
+
+def test_checkpoint_resume_binds_corrected_bundle_identity(tmp_path):
+    from trueskate_ai.model1.trick.training import Recipe, train
+    root=write_bundle(tmp_path/'store');p=root/'bundle.json';index=json.loads(p.read_text())
+    second=dict(index['recordings'][0],recording='other',split='validation',labels='labels/other.npz')
+    with np.load(root/'labels/r.npz') as d:payload={k:d[k] for k in d.files}
+    payload['source_video_identity']=np.array('c'*64)
+    np.savez(root/second['labels'],**payload)
+    second['provenance']=pc.read_labels(root/second['labels'])[-1]
+    second['labels_sha256']=pc.file_hash(root/second['labels'])
+    index['recordings'].append(second);p.write_text(json.dumps(index))
+    local=pc.expand(root,tmp_path/'local')
+    recipe=Recipe(epochs=1,base_channels=4,batch_size=1)
+    train(local,tmp_path/'run',recipe=recipe,pico=True)
+    # A different, internally valid bundle cannot resume the first checkpoint.
+    q=local/'bundle.json';index=json.loads(q.read_text());index['note']='new processing identity'
+    q.write_text(json.dumps(index))
+    with pytest.raises(ValueError,match='config|identity|differ|recipe'):
+        train(local,tmp_path/'run',recipe=recipe,pico=True,resume=True)
+
+
+def test_identical_static_orange_image_never_becomes_moving_evidence():
+    from trueskate_ai.collection.pico_labels import WIDTH, HEIGHT
+    yy=np.arange(HEIGHT)[:,None];xs=np.arange(WIDTH)
+    profile=sum(np.exp(-age/.09)*np.exp(-(xs-(20+1000*(.18-age)))**2/(2*5**2))
+                for age in np.arange(0,.8,.001))
+    profile*=100/profile.max()
+    score=np.exp(-(yy-HEIGHT*.5)**2/(2*5**2))*profile[None,:]
+    bgr=np.stack([np.full_like(score,40),40+score*.5,40+score],axis=-1).astype(np.uint8)
+    static=ma.colour_score(bgr);rows=[]
+    for g in range(8):
+        local=np.arange(0,.351,.002);times=g+local
+        xy=np.column_stack([(20+1000*local)/WIDTH,np.full(len(local),.5)])
+        for centre in g+np.array([.18,.196666667,.213333333]):
+            tip=ma.moving_tip(static,times,xy,centre)
+            if tip:rows.append(dict(gesture=g,video_s=centre+.8,offset_s=centre+.8-tip['board_s'],**tip))
+    assert len(rows)>=24 # Fails for observed progression, not absent detections.
+    fit=ma.fit_motion_offset(rows,duration_s=9.)
+    assert not fit['ok'] and fit['rejected_observations']
+
+
+@pytest.mark.parametrize('v0,v1',[(1200,300),(600,2400),(0,1200),(1200,0)])
+def test_rendered_speed_change_bias_reproduction_is_excluded(v0,v1):
+    from trueskate_ai.collection.pico_labels import WIDTH, HEIGHT
+    truth=.2;change=.19;t=np.arange(0,.401,.001);xs=np.arange(WIDTH);yy=np.arange(HEIGHT)[:,None]
+    def pos(q):
+        return 200+v0*np.minimum(q,change)+v1*np.maximum(q-change,0)-(v0*min(truth,change)+v1*max(truth-change,0))
+    xy=np.column_stack([pos(t)/WIDTH,np.full(len(t),.5)])
+    profile=sum(np.exp(-age/.09)*np.exp(-(xs-pos(truth-age))**2/(2*8**2)) for age in np.arange(0,.8,.001))
+    profile*=100/profile.max();score=np.exp(-(yy-HEIGHT*.5)**2/(2*8**2))*profile[None,:]
+    assert ma.moving_tip(score,t,xy,truth) is None
