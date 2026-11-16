@@ -230,3 +230,20 @@ def test_upload_rejects_unversioned_bundle_before_any_cloud_import(tmp_path):
     wrapper=importlib.util.module_from_spec(spec);spec.loader.exec_module(wrapper)
     (tmp_path/'bundle.json').write_text(json.dumps(dict(kind=pc.KIND,recordings=[])))
     with pytest.raises(ValueError,match='legacy'):wrapper.upload_pico(tmp_path)
+
+
+def test_cold_onset_initialization_writes_only_new_run_and_no_failed_labels(tmp_path):
+    import importlib.util
+    import subprocess
+    path=Path(__file__).resolve().parents[1]/'scripts/ops/align_pico_motion.py'
+    spec=importlib.util.spec_from_file_location('pico_cold_alignment',path)
+    aligner=importlib.util.module_from_spec(spec);spec.loader.exec_module(aligner)
+    segment=tmp_path/'segment.json';segment.write_text(json.dumps(production_meta([hold()])))
+    subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=c=black:s=128x288:r=60',
+                    '-frames:v','150','-c:v','libx264','-threads','1',str(segment.with_suffix('.mp4'))],check=True)
+    before=segment.read_bytes()
+    assert not aligner.align(segment,tmp_path/'new',0.)
+    assert segment.read_bytes()==before and not segment.with_suffix('.onsets.json').exists()
+    assert (tmp_path/'new/onsets.json').exists() and not (tmp_path/'new/labels.npz').exists()
+    report=json.loads((tmp_path/'new/alignment.json').read_text())
+    assert report['fit']['ok'] is False and 'onset initialization' in report['fit']['reason']

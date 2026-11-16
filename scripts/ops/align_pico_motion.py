@@ -26,18 +26,43 @@ def align(segment, out, drift):
         return False
 
 
+def initial_onsets(meta, video, pts):
+    """Cold initialization stays in the new run folder, never beside the source."""
+    cap = cv2.VideoCapture(str(video)); packed = []
+    try:
+        while True:
+            ok, frame = cap.read()
+            if not ok: break
+            small = cv2.resize(frame,(pl.WIDTH,pl.HEIGHT),interpolation=cv2.INTER_AREA)
+            hsv = cv2.cvtColor(small,cv2.COLOR_BGR2HSV)
+            mask = cv2.inRange(hsv,np.array(pl.ORANGE_LOW,np.uint8),np.array(pl.ORANGE_HIGH,np.uint8))>0
+            packed.append(np.packbits(mask))
+    finally:
+        cap.release()
+    if len(packed)!=len(pts): raise ValueError('initialization decoded frame-count mismatch')
+    samples = pl.onset_samples(meta,pts,lambda i:np.unpackbits(packed[i])[:pl.WIDTH*pl.HEIGHT]
+                               .reshape(pl.HEIGHT,pl.WIDTH).astype(bool))
+    return dict(frames=len(pts),samples=samples)
+
+
 def _align(segment, out, drift):
     meta = json.loads(segment.read_text())
     seconds, states, contacts, reconstruction = reconstruct(meta)
-    old = pl.fit_offset(json.loads(segment.with_suffix('.onsets.json').read_text())['samples'], drift)
-    if not old['ok']:
-        raise ValueError('onset initialization failed')
     video = segment.with_suffix('.mp4')
     probe = json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0',
         '-show_entries','frame=best_effort_timestamp_time','-of','json',str(video)]))
     pts = np.array([float(f['best_effort_timestamp_time']) for f in probe['frames']])
     if len(pts)<2 or not np.isfinite(pts).all() or np.any(np.diff(pts)<=0):
         raise ValueError('invalid video timestamps')
+    cache = segment.with_suffix('.onsets.json')
+    if cache.exists():
+        onset_data = json.loads(cache.read_text())
+    else:
+        onset_data = initial_onsets(meta, video, pts)
+        (out/'onsets.json').write_text(json.dumps(onset_data)+'\n')
+    old = pl.fit_offset(onset_data['samples'], drift)
+    if not old['ok']:
+        raise ValueError('onset initialization failed')
     downs = pl.touch_downs(meta)
     paths=[]
     for n,row in enumerate(downs):

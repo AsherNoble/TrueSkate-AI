@@ -66,7 +66,7 @@ def coarse_lag(meta, pts, counts):
         if d:
             down[(grid >= a) & (grid < b + .1)] = 1
     down -= down.mean()
-    score = [float((orange[k:] * down[:len(orange) - k]).sum()) for k in range(480)]
+    score = [float((orange[k:] * down[:len(orange) - k]).sum()) for k in range(min(480, len(orange)))]
     return int(np.argmax(score)) / 60 - seconds[0]
 
 
