@@ -233,7 +233,8 @@ Run `python scripts/model2/scene_policy.py --help` for the command inventory.
 
 ## Corrected Pico labels and training bundles
 
-Rebuild and training are currently blocked pending the same-ten timing recovery review
+Rebuild and training remain blocked on the timing recovery measurement/admission
+discrepancy; the same-ten human review is complete (10/10 OK)
 ([status](../research/experiments/PICO-TIMING-RECOVERY-20261117.md)). The commands below
 document the workflow; they do not authorize a new run.
 

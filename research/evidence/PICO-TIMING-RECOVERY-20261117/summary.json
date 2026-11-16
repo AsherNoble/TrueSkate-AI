@@ -1,5 +1,5 @@
 {
-  "review_status": "pending; server on port 8774; no rebuild or training",
+  "review_status": "complete: 10 OK, 0 Fault, 0 Unsure; server stopped; admission unchanged; rebuild/training held",
   "exact_gesture17": {
     "after_frame": 1139,
     "jump_ms": -16.709911200580407,
@@ -537,5 +537,26 @@
       "admitted_windows": 0,
       "regions": []
     }
-  ]
+  ],
+  "human_review": {
+    "report": "report-20261116T211808877128Z.json",
+    "ok": 10,
+    "fault": 0,
+    "unsure": 0,
+    "comments": [],
+    "corrected_codes": [
+      "01",
+      "03",
+      "04",
+      "05",
+      "06",
+      "09"
+    ],
+    "unchanged_diagnostic_codes": [
+      "02",
+      "07",
+      "08",
+      "10"
+    ]
+  }
 }

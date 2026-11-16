@@ -1,0 +1,56 @@
+{
+  "experiment": "TRICK-SPEED-20261015",
+  "selection_sha256": "db09bb1c2a388456b5695f3b1831fa1d5cf3f710692ff6fb5afb9522bf0325cc",
+  "clips": [
+    {
+      "code": "01",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "02",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "03",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "04",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "05",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "06",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "07",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "08",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "09",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "10",
+      "verdict": "K",
+      "reason": ""
+    }
+  ]
+}

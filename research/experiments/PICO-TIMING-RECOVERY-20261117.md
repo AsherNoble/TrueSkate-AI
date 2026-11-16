@@ -1,9 +1,9 @@
 # Pico timing recovery — 2026-11-17
 
 Question: can recording-level regions recover the timing fault without discarding transients or weakening 2% admission?
-Result: frame-40 lead falls from 84.4 to 9.3 pt (2.20%); three moving windows survive, but all ten reviewed windows remain excluded.
+Result: same-ten human review is 10/10 OK, including corrected 01; native edge residual remains 2.20% at frame 40, and all ten windows remain excluded.
 Decision: retain the partial correction and explicit refusals; corpus rebuild and training remain blocked.
-Next: finish the same-ten human review, then investigate the remaining fast-segment sampling error before rebuilding.
+Next: distinguish trail-edge measurement bias from remaining fast-segment timing error before rebuilding.
 Link: Model 1 labels → expert gesture labels → Model 2's Workshop kickflip.
 
 ## Implementation
@@ -69,9 +69,13 @@ withholding independent gestures leaves insufficient timing-region support.
 No reviewed window is admitted. Unsupported frames are masked, never silently
 converted into valid no-touch training targets. Historical overlays are labelled.
 
-The same ten were reopened in Chrome on port 8774; Export saves the checked report
-and stops the temporary server. Human review is still pending. Browser automation
-was unavailable; the manifest and all ten native frame endpoints were checked.
+The completed export `report-20261116T211808877128Z.json` was validated against the
+same selection, native clip hashes and metadata hashes, then imported: **10 OK,
+0 Fault, 0 Unsure**, with no comments. This includes corrected 01 and the four
+unchanged rejected diagnostics. The temporary server exited normally after Export.
+Browser automation was unavailable; the manifest and all native endpoints were checked.
+This establishes visual approval of the displayed labels, not independent confirmation
+that every label is within 2% or that the four diagnostic recordings have a supported map.
 96 focused tests pass, including CPU loading, synthetic checkpoint training/resume,
 complete paths/endpoints, gaps, boundary contacts, identity tampering, gradual drift,
 and multiple changes. Originals and checkpoints are unchanged. Archive integrity and public-safety checks pass.
@@ -84,7 +88,8 @@ independent measurements and exclusions. `native_validation.json` retains the fa
 and later checks. The small committed `research/evidence/PICO-TIMING-RECOVERY-20261117/summary.json`
 contains the decision evidence. No paid work or rig actions occurred.
 
-Recommend retaining the recovered mapping for inspection, finishing this same-ten
-review, and resolving the remaining fast-segment sampling/edge discrepancy before
-any rebuild. The approved recovery attempt has a useful partial correction and
-moving survivors, but it has **not met the full success condition for clip 01**.
+Recommend retaining the visually approved corrections and checking whether the
+remaining fast-segment residual comes from the trail-edge estimator or label timing
+before changing admission or rebuilding. Human review is complete, but the 2%
+measurement discrepancy is unresolved. Keep all current refusals and the training
+hold; visual approval alone does not satisfy the full empirical success condition.
