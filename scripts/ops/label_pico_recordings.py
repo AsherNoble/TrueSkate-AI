@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Label Pico-played recordings for Model 1: per-frame touch states from the Pico's reports.
+"""Write checked Pico labels to a separate, versioned corpus candidate.
 
-Pass 1 finds each gesture's first visible frame in every recording (cached beside it as
-<segment>.onsets.json). Pass 2 fits one clock drift over all recordings, then each
-recording's offset, and writes <segment>.labels.npz (frame states, video times) for those
-that pass the fit rule. A summary goes to --out.
+The normal CLI delegates to rebuild_pico_corpus: fixed pooled drift, one moving-track
+recording offset, checked scheduled knots and explicit source contacts. It never
+changes source labels. The onset helpers below remain available for inspection.
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor

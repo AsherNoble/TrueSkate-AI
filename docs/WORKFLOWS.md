@@ -258,4 +258,4 @@ workflow performs no collection, phone actions, upload or paid training.
 `scripts/model1/pico_review_clips.py` reads the corrected label roots, checks source
 video identity and uses the same contact-aware admission and unrounded frame times
 as training. `--legacy-inspection` explicitly permits old labels for review only.
-Review exports are marked review-only; no viewer run admits a training bundle.
+Review exports remain separate from the versioned Pico training bundle.

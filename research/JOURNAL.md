@@ -6,10 +6,10 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
-## 2026-11-16 — Checked Pico trajectory and stricter training admission (PICO-CORPUS-CORRECTED-20261116)
-- **Ran:** reconstruct scheduled 60 Hz knots through receiver 2 ms conversion; production compression/hold/contact/bundle regressions; stricter fits on the three reviewed recordings.
-- **Result:** all real state changes match within 8 µs; source contacts survive frame sampling. Three reviewed recordings fail automatic admission (4–6 consistent anchors, requires 8). Versioned bundles bind label/frame contents and reject legacy admission.
-- **Decision:** retain original labels/checkpoints and three visual approvals; rebuild a separate corpus locally with explicit refusals. No collection, phone actions or paid training. Corpus completion pending.
+## 2026-11-16 — Corrected Pico training bundle ready (PICO-CORPUS-CORRECTED-20261116)
+- **Ran:** local soak 1–5 rebuild with checked knots/contact admission; ≤4 workers, 346 offline tests and CPU train/validation loading; all 1,038 source file hashes match.
+- **Result:** 143/300 recordings → 4,212 clips; 157 explicit refusals. Max board reconstruction difference 9 µs; version-2 identity binds labels, frames and processing versions. No corpus training or test scoring.
+- **Decision:** use the separate bundle for a new validation-selected Model 1; originals/checkpoints unchanged, no paid training. [Counts, identity and evidence](experiments/PICO-CORPUS-CORRECTED-20261116.md).
 
 ## 2026-11-16 — Red team breaks Pico label generalization (PICO-ALIGN-REDTEAM-20261116)
 - **Ran:** four independent offline code/synthetic attacks, scoped to alignment and adjacent code; parent reproduced all main failures.
@@ -184,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** read-only rig USB/reservation inventory and guarded failure timing-log/source review; no ports opened, flashing, service changes or phone actions.
 - **Result:** Pico/WROVER present, no active lock. Fault-cycle feed ends15us before device Late; CDC flush starts247us afterward. Host reply error follows device fault; exact queued deadline/substages absent.
 - **Decision:** investigate receive/admission→executor service gap next on Mac/offline, keeping IRQ effects distinct; same-loop flush is not the initiating operation. No operator reconnection needed. [Timing-log analysis](experiments/PICO-UART-OVERFLOW-20261106.md).
-
-## 2026-11-06 — Owned Pi offers UART/SWD; Xerxes needs Compute Module (XERXES-UTILITY-20261106)
-
-- **Ran:** manufacturer shop/docs/pinned KiCad wiring and official Pi UART,OTG,OpenOCD review; user reports likely bare Xerxes and full Pi(possibly3B+).
-- **Result:** carrier accepts CM4/CM5, not full Pi; exposed UART/USB verified in Rev2 schematic, shop USB description conflicts. Full3B+ can bridge GPIO UART/debug SWD but cannot USB gadget. No physical model/runtime verified.
-- **Decision:** confirm/try existing full Pi before buying a module; preserve Pico phone output, qualify UART/clock first. Wired phone video and Mac NIC/LAN still separate. No rig/spend changes. [Record](experiments/XERXES-UTILITY-20261106.md).

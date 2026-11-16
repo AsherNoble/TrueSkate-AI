@@ -2,7 +2,7 @@
 """Build a Model 1 training bundle from labelled Pico recordings.
 
 For every ``<segment>.labels.npz`` under the given collector folders, decode the video once
-at the model's input size into ``frames/<id>.npy``, copy the labels, and list the clip
+at the model's input size into ``frames/<id>.npz``, copy the labels, and list the clip
 starts (pico_clips.clip_starts). Recordings with no admissible clip are skipped.
 """
 import argparse

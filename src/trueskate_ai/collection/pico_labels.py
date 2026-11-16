@@ -1,4 +1,7 @@
-"""Frame labels for a Pico-played recording, from the Pico's own report times.
+"""Onset initialization and historical Pico label inspection.
+
+New training labels use pico_trajectory and pico_motion_alignment. frame_states is
+retained only to inspect historical labels; it is never a fallback for new runs.
 
 The Pico stamps every touch report on its clock. A report shows on video a fixed delay
 later, so one line maps the two clocks: video time = board time x (1 + drift) + offset.

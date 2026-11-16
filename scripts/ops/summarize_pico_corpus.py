@@ -35,7 +35,8 @@ def summary(evidence, bundle):
     expected={r['recording'] for r in inventory if r['passed']}
     if {r['recording'] for r in rows}!=expected or len(rows)!=len(expected):
         raise ValueError('rebuild did not account for every passed source recording exactly once')
-    index=pc.validate_bundle(bundle);identity=pc.bundle_hash(bundle)
+    identity=pc.bundle_hash(bundle)  # includes one complete content validation
+    index=json.loads((bundle/'bundle.json').read_text())
     diagnostics=[json.loads(p.read_text()) for p in (evidence/'candidate').glob('part-*/diagnostics/*/*/alignment.json')]
     reconstructed=[d['reconstruction'] for d in diagnostics if 'reconstruction' in d]
     supplements=[]
