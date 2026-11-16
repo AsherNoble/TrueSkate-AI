@@ -247,3 +247,27 @@ def test_cold_onset_initialization_writes_only_new_run_and_no_failed_labels(tmp_
     assert (tmp_path/'new/onsets.json').exists() and not (tmp_path/'new/labels.npz').exists()
     report=json.loads((tmp_path/'new/alignment.json').read_text())
     assert report['fit']['ok'] is False and 'onset initialization' in report['fit']['reason']
+
+
+def test_eight_of_fifteen_agreeing_gestures_cannot_discard_the_rest():
+    rows=[]
+    for g in range(15):
+        offset=.8 if g<8 else .9
+        for j in range(3):
+            video=1+g*2+j/60
+            rows.append(dict(gesture=g,video_s=video,board_s=video-offset,offset_s=offset))
+    fit=ma.fit_motion_offset(rows,duration_s=30)
+    assert fit['gestures']==8 and fit['retained_fraction']==8/15
+    assert not fit['ok'] and fit['reason']=='fewer than 80% retained anchor gestures'
+
+
+def test_within_gesture_scatter_cannot_be_hidden_by_consistent_medians():
+    rows=[]
+    for g in range(10):
+        for j in range(4):
+            # Net observed progression agrees; internal residuals still disagree.
+            video=1+g*3+j*.3;offset=.76 if j%2 else .84
+            rows.append(dict(gesture=g,video_s=video,board_s=video-offset,offset_s=offset))
+    fit=ma.fit_motion_offset(rows,duration_s=30)
+    assert not fit['ok']
+    assert all(t['p90_observation_residual_ms']>39 for t in fit['track_diagnostics'])
