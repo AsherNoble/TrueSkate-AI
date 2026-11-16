@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-16 — Operator approves continuous-path labels (PICO-MOVING-ALIGN-20261116)
+- **Ran:** read v3 export for the same three clips; confirmed temporary reviewer stopped. No fresh fitting, collection or training.
+- **Result:** all three marked OK, each with “Zero perceptible lag”. Offsets were fitted automatically; continuous sampling interpolates reported positions within contacts, with no manual timestamp or position edits.
+- **Decision:** retain v3; recommend applying the same fitter/sampler to a separate corpus candidate, keeping refusals and original labels. Three reviewed clips do not establish whole-corpus quality. [Record](experiments/PICO-MOVING-ALIGN-20261116.md).
+
 ## 2026-11-16 — Operator rejects endpoint v2; fix sampling mismatch (PICO-MOVING-ALIGN-20261116)
 - **Ran:** read three exported faults, confirmed viewer stopped; inspected consecutive native frames; compared continuous fitter against stepwise output.
 - **Result:** clip 1 had seven repeated-position moving pairs; interpolation changes some positions by up to 67 screen points across the three clips. Offset unchanged; residual visual mismatch remains in places.
@@ -181,9 +186,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** retained foreground marker/reset capture, installed4.4.4 UART-source audit, focused UART0 IRQ exclusion around overflow;223 related tests and both builds pass.
 - **Result:** watchdog-reset marker stops at overflow; same-core mutex/level-IRQ starvation window in source. Guarded3s passes1,275/1,275; next run clean Late, no reboot. Sustained/phone timing unqualified.
 - **Decision:** keep focused guard, preserve Pico; next deadline-aware work measurement, independent bridge/video still open. Saved Pico restored/verified, normal ESP retained, lock released. [Record](experiments/PICO-UART-OVERFLOW-20261106.md).
-
-## 2026-11-06 — Short admission passes; longer diagnostic watchdog-resets (PICO-USB-CONCURRENCY-20261106)
-
-- **Ran:** operator BOOTSEL recovery, saved-image verification, direct-admission/IRQ-guard/CDC-batch comparisons and first-boot reset export;223 related tests/builds pass.
-- **Result:**0.3s smoke85–86 report pairs; longer guarded run Late, other runs disconnect. New export proves watchdog-enable-caused reboot after loop stalls; exact blocking call unknown. CDC adds traffic absent on phone.
-- **Decision:** retained progress marker next; no faster-board conclusion or phone deployment. Saved Pico restored/verified, normal WROVER bridge retained, reservations released. [Record](experiments/PICO-USB-CONCURRENCY-20261106.md).
