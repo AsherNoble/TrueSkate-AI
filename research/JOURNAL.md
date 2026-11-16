@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-17 — Moving optical retry delivered in full (PICO-TRACE-DELAY-20261117)
+- **Ran:** fresh camera-confirmed 30-gesture pilot, non-halting SRAM read, receipt matching and full native-video decode.
+- **Result:** 14,750/14,750 reports; all 64 LED edges match successful completions; GPIO 2–9 us after callback. Native 2,135 frames/35.597 s, largest gap 33.334 ms. Cleanup RPC still leaves the attachment.
+- **Decision:** retain paired evidence and measure the original Slo-mo movie next; no moving-delay estimate, label shift or training yet. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).
+
 ## 2026-11-17 — Moving optical pilot stopped clock repaired (PICO-TRACE-DELAY-20261117)
 - **Ran:** inspected failed pilot receipts, reproduced with neutral reports, read core/timer state; idle reset, non-halting SRAM extraction and before/after clock/neutral checks; 37 offline checks.
 - **Result:** first command correctly rejected a source 4,083 us ahead of a frozen timer; core 1 was debug-halted after prior SWD extraction. Reset restored clock; running reads preserve it; 757/757 and 761/761 neutral reports, zero touches. Native export recovered via newer attachment path; deletion still unconfirmed.
@@ -171,9 +176,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** actual Runtime/XR-profile synthetic warmup, six overlapping replans, two-finger/spin, rejected-path/watchdog/lift and uncertainty cases; full replies + monotonic revision/source bounds added.287 related checks pass.
 - **Result:** admitted future remains separate from actual history; rejection neither rewrites it nor renews lease. Lower-bound source accepted where old point stamp is future/rejected; source-age includes full clock width. No inferred physical clock/latency profile.
 - **Decision:** keep isolated glue prerequisites; coordinator/live calibration and independent physical transport still required. No model/checkpoint/device changes. [Record](experiments/PICO-MODEL2-LOOP-20261106.md).
-
-## 2026-11-06 — Receipt indexes remove growing own-history cost (MODEL2-RECEIPT-COST-20261106)
-
-- **Ran:** local arm64/Python3.11 synthetic500Hz6s/30s receipt workload before/after ordered indexes; differential historical/current/uncertainty/ordering tests pass.
-- **Result:**30s append3.463→0.079s total; six current-history queries34.974→0.038ms. Historical cutoffs retain original causal scan; no receipt/history semantics relaxed. Not Intel rig/live timing evidence.
-- **Decision:** retain indexed current path, finite capacity and sticky invalidation; measure on execution host during integration. No rig/model/holdout changes. [Record](experiments/MODEL2-RECEIPT-COST-20261106.md).

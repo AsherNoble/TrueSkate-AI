@@ -3,7 +3,7 @@
 Question: how long after a known input position does the XR show the trace there?
 Result: two visible-onset windows are approximately 126–147 ms and 84–105 ms after successful Pico USB completion; n=2, not a universal delay.
 Decision: camera method is usable; no label shifts from two stationary taps. Native export recovered; stopped Pico clock repaired and guarded.
-Next step: retry the approved moving/pause/reversal pilot with a fresh camera confirmation; retain cleanup failures explicitly.
+Next step: measure the successful 30-gesture pilot against its original slow-motion camera movie; retain cleanup failure explicitly.
 Link: establish the independent delay needed to interpret Model 1 trail labels, then label expert gestures for Model 2.
 
 ## Scope and interpretation
@@ -147,3 +147,14 @@ spaced liveness check before its camera gate. Failed playback still exports its
 partial native capture and raises the original failure. 37 focused checks pass.
 Evidence: `pilot1/`, `neutral-audit-1.json`, `debug-*.log`, `clock-*.json`,
 `neutral-{reset-before-read,after-running-read}.json`, `running-read-test.*`.
+
+## Successful moving retry
+
+After fresh camera confirmation, `pilot2` completed all 30 gestures: 14,750/14,750
+reports, 4,456 down reports, 606 planned down ticks; only expected cancel reason 1.
+All 64 LED edges match unique successful completion timestamps and expected
+positions (lifts retain the last down position). Callback→GPIO 2–9 us, GPIO
+brackets 1–2 us; submission→callback 51–659 us. Running SRAM reads match, no
+overflow. Native movie fully decodes: 2,135 frames, 35.597 s, largest gap 33.334 ms.
+Exact-UUID cleanup still fails; attachment retained. Rig/laptop evidence `pilot2/`;
+original camera movie pending. No measured moving delay or label shift yet.
