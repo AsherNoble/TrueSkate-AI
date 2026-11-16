@@ -49,7 +49,7 @@ def summary(evidence, bundle):
                 supplements.append(dict(source=d['source'],ok=False,reason=str(exc)))
     (evidence/'reconstruction-supplement.json').write_text(json.dumps(supplements,indent=2)+'\n')
     fitted=[d['fit'] for d in diagnostics if d['fit']['ok']]
-    families=Counter();by_split=defaultdict(Counter)
+    families=Counter();source_families=Counter();by_split=defaultdict(Counter)
     for entry in index['recordings']:
         recording=entry['recording'];root,name=recording.split('/')
         meta=json.loads((evidence/'source'/root/f'{name}.json').read_text())
@@ -62,6 +62,7 @@ def summary(evidence, bundle):
                      abs((meta['player']['first_tick']+g['down_tick'])/60-down)<.003]
             if len(matches)>1:raise ValueError('ambiguous gesture family')
             family.append(matches[0].get('family','straight') if matches else 'reset')
+        source_families.update(family)
         for start in entry['starts']:
             t0,t1=times[start],times[start+pc.FRAME_COUNT-1]
             for i,(finger,down,up) in enumerate(contacts):
@@ -92,7 +93,7 @@ def summary(evidence, bundle):
         accepted=sum(r['ok'] for r in rows),rejected=sum(not r['ok'] for r in rows),
         rejection_reasons=dict(Counter(r['reason'] for r in rows if not r['ok'])),
         bundle_identity=identity,bundle_version=index['version'],splits=index['counts'],
-        target_gesture_occurrences_by_family=dict(families),
+        source_contacts_by_family=dict(source_families),target_gesture_occurrences_by_family=dict(families),
         target_families_by_split={s:dict(c) for s,c in by_split.items()},cpu_loading=cpu,
         reconstruction=dict(checked_recordings=len(reconstructed),
             max_execution_error_us=max(d['max_execution_error_us'] for d in reconstructed)),
