@@ -2,8 +2,8 @@
 
 Question: how long after a known input position does the XR show the trace there?
 Result: two visible-onset windows are approximately 126–147 ms and 84–105 ms after successful Pico USB completion; n=2, not a universal delay.
-Decision: camera method is usable; do not shift Model 1 labels from two stationary taps. Native movie retrieval remains blocked by phone access policy.
-Next step: resolve native recording export, then film the bounded moving/pause/reversal pilot to measure position-dependent trace-head delay.
+Decision: camera method is usable; no label shifts from two stationary taps. Native export recovered; stopped Pico clock repaired and guarded.
+Next step: retry the approved moving/pause/reversal pilot with a fresh camera confirmation; retain cleanup failures explicitly.
 Link: establish the independent delay needed to interpret Model 1 trail labels, then label expert gestures for Model 2.
 
 ## Scope and interpretation
@@ -30,7 +30,7 @@ do not apply a Pico result to finger input without evidence.
 - A fixed 128-edge SRAM log records callback time, timestamps bracketing the
   actual GPIO write, report token, position, down state and LED level. Overflow
   is explicit. No callback serial logging, allocation or waiting is added.
-  Read it through SWD only after playback; this live readout is not yet qualified.
+  Read only while idle with `read_pico_optical_log.py`: two matching running reads, never halt/resume. Clock progress checked before playback.
 - `record_pico_optical.py` defaults to preparing a schedule only. Execution needs
   an explicit flag and a fresh camera-ready file, expires after three minutes,
   checks the recording daemon/foreground and uses the existing guarded player.
@@ -47,25 +47,13 @@ do not apply a Pico result to finger input without evidence.
 Evidence root on rig: `~/trueskate-evidence/PICO-TRACE-DELAY-20261117/`.
 `INDEX.md` lists build, original full flash backup, install/rollback and probe logs.
 RP2350 build uses the deployed Arduino-Pico 4.4.4/TinyUSB profile at 1 Mbaud.
-The first compiler failure was a stale temporary directory; explicit `/private/tmp`
-builds successfully. Marker flash verified. Both SSH and GUI disarmed probes
-received no challenge. The default phone name failed DNS; the retained explicit
-address timed out. Neither prepared session reached its camera gate or recorder.
-The exact original 4 MiB flash was restored and verified after the failed checks.
-A final GUI disarmed probe on the restored original also received no challenge.
-The connection failure therefore persists without the marker image; its cause is
-not established. The operator was asked to check moved cables and XR Wi-Fi/foreground.
-Collection, corpus rebuilding and training remain held.
+Initial serial/network attempts failed; exact original flash was restored and
+verified before retrying. Operator reconnection and current Wi-Fi address then
+restored access. Bulk logs and original flash remain in the evidence root.
 
-## Next measurement
-
-Once preflight passes, frame the screen and Pico LED together, preferably on the
-same camera-image row as the measurement region. Confirm a short recording shows
-both before running the larger sequence. Match camera LED edges to SRAM/receipt
-events, measure trace onset and centre crossings as intervals, and retain every
-failed/ambiguous observation. Compare early/late gestures and speeds, alongside
-native recording frames. Do not fit absolute delay using the trace itself as the
-clock anchor, or claim a single delay if the measurements vary by event/speed.
+Compare early/late gestures and speeds against LED-clock anchors, retaining
+ambiguous observations. Never fit absolute delay from the trace itself or assume
+one delay if measurements vary by event/speed. Collection and training stay off.
 
 ## Connection recovery and live preflight
 
@@ -97,11 +85,11 @@ follow callbacks by 2–4 microseconds; writes are bracketed within 1–2 micros
 Submission-to-callback intervals are 929–966 microseconds. These are reference
 timing checks, **not** input-to-trace latency measurements.
 
-Native recording started/stopped, but both the original pull and one recovery
-request were refused by the phone’s container access policy (error 11007). Its
-UUID and failure details are retained; no deletion or replacement recording.
-Camera-only measurements can establish display delay, but cannot yet quantify
-the native-recording timing offset. No claim of a complete paired capture.
+Native recording was recovered after identifying the newer developer-image path
+`tmp/Attachments/<UUID>` in installed Appium. The helper tries only the two known
+XCTest layouts through the normal authenticated service. Full decode passes:
+359 frames, 6.017 s. The exact-UUID deletion RPC returns success but the file
+remains listed; cleanup is unresolved and must not be reported as complete.
 
 Evidence: `framing3/{plan,player,receipts,marker-edges,recording}.json`, raw
 `marker-log.bin`, readback log and `pull-recovery.log` in the rig evidence root.
@@ -138,3 +126,24 @@ video, `rig/marker-edges.json`, and onset windows `2805 2809` / `2986 2990`.
 `analysis/measurement.json`, `scan.npy` and the two onset/contact sheets retain
 the numerical and visual evidence; `INDEX.md` maps the scratch paths. No labels,
 checkpoints, splits, corpus or training changed.
+
+## Moving pilot failure and repair
+
+`pilot1` rejected its first all-up REPLACE; no execution receipts or touches.
+Its short native recording was recovered. A one-second neutral diagnostic
+reproduced it: ARMED, RESERVE and REPLACE all reported board time 2,319,228,185 us
+while host time advanced. REPLACE source was 4,083 us ahead of that stopped clock;
+the receiver correctly refused it. Synthetic C++ regression reproduces rejection
+and accepts the same plan once the board clock advances; limits unchanged.
+
+After cable reconnection, the timestamp remained identical. SWD read-only core
+status showed core 1 halted; both timers showed debug-pause active. The earlier
+halt/dump/resume extraction left that core stopped. Direct resume failed; idle
+`reset run` restored clock progress without changing flash. The new running SRAM
+reader returns two identical valid logs without halt/resume. Before/after it,
+eight spaced pings pass (~87 ms advancement), and one-second neutral runs deliver
+757/757 and 761/761 reports, zero downs. The recording runner requires this
+spaced liveness check before its camera gate. Failed playback still exports its
+partial native capture and raises the original failure. 37 focused checks pass.
+Evidence: `pilot1/`, `neutral-audit-1.json`, `debug-*.log`, `clock-*.json`,
+`neutral-{reset-before-read,after-running-read}.json`, `running-read-test.*`.

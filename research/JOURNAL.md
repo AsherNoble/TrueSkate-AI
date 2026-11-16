@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-17 — Moving optical pilot stopped clock repaired (PICO-TRACE-DELAY-20261117)
+- **Ran:** inspected failed pilot receipts, reproduced with neutral reports, read core/timer state; idle reset, non-halting SRAM extraction and before/after clock/neutral checks; 37 offline checks.
+- **Result:** first command correctly rejected a source 4,083 us ahead of a frozen timer; core 1 was debug-halted after prior SWD extraction. Reset restored clock; running reads preserve it; 757/757 and 761/761 neutral reports, zero touches. Native export recovered via newer attachment path; deletion still unconfirmed.
+- **Decision:** retain failure, require spaced clock progress before filming, retry the approved 30 gestures only after fresh camera confirmation; no label changes or training. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).
+
 ## 2026-11-17 — Optical pilot measures two trace-onset delays (PICO-TRACE-DELAY-20261117)
 - **Ran:** opt-in Pico completion LED, bounded camera-gated schedules, 30 offline checks, isolated RP2350 build/flash and disarmed preflight; original flash preserved.
 - **Result:** two camera-visible taps, 1,898/1,898 reports and four receipt-matched LED edges: onset windows ≈126–147 / 84–105 ms; n=2, scanout/exposure uncalibrated. Native export refused by phone access policy.
@@ -172,9 +177,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** local arm64/Python3.11 synthetic500Hz6s/30s receipt workload before/after ordered indexes; differential historical/current/uncertainty/ordering tests pass.
 - **Result:**30s append3.463→0.079s total; six current-history queries34.974→0.038ms. Historical cutoffs retain original causal scan; no receipt/history semantics relaxed. Not Intel rig/live timing evidence.
 - **Decision:** retain indexed current path, finite capacity and sticky invalidation; measure on execution host during integration. No rig/model/holdout changes. [Record](experiments/MODEL2-RECEIPT-COST-20261106.md).
-
-## 2026-11-06 — Pi preflight prepared; SDK upgrade not an established UART fix (PICO-UART-OVERFLOW-20261106)
-
-- **Ran:** stdlib read-only Pi inventory/runbook and synthetic privacy/ownership check; pinned upstream UART/CoreMutex source review. No Pi/rig mutation or SDK upgrade.
-- **Result:** preflight opens no ports; actual Pi still unavailable. Newer non-FreeRTOS source retains relevant FIFO IRQ exclusion gap; no newer binary reproduction/fix-release claim. Existing scene CPU optimization already measured, left intact.
-- **Decision:** use inventory before Pi wiring; retain tested local UART wrapper/SDK pin. Native UART→network→phone qualification remains staged. [Pi preparation](experiments/XERXES-UTILITY-20261106.md), [UART follow-up](experiments/PICO-UART-OVERFLOW-20261106.md).

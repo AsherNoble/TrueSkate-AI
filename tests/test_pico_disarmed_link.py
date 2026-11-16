@@ -37,6 +37,28 @@ def test_matching_fragmented_pongs_and_exact_clock_evidence():
         probe.feed(wire,401)
 
 
+def test_clock_progress_rejects_debug_paused_timer_despite_fast_replies():
+    from dataclasses import asdict
+    from trueskate_ai.control.pico_transport import ClockBounds
+    frozen, running = [], []
+    for i in range(8):
+        host = 1_000_000 + i * 12_500
+        for rows, board in [(frozen, 2_319_228_185), (running, 2_319_228_185+i*12_500)]:
+            bounds = ClockBounds.from_exchange(host, board, board, host+3000)
+            rows.append({'clock': asdict(bounds), 'clock_width_us': bounds.width_us})
+    assert all(row['clock_width_us'] < 10_000 for row in frozen)
+    with pytest.raises(ValueError, match='stopped or inconsistent'):
+        bench.validate_clock_progress(frozen)
+    assert bench.validate_clock_progress(running)['board_span_us'] == 87_500
+
+
+def test_clock_progress_cannot_be_satisfied_by_a_short_burst():
+    rows = [{'clock': {'minimum_offset_us': 0, 'maximum_offset_us': 10,
+                      'measured_at_host_us': i}, 'clock_width_us': 10} for i in range(8)]
+    with pytest.raises(ValueError, match='50 ms'):
+        bench.validate_clock_progress(rows)
+
+
 @pytest.mark.parametrize('wire',[pong(nonce=98),pong(seq=3),pong(tx=201),
     p.encode(p.Message(p.Type.ARMED,session=9,host_nonce=99,boot_challenge=7))])
 def test_stale_unmatched_and_execution_responses_rejected(wire):

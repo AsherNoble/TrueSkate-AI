@@ -69,11 +69,36 @@ class Probe:
                 raise ValueError('unexpected response type; no execution authorized')
 
 
-def run(port, *, mode, count, output, receive_port=None):
+def validate_clock_progress(replies):
+    """Reject a stopped/inconsistent board clock, even if individual RTTs pass.
+
+Over this short preflight, the exchanges must admit a common clock offset.
+This is a liveness check, not a long-recording clock-drift calibration.
+"""
+    if len(replies) < 5:
+        raise ValueError('at least five spaced clock replies required')
+    clocks = [row['clock'] for row in replies]
+    host_span = clocks[-1]['measured_at_host_us'] - clocks[0]['measured_at_host_us']
+    if host_span < 50_000:
+        raise ValueError('clock-progress check must span at least 50 ms')
+    if any(row['clock_width_us'] > 10_000 for row in replies):
+        raise ValueError('clock-progress check exceeds existing 10 ms uncertainty gate')
+    lo = max(c['minimum_offset_us'] for c in clocks)
+    hi = min(c['maximum_offset_us'] for c in clocks)
+    board_times = [c['measured_at_host_us'] + c['minimum_offset_us'] for c in clocks]
+    if any(b <= a for a, b in zip(board_times, board_times[1:])) or lo > hi:
+        raise ValueError('board clock stopped or inconsistent across spaced replies')
+    return {'host_span_us': host_span, 'board_span_us': board_times[-1]-board_times[0],
+            'offset_intersection_width_us': hi-lo}
+
+
+def run(port, *, mode, count, output, receive_port=None, require_clock_progress=False):
     if mode not in ('burst', 'paced', 'read-pause') or not 1 <= count <= 320:
         raise ValueError('bounded mode/count required')
     if mode != 'paced' and count > 32:
         raise ValueError('burst must fit32 pending pings')
+    if require_clock_progress and (mode != 'paced' or count < 5):
+        raise ValueError('clock progress requires at least five paced pings')
     probe = Probe(secrets.randbits(64) or 1)
     began = time.monotonic()
     output = Path(output)
@@ -141,6 +166,8 @@ def run(port, *, mode, count, output, receive_port=None):
         expected_bytes = 53+60*count
         if len(probe.raw) != expected_bytes:
             raise ValueError('response byte count mismatch')
+        if require_clock_progress:
+            summary['clock_progress'] = validate_clock_progress(probe.replies)
         summary.update(status='passed',received=len(probe.replies),
             response_bytes=len(probe.raw),expected_bytes=expected_bytes,
             elapsed_s=round(time.monotonic()-began,4))

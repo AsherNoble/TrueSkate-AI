@@ -89,7 +89,12 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
     cancelled = False
     drained_at = 0
     command_seq = decision_source = next_decision = rejected = 0
+    commands, replies, events = deque(maxlen=16), deque(maxlen=16), deque(maxlen=16)
     result = {'status': 'failed', 'phase_ms': phase_ms, 'reset': reset, 'neutral_seconds': neutral_seconds}
+
+    def command_wire(command):
+        commands.append((time.monotonic_ns() // 1000, command))
+        return host.command(command)
     try:
         while time.monotonic() < deadline:
             now = time.monotonic_ns() // 1000
@@ -125,9 +130,12 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                 if response is not None:
                     outgoing.append(response)
                 try:
-                    link.decode(packet)
+                    message = link.decode(packet)
+                    if message.kind == link.Type.EVENT:
+                        events.append(message.event)
                 except ValueError:
                     reply = motion.decode(packet)
+                    replies.append((time.monotonic_ns() // 1000, reply))
                     if not cancelled and (reply.kind != motion.Type.ACK or reply.flags & 1):
                         rejected += 1
                         raise ValueError(f'{pending} was not admitted (flags {reply.flags})')
@@ -154,7 +162,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                      > first_tick + len(knots) + 12)
                 if done:
                     command_seq += 1
-                    outgoing.append(host.command(
+                    outgoing.append(command_wire(
                         motion.Command(motion.Type.CANCEL, host.session, command_seq)))
                     cancelled = True
                 elif boundary is not None:
@@ -163,7 +171,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                     plan = tuple(knots[t - first_tick] if 0 <= t - first_tick < len(knots)
                                  else NEUTRAL_KNOT for t in range(boundary, boundary + 12))
                     command_seq += 1
-                    outgoing.append(host.command(motion.Command(
+                    outgoing.append(command_wire(motion.Command(
                         motion.Type.REPLACE, host.session, command_seq,
                         source_us=decision_source & 0xffffffff, start_tick=boundary,
                         expected_revision=host.revision, knots=plan)))
@@ -173,7 +181,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                     decision_source = now + host.clock.minimum_offset_us
                     boundary = ((decision_source - origin + 100_000) * 60 + 999_999) // 1_000_000
                     command_seq += 1
-                    outgoing.append(host.command(motion.Command(
+                    outgoing.append(command_wire(motion.Command(
                         motion.Type.RESERVE, host.session, command_seq,
                         expected_revision=host.revision, frozen_tick=boundary)))
                     pending = 'RESERVE'
@@ -218,7 +226,14 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                 {'kind': type(r.receipt).__name__, **asdict(r.receipt),
                  'received_at_host_ns': r.received_at_host_ns} for r in host.ledger.events]
             output.write_text(json.dumps({'phase': host.phase, 'failed': host.failed,
-                                          'summary': result, 'execution_receipts': rows}) + '\n')
+                'summary': result, 'execution_receipts': rows,
+                'command_diagnostics': {
+                    'clock': asdict(host.clock) if host.clock else None,
+                    'origin_board_us': origin, 'armed_board_us': host.armed_device_us,
+                    'first_tick': first_tick,
+                    'commands': [{'queued_host_us': at, **asdict(c)} for at, c in commands],
+                    'replies': [{'received_host_us': at, **asdict(r)} for at, r in replies],
+                    'events': [asdict(e) for e in events]}}) + '\n')
 
 
 def main():

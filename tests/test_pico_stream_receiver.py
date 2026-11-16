@@ -53,6 +53,18 @@ def states(rows):
     return [row for row in rows if row['type']=='state']
 
 
+def test_recorded_debug_paused_clock_rejects_future_source_without_weakening_guards(bridge):
+    now, origin, source = 2_319_228_185, 2_319_178_722, 2_319_232_268
+    replacement = Command(Type.REPLACE, 1, 2, source_us=source, start_tick=10,
+                          expected_revision=2, knots=(Knot(0, (0,)*6),)*12)
+    prefix = [f'begin 1 {origin} {now}', feed(reserve(tick=10), now)]
+    stopped = bridge(prefix + [feed(replacement, now)])
+    assert replies(stopped)[-1].flags == 1 and states(stopped)[-1]['queued'] == 0
+    assert not any(r['type'] == 'report' for r in stopped)
+    running = bridge(prefix + [feed(replacement, source+1000)])
+    assert replies(running)[-1].flags == 0 and states(running)[-1]['queued'] == 12
+
+
 def test_policy_packet_to_native_reports_to_host_history(bridge):
     cal = calibration()
     plan = prepare_plan(observation(), [(1, .3, .5, 0, 0, 0, 0)]*12, NEUTRAL, cal,

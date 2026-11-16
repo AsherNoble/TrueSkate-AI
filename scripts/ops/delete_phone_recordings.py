@@ -14,10 +14,12 @@ from pymobiledevice3.dtx.service import dtx_method
 from pymobiledevice3.dtx_proxy_service import DtxProxyService
 from pymobiledevice3.dtx_service_provider import DtxServiceProvider
 from pymobiledevice3.remote.core_device.file_service import Domain, FileServiceService
+from pymobiledevice3.remote.core_device.core_device_service import CoreDeviceService
 from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService
 from pymobiledevice3.services.dvt.testmanaged.dtx_services import (
     XCTestManager_DaemonConnectionInterface, XCTestManager_IDEInterface)
 from pymobiledevice3.services.dvt.testmanaged.xctest_types import XCTCapabilities
+from xctest_attachment_paths import DIRECTORIES, recording_names
 
 CAPABILITIES = {name: 1 for name in (
     'XCTIssue capability', 'daemon container sandbox extension', 'delayed attachment transfer',
@@ -44,12 +46,27 @@ class Proxy(DtxProxyService[XCTestManager_IDEInterface, Daemon]):
 
 async def listing(rsd):
     """Recording UUIDs on the phone. One request per connection: see pull_phone_file.py."""
-    session = FileServiceService(rsd, Domain.APP_DATA_CONTAINER, 'com.apple.testmanagerd')
-    await session.connect()
-    reply = await asyncio.wait_for(session.service.send_receive_request(
-        {'Cmd': 'RetrieveDirectoryList', 'MessageUUID': str(uuid.uuid4()), 'Path': '.',
-         'SessionID': session.session}), 20)
-    return sorted(name.split('/', 1)[1] for name in reply['FileList'] if name.startswith('Attachments/'))
+    names, available, failures = set(), False, []
+    for directory in DIRECTORIES:
+        session = FileServiceService(rsd, Domain.APP_DATA_CONTAINER, 'com.apple.testmanagerd')
+        await session.connect()
+        control = CoreDeviceService(rsd, FileServiceService.CTRL_SERVICE_NAME)
+        await control.connect()
+        try:
+            reply = await asyncio.wait_for(control.service.send_receive_request(
+                {'Cmd': 'RetrieveDirectoryList', 'MessageUUID': str(uuid.uuid4()), 'Path': directory,
+                 'SessionID': session.session}), 20)
+            if 'FileList' in reply:
+                names.update(recording_names(reply['FileList'], directory))
+                available = True
+            else:
+                failures.append({'directory': directory, 'reply': reply})
+        finally:
+            await control.close()
+            await session.close()
+    if not available:
+        raise RuntimeError(f'cannot list supported XCTest attachment locations: {failures}')
+    return sorted(names)
 
 
 async def run(args):

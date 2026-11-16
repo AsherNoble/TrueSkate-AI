@@ -11,6 +11,8 @@ import json
 import struct
 import time
 
+from xctest_attachment_paths import candidate_paths
+
 from pymobiledevice3.remote.core_device.core_device_service import CoreDeviceService
 from pymobiledevice3.remote.core_device.file_service import Domain, FileServiceService
 from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService
@@ -23,12 +25,20 @@ async def pull(address, port, identifier, path, output):
     await rsd.connect()
     session = FileServiceService(rsd, Domain.APP_DATA_CONTAINER, identifier)
     await session.connect()
-    control = CoreDeviceService(rsd, FileServiceService.CTRL_SERVICE_NAME)
-    await control.connect()
-    reply = await asyncio.wait_for(control.service.send_receive_request(
-        {'Cmd': 'RetrieveFile', 'Path': path, 'SessionID': session.session}), 20)
-    if 'NewFileID' not in reply:
-        raise RuntimeError(f'phone refused the file: {reply}')
+    failures = []
+    for candidate in candidate_paths(identifier, path):
+        # The supported XCTest layouts changed; use a fresh control connection
+        # per request, including when the legacy directory is explicitly refused.
+        control = CoreDeviceService(rsd, FileServiceService.CTRL_SERVICE_NAME)
+        await control.connect()
+        reply = await asyncio.wait_for(control.service.send_receive_request(
+            {'Cmd': 'RetrieveFile', 'Path': candidate, 'SessionID': session.session}), 20)
+        if 'NewFileID' in reply:
+            break
+        failures.append({'path': candidate, 'reply': reply})
+        await control.close()
+    else:
+        raise RuntimeError(f'phone refused the file in supported locations: {failures}')
     reader, writer = await asyncio.open_connection(control.service.address[0], rsd.get_service_port(DATA_SERVICE))
     writer.write(b'rwb!FILE' + struct.pack('>QQQQ', reply['Response'], 0, reply['NewFileID'], 0))
     await writer.drain()

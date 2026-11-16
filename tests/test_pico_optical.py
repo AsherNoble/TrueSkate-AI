@@ -36,3 +36,59 @@ def test_default_prepares_without_device_access(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['record', '--out', str(tmp_path / 'plan')])
     optical.main()
     assert (tmp_path / 'plan' / 'plan.json').exists()
+
+
+def test_failed_playback_still_retains_native_recording(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    import json
+    from types import SimpleNamespace
+    import pytest
+
+    out, gate = tmp_path / 'attempt', tmp_path / 'camera-ready'
+    calls = []
+
+    class Port:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def reset_input_buffer(self): pass
+
+    @contextmanager
+    def session(*args):
+        gate.touch()
+        yield {'address': 'test', 'rsd_port': 1}, 'phone', 'base'
+
+    def http(url, *args):
+        calls.append(url)
+        value = {'bundleId': optical.GAME} if url.endswith('activeAppInfo') else {'uuid': 'test-uuid'}
+        return {'value': value}
+
+    def process(command, **kwargs):
+        calls.append(command)
+        if command[0] == 'launchctl':
+            stdout = 'state = running'
+        elif command[0].endswith('ffprobe'):
+            stdout = json.dumps({'frames': [{'best_effort_timestamp_time': str(i/60)} for i in range(8)]})
+        else:
+            stdout = '{}'
+        return optical.subprocess.CompletedProcess(command, 0, stdout, '')
+
+    def failed_player(*args, **kwargs):
+        raise ValueError('REPLACE was not admitted')
+
+    monkeypatch.setitem(sys.modules, 'serial', SimpleNamespace(Serial=lambda *a, **kw: Port()))
+    monkeypatch.setattr(optical, 'phone_session', session)
+    monkeypatch.setattr(optical, 'http', http)
+    monkeypatch.setattr(optical, 'disarmed_check', lambda *a, **kw: None)
+    monkeypatch.setattr(optical, 'run', failed_player)
+    monkeypatch.setattr(optical.time, 'sleep', lambda _: None)
+    monkeypatch.setattr(optical.subprocess, 'run', process)
+    monkeypatch.setattr(sys, 'argv', ['record', '--out', str(out), '--execute',
+        '--port', 'test', '--tunnel-python', 'test-python', '--camera-ready', str(gate)])
+    with pytest.raises(ValueError, match='REPLACE'):
+        optical.main()
+    assert 'phone/wda/video/stop' in calls
+    assert any(isinstance(c, list) and c[1].endswith('pull_phone_file.py') for c in calls)
+    assert (out / 'recording-stop.json').exists()
+    events = [json.loads(line) for line in (out / 'events.jsonl').read_text().splitlines()]
+    assert next(e for e in events if e['event'] == 'video-verified')['partial']
+    assert not any(e['event'] == 'complete' for e in events)
