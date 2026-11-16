@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-16 — Moving-trail labels prepared for review (PICO-MOVING-ALIGN-20261116)
+- **Ran:** operator's partial 15/30 review; offline endpoint fit on three existing recordings, one offset each, pooled drift retained; 29 targeted alignment/clip/review checks pass.
+- **Result:** old codes 05/07/10 advance 13.3/11.8/9.6 ms; equal-gesture fit residual p90 6.0/1.8/5.4 ms, not independent accuracy. Brightest-point prototype refused; fading-trail endpoint model passes.
+- **Decision:** inspect the same three native clips with corrected labels before applying to the corpus. Training and collection remain held. [Record](experiments/PICO-MOVING-ALIGN-20261116.md).
+
 ## 2026-11-13 — Pico report times label 297 of 300 recordings (PICO-WIFI-RECORDING-20261112)
 
 - **Ran:** `label_pico_recordings.py` over the 300 passing recordings of soaks 1–5 on the rig (bright single-finger onsets fit one offset per recording; one pooled clock drift).
@@ -183,9 +188,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** matched fast-CRC and exact timestamp-math profiles; finer diagnostic; prepared direct decoded-command admission + diagnostic watchdog,186 tests and both hardware builds pass.
 - **Result:** fast CRC reduces fault-cycle feed1.32→0.98ms but Late persists; math variant ineffective/removed. Finer diagnostic stalled USB; softwareBOOTSEL/targeted USB recovery did not restore Pico. New candidate remains unqualified.
 - **Decision:** physicalBOOTSEL then saved-image restore before bounded candidate test. No gate weakening or phone downs. ESP normal bridge retained; full-rig lock released. [Record/current state](experiments/PICO-PACKET-PROCESSING-20261106.md).
-
-## 2026-11-06 — Local Late cycles include1.32ms packet handling (PICO-FOREGROUND-TIMING-20261106)
-
-- **Ran:** two GUI/Mac all-UP loads with in-RAM foreground spans; post-disarm CRC-checked maximum/fault-cycle exports.181 targeted checks pass.
-- **Result:** both Late cycles contain1.317/1.319ms Runtime.feed and2.476/2.330ms loop; CDC flush37us. Timing includes interrupts; source validates motion CRC three times bitwise.
-- **Decision:** test faster bit-identical CRC without dropping checks or changing500us cap. Original Pico verified/restored; ESP unchanged; no operator help or phone downs. [Record](experiments/PICO-FOREGROUND-TIMING-20261106.md).

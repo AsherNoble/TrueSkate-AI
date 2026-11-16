@@ -63,7 +63,8 @@ def select(root, count: int = DEFAULT_COUNT) -> dict:
         raise ValueError("no admitted clips to review")
     picked = sorted(np.random.default_rng([SEED, 1]).choice(len(clips), min(count, len(clips)), replace=False))
     rows = [dict(code=f"{i:02d}", recording=clips[j]["recording"], run=clips[j]["run"],
-                 clip_sha256=clips[j]["meta"]["clip_sha256"]) for i, j in enumerate(picked, 1)]
+                 clip_sha256=clips[j]["meta"]["clip_sha256"],
+                 meta_sha256=file_sha256(clips[j]["folder"]/"meta.json")) for i, j in enumerate(picked, 1)]
     selection = dict(experiment=EXPERIMENT, seed=[SEED, 1], admitted=len(clips), clips=rows)
     selection["sha256"] = digest(selection)
     return selection
@@ -95,6 +96,8 @@ def review_manifest(root, *, count: int = DEFAULT_COUNT, reselect: bool = False)
         meta = _read(folder/"meta.json")
         if meta["clip_sha256"] != row["clip_sha256"] or file_sha256(folder/"clip.mp4") != row["clip_sha256"]:
             raise ValueError(f'clip {row["code"]} changed after it was picked')
+        if row.get("meta_sha256") and file_sha256(folder/"meta.json") != row["meta_sha256"]:
+            raise ValueError(f'clip {row["code"]} labels changed after it was picked')
         if len(meta["frame_times_s"]) != FRAMES:
             raise ValueError(f'clip {row["code"]} does not hold {FRAMES} native frames')
         identity = int(row["code"])
