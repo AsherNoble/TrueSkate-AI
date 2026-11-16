@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-16 — Research explains the admitted Pico faults (PICO-LABEL-CAUSE-20261116)
+- **Ran:** three requested research agents and parent native-frame/oracle reproductions; offline, no models, training, rig actions or pipeline edits.
+- **Result:** 01 averages timing across a ~17 ms within-record shift; frame 40's label leads the edge by 84 pt. 10 loses 71/38 pt of source starts; 4/11 TRAIN oracle gestures also exceed 2% under the decoder's 40 ms limit.
+- **Decision:** readiness revoked, bundle bytes retained. Fix complete-source targets/decoding and recording-stability admission before rebuilding; physical origin of timing changes remains unlocalized. [Evidence and bounded next proposal](experiments/PICO-LABEL-CAUSE-20261116.md).
+
 ## 2026-11-16 — Random corrected Pico review exposes two faults (PICO-CORPUS-CORRECTED-20261116)
 - **Ran:** ten random clips, stratified 4 train / 3 validation / 3 test, in the native-frame reviewer; validated/imported the operator export and confirmed server stopped.
 - **Result:** eight OK, two Fault: 01's ring runs ahead on fast motion; 10 has spatial mismatches at frames 34–36 and 90–96 while timing looks accurate. Causes not independently verified yet.
@@ -177,9 +182,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:**750us receive-work guard around queued actions; matched RAM observer,0.3s and two3s all-UP loads;224 related tests and both builds pass.
 - **Result:**3s runs1,274/1,274 and1,272/1,272 submissions/completions,60+60 ACKs each; no Late/reset. Feed still581/593us: scheduling, not faster decode.500us lateness/10ms clock caps unchanged.
 - **Decision:** keep candidate; independent bridge/Pi then phone/video qualification next. Saved baseline restored/verified, normal ESP retained, lock released. Two short Mac passes are not phone/worst-case qualification. [Record](experiments/PICO-DEADLINE-SERVICE-20261106.md).
-
-## 2026-11-06 — Packet handling crosses queued action deadlines (PICO-DEADLINE-SERVICE-20261106)
-
-- **Ran:** RAM-only packet-stage + pre-fault deadline observer,0.3s/3s Mac-only all-UP loads;223 related tests and both builds pass.
-- **Result:** two Late faults567/515us past known queued deadlines;639/815us between executor services. Reserve280us/Replace523us stages overlap due time; no watchdog reset.
-- **Decision:** test deadline-aware RX admission, preserving timestamps, CRC/receipt contracts and500us/10ms caps. Saved original restored/verified, ESP retained, lock released. [Record](experiments/PICO-DEADLINE-SERVICE-20261106.md).

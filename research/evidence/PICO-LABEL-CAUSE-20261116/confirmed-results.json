@@ -1,0 +1,243 @@
+{
+  "investigated_commit": "d1668eb92d6dd8921502cdbf83b5236846199e6e",
+  "bundle_identity": "e5e8e594b1bbddac48e9e840fbef3f5fe3d22d741c2d94849bc411db74300c0e",
+  "evidence_root": "/Users/ashernoble/TrueSkate-evidence/PICO-LABEL-CAUSE-20261116",
+  "source_and_pipeline_changes": false,
+  "training": false,
+  "rig_actions": false,
+  "clock": {
+    "recording": "soak-2/segment-0058",
+    "review_code": "01",
+    "review_frame0": 40,
+    "profile_edge_distance_pt": 85.5,
+    "current_target_distance_pt": 169.9,
+    "edge_target_difference_pt": 84.4,
+    "recording_offset_s": 0.8539164486344148,
+    "gesture_offset_s": 0.8668086707655647,
+    "admitted_gesture_offset_difference_ms": 12.892222131149822,
+    "constant_stroke_transition": {
+      "pre_median_ms": 863.2753066590428,
+      "post_median_ms": 846.1621563838655,
+      "change_ms": -17.113150275177347,
+      "frames": [
+        {
+          "frame0": 1134,
+          "video_s": 19.085,
+          "halfpeak_board_s": 18.221933076814597,
+          "offset_ms": 863.4896720327845,
+          "band40_60_ms": [
+            859.9804028813126,
+            867.3228849573427
+          ]
+        },
+        {
+          "frame0": 1135,
+          "video_s": 19.101667,
+          "halfpeak_board_s": 18.239029204192235,
+          "offset_ms": 863.0609412853012,
+          "band40_60_ms": [
+            859.6875022739852,
+            866.8791849722304
+          ]
+        },
+        {
+          "frame0": 1136,
+          "video_s": 19.118333,
+          "halfpeak_board_s": 18.254670967983994,
+          "offset_ms": 864.0855403824617,
+          "band40_60_ms": [
+            861.8149891470068,
+            867.19796987148
+          ]
+        },
+        {
+          "frame0": 1137,
+          "video_s": 19.135,
+          "halfpeak_board_s": 18.275420281660494,
+          "offset_ms": 860.0037080900406,
+          "band40_60_ms": [
+            857.5179575962615,
+            864.1471304096946
+          ]
+        },
+        {
+          "frame0": 1138,
+          "video_s": 19.168333,
+          "halfpeak_board_s": 18.288239356416177,
+          "offset_ms": 880.517930736893,
+          "band40_60_ms": [
+            876.5204726873144,
+            885.1337124633432
+          ]
+        },
+        {
+          "frame0": 1139,
+          "video_s": 19.185,
+          "halfpeak_board_s": 18.32355990680594,
+          "offset_ms": 861.865199783896,
+          "band40_60_ms": [
+            858.3009421142584,
+            868.345601326844
+          ]
+        },
+        {
+          "frame0": 1140,
+          "video_s": 19.201667,
+          "halfpeak_board_s": 18.358555245150544,
+          "offset_ms": 843.537673331145,
+          "band40_60_ms": [
+            841.3994234790785,
+            848.9849079752289
+          ]
+        },
+        {
+          "frame0": 1141,
+          "video_s": 19.218333,
+          "halfpeak_board_s": 18.372597087868574,
+          "offset_ms": 846.1621563838655,
+          "band40_60_ms": [
+            840.3001844319035,
+            851.47744409133
+          ]
+        },
+        {
+          "frame0": 1142,
+          "video_s": 19.235,
+          "halfpeak_board_s": 18.389419631808,
+          "offset_ms": 846.0070027274576,
+          "band40_60_ms": [
+            843.279567325002,
+            849.8483902333121
+          ]
+        },
+        {
+          "frame0": 1143,
+          "video_s": 19.251667,
+          "halfpeak_board_s": 18.40408825154938,
+          "offset_ms": 848.0057232980585,
+          "band40_60_ms": [
+            843.3767095449341,
+            855.4985090997711
+          ]
+        },
+        {
+          "frame0": 1144,
+          "video_s": 19.268333,
+          "halfpeak_board_s": 18.422023781894303,
+          "offset_ms": 846.7366090574337,
+          "band40_60_ms": [
+            843.6863426487769,
+            854.7420192693487
+          ]
+        }
+      ]
+    },
+    "physical_layer_cause": "unresolved"
+  },
+  "source_boundary_oracle": [
+    {
+      "gesture": 73,
+      "source_split": "train",
+      "actual_start_xy": [
+        0.5351,
+        0.2274
+      ],
+      "oracle_start_xy": [
+        0.5527226489489261,
+        0.30602423268889567
+      ],
+      "normalized_start_error": 0.08057498198507212,
+      "logical_start_error_pt": 70.82409331648066,
+      "actual_down_s": 0.5855412078386522,
+      "oracle_onset_s": 0.6000005237471508,
+      "oracle_onset_delay_ms": 14.459315908498693
+    },
+    {
+      "gesture": 74,
+      "source_split": "train",
+      "actual_start_xy": [
+        0.4403,
+        0.8479
+      ],
+      "oracle_start_xy": [
+        0.5074207186698914,
+        0.8196987509727478
+      ],
+      "normalized_start_error": 0.07280454190131129,
+      "logical_start_error_pt": 37.55874927026192,
+      "actual_down_s": 1.5175195854386487,
+      "oracle_onset_s": 1.5333329439163208,
+      "oracle_onset_delay_ms": 15.813358477672068
+    }
+  ],
+  "event_centers_only_oracle": [
+    {
+      "gesture": 73,
+      "oracle_onset_s": 0.5916665196418762,
+      "onset_delay_ms": 6.125311803224065,
+      "logical_start_error_pt": 29.95856367116393,
+      "normalized_start_error": 0.03407695295252612
+    },
+    {
+      "gesture": 74,
+      "oracle_onset_s": 1.5249994993209839,
+      "onset_delay_ms": 7.479913882335154,
+      "logical_start_error_pt": 20.263114918765066,
+      "normalized_start_error": 0.03621173854995811
+    }
+  ],
+  "decoder_capacity": {
+    "train_clips": [
+      "02",
+      "03",
+      "09",
+      "10"
+    ],
+    "gestures": 11,
+    "min40_above_2pct": 4,
+    "analysis_only_min10_above_2pct": 0,
+    "caveat": "No training, weights or test/validation partition decoder evaluation; current decoder constants changed only in this process to isolate representation. Not a proposed production change or physical label validation."
+  },
+  "scope_sensitivity_flags": {
+    "recordings": 143,
+    "anchor_range_gt_oneframe": 53,
+    "linear_swing_gt_oneframe": 11,
+    "linear_swing_gt_oneframe_and_r_abs_gt_07": 10,
+    "exploratory_step_candidates": 16,
+    "source_firstfinger_gestures": 9189,
+    "gestures_where_15ms_motion_exceeds_2pct": 7102,
+    "anchor_range_ms_percentiles": [
+      3.7889583162744884,
+      13.430672207213888,
+      22.967785213796038,
+      32.84188516968811
+    ]
+  },
+  "scope_caveat": "Exploratory risk flags, not measured whole-corpus visual error rates.",
+  "viewer_checks": [
+    {
+      "code": "01",
+      "recording": "soak-2/segment-0058",
+      "start": 559,
+      "frame_count": 120,
+      "max_ring_vs_training_point_error_pt": 0.0,
+      "metadata_matches_training": true
+    },
+    {
+      "code": "02",
+      "recording": "soak-3/segment-0014",
+      "start": 412,
+      "frame_count": 120,
+      "max_ring_vs_training_point_error_pt": 0.0,
+      "metadata_matches_training": true
+    },
+    {
+      "code": "10",
+      "recording": "soak-5/segment-0092",
+      "start": 2845,
+      "frame_count": 120,
+      "max_ring_vs_training_point_error_pt": 0.0,
+      "metadata_matches_training": true
+    }
+  ]
+}

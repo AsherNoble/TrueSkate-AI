@@ -2,8 +2,8 @@
 
 Question: fix the alignment audit failures and rebuild existing recordings without changing originals.
 Result: 143 of 300 recordings yield 4,212 clips in a verified version-2 bundle; 157 refused.
-Decision: format/integrity verified, but the operator found two visual faults; investigate before training.
-Next step: inspect clip 01 fast motion and clip 10 frames 34–36 / 90–96; no paid training started here.
+Decision: format/integrity verified, but research confirms timing, source-boundary and decoder defects; not ready for training.
+Next step: fix source-to-decoder recovery and recording stability; see PICO-LABEL-CAUSE-20261116.
 Link: Model 1 training labels → expert gesture labels → Model 2's Workshop kickflip.
 
 ## Scope and provenance
@@ -125,9 +125,14 @@ accuracy estimate. [Export](../evidence/PICO-CORPUS-CORRECTED-20261116/random10-
 - **01**, soak-2/segment-0058, start 559: operator sees the trace lagging well behind
   the ring on fast motion, especially gesture 1's final segment.
 - **10**, soak-5/segment-0092, start 2845: operator sees a spatial mismatch in
-  frames 34–36 and 90–96; timing appears accurate. Cause not yet independently checked.
+  frames 34–36 and 90–96; timing appears accurate in the review; subsequent diagnosis is linked below.
 
 Export was validated/imported and the temporary server stopped. Bundle bytes and
 identity remain unchanged. The earlier readiness result establishes engineering
 compatibility, not visual approval. Recommendation: inspect these exact native
 frames before training; do not adjust clocks or paths from the comments alone.
+
+Research follow-up: [PICO-LABEL-CAUSE-20261116](PICO-LABEL-CAUSE-20261116.md) confirms
+recording-internal timing changes, lost source gesture boundaries and decoder-capacity
+failures. Current `completion.json` now marks readiness false; the earlier engineering
+report is retained as `completion-format-check.json`. The bundle itself is unchanged.

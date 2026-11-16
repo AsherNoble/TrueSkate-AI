@@ -30,7 +30,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
 | Live frames for Model 2 | **60 fps USB capture** (`scripts/ops/ioscap`, 2026-10-29): 828×1792, a touch shows 110–199 ms (median 162) after the command, against 209–338 ms in WDA's 25–29 fps MJPEG stream. Starting it drops the phone's WDA connections, so live play takes frames from the capture and touches from the ESP32 | Current BLE live path only; Pico USB requires separate live video, with MJPEG/AirPlay candidates |
 | What linear Model 1 sees | 32 frames over 2.3 s: one frame every ~73 ms | Too sparse for trick gestures ([check](JOURNAL.md)); tricks use every 60 Hz frame, as curved v1 does |
 | Shortest gesture the game counts | the board moves at ≥15 ms, not at 10 ms ([length](experiments/LINEAR-LENGTH-20261003.md)) | Known |
-| Pico report → moving trail | One recording offset, shared −23.2 ppm clock speed; reconstructed 60 Hz knots match receipts within 9 µs | Version-2 bundle format verified: 143/300 recordings, 4,212 clips. Operator random review: 8 OK, 2 faults (fast-motion lag and spatial mismatch); investigate before training ([record](experiments/PICO-CORPUS-CORRECTED-20261116.md)) |
+| Pico report → moving trail | Board receipts match knots within 9 µs, but video timing changes by ~17 ms inside a bad recording | One shared clock mapping is unsafe here; fast labels lead the trace by 84 pt. Source starts and decoder geometry also lose accuracy; bundle held ([causes](experiments/PICO-LABEL-CAUSE-20261116.md)) |
 | Finger trail on screen | fades to half in ~92 ms, gone by ~194 ms (branch record EXEC-TRANSFER-20261013); on your filmed kickflip, visible by eye for ~130–150 ms | Known, rough |
 | **Kickflip outcome tolerance** | timing: landed 19/19 with pop→flick starts 322–429 ms apart (you: ~205 ms) and ~100 ms jitter ([kickflip](experiments/KICKFLIP-REPEATABILITY-20261009.md)). Position, with the pop and flick moved a fixed distance: landed 10/10 at 0, 8/10 at 2% of the screen, 1/9 at 5%, 0/10 at 10% ([tolerance](experiments/KICKFLIP-TOLERANCE-20261015.md)) | Timing tolerance is wide. **Position must be within ~2% of the screen**: the bar for labels, Model 1 and the hand |
 ## Models: what goes in, what comes out
@@ -52,8 +52,8 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   of at least 40 ms. On 78 test gestures: 99% on time at both ends; 90%
   also within 5% of the screen everywhere, but only 37% within the kickflip's
   2% ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
-- **Pico-labelled data** (16 Nov): **143/300 recordings → 4,212 clips at 64×144** in a corrected version-2 bundle; 157 explicit refusals. Originals/checkpoints unchanged.
-  Source hashes, 346 checks and CPU loading pass; operator random review found 2 faults in 10. Next: inspect those native frames before training ([record](experiments/PICO-CORPUS-CORRECTED-20261116.md)).
+- **Pico-labelled data** (16 Nov): 143/300 recordings → 4,212 clips at 64×144; format verified, **not ready for training**. Originals/checkpoints unchanged.
+  Three-agent diagnosis: unstable timing, discarded source gesture starts and a decoder too restrictive for short paths. Next: source-to-decoder recovery and clock stability checks ([causes](experiments/PICO-LABEL-CAUSE-20261116.md)).
 - **Model 2 timed policy v4** (superseded): one whole plan per routine; kickflips 0/15.
 - **Model 2 chunked v1** (`chunk_policy.py`, built 2026-10-29): CNN per 6-frame chunk at
   104×224 plus its touch states, causal transformer over ≤300 chunks, 1.39M parameters;
