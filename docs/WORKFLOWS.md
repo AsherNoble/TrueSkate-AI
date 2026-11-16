@@ -254,3 +254,8 @@ decoded frame counts and label/frame content hashes. Loading, expansion, upload 
 checkpoint resume verify that identity. Old labels and bundles remain ordinary
 readable JSON/NumPy files for inspection; corrected training rejects them. This
 workflow performs no collection, phone actions, upload or paid training.
+
+`scripts/model1/pico_review_clips.py` reads the corrected label roots, checks source
+video identity and uses the same contact-aware admission and unrounded frame times
+as training. `--legacy-inspection` explicitly permits old labels for review only.
+Review exports are marked review-only; no viewer run admits a training bundle.

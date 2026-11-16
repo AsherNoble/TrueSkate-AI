@@ -278,3 +278,28 @@ def test_separate_plans_without_an_executed_lift_are_ambiguous():
     second=dict(finger=0,onset_ms=125.,times_ms=[0.,20.],xs=[.7,.8],ys=[.4,.4])
     meta=production_meta([first,second])
     with pytest.raises(ValueError,match='distinct executed lift'):reconstruct(meta)
+
+
+def test_review_export_preserves_native_times_and_training_coordinates(tmp_path,monkeypatch):
+    import importlib.util
+    import sys
+    path=Path(__file__).resolve().parents[1]/'scripts/model1/pico_review_clips.py'
+    spec=importlib.util.spec_from_file_location('corrected_pico_review',path)
+    reviewer=importlib.util.module_from_spec(spec);spec.loader.exec_module(reviewer)
+    store=write_bundle(tmp_path/'fixture');source=tmp_path/'soak';source.mkdir()
+    video=source/'segment.mp4';video.write_bytes(b'synthetic native video fixture')
+    with np.load(store/'labels/r.npz') as d:payload={k:d[k] for k in d.files}
+    payload['source_video_identity']=np.array(pc.file_hash(video))
+    np.savez(source/'segment.labels.npz',**payload)
+    def export(command,**kwargs):Path(command[-1]).write_bytes(b'synthetic review clip')
+    monkeypatch.setattr(reviewer.subprocess,'run',export)
+    monkeypatch.setattr(sys,'argv',['pico_review_clips',str(source),'--out',str(tmp_path/'review'),'--count','1'])
+    reviewer.main()
+    meta=json.loads(next((tmp_path/'review').glob('recordings/*/*/meta.json')).read_text())
+    states,pts,contacts,_=pc.read_labels(source/'segment.labels.npz')
+    start=meta['source_start_frame'];expected=pc.clip_meta(states,pts,start,recording=meta['recording'])
+    assert meta['strokes'][0]['times_ms']==expected['strokes'][0]['times_ms']
+    target=pc.targets(meta,states[start:start+120])
+    assert np.array_equal(np.asarray(meta['strokes'][0]['command_points']),target['xy'][target['mask']])
+    assert meta['run_kind']=='pico-corrected-review'
+    assert json.loads(next((tmp_path/'review').glob('recordings/*/admission.json')).read_text())['review_only']
