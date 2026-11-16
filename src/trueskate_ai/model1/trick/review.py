@@ -108,12 +108,14 @@ def review_manifest(root, *, count: int = DEFAULT_COUNT, reselect: bool = False)
     return manifest, folders
 
 
-def save_report(root, exported) -> Path:
+def save_report(root, exported, *, partial=False) -> Path:
     """Check an exported review against the pick and keep it in the run's review folder."""
     root = Path(root)
-    check_report(load_selection(root), exported)
+    check_report(load_selection(root), exported, allow_partial=partial)
+    if partial:
+        exported = dict(exported, partial=True)
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    path = root/"review"/f"report-{stamp}.json"
+    path = root/"review"/f"{'partial-report' if partial else 'report'}-{stamp}.json"
     save_json(path, exported)
     return path
 
@@ -143,14 +145,15 @@ def serve(root, *, count: int = DEFAULT_COUNT, reselect: bool = False, port: int
                 self.wfile.write(data)
 
             def do_POST(self):
-                if urlparse(self.path).path != "/export" or saved:
+                if urlparse(self.path).path not in ("/export", "/export-partial") or saved:
                     self.send_error(404)
                     return
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
                     if not 0 < length <= MAX_REPORT_BYTES:
                         raise ValueError("the report is missing or too large")
-                    path = save_report(root, json.loads(self.rfile.read(length)))
+                    path = save_report(root, json.loads(self.rfile.read(length)),
+                                       partial=urlparse(self.path).path == "/export-partial")
                 except (ValueError, OSError) as exc:  # a malformed report is a ValueError too
                     self.reply(400, dict(error=str(exc)))
                     return
@@ -250,7 +253,7 @@ def record_verdicts(root, codes: str, *, replace: bool = False) -> int:
     return _write_verdicts(root, selection, checked, replace=replace, source="codes")
 
 
-def check_report(selection: dict, exported) -> list[tuple[str, str, str]]:
+def check_report(selection: dict, exported, *, allow_partial=False) -> list[tuple[str, str, str]]:
     """(code, verdict, reason) rows of an exported review: the whole pick, with what was seen for every Fault or Unsure."""
     if not isinstance(exported, dict) or not isinstance(exported.get("clips"), list):
         raise ValueError("not an exported spot-check review")
@@ -270,9 +273,11 @@ def check_report(selection: dict, exported) -> list[tuple[str, str, str]]:
             raise ValueError(f"clip {key} needs what was seen")
         judged[key] = (key, code, reason)
     missing = [key for key in rows if key not in judged]
-    if missing:
+    if not judged:
+        raise ValueError("the report contains no reviewed clips")
+    if missing and not allow_partial:
         raise ValueError(f"the report misses clip(s) {' '.join(missing)}")
-    return [judged[key] for key in rows]
+    return [judged[key] for key in rows if key in judged]
 
 
 def import_report(root, report, *, replace: bool = False) -> int:
