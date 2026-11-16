@@ -105,7 +105,7 @@ def review_manifest(root, *, count: int = DEFAULT_COUNT, reselect: bool = False)
         gestures = [{k: s[k] for k in ("family", "onset_s", "release_s", "times_ms", "command_points")}
                    for s in meta["strokes"]]
         samples.append(dict(id=identity, code=row["code"], recording=row["recording"], run=row["run"],
-                            quality_status=meta.get("quality_status"), frame_states=meta.get("frame_states"), run_kind=meta.get("run_kind"), park=meta.get("park"), device=meta.get("device"),
+                            frame_valid=meta.get("frame_valid"), quality_status=meta.get("quality_status"), frame_states=meta.get("frame_states"), run_kind=meta.get("run_kind"), park=meta.get("park"), device=meta.get("device"),
                             clock_rate=meta["clock_rate"], frame_times_s=meta["frame_times_s"], strokes=gestures))
     manifest = dict(experiment=EXPERIMENT, sha256=selection["sha256"], ring_pt=RING_PT, samples=samples)
     return manifest, folders

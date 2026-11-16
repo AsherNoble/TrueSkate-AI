@@ -93,9 +93,9 @@ def observations(offsets=None):
 def test_motion_fit_rejects_contradictions_static_tracks_and_poor_coverage():
     assert ma.fit_motion_offset(observations(),duration_s=30)['ok']
     for rows in [observations(lambda g,j:.76 if j%2 else .84),
-                 observations(lambda g,j:.8 if g<5 else .9)]:
+                 observations(lambda g,j:.8 if g%2 else .9)]:
         f=ma.fit_motion_offset(rows,duration_s=30)
-        assert not f['ok'] and f['rejected_observations']
+        assert not f['ok'] and f['reason'] != 'ok'
     rows=observations()
     for r in rows:r['board_s']=r['gesture']*3+.2
     assert not ma.fit_motion_offset(rows,duration_s=30)['ok']
@@ -113,11 +113,18 @@ def write_bundle(root, split='train'):
     root.mkdir();(root/'frames').mkdir();(root/'labels').mkdir()
     m=production_meta([hold()]);pts=np.arange(150)/60;s=ma.aligned_states(m,pts,0,0);kt,ks,c,_=reconstruct(m)
     np.savez_compressed(root/'frames/r.npz',frames=np.zeros((150,pc.IMAGE_HEIGHT,pc.IMAGE_WIDTH,3),np.uint8))
-    np.savez_compressed(root/'labels/r.npz',states=s,video_s=pts,contacts=c,knot_video_s=kt,knot_states=ks,timing_uncertainty_s=0.,
+    from trueskate_ai.collection import pico_timing as timing
+    mapping=dict(ok=True,alignment_version=timing.VERSION,drift=0.,excluded_intervals=[],regions=[
+        dict(id=0,offset_s=0.,board_start_s=0.,board_end_s=float(kt[-1]),video_start_s=0.,video_end_s=float(kt[-1]),
+             anchor_gestures=[1,2,3,4,5,6,7,8],empirical_error=dict(gestures=8,observations=24,p90_s=0.,max_s=0.))])
+    spatial=dict(method='independent-native-edge-v1',source_video_identity='b'*64,measurements=[dict(region=0,gesture=10+j%2,
+        frame=j,video_s=j/60,spatial_error_normalized=0.,timing_error_s=0.,speed_normalized_s=100.) for j in range(4)])
+    payload=timing.mapped_payload(kt,ks,c,pts,mapping,spatial_evidence=spatial)
+    np.savez_compressed(root/'labels/r.npz',**payload,
                         target_version='complete-source-v1',decoder_version='pico-path-v1',trajectory_version=VERSION,
                         sampler_version=SAMPLER,alignment_method=METHOD,source_identity='a'*64,source_video_identity='b'*64)
     provenance=pc.read_labels(root/'labels/r.npz')[-1]
-    entry=dict(recording='r',split=split,starts=pc.admitted_starts(s,pts,c,(kt,ks,c),0.)[0],frames='frames/r.npz',labels='labels/r.npz',
+    entry=dict(recording='r',split=split,starts=pc.admitted_starts(s,pts,c,*pc.source_labels(root/'labels/r.npz'))[0],frames='frames/r.npz',labels='labels/r.npz',
                provenance=provenance,labels_sha256=pc.file_hash(root/'labels/r.npz'),frames_sha256=pc.frame_hash(root/'frames/r.npz')[0])
     (root/'bundle.json').write_text(json.dumps(dict(kind=pc.KIND,version=pc.VERSION,stride=60,
         image_height=pc.IMAGE_HEIGHT,image_width=pc.IMAGE_WIDTH,recordings=[entry])))
@@ -132,12 +139,12 @@ def test_bundle_expand_cpu_loader_and_label_tamper(tmp_path):
     assert item['video'].shape==(120,3,pc.IMAGE_HEIGHT,pc.IMAGE_WIDTH)
     with np.load(local/'labels/r.npz') as d:data={k:d[k] for k in d.files}
     data['states'][10,0,1]=.8;np.savez(local/'labels/r.npz',**data)
-    with pytest.raises(ValueError,match='changed label'):pc.bundle_hash(local)
+    with pytest.raises(ValueError,match='changed label|mapping-derived'):pc.bundle_hash(local)
     with pytest.raises(ValueError):pc.PicoClipDataset(local,'train')
     index=json.loads((local/'bundle.json').read_text())
     index['recordings'][0]['labels_sha256']=pc.file_hash(local/'labels/r.npz')
     (local/'bundle.json').write_text(json.dumps(index))
-    with pytest.raises(ValueError,match='admission changed'): pc.bundle_hash(local)
+    with pytest.raises(ValueError,match='mapping-derived|admission changed'): pc.bundle_hash(local)
     assert pc.file_hash(local/'bundle.json')!=identity
 
 
@@ -158,6 +165,8 @@ def test_checkpoint_resume_binds_corrected_bundle_identity(tmp_path):
     second=dict(index['recordings'][0],recording='other',split='validation',labels='labels/other.npz')
     with np.load(root/'labels/r.npz') as d:payload={k:d[k] for k in d.files}
     payload['source_video_identity']=np.array('c'*64)
+    spatial=json.loads(str(payload['spatial_evidence_json']));spatial['source_video_identity']='c'*64
+    payload['spatial_evidence_json']=json.dumps(spatial)
     np.savez(root/second['labels'],**payload)
     second['provenance']=pc.read_labels(root/second['labels'])[-1]
     second['labels_sha256']=pc.file_hash(root/second['labels'])
@@ -217,7 +226,9 @@ def test_normal_bundle_builder_decodes_exact_counts_and_rejects_source_markers(t
     subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i',
                     f'color=c=black:s={pc.IMAGE_WIDTH}x{pc.IMAGE_HEIGHT}:r=60',
                     '-frames:v','151','-c:v','libx264','-threads','1',str(video)],check=True)
-    payload['source_video_identity']=np.array(pc.file_hash(video));np.savez(label,**payload)
+    payload['source_video_identity']=np.array(pc.file_hash(video))
+    spatial=json.loads(str(payload['spatial_evidence_json']));spatial['source_video_identity']=pc.file_hash(video)
+    payload['spatial_evidence_json']=json.dumps(spatial);np.savez(label,**payload)
     out=tmp_path/'out';(out/'frames').mkdir(parents=True);(out/'labels').mkdir()
     # More decoded frames than timestamps is also a mismatch, never truncate it.
     with pytest.raises(ValueError,match='decoded frames'):builder.one((label,out,60,False))
@@ -254,7 +265,7 @@ def test_cold_onset_initialization_writes_only_new_run_and_no_failed_labels(tmp_
 def test_eight_of_fifteen_agreeing_gestures_cannot_discard_the_rest():
     rows=[]
     for g in range(15):
-        offset=.8 if g<8 else .9
+        offset=.8 if g%2==0 else .9
         for j in range(3):
             video=1+g*2+j/60
             rows.append(dict(gesture=g,video_s=video,board_s=video-offset,offset_s=offset))
@@ -292,6 +303,8 @@ def test_review_export_preserves_native_times_and_training_coordinates(tmp_path,
     video=source/'segment.mp4';video.write_bytes(b'synthetic native video fixture')
     with np.load(store/'labels/r.npz') as d:payload={k:d[k] for k in d.files}
     payload['source_video_identity']=np.array(pc.file_hash(video))
+    spatial=json.loads(str(payload['spatial_evidence_json']));spatial['source_video_identity']=pc.file_hash(video)
+    payload['spatial_evidence_json']=json.dumps(spatial)
     np.savez(source/'segment.labels.npz',**payload)
     def export(command,**kwargs):Path(command[-1]).write_bytes(b'synthetic review clip')
     monkeypatch.setattr(reviewer.subprocess,'run',export)

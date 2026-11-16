@@ -90,66 +90,9 @@ def moving_tip(score, times, xy, centre, *, radius=.080):
 
 
 def fit_motion_offset(observations, *, min_gestures=8, duration_s=None, drift=0.):
-    """Admit moving tracks, then one offset with explicit observation/coverage gates."""
-    groups = {}
-    rejected = []
-    for i, row in enumerate(observations):
-        if not np.isfinite([row.get(k, np.nan) for k in ('offset_s','video_s','board_s')]).all():
-            return dict(ok=False, reason='non-finite or missing observation evidence', gestures=0)
-        groups.setdefault(row['gesture'], []).append((i, row))
-    contradictions = []
-    tracks = []
-    track_diagnostics = []
-    eligible = 0
-    for gesture, members in groups.items():
-        rows = sorted([r for _, r in members], key=lambda r:r['video_s'])
-        vt = np.array([r['video_s'] for r in rows]); bt = np.array([r['board_s'] for r in rows])
-        offsets = np.array([r['offset_s'] for r in rows]); median = float(np.median(offsets))
-        span = vt[-1]-vt[0]
-        eligible += int(len(rows)>=3 and len(set(vt))>=3 and span >= 2/60-.002)
-        track_diagnostics.append(dict(gesture=gesture, observations=len(rows), span_s=float(span),
-            progression_ratio=float((bt[-1]-bt[0])*(1+drift)/span) if span else None,
-            p90_observation_residual_ms=float(np.percentile(np.abs(offsets-median),90)*1000)))
-        valid = (len(rows) >= 3 and len(set(vt)) >= 3 and span >= 2/60-.002
-                 and np.all(np.diff(vt)>0) and np.all(np.diff(bt)>0)
-                 and abs((bt[-1]-bt[0])*(1+drift)/max(span,1e-9)-1) <= .20
-                 and np.percentile(np.abs(offsets-median),90) <= .015)
-        # A coherent moving track is evidence against the clock, even when its
-        # scatter would otherwise make it disappear from the offset fit.
-        if len(rows) >= 6 and np.all(np.diff(bt)>0) and np.all(np.diff(vt)>0):
-            half = len(rows)//2
-            early, late = offsets[:half], offsets[half:]
-            jump = abs(np.median(early)-np.median(late))
-            noise = max(np.ptp(early),np.ptp(late))
-            if jump > .010 and jump > noise:
-                contradictions.append(dict(gesture=gesture,jump_ms=float(jump*1000)))
-        if valid: tracks.append((gesture, median, members))
-        else: rejected.extend(dict(observation=i, reason='track consistency/progression') for i,_ in members)
-    medians = np.array([v for _,v,_ in tracks])
-    offset = float(np.median(medians)) if len(medians) else 0.
-    keep = np.abs(medians-offset) <= .025
-    retained = [t for t,k in zip(tracks,keep) if k]
-    for track,k in zip(tracks,keep):
-        if not k: rejected.extend(dict(observation=i, reason='25ms gesture outlier') for i,_ in track[2])
-    offset = float(np.median([v for _,v,_ in retained])) if retained else offset
-    scatter = float(np.percentile([abs(v-offset) for _,v,_ in retained],90)*1000) if retained else None
-    covered = sorted(set(min(2,int(r['video_s']/duration_s*3)) for _,_,members in retained
-                         for _,r in members)) if duration_s and duration_s > 0 else []
-    fraction = len(retained)/max(1,eligible)
-    ok = (len(retained)>=min_gestures and fraction>=.8 and scatter<=15 and covered==[0,1,2])
-    reason = ('too few agreeing moving gestures' if len(retained)<min_gestures else
-              'fewer than 80% retained anchor gestures' if fraction<.8 else
-              'between-gesture residual exceeds 15ms' if scatter>15 else
-              'missing recording-third coverage' if covered!=[0,1,2] else 'ok')
-    uncertainty = max((abs(r['offset_s']-offset) for _,_,members in retained for _,r in members), default=0.)
-    if contradictions:
-        ok, reason = False, 'coherent within-gesture clock change'
-    if len(retained) >= min_gestures and np.ptp([v for _,v,_ in retained]) > .010:
-        ok, reason = False, 'incompatible recording anchor offsets'
-    return dict(ok=bool(ok), reason=reason, timing_uncertainty_s=float(uncertainty), contradictory_tracks=contradictions, eligible_gestures=eligible, track_diagnostics=track_diagnostics,
-                offset_s=offset, gestures=len(retained), observed_gestures=len(groups),
-                retained_fraction=fraction, p90_gesture_residual_ms=scatter,
-                observations=len(observations), rejected_observations=rejected, coverage_thirds=covered)
+    """Automatic one/two-region recording mapping, retaining the pooled drift."""
+    from .pico_timing import fit_regions
+    return fit_regions(observations, min_gestures=min_gestures, duration_s=duration_s, drift=drift)
 
 
 def aligned_states(meta, pts, offset, drift):

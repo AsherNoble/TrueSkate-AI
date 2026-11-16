@@ -301,7 +301,8 @@ function draw(){
  const s=sample(),t=s.frame_times_s[frame],rings=$('rings').children;
  let active=-1;
  s.strokes.forEach((st,k)=>{
-  const state=s.frame_states?.[frame];
+  const supported=s.frame_valid?.[frame]!==false;
+  const state=supported?s.frame_states?.[frame]:[0,0,0];
   const p=state?(state[0]&&t>=st.onset_s&&t<st.release_s?state.slice(1):null):point(st,t,s.clock_rate),ring=rings[k];if(!ring)return;
   if(p){active=k;ring.setAttribute('cx',p[0]*W);ring.setAttribute('cy',p[1]*H)}
   ring.setAttribute('visibility',p&&ui.rings?'visible':'hidden');

@@ -28,8 +28,9 @@ from trueskate_ai.model1.trick.contract import FRAME_COUNT, MAX_GESTURES
 from trueskate_ai.model1.trick.dataset import EVENT_SIGMA_S, IMAGE_HEIGHT, IMAGE_WIDTH, SPLITS, MARKERS
 
 KIND = "pico-model1-bundle"
-VERSION = 3
+VERSION = 4
 from trueskate_ai.collection.pico_trajectory import VERSION as TRAJECTORY, SAMPLER, METHOD
+from trueskate_ai.collection import pico_timing as timing
 EDGE = 5                  # frames clear of any touch at both ends of a clip
 MAX_FRAME_GAP_S = .05     # the trick contract's longest allowed frame gap
 FAMILY = "random"         # scorer strata label; Pico gestures are not trick families
@@ -163,7 +164,7 @@ def validate_contacts(contacts):
 
 def read_labels(path):
     with np.load(path, allow_pickle=False) as d:
-        expected = dict(target_version='complete-source-v1', decoder_version='pico-path-v1', trajectory_version=TRAJECTORY, sampler_version=SAMPLER, alignment_method=METHOD)
+        expected = dict(target_version='complete-source-v1', decoder_version='pico-path-v1', trajectory_version=TRAJECTORY, sampler_version=SAMPLER, alignment_method=METHOD, alignment_version=timing.VERSION)
         if any(k not in d or str(d[k]) != v for k,v in expected.items()):
             raise ValueError('unversioned or incompatible legacy labels')
         for k in ('source_identity','source_video_identity'):
@@ -172,17 +173,72 @@ def read_labels(path):
         states, times, contacts = d['states'], d['video_s'], d['contacts']
         validate_states(states, times); validate_contacts(contacts)
         validate_states(d["knot_states"], d["knot_video_s"])
+        validate_mapping(d)
         source_labels(path)
         return states, times, contacts, {k:str(d[k]) for k in (*expected,'source_identity','source_video_identity')}
+
+
+def validate_mapping(d):
+    mapping = json.loads(str(d['alignment_json']))
+    if mapping.get('alignment_version') != timing.VERSION or not mapping.get('ok'):
+        raise ValueError('unsupported timing mapping')
+    regions = mapping['regions']
+    if not 1 <= len(regions) <= 2 or [r['id'] for r in regions] != list(range(len(regions))):
+        raise ValueError('invalid timing regions')
+    drift = mapping['drift']
+    if not np.isfinite(drift) or 1+drift <= 0: raise ValueError('invalid timing drift')
+    for i,r in enumerate(regions):
+        bounds=[r[k] for k in ('board_start_s','board_end_s','video_start_s','video_end_s','offset_s')]
+        e=r['empirical_error']
+        if (not np.isfinite(bounds).all() or bounds[0]>=bounds[1] or bounds[2]>=bounds[3]
+                or len(set(r['anchor_gestures']))<4 or e['gestures']!=len(set(r['anchor_gestures']))
+                or e['observations']<3*e['gestures'] or not 0<=e['p90_s']<=e['max_s']
+                or not np.isfinite(e['max_s'])
+                or not np.allclose(np.array(bounds[:2])*(1+drift)+bounds[4],bounds[2:4],rtol=0,atol=1e-9)):
+            raise ValueError('invalid timing region evidence')
+        if i and (regions[i-1]['board_end_s']>=bounds[0] or regions[i-1]['video_end_s']>=bounds[2]):
+            raise ValueError('nonmonotonic timing regions')
+    validate_states(d['source_states'],d['source_board_s']);validate_contacts(d['source_contacts'])
+    # Reconstruct every derived field from the retained source/mapping. Masks cannot
+    # be changed independently to smuggle unsupported frames into training.
+    expected=timing.mapped_payload(d['source_board_s'],d['source_states'],d['source_contacts'],d['video_s'],mapping)
+    for key in ('states','frame_valid','frame_region','knot_video_s','knot_states','knot_region','contacts','excluded_contacts'):
+        if key not in d or d[key].shape!=np.asarray(expected[key]).shape or not np.array_equal(d[key],expected[key]):
+            raise ValueError('timing mapping-derived contents changed: '+key)
+    spatial=json.loads(str(d['spatial_evidence_json']))
+    if spatial:
+        if spatial.get('source_video_identity')!=str(d['source_video_identity']):
+            raise ValueError('independent evidence video identity mismatch')
+        for row in spatial.get('measurements',[]):
+            frame=row['frame'];region=row['region']
+            if (type(frame) is not int or frame<0 or frame>=len(d['video_s']) or region not in range(len(regions))
+                    or not np.isclose(row['video_s'],d['video_s'][frame],rtol=0,atol=1e-6)
+                    or not regions[region]['video_start_s']<=row['video_s']<=regions[region]['video_end_s']):
+                raise ValueError('independent evidence frame outside timing support')
+    return mapping
 
 
 def source_labels(path):
     with np.load(path,allow_pickle=False) as d:
         source = (d['knot_video_s'], d['knot_states'], d['contacts'])
-        uncertainty = float(d['timing_uncertainty_s'])
-    if not np.isfinite(uncertainty) or uncertainty < 0:
-        raise ValueError('invalid timing uncertainty')
-    return source, uncertainty
+        evidence = dict(mapping=json.loads(str(d['alignment_json'])),
+                        spatial=json.loads(str(d['spatial_evidence_json'])),
+                        frame_valid=d['frame_valid'], frame_region=d['frame_region'])
+    return source, evidence
+
+
+def region_error(evidence, region_id):
+    region=evidence['mapping']['regions'][region_id]
+    spatial=evidence['spatial']
+    if not spatial or spatial.get('method')!='independent-native-edge-v1': return None
+    rows=[r for r in spatial.get('measurements',[]) if r['region']==region_id]
+    if len(rows)<3 or len(set(r['gesture'] for r in rows))<2: return None
+    anchors={g for q in evidence['mapping']['regions'] for g in q['anchor_gestures']}
+    if any(r['gesture'] in anchors for r in rows): return None
+    values=np.array([[r['spatial_error_normalized'],r['timing_error_s'],r['speed_normalized_s']] for r in rows])
+    if not np.isfinite(values).all() or (values<0).any(): return None
+    return dict(timing_s=max(region['empirical_error']['max_s'],float(values[:,1].max())),
+                spatial=float(values[:,0].max()), speed_limit=float(values[:,2].max()))
 
 
 def clip_quality(meta, states, uncertainty):
@@ -196,7 +252,11 @@ def clip_quality(meta, states, uncertainty):
     for row,guess in zip(meta['strokes'],guesses):
         t=np.array(row['times_ms'])/1000; xy=np.array(row['command_points'])
         speed=np.linalg.norm(np.diff(xy,axis=0),axis=1)/np.diff(t)
-        if speed.max(initial=0)*uncertainty>.02: return 'timing uncertainty exceeds 2% position'
+        if isinstance(uncertainty,dict):
+            if speed.max(initial=0)>uncertainty['speed_limit']: return 'speed exceeds independent spatial evidence'
+            error=speed.max(initial=0)*uncertainty['timing_s']+uncertainty['spatial']
+        else: error=speed.max(initial=0)*uncertainty
+        if error>.02: return 'timing uncertainty exceeds 2% position'
         at=np.unique(np.r_[t,np.array(guess['times_ms'])/1000])
         expected=np.column_stack([np.interp(at,t,xy[:,axis]) for axis in (0,1)])
         actual=np.column_stack([np.interp(at,np.array(guess['times_ms'])/1000,
@@ -211,8 +271,19 @@ def admitted_starts(states,times,contacts,source,uncertainty,*,stride=60):
     starts=clip_starts(states,times,contacts=contacts,stride=stride)
     accepted,rejected=[],[]
     for start in starts:
+        error=uncertainty
+        if isinstance(uncertainty,dict):
+            window=slice(start,start+FRAME_COUNT)
+            ids=uncertainty['frame_region'][window]
+            if not uncertainty['frame_valid'][window].all() or len(set(ids))!=1 or ids[0]<0:
+                rejected.append(dict(start=start,reason='unsupported timing region or crossing contact'))
+                continue
+            error=region_error(uncertainty,int(ids[0]))
+            if error is None:
+                rejected.append(dict(start=start,reason='missing independent spatial/timing evidence'))
+                continue
         meta=clip_meta(states,times,start,recording='admission',source=source)
-        reason=clip_quality(meta,states[start:start+FRAME_COUNT],uncertainty)
+        reason=clip_quality(meta,states[start:start+FRAME_COUNT],error)
         if reason: rejected.append(dict(start=start,reason=reason))
         else: accepted.append(start)
     return accepted,rejected

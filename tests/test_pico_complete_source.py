@@ -42,6 +42,6 @@ def test_coherent_contradiction_vetoes_recording():
     assert fit['contradictory_tracks']
 
 
-def test_between_gesture_clock_shift_refused():
+def test_between_gesture_clock_shift_recovered():
     fit=ma.fit_motion_offset(observations(lambda g,j:.12 if g<5 else .137),duration_s=30)
-    assert not fit['ok']
+    assert fit['ok'] and len(fit['regions'])==2

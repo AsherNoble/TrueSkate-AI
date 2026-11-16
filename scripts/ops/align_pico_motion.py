@@ -8,15 +8,16 @@ import cv2
 import numpy as np
 from trueskate_ai.collection import pico_labels as pl
 from trueskate_ai.collection import pico_motion_alignment as ma
+from trueskate_ai.collection import pico_timing as timing
 from trueskate_ai.collection.pico_trajectory import reconstruct, VERSION, SAMPLER, METHOD
 from trueskate_ai.model1.curved.capture import file_sha256
 
 
-def align(segment, out, drift):
+def align(segment, out, drift, independent_edges=None):
     segment, out = Path(segment), Path(out)
     out.mkdir(parents=True, exist_ok=False)
     try:
-        return _align(segment, out, drift)
+        return _align(segment, out, drift, independent_edges)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
         # An incomplete output can never be mistaken for usable labels.
         (out/'labels.npz').unlink(missing_ok=True)
@@ -45,7 +46,7 @@ def initial_onsets(meta, video, pts):
     return dict(frames=len(pts),samples=samples)
 
 
-def _align(segment, out, drift):
+def _align(segment, out, drift, independent_edges=None):
     meta = json.loads(segment.read_text())
     seconds, states, contacts, reconstruction = reconstruct(meta)
     video = segment.with_suffix('.mp4')
@@ -95,17 +96,20 @@ def _align(segment, out, drift):
     finally:
         cap.release()
     if i != len(pts):raise ValueError('decoded frame-count mismatch')
-    fit=ma.fit_motion_offset(observations, duration_s=float(pts[-1]), drift=drift)
+    spatial=json.loads(Path(independent_edges).read_text()) if independent_edges else None
+    if spatial and spatial.get('source_video_identity')!=file_sha256(video):
+        raise ValueError('independent edge evidence belongs to another video')
+    withheld=set(r['gesture'] for r in spatial['measurements']) if spatial else set()
+    fitting=[r for r in observations if r['gesture'] not in withheld]
+    fit=ma.fit_motion_offset(fitting, duration_s=float(pts[-1]), drift=drift)
     report=dict(source=str(segment),method=METHOD, reconstruction=reconstruction,drift=drift,
                 old_offset_s=old['offset_s'],initial_exact_offset_s=initial,fit=fit,observations=observations,
-                position_sampling=SAMPLER)
+                position_sampling=SAMPLER, withheld_gestures=sorted(withheld), independent_edges=spatial)
     if fit['ok']:
         report['advance_ms']=(initial-fit['offset_s'])*1000
-        np.savez_compressed(out/'labels.npz',video_s=pts,
-            states=ma.aligned_states(meta,pts,fit['offset_s'],drift),
-            knot_video_s=seconds*(1+drift)+fit['offset_s'], knot_states=states,
-            timing_uncertainty_s=fit['timing_uncertainty_s'], target_version='complete-source-v1', decoder_version='pico-path-v1',
-            contacts=np.column_stack([contacts[:,0], contacts[:,1:]*(1+drift)+fit['offset_s']]),
+        payload=timing.mapped_payload(seconds,states,contacts,pts,fit,spatial_evidence=spatial)
+        np.savez_compressed(out/'labels.npz',**payload,
+            target_version='complete-source-v1', decoder_version='pico-path-v1',
             trajectory_version=VERSION, sampler_version=SAMPLER, alignment_method=METHOD,
             source_identity=file_sha256(segment), source_video_identity=file_sha256(video))
     (out/'alignment.json').write_text(json.dumps(report,indent=2)+'\n')
@@ -117,4 +121,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('segment',type=Path);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--drift-ppm',type=float,required=True)
-    a=p.parse_args();raise SystemExit(0 if align(a.segment,a.out,a.drift_ppm/1e6) else 1)
+    p.add_argument('--independent-edges',type=Path,help='native-edge evidence; its whole gestures are withheld from fitting')
+    a=p.parse_args();raise SystemExit(0 if align(a.segment,a.out,a.drift_ppm/1e6,a.independent_edges) else 1)
