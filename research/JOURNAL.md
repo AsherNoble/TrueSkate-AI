@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-17 — Moving optical head proxy is about 100 ms late (PICO-TRACE-DELAY-20261117)
+- **Ran:** all 14,262 camera frames, 64 LED-spill/receipt matches, all 30 gesture onsets, 12 straight centre crossings, threshold/position sensitivity and early→late reference check.
+- **Result:** 4.166611 ms/frame; late LED edges predicted within 4.99 ms. Brightest-patch proxy 85–123 ms (position/persistence sensitivity 77–144); moving first glow 69–90 ms, taps 110–173 ms depending threshold. No physical-finger or exact head-delay claim.
+- **Decision:** use saved paired native movie to resolve capture timing/head geometry next; no universal shift, admission relaxation, labels or training. [Measurement](experiments/PICO-OPTICAL-MEASUREMENT-20261117.md).
+
 ## 2026-11-17 — Moving optical retry delivered in full (PICO-TRACE-DELAY-20261117)
 - **Ran:** fresh camera-confirmed 30-gesture pilot, non-halting SRAM read, receipt matching and full native-video decode.
 - **Result:** 14,750/14,750 reports; all 64 LED edges match successful completions; GPIO 2–9 us after callback. Native 2,135 frames/35.597 s, largest gap 33.334 ms. Cleanup RPC still leaves the attachment.
@@ -170,9 +175,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** Mac-attached Pico isolated Runtime, five12-knot plan shapes×16 repetitions×two queries, production XR validator, backend incapable of report output; normal/diagnostic builds pass.
 - **Result:** maximum indivisible admission516us; moving shapes≤403us. Full packet824us is divisible between bytes. No global ARM/phone downs; saved baseline restored/verified, reservation released.
 - **Decision:** retain750us exploratory guard, not a worst-case bound. Independent UART transport and phone/video qualification remain next. [Record](experiments/PICO-ADMISSION-COST-20261106.md).
-
-## 2026-11-06 — Offline replanning loop exposes replies and source-clock bounds (PICO-MODEL2-LOOP-20261106)
-
-- **Ran:** actual Runtime/XR-profile synthetic warmup, six overlapping replans, two-finger/spin, rejected-path/watchdog/lift and uncertainty cases; full replies + monotonic revision/source bounds added.287 related checks pass.
-- **Result:** admitted future remains separate from actual history; rejection neither rewrites it nor renews lease. Lower-bound source accepted where old point stamp is future/rejected; source-age includes full clock width. No inferred physical clock/latency profile.
-- **Decision:** keep isolated glue prerequisites; coordinator/live calibration and independent physical transport still required. No model/checkpoint/device changes. [Record](experiments/PICO-MODEL2-LOOP-20261106.md).

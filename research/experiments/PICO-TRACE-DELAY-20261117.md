@@ -3,7 +3,7 @@
 Question: how long after a known input position does the XR show the trace there?
 Result: two visible-onset windows are approximately 126–147 ms and 84–105 ms after successful Pico USB completion; n=2, not a universal delay.
 Decision: camera method is usable; no label shifts from two stationary taps. Native export recovered; stopped Pico clock repaired and guarded.
-Next step: measure the successful 30-gesture pilot against its original slow-motion camera movie; retain cleanup failure explicitly.
+Next step: connect the measured optical events to the paired native recording; see [moving measurement](PICO-OPTICAL-MEASUREMENT-20261117.md).
 Link: establish the independent delay needed to interpret Model 1 trail labels, then label expert gestures for Model 2.
 
 ## Scope and interpretation
@@ -57,21 +57,11 @@ one delay if measurements vary by event/speed. Collection and training stay off.
 
 ## Connection recovery and live preflight
 
-The operator supplied the XR’s current Wi-Fi address (retained privately, not in
-Git). The tunnel connected; Developer Mode was enabled but no developer image
-was mounted. Mounting it restored the installed WDA runner; Workshop foreground
-and native screenshot were checked. No healthy WDA service was restarted.
-
-The original Pico image answered four pings at 1 Mbaud. A check at the older
-2 Mbaud setting stalled serial access; owned diagnostic processes were stopped.
-The operator reconnected the Debug Probe USB cable. The marker then flashed and
-verified, passed four pings at 1 Mbaud, and completed 757/757 neutral reports
-with zero down reports. Idle SWD readback returned the expected 5,136-byte log
-with version 1, zero edges and no overflow. Stay at the verified 1 Mbaud.
-
-The two-tap `framing3` session reached its explicit camera gate; no automatic
-release. Preserve failures alongside this recovery, rather than attributing all
-earlier failures to firmware.
+The current Wi-Fi address and mounted developer image restored installed WDA;
+no healthy service restart. A 2 Mbaud check stalled the probe; operator USB
+reconnection restored it. Stay at verified 1 Mbaud. Marker flash verified and
+757/757 neutral reports passed. The user released the two-tap framing gate.
+Earlier failed attempts and the exact original flash are preserved.
 
 ## Two-tap framing result
 
@@ -157,4 +147,4 @@ positions (lifts retain the last down position). Callback→GPIO 2–9 us, GPIO
 brackets 1–2 us; submission→callback 51–659 us. Running SRAM reads match, no
 overflow. Native movie fully decodes: 2,135 frames, 35.597 s, largest gap 33.334 ms.
 Exact-UUID cleanup still fails; attachment retained. Rig/laptop evidence `pilot2/`;
-original camera movie pending. No measured moving delay or label shift yet.
+original camera movie measured in the [follow-up](PICO-OPTICAL-MEASUREMENT-20261117.md). No label shift.
