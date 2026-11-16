@@ -2,8 +2,8 @@
 
 Question: fix the alignment audit failures and rebuild existing recordings without changing originals.
 Result: 143 of 300 recordings yield 4,212 clips in a verified version-2 bundle; 157 refused.
-Decision: this bundle is ready for a new Model 1 run; original labels and checkpoints remain unchanged.
-Next step: train a new validation-selected Model 1, then check its expert labels; no paid training started here.
+Decision: format/integrity verified, but the operator found two visual faults; investigate before training.
+Next step: inspect clip 01 fast motion and clip 10 frames 34–36 / 90–96; no paid training started here.
 Link: Model 1 training labels → expert gesture labels → Model 2's Workshop kickflip.
 
 ## Scope and provenance
@@ -114,7 +114,20 @@ upload rejection and checkpoint identity. All source hashes match. CPU loading o
 train and validation yields `[120, 3, 144, 64]` frames and `[120, 2]` position targets;
 no model evaluated the research test partition. Archive/public-safety checks pass.
 
-Recommendation: use this separate bundle for the next Model 1 run, selecting on
-validation. Keep originals and existing checkpoints; do not resume an old bundle's
-checkpoint as though its labels were unchanged. Then check expert kickflip labels
-and replay before expanding collection. Paid work remains a separate action.
+## Operator review follow-up
+
+Random within split: four train, three validation, three test clips. The operator
+marked eight OK and two Fault; this small stratified review is not an overall
+accuracy estimate. [Export](../evidence/PICO-CORPUS-CORRECTED-20261116/random10-report.json),
+[selection](../evidence/PICO-CORPUS-CORRECTED-20261116/random10-selection.json) and
+[draw](../evidence/PICO-CORPUS-CORRECTED-20261116/random10-draw.json) retain the evidence.
+
+- **01**, soak-2/segment-0058, start 559: operator sees the trace lagging well behind
+  the ring on fast motion, especially gesture 1's final segment.
+- **10**, soak-5/segment-0092, start 2845: operator sees a spatial mismatch in
+  frames 34–36 and 90–96; timing appears accurate. Cause not yet independently checked.
+
+Export was validated/imported and the temporary server stopped. Bundle bytes and
+identity remain unchanged. The earlier readiness result establishes engineering
+compatibility, not visual approval. Recommendation: inspect these exact native
+frames before training; do not adjust clocks or paths from the comments alone.

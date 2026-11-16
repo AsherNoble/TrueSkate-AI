@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-16 — Random corrected Pico review exposes two faults (PICO-CORPUS-CORRECTED-20261116)
+- **Ran:** ten random clips, stratified 4 train / 3 validation / 3 test, in the native-frame reviewer; validated/imported the operator export and confirmed server stopped.
+- **Result:** eight OK, two Fault: 01's ring runs ahead on fast motion; 10 has spatial mismatches at frames 34–36 and 90–96 while timing looks accurate. Causes not independently verified yet.
+- **Decision:** retain bundle unchanged; inspect those exact native frames before training. Format/loader checks do not establish visual approval. [Export and mapping](experiments/PICO-CORPUS-CORRECTED-20261116.md#operator-review-follow-up).
+
 ## 2026-11-16 — Corrected Pico training bundle ready (PICO-CORPUS-CORRECTED-20261116)
 - **Ran:** local soak 1–5 rebuild with checked knots/contact admission; ≤4 workers, 346 offline tests and CPU train/validation loading; all 1,038 source file hashes match.
 - **Result:** 143/300 recordings → 4,212 clips; 157 explicit refusals. Max board reconstruction difference 9 µs; version-2 identity binds labels, frames and processing versions. No corpus training or test scoring.
@@ -178,9 +183,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** RAM-only packet-stage + pre-fault deadline observer,0.3s/3s Mac-only all-UP loads;223 related tests and both builds pass.
 - **Result:** two Late faults567/515us past known queued deadlines;639/815us between executor services. Reserve280us/Replace523us stages overlap due time; no watchdog reset.
 - **Decision:** test deadline-aware RX admission, preserving timestamps, CRC/receipt contracts and500us/10ms caps. Saved original restored/verified, ESP retained, lock released. [Record](experiments/PICO-DEADLINE-SERVICE-20261106.md).
-
-## 2026-11-06 — SSH timing-log review narrows Late before same-loop flush (PICO-UART-OVERFLOW-20261106)
-
-- **Ran:** read-only rig USB/reservation inventory and guarded failure timing-log/source review; no ports opened, flashing, service changes or phone actions.
-- **Result:** Pico/WROVER present, no active lock. Fault-cycle feed ends15us before device Late; CDC flush starts247us afterward. Host reply error follows device fault; exact queued deadline/substages absent.
-- **Decision:** investigate receive/admission→executor service gap next on Mac/offline, keeping IRQ effects distinct; same-loop flush is not the initiating operation. No operator reconnection needed. [Timing-log analysis](experiments/PICO-UART-OVERFLOW-20261106.md).
