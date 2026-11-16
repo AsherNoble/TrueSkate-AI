@@ -21,6 +21,14 @@ def summary(evidence, bundle):
             if p.stat().st_size!=info['bytes'] or pc.file_hash(p)!=info['sha256']:
                 raise ValueError(f'source copy differs: {row["recording"]}/{name}')
         verified+=1
+    collection_failures=[]
+    for root in sorted((evidence/'source').glob('soak-*')):
+        for line in (root/'events.jsonl').read_text().splitlines():
+            event=json.loads(line)
+            if event.get('event')=='segment' and not event.get('ok'):
+                error=event.get('error','unknown collection failure')
+                category=next((key for key in ('short video','disarm','foreground','corrupt','timeout','pull','player') if key in error.lower()),'other collection failure')
+                collection_failures.append(dict(recording=f'{root.name}/{event["name"]}',reason=error,category=category))
     rows=[]
     for p in sorted((evidence/'candidate').glob('part-*/results.jsonl')):
         rows.extend(json.loads(line) for line in p.read_text().splitlines())
@@ -30,6 +38,16 @@ def summary(evidence, bundle):
     index=pc.validate_bundle(bundle);identity=pc.bundle_hash(bundle)
     diagnostics=[json.loads(p.read_text()) for p in (evidence/'candidate').glob('part-*/diagnostics/*/*/alignment.json')]
     reconstructed=[d['reconstruction'] for d in diagnostics if 'reconstruction' in d]
+    supplements=[]
+    for d in diagnostics:
+        if 'reconstruction' not in d:
+            try:
+                check=reconstruct(json.loads(Path(d['source']).read_text()))[-1]
+                reconstructed.append(check)
+                supplements.append(dict(source=d['source'],ok=True,**check))
+            except (ValueError,KeyError,TypeError) as exc:
+                supplements.append(dict(source=d['source'],ok=False,reason=str(exc)))
+    (evidence/'reconstruction-supplement.json').write_text(json.dumps(supplements,indent=2)+'\n')
     fitted=[d['fit'] for d in diagnostics if d['fit']['ok']]
     families=Counter();by_split=defaultdict(Counter)
     for entry in index['recordings']:
@@ -68,7 +86,9 @@ def summary(evidence, bundle):
             cpu[split]=dict(recording=entry['recording'],video_shape=list(item['video'].shape),
                             target_shape=list(item['xy'].shape),gesture_count=int(item['count']))
     report=dict(source_verified_recordings=verified,source_recordings=len(inventory),
-        source_failed_collection=sum(not r['passed'] for r in inventory),rebuilt=len(rows),
+        source_failed_collection=sum(not r['passed'] for r in inventory),
+        collection_rejection_reasons=dict(Counter(r['category'] for r in collection_failures)),
+        collection_failed_recordings=collection_failures,rebuilt=len(rows),
         accepted=sum(r['ok'] for r in rows),rejected=sum(not r['ok'] for r in rows),
         rejection_reasons=dict(Counter(r['reason'] for r in rows if not r['ok'])),
         bundle_identity=identity,bundle_version=index['version'],splits=index['counts'],
