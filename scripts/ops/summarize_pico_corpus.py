@@ -28,6 +28,9 @@ def summary(evidence, bundle):
     if {r['recording'] for r in rows}!=expected or len(rows)!=len(expected):
         raise ValueError('rebuild did not account for every passed source recording exactly once')
     index=pc.validate_bundle(bundle);identity=pc.bundle_hash(bundle)
+    diagnostics=[json.loads(p.read_text()) for p in (evidence/'candidate').glob('part-*/diagnostics/*/*/alignment.json')]
+    reconstructed=[d['reconstruction'] for d in diagnostics if 'reconstruction' in d]
+    fitted=[d['fit'] for d in diagnostics if d['fit']['ok']]
     families=Counter();by_split=defaultdict(Counter)
     for entry in index['recordings']:
         recording=entry['recording'];root,name=recording.split('/')
@@ -71,6 +74,12 @@ def summary(evidence, bundle):
         bundle_identity=identity,bundle_version=index['version'],splits=index['counts'],
         target_gesture_occurrences_by_family=dict(families),
         target_families_by_split={s:dict(c) for s,c in by_split.items()},cpu_loading=cpu,
+        reconstruction=dict(checked_recordings=len(reconstructed),
+            max_execution_error_us=max(d['max_execution_error_us'] for d in reconstructed)),
+        alignment=dict(accepted_recordings=len(fitted),
+            p90_gesture_residual_ms_quantiles=np.percentile([f['p90_gesture_residual_ms'] for f in fitted],[0,50,90,100]).tolist(),
+            observations=sum(d['fit'].get('observations',0) for d in diagnostics),
+            rejected_observations=sum(len(d['fit'].get('rejected_observations',[])) for d in diagnostics)),
         training_ready=True,paid_training=False)
     (evidence/'completion.json').write_text(json.dumps(report,indent=2)+'\n')
     return report

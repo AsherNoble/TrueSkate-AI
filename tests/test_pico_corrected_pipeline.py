@@ -18,7 +18,7 @@ def production_meta(gestures, seconds=2.5, reset=False):
     fn=next(n for n in ast.parse(path.read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='transitions')
     ns={'Submission':Submission};exec(compile(ast.Module(body=[fn],type_ignores=[]),str(path),'exec'),ns)
     receipts=[Submission(1,i,receiver_slot_us(0,i),tuple((bool(k.mask>>f&1),k.coords[2*f],k.coords[2*f+1]) for f in range(3))) for i,k in enumerate(knots)]
-    return dict(player=dict(origin_board_us=0,first_tick=0),first_gesture_tick=lead,knot_count=len(knots),
+    return dict(player=dict(origin_board_us=0,first_tick=0,status='passed',submitted=len(receipts),completed=len(receipts)),first_gesture_tick=lead,knot_count=len(knots),
                 gestures=gestures,transitions=ns['transitions'](receipts))
 
 
@@ -52,7 +52,7 @@ def test_generated_families_and_overlapping_fingers_roundtrip(family):
     assert np.allclose(ma.aligned_states(meta,t,0,0),s)
 
 
-@pytest.mark.parametrize('problem',['truncated','duplicate','badstate','missingchange','late','ticks','version'])
+@pytest.mark.parametrize('problem',['truncated','duplicate','badstate','missingchange','late','ticks','version','execution'])
 def test_incomplete_or_ambiguous_evidence_refused(problem):
     m=production_meta([hold()])
     if problem=='truncated':m['transitions'].pop()
@@ -62,6 +62,7 @@ def test_incomplete_or_ambiguous_evidence_refused(problem):
     if problem=='late':m['transitions'][2][0]+=501
     if problem=='ticks':m['gestures'][0]['up_tick']+=1
     if problem=='version':m['trajectory_version']='unknown'
+    if problem=='execution':m['player'].pop('completed')
     with pytest.raises(ValueError):reconstruct(m)
 
 
@@ -199,3 +200,33 @@ def test_rendered_speed_change_bias_reproduction_is_excluded(v0,v1):
     profile=sum(np.exp(-age/.09)*np.exp(-(xs-pos(truth-age))**2/(2*8**2)) for age in np.arange(0,.8,.001))
     profile*=100/profile.max();score=np.exp(-(yy-HEIGHT*.5)**2/(2*8**2))*profile[None,:]
     assert ma.moving_tip(score,t,xy,truth) is None
+
+
+def test_normal_bundle_builder_decodes_exact_counts_and_rejects_source_markers(tmp_path):
+    import importlib.util
+    import subprocess
+    path=Path(__file__).resolve().parents[1]/'scripts/model1/build_pico_bundle.py'
+    spec=importlib.util.spec_from_file_location('corrected_pico_builder',path)
+    builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
+    store=write_bundle(tmp_path/'fixture')
+    source=tmp_path/'soak';source.mkdir();label=source/'segment-1.labels.npz'
+    with np.load(store/'labels/r.npz') as d:payload={k:d[k] for k in d.files}
+    video=source/'segment-1.mp4'
+    subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i',
+                    f'color=c=black:s={pc.IMAGE_WIDTH}x{pc.IMAGE_HEIGHT}:r=60',
+                    '-frames:v','151','-c:v','libx264','-threads','1',str(video)],check=True)
+    payload['source_video_identity']=np.array(pc.file_hash(video));np.savez(label,**payload)
+    out=tmp_path/'out';(out/'frames').mkdir(parents=True);(out/'labels').mkdir()
+    # More decoded frames than timestamps is also a mismatch, never truncate it.
+    with pytest.raises(ValueError,match='decoded frames'):builder.one((label,out,60,False))
+    (source/'.menu').touch()
+    with pytest.raises(ValueError,match='contamination'):builder.one((label,out,60,True))
+
+
+def test_upload_rejects_unversioned_bundle_before_any_cloud_import(tmp_path):
+    import importlib.util
+    path=Path(__file__).resolve().parents[1]/'scripts/model1/train_trick_modal.py'
+    spec=importlib.util.spec_from_file_location('pico_upload_contract',path)
+    wrapper=importlib.util.module_from_spec(spec);spec.loader.exec_module(wrapper)
+    (tmp_path/'bundle.json').write_text(json.dumps(dict(kind=pc.KIND,recordings=[])))
+    with pytest.raises(ValueError,match='legacy'):wrapper.upload_pico(tmp_path)

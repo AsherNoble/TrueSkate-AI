@@ -11,13 +11,13 @@ METHOD = 'constant-speed-moving-trail-v3'
 
 def reconstruct(meta):
     if (not all(k in meta for k in ('player','knot_count','first_gesture_tick','gestures','transitions'))
-            or not all(k in meta['player'] for k in ('origin_board_us','first_tick'))):
+            or not all(k in meta['player'] for k in ('origin_board_us','first_tick','status','submitted','completed'))):
         raise ValueError('missing reconstruction evidence')
     player = meta['player']
     origin, first = player['origin_board_us'], player['first_tick']
     count, lead = meta['knot_count'], meta['first_gesture_tick']
     if (lead not in (0, pg.RESET_TICKS + pg.SETTLE_TICKS) or count <= lead
-            or player.get('status', 'passed') != 'passed'
+            or player['status'] != 'passed' or player['submitted'] <= 0
             or player.get('submitted') != player.get('completed')):
         raise ValueError('incomplete schedule or receipt execution')
     gestures = deepcopy(meta['gestures'])

@@ -139,7 +139,8 @@ def read_labels(path):
         if any(k not in d or str(d[k]) != v for k,v in expected.items()):
             raise ValueError('unversioned or incompatible legacy labels')
         for k in ('source_identity','source_video_identity'):
-            if k not in d or len(str(d[k])) != 64: raise ValueError('missing source identity')
+            if k not in d or len(str(d[k])) != 64 or any(c not in '0123456789abcdef' for c in str(d[k])):
+                raise ValueError('missing source identity')
         states, times, contacts = d['states'], d['video_s'], d['contacts']
         validate_states(states, times); validate_contacts(contacts)
         return states, times, contacts, {k:str(d[k]) for k in (*expected,'source_identity','source_video_identity')}
@@ -169,6 +170,9 @@ def validate_bundle(bundle):
     index = json.loads((bundle/'bundle.json').read_text())
     if index.get('kind') != KIND or index.get('version') != VERSION:
         raise ValueError('corrected versioned Pico bundle required; legacy is inspection-only')
+    if (index.get('image_width') != IMAGE_WIDTH or index.get('image_height') != IMAGE_HEIGHT
+            or type(index.get('stride')) is not int or index['stride'] <= 0):
+        raise ValueError('invalid bundle dimensions or stride')
     if any((bundle/m).exists() for m in MARKERS): raise ValueError('bundle contamination marker')
     seen, identities = set(), set()
     for entry in index['recordings']:
