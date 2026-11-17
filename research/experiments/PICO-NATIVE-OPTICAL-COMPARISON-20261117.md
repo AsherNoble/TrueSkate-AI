@@ -87,15 +87,19 @@ A read-only subagent found no supported active-XCTest hide switch. Appium calls
 it an [XCTest limitation](https://github.com/appium/appium-xcuitest-driver/blob/master/docs/troubleshooting/index.md).
 Apple says the overlay fades when the user interacts with the device in its
 [Xcode 13 release notes](https://developer.apple.com/documentation/xcode-release-notes/xcode-13-release-notes).
-Fade duration, reappearance and whether Pico HID counts are unverified. Local
+Operator follow-up confirms the recording already shows the effect: after the
+first gesture the screen changes from dull to full brightness and the overlay
+fades, but does not disappear. No extra fade test is needed for this setup. Local
 WDA 11.1.4 recording routes use `XCTRunnerDaemonSession` and work without an HTTP
 session; ending only that session is not a reliable overlay-removal mechanism.
 Stopping XCTest would lose the recording/foreground endpoints; do not use that
 as a toggle. No device action or WDA restart was performed.
 
-Keep this capture route intact. Before any future optical run, a bounded physical
-touch/fade observation is preferable to changing the recorder. A manual iOS
-screen-recording route without XCTest would require separate frame/export checks.
+Keep this capture route intact; the operator considers the remaining overlay
+unimportant. The first gesture includes a brightness transition, so its intensity
+should not be treated as equivalent to later gestures. The moving correspondence
+uses gestures 11–30 and is unchanged. A different recorder is not needed for
+this issue.
 
 ## Retained evidence and reproduction
 

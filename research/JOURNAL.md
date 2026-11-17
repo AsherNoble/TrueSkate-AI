@@ -8,7 +8,7 @@ them. Link a record only when one exists. Current state lives in
 
 ## 2026-11-17 — Native frames matched to the optical reference (PICO-TRACE-DELAY-20261117)
 - **Ran:** all 2,135 native frames/actual PTS, fixed spatial registration, all 30 contact diagnostics; 20 moving-profile matches and six paired visual checks including late pauses/reversals; read-only overlay research.
-- **Result:** one image-time offset, per-gesture empirical median/p90/max 4/8/12 ms, later held-out gestures max 12 ms; native bright-patch centre estimates 81–113 ms. Absolute capture/display clocks remain inseparable. No supported overlay-off switch found; physical-touch fade is documented but untested here.
+- **Result:** one image-time offset, per-gesture empirical median/p90/max 4/8/12 ms, later held-out gestures max 12 ms; native bright-patch centre estimates 81–113 ms. Absolute capture/display clocks remain inseparable. No supported overlay-off switch found; operator confirms the first gesture restores brightness and fades (does not remove) the overlay.
 - **Decision:** retain display-referenced frame correspondence; resolve exact head geometry before a label correction. No training, admission changes or rig actions. [Comparison](experiments/PICO-NATIVE-OPTICAL-COMPARISON-20261117.md).
 
 ## 2026-11-17 — Moving optical head proxy is about 100 ms late (PICO-TRACE-DELAY-20261117)
