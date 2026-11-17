@@ -3,7 +3,7 @@
 Question: when does the visible moving head reach the Pico's known position?
 Result: brightest-patch centre-crossing proxy about 100 ms late; 12 straight sweeps span 85–123 ms, with spatial/persistence sensitivity 77–144 ms.
 Decision: independent timing is measurable, but one exact delay or a label shift is not justified yet.
-Next step: map the paired native recording to these optical events and resolve head geometry before changing Model 1 labels; no additional rig run needed for that check.
+Next step: native/display matching is complete in the [paired comparison](PICO-NATIVE-OPTICAL-COMPARISON-20261117.md); resolve head geometry before label changes.
 Link: distinguish input delay from trail brightness, improving Model 1 expert labels before Model 2 training.
 
 ## Evidence and reference
@@ -84,3 +84,8 @@ reuse `pilot2-analysis/{scan,orange}.npy`; the script refuses other frame counts
 `{taps,moving}-onsets.jpg`, `moving-centers-{0,1}.jpg` and `review_sheets.py`
 retain inspected frames and extraction procedure. All bulk output is in the
 laptop evidence root; `INDEX.md` maps scratch paths. Camera metadata is private.
+
+Follow-up: the [native comparison](PICO-NATIVE-OPTICAL-COMPARISON-20261117.md)
+now supplies concrete native frame correspondences across the run. It establishes
+display-equivalent time; the proposed separation of absolute capture and display
+timing above is not identifiable from image matching alone. No labels changed.

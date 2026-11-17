@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-17 — Native frames matched to the optical reference (PICO-TRACE-DELAY-20261117)
+- **Ran:** all 2,135 native frames/actual PTS, fixed spatial registration, all 30 contact diagnostics; 20 moving-profile matches and six paired visual checks including late pauses/reversals; read-only overlay research.
+- **Result:** one image-time offset, per-gesture empirical median/p90/max 4/8/12 ms, later held-out gestures max 12 ms; native bright-patch centre estimates 81–113 ms. Absolute capture/display clocks remain inseparable. No supported overlay-off switch found; physical-touch fade is documented but untested here.
+- **Decision:** retain display-referenced frame correspondence; resolve exact head geometry before a label correction. No training, admission changes or rig actions. [Comparison](experiments/PICO-NATIVE-OPTICAL-COMPARISON-20261117.md).
+
 ## 2026-11-17 — Moving optical head proxy is about 100 ms late (PICO-TRACE-DELAY-20261117)
 - **Ran:** all 14,262 camera frames, 64 LED-spill/receipt matches, all 30 gesture onsets, 12 straight centre crossings, threshold/position sensitivity and early→late reference check.
 - **Result:** 4.166611 ms/frame; late LED edges predicted within 4.99 ms. Brightest-patch proxy 85–123 ms (position/persistence sensitivity 77–144); moving first glow 69–90 ms, taps 110–173 ms depending threshold. No physical-finger or exact head-delay claim.
@@ -169,9 +174,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** retained baseline/indexed code on rig, synthetic500Hz6s/30s ledger and six current queries; histories match exactly. No device/deployment changes.
 - **Result:**30s baseline six queries104.684ms versus indexed0.090ms; append10.890→0.203s total. One CPU-only sample, not concurrent capture/inference timing.
 - **Decision:** keep indexing for future coordinator; default finite capacity unchanged. Actual live contention still needs integration measurement. [Record](experiments/MODEL2-RECEIPT-COST-20261106.md).
-
-## 2026-11-06 — Moving-plan admission cost measured without moving device touches (PICO-ADMISSION-COST-20261106)
-
-- **Ran:** Mac-attached Pico isolated Runtime, five12-knot plan shapes×16 repetitions×two queries, production XR validator, backend incapable of report output; normal/diagnostic builds pass.
-- **Result:** maximum indivisible admission516us; moving shapes≤403us. Full packet824us is divisible between bytes. No global ARM/phone downs; saved baseline restored/verified, reservation released.
-- **Decision:** retain750us exploratory guard, not a worst-case bound. Independent UART transport and phone/video qualification remain next. [Record](experiments/PICO-ADMISSION-COST-20261106.md).
