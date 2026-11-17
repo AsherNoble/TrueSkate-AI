@@ -69,6 +69,21 @@ The kind depends only on the path, never on speed.
 | **marker** | A calibration gesture with a known place and time, used to fit the video clock. An **anchor** is a marker used in that fit. |
 | **waypoint** | True Skate's saved spot in a park, where a reset returns the board. Never a point on a path. |
 
+### Input time and visible response (2026-11-17 clarification)
+
+Actual input timing and visible trail timing are separate quantities. A timing
+claim must name its reference: command/submission, Pico USB completion, observed
+physical contact, game input receipt, rendered frame or displayed frame. These
+references are not interchangeable. Clock synchronisation does not remove the
+response delay between them. Alignment fitted to the visible trail alone is not
+independent evidence of actual-input-time synchronisation.
+
+The desired actual-input labels mark when the input happens; their later visible
+trail may lag. Existing alignment/bundle formats retain their recorded convention
+until independent evidence supports a versioned change. Do not silently reinterpret
+historical labels or apply the Pico bright-patch estimate to WDA/physical fingers.
+See [measurement boundaries and proposed check](research/experiments/INPUT-TRACE-BOUNDARIES-20261117.md).
+
 ### Measuring gesture error
 
 | Term | Meaning |

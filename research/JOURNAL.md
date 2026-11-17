@@ -6,6 +6,11 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-17 — Separate actual input from the trail response (INPUT-TRACE-BOUNDARIES-20261117)
+- **Ran:** operator clarification and existing label-convention audit; no device run or data changes.
+- **Result:** executor delivery, input-to-visible response and clock mapping are distinct. Pico USB completion is not game input receipt; trail-fitted alignment cannot independently establish actual-input synchronisation.
+- **Decision:** retain old labels/conventions; measure explicitly named input boundaries before any correction. Prepared a bounded physical-contact/trace visibility check with occlusion refusal, pending operator approval/readiness. [Scope](experiments/INPUT-TRACE-BOUNDARIES-20261117.md).
+
 ## 2026-11-17 — Native frames matched to the optical reference (PICO-TRACE-DELAY-20261117)
 - **Ran:** all 2,135 native frames/actual PTS, fixed spatial registration, all 30 contact diagnostics; 20 moving-profile matches and six paired visual checks including late pauses/reversals; read-only overlay research.
 - **Result:** one image-time offset, per-gesture empirical median/p90/max 4/8/12 ms, later held-out gestures max 12 ms; native bright-patch centre estimates 81–113 ms. Absolute capture/display clocks remain inseparable. No supported overlay-off switch found; operator confirms the first gesture restores brightness and fades (does not remove) the overlay.
@@ -168,9 +173,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** transport-free coordinator/planner, actual plan-08 checkpoint + historical live review video through native Runtime/XR profile; synthetic80/160ms clocks and charged rig inference time. 347 related tests pass; no device actions.
 - **Result:**6 neutral replans pass; extended run stops on first nonneutral suffix at protected y0.020;160ms profile stops late inference. ACK mirror/past receipts stay separate; pending CANCEL drain and4ms admission budget fixed.
 - **Decision:** retain candidate, explicit stops and unchanged checkpoint; Pi UART and measured coexisting video remain required before phone deployment. [Record](experiments/PICO-COORDINATOR-20261106.md).
-
-## 2026-11-06 — Receipt indexing checked on actual Intel rig (MODEL2-RECEIPT-COST-20261106)
-
-- **Ran:** retained baseline/indexed code on rig, synthetic500Hz6s/30s ledger and six current queries; histories match exactly. No device/deployment changes.
-- **Result:**30s baseline six queries104.684ms versus indexed0.090ms; append10.890→0.203s total. One CPU-only sample, not concurrent capture/inference timing.
-- **Decision:** keep indexing for future coordinator; default finite capacity unchanged. Actual live contention still needs integration measurement. [Record](experiments/MODEL2-RECEIPT-COST-20261106.md).
