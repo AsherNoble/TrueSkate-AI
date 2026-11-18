@@ -107,15 +107,74 @@ def predict(model, video, times, *, device) -> list[list[dict]]:
             for i in range(len(video))]
 
 
+class PicoTrainingWindows:
+    """Slice existing episode targets without creating contact events at cuts."""
+
+    target_version = 'complete-source-v1'
+    variable = True
+
+    def __init__(self, episodes):
+        self.episodes = episodes
+        self.windows = [(i, start) for i, meta in enumerate(episodes.meta)
+                        for start in range(0, len(meta["frame_times_s"]), 120)
+                        if any(row["onset_s"] <= meta["frame_times_s"][min(start + 119, len(meta["frame_times_s"]) - 1)]
+                               and row["release_s"] > meta["frame_times_s"][start]
+                               for row in meta["strokes"])]
+
+    def __len__(self):
+        return len(self.windows)
+
+    def __getitem__(self, index):
+        i, start = self.windows[index]
+        episode = self.episodes[i]
+        window = {key: value[start:start+120] for key, value in episode.items()
+                  if key not in ("index", "count")}
+        window["times"] = window["times"] - window["times"][0]
+        return window
+
+
+@torch.no_grad()
+def predict_episode(model, episode, device):
+    from ..pico_decoder import decode as pico_decode
+
+    times = episode["times"]
+    sums = {}
+    counts = torch.zeros(len(times))
+    starts = list(range(0, max(1, len(times) - 119), 96))
+    if starts[-1] + 120 < len(times):
+        starts.append(len(times) - 120)
+    model.eval()
+    for start in starts:
+        window = slice(start, start + 120)
+        local = times[window] - times[start]
+        prediction = model(episode["video"][None, window].to(device), local[None].to(device))
+        counts[window] += 1
+        for key in ("xy", "contact", "down", "up", "endpoints"):
+            values = prediction[key][0].float().cpu()
+            if key not in sums:
+                sums[key] = torch.zeros((len(times), *values.shape[1:]))
+            sums[key][window] += values
+    averaged = {key: values / counts.reshape(-1, *([1] * (values.ndim - 1)))
+                for key, values in sums.items()}
+    return pico_decode(*(averaged[key].numpy() for key in ("xy", "contact", "down", "up")),
+                       times.numpy(), averaged["endpoints"].numpy())
+
+
 def evaluate(model, dataset, *, device, batch_size=8) -> dict:
     rows = []
-    for batch in DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0):
-        for index, gestures in zip(batch["index"].tolist(), predict(model, batch["video"], batch["times"], device=device)):
-            row, score = dataset.rows[index], score_clip(gestures, dataset.meta[index])
-            for s in score["strokes"]:
-                s["duration_bin"] = duration_bin(s["duration_ms"])
-            rows.append(dict(id=row["id"], device=row["device"], recording=row["recording"], run=row["run"],
-                             prediction=gestures, **score))
+    if getattr(dataset, "variable", False):
+        predictions = ((i, predict_episode(model, dataset[i], device)) for i in range(len(dataset)))
+    else:
+        loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0)
+        predictions = ((index, gestures) for batch in loader
+                       for index, gestures in zip(batch["index"].tolist(),
+                                                  predict(model, batch["video"], batch["times"], device=device)))
+    for index, gestures in predictions:
+        row, score = dataset.rows[index], score_clip(gestures, dataset.meta[index])
+        for stroke in score["strokes"]:
+            stroke["duration_bin"] = duration_bin(stroke["duration_ms"])
+        rows.append(dict(id=row["id"], device=row["device"], recording=row["recording"], run=row["run"],
+                         prediction=gestures, **score))
     return dict(summary=summarize(rows), samples=rows)
 
 
@@ -216,7 +275,12 @@ def train(bundle: Path, out: Path, *, recipe=Recipe(), device="cpu", resume=Fals
     else:
         index, manifest = load_bundle(bundle)
         data, identity = TrickDataset, dict(bundle=index["sha256"], manifest=manifest["sha256"])
-    return fit(data(bundle, "train"), data(bundle, "validation"), out, recipe=recipe,
+    training = data(bundle, "train")
+    if getattr(training, "variable", False):
+        if recipe.batch_size != 1:
+            raise ValueError("variable Pico episodes require batch size 1")
+        training = PicoTrainingWindows(training)
+    return fit(training, data(bundle, "validation"), out, recipe=recipe,
                identity=identity, device=device, resume=resume,
                stop_after_epochs=stop_after_epochs, on_commit=on_commit)
 

@@ -48,21 +48,22 @@ def runs(contact) -> list[tuple[int, int]]:
     return list(zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1) - 1))
 
 
-def clip_starts(states, video_s, *, stride=60, contacts=None) -> list[int]:
+def clip_starts(states, video_s, *, stride=60, contacts=None, frame_count=FRAME_COUNT) -> list[int]:
     """First frame of every admissible clip, trying a start every `stride` frames and,
     after a rejection, every frame until one passes or the next stride point is reached."""
     states, video_s = np.asarray(states), np.asarray(video_s, float)
     validate_states(states, video_s)
-    if stride <= 0: raise ValueError('positive stride required')
+    if stride <= 0 or frame_count not in (120, 300, 600):
+        raise ValueError('expected positive stride and a supported clip length')
     if contacts is not None: contacts = validate_contacts(contacts)
     first, second = states[:, 0, 0] > 0, states[:, 1, 0] > 0
     starts, start = [], 0
-    while start + FRAME_COUNT <= len(video_s):
-        window = slice(start, start + FRAME_COUNT)
+    while start + frame_count <= len(video_s):
+        window = slice(start, start + frame_count)
         contact, times = first[window], video_s[window]
         gaps = np.diff(times)
         ok = (not second[window].any() and not contact[:EDGE].any() and not contact[-EDGE:].any()
-              and 1 <= len(runs(contact)) <= MAX_GESTURES and gaps.min() > 0 and gaps.max() <= MAX_FRAME_GAP_S)
+              and 0 < len(runs(contact)) <= (MAX_GESTURES if frame_count == FRAME_COUNT else frame_count) and gaps.min() > 0 and gaps.max() <= MAX_FRAME_GAP_S)
         if ok and contacts is not None:
             events = contacts[(contacts[:, 1] <= times[-1]) & (contacts[:, 2] > times[0])]
             ok = not np.any(events[:, 0] == 1)
@@ -80,9 +81,9 @@ def clip_starts(states, video_s, *, stride=60, contacts=None) -> list[int]:
     return starts
 
 
-def clip_meta(states, video_s, start: int, *, recording: str, source=None) -> dict:
+def clip_meta(states, video_s, start: int, *, recording: str, source=None, frame_count=FRAME_COUNT) -> dict:
     """Complete source paths for corrected data; sampled paths for legacy inspection only."""
-    window = slice(start, start + FRAME_COUNT)
+    window = slice(start, start + frame_count)
     times = np.asarray(video_s[window], float) - float(video_s[start])
     contact, xy = np.asarray(states[window, 0, 0]) > 0, np.asarray(states[window, 0, 1:], float)
     strokes = []
@@ -99,9 +100,9 @@ def clip_meta(states, video_s, start: int, *, recording: str, source=None) -> di
         kt, ks, contacts = source
         strokes = []
         for finger, down, up in contacts:
-            if finger or up <= video_s[start] or down > video_s[start+FRAME_COUNT-1]:
+            if finger or up <= video_s[start] or down > video_s[start+frame_count-1]:
                 continue
-            if down < video_s[start] or up > video_s[start+FRAME_COUNT-1]:
+            if down < video_s[start] or up > video_s[start+frame_count-1]:
                 raise ValueError('incomplete source gesture in clip')
             active = (kt >= down-0.0005) & (kt < up) & (ks[:,0,0] == 1)
             points = ks[active,0,1:]
@@ -119,16 +120,17 @@ def clip_meta(states, video_s, start: int, *, recording: str, source=None) -> di
 def targets(meta: dict, states) -> dict:
     """The trick dataset's per-frame targets for one clip (states: that clip's 120 frames)."""
     times = np.asarray(meta["frame_times_s"], float)
+    frame_count = len(times)
     contact = (np.asarray(states)[:, 0, 0] > 0).astype(np.float32)
     xy = np.asarray(states)[:, 0, 1:] * contact[:, None]
-    down, up = np.zeros(FRAME_COUNT), np.zeros(FRAME_COUNT)
+    down, up = np.zeros(frame_count), np.zeros(frame_count)
     for row in meta["strokes"]:
         down = np.maximum(down, np.exp(-.5 * ((times - row["onset_s"]) / EVENT_SIGMA_S) ** 2))
         up = np.maximum(up, np.exp(-.5 * ((times - row["release_s"]) / EVENT_SIGMA_S) ** 2))
     extra = {}
     if meta.get('target_version') == 'complete-source-v1':
-        endpoints = np.zeros((FRAME_COUNT,4),np.float32)
-        endpoint_mask = np.zeros((FRAME_COUNT,2),bool)
+        endpoints = np.zeros((frame_count,4),np.float32)
+        endpoint_mask = np.zeros((frame_count,2),bool)
         for row in meta['strokes']:
             a = int(np.searchsorted(times,row['onset_s']))
             b = int(np.searchsorted(times,row['release_s'],side='left'))-1
@@ -267,13 +269,13 @@ def clip_quality(meta, states, uncertainty):
     return None
 
 
-def admitted_starts(states,times,contacts,source,uncertainty,*,stride=60):
-    starts=clip_starts(states,times,contacts=contacts,stride=stride)
+def admitted_starts(states,times,contacts,source,uncertainty,*,stride=60, frame_count=FRAME_COUNT):
+    starts=clip_starts(states,times,contacts=contacts,stride=stride,frame_count=frame_count)
     accepted,rejected=[],[]
     for start in starts:
         error=uncertainty
         if isinstance(uncertainty,dict):
-            window=slice(start,start+FRAME_COUNT)
+            window=slice(start,start+frame_count)
             ids=uncertainty['frame_region'][window]
             if not uncertainty['frame_valid'][window].all() or len(set(ids))!=1 or ids[0]<0:
                 rejected.append(dict(start=start,reason='unsupported timing region or crossing contact'))
@@ -282,8 +284,8 @@ def admitted_starts(states,times,contacts,source,uncertainty,*,stride=60):
             if error is None:
                 rejected.append(dict(start=start,reason='missing independent spatial/timing evidence'))
                 continue
-        meta=clip_meta(states,times,start,recording='admission',source=source)
-        reason=clip_quality(meta,states[start:start+FRAME_COUNT],error)
+        meta=clip_meta(states,times,start,recording='admission',source=source,frame_count=frame_count)
+        reason=clip_quality(meta,states[start:start+frame_count],error)
         if reason: rejected.append(dict(start=start,reason=reason))
         else: accepted.append(start)
     return accepted,rejected
@@ -296,12 +298,12 @@ def file_hash(path):
     return digest.hexdigest()
 
 
-def frame_hash(path):
+def frame_hash(path, *, width=IMAGE_WIDTH, height=IMAGE_HEIGHT):
     path = Path(path)
     if path.suffix == '.npz':
         with np.load(path, allow_pickle=False) as d: frames = d['frames']
     else: frames = np.load(path, mmap_mode='r', allow_pickle=False)
-    if frames.ndim != 4 or frames.shape[1:] != (IMAGE_HEIGHT,IMAGE_WIDTH,3) or frames.dtype != np.uint8:
+    if frames.ndim != 4 or frames.shape[1:] != (height,width,3) or frames.dtype != np.uint8:
         raise ValueError('invalid decoded frame dimensions or dtype')
     digest = hashlib.sha256(str((frames.shape,frames.dtype.str)).encode())
     for row in frames: digest.update(np.ascontiguousarray(row).tobytes())
@@ -313,7 +315,8 @@ def validate_bundle(bundle):
     index = json.loads((bundle/'bundle.json').read_text())
     if index.get('kind') != KIND or index.get('version') != VERSION:
         raise ValueError('corrected versioned Pico bundle required; legacy is inspection-only')
-    if (index.get('image_width') != IMAGE_WIDTH or index.get('image_height') != IMAGE_HEIGHT
+    width, height = index.get('image_width'), index.get('image_height')
+    if ((width, height) not in ((IMAGE_WIDTH, IMAGE_HEIGHT), (128, 288))
             or type(index.get('stride')) is not int or index['stride'] <= 0):
         raise ValueError('invalid bundle dimensions or stride')
     if any((bundle/m).exists() for m in MARKERS): raise ValueError('bundle contamination marker')
@@ -336,12 +339,26 @@ def validate_bundle(bundle):
             raise ValueError('changed label contents/provenance')
         frames = bundle/entry['frames']
         if not frames.exists(): frames = frames.with_suffix('.npy')
-        digest, count = frame_hash(frames)
+        digest, count = frame_hash(frames, width=width, height=height)
         if digest != entry['frames_sha256'] or count != len(times):
             raise ValueError('changed frames or decoded frame-count mismatch')
         source,uncertainty = source_labels(label)
-        admitted,_ = admitted_starts(states,times,contacts,source,uncertainty,stride=index['stride'])
-        if entry['starts'] != admitted: raise ValueError('clip admission changed')
+        if 'episodes' in entry:
+            end = 0
+            admitted_by_length = {}
+            for start, length in entry['episodes']:
+                if type(start) is not int or type(length) is not int or start < end:
+                    raise ValueError('invalid or overlapping episodes')
+                if length not in admitted_by_length:
+                    admitted, _ = admitted_starts(states, times, contacts, source, uncertainty,
+                                                  stride=1, frame_count=length)
+                    admitted_by_length[length] = set(admitted)
+                if start not in admitted_by_length[length]:
+                    raise ValueError('episode admission changed')
+                end = start + length
+        else:
+            admitted,_ = admitted_starts(states,times,contacts,source,uncertainty,stride=index['stride'])
+            if entry['starts'] != admitted: raise ValueError('clip admission changed')
     return index
 
 
@@ -381,6 +398,7 @@ class PicoClipDataset(Dataset):
         index = validate_bundle(bundle)
         if index.get("kind") != KIND or split not in SPLITS:
             raise ValueError("a Pico Model 1 bundle and a known split are required")
+        self.variable = any("episodes" in entry for entry in index["recordings"])
         self.split, self.rows, self.meta, self._where = split, [], [], []
         self._frames, self._states = [], []
         for entry in index["recordings"]:
@@ -396,11 +414,14 @@ class PicoClipDataset(Dataset):
             slot = len(self._frames)
             self._frames.append(frames)
             self._states.append(states)
-            for start in entry["starts"]:
+            episodes = entry.get("episodes")
+            if episodes is None:
+                episodes = [(start, FRAME_COUNT) for start in entry["starts"]]
+            for start, length in episodes:
                 self.rows.append(dict(id=f"{entry['recording']}/{start:05d}", device="XR2",
                                       recording=entry["recording"], run=int(start)))
-                self.meta.append(clip_meta(states, video_s, start, recording=entry["recording"], source=source))
-                self._where.append((slot, start))
+                self.meta.append(clip_meta(states, video_s, start, recording=entry["recording"], source=source, frame_count=length))
+                self._where.append((slot, start, length))
         if limit is not None:
             self.rows, self.meta, self._where = self.rows[:limit], self.meta[:limit], self._where[:limit]
         if not self.rows:
@@ -410,8 +431,8 @@ class PicoClipDataset(Dataset):
         return len(self.rows)
 
     def __getitem__(self, index):
-        slot, start = self._where[index]
-        window = slice(start, start + FRAME_COUNT)
+        slot, start, length = self._where[index]
+        window = slice(start, start + length)
         video = np.array(self._frames[slot][window])
         label = targets(self.meta[index], self._states[slot][window])
         return dict(video=torch.from_numpy(video).permute(0, 3, 1, 2),

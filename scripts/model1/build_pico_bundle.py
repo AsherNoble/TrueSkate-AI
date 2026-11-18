@@ -17,11 +17,11 @@ import numpy as np
 from trueskate_ai.model1 import pico_clips as pc
 
 
-def decode(video: Path, out: Path):
+def decode(video: Path, out: Path, *, width=pc.IMAGE_WIDTH, height=pc.IMAGE_HEIGHT):
     raw = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(video), '-map', '0:v:0', '-vf',
-                                   f'scale={pc.IMAGE_WIDTH}:{pc.IMAGE_HEIGHT}:flags=area', '-fps_mode', 'passthrough',
+                                   f'scale={width}:{height}:flags=area', '-fps_mode', 'passthrough',
                                    '-threads', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'])
-    frames = np.frombuffer(raw, np.uint8).reshape(-1, pc.IMAGE_HEIGHT, pc.IMAGE_WIDTH, 3)
+    frames = np.frombuffer(raw, np.uint8).reshape(-1, height, width, 3)
     np.savez_compressed(out, frames=frames)
     return len(frames)
 
@@ -54,12 +54,73 @@ def one(job):
     return entry
 
 
+EPISODE_QUOTA = {600: 333, 300: 334, 120: 333}
+
+
+def episode_entry(labels, out, remaining):
+    video = labels.with_name(labels.name.replace(".labels.npz", ".mp4"))
+    states, times, contacts, provenance = pc.read_labels(labels)
+    resolved = video.resolve()
+    for path in (labels, resolved):
+        if any((path.parent / marker).exists() or path.with_suffix(marker).exists()
+               for marker in pc.MARKERS):
+            raise ValueError("contaminated episode source")
+    if pc.file_hash(video) != provenance["source_video_identity"]:
+        raise ValueError("source video changed after labelling")
+    source, evidence = pc.source_labels(labels)
+    episodes = []
+    free = np.ones(len(times), dtype=bool)
+    for length, quota in remaining.items():
+        if quota <= 0:
+            continue
+        starts, _ = pc.admitted_starts(states, times, contacts, source, evidence,
+                                       stride=1, frame_count=length)
+        for start in starts:
+            if free[start:start+length].all():
+                episodes.append([int(start), length])
+                free[start:start+length] = False
+                quota -= 1
+                if quota == 0:
+                    break
+    if not episodes:
+        return None
+    recording = f"{labels.parent.name}/{labels.name.split('.')[0]}"
+    name = pc.file_hash(video)
+    entry = dict(recording=recording, split=pc.split_for(recording), episodes=sorted(episodes),
+                 frames=f"frames/{name}.npz", labels=f"labels/{name}.npz", provenance=provenance)
+    if decode(video, out / entry["frames"], width=128, height=288) != len(times):
+        raise ValueError("decoded frame count disagrees with labels")
+    shutil.copyfile(labels, out / entry["labels"])
+    entry["labels_sha256"] = pc.file_hash(out / entry["labels"])
+    entry["frames_sha256"] = pc.frame_hash(out / entry["frames"], width=128, height=288)[0]
+    return entry
+
+
+def build_episodes(labels, out):
+    remaining = EPISODE_QUOTA.copy()
+    entries = []
+    for label in labels:
+        entry = episode_entry(label, out, remaining)
+        if entry:
+            entries.append(entry)
+            for _, length in entry["episodes"]:
+                remaining[length] -= 1
+        if not any(remaining.values()):
+            break
+    index = dict(kind=pc.KIND, version=pc.VERSION, image_width=128, image_height=288,
+                 stride=1, recordings=entries, remaining=remaining)
+    (out / "bundle.json").write_text(json.dumps(index))
+    pc.validate_bundle(out)
+    return remaining
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('roots', nargs='+', type=Path)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--stride', type=int, default=60)
     parser.add_argument('--jobs', type=int, default=4, choices=range(1,5))
+    parser.add_argument('--variable-episodes', action='store_true')
     parser.add_argument('--dry-run', action='store_true', help='count clips only')
     args = parser.parse_args()
     labels = sorted(p for root in args.roots for p in root.glob('*.labels.npz'))
@@ -69,6 +130,12 @@ def main():
     if not args.dry_run:
         (args.out / 'frames').mkdir(parents=True, exist_ok=False)
         (args.out / 'labels').mkdir()
+    if args.variable_episodes:
+        if args.dry_run:
+            parser.error("--variable-episodes requires an output directory")
+        remaining = build_episodes(labels, args.out)
+        print(json.dumps(dict(remaining=remaining)))
+        return
     with ProcessPoolExecutor(args.jobs) as pool:
         entries = [e for e in pool.map(one, [(p, args.out, args.stride, args.dry_run) for p in labels]) if e['starts']]
     counts = {s: dict(recordings=sum(e['split'] == s for e in entries),
