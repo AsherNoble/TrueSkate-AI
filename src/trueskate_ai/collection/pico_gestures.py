@@ -93,15 +93,41 @@ def _curve(rng, total):
             return xs, ys, [total / count] * count
 
 
-def sample_gesture(rng, finger=0, family=None):
+def _dense_waypoints(rng, xs, ys, durations):
+    """Split existing long legs into short bends without changing contact duration."""
+    points = [(xs[0], ys[0])]
+    parts = []
+    for x, y, nx, ny, duration in zip(xs, ys, xs[1:], ys[1:], durations):
+        count = min(int(duration // MIN_SEGMENT_MS), 17 - len(parts))
+        count = max(1, count)
+        dx, dy = nx - x, ny - y
+        direction = rng.choice((-1, 1))
+        for i in range(1, count):
+            offset = direction * .12 / count
+            points.append((x + i*dx/count - dy*offset, y + i*dy/count + dx*offset))
+            direction *= -1
+        points.append((nx, ny))
+        parts.extend([duration / count] * count)
+    if len(parts) <= len(durations) or len(parts) > 16 or not all(_inside(*p) for p in points):
+        return xs, ys, durations
+    new_xs, new_ys = map(list, zip(*points))
+    return new_xs, new_ys, parts
+
+
+def sample_gesture(rng, finger=0, family=None, *, dense=False):
     """{'finger', 'family', 'times_ms' (from 0), 'xs', 'ys'}; rng is a random.Random."""
     family = family or rng.choices(list(FAMILIES), weights=list(FAMILIES.values()))[0]
+    dense_waypoint = False
     if family == 'straight':
         total = _log_uniform(rng, 50, 600)
         xs, ys, durations = _polyline(rng, rng.randint(1, min(3, int(total // MIN_SEGMENT_MS))), total)
     elif family == 'waypoints':
         total = _log_uniform(rng, 150, 1200)
         xs, ys, durations = _polyline(rng, rng.randint(3, min(10, int(total // MIN_SEGMENT_MS))), total)
+        if dense:
+            original_count = len(durations)
+            xs, ys, durations = _dense_waypoints(rng, xs, ys, durations)
+            dense_waypoint = len(durations) > original_count
     elif family == 'curve':
         xs, ys, durations = _curve(rng, _log_uniform(rng, 100, 1000))
     elif family == 'tap':
@@ -126,7 +152,8 @@ def sample_gesture(rng, finger=0, family=None):
     for d in durations:
         times.append(times[-1] + d)
     return {'finger': finger, 'family': family, 'times_ms': [round(t, 3) for t in times],
-            'xs': [round(x, 4) for x in xs], 'ys': [round(y, 4) for y in ys]}
+            'xs': [round(x, 4) for x in xs], 'ys': [round(y, 4) for y in ys],
+            **({'dense_waypoint': True} if dense_waypoint else {})}
 
 
 def position(gesture, ms):
@@ -142,13 +169,13 @@ def position(gesture, ms):
     return None
 
 
-def schedule(rng, seconds):
+def schedule(rng, seconds, *, dense=False, single_finger=False):
     """Gestures with onsets (ms after the settle ends) filling `seconds`."""
     gestures, t = [], rng.uniform(100, 400)
     while True:
-        first = {**sample_gesture(rng, 0), 'onset_ms': round(t, 3)}
+        first = {**sample_gesture(rng, 0, dense=dense), 'onset_ms': round(t, 3)}
         batch = [first]
-        if rng.random() < SECOND_FINGER:
+        if not single_finger and rng.random() < SECOND_FINGER:
             batch.append({**sample_gesture(rng, 1), 'onset_ms': round(t + rng.uniform(0, 150), 3)})
         end = max(g['onset_ms'] + g['times_ms'][-1] for g in batch)
         if end > seconds * 1000 - 300:

@@ -38,9 +38,9 @@ def hourly_usd() -> float:
     return 3600*(RATES["gpu_l4_s"] + 4*RATES["cpu_core_s"] + 16*RATES["memory_gib_s"])
 
 
-def approved_seconds(amount: float, seconds: int) -> int:
-    if not math.isfinite(amount) or amount <= 0 or not 60 <= seconds <= 3600:
-        raise ValueError("explicit positive budget and a runtime cap of 60–3600 s required")
+def approved_seconds(amount: float, seconds: int, *, maximum=3600) -> int:
+    if not math.isfinite(amount) or amount <= 0 or not 60 <= seconds <= maximum:
+        raise ValueError(f"explicit positive budget and a runtime cap of 60–{maximum} s required")
     if amount < seconds/3600*hourly_usd() + OVERHEAD_USD:
         raise ValueError(f"the cap costs up to ${seconds/3600*hourly_usd():.2f}; "
                          f"the approved budget must cover it plus ${OVERHEAD_USD:.2f}")
@@ -48,7 +48,8 @@ def approved_seconds(amount: float, seconds: int) -> int:
 
 
 def execute(args) -> dict:
-    seconds = approved_seconds(args.approved_budget_usd, args.max_seconds)
+    seconds = approved_seconds(args.approved_budget_usd, args.max_seconds,
+                               maximum=43200 if getattr(args, "job_file", None) else 3600)
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.run) or not re.fullmatch(r"[a-f0-9]{64}", args.bundle_hash):
         raise ValueError("a simple run name and an exact bundle hash are required")
     recipe = {k: getattr(args, k, None) for k in ("epochs", "base_channels", "batch_size")}
@@ -65,8 +66,8 @@ def execute(args) -> dict:
     models = modal.Volume.from_name(MODELS_VOLUME)
 
     @app.function(image=image, gpu="L4", cpu=(4, 4), memory=(16384, 16384), timeout=seconds, serialized=True,
-                  retries=0, max_containers=1, scaledown_window=2, ephemeral_disk=64*1024, volumes={"/data": data, "/models": models})
-    def worker(mode, bundle_hash, run, resume, recipe, pico):
+                  retries=0, max_containers=1, scaledown_window=2, ephemeral_disk=128*1024, volumes={"/data": data, "/models": models})
+    def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after):
         import torch
         from trueskate_ai.model1.trick.training import Recipe, test_once, train
         if not torch.cuda.is_available() or "L4" not in torch.cuda.get_device_name():
@@ -79,13 +80,26 @@ def execute(args) -> dict:
             if pico_hash(bundle) != bundle_hash:
                 raise ValueError("stored Pico bundle does not match its hash")
         if mode == "train":
-            return train(bundle, out, recipe=Recipe(**recipe), device="cuda", resume=resume,
-                         on_commit=models.commit, pico=pico)
+            result = train(bundle, out, recipe=Recipe(**recipe), device="cuda", resume=resume,
+                           on_commit=models.commit, pico=pico)
+            if evaluate_after:
+                test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
+            return result
         return test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
 
-    with app.run():
-        return worker.remote(args.command, args.bundle_hash, args.run, getattr(args, "resume", False), recipe,
-                             getattr(args, "pico", False))
+    arguments = (args.command, args.bundle_hash, args.run, getattr(args, "resume", False), recipe,
+                 getattr(args, "pico", False), getattr(args, "test_after", False))
+    job_file = getattr(args, "job_file", None)
+    if job_file and job_file.exists():
+        return dict(job_id=json.loads(job_file.read_text())["job_id"])
+    with app.run(detach=bool(job_file)):
+        if not job_file:
+            return worker.remote(*arguments)
+        call = worker.spawn(*arguments)
+        result = dict(job_id=call.object_id)
+        with job_file.open("x") as handle:
+            json.dump(result, handle)
+        return result
 
 
 def upload(bundle: Path) -> dict:
@@ -154,6 +168,8 @@ def main(argv=None):
             r.add_argument("--base-channels", type=int)
             r.add_argument("--batch-size", type=int)
             r.add_argument("--resume", action="store_true")
+            r.add_argument("--job-file", type=Path)
+            r.add_argument("--test-after", action="store_true")
     s = sub.add_parser("summary")
     s.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
