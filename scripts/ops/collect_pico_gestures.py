@@ -169,8 +169,10 @@ def main():
                       if recording is not None:
                           try:
                               http(phone + '/wda/video/stop', {})   # a no-op when already stopped
-                              row['delete'] = helper('delete_phone_recordings.py', '--uuid', recording['uuid'],
-                                                     timeout=150)
+                              cleanup = ['--uuid', recording['uuid']]
+                              if row.get('frames') and (args.out / f'{name}.mp4').is_file():
+                                  cleanup.append('--saved-file')
+                              row['delete'] = helper('delete_phone_recordings.py', *cleanup, timeout=150)
                               if row['delete']['after']:
                                   event('leftover', name=name, on_phone=row['delete']['after'])
                           except Exception as exc:

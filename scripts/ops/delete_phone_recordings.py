@@ -13,7 +13,9 @@ from pymobiledevice3.dtx import NSUUID
 from pymobiledevice3.dtx.service import dtx_method
 from pymobiledevice3.dtx_proxy_service import DtxProxyService
 from pymobiledevice3.dtx_service_provider import DtxServiceProvider
-from pymobiledevice3.remote.core_device.file_service import Domain, FileServiceService
+from pymobiledevice3.remote.core_device.file_service import (
+    Domain, FEATURE_FILE_SYSTEM_OPERATION, FileServiceService)
+from pymobiledevice3.exceptions import DeviceFeatureNotSupportedError
 from pymobiledevice3.remote.core_device.core_device_service import CoreDeviceService
 from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService
 from pymobiledevice3.services.dvt.testmanaged.dtx_services import (
@@ -44,9 +46,9 @@ class Proxy(DtxProxyService[XCTestManager_IDEInterface, Daemon]):
     pass
 
 
-async def listing(rsd):
+async def listing(rsd, *, locations=False):
     """Recording UUIDs on the phone. One request per connection: see pull_phone_file.py."""
-    names, available, failures = set(), False, []
+    paths, available, failures = {}, False, []
     for directory in DIRECTORIES:
         session = FileServiceService(rsd, Domain.APP_DATA_CONTAINER, 'com.apple.testmanagerd')
         await session.connect()
@@ -57,7 +59,8 @@ async def listing(rsd):
                 {'Cmd': 'RetrieveDirectoryList', 'MessageUUID': str(uuid.uuid4()), 'Path': directory,
                  'SessionID': session.session}), 20)
             if 'FileList' in reply:
-                names.update(recording_names(reply['FileList'], directory))
+                for name in recording_names(reply['FileList'], directory):
+                    paths.setdefault(name, []).append(f'{directory}/{name}')
                 available = True
             else:
                 failures.append({'directory': directory, 'reply': reply})
@@ -66,7 +69,20 @@ async def listing(rsd):
             await session.close()
     if not available:
         raise RuntimeError(f'cannot list supported XCTest attachment locations: {failures}')
-    return sorted(names)
+    return paths if locations else sorted(paths)
+
+
+async def remove_saved_recording(rsd, path):
+    """Remove a listed recording on a fresh connection, then let the caller relist."""
+    session = FileServiceService(rsd, Domain.APP_DATA_CONTAINER, 'com.apple.testmanagerd')
+    async with session:
+        async with CoreDeviceService(rsd, FileServiceService.CTRL_SERVICE_NAME) as control:
+            reply = await asyncio.wait_for(control.service.send_receive_request({
+                'Cmd': 'FileSystemOperation', 'OperationType': 'RemoveFile',
+                'SessionID': session.session, 'Path': path,
+            }), 20)
+            if 'Error' in reply or 'Response' not in reply:
+                raise RuntimeError(f'device refused removal of saved recording: {reply}')
 
 
 async def run(args):
@@ -85,7 +101,20 @@ async def run(args):
                     NSUUID.uuid4(), XCTCapabilities(CAPABILITIES))
                 result = await asyncio.wait_for(
                     daemon.delete_attachments({NSUUID(name) for name in targets}), 30)
-    after = await listing(rsd)
+    remaining = await listing(rsd, locations=True)
+    # Only an explicitly named, already-pulled recording is eligible for
+    # file-service removal. The bulk cleanup path still uses XCTest only.
+    if args.saved_file and targets and remaining.keys() & set(targets):
+        try:
+            rsd.require_feature(FileServiceService.CTRL_SERVICE_NAME, FEATURE_FILE_SYSTEM_OPERATION)
+        except DeviceFeatureNotSupportedError:
+            pass
+        else:
+            for target in targets:
+                for path in remaining.get(target, []):
+                    await remove_saved_recording(rsd, path)
+            remaining = await listing(rsd, locations=True)
+    after = sorted(remaining)
     print(json.dumps({'before': len(before), 'asked': len(targets), 'after': len(after),
                       'reply': repr(result)[:200]}))
     return 0 if not set(targets) & set(after) else 1
@@ -96,7 +125,11 @@ def main():
     parser.add_argument('--rsd', nargs=2, required=True, metavar=('ADDRESS', 'PORT'))
     parser.add_argument('--uuid', action='append', default=[])
     parser.add_argument('--all', action='store_true')
+    parser.add_argument('--saved-file', action='store_true',
+                        help='permit exact-file removal after verified host export')
     args = parser.parse_args()
+    if args.saved_file and (args.all or len(args.uuid) != 1):
+        parser.error('--saved-file requires exactly one --uuid')
     raise SystemExit(asyncio.run(asyncio.wait_for(run(args), 120)))
 
 
