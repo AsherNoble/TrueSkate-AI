@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-19 — XR2 recording cleanup verified with exact-file removal
+
+- **Ran:** recovered and hashed four old recordings, reset XR2 testmanagerd, added an exact-UUID file-service fallback for exported recordings.
+- **Result:** XCTest returned success while leaving the new file. The fallback removed it. Two gesture-free captures, 5.2 and 1.2 seconds, were exported and each verified zero attachments after cleanup.
+- **Decision:** use the isolated release with the cleanup fix for a bounded Pico smoke after reconnection. Full-length frame admission remains to be verified.
+
 ## 2026-11-18 — XR2 Pico episode campaign stopped on attachment cleanup (PICO-EPISODES-20261118)
 
 - **Ran:** isolated XR2 campaign with 120/300/600-frame quotas, dense waypoints, and a quota-gated Model 1 launch.

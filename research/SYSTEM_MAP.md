@@ -72,7 +72,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   chunks blanked in training (`blank`, so it counts its own pushes). plan-08: offline
   pop/flick/catch 29/22/28 of 29, smooth; live 3 pushes and a rough pop + flick, still
   sporadic (consecutive plans disagree on 14–20% of frames), 28–33 ms a decision. Through the Pico (11 Nov) you judged 3/3 episodes the same jittery play.
-- **Fresh XR2 episode campaign** (18 Nov): first recording captured 3,320 frames and all 23,680 Pico reports; recorder cleanup left the saved attachment on XR2. Collection stopped. Recover the attachment lifecycle before continuing to the 1,000-admitted-episode training trigger.
+- **Fresh XR2 episode campaign** (18 Nov): first recording captured 3,320 frames and all 23,680 Pico reports; recorder cleanup left the saved attachment on XR2. Collection stopped. On 19 Nov, exact-file cleanup after export passed two short XR2 smoke cycles. Reconnect Pico and verify full-length frame admission before continuing to the 1,000-episode training trigger.
 
 ## Executors
 
