@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-24 — A live learned kickflip and an exact WDA target
+
+- **Ran** — Replayed saved policy inputs, rebuilt human labels and compared WDA payloads with actual submissions. Checked all 20 native repeats of one XR2 command.
+- **Result** — Plan-07 landed once on XR1/ESP32. Epoch 46 regenerated all six WDA requests of landed human 023 exactly. Two Model 2 checkpoints can represent that path exactly. On XR2, Model 1 recovered median flick span of 77% and plan-08 failed three reviewed episodes.
+- **Decision** — Propose three XR1 WDA controls interleaved with three unchanged 023 attempts. If 023 repeats, learn when to select it. Diagnose the Pico policy and stopped data campaign independently. [Pipeline plan](experiments/PIPELINE-READINESS-20261124.md)
+
 ## 2026-11-01 — XR remote control recovered; instrumented XR1 retained
 
 - **Ran:** restored the stopped control service, reconnected XRs, enabled private Appium discovery; bounded Connect/Disconnect on both, no gestures or recordings.
@@ -353,15 +359,3 @@ them. Link a record only when one exists. Current state lives in
   only five requested positions brightening in each recording. The full grid
   was not delivered visibly; command duration varied from 7.6 to 30.5 s.
   [Record](experiments/M1-MULTITAP91-20260925.md).
-
-## 2026-09-24 — Replacement park top-up completed
-
-- The second bounded stage stopped at 4,052 XR1/Workshop and 3,809 XR2/Kansas
-  City strict clips. One operator-confirmed XR2/Skateboard GB segment added 12
-  audited clips, bringing that park to 2,020 including its 310-clip baseline.
-  Both recorders returned idle. The operator clarified that the
-  replacement should match aggregate park totals, not device-by-park cells;
-  Super Crown is the remaining park. After the operator loaded both XRs there,
-  two finite collectors started with separate targets of 1,150 and 860. Their
-  first segments passed strict audits with 10 and 12 accepted clips.
-  [Counts and audit](experiments/M1-RECOLLECT-20260922.md).
