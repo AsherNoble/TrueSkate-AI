@@ -34,3 +34,13 @@ def test_empty_listing_is_valid_but_unknown_entry_shape_fails():
     assert paths.recording_names([], 'tmp/Attachments') == set()
     with pytest.raises(ValueError):
         paths.recording_names([{'name': UUID}], 'tmp/Attachments')
+
+
+@pytest.mark.parametrize("reply", [None, {}, {"FileList": "broken"},
+                                  {"Error": {"Domain": "NSPOSIXErrorDomain", "Code": 13}}])
+def test_partial_listing_never_proves_absence(reply):
+    assert not paths.listed_recordings({"FileList": []}, paths.DIRECTORIES[0])
+    with pytest.raises(ValueError):
+        paths.listed_recordings(reply, paths.DIRECTORIES[1])
+    assert not paths.listed_recordings({"Error": {"Domain": "NSPOSIXErrorDomain", "Code": 2}},
+                                       paths.DIRECTORIES[1])

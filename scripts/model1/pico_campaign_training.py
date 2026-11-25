@@ -1,7 +1,6 @@
 """Reconcile a single bounded Pico training run across launcher and worker restarts."""
 import hashlib
 import json
-from pathlib import Path
 from types import SimpleNamespace
 import uuid
 
@@ -27,7 +26,10 @@ class ModalCampaign:
     def lookup(self, token):
         local = self.root / (token + ".json")
         if local.exists():
-            return json.loads(local.read_text())["job_id"]
+            try:
+                return json.loads(local.read_text())["job_id"]
+            except (KeyError, json.JSONDecodeError):
+                pass
         return self.registry.get(token)
 
     def status(self, job):

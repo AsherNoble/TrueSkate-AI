@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-26 — Saved XR2 frame mismatch reproduced and campaign fixes checked offline (PICO-CAMPAIGN-20261125)
+
+- **Ran** the Nov 18 movie through the rig decoder, native admission, and two dry ledger replays. Checked 880 schedules and exercised packing, CPU resume, and simulated Modal interruptions.
+- **Result** AVFoundation inserted frame 0 at 0 ms. Native decode returned 3,320 frames starting at 91.667 ms. Only five moving gestures agreed on timing, so zero episodes qualified. The revised seed 0 produced 31 overlapping 600-frame candidates at zero phase with ideal timing.
+- **Decision** reconnect the Pico and verify one Workshop recording yields all three lengths before collection or paid training. Diagnostics are in the laptop evidence folder PICO-CAMPAIGN-20261125.
+
 ## 2026-11-19 — XR2 recording cleanup verified with exact-file removal
 
 - **Ran:** recovered and hashed four old recordings, reset XR2 testmanagerd, added an exact-UUID file-service fallback for exported recordings.
@@ -167,21 +173,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** Debug Probe UART in place of the WROVER/CH340, old RP2040 Pico on the rig hub (not on a phone), 2M baud, no contacts down. Disarmed ping bursts, then normal-receipt neutral loads from the desktop session with the current `pico_stream` build (byte-identical to the 6 Nov deadline-aware build).
 - **Result:** 4-ping bursts 149/150 exact (the one miss was a missing challenge straight after a deliberate 32-ping overflow), 8-ping 20/20, read-pause 20/20, 5×320 paced pings exact; CH340 gave 21 valid/6 damaged. Ten 3 s loads all pass: 1272–1274 submissions = completions each, clock width 3.3–4.3 ms. 16/32-ping bursts still drop at the Pico's 256 B buffer (by design; credits prevent them). The older flashed image disarmed under the same load.
 - **Decision:** the probe is the command link; WROVER retired from this path. Next: streamed kickflip on XR2 against the 20/20 fixed replay. Pico 2 (RP2350) build compiles, not yet flashed. Evidence: rig `PICO-PROBE-LINK-20261111/INDEX.md`.
-
-## 2026-11-06 — Correct two-phone scope: collection, not dual inference (XERXES-UTILITY-20261106)
-
-- **Ran:** operator clarification applied to hardware/system notes; previous dual-Model2 interpretation was agent error. No rig actions.
-- **Result:** two collection phones need separate high-fidelity Pico executors and shared command transport/recording support. Only one phone needs the Model2 live loop; dual low-latency video/inference is not required.
-- **Decision:** retain one-Pi/two-Pico target; test dual collection receipts + native recording/alignment, keep single-phone live-video qualification separate. No collection restart or purchase. [Record](experiments/XERXES-UTILITY-20261106.md).
-
-## 2026-11-06 — Two phones must share one full Pi (XERXES-UTILITY-20261106)
-
-- **Ran:** official Pi3B+ UART/USB specifications and existing wiring/video inventory review; operator makes simultaneous two-phone use a requirement. No rig changes.
-- **Result:** target one shared Pi, separate Pico per phone; header PL011 serves one, second needs USB-UART/bridge path. Existing WROVER on Linux remains testable. Two-stream forwarding/Mac inference not qualified.
-- **Decision:** no second Pi purchase. Test owned Pi then WROVER/Linux; wired video still needs per-phone NIC/host arrangement and shared LAN/Mac NIC. [Record](experiments/XERXES-UTILITY-20261106.md).
-
-## 2026-11-06 — Actual learned outputs through receipt-backed Pico coordinator (PICO-COORDINATOR-20261106)
-
-- **Ran:** transport-free coordinator/planner, actual plan-08 checkpoint + historical live review video through native Runtime/XR profile; synthetic80/160ms clocks and charged rig inference time. 347 related tests pass; no device actions.
-- **Result:**6 neutral replans pass; extended run stops on first nonneutral suffix at protected y0.020;160ms profile stops late inference. ACK mirror/past receipts stay separate; pending CANCEL drain and4ms admission budget fixed.
-- **Decision:** retain candidate, explicit stops and unchanged checkpoint; Pi UART and measured coexisting video remain required before phone deployment. [Record](experiments/PICO-COORDINATOR-20261106.md).

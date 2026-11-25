@@ -21,7 +21,7 @@ from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscove
 from pymobiledevice3.services.dvt.testmanaged.dtx_services import (
     XCTestManager_DaemonConnectionInterface, XCTestManager_IDEInterface)
 from pymobiledevice3.services.dvt.testmanaged.xctest_types import XCTCapabilities
-from xctest_attachment_paths import DIRECTORIES, recording_names, directory_missing
+from xctest_attachment_paths import DIRECTORIES, listed_recordings
 
 CAPABILITIES = {name: 1 for name in (
     'XCTIssue capability', 'daemon container sandbox extension', 'delayed attachment transfer',
@@ -58,11 +58,8 @@ async def listing(rsd, *, locations=False):
             reply = await asyncio.wait_for(control.service.send_receive_request(
                 {'Cmd': 'RetrieveDirectoryList', 'MessageUUID': str(uuid.uuid4()), 'Path': directory,
                  'SessionID': session.session}), 20)
-            if isinstance(reply.get('FileList'), list) and 'Error' not in reply:
-                for name in recording_names(reply['FileList'], directory):
-                    paths.setdefault(name, []).append(f'{directory}/{name}')
-            elif not directory_missing(reply):
-                raise RuntimeError(f'cannot verify {directory}: {reply}')
+            for name in listed_recordings(reply, directory):
+                paths.setdefault(name, []).append(f'{directory}/{name}')
         finally:
             await control.close()
             await session.close()

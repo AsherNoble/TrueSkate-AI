@@ -53,7 +53,7 @@ def decode(xy, contact, down, up, times, endpoints):
         indices=simplify(t,points)
         fitted=np.column_stack([np.interp(t,t[indices],points[indices,axis]) for axis in (0,1)])
         residual=float(np.linalg.norm(fitted-points,axis=1).max())
-        gestures.append(dict(onset_frame=a,release_frame=b,onset_s=onset,release_s=release,
+        gestures.append(dict(onset_frame=int(a),release_frame=int(b),onset_s=onset,release_s=release,
             points=points[indices].tolist(),times_ms=((t[indices]-onset)*1000).tolist(),
             pieces=len(indices)-1,fit_residual=residual,decoder_version=VERSION))
     return gestures

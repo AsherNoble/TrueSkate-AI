@@ -77,7 +77,9 @@ def episode_entry(labels, out, remaining, *, report=None):
         starts, rejected = pc.admitted_starts(states, times, contacts, source, evidence,
                                        stride=1, frame_count=length)
         if report is not None:
-            report[length] = dict(eligible=len(starts), rejected=dict(Counter(r["reason"] for r in rejected)))
+            causes = Counter(r["reason"] for r in rejected)
+            causes["contact, boundary or timestamp eligibility"] = max(0, len(times) - length + 1) - len(starts) - len(rejected)
+            report[length] = dict(eligible=len(starts), rejected=dict(causes))
         for start in starts:
             if free[start:start+length].all():
                 episodes.append([int(start), length])

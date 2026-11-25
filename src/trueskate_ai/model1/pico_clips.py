@@ -348,17 +348,19 @@ def validate_bundle(bundle):
             if entry['split'] != split_for(entry['recording']):
                 raise ValueError('wrong episode recording split')
             end = 0
-            admitted_by_length = {}
             for start, length in entry['episodes']:
                 if type(start) is not int or type(length) is not int or start < end:
                     raise ValueError('invalid or overlapping episodes')
                 if length not in (120, 300, 600):
                     raise ValueError('unsupported episode length')
-                if length not in admitted_by_length:
-                    admitted, _ = admitted_starts(states, times, contacts, source, uncertainty,
-                                                  stride=1, frame_count=length)
-                    admitted_by_length[length] = set(admitted)
-                if start not in admitted_by_length[length]:
+                if start + length > len(times):
+                    raise ValueError('episode exceeds recording')
+                window = slice(start, start + length)
+                evidence = dict(uncertainty, frame_valid=uncertainty["frame_valid"][window],
+                                frame_region=uncertainty["frame_region"][window])
+                admitted, _ = admitted_starts(states[window], times[window], contacts, source, evidence,
+                                              stride=1, frame_count=length)
+                if admitted != [0]:
                     raise ValueError('episode admission changed')
                 end = start + length
         else:
@@ -396,8 +398,10 @@ def expand(bundle: Path, dest: Path) -> Path:
     for entry in index["recordings"]:
         target = dest / Path(entry["frames"]).with_suffix(".npy")
         if not target.exists():
-            with np.load(bundle / entry["frames"]) as data:
-                np.save(target, data["frames"])
+            temporary = target.with_suffix(".partial")
+            with np.load(bundle / entry["frames"]) as data, temporary.open("wb") as stream:
+                np.save(stream, data["frames"])
+            temporary.replace(target)
     shutil.copyfile(bundle / "bundle.json", dest / "bundle.json")
     validate_bundle(dest)
     return dest

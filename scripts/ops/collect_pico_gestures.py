@@ -42,16 +42,21 @@ def transitions(receipts):
     return rows
 
 
+def verify_gameplay(image):
+    from trueskate_ai.collection.gameplay_filter import is_gameplay_frame, is_editor_frame, is_bolt_modal_frame
+    from PIL import Image
+    with Image.open(image) as shot:
+        if not is_gameplay_frame(shot) or is_editor_frame(shot) or is_bolt_modal_frame(shot):
+            raise ValueError("menu or editor visible")
+    return hashlib.sha256(image.read_bytes()).hexdigest()
+
+
 def verify_workshop(image, reference):
     """Match distributed scenery on a known Workshop frame, excluding game HUD and board."""
     import cv2
     import numpy as np
-    from trueskate_ai.collection.gameplay_filter import is_gameplay_frame, is_editor_frame, is_bolt_modal_frame
-    from PIL import Image
+    screenshot_hash = verify_gameplay(image)
 
-    with Image.open(image) as shot:
-        if not is_gameplay_frame(shot) or is_editor_frame(shot) or is_bolt_modal_frame(shot):
-            raise ValueError("menu or editor visible")
     def scenery(path):
         gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
         if gray is None:
@@ -66,7 +71,7 @@ def verify_workshop(image, reference):
                     a[sl], b[sl], cv2.TM_CCOEFF_NORMED)[0, 0] < .80:
                 raise ValueError("Workshop scenery unverified")
     return dict(park="Workshop", screenshot=image.name,
-                screenshot_sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
+                screenshot_sha256=screenshot_hash,
                 reference_sha256=hashlib.sha256(reference.read_bytes()).hexdigest())
 
 
@@ -84,6 +89,7 @@ def start_recording(phone, fps, event, name):
         if recording is None:
             raise
         uuid.UUID(recording['uuid'])
+        recording = dict(recording, recovered_start=True)
     event('start-confirmed', name=name, uuid=recording['uuid'])
     return recording
 
@@ -112,6 +118,8 @@ def main():
     if args.isolated_cleanup and not args.workshop_reference:
         parser.error("isolated campaign requires --workshop-reference")
     import serial
+    if not Path(args.port).is_char_device():
+        parser.error("Pico serial device is unavailable")
     args.out.mkdir(parents=True, exist_ok=True)
     pause = args.pause_file or args.out / 'PAUSE'
     held = Path(str(pause) + '.held')     # tells the control dashboard nothing is being played
@@ -135,7 +143,7 @@ def main():
     def screenshot(name):
         path = args.out / name
         path.write_bytes(base64.b64decode(http(phone + "/screenshot")["value"], validate=True))
-        return verify_workshop(path, args.workshop_reference)
+        return path
 
     end = time.monotonic() + args.minutes * 60
     index = passed = failed_in_a_row = start_failures = 0
@@ -149,8 +157,10 @@ def main():
       session_end = time.monotonic() + args.session_seconds - args.play_seconds - 30
       try:
         with phone_session(args.out, args.tunnel_python, args.phone_ip, event) as (ready, phone, base):
+            park = None
             if args.workshop_reference:
-                event('session-park', **screenshot(f'session-{sessions:03d}.png'))
+                park = verify_workshop(screenshot(f'session-{sessions:03d}.png'), args.workshop_reference)
+                event('session-park', **park)
             if not args.isolated_cleanup:
                 left = helper('delete_phone_recordings.py', '--all', timeout=150)
                 if left['before']:
@@ -168,6 +178,7 @@ def main():
                       else:
                           held.unlink(missing_ok=True)
                   if reason:
+                      park = None
                       time.sleep(5)
                       continue
                   index += 1
@@ -175,18 +186,33 @@ def main():
                   recording = None
                   row = {'name': name}
                   try:
-                      provenance = screenshot(name + "-before.png") if args.workshop_reference else None
+                      provenance = None
+                      if args.workshop_reference:
+                          shot = screenshot(name + "-before.png")
+                          if park is None:
+                              park = verify_workshop(shot, args.workshop_reference)
+                          try:
+                              fingerprint = verify_gameplay(shot)
+                          except ValueError:
+                              park = None
+                              raise
+                          provenance = dict(park="Workshop", session=park, screenshot=shot.name,
+                                            screenshot_sha256=fingerprint)
                       gestures = pico_gestures.schedule(random.Random(args.seed + index - 1), args.play_seconds, dense=args.dense_waypoints,
                                                         single_finger=args.single_finger)
                       knots, first = pico_gestures.knots(gestures, args.play_seconds)
                       try:
                           recording = start_recording(phone, args.fps, event, name)
+                          row['recording'] = recording
                       except Exception:
                           # Unresolved recorder state must stop this process before another start.
+                          event('start-unresolved', name=name)
                           end = time.monotonic()
                           raise
                       start_failures = sum(json.loads(line)['event'] == 'start-failure'
                                            for line in (args.out / 'events.jsonl').read_text().splitlines())
+                      if recording.get("recovered_start"):
+                          raise RuntimeError("reconciled lost start acknowledgment; ending capture before dispatch")
                       time.sleep(.5)
                       changes = []
                       with serial.Serial(args.port, baudrate=args.baud, timeout=0, write_timeout=0,
@@ -234,8 +260,15 @@ def main():
                           try:
                               http(phone + '/wda/video/stop', {})   # a no-op when already stopped
                               cleanup = ['--uuid', recording['uuid']]
-                              if row.get('frames') and (args.out / f'{name}.mp4').is_file():
+                              movie = args.out / f'{name}.mp4'
+                              if args.isolated_cleanup and not row.get('pull'):
+                                  row['pull'] = helper('pull_phone_file.py', '--path', f"Attachments/{recording['uuid']}",
+                                                       '--output', str(movie))
+                                  event('recovered-export', name=name, uuid=recording['uuid'], **row['pull'])
+                              if row.get('pull') and movie.is_file() and movie.stat().st_size == row['pull']['bytes'] > 0:
                                   cleanup.append('--saved-file')
+                              elif args.isolated_cleanup:
+                                  raise ValueError('unverified export; retained phone attachment')
                               row['delete'] = helper('delete_phone_recordings.py', *cleanup, timeout=150)
                               if row['delete']['after']:
                                   end = time.monotonic()

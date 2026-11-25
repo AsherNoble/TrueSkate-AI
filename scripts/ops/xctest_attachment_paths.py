@@ -48,3 +48,12 @@ def directory_missing(reply):
         return False
     return (error.get('Domain'), error.get('Code')) in {
         ('NSPOSIXErrorDomain', 2), ('NSCocoaErrorDomain', 260)}
+
+
+def listed_recordings(reply, directory):
+    if isinstance(reply, dict):
+        if isinstance(reply.get("FileList"), list) and "Error" not in reply:
+            return recording_names(reply["FileList"], directory)
+        if directory_missing(reply):
+            return set()
+    raise ValueError(f"unverified attachment listing for {directory}: {reply!r}")

@@ -172,8 +172,9 @@ def position(gesture, ms):
 
 def safe_gesture(rng, finger, onset, *, dense=False):
     family = rng.choices(list(FAMILIES), weights=list(FAMILIES.values()))[0]
+    use_dense = dense
     while True:
-        gesture = {**sample_gesture(rng, finger, family, dense=dense), 'onset_ms': round(onset, 3)}
+        gesture = {**sample_gesture(rng, finger, family, dense=use_dense), 'onset_ms': round(onset, 3)}
         points = list(zip(gesture['xs'], gesture['ys']))
         if not all(segment_is_safe(a, b) for a, b in zip(points, points[1:])):
             continue
@@ -184,8 +185,17 @@ def safe_gesture(rng, finger, onset, *, dense=False):
             point = position(gesture, tick * TICK_MS)
             if point is not None:
                 knots_xy.append(tuple(round(v * 10000) / 10000 for v in point))
-        if knots_xy and all(segment_is_safe(a, b) for a, b in zip(knots_xy[:1] + knots_xy, knots_xy)):
-            return gesture
+        if not knots_xy or not all(segment_is_safe(a, b) for a, b in zip(knots_xy[:1] + knots_xy, knots_xy)):
+            continue
+        # A frame pair straddling a turn misses its vertex by at most one
+        # quarter of the change in per-tick displacement (at half-frame phase).
+        # Leave 1% for path simplification. Include the final stationary interval.
+        turns = zip(knots_xy, knots_xy[1:], knots_xy[2:] + knots_xy[-1:])
+        if any(math.hypot(c[0]-2*b[0]+a[0], c[1]-2*b[1]+a[1]) > .04 for a, b, c in turns):
+            if gesture.get('dense_waypoint'):
+                use_dense = False
+            continue
+        return gesture
 
 
 def schedule(rng, seconds, *, dense=False, single_finger=False):

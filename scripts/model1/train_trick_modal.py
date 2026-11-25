@@ -21,6 +21,7 @@ import json
 import math
 import os
 import tempfile
+import time
 from pathlib import Path
 import re
 import sys
@@ -77,8 +78,15 @@ def execute(args) -> dict:
 
     @app.function(image=image, gpu="L4", cpu=(4, 4), memory=(16384, 16384), timeout=seconds, serialized=True,
                   retries=0, max_containers=1, scaledown_window=2, ephemeral_disk=128*1024, volumes={"/data": data, "/models": models})
-    def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after, launch_token):
+    def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after, launch_token, stop_at):
         if launch_token:
+            # The same Modal input may restart on a new container after preemption.
+            # Its reservation has a single wall-clock deadline across those incarnations.
+            import signal
+            left = int(stop_at - time.time())
+            if left < 1:
+                raise TimeoutError("campaign attempt reservation expired")
+            signal.alarm(left)
             modal.Dict.from_name("trueskate-pico-launches", create_if_missing=True)[launch_token] = modal.current_function_call_id()
         import torch
         from trueskate_ai.model1.trick.training import Recipe, test_once, train
@@ -91,16 +99,18 @@ def execute(args) -> dict:
             bundle = expand(bundle, Path("/tmp/bundle"))
             if pico_hash(bundle) != bundle_hash:
                 raise ValueError("stored Pico bundle does not match its hash")
+        if launch_token and (out / "latest.json").is_file():
+            resume = True
         if mode == "train":
             result = train(bundle, out, recipe=Recipe(**recipe), device="cuda", resume=resume,
                            on_commit=models.commit, pico=pico)
-            if evaluate_after:
+            if evaluate_after and not (out / "test-results.json").exists():
                 test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
             return result
         return test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
 
     arguments = (args.command, args.bundle_hash, args.run, getattr(args, "resume", False), recipe,
-                 getattr(args, "pico", False), getattr(args, "test_after", False), getattr(args, "launch_token", None))
+                 getattr(args, "pico", False), getattr(args, "test_after", False), getattr(args, "launch_token", None), time.time() + seconds)
     job_file = getattr(args, "job_file", None)
     if job_file and job_file.exists():
         return dict(job_id=json.loads(job_file.read_text())["job_id"])
@@ -148,8 +158,11 @@ def upload_pico(bundle: Path) -> dict:
     import modal
     volume = modal.Volume.from_name(DATA_VOLUME, create_if_missing=True)
     with volume.batch_upload(force=False) as batch:
-        batch.put_directory(str(bundle), "/" + name)
-    gib = sum(p.stat().st_size for p in Path(bundle).rglob("*") if p.is_file())/2**30
+        index = json.loads((bundle / "bundle.json").read_text())
+        files = {"bundle.json", *(entry[key] for entry in index["recordings"] for key in ("labels", "frames"))}
+        for relative in sorted(files):
+            batch.put_file(str(bundle / relative), f"/{name}/{relative}")
+    gib = sum((bundle / relative).stat().st_size for relative in files)/2**30
     return dict(volume=DATA_VOLUME, bundle_hash=name, gib=round(gib, 3))
 
 

@@ -41,7 +41,9 @@ def test_gesture_events_and_offset_fit_recover_the_delay():
     events = pl.gesture_events(meta, delay, drift)
     rows = pl.touch_downs(meta)
     assert len(events) == len(rows) == len(meta['gestures'])
-    assert all(e['up_s'] - e['down_s'] > .03 for e in events)
+    for event, gesture in zip(events, meta['gestures']):
+        duration = (gesture['up_tick'] - gesture['down_tick']) * (1 + drift) / 60
+        assert np.isclose(event['up_s'] - event['down_s'], duration, atol=2e-6, rtol=0)
     samples = [dict(r, video_s=r['board_s'] * (1 + drift) + delay + random.Random(i).uniform(-.005, .005),
                     first_count=100) for i, r in enumerate(rows)]
     fit = pl.fit_offset(samples, drift)
