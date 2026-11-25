@@ -57,6 +57,8 @@ def loss_function(pred, batch):
     contact = F.binary_cross_entropy_with_logits(pred["contact"], batch["contact"])
     weight = torch.tensor(EVENT_POS_WEIGHT, device=mask.device)
     events = sum(F.binary_cross_entropy_with_logits(pred[k], batch[k], pos_weight=weight) for k in ("down", "up"))
+    if not mask.any():
+        return contact + events
     position = F.smooth_l1_loss(pred["xy"][mask]/.03, batch["xy"][mask]/.03)
     h, w = pred["heatmap"].shape[-2:]
     x = torch.linspace(0, 1, w, device=mask.device)

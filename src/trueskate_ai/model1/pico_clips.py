@@ -340,15 +340,20 @@ def validate_bundle(bundle):
         frames = bundle/entry['frames']
         if not frames.exists(): frames = frames.with_suffix('.npy')
         digest, count = frame_hash(frames, width=width, height=height)
-        if digest != entry['frames_sha256'] or count != len(times):
+        expected = sum(length for _, length in entry['episodes']) if entry.get('packed_frames') else len(times)
+        if digest != entry['frames_sha256'] or count != expected:
             raise ValueError('changed frames or decoded frame-count mismatch')
         source,uncertainty = source_labels(label)
         if 'episodes' in entry:
+            if entry['split'] != split_for(entry['recording']):
+                raise ValueError('wrong episode recording split')
             end = 0
             admitted_by_length = {}
             for start, length in entry['episodes']:
                 if type(start) is not int or type(length) is not int or start < end:
                     raise ValueError('invalid or overlapping episodes')
+                if length not in (120, 300, 600):
+                    raise ValueError('unsupported episode length')
                 if length not in admitted_by_length:
                     admitted, _ = admitted_starts(states, times, contacts, source, uncertainty,
                                                   stride=1, frame_count=length)
@@ -359,6 +364,13 @@ def validate_bundle(bundle):
         else:
             admitted,_ = admitted_starts(states,times,contacts,source,uncertainty,stride=index['stride'])
             if entry['starts'] != admitted: raise ValueError('clip admission changed')
+    if 'remaining' in index:
+        from collections import Counter
+        actual = Counter(length for entry in index['recordings'] for _, length in entry['episodes'])
+        quota = {120: 333, 300: 334, 600: 333}
+        remaining = {int(k): v for k, v in index['remaining'].items()}
+        if remaining != {k: v - actual[k] for k, v in quota.items()} or min(remaining.values()) < 0:
+            raise ValueError('episode quota disagrees with contents')
     return index
 
 
@@ -377,6 +389,10 @@ def expand(bundle: Path, dest: Path) -> Path:
     (dest / "frames").mkdir(parents=True, exist_ok=True)
     shutil.copytree(bundle / "labels", dest / "labels", dirs_exist_ok=True)
     index = json.loads((bundle / "bundle.json").read_text())
+    needed = sum(sum(n for _, n in e["episodes"]) * index["image_width"] * index["image_height"] * 3 + 256
+                 for e in index["recordings"] if e.get("packed_frames"))
+    if needed > shutil.disk_usage(dest).free:
+        raise OSError("insufficient disk to expand selected RGB frames")
     for entry in index["recordings"]:
         target = dest / Path(entry["frames"]).with_suffix(".npy")
         if not target.exists():
@@ -408,8 +424,9 @@ class PicoClipDataset(Dataset):
             with np.load(bundle / entry["labels"]) as data:
                 states, video_s = data["states"], data["video_s"]
                 source = (data["knot_video_s"], data["knot_states"], data["contacts"])
+            expected = sum(n for _, n in entry["episodes"]) if entry.get("packed_frames") else len(video_s)
             if (frames.shape[1:] != (index["image_height"], index["image_width"], 3)
-                    or len(frames) != len(video_s) or frames.dtype != np.uint8):
+                    or len(frames) != expected or frames.dtype != np.uint8):
                 raise ValueError(f"{entry['recording']}: frames do not match the labels")
             slot = len(self._frames)
             self._frames.append(frames)
@@ -417,11 +434,13 @@ class PicoClipDataset(Dataset):
             episodes = entry.get("episodes")
             if episodes is None:
                 episodes = [(start, FRAME_COUNT) for start in entry["starts"]]
+            offset = 0
             for start, length in episodes:
                 self.rows.append(dict(id=f"{entry['recording']}/{start:05d}", device="XR2",
                                       recording=entry["recording"], run=int(start)))
                 self.meta.append(clip_meta(states, video_s, start, recording=entry["recording"], source=source, frame_count=length))
-                self._where.append((slot, start, length))
+                self._where.append((slot, start, length, offset if entry.get("packed_frames") else start))
+                offset += length
         if limit is not None:
             self.rows, self.meta, self._where = self.rows[:limit], self.meta[:limit], self._where[:limit]
         if not self.rows:
@@ -431,9 +450,9 @@ class PicoClipDataset(Dataset):
         return len(self.rows)
 
     def __getitem__(self, index):
-        slot, start, length = self._where[index]
+        slot, start, length, offset = self._where[index]
         window = slice(start, start + length)
-        video = np.array(self._frames[slot][window])
+        video = np.array(self._frames[slot][offset:offset + length])
         label = targets(self.meta[index], self._states[slot][window])
         return dict(video=torch.from_numpy(video).permute(0, 3, 1, 2),
                     **{k: torch.as_tensor(v) for k, v in label.items()}, index=index)

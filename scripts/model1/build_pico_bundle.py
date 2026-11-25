@@ -6,6 +6,7 @@ at the model's input size into ``frames/<id>.npz``, copy the labels, and list th
 starts (pico_clips.clip_starts). Recordings with no admissible clip are skipped.
 """
 import argparse
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 import json
 from pathlib import Path
@@ -57,7 +58,7 @@ def one(job):
 EPISODE_QUOTA = {600: 333, 300: 334, 120: 333}
 
 
-def episode_entry(labels, out, remaining):
+def episode_entry(labels, out, remaining, *, report=None):
     video = labels.with_name(labels.name.replace(".labels.npz", ".mp4"))
     states, times, contacts, provenance = pc.read_labels(labels)
     resolved = video.resolve()
@@ -73,8 +74,10 @@ def episode_entry(labels, out, remaining):
     for length, quota in remaining.items():
         if quota <= 0:
             continue
-        starts, _ = pc.admitted_starts(states, times, contacts, source, evidence,
+        starts, rejected = pc.admitted_starts(states, times, contacts, source, evidence,
                                        stride=1, frame_count=length)
+        if report is not None:
+            report[length] = dict(eligible=len(starts), rejected=dict(Counter(r["reason"] for r in rejected)))
         for start in starts:
             if free[start:start+length].all():
                 episodes.append([int(start), length])
@@ -88,8 +91,21 @@ def episode_entry(labels, out, remaining):
     name = pc.file_hash(video)
     entry = dict(recording=recording, split=pc.split_for(recording), episodes=sorted(episodes),
                  frames=f"frames/{name}.npz", labels=f"labels/{name}.npz", provenance=provenance)
-    if decode(video, out / entry["frames"], width=128, height=288) != len(times):
-        raise ValueError("decoded frame count disagrees with labels")
+    from trueskate_ai.collection.native_video import native_frames
+
+    kept = np.empty((int((~free).sum()), 288, 128, 3), dtype=np.uint8)
+    offset = 0
+    for i, (timestamp, frame) in enumerate(native_frames(video)):
+        if i >= len(times) or abs(timestamp - times[i]) > 1e-6:
+            raise ValueError(f"label timestamp mismatch at frame {i}, PTS {timestamp}")
+        if not free[i]:
+            kept[offset] = frame.reformat(width=128, height=288, format="rgb24",
+                                          interpolation="AREA").to_ndarray()
+            offset += 1
+    if i + 1 != len(times) or offset != len(kept):
+        raise ValueError("incomplete episode export")
+    np.savez_compressed(out / entry["frames"], frames=kept)
+    entry["packed_frames"] = True
     shutil.copyfile(labels, out / entry["labels"])
     entry["labels_sha256"] = pc.file_hash(out / entry["labels"])
     entry["frames_sha256"] = pc.frame_hash(out / entry["frames"], width=128, height=288)[0]

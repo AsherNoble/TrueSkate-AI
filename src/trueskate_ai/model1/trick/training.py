@@ -116,10 +116,7 @@ class PicoTrainingWindows:
     def __init__(self, episodes):
         self.episodes = episodes
         self.windows = [(i, start) for i, meta in enumerate(episodes.meta)
-                        for start in range(0, len(meta["frame_times_s"]), 120)
-                        if any(row["onset_s"] <= meta["frame_times_s"][min(start + 119, len(meta["frame_times_s"]) - 1)]
-                               and row["release_s"] > meta["frame_times_s"][start]
-                               for row in meta["strokes"])]
+                        for start in range(0, len(meta["frame_times_s"]), 120)]
 
     def __len__(self):
         return len(self.windows)

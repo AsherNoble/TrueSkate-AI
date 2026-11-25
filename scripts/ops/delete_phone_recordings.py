@@ -21,7 +21,7 @@ from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscove
 from pymobiledevice3.services.dvt.testmanaged.dtx_services import (
     XCTestManager_DaemonConnectionInterface, XCTestManager_IDEInterface)
 from pymobiledevice3.services.dvt.testmanaged.xctest_types import XCTCapabilities
-from xctest_attachment_paths import DIRECTORIES, recording_names
+from xctest_attachment_paths import DIRECTORIES, recording_names, directory_missing
 
 CAPABILITIES = {name: 1 for name in (
     'XCTIssue capability', 'daemon container sandbox extension', 'delayed attachment transfer',
@@ -48,7 +48,7 @@ class Proxy(DtxProxyService[XCTestManager_IDEInterface, Daemon]):
 
 async def listing(rsd, *, locations=False):
     """Recording UUIDs on the phone. One request per connection: see pull_phone_file.py."""
-    paths, available, failures = {}, False, []
+    paths = {}
     for directory in DIRECTORIES:
         session = FileServiceService(rsd, Domain.APP_DATA_CONTAINER, 'com.apple.testmanagerd')
         await session.connect()
@@ -58,17 +58,14 @@ async def listing(rsd, *, locations=False):
             reply = await asyncio.wait_for(control.service.send_receive_request(
                 {'Cmd': 'RetrieveDirectoryList', 'MessageUUID': str(uuid.uuid4()), 'Path': directory,
                  'SessionID': session.session}), 20)
-            if 'FileList' in reply:
+            if isinstance(reply.get('FileList'), list) and 'Error' not in reply:
                 for name in recording_names(reply['FileList'], directory):
                     paths.setdefault(name, []).append(f'{directory}/{name}')
-                available = True
-            else:
-                failures.append({'directory': directory, 'reply': reply})
+            elif not directory_missing(reply):
+                raise RuntimeError(f'cannot verify {directory}: {reply}')
         finally:
             await control.close()
             await session.close()
-    if not available:
-        raise RuntimeError(f'cannot list supported XCTest attachment locations: {failures}')
     return paths if locations else sorted(paths)
 
 
@@ -116,7 +113,7 @@ async def run(args):
             remaining = await listing(rsd, locations=True)
     after = sorted(remaining)
     print(json.dumps({'before': len(before), 'asked': len(targets), 'after': len(after),
-                      'reply': repr(result)[:200]}))
+                      'locations': list(DIRECTORIES), 'remaining_uuids': after, 'reply': repr(result)[:200]}))
     return 0 if not set(targets) & set(after) else 1
 
 

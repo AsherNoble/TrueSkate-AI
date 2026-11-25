@@ -19,6 +19,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import tempfile
 from pathlib import Path
 import re
 import sys
@@ -47,6 +49,14 @@ def approved_seconds(amount: float, seconds: int, *, maximum=3600) -> int:
     return seconds
 
 
+def save_atomic(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as handle:
+        json.dump(value, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(handle.name, path)
+
+
 def execute(args) -> dict:
     seconds = approved_seconds(args.approved_budget_usd, args.max_seconds,
                                maximum=43200 if getattr(args, "job_file", None) else 3600)
@@ -67,7 +77,9 @@ def execute(args) -> dict:
 
     @app.function(image=image, gpu="L4", cpu=(4, 4), memory=(16384, 16384), timeout=seconds, serialized=True,
                   retries=0, max_containers=1, scaledown_window=2, ephemeral_disk=128*1024, volumes={"/data": data, "/models": models})
-    def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after):
+    def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after, launch_token):
+        if launch_token:
+            modal.Dict.from_name("trueskate-pico-launches", create_if_missing=True)[launch_token] = modal.current_function_call_id()
         import torch
         from trueskate_ai.model1.trick.training import Recipe, test_once, train
         if not torch.cuda.is_available() or "L4" not in torch.cuda.get_device_name():
@@ -88,7 +100,7 @@ def execute(args) -> dict:
         return test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
 
     arguments = (args.command, args.bundle_hash, args.run, getattr(args, "resume", False), recipe,
-                 getattr(args, "pico", False), getattr(args, "test_after", False))
+                 getattr(args, "pico", False), getattr(args, "test_after", False), getattr(args, "launch_token", None))
     job_file = getattr(args, "job_file", None)
     if job_file and job_file.exists():
         return dict(job_id=json.loads(job_file.read_text())["job_id"])
@@ -97,8 +109,7 @@ def execute(args) -> dict:
             return worker.remote(*arguments)
         call = worker.spawn(*arguments)
         result = dict(job_id=call.object_id)
-        with job_file.open("x") as handle:
-            json.dump(result, handle)
+        save_atomic(job_file, result)
         return result
 
 
@@ -117,7 +128,21 @@ def upload(bundle: Path) -> dict:
     return dict(volume=DATA_VOLUME, bundle_hash=index["sha256"], gib=round(gib, 3))
 
 
+def check_campaign_disk(bundle):
+    index = json.loads((bundle / "bundle.json").read_text())
+    if "remaining" not in index:
+        return
+    if any(index["remaining"].values()) or not all(e.get("packed_frames") for e in index["recordings"]):
+        raise ValueError("complete packed episode bundle required")
+    frames = sum(length for e in index["recordings"] for _, length in e["episodes"])
+    size = frames * index["image_width"] * index["image_height"] * 3
+    extra = sum((bundle / e["labels"]).stat().st_size + 256 for e in index["recordings"])
+    if size + extra > 128 * 2**30:
+        raise ValueError("bundle exceeds worker disk reservation")
+
+
 def upload_pico(bundle: Path) -> dict:
+    check_campaign_disk(bundle)
     from trueskate_ai.model1.pico_clips import bundle_hash
     name = bundle_hash(bundle)
     import modal

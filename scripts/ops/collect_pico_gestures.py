@@ -7,6 +7,10 @@ delete it from the phone. Stops after three failed segments in a row or three
 recording-start failures. On the rig, launch through gui_run.
 """
 import argparse
+import base64
+import hashlib
+import os
+import uuid
 import gc
 import json
 import random
@@ -38,6 +42,52 @@ def transitions(receipts):
     return rows
 
 
+def verify_workshop(image, reference):
+    """Match distributed scenery on a known Workshop frame, excluding game HUD and board."""
+    import cv2
+    import numpy as np
+    from trueskate_ai.collection.gameplay_filter import is_gameplay_frame, is_editor_frame, is_bolt_modal_frame
+    from PIL import Image
+
+    with Image.open(image) as shot:
+        if not is_gameplay_frame(shot) or is_editor_frame(shot) or is_bolt_modal_frame(shot):
+            raise ValueError("menu or editor visible")
+    def scenery(path):
+        gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if gray is None:
+            raise ValueError("unreadable park evidence")
+        return cv2.resize(gray, (414, 896))[150:490, 70:380]
+    # Conservative reference-view check. A changed camera can require another reference.
+    a, b = scenery(image), scenery(reference)
+    for row in range(2):
+        for col in range(2):
+            sl = np.s_[row*170:(row+1)*170, col*155:(col+1)*155]
+            if min(a[sl].std(), b[sl].std()) < 8 or cv2.matchTemplate(
+                    a[sl], b[sl], cv2.TM_CCOEFF_NORMED)[0, 0] < .80:
+                raise ValueError("Workshop scenery unverified")
+    return dict(park="Workshop", screenshot=image.name,
+                screenshot_sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
+                reference_sha256=hashlib.sha256(reference.read_bytes()).hexdigest())
+
+
+def start_recording(phone, fps, event, name):
+    url = phone + '/wda/video'
+    if http(url)['value'] is not None:
+        raise RuntimeError("recorder already active")
+    event('start-intent', name=name)
+    try:
+        recording = http(url + '/start', {'fps': fps})['value']
+        uuid.UUID(recording['uuid'])
+    except Exception:
+        event('start-failure', name=name)
+        recording = http(url)['value']
+        if recording is None:
+            raise
+        uuid.UUID(recording['uuid'])
+    event('start-confirmed', name=name, uuid=recording['uuid'])
+    return recording
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
@@ -45,6 +95,7 @@ def main():
     parser.add_argument('--baud', type=int, default=1000000)
     parser.add_argument('--tunnel-python', required=True)
     parser.add_argument('--phone-ip')
+    parser.add_argument('--workshop-reference', type=Path, help='verified Workshop screenshot in the current camera view')
     parser.add_argument('--minutes', type=float, default=2.)
     parser.add_argument('--play-seconds', type=float, default=50.)
     parser.add_argument('--fps', type=int, default=60)
@@ -58,6 +109,8 @@ def main():
     parser.add_argument('--single-finger', action='store_true')
     parser.add_argument('--pause-file', type=Path, help='default: PAUSE in --out')
     args = parser.parse_args()
+    if args.isolated_cleanup and not args.workshop_reference:
+        parser.error("isolated campaign requires --workshop-reference")
     import serial
     args.out.mkdir(parents=True, exist_ok=True)
     pause = args.pause_file or args.out / 'PAUSE'
@@ -69,6 +122,7 @@ def main():
         row = {'event': kind, 'unix_s': round(time.time(), 3), **fields}
         log.write(json.dumps(row) + '\n')
         log.flush()
+        os.fsync(log.fileno())
         print(json.dumps(row), flush=True)
 
     def helper(script, *command, timeout=320):
@@ -78,7 +132,11 @@ def main():
             raise RuntimeError(f'{script}: {done.stderr.strip()[-300:] or done.stdout.strip()[-300:]}')
         return json.loads(done.stdout.strip().splitlines()[-1])
 
-    rng = random.Random(args.seed)
+    def screenshot(name):
+        path = args.out / name
+        path.write_bytes(base64.b64decode(http(phone + "/screenshot")["value"], validate=True))
+        return verify_workshop(path, args.workshop_reference)
+
     end = time.monotonic() + args.minutes * 60
     index = passed = failed_in_a_row = start_failures = 0
     sessions = failed_sessions = 0
@@ -91,6 +149,8 @@ def main():
       session_end = time.monotonic() + args.session_seconds - args.play_seconds - 30
       try:
         with phone_session(args.out, args.tunnel_python, args.phone_ip, event) as (ready, phone, base):
+            if args.workshop_reference:
+                event('session-park', **screenshot(f'session-{sessions:03d}.png'))
             if not args.isolated_cleanup:
                 left = helper('delete_phone_recordings.py', '--all', timeout=150)
                 if left['before']:
@@ -115,14 +175,18 @@ def main():
                   recording = None
                   row = {'name': name}
                   try:
-                      gestures = pico_gestures.schedule(rng, args.play_seconds, dense=args.dense_waypoints,
+                      provenance = screenshot(name + "-before.png") if args.workshop_reference else None
+                      gestures = pico_gestures.schedule(random.Random(args.seed + index - 1), args.play_seconds, dense=args.dense_waypoints,
                                                         single_finger=args.single_finger)
                       knots, first = pico_gestures.knots(gestures, args.play_seconds)
                       try:
-                          recording = http(phone + '/wda/video/start', {'fps': args.fps})['value']
+                          recording = start_recording(phone, args.fps, event, name)
                       except Exception:
-                          start_failures += 1
+                          # Unresolved recorder state must stop this process before another start.
+                          end = time.monotonic()
                           raise
+                      start_failures = sum(json.loads(line)['event'] == 'start-failure'
+                                           for line in (args.out / 'events.jsonl').read_text().splitlines())
                       time.sleep(.5)
                       changes = []
                       with serial.Serial(args.port, baudrate=args.baud, timeout=0, write_timeout=0,
@@ -141,7 +205,7 @@ def main():
                       http(phone + '/wda/video/stop', {})
                       row.update(player=played, recording=recording, stop_unix_s=round(stop_unix, 3))
                       (args.out / f'{name}.json').write_text(json.dumps({
-                          'name': name, 'recording': recording, 'player': played, 'first_gesture_tick': first,
+                          'name': name, 'park_evidence': provenance, 'recording': recording, 'player': played, 'first_gesture_tick': first,
                           'knot_count': len(knots), 'trajectory_version': VERSION,
                           'scheduled_knots': [[k.mask, *k.coords] for k in knots], 'gestures': gestures, 'transitions': changes}) + '\n')
                       if played['status'] != 'passed':
@@ -174,6 +238,7 @@ def main():
                                   cleanup.append('--saved-file')
                               row['delete'] = helper('delete_phone_recordings.py', *cleanup, timeout=150)
                               if row['delete']['after']:
+                                  end = time.monotonic()
                                   event('leftover', name=name, on_phone=row['delete']['after'])
                           except Exception as exc:
                               event('delete-failed', name=name, error=f'{type(exc).__name__}: {exc}'[:300])
@@ -185,6 +250,7 @@ def main():
         event('session-stopped', error=f'{type(exc).__name__}: {exc}'[:300])
         time.sleep(20)
     held.unlink(missing_ok=True)
+    start_failures = sum(json.loads(line)['event'] == 'start-failure' for line in (args.out / 'events.jsonl').read_text().splitlines())
     event('finished', segments=index, passed=passed, sessions=sessions, failed_sessions=failed_sessions,
           start_failures=start_failures)
     return 0 if passed == index else 1

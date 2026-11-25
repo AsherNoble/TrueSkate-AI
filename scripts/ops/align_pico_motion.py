@@ -2,8 +2,9 @@
 """Refine one recording from moving glow tips; write isolated labels, never overwrite."""
 import argparse
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
+from trueskate_ai.collection.native_video import native_frames
 import cv2
 import numpy as np
 from trueskate_ai.collection import pico_labels as pl
@@ -29,18 +30,17 @@ def align(segment, out, drift, independent_edges=None):
 
 def initial_onsets(meta, video, pts):
     """Cold initialization stays in the new run folder, never beside the source."""
-    cap = cv2.VideoCapture(str(video)); packed = []
-    try:
-        while True:
-            ok, frame = cap.read()
-            if not ok: break
-            small = cv2.resize(frame,(pl.WIDTH,pl.HEIGHT),interpolation=cv2.INTER_AREA)
-            hsv = cv2.cvtColor(small,cv2.COLOR_BGR2HSV)
-            mask = cv2.inRange(hsv,np.array(pl.ORANGE_LOW,np.uint8),np.array(pl.ORANGE_HIGH,np.uint8))>0
-            packed.append(np.packbits(mask))
-    finally:
-        cap.release()
-    if len(packed)!=len(pts): raise ValueError('initialization decoded frame-count mismatch')
+    packed = []
+    for i, (t, native) in enumerate(native_frames(video)):
+        if i >= len(pts) or t != pts[i]:
+            raise ValueError(f'onset decode diverged at frame {i}, PTS {t}')
+        frame = native.to_ndarray(format='bgr24')
+        small = cv2.resize(frame,(pl.WIDTH,pl.HEIGHT),interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(small,cv2.COLOR_BGR2HSV)
+        mask = cv2.inRange(hsv,np.array(pl.ORANGE_LOW,np.uint8),np.array(pl.ORANGE_HIGH,np.uint8))>0
+        packed.append(np.packbits(mask))
+    if len(packed) != len(pts):
+        raise ValueError('initialization decoded frame-count mismatch')
     samples = pl.onset_samples(meta,pts,lambda i:np.unpackbits(packed[i])[:pl.WIDTH*pl.HEIGHT]
                                .reshape(pl.HEIGHT,pl.WIDTH).astype(bool))
     return dict(frames=len(pts),samples=samples)
@@ -50,45 +50,44 @@ def measure(video, observations, seconds, states, mapping):
     """Independent half-peak edge, no fading-trail parametric model/refitting."""
     from scipy.ndimage import map_coordinates
 
-    cap=cv2.VideoCapture(str(video));rows=[]
+    rows=[]
     wanted={r['frame']:r for r in observations}
-    i=0
-    try:
-        while wanted:
-            ok,frame=cap.read()
-            if not ok: break
-            r=wanted.pop(i,None);i+=1
-            if r is None: continue
-            centre=r['board_s'];region=next((q for q in mapping['regions'] if q['board_start_s']<=centre<=q['board_end_s']),None)
-            if region is None: continue
-            at=np.flatnonzero((seconds>=centre-.080)&(seconds<=centre+.080)&(states[:,0,0]==1))
-            if len(at)<4:continue
-            ts=seconds[at];xy=states[at,0,1:]*[414,896]
-            delta=xy[-1]-xy[0];length=np.linalg.norm(delta)
-            pathlength=np.linalg.norm(np.diff(xy,axis=0),axis=1).sum()
-            if length<40 or length/max(pathlength,1e-9)<.985:continue
-            direction=delta/length;normal=np.array([-direction[1],direction[0]])
-            distance=np.arange(0,length,.5);positions=xy[0]+distance[:,None]*direction
-            score=ma.colour_score(frame)
-            profile=np.mean([map_coordinates(score,(positions+d*normal).T[::-1],order=1,mode='constant') for d in (-2.,0.,2.)],axis=0)
-            peak=float(profile.max());peak_at=int(np.argmax(profile))
-            # First falling half-peak crossing after dominant trail peak; no remote background island.
-            crossing=np.flatnonzero(profile[peak_at:]<peak*.5)
-            if peak<25 or not len(crossing) or peak_at==0:continue
-            index=peak_at+int(crossing[0]);edge=distance[index]
-            projected=(xy-xy[0])@direction
-            if np.any(np.diff(projected)<=0):continue
-            edge_board=float(np.interp(edge,projected,ts))
-            fitted=float(np.interp(centre,ts,projected))
-            scale=float(np.linalg.norm(direction/[414,896]))
-            speed=float(r['speed_pt_s']*scale)
-            native_xy=(xy[0]+edge*direction)/[414,896]
-            # Map independent native edge back to video; no correction fitted to it.
-            error=abs(r['video_s']-(edge_board*(1+mapping['drift'])+region['offset_s']))
-            rows.append(dict(gesture=r['gesture'],frame=r['frame'],region=region['id'],video_s=r['video_s'],
-                native_xy=native_xy.tolist(),edge_board_s=edge_board,spatial_error_normalized=abs(edge-fitted)*scale,
-                timing_error_s=float(error),speed_normalized_s=speed,peak=peak))
-    finally:cap.release()
+    for i, (t, native) in enumerate(native_frames(video)):
+        r = wanted.pop(i, None)
+        if r is None:
+            continue
+        if t != r['video_s']:
+            raise ValueError(f'edge decode diverged at frame {i}, PTS {t}')
+        frame = native.to_ndarray(format='bgr24')
+        centre=r['board_s'];region=next((q for q in mapping['regions'] if q['board_start_s']<=centre<=q['board_end_s']),None)
+        if region is None: continue
+        at=np.flatnonzero((seconds>=centre-.080)&(seconds<=centre+.080)&(states[:,0,0]==1))
+        if len(at)<4:continue
+        ts=seconds[at];xy=states[at,0,1:]*[414,896]
+        delta=xy[-1]-xy[0];length=np.linalg.norm(delta)
+        pathlength=np.linalg.norm(np.diff(xy,axis=0),axis=1).sum()
+        if length<40 or length/max(pathlength,1e-9)<.985:continue
+        direction=delta/length;normal=np.array([-direction[1],direction[0]])
+        distance=np.arange(0,length,.5);positions=xy[0]+distance[:,None]*direction
+        score=ma.colour_score(frame)
+        profile=np.mean([map_coordinates(score,(positions+d*normal).T[::-1],order=1,mode='constant') for d in (-2.,0.,2.)],axis=0)
+        peak=float(profile.max());peak_at=int(np.argmax(profile))
+        # First falling half-peak crossing after dominant trail peak; no remote background island.
+        crossing=np.flatnonzero(profile[peak_at:]<peak*.5)
+        if peak<25 or not len(crossing) or peak_at==0:continue
+        index=peak_at+int(crossing[0]);edge=distance[index]
+        projected=(xy-xy[0])@direction
+        if np.any(np.diff(projected)<=0):continue
+        edge_board=float(np.interp(edge,projected,ts))
+        fitted=float(np.interp(centre,ts,projected))
+        scale=float(np.linalg.norm(direction/[414,896]))
+        speed=float(r['speed_pt_s']*scale)
+        native_xy=(xy[0]+edge*direction)/[414,896]
+        # Map independent native edge back to video; no correction fitted to it.
+        error=abs(r['video_s']-(edge_board*(1+mapping['drift'])+region['offset_s']))
+        rows.append(dict(gesture=r['gesture'],frame=r['frame'],region=region['id'],video_s=r['video_s'],
+            native_xy=native_xy.tolist(),edge_board_s=edge_board,spatial_error_normalized=abs(edge-fitted)*scale,
+            timing_error_s=float(error),speed_normalized_s=speed,peak=peak))
     return dict(method='independent-native-edge-v1',source_video_identity=file_sha256(video),measurements=rows,withheld_gestures=sorted(set(r['gesture'] for r in observations)))
 
 
@@ -96,11 +95,7 @@ def _align(segment, out, drift, independent_edges=None):
     meta = json.loads(segment.read_text())
     seconds, states, contacts, reconstruction = reconstruct(meta)
     video = segment.with_suffix('.mp4')
-    probe = json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0',
-        '-show_entries','frame=best_effort_timestamp_time','-of','json',str(video)]))
-    pts = np.array([float(f['best_effort_timestamp_time']) for f in probe['frames']])
-    if len(pts)<2 or not np.isfinite(pts).all() or np.any(np.diff(pts)<=0):
-        raise ValueError('invalid video timestamps')
+    pts = np.asarray([t for t, _ in native_frames(video)])
     cache = segment.with_suffix('.onsets.json')
     if cache.exists():
         onset_data = json.loads(cache.read_text())
@@ -121,27 +116,21 @@ def _align(segment, out, drift, independent_edges=None):
         end=start+int(ends[0])
         if end-start < 3:continue
         paths.append((n,seconds[start:end],states[start:end,0,1:]))
-    cap=cv2.VideoCapture(str(video)); observations=[]; i=0
+    observations=[]
     # Convert the old onset convention to the exact-frame convention once.
     initial=old['offset_s']-pl.HALF_FRAME_S
-    try:
-        while True:
-            ok,frame=cap.read()
-            if not ok:break
-            if i>=len(pts):raise ValueError('decoded more frames than timestamps')
-            centre=(pts[i]-initial)/(1+drift)
-            score = None
-            for n,t,xy in paths:
-                if t[0]+.025 < centre < t[-1]-.025:
-                    if score is None: score = ma.colour_score(frame)
-                    tip=ma.moving_tip(score,t,xy,centre)
-                    if tip:
-                        observations.append(dict(gesture=n,frame=i,video_s=float(pts[i]),**tip,
-                            offset_s=float(pts[i]-tip['board_s']*(1+drift))))
-            i+=1
-    finally:
-        cap.release()
-    if i != len(pts):raise ValueError('decoded frame-count mismatch')
+    for i, (t, native) in enumerate(native_frames(video)):
+        if i >= len(pts) or t != pts[i]:
+            raise ValueError(f'motion decode diverged at frame {i}, PTS {t}')
+        centre=(pts[i]-initial)/(1+drift)
+        score = None
+        for n,t,xy in paths:
+            if t[0]+.025 < centre < t[-1]-.025:
+                if score is None: score = ma.colour_score(native.to_ndarray(format='bgr24'))
+                tip=ma.moving_tip(score,t,xy,centre)
+                if tip:
+                    observations.append(dict(gesture=n,frame=i,video_s=float(pts[i]),**tip,
+                        offset_s=float(pts[i]-tip['board_s']*(1+drift))))
     if independent_edges == 'auto':
         candidates = sorted({row['gesture'] for row in observations})
         withheld = set(candidates[2::4])

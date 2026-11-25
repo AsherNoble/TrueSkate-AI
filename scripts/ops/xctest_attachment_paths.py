@@ -39,3 +39,12 @@ def recording_names(entries, directory):
         if name:
             result.add(name)
     return result
+
+
+def directory_missing(reply):
+    """Recognize only structured POSIX ENOENT or Cocoa file-not-found errors."""
+    error = reply.get('Error')
+    if not isinstance(error, dict):
+        return False
+    return (error.get('Domain'), error.get('Code')) in {
+        ('NSPOSIXErrorDomain', 2), ('NSCocoaErrorDomain', 260)}

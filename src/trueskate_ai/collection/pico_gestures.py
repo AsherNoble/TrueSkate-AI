@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 
+from trueskate_ai.data.control_hitboxes import segment_is_safe
 from trueskate_ai.control import pico_protocol as motion
 from trueskate_ai.model2.execution_trace import NEUTRAL
 from trueskate_ai.model2.pico_adapter import policy_knots
@@ -169,14 +170,32 @@ def position(gesture, ms):
     return None
 
 
+def safe_gesture(rng, finger, onset, *, dense=False):
+    family = rng.choices(list(FAMILIES), weights=list(FAMILIES.values()))[0]
+    while True:
+        gesture = {**sample_gesture(rng, finger, family, dense=dense), 'onset_ms': round(onset, 3)}
+        points = list(zip(gesture['xs'], gesture['ys']))
+        if not all(segment_is_safe(a, b) for a, b in zip(points, points[1:])):
+            continue
+        start = math.ceil(gesture['onset_ms'] / TICK_MS)
+        stop = math.floor((gesture['onset_ms'] + gesture['times_ms'][-1]) / TICK_MS)
+        knots_xy = []
+        for tick in range(start, stop + 1):
+            point = position(gesture, tick * TICK_MS)
+            if point is not None:
+                knots_xy.append(tuple(round(v * 10000) / 10000 for v in point))
+        if knots_xy and all(segment_is_safe(a, b) for a, b in zip(knots_xy[:1] + knots_xy, knots_xy)):
+            return gesture
+
+
 def schedule(rng, seconds, *, dense=False, single_finger=False):
     """Gestures with onsets (ms after the settle ends) filling `seconds`."""
     gestures, t = [], rng.uniform(100, 400)
     while True:
-        first = {**sample_gesture(rng, 0, dense=dense), 'onset_ms': round(t, 3)}
+        first = safe_gesture(rng, 0, t, dense=dense)
         batch = [first]
         if not single_finger and rng.random() < SECOND_FINGER:
-            batch.append({**sample_gesture(rng, 1), 'onset_ms': round(t + rng.uniform(0, 150), 3)})
+            batch.append(safe_gesture(rng, 1, t + rng.uniform(0, 150)))
         end = max(g['onset_ms'] + g['times_ms'][-1] for g in batch)
         if end > seconds * 1000 - 300:
             return gestures
