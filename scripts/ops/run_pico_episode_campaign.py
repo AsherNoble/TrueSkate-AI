@@ -77,7 +77,6 @@ def reconcile_interrupted(root, name, rows, args, state):
         if identifier and identifier.upper() in listing["remaining_uuids"]:
             movie = batch / (last + ".mp4")
             # A killed pull can leave a partial file. Export anew to a temporary file.
-            import tempfile
             with tempfile.TemporaryDirectory(dir=batch) as folder:
                 copy = Path(folder) / "recording.mp4"
                 result = helper("pull_phone_file.py", "--path", "Attachments/" + identifier, "--output", str(copy))

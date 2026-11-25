@@ -111,7 +111,8 @@ async def run(args):
     after = sorted(remaining)
     print(json.dumps({'before': len(before), 'asked': len(targets), 'after': len(after),
                       'locations': list(DIRECTORIES), 'remaining_uuids': after, 'reply': repr(result)[:200]}))
-    return 0 if not set(targets) & set(after) else 1
+    requested = set(before) if args.all else {u.upper() for u in args.uuid}
+    return 1 if requested.intersection(after) else 0
 
 
 def main():

@@ -104,7 +104,7 @@ def execute(args) -> dict:
         if mode == "train":
             result = train(bundle, out, recipe=Recipe(**recipe), device="cuda", resume=resume,
                            on_commit=models.commit, pico=pico)
-            if evaluate_after and not (out / "test-results.json").exists():
+            if evaluate_after and not (launch_token and (out / "test-results.json").exists()):
                 test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
             return result
         return test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
