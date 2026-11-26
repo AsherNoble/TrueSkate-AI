@@ -1,5 +1,7 @@
 """Small boundaries used by the isolated helper recording."""
+import json
 import math
+import time
 
 
 class ForegroundPort:
@@ -25,3 +27,11 @@ def validate_pts(pts, minimum_duration_s):
     if not minimum_duration_s <= duration <= 45 or len(pts) < .95 * 60 * duration:
         raise ValueError("native duration or decoded frame count failed")
     return duration
+
+
+def event_logger(path):
+    def event(kind, **fields):
+        with path.open("a") as output:
+            output.write(json.dumps(dict(event=kind, host_s=time.monotonic(), **fields)) + "\n")
+        print(kind, flush=True)
+    return event

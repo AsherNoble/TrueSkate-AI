@@ -16,7 +16,7 @@ import threading
 import time
 
 from build_schedule import build
-from capture_utils import ForegroundPort, validate_pts
+from capture_utils import ForegroundPort, event_logger, validate_pts
 from clock_probe import sample
 from bench_pico_disarmed_link import run as check_board
 from collect_pico_gestures import start_recording
@@ -46,15 +46,13 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     def save(name,data):
         (args.out/name).write_text(json.dumps(data)+"\n")
-    def event(name, **fields):
-        with (args.out/"events.jsonl").open("a") as fp:
-            fp.write(json.dumps(dict(event=name,host_s=time.monotonic(),**fields))+"\n")
-        print(name,flush=True)
+    event = event_logger(args.out / "events.jsonl")
     def service(script,*values):
         call = [args.tunnel_python,str(args.scene_ops/script),"--rsd",*args.rsd,*values]
         result = subprocess.run(call, text=True, capture_output=True, timeout=180)
         (args.out/(script+".log")).write_text(result.stdout+"\n"+result.stderr)
         result.check_returncode()
+        return json.loads(result.stdout.splitlines()[-1])
     def board_port():
         return serial.Serial(args.port,baudrate=1000000,timeout=0,write_timeout=0,exclusive=True)
     def board_check(stage):
@@ -90,9 +88,11 @@ def main():
             return False
         beat = json.loads(path.read_text())
         geometry = beat["geometry"]
-        return (beat["run"] == args.run and (not web_document or beat["document"] == web_document)
+        return (beat.get("ready", True) and beat["run"] == args.run
+                and (not web_document or beat["document"] == web_document)
                 and time.monotonic() - beat["last_rig_monotonic_s"] < 1.5
                 and geometry["visibility"] == "visible" and geometry["pointer_supported"]
+                and geometry.get("viewport_scale", 1) == 1
                 and 300 <= geometry["screen_width"] <= 500 and geometry["screen_height"] > geometry["screen_width"]
                 and geometry["surface_height"] >= .65 * geometry["screen_height"])
 
@@ -149,6 +149,8 @@ def main():
         stop=None
         play_error=None
         try:
+            if recording.get("recovered_start"):
+                raise RuntimeError("recorder start acknowledgement lost; ending before dispatch")
             if not expected_foreground(): raise RuntimeError("receiver left foreground before playback")
             unsafe=threading.Event()
             finished=threading.Event()
@@ -196,15 +198,24 @@ def main():
             (args.web_dir/"request-stop").touch()
         movie=args.out/"native.mp4"
         uid=recording["uuid"]
-        if stop and stop.get("uuid",uid)!=uid: raise ValueError("recording UUID mismatch")
-        service("pull_phone_file.py","--path","Attachments/"+uid,"--output",str(movie))
+        if stop and stop.get("uuid") and stop["uuid"]!=uid:
+            raise ValueError("recording UUID mismatch; exact-file audit required")
+        if not stop or not stop.get("uuid"):
+            event("stop-unconfirmed",name="helper")
+            if play_error is None:
+                play_error=RuntimeError("recorder stop did not identify the recording")
+        pulled=service("pull_phone_file.py","--path","Attachments/"+uid,"--output",str(movie))
+        if not movie.is_file() or not movie.stat().st_size == pulled["bytes"] > 0:
+            raise RuntimeError("incomplete native movie export; retaining phone attachment")
         subprocess.run(["/usr/local/bin/ffmpeg","-v","error","-xerror","-i",str(movie),"-f","null","-"],check=True,timeout=90)
         buf=subprocess.check_output(["/usr/local/bin/ffprobe","-v","error","-select_streams","v:0","-show_frames",
                "-show_entries","frame=best_effort_timestamp_time","-of","json",str(movie)],timeout=90)
         pts=[float(r["best_effort_timestamp_time"]) for r in json.loads(buf)["frames"]]
-        validate_pts(pts, 0 if play_error is not None else plan["seconds"])
         save("native_pts.json",pts)
+        # The exact start UUID, full remote byte count and complete decode verify
+        # the local backup. Scientific duration/PTS failure is scored separately.
         service("delete_phone_recordings.py","--uuid",uid,"--saved-file")
+        validate_pts(pts, 0 if play_error is not None else plan["seconds"])
         if args.helper:
             service("pull_phone_file.py","--identifier",args.helper,"--path",helper_log,"--output",str(args.out/"phone.jsonl"))
         else:

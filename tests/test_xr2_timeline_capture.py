@@ -52,3 +52,11 @@ def test_phone_clock_rejects_mismatched_nonce_and_reversed_times():
     sample = module("clock_probe").sample(Replies(), "pilot", "secret", 2)
     assert sample["phone_receive_s"] == sample["phone_send_s"] == 8.0
     assert sample["holdout"] and sample["host_send_s"] <= sample["host_receive_s"]
+
+
+def test_recorder_can_name_the_recording_in_event_metadata(tmp_path):
+    import json
+    event = module("capture_utils").event_logger(tmp_path / "events.jsonl")
+    event("start-intent", name="helper")
+    row = json.loads((tmp_path / "events.jsonl").read_text())
+    assert row["event"] == "start-intent" and row["name"] == "helper"
