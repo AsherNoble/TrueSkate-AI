@@ -9,6 +9,14 @@ def is_timeline_helper(bundle):
             or bundle.lower().endswith(".touchlogger.physical20261013"))
 
 
+def wait_for_foreground(current, expected, timeout=8):
+    deadline = time.monotonic() + timeout
+    while current() != expected:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("helper did not become the foreground app")
+        time.sleep(.15)
+
+
 class ForegroundPort:
     """Interrupt normal playback on foreground loss, allowing the player's final CANCEL."""
     def __init__(self, port, unsafe):

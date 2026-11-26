@@ -35,6 +35,15 @@ def test_standalone_receiver_bundle_ids():
     assert not allowed("com.apple.mobilesafari")
 
 
+def test_launch_guard_waits_for_foreground_and_fails_if_it_never_arrives(monkeypatch):
+    helpers = module("capture_utils")
+    monkeypatch.setattr(helpers.time, "sleep", lambda _seconds: None)
+    observed = iter(["springboard", "previous", "helper"])
+    helpers.wait_for_foreground(lambda: next(observed), "helper")
+    with pytest.raises(RuntimeError, match="foreground"):
+        helpers.wait_for_foreground(lambda: "previous", "helper", timeout=0)
+
+
 def test_native_recording_rejects_short_sparse_or_corrupt_capture():
     validate_pts = module("capture_utils").validate_pts
     assert validate_pts([i / 60 for i in range(1_621)], 27) == 27
