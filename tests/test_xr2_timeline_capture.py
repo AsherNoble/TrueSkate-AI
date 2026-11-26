@@ -76,3 +76,17 @@ def test_recorder_can_name_the_recording_in_event_metadata(tmp_path):
     event("start-intent", name="helper")
     row = json.loads((tmp_path / "events.jsonl").read_text())
     assert row["event"] == "start-intent" and row["name"] == "helper"
+
+
+def test_helper_log_only_publishes_complete_records_from_this_run(tmp_path):
+    accept = module("capture_utils").accept_helper_log
+    staged = tmp_path / "partial"
+    final = tmp_path / "phone.jsonl"
+    for raw, size in ((b'{"run":"a"}\n', 99), (b'{"run":"a"}', 11), (b'{"run":"b"}\n', 12)):
+        staged.write_bytes(raw)
+        with pytest.raises(ValueError):
+            accept(staged, final, "a", size)
+        assert not final.exists()
+    staged.write_bytes(b'{"run":"a"}\n')
+    accept(staged, final, "a", staged.stat().st_size)
+    assert final.read_bytes() == b'{"run":"a"}\n'

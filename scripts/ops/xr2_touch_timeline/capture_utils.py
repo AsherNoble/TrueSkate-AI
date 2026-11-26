@@ -42,6 +42,16 @@ def validate_pts(pts, minimum_duration_s):
     return duration
 
 
+def accept_helper_log(staged, destination, run, expected_bytes):
+    if expected_bytes <= 0 or staged.stat().st_size != expected_bytes:
+        raise ValueError("incomplete helper log")
+    with staged.open("rb") as stream:
+        for line in stream:
+            if not line.endswith(b"\n") or json.loads(line).get("run") != run:
+                raise ValueError("incomplete or unrelated helper record")
+    staged.replace(destination)
+
+
 def event_logger(path):
     def event(kind, **fields):
         with path.open("a") as output:

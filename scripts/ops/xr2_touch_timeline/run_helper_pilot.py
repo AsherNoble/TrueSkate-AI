@@ -16,7 +16,8 @@ import threading
 import time
 
 from build_schedule import build
-from capture_utils import ForegroundPort, event_logger, is_timeline_helper, validate_pts, wait_for_foreground
+from capture_utils import (ForegroundPort, accept_helper_log, event_logger, is_timeline_helper,
+                           validate_pts, wait_for_foreground)
 from clock_probe import sample
 from bench_pico_disarmed_link import run as check_board
 from collect_pico_gestures import start_recording
@@ -37,6 +38,7 @@ def main():
     ap.add_argument("--port", required=True)
     ap.add_argument("--rsd", nargs=2, required=True)
     ap.add_argument("--tunnel-python", required=True)
+    ap.add_argument("--cleanup-python", help="Python environment used by the scene-policy attachment cleanup tool")
     ap.add_argument("--scene-ops", type=Path, required=True)
     args = ap.parse_args()
     if args.helper and not is_timeline_helper(args.helper):
@@ -48,9 +50,11 @@ def main():
         (args.out/name).write_text(json.dumps(data)+"\n")
     event = event_logger(args.out / "events.jsonl")
     def service(script,*values):
-        call = [args.tunnel_python,str(args.scene_ops/script),"--rsd",*args.rsd,*values]
+        python = args.cleanup_python if script == "delete_phone_recordings.py" and args.cleanup_python else args.tunnel_python
+        call = [python,str(args.scene_ops/script),"--rsd",*args.rsd,*values]
         result = subprocess.run(call, text=True, capture_output=True, timeout=180)
-        (args.out/(script+".log")).write_text(result.stdout+"\n"+result.stderr)
+        with (args.out/(script+".log")).open("a") as log:
+            log.write(result.stdout+"\n"+result.stderr+"\n")
         result.check_returncode()
         return json.loads(result.stdout.splitlines()[-1])
     def board_port():
@@ -103,6 +107,21 @@ def main():
     clock_stop=threading.Event()
     thread=None
     helper_log="Documents/timeline-"+args.run+".jsonl"
+    phone_log=args.out/"phone.jsonl"
+    backgrounded=False
+
+    def background_helper():
+        nonlocal backgrounded
+        if launched and args.helper and not backgrounded:
+            if foreground() == bundle:
+                http(phone+"/wda/homescreen", {})
+            backgrounded=True
+
+    def export_helper_log():
+        staged=args.out/"phone.partial.jsonl"
+        result=service("pull_phone_file.py","--identifier",args.helper,"--path",helper_log,"--output",str(staged))
+        accept_helper_log(staged, phone_log, args.run, result["bytes"])
+
     token=secrets.token_hex(24)
     try:
         board_check("preflight")
@@ -195,6 +214,9 @@ def main():
         time.sleep(.7)
         if args.web_dir:
             (args.web_dir/"request-stop").touch()
+        else:
+            clock_stop.set()
+            background_helper()
         movie=args.out/"native.mp4"
         uid=recording["uuid"]
         if stop and stop.get("uuid") and stop["uuid"]!=uid:
@@ -204,6 +226,7 @@ def main():
             if play_error is None:
                 play_error=RuntimeError("recorder stop did not identify the recording")
         pulled=service("pull_phone_file.py","--path","Attachments/"+uid,"--output",str(movie))
+        save("movie-export.json", pulled)
         if not movie.is_file() or not movie.stat().st_size == pulled["bytes"] > 0:
             raise RuntimeError("incomplete native movie export; retaining phone attachment")
         subprocess.run(["/usr/local/bin/ffmpeg","-v","error","-xerror","-i",str(movie),"-f","null","-"],check=True,timeout=90)
@@ -216,7 +239,7 @@ def main():
         service("delete_phone_recordings.py","--uuid",uid,"--saved-file")
         validate_pts(pts, 0 if play_error is not None else plan["seconds"])
         if args.helper:
-            service("pull_phone_file.py","--identifier",args.helper,"--path",helper_log,"--output",str(args.out/"phone.jsonl"))
+            export_helper_log()
         else:
             status_file=args.web_dir/"server-status.json"
             limit=time.monotonic()+6
@@ -233,12 +256,13 @@ def main():
         if thread: thread.join(2)
         if args.web_dir:
             (args.web_dir/"request-stop").touch()
-        if launched and args.helper and not (args.out/"phone.jsonl").exists():
+        if launched and args.helper and not phone_log.exists():
             try:
-                service("pull_phone_file.py","--identifier",args.helper,"--path",helper_log,"--output",str(args.out/"phone.jsonl"))
+                background_helper()
+                export_helper_log()
             except Exception as error:
                 event("helper-log-unavailable",error=type(error).__name__)
-        if launched and original not in ("com.apple.springboard",bundle):
+        if launched and original != "com.apple.springboard" and (backgrounded or original != bundle):
             http(base+"/wda/apps/activate",{"bundleId":original})
         elif launched and args.helper and original=="com.apple.springboard":
             http(base+"/wda/apps/terminate",{"bundleId":args.helper})
