@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-27 — Live XR2 and Pico clocks compared (INPUT-TIMELINE-20261127)
+
+- **Ran** two batches of 12 Apple phone-clock queries, including 184 overlapping disarmed Pico pings. Rechecked 220 archived XR2 WDA contacts.
+- **Result** 11/12 phone reads in the overlapping block had direct board-time brackets, 49.65–61.95 ms wide. Archived native down callbacks followed their sample by 12.65 ms median. XR2 rejected the installed helper at launch, so this run sent zero gesture reports.
+- **Decision** restore signing for the standalone UIKit helper and measure USB completion, native sample and callback in the same 20-contact run before setting any hand timing compensation. [Measurement](experiments/INPUT-TIMELINE-20261127.md)
+
 ## 2026-11-27 — First visible finger glow aligns with held-out moving trails (TRAIL-DETECTOR-20261127)
 
 - **Ran** two onset detectors on three saved XR2 Workshop recordings, with agent-marked starts, no-touch windows and six sweeps held out of the clock fit.
@@ -346,11 +352,3 @@ them. Link a record only when one exists. Current state lives in
   positions on the same first-visible frame. The single-centre detector also
   succeeded in this stationary scene, so no improvement or calibration change
   is claimed. [Record](experiments/M1-DIE5-20260925.md).
-
-## 2026-09-25 — Eight-touch XR2 limit probe
-
-- Unity documents five concurrent iPhone touches. Three XR2 recordings sent
-  eight distinct touch sources in different orders; exactly five requested
-  positions brightened each time. The sender and deployed WDA event builder
-  retain all eight paths; the limiting downstream layer remains unknown.
-  [Record](experiments/M1-MULTITAP8-20260925.md).

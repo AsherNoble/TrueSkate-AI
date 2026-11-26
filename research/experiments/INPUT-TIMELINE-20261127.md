@@ -2,13 +2,13 @@
 
 **Question.** Can a Pico gesture and a physical fingertip produce the same time-stamped sequence of inputs on XR2?
 
-**Current evidence.** The Pico can timestamp a USB report and mark its completion optically. A retained UIKit helper measured down, move and lift in 80 earlier WDA trials on a physical XR. The validated trail detector measures a subsequent visible response. The XR2 Pico-to-UIKit and robot-to-UIKit delays are open.
+**Current evidence.** The Pico can timestamp a USB report and mark its completion optically. A retained UIKit helper logged 220 complete WDA contacts on XR2 in October. The November 27 live calibration read the clocks on both the Pico and XR2. The validated trail detector measures a subsequent visible response. The XR2 Pico-to-UIKit and robot-to-UIKit delays are open.
 
 **Recommendation.** Use the phone-reported touch sequence as the common target for the two executors. Measure the visible Workshop result independently. An instrumented build from True Axis could additionally establish which input the game consumed on each simulation tick.
 
 **First experiment.** One bounded XR2 helper recording using existing hardware. Establish the Pico-to-phone clock and measure one 78 ms flick, along with taps and sweeps. A separate matched run with the actual hand is needed for transfer.
 
-**Link to the project.** This supplies a measured reference for executing Model 2's intended contacts and for interpreting when Model 1's video labels refer to input or visible response. This is a proposed experiment. No new rig measurements have been taken.
+**Link to the project.** This supplies a measured reference for executing Model 2's intended contacts and for interpreting when Model 1's video labels refer to input or visible response. The November 27 run below records which device clocks and input events were observed.
 
 ## What goes on the timeline
 
@@ -35,3 +35,31 @@ The previously proposed relay-switched copper pad could give the signed helper a
 - **Readout.** First confirm the Pico reaches the helper as the intended contact type/sequence with the game's device settings. Report input-to-UIKit, UIKit-to-callback, and callback-to-displayed-pixels separately for down, moving crossings and lift where observable. Report interval widths, misses, direction/speed bias and held-out errors. Preserve the mode and source of every observation. A phone clock fit too wide for the flick still supports coarser bounds. Use the common-clock optical or switched-pad test to improve that specific link before changing action timestamps.
 - **Hand transfer.** Once timed hand motion, contact and release work, repeat on the same XR2, settings and paths. Use the actual robot fingertip. Compare phone-observed down/up times, time at each XY crossing, path shape, contact count/identity and missing events. Estimate hand command lead separately for approach, drag and lift only where the delay repeats. Test it on an unused pop/flick/catch, then replay the known landed Workshop routine from the same start through each executor and score repeated landings. If helper traces agree but game outcomes diverge, the open question is input handling or game state downstream. If the helper traces differ, identify the first divergence before tuning the policy.
 - **Practical error budget.** In the checked Pico replay, the flick moves 0.274 normalized screen units in 78 ms, about 3.51 units/s. A timing mismatch of 5.7 ms alone shifts the position by 0.02 along that commanded segment. The fastest pop segment gives 5.6 ms by the same calculation. For any stroke segment, add its measured spatial error to its speed times the timing uncertainty before comparing against the position budget. These are engineering scales for comparing trajectories. The earlier 2% experiment shifted the full pop and flick on a different WDA routine and landed 8/10 at that displacement. A hard timing limit for landing this Pico routine still needs an outcome test. [Outcome experiment](KICKFLIP-TOLERANCE-20261015.md) · [Visible-trail validation](TRAIL-DETECTOR-20261127.md)
+
+## November 27 pilot preparation
+
+Built the standalone arm64 UIKit receiver and staged its 27-second schedule on the rig. The schedule contains eight taps, eight sweeps and four copies of the 78 ms reference flick, with ten whole gestures held out. The four nominal 78 ms repeats encode the same four down knots on the 60 Hz command grid. Actual touch duration must come from receipts and phone samples. The host clock, foreground and recording checks passed five focused tests, and 15 existing Pico/optical checks passed. In synthetic tests the independent clock intervals contained the known 12 ms touch-sample and 16 ms callback delays. A lost gesture, missing lift and inconsistent held-out clock exchange were each detected.
+
+The operator selected Pico and phone measurements without an external camera. Native screen timestamps can locate the rendered marker in the saved movie. Physical screen illumination is outside this run.
+
+The first two disarmed serial checks received zero bytes. The rig enumerated the Debug Probe, but its separate read-only debug connection could not identify the Pico. After the operator corrected a loose connection and charged XR2, the Pico answered 8/8 disarmed pings with 533 returned bytes. Its clock advanced 86.699 ms over 86.524 ms on the rig. The eight exchanges jointly bounded rig-to-Pico offset within a 1.961 ms interval. XR2 also reappeared on paired Wi-Fi after reboot. After the Apple developer image mounted, WDA became ready. XR2 rejected the installed logger at the ordinary app launch signature/trust check. The archived provisioning profile had expired and Xcode automatic signing on both Macs could not issue a replacement with their current accounts. A separate Safari receiver can measure DOM pointer events and callback entry using the browser's performance clock. The evidence preserves the receiver used for each measurement. No gesture is inferred from a failed preflight.
+
+## What XR2's native touch timestamps can tell us
+
+We rechecked the October WDA experiment on this same XR2 running iOS 18.7.10. All 220 requests matched one complete UIKit begin-to-end sequence. There were no cancels or buffer overflows. The table measures elapsed time from the parent touch's sample timestamp to entry into the helper's touch callback on the phone clock. Coalesced samples are excluded from these counts.
+
+| Parent phase | Events | Minimum | Median | 90th percentile |
+|---|---:|---:|---:|---:|
+| Begin | 220 | 3.33 ms | 12.65 ms | 18.91 ms |
+| Move | 2,052 | 2.37 ms | 7.84 ms | 12.50 ms |
+| End | 220 | 2.91 ms | 12.45 ms | 19.07 ms |
+
+In one nominal 25 ms pop, the phone timestamped begin, move and release at 0.00, 16.67 and 25.00 ms. The helper entered the release callback 44.04 ms after the first sample. Use the sample timestamp to compare received paths and the callback time to compare delivery. Pico and the hand each still need their own observations.
+
+## Live Pico and phone clocks, November 27
+
+Apple Instruments returned 24/24 Mach clock samples from XR2 in two batches, 204 seconds apart. Round-trip medians on the rig Mac were 20.75 and 37.19 ms. The phone reported 125/3 ns per Mach tick. The concurrent 2.3-second serial block returned all 184 disarmed pings and all 11,093 expected bytes. Its short-term rig-to-Pico offset interval was 1.94 ms wide. Projecting an earlier fixed offset to this block was inconsistent by at least 0.96 ms. Refresh the clock during each run.
+
+For 11/12 queries in the second batch we had a Pico observation before the Mac sent the phone query and another after its reply. The first phone query triggered the serial block and therefore lacked the first witness. At a preselected held-out instant, XR2 reported 1,006.753634 s since its clock origin. The ordered observations put the Pico between 549.030449 and 549.080846 s, a 50.40 ms interval. Using all observed Pico replies, the eleven widths ranged from 49.65 to 61.95 ms (median 50.85 ms). Reserving one in five Pico replies for checking yielded a median width of 60.74 ms. This uses monotonic ordering and assumes the Apple service sampled its clock during the query. Assuming the board's rate could differ from the host's by up to 100 ppm gives a 38.41 ms interval for that same query. No symmetric Wi-Fi delay is assumed.
+
+No Pico contacts were dispatched and no screen recording was started. The two clocks can already be related without using the trail. The present bounds are wider than the 5.7 ms it takes the reference flick to travel 2% of the screen. Restore the standalone helper's signing, take clock exchanges inside the actual run, and compare successful USB completions with phone-reported begin, move and lift. Reuse the same view and trajectories for the physical hand.
