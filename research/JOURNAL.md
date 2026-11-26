@@ -5,11 +5,11 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
-## 2026-11-27 — Live XR2 and Pico clocks compared (INPUT-TIMELINE-20261127)
+## 2026-11-27 — XR2 logs the Pico finger on the phone clock (INPUT-TIMELINE-20261127)
 
-- **Ran** two batches of 12 Apple phone-clock queries, including 184 overlapping disarmed Pico pings. Rechecked 220 archived XR2 WDA contacts.
-- **Result** 11/12 phone reads in the overlapping block had direct board-time brackets, 49.65–61.95 ms wide. Archived native down callbacks followed their sample by 12.65 ms median. XR2 rejected the installed helper at launch, so this run sent zero gesture reports.
-- **Decision** restore signing for the standalone UIKit helper and measure USB completion, native sample and callback in the same 20-contact run before setting any hand timing compensation. [Measurement](experiments/INPUT-TIMELINE-20261127.md)
+- **Ran** one native 28.965 s UIKit recording on XR2 after renewing the helper's Personal Team profile. Measured independent clock exchanges, eight taps, eight sweeps and four reference flicks.
+- **Result** 12,193/12,193 USB reports completed and all 20 presses and lifts reached UIKit. Median sample-minus-USB interval was −2.56 to +3.23 ms for down and −2.52 to +3.27 ms for lift. The four nominal 78 ms flicks reached the phone as 66.03–66.10 ms. All 1,736 native frames identified their source draw.
+- **Decision** use the phone-reported paths as the hand target. Account for the 60 Hz resampling that shortened the flick before tuning hand timing. [Measurement](experiments/INPUT-TIMELINE-20261127.md)
 
 ## 2026-11-27 — First visible finger glow aligns with held-out moving trails (TRAIL-DETECTOR-20261127)
 
