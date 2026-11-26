@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-27 — First visible finger glow aligns with held-out moving trails (TRAIL-DETECTOR-20261127)
+
+- **Ran** two onset detectors on three saved XR2 Workshop recordings, with agent-marked starts, no-touch windows and six sweeps held out of the clock fit.
+- **Result** background-relative glow hit 26/26 visual intervals versus 5/26 for orange, with zero alarms in 13 controls for both. Held-out camera crossing midpoint error fell from 31 to 5 ms median. The Nov 18/26 schedules offered only five/four geometrically eligible tracks after common holdouts at the measured offsets. Eight must agree.
+- **Decision** use background-relative onset as the experimental seed. Add isolated straight calibration sweeps across the proposed schedule and check their geometry offline before a bounded phone smoke. [Validation](experiments/TRAIL-DETECTOR-20261127.md)
+
 ## 2026-11-26 — Pico smoke timing depends on movement at touch-down
 
 - **Ran** — Read the current scene-policy campaign and compared first-visible trail frames with returned Pico transitions for isolated touches on November 18 and 26.
@@ -348,12 +354,3 @@ them. Link a record only when one exists. Current state lives in
   positions brightened each time. The sender and deployed WDA event builder
   retain all eight paths; the limiting downstream layer remains unknown.
   [Record](experiments/M1-MULTITAP8-20260925.md).
-
-## 2026-09-25 — Draft corpus timing screen
-
-- A per-clip anchor-error screen (opt-in in the cohort builder) keeps 12,628 or
-  12,517 of 13,592 replacement clips at rate thresholds 0.002 or 0.0008.
-  Red-team: 0.002 hides up to ~3-frame errors in 74 kept LA clips, so it is not
-  recommended. Los Angeles falls below its 1,261 target, so ~320 raw LA clips
-  must be recollected. A sealed LA-only blind mid-band check is prepared, not
-  labelled. [Record](experiments/M1-SCREEN-DRAFT-20260925.md).
