@@ -28,6 +28,13 @@ def test_foreground_loss_allows_player_cleanup():
         assert port.fileno() == actual.fileno()  # existing player sends CANCEL in finally
 
 
+def test_standalone_receiver_bundle_ids():
+    allowed = module("capture_utils").is_timeline_helper
+    assert allowed("com.trueskate.research.touchtimeline")
+    assert allowed("org.example.touchlogger.physical20261013")
+    assert not allowed("com.apple.mobilesafari")
+
+
 def test_native_recording_rejects_short_sparse_or_corrupt_capture():
     validate_pts = module("capture_utils").validate_pts
     assert validate_pts([i / 60 for i in range(1_621)], 27) == 27

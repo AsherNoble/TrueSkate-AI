@@ -16,7 +16,7 @@ import threading
 import time
 
 from build_schedule import build
-from capture_utils import ForegroundPort, event_logger, validate_pts
+from capture_utils import ForegroundPort, event_logger, is_timeline_helper, validate_pts
 from clock_probe import sample
 from bench_pico_disarmed_link import run as check_board
 from collect_pico_gestures import start_recording
@@ -39,7 +39,7 @@ def main():
     ap.add_argument("--tunnel-python", required=True)
     ap.add_argument("--scene-ops", type=Path, required=True)
     args = ap.parse_args()
-    if args.helper and not args.helper.lower().endswith("touchlogger.physical20261013"):
+    if args.helper and not is_timeline_helper(args.helper):
         raise ValueError("expected the standalone project touch logger")
     import serial
     os.umask(0o077)

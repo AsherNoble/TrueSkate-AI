@@ -4,6 +4,11 @@ import math
 import time
 
 
+def is_timeline_helper(bundle):
+    return (bundle == "com.trueskate.research.touchtimeline"
+            or bundle.lower().endswith(".touchlogger.physical20261013"))
+
+
 class ForegroundPort:
     """Interrupt normal playback on foreground loss, allowing the player's final CANCEL."""
     def __init__(self, port, unsafe):
