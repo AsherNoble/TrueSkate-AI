@@ -1,0 +1,54 @@
+import importlib.util
+import socket
+import threading
+from pathlib import Path
+
+import pytest
+
+
+HERE = Path(__file__).resolve().parents[1] / "scripts/ops/xr2_touch_timeline"
+
+
+def module(name):
+    spec = importlib.util.spec_from_file_location(name, HERE / (name + ".py"))
+    result = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(result)
+    return result
+
+
+def test_foreground_loss_allows_player_cleanup():
+    helpers = module("capture_utils")
+    unsafe = threading.Event()
+    with socket.socket() as actual:
+        port = helpers.ForegroundPort(actual, unsafe)
+        assert port.fileno() == actual.fileno()
+        unsafe.set()
+        with pytest.raises(RuntimeError, match="foreground"):
+            port.fileno()
+        assert port.fileno() == actual.fileno()  # existing player sends CANCEL in finally
+
+
+def test_native_recording_rejects_short_sparse_or_corrupt_capture():
+    validate_pts = module("capture_utils").validate_pts
+    assert validate_pts([i / 60 for i in range(1_621)], 27) == 27
+    for values in ([0, 1], [i / 30 for i in range(811)], [0, float("nan")],
+                   [0, .1, .1], [i / 60 for i in range(2_703)]):
+        with pytest.raises(ValueError):
+            validate_pts(values, 27)
+
+
+def test_phone_clock_rejects_mismatched_nonce_and_reversed_times():
+    import json
+    class Replies:
+        def send(self, encoded):
+            request = json.loads(encoded)
+            self.replies = [dict(request, nonce="wrong", t2_uptime_s=8.0, t3_uptime_s=8.0),
+                            dict(request, t2_uptime_s=8.0, t3_uptime_s=7.0),
+                            dict(request, t2_uptime_s=8.0, t3_uptime_s=8.0)]
+        def settimeout(self, _):
+            pass
+        def recv(self, _):
+            return json.dumps(self.replies.pop(0)).encode()
+    sample = module("clock_probe").sample(Replies(), "pilot", "secret", 2)
+    assert sample["phone_receive_s"] == sample["phone_send_s"] == 8.0
+    assert sample["holdout"] and sample["host_send_s"] <= sample["host_receive_s"]
