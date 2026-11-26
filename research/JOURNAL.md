@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-26 — Pico smoke timing depends on movement at touch-down
+
+- **Ran** — Read the current scene-policy campaign and compared first-visible trail frames with returned Pico transitions for isolated touches on November 18 and 26.
+- **Result** — Touches remaining within 12 logical pixels for the first 50 ms showed glow a median 52.6 and 52.8 ms later than touches that moved outside that circle. The November 26 smoke delivered every report. A fast-motion starting estimate still yielded only three agreeing moving gestures, below eight required.
+- **Decision** — Use the paired optical/native recordings to validate an observable timing reference before another capture. Keep the XR1 replay as a benchmark. [Pipeline update](experiments/PIPELINE-READINESS-20261124.md#november-26-update-from-codexscene-policy)
+
 ## 2026-11-24 — A live learned kickflip and an exact WDA target
 
 - **Ran** — Replayed saved policy inputs, rebuilt human labels and compared WDA payloads with actual submissions. Checked all 20 native repeats of one XR2 command.
@@ -351,11 +357,3 @@ them. Link a record only when one exists. Current state lives in
   recommended. Los Angeles falls below its 1,261 target, so ~320 raw LA clips
   must be recollected. A sealed LA-only blind mid-band check is prepared, not
   labelled. [Record](experiments/M1-SCREEN-DRAFT-20260925.md).
-
-## 2026-09-25 — 91-touch XR2 grid probe
-
-- Three isolated recordings captured a 7 × 13, 50-point grid command. WDA
-  returned success and gameplay remained visible, but a frame check found
-  only five requested positions brightening in each recording. The full grid
-  was not delivered visibly; command duration varied from 7.6 to 30.5 s.
-  [Record](experiments/M1-MULTITAP91-20260925.md).
