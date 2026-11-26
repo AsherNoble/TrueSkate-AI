@@ -12,6 +12,7 @@ import argparse
 import base64
 import contextlib
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -21,7 +22,7 @@ import time
 import urllib.request
 
 WRAPPER = '/usr/local/libexec/trueskate/xr2-wifi-tunnel'
-RUNNER = 'com.asher.WebDriverAgentRunner.xctrunner'
+RUNNER = os.environ.get('XR2_WDA_RUNNER_BUNDLE_ID', 'com.asher.WebDriverAgentRunner.xctrunner')
 GAME = 'com.trueaxis.skate'
 
 
