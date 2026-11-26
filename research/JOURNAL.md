@@ -10,7 +10,7 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran** batch-0002 after the replug. Eight disarmed pings passed with clock progress, then XR2 recorded 46 Workshop gestures across 3,319 frames in 55.48 s.
 - **Result** all 23,682 submitted reports completed. The detector found 38 onsets, four bright enough for the initial timing fit (eight required). Zero episodes reached length admission.
-- **Decision** inspect first-visible and peak brightness around the saved touch-downs before another capture. Evidence is in the rig campaign folder PICO-EPISODES-20261118-run2/batch-0002 and its diagnostics.
+- **Decision** keep collection paused. Within 84 ms, 30/38 onsets reached the brightness threshold, but selecting by peak brightness left 20.9 ms timing spread across 13 retained onsets (15 ms limit). Inspect early and late trails against receipts. Evidence is in the rig campaign folder PICO-EPISODES-20261118-run2/batch-0002 and its diagnostics.
 
 ## 2026-11-26 — WDA trust restored, Pico link silent in the Workshop smoke (PICO-CAMPAIGN-20261125)
 
