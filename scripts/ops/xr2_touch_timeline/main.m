@@ -1,0 +1,212 @@
+// Standalone UIKit receiver, based on the PHYSICAL-TRANSFER-20261013 helper.
+// Keep UIKit sample time, callback entry, draw request and native pixels distinct.
+#import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import "TimelineClock.h"
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+
+static NSString *arg(NSString *key) {
+    NSArray *args = NSProcessInfo.processInfo.arguments;
+    NSUInteger i = [args indexOfObject:key];
+    return i != NSNotFound && i+1 < args.count ? args[i+1] : nil;
+}
+
+static NSString *phaseName(UITouchPhase p) {
+    switch (p) {
+        case UITouchPhaseBegan: return @"began";
+        case UITouchPhaseMoved: return @"moved";
+        case UITouchPhaseStationary: return @"stationary";
+        case UITouchPhaseEnded: return @"ended";
+        case UITouchPhaseCancelled: return @"cancelled";
+        default: return @"unknown";
+    }
+}
+
+@interface TimelineLog : NSObject
+@property(nonatomic, readonly) NSString *run;
+- (instancetype)initWithRun:(NSString *)run error:(NSString **)error;
+- (void)row:(NSDictionary *)row;
+@end
+
+@implementation TimelineLog {
+    dispatch_queue_t _writer;
+    FILE *_out;
+}
+- (instancetype)initWithRun:(NSString *)run error:(NSString **)error {
+    if ((self=[super init])) {
+        _run=[run copy];
+        NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
+                                                          inDomains:NSUserDomainMask].firstObject;
+        NSString *name=[NSString stringWithFormat:@"timeline-%@.jsonl",run];
+        NSURL *path=[docs URLByAppendingPathComponent:name];
+        int fd=open(path.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL,0600);
+        if (fd<0) { *error=[NSString stringWithFormat:@"Run file unavailable (%d). Use a fresh run ID.",errno]; return nil; }
+        _out=fdopen(fd,"w");
+        if (!_out) { close(fd); *error=@"Could not open the run log."; return nil; }
+        _writer=dispatch_queue_create("timeline.log",DISPATCH_QUEUE_SERIAL);
+    }
+    return self;
+}
+- (void)row:(NSDictionary *)row {
+    dispatch_async(_writer,^{
+        @autoreleasepool {
+            NSMutableDictionary *entry=[row mutableCopy]; entry[@"run"]=self->_run;
+            NSData *data=[NSJSONSerialization dataWithJSONObject:entry options:0 error:NULL];
+            if (!data || fwrite(data.bytes,1,data.length,self->_out)!=data.length ||
+                fputc('\n',self->_out)==EOF || fflush(self->_out)!=0)
+                NSLog(@"Timeline log write failed.");
+        }
+    });
+}
+@end
+
+@interface TimelineView : UIView
+@property(nonatomic,strong) TimelineLog *log;
+@property(nonatomic,copy) NSString *status;
+@property(nonatomic,strong) CADisplayLink *link;
+@end
+
+@implementation TimelineView {
+    NSMapTable<UITouch *,NSNumber *> *_ids;
+    NSMutableDictionary<NSNumber *,NSMutableSet *> *_seen;
+    NSMutableDictionary<NSNumber *,NSValue *> *_positions;
+    NSUInteger _nextID, _callbackID, _frameID;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self=[super initWithFrame:frame])) {
+        self.multipleTouchEnabled=YES; self.opaque=YES;
+        _ids=[NSMapTable weakToStrongObjectsMapTable]; _seen=[NSMutableDictionary new];
+        _positions=[NSMutableDictionary new];
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGSize s=self.bounds.size;
+    [self.log row:@{@"kind":@"geometry",@"width":@(s.width),@"height":@(s.height),
+        @"scale":@(self.window.screen.scale),@"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
+}
+- (void)tick:(CADisplayLink *)link {
+    ++_frameID;
+    [self.log row:@{@"kind":@"display_request",@"frame_id":@(_frameID),@"callback_id":@(_callbackID),
+        @"link_timestamp_s":@(link.timestamp),@"link_target_s":@(link.targetTimestamp),
+        @"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
+    [self setNeedsDisplay];
+}
+- (void)drawRect:(CGRect)rect {
+    [[UIColor colorWithWhite:.16 alpha:1] setFill]; UIRectFill(rect);
+    // White start cell plus 16 binary cells and a stop cell, left-to-right LSB first.
+    CGFloat w=self.bounds.size.width, cell=w/20;
+    for (int i=0;i<18;i++) {
+        BOOL white=i==0 || (i<=16 && ((_frameID>>(i-1))&1));
+        [(white?UIColor.whiteColor:UIColor.blackColor) setFill];
+        UIRectFill(CGRectMake(cell*(1+i),self.bounds.size.height*.12,cell,cell*1.5));
+    }
+    NSDictionary *style=@{NSFontAttributeName:[UIFont systemFontOfSize:16],NSForegroundColorAttributeName:UIColor.whiteColor};
+    [self.status drawInRect:CGRectMake(12,self.bounds.size.height*.04,w-24,44) withAttributes:style];
+    [UIColor.whiteColor setFill];
+    for (NSValue *value in _positions.allValues) {
+        CGPoint q=value.CGPointValue;
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(q.x-10,q.y-10,20,20)] fill];
+    }
+    [self.log row:@{@"kind":@"draw",@"frame_id":@(_frameID),@"callback_id":@(_callbackID),
+                    @"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
+}
+- (void)record:(NSSet<UITouch *> *)touches event:(UIEvent *)event at:(double)entry {
+    if (!self.log) return;
+    NSUInteger cb=++_callbackID;
+    for (UITouch *touch in touches) {
+        NSNumber *tid=[_ids objectForKey:touch];
+        if (!tid) {
+            tid=@(++_nextID); [_ids setObject:tid forKey:touch]; _seen[tid]=[NSMutableSet new];
+        }
+        NSArray<UITouch *> *coalesced=[event coalescedTouchesForTouch:touch] ?: @[];
+        // UIKit normally repeats the main touch as the final coalesced sample.
+        // Deduplicate exact tuples only, preserving phase changes at the same time.
+        for (NSUInteger i=0;i<=coalesced.count;i++) {
+            BOOL main=i==coalesced.count;
+            UITouch *sample=main?touch:coalesced[i];
+            CGPoint q=[sample locationInView:self];
+            NSString *phase=phaseName(sample.phase);
+            NSArray *key=@[@(sample.timestamp),@(q.x),@(q.y),phase,@(sample.type)];
+            if ([_seen[tid] containsObject:key]) continue;
+            [_seen[tid] addObject:key];
+            if (i+1==coalesced.count && sample.timestamp==touch.timestamp &&
+                sample.phase==touch.phase && CGPointEqualToPoint(q,[touch locationInView:self]))
+                main=YES;
+            [self.log row:@{@"kind":@"touch",@"contact_id":tid,@"phase":phase,
+                @"x":@(q.x/self.bounds.size.width),@"y":@(q.y/self.bounds.size.height),
+                @"x_pt":@(q.x),@"y_pt":@(q.y),@"touch_type":@(sample.type),
+                @"sample_uptime_s":@(sample.timestamp),@"callback_uptime_s":@(entry),
+                @"callback_id":@(cb),@"point_role":main?@"main":@"coalesced"}];
+        }
+        if (touch.phase==UITouchPhaseEnded || touch.phase==UITouchPhaseCancelled) {
+            [_positions removeObjectForKey:tid]; [_seen removeObjectForKey:tid]; [_ids removeObjectForKey:touch];
+        } else {
+            _positions[tid]=[NSValue valueWithCGPoint:[touch locationInView:self]];
+        }
+    }
+    [self setNeedsDisplay];
+}
+- (void)touchesBegan:(NSSet *)t withEvent:(UIEvent *)e { [self record:t event:e at:NSProcessInfo.processInfo.systemUptime]; }
+- (void)touchesMoved:(NSSet *)t withEvent:(UIEvent *)e { [self record:t event:e at:NSProcessInfo.processInfo.systemUptime]; }
+- (void)touchesEnded:(NSSet *)t withEvent:(UIEvent *)e { [self record:t event:e at:NSProcessInfo.processInfo.systemUptime]; }
+- (void)touchesCancelled:(NSSet *)t withEvent:(UIEvent *)e { [self record:t event:e at:NSProcessInfo.processInfo.systemUptime]; }
+@end
+
+@interface TimelineController : UIViewController
+@end
+@implementation TimelineController
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
+@end
+@interface App : UIResponder<UIApplicationDelegate>
+@property(nonatomic,strong) UIWindow *window;
+@property(nonatomic,strong) TimelineClock *clock;
+@property(nonatomic,strong) TimelineView *receiver;
+@end
+@implementation App
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    NSString *run=arg(@"--timeline-run"), *token=arg(@"--timeline-token"), *error=nil;
+    NSCharacterSet *runChars=[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"];
+    NSCharacterSet *hex=[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"];
+    BOOL valid=run.length>0 && run.length<=64 && [run rangeOfCharacterFromSet:runChars.invertedSet].location==NSNotFound &&
+        token.length>=32 && token.length<=128 && [token rangeOfCharacterFromSet:hex.invertedSet].location==NSNotFound;
+    self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    TimelineController *vc=[TimelineController new];
+    self.receiver=[[TimelineView alloc] initWithFrame:self.window.bounds];
+    if (valid) self.receiver.log=[[TimelineLog alloc] initWithRun:run error:&error];
+    else error=@"Supply a run ID and clock token at launch.";
+    self.receiver.status=error ?: [NSString stringWithFormat:@"Touch Timeline  %@",run];
+    if (self.receiver.log) {
+        TimelineLog *log=self.receiver.log;
+        [log row:@{@"kind":@"started",@"schema":@1,@"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
+        self.clock=[[TimelineClock alloc] initWithRun:run token:token state:^(NSString *state,int code) {
+            [log row:@{@"kind":@"clock_state",@"state":state,@"errno":@(code),
+                       @"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
+        }];
+    }
+    vc.view=self.receiver; self.window.rootViewController=vc; [self.window makeKeyAndVisible];
+    return YES;
+}
+- (void)applicationDidBecomeActive:(UIApplication *)app {
+    if (!self.receiver.log) return;
+    [self.receiver.log row:@{@"kind":@"active",@"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
+    app.idleTimerDisabled=YES;
+    if (!self.receiver.link) {
+        self.receiver.link=[CADisplayLink displayLinkWithTarget:self.receiver selector:@selector(tick:)];
+        [self.receiver.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
+    [self.clock setForeground:YES];
+}
+- (void)applicationWillResignActive:(UIApplication *)app {
+    [self.clock setForeground:NO];
+    [self.receiver.link invalidate]; self.receiver.link=nil;
+    [self.receiver.log row:@{@"kind":@"inactive",@"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
+}
+@end
+int main(int argc,char **argv) {
+    @autoreleasepool { return UIApplicationMain(argc,argv,nil,NSStringFromClass(App.class)); }
+}
