@@ -6,6 +6,12 @@ them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
 
+## 2026-11-26 — WDA trust restored, Pico link silent in the Workshop smoke (PICO-CAMPAIGN-20261125)
+
+- **Ran** the directly signed XR2 runner in Workshop with one bounded recording, followed by a disarmed 1 Mbaud Debug Probe check.
+- **Result** the routine timed out. Export recovered 74,055,090 bytes and 3,708 frames over 61.86 s. No usable gesture receipts or episodes. The enumerated probe returned zero bytes to HELLO.
+- **Decision** restore the Pico link before further capture. Isolated collection now checks the disarmed link before recorder start and requests stop before the failure backoff.
+
 ## 2026-11-26 — Saved XR2 frame mismatch reproduced and campaign fixes checked offline (PICO-CAMPAIGN-20261125)
 
 - **Ran** the Nov 18 movie through the rig decoder, native admission, and two dry ledger replays. Checked 880 schedules and exercised packing, CPU resume, and simulated Modal interruptions.
@@ -167,9 +173,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** refreshed XR2 RemotePairing over trusted USB; Wi-Fi tunnel then worked with Pico 2 attached. WDA initially refused its signature/trust, then launched after the operator's phone-side check.
 - **Result:** Workshop foreground verified. Four-phase batch stopped in attempt 1 (phase 0): 6,921 retained receipt events, then corrupt/oversized receive frame. One MP4 saved; operator later judged three pushes then a kickflip landing upright, with the catch absent. Console logging also crashed on a duplicate `name` argument.
 - **Decision:** fix logging, retain player stdout/stderr, and review the saved clip before more touches. Added the existing kickflip viewer for standalone streamed clips. Evidence on rig and laptop: `PICO-PROBE-LINK-20261111/streamed-four-phases/`; [export](evidence/PICO-PROBE-LINK-20261111/initial-review.json).
-
-## 2026-11-11 — Debug Probe fixes the Mac↔Pico command link (PICO-PROBE-LINK-20261111)
-
-- **Ran:** Debug Probe UART in place of the WROVER/CH340, old RP2040 Pico on the rig hub (not on a phone), 2M baud, no contacts down. Disarmed ping bursts, then normal-receipt neutral loads from the desktop session with the current `pico_stream` build (byte-identical to the 6 Nov deadline-aware build).
-- **Result:** 4-ping bursts 149/150 exact (the one miss was a missing challenge straight after a deliberate 32-ping overflow), 8-ping 20/20, read-pause 20/20, 5×320 paced pings exact; CH340 gave 21 valid/6 damaged. Ten 3 s loads all pass: 1272–1274 submissions = completions each, clock width 3.3–4.3 ms. 16/32-ping bursts still drop at the Pico's 256 B buffer (by design; credits prevent them). The older flashed image disarmed under the same load.
-- **Decision:** the probe is the command link; WROVER retired from this path. Next: streamed kickflip on XR2 against the 20/20 fixed replay. Pico 2 (RP2350) build compiles, not yet flashed. Evidence: rig `PICO-PROBE-LINK-20261111/INDEX.md`.

@@ -72,7 +72,7 @@ Model 1 learns from self-labelled data: the executor plays random gestures, the 
   chunks blanked in training (`blank`, so it counts its own pushes). plan-08: offline
   pop/flick/catch 29/22/28 of 29, smooth; live 3 pushes and a rough pop + flick, still
   sporadic (consecutive plans disagree on 14–20% of frames), 28–33 ms a decision. Through the Pico (11 Nov) you judged 3/3 episodes the same jittery play.
-- **XR2 episode campaign** (26 Nov): all 3,320 native frames decode. Only five moving gestures agreed on the clock fit, so the Nov 18 recording yielded zero episodes. Packed 120/300/600-frame examples trained and resumed on CPU with synthetic data. Reconnect the Pico and verify one Workshop recording yields all three lengths before bulk collection or paid training ([journal](JOURNAL.md)).
+- **XR2 episode campaign** (26 Nov): the directly signed WDA runner recorded Workshop. The Pico player timed out, and a subsequent disarmed UART check received zero bytes. The movie was recovered, with zero admitted episodes. Restore the 1 Mbaud link and verify one recording yields all three lengths before bulk collection ([journal](JOURNAL.md)).
 
 ## Executors
 

@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+from bench_pico_disarmed_link import run as check_disarmed_link
 from play_pico_kickflip import run  # noqa: E402
 from record_pico_kickflips import GAME, http, phone_session  # noqa: E402
 
@@ -201,6 +202,14 @@ def main():
                       gestures = pico_gestures.schedule(random.Random(args.seed + index - 1), args.play_seconds, dense=args.dense_waypoints,
                                                         single_finger=args.single_finger)
                       knots, first = pico_gestures.knots(gestures, args.play_seconds)
+                      if args.isolated_cleanup:
+                          with serial.Serial(args.port, baudrate=args.baud, timeout=0, write_timeout=.5,
+                                             rtscts=False, dsrdtr=False, exclusive=True) as probe_port:
+                              probe_port.reset_input_buffer()
+                              check_disarmed_link(probe_port, mode="paced", count=8,
+                                                  require_clock_progress=True,
+                                                  output=args.out / (name + "-link.json"))
+
                       try:
                           recording = start_recording(phone, args.fps, event, name)
                           row['recording'] = recording
@@ -254,7 +263,6 @@ def main():
                   except Exception as exc:
                       failed_in_a_row += 1
                       event('segment', ok=False, error=f'{type(exc).__name__}: {exc}'[:500], **row)
-                      time.sleep(3)
                   finally:
                       if recording is not None:
                           try:
@@ -277,6 +285,8 @@ def main():
                               event('delete-failed', name=name, error=f'{type(exc).__name__}: {exc}'[:300])
                               if args.isolated_cleanup:
                                   end = time.monotonic()
+                  if failed_in_a_row:
+                      time.sleep(3)
         failed_sessions += failed_in_a_row >= 3
       except Exception as exc:
         failed_sessions += 1
