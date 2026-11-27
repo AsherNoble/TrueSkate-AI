@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 
 OPS = Path(__file__).resolve().parents[1]
@@ -47,6 +48,14 @@ def connection(args, out):
             if ready["host"] != args.phone_ip:
                 raise RuntimeError("Wi-Fi tunnel resolved a different address")
             address, port = ready["address"], str(ready["rsd_port"])
+            # Drain the owned tunnel throughout the session. A full logging pipe
+            # can block its event loop even while its network link is healthy.
+            def drain():
+                with (out / "tunnel.log").open("a") as log:
+                    for line in tunnel.stdout:
+                        log.write(line)
+                        log.flush()
+            threading.Thread(target=drain, daemon=True).start()
         verify = """
 import asyncio,sys
 from pathlib import Path

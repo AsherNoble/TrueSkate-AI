@@ -86,7 +86,7 @@ def write_clip(frames, path):
 
 
 @contextlib.contextmanager
-def phone_session(out, tunnel_python, phone_ip, event, *, dismiss_alerts=True):
+def phone_session(out, tunnel_python, phone_ip, event):
     """Wi-Fi tunnel, installed WDA runner and True Skate in the foreground; yields (ready, phone, base)."""
     tunnel = wda = None
     try:
@@ -134,7 +134,7 @@ def phone_session(out, tunnel_python, phone_ip, event, *, dismiss_alerts=True):
         base = f'{phone}/session/{session}'
         # System alerts (one per failed runner launch, for example) sit over the game.
         dismissed = 0
-        while dismiss_alerts and dismissed < 100:
+        while dismissed < 100:
             try:
                 text = http(base + '/alert/text', timeout=5)['value']
                 http(base + '/alert/accept', {})
@@ -175,6 +175,26 @@ def paired_attempts():
             yield pair, str(phase), trajectory
 
 
+@contextlib.contextmanager
+def paired_phone_session(args, event):
+    from xr2_timed_paths.run_comparison import connection
+
+    with connection(args, args.out):
+        phone = f"http://{args.phone_ip}:8100"
+        if http(phone + '/wda/locked')['value']:
+            raise RuntimeError('XR2 is locked')
+        session = http(phone + '/session', {'capabilities': {'alwaysMatch': {}}})['value']['sessionId']
+        base = f'{phone}/session/{session}'
+        if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME:
+            http(base + '/wda/apps/activate', {'bundleId': GAME})
+            time.sleep(4)
+        if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME:
+            raise RuntimeError('True Skate did not enter the foreground')
+        (args.out / 'before.png').write_bytes(base64.b64decode(http(phone + '/screenshot')['value']))
+        event('foreground', bundle=GAME)
+        yield {'host': args.phone_ip}, phone, base
+
+
 def settled_frame(frames, receipts):
     """Find the last settled view before the first push, on the rig monotonic clock."""
     begins = []
@@ -211,10 +231,13 @@ def main():
     parser.add_argument('--paired-timed', action='store_true',
                         help='play five legacy/timed pairs from the same Workshop reset')
     parser.add_argument('--workshop-reference', type=Path, help='known Workshop screenshot')
+    parser.add_argument('--rsd', nargs=2, help='reuse the verified XR2 tunnel for paired playback')
+    parser.add_argument('--runner', default=RUNNER, help='installed XR2 WDA runner for paired playback')
+    parser.add_argument('--device-id-file', default='/usr/local/libexec/trueskate/xr2.udid')
     args = parser.parse_args()
-    if args.paired_timed and (not args.workshop_reference or args.baud != 1000000
+    if args.paired_timed and (not args.phone_ip or not args.workshop_reference or args.baud != 1000000
                               or args.neutral_seconds or args.phases != '0' or args.setup_only):
-        parser.error('paired comparison requires --workshop-reference and --baud 1000000')
+        parser.error('paired comparison requires --phone-ip, --workshop-reference and --baud 1000000')
     args.out.mkdir(parents=True, exist_ok=False)
     log = (args.out / 'events.jsonl').open('a')
 
@@ -225,8 +248,9 @@ def main():
         print(json.dumps(row), flush=True)
 
     try:
-        with phone_session(args.out, args.tunnel_python, args.phone_ip, event,
-                          dismiss_alerts=not args.paired_timed) as (ready, phone, base):
+        target = (paired_phone_session(args, event) if args.paired_timed else
+                  phone_session(args.out, args.tunnel_python, args.phone_ip, event))
+        with target as (ready, phone, base):
             if args.setup_only:
                 return 0
             if args.paired_timed:
