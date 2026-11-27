@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from .touch_states import touch_states
+from trueskate_ai.model1.timed_contacts import SCHEMA as TIMED_SCHEMA, sample_states, support_mask, validate_labels
 
 CHUNK = 6
 STATE_DIM = 7
@@ -24,7 +25,10 @@ DEFAULT_LAG = 10           # frames at 60 fps: ~160 ms command->screen plus infe
 
 
 def clip_states(gestures, times):
-    """(T, 7) states; spin stays 0 until labels carry it."""
+    """(T, 7) states. Timed labels retain explicit track identity and spin."""
+    if isinstance(gestures, dict):
+        validate_labels(gestures)
+        return sample_states(gestures, np.rint(np.asarray(times) * 1e6).astype(np.int64))
     fingers = touch_states(gestures, times).reshape(len(times), 6)
     return np.concatenate([fingers, np.zeros((len(times), 1))], axis=1).astype(np.float32)
 
@@ -74,18 +78,37 @@ def build(recordings_path, raw_path, out, *, lag=DEFAULT_LAG, video_times=None):
         if rid in excluded or rid not in gesture_files:
             skipped.append(dict(id=rid, reason='excluded' if rid in excluded else 'no labels')); continue
         gestures = json.loads(Path(gesture_files[rid]).read_text())
-        if any('times_ms' not in g for g in gestures):
+        timed = isinstance(gestures, dict)
+        if timed:
+            validate_labels(gestures)
+        elif any('times_ms' not in g for g in gestures):
             skipped.append(dict(id=rid, reason='gesture without a timed path')); continue
-        frames = decode_frames(rec['video'])
-        times = np.asarray(video_times(rec['video']), float)
+        if timed:
+            from trueskate_ai.collection.native_video import native_frames
+            decoded = [(t, cv2.resize(frame.to_ndarray(format='rgb24'), SIZE, interpolation=cv2.INTER_AREA))
+                       for t, frame in native_frames(rec['video'])]
+            times = np.array([t for t, _ in decoded])
+            frames = np.stack([frame for _, frame in decoded])
+        else:
+            frames = decode_frames(rec['video'])
+            times = np.asarray(video_times(rec['video']), float)
         if len(times) != len(frames):
             raise ValueError(f'{rid}: {len(frames)} decoded frames but {len(times)} timestamps')
         states = clip_states(gestures, times)
         _, _, mask = chunk_targets(states, lag)
-        np.savez_compressed(out/f'{rid}.npz', frames=frames, times=times, states=states)
+        extra = {}
+        provenance = {}
+        if timed:
+            sidecar = f'{rid}.timed-contacts.json'
+            (out / sidecar).write_text(json.dumps(gestures, allow_nan=False))
+            supported = support_mask(np.rint(times * 1e6).astype(np.int64), gestures)
+            extra["known_tracks"] = supported[:, None] & np.array(gestures["tracks_known"], bool)
+            extra["roles_known"] = np.array(gestures["roles_known"], bool)
+            provenance = dict(timed_contacts=sidecar, label_schema=TIMED_SCHEMA, source=gestures["source"])
+        np.savez_compressed(out/f'{rid}.npz', frames=frames, times=times, states=states, **extra)
         rows.append(dict(id=rid, split=rec['split'], frames=len(frames), chunks=len(mask), target_chunks=int(mask.sum()),
                          touch_frames=int((states[:, 0] > 0).sum()+(states[:, 3] > 0).sum()),
-                         **({'outcome': rec['outcome']} if 'outcome' in rec else {})))
+                         **provenance, **({'outcome': rec['outcome']} if 'outcome' in rec else {})))
     manifest = dict(schema='touch_state_v1', chunk=CHUNK, lag=lag, size=list(SIZE), state_dim=STATE_DIM,
                     state_layout=['f0_down', 'f0_x', 'f0_y', 'f1_down', 'f1_x', 'f1_y', 'spin'],
                     recordings=rows, skipped=skipped)

@@ -30,6 +30,10 @@ def load_clips(directory, split, chunk=CHUNK):
         if row['split'] != split:
             continue
         d = np.load(directory/f"{row['id']}.npz")
+        if row.get("timed_contacts") and not d["known_tracks"].all():
+            # This trainer has no per-track loss mask. Keep partial evidence in the
+            # dataset and exclude it from batches that would count unknown as up.
+            continue
         inputs, targets, valid = chunk_targets(d['states'], manifest['lag'], chunk)
         k = len(valid)
         frames = d['frames'][:k*chunk].reshape(k, chunk, *d['frames'].shape[1:])
