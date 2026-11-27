@@ -65,7 +65,7 @@ class Mjpeg(threading.Thread):
             self.error = str(exc)
 
 
-def write_clip(frames, path):
+def write_clip(frames, path, *, save_arrivals=False):
     import cv2
     import numpy as np
     if len(frames) < 2:
@@ -75,13 +75,28 @@ def write_clip(frames, path):
     first = cv2.imdecode(np.frombuffer(frames[0][1], np.uint8), cv2.IMREAD_COLOR)
     height, width = first.shape[:2]
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'avc1'), fps, (width, height))
-    for _, jpeg in frames:
+    if not writer.isOpened():
+        raise RuntimeError('could not open Workshop movie writer')
+    arrivals_ns = []
+    for timestamp, jpeg in frames:
         image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
         if image is not None and image.shape[:2] == (height, width):
             writer.write(image)
+            arrivals_ns.append(round(timestamp * 1e9))
     writer.release()
+    if save_arrivals:
+        path.with_suffix('.arrivals.json').write_text(json.dumps(arrivals_ns) + '\n')
+        decoded = cv2.VideoCapture(str(path))
+        try:
+            count = 0
+            while decoded.read()[0]:
+                count += 1
+        finally:
+            decoded.release()
+        if count < 2 or count != len(arrivals_ns):
+            raise ValueError('Workshop movie and frame arrival counts differ')
     gaps = [b[0] - a[0] for a, b in zip(frames, frames[1:])]
-    return {'frames': len(frames), 'seconds': round(seconds, 2), 'fps': round(fps, 1),
+    return {'frames': len(arrivals_ns), 'seconds': round(seconds, 2), 'fps': round(fps, 1),
             'size': [width, height], 'longest_gap_ms': round(max(gaps) * 1000)}
 
 
@@ -255,7 +270,20 @@ def main():
                 return 0
             if args.paired_timed:
                 from collect_pico_gestures import verify_gameplay, verify_workshop
-                event('park', **verify_workshop(args.out / 'before.png', args.workshop_reference))
+                # True Skate shows a short Workshop fly-through when cold launched.
+                # Wait for the same scenery check to pass on an actual gameplay frame.
+                shot = args.out / 'before.png'
+                until = time.monotonic() + 16
+                while True:
+                    try:
+                        park = verify_workshop(shot, args.workshop_reference)
+                        break
+                    except ValueError:
+                        if time.monotonic() >= until:
+                            raise
+                    time.sleep(1)
+                    shot.write_bytes(base64.b64decode(http(phone + '/screenshot')['value']))
+                event('park', **park)
             http(base + '/appium/settings', {'settings': {
                 'mjpegServerFramerate': 30, 'mjpegScalingFactor': 50,
                 'mjpegServerScreenshotQuality': 40}})
@@ -295,7 +323,7 @@ def main():
                 finally:
                     video.stop.set()
                     video.join(timeout=5)
-                    clip = write_clip(video.frames, args.out / f'{name}.mp4')
+                    clip = write_clip(video.frames, args.out / f'{name}.mp4', save_arrivals=args.paired_timed)
                     if args.paired_timed:
                         event('attempt-video', name=name, pair=pair, trajectory=trajectory, clip=clip)
                 summary = player.stdout.strip().splitlines()[-1] if player.stdout.strip() else '{}'

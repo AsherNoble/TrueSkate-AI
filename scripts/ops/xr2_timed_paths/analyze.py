@@ -130,6 +130,30 @@ def delta_ms(phone_clock, board_clock, sample_s, board_us):
     return [1000 * (p[0] - b[1]), 1000 * (p[1] - b[0])]
 
 
+def source_error(g, contact, origin_us):
+    """Exact spatial supremum while both authored and completed USB contacts are down."""
+    source_time = origin_us + 1000 * (g["onset_ms"] + np.asarray(g["times_ms"], dtype=float))
+    source_xy = np.column_stack((g["xs"], g["ys"]))
+    actual_time = np.array([r[1] for r in contact["path"]])
+    actual_xy = np.array([r[2:] for r in contact["path"]]) / 10000
+    up = contact["lift"][1]
+    left, right = max(source_time[0], actual_time[0]), min(source_time[-1], up)
+    worst = None
+    if left < right:
+        intervals = np.unique(np.r_[left, right, actual_time[(actual_time > left) & (actual_time < right)],
+                                    source_time[(source_time > left) & (source_time < right)]])
+        held = actual_xy[np.searchsorted(actual_time, intervals[:-1], side="right") - 1]
+        target = np.column_stack([np.interp(intervals, source_time, axis) for axis in source_xy.T])
+        worst = max(float(np.linalg.norm(held - end, axis=1).max()) for end in (target[:-1], target[1:]))
+    vertex_distance = np.linalg.norm(actual_xy[:, None, :] - source_xy[None, :, :], axis=2).min(axis=0)
+    return dict(source_start_usb_error_xy=float(np.linalg.norm(actual_xy[0] - source_xy[0])),
+                source_end_usb_error_xy=float(np.linalg.norm(actual_xy[-1] - source_xy[-1])),
+                worst_authored_vertex_to_usb_xy=float(vertex_distance.max()),
+                max_same_time_completed_usb_error_xy=worst,
+                completed_down_minus_source_ms=(actual_time[0] - source_time[0]) / 1000,
+                completed_lift_minus_source_ms=(up - source_time[-1]) / 1000)
+
+
 def analyze_trace(folder):
     plan, player, ledger = (read(folder / f) for f in ("plan.json", "player.json", "receipts.json"))
     if player["status"] != "passed" or ledger["failed"]:
@@ -199,6 +223,11 @@ def analyze_trace(folder):
                    planned_changes=len(d["path"]), usb_changes=len(a["path"]), matching_usb=shape_ok,
                    max_submit_slot_error_us=local_max, usb_duration_ms=(a["lift"][1] - a["path"][0][1]) / 1000,
                    source_duration_ms=g["times_ms"][-1], phone_matched=len(found) == 1)
+        if player.get("path_mode") == "timed":
+            epoch = player["gesture_origin_board_us"]
+        else:
+            epoch = player["origin_board_us"] + (player["first_tick"] + plan["first_gesture_tick"]) * 1e6 / plan["tick_hz"]
+        row.update(source_error(g, a, epoch))
         observations.append(row)
         if len(found) != 1:
             continue
@@ -209,12 +238,6 @@ def analyze_trace(folder):
         unique = active[np.r_[True, np.any(np.diff(active, axis=0), axis=1)]]
         ordered = longest_ordered_match(xy, unique)
         nearest = np.linalg.norm(unique[:, None, :] - xy[None, :, :], axis=2).min(axis=1)
-        endpoints = np.array([[g["xs"][0], g["ys"][0]], [g["xs"][-1], g["ys"][-1]]])
-        source_xy = np.column_stack((g["xs"], g["ys"]))
-        vertex_distance = np.linalg.norm(xy[:, None, :] - source_xy[None, :, :], axis=2).min(axis=0)
-        row.update(source_start_usb_error_xy=float(np.linalg.norm(xy[0] - endpoints[0])),
-                   source_end_usb_error_xy=float(np.linalg.norm(xy[-1] - endpoints[1])),
-                   worst_authored_vertex_to_usb_xy=float(vertex_distance.max()))
         row.update(phone_id=key, phone_changes=len(unique), ordered_positions_matched=ordered,
                    all_usb_positions_resolved=ordered == len(xy) and bool(np.all(nearest <= PHONE_XY_TOLERANCE)),
                    max_phone_to_nearest_usb_xy=float(nearest.max()),

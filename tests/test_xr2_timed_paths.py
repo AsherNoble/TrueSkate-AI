@@ -134,3 +134,12 @@ def test_resuming_requires_complete_matching_evidence_and_never_repeats_a_partia
         resume_trace(folder, "second", "timed", scorer)
     with pytest.raises(RuntimeError, match="USB differs"):
         resume_trace(folder, "first", "timed", lambda _: {"usb_matches_schedule": False})
+
+
+def test_source_error_includes_position_immediately_before_report_changes():
+    from xr2_timed_paths.analyze import source_error
+    g = dict(onset_ms=100, times_ms=[0, 10], xs=[.2, .8], ys=[.5, .5])
+    c = dict(path=[(0, 110000, 2000, 5000), (0, 115000, 5000, 5000)], lift=(0, 120000, 0, 0))
+    d = source_error(g, c, 10000)
+    assert d["max_same_time_completed_usb_error_xy"] == pytest.approx(.3)
+    assert d["completed_down_minus_source_ms"] == d["completed_lift_minus_source_ms"] == 0
