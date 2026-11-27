@@ -114,3 +114,23 @@ def test_paired_timed_score_attributes_a_missing_phone_sample_and_wrong_wire_lif
     ledger["raw_lifts"][0]["x"] += 1
     save("receipts.json", ledger)
     assert not score.analyze_trace(tmp_path)["usb_matches_schedule"]
+
+
+def test_resuming_requires_complete_matching_evidence_and_never_repeats_a_partial_run(tmp_path):
+    import json
+    from xr2_timed_paths.run_comparison import resume_trace
+    scorer = lambda _: {"usb_matches_schedule": True}
+    folder = tmp_path / "02-first-timed"
+    assert not resume_trace(folder, "first", "timed", scorer)
+    folder.mkdir()
+    with pytest.raises(ValueError, match="Recover"):
+        resume_trace(folder, "first", "timed", scorer)
+    for name in ("receipts.json", "phone.jsonl", "clock-postflight.json"):
+        (folder / name).write_text("{}")
+    (folder / "plan.json").write_text(json.dumps(build("first")))
+    (folder / "player.json").write_text(json.dumps({"status": "passed", "path_mode": "timed"}))
+    assert resume_trace(folder, "first", "timed", scorer)
+    with pytest.raises(ValueError, match="does not match"):
+        resume_trace(folder, "second", "timed", scorer)
+    with pytest.raises(RuntimeError, match="USB differs"):
+        resume_trace(folder, "first", "timed", lambda _: {"usb_matches_schedule": False})

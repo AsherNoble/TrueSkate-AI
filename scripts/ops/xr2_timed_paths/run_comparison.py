@@ -81,9 +81,28 @@ asyncio.run(run())
         yield address, port
 
 
+def resume_trace(folder, pair, mode, scorer):
+    if not folder.exists():
+        return False
+    required = ("plan.json", "player.json", "receipts.json", "phone.jsonl", "clock-postflight.json")
+    missing = [name for name in required if not (folder / name).is_file()]
+    if missing:
+        raise ValueError(f"{folder.name} already exists. Recover its evidence before resuming. Missing {missing}")
+    plan = json.loads((folder / "plan.json").read_text())
+    player = json.loads((folder / "player.json").read_text())
+    if plan != build(pair) or player.get("path_mode") != mode or player.get("status") != "passed":
+        raise ValueError(f"{folder.name} does not match the requested completed run")
+    checked = scorer(folder)
+    (folder / "comparison.json").write_text(json.dumps(checked, indent=2) + "\n")
+    if not checked["usb_matches_schedule"]:
+        raise RuntimeError(f"{folder.name} USB differs from the planned trajectory")
+    return True
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--resume", action="store_true", help="verify and reuse each existing completed trace")
     p.add_argument("--port", required=True)
     p.add_argument("--phone-ip", required=True)
     p.add_argument("--rsd", nargs=2, help="use an already established XR2 tunnel")
@@ -93,15 +112,22 @@ def main():
     p.add_argument("--device-id-file", default="/usr/local/libexec/trueskate/xr2.udid")
     args = p.parse_args()
     os.umask(0o077)
-    args.out.mkdir(parents=True, exist_ok=False)
+    if args.resume and not args.out.is_dir():
+        p.error("--resume requires an existing comparison directory")
+    args.out.mkdir(parents=True, exist_ok=args.resume)
     from xr2_timed_paths.analyze import analyze_suite, analyze_trace
     with connection(args, args.out) as (address, port):
         for index, (pair, mode) in enumerate(RUNS):
             label = f"{index + 1:02d}-{pair}-{mode}"
+            folder = args.out / label
+            if args.resume and resume_trace(folder, pair, mode, analyze_trace):
+                continue
             plan = args.out / (label + ".plan.json")
             plan.write_text(json.dumps(build(pair)) + "\n")
             # An aborted earlier experiment may still have a named log in the app.
             run = f"paths-{time.time_ns()}-{index}"
+            with (args.out / (label + ".run.json")).open("x") as stream:
+                json.dump(dict(run=run, pair=pair, mode=mode), stream)
             subprocess.run([sys.executable, str(OPS / "xr2_touch_timeline/run_helper_pilot.py"),
                             "--out", str(args.out / label), "--plan", str(plan), "--run", run,
                             "--path-mode", mode, "--helper", args.helper, "--phone-ip", args.phone_ip,
