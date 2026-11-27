@@ -17,6 +17,7 @@ import threading
 from urllib.parse import urlparse
 
 from trueskate_ai.model1.curved.capture import file_sha256
+from .finger_rules import kickflip_roles
 from .labelling import video_times
 from .review import NativeFrames, parse_byte_range
 from .review_video import _atomic_json
@@ -66,6 +67,7 @@ class Review:
         self.out.mkdir(parents=True, exist_ok=True)
         self.path = self.out / "progress.json"
         self.lock = threading.RLock()
+        self.rules = {s["id"]: kickflip_roles(s) for s in sources}
         identity = [(s["id"], s["video_sha256"], s["gesture_sha256"]) for s in sources]
         self.identity = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
         self.saved = (json.loads(self.path.read_text()) if self.path.exists() else
@@ -74,12 +76,27 @@ class Review:
             raise ValueError("recordings or gesture files changed since this review began; choose a new output directory")
 
     def state(self):
-        return dict(revision=self.saved["revision"], roles=self.saved["roles"],
-                    undo_available=bool(self.saved["history"]))
+        roles, provenance = {}, {}
+        for source, (decisions, _) in self.rules.items():
+            roles[source] = {str(i): row["role"] for i, row in enumerate(decisions) if row["role"]}
+            provenance[source] = {str(i): row["role_source"] for i, row in enumerate(decisions) if row["role"]}
+        for source, manual in self.saved["roles"].items():
+            roles[source].update(manual)
+            for i in manual:
+                provenance[source][i] = self.saved.get("manual_methods", {}).get(source, {}).get(i, "manual")
+        return dict(revision=self.saved["revision"], roles={k: v for k, v in roles.items() if v},
+                    role_sources=provenance, undo_available=bool(self.saved["history"]))
+
 
     def manifest(self):
-        return dict(sources=[{k: v for k, v in s.items() if k not in ("video", "label")} for s in self.sources],
-                    state=self.state())
+        rows = []
+        for source in self.sources:
+            decisions, notes = self.rules[source["id"]]
+            row = {k: v for k, v in source.items() if k not in ("video", "label")}
+            rows.append(dict(**row, decisions=decisions, source_notes=notes))
+        return dict(sources=rows, state=self.state(),
+                    rule_enabled=any(s.get("routine") == "3 pushes then a kickflip" for s in self.sources))
+
 
     def check_source(self, source):
         if source not in self.by_id:
@@ -94,6 +111,7 @@ class Review:
                 return self.export()
             roles = self.saved["roles"].copy()
             history = self.saved["history"].copy()
+            methods = {s: dict(v) for s, v in self.saved.get("manual_methods", {}).items()}
             if action == "undo":
                 if not history:
                     raise ValueError("nothing to undo")
@@ -105,6 +123,11 @@ class Review:
                         updated.pop(i, None)
                     else:
                         updated[i] = previous
+                    prior_method = change.get("previous_methods", {}).get(i)
+                    if prior_method:
+                        methods.setdefault(source, {})[i] = prior_method
+                    else:
+                        methods.setdefault(source, {}).pop(i, None)
             else:
                 source = request.get("source")
                 gestures = self.check_source(source)
@@ -117,7 +140,7 @@ class Review:
                 elif action == "pattern":
                     prior = request.get("prior")
                     reference = self.check_source(prior)
-                    changes = roles.get(prior, {})
+                    changes = self.state()["roles"].get(prior, {})
                     if (prior == source or len(reference) != len(gestures) or len(changes) != len(gestures)
                             or any(v not in ("index", "middle") for v in changes.values())):
                         raise ValueError("choose a fully assigned prior clip with the same gesture count")
@@ -128,33 +151,57 @@ class Review:
                 changes = {i: v for i, v in changes.items() if updated.get(i) != v}
                 if not changes:
                     return {"state": self.state()}
-                history.append(dict(source=source, previous={i: updated.get(i) for i in changes}))
+                previous_methods = {i: methods.get(source, {}).get(i) for i in changes}
+                history.append(dict(source=source, previous={i: updated.get(i) for i in changes},
+                                    previous_methods=previous_methods))
+                methods.setdefault(source, {}).update(dict.fromkeys(changes, "manual" if action == "edit" else "manual_pattern"))
                 updated.update(changes)
             roles[source] = updated
-            new = dict(identity=self.identity, roles=roles, revision=self.saved["revision"] + 1, history=history)
+            new = dict(identity=self.identity, roles=roles, revision=self.saved["revision"] + 1, history=history,
+                       manual_methods=methods)
             _atomic_json(self.path, new)
             self.saved = new
-            return dict(state=self.state(), changed_source=source)
+            self.publish()
+            return dict(state=self.state(), changed_source=source,
+                        changed_index=int(next(iter(change["previous"]))) if action == "undo" else None)
+
+    def report(self):
+        rows, counts = [], Counter()
+        state = self.state()
+        for source in self.sources:
+            sid = source["id"]
+            assigned = state["roles"].get(sid, {})
+            decisions, notes = self.rules[sid]
+            gestures = []
+            for i, (gesture, decision) in enumerate(zip(source["gestures"], decisions)):
+                key = str(i)
+                role = assigned.get(key)
+                counts[role or "unreviewed"] += 1
+                gestures.append(dict(**{k: v for k, v in decision.items() if k not in ("role", "role_source")},
+                                     gesture_index=i, onset_s=gesture["onset_s"], release_s=gesture["release_s"],
+                                     role=role, role_source=state["role_sources"][sid].get(key, "unassigned")))
+            flagged = notes or any(g["role"] == "invalid" for g in gestures)
+            rows.append(dict(source_recording=sid, video_sha256=source["video_sha256"],
+                             gesture_sha256=source["gesture_sha256"], gestures=gestures,
+                             seed_geometry_status="needs_geometry_review" if flagged else "as_proposed",
+                             geometry_notes=notes))
+        return dict(schema="human_gesture_roles_v1", revision=self.saved["revision"],
+                    complete=counts["unreviewed"] == 0, counts=counts, recordings=rows)
+
+    def publish(self):
+        _atomic_json(self.out / "role-assignments.json", self.report())
 
     def export(self):
-        rows, counts = [], Counter()
-        for s in self.sources:
-            if any(file_sha256(s[key]) != s[dig] for key, dig in (("label", "gesture_sha256"), ("video", "video_sha256"))):
-                raise ValueError(f"original changed for {s['id']}; review cannot be exported")
-            assigned = self.saved["roles"].get(s["id"], {})
-            gestures = []
-            for i, gesture in enumerate(s["gestures"]):
-                role = assigned.get(str(i))
-                counts[role or "unreviewed"] += 1
-                gestures.append(dict(gesture_index=i, onset_s=gesture["onset_s"], release_s=gesture["release_s"], role=role))
-            rows.append(dict(source_recording=s["id"], video_sha256=s["video_sha256"],
-                             gesture_sha256=s["gesture_sha256"], gestures=gestures))
-        report = dict(schema="human_gesture_roles_v1", revision=self.saved["revision"],
-                      complete=counts["unreviewed"] == 0, counts=counts, recordings=rows)
+        for source in self.sources:
+            if any(file_sha256(source[key]) != source[dig]
+                   for key, dig in (("label", "gesture_sha256"), ("video", "video_sha256"))):
+                raise ValueError(f"original changed for {source['id']}; review cannot be exported")
+        report = self.report()
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         path = self.out / f"roles-{stamp}.json"
         _atomic_json(path, report)
-        return dict(path=str(path), counts=counts)
+        return dict(path=str(path), counts=report["counts"])
+
 
 
 def server(review, port):
@@ -277,6 +324,7 @@ def main():
     with (args.out / "server.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         review = Review(load_inventory(args.evidence_root), args.out)
+        review.publish()
         with server(review, args.port) as httpd:
             print(f"http://127.0.0.1:{httpd.server_port}/  {len(review.sources)} original recordings", flush=True)
             with suppress(KeyboardInterrupt):

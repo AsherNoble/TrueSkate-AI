@@ -262,6 +262,9 @@
         </div>
       </section>
       <aside>
+        <label id="filterControl" hidden
+          ><input id="pendingOnly" type="checkbox" /> Unresolved gestures only</label
+        >
         <div>
           <label for="source">Original recording</label
           ><select id="source"></select>
@@ -483,18 +486,53 @@
         }
         return null;
       }
+      function pendingRows() {
+        const result = [];
+        data.sources.forEach((src, i) => {
+          const known = state.roles[src.id] || {};
+          src.gestures.forEach((_, j) => {
+            if (!(j in known)) result.push([i, j]);
+          });
+        });
+        return result;
+      }
       function panel() {
         const src = current(),
           roles = assigned(),
           all = data.sources.reduce((n, x) => n + x.gestures.length, 0),
           done = Object.values(state.roles).reduce((n, r) => n + Object.keys(r).length, 0);
+        const filtered = $('pendingOnly').checked;
+        const pending = pendingRows();
+        const ids = new Set(pending.map(([i]) => i));
+        const how = {
+          manual: 'your label',
+          manual_pattern: 'your confirmed pattern',
+          operator_rule: 'your kickflip rule',
+          review_exclusion: 'outside usable geometry',
+        };
+        const r = src.decisions?.[g];
+        $('source').replaceChildren();
+        data.sources.forEach((x, i) => {
+          if (!filtered || ids.has(i)) $('source').add(new Option(x.id, i));
+        });
         $('source').value = s;
+        $('explain').textContent =
+          r?.reason ||
+          'The bright path marks the selected gesture. Other active gestures appear in grey.';
         $('meta').textContent = [src.routine, src.deck, src.outcome].filter(Boolean).join(' · ');
         $('heading').textContent = 'Gesture ' + (g + 1) + ' of ' + src.gestures.length;
-        $('progress').textContent = done + ' / ' + all + ' assigned or flagged';
+        $('progress').textContent = filtered
+          ? pending.length + ' unresolved · ' + all + ' total'
+          : done + ' / ' + all + ' assigned or flagged';
+        if (filtered && !pending.length) {
+          $('heading').textContent = 'All finger roles reviewed';
+          $('explain').textContent =
+            'Export the report, or uncheck the filter to inspect the full archive.';
+        }
         $('undo').disabled = busy || !state.undo_available;
         $('gestures').replaceChildren();
         src.gestures.forEach((x, i) => {
+          if (filtered && i in roles) return;
           let b = document.createElement('button');
           b.className = 'gesture' + (i === g ? ' selected' : '');
           b.setAttribute('aria-pressed', i === g);
@@ -504,12 +542,17 @@
           n.textContent = i + 1;
           duration.className = 'duration';
           duration.textContent = x.onset_s.toFixed(2) + ' – ' + x.release_s.toFixed(2) + ' s';
-          role.textContent = names[roles[i]] || 'Unassigned';
+          role.textContent = roles[i]
+            ? names[roles[i]] + ' · ' + (how[state.role_sources[src.id]?.[i]] || '')
+            : 'Unassigned';
           b.append(n, duration, role);
           b.onclick = () => choose(s, i);
           $('gestures').append(b);
         });
+        $('recipe').hidden = filtered;
         $('recipe').disabled = busy || !previousPattern();
+        for (const id of ['roleIndex', 'roleMiddle', 'roleUnsure', 'roleInvalid', 'previous', 'next'])
+          $(id).disabled = filtered && !pending.length;
         for (const [key, id] of [
           ['index', 'roleIndex'],
           ['middle', 'roleMiddle'],
@@ -548,6 +591,12 @@
         native(timeAt(gesture().onset_s));
       }
       function move(delta) {
+        if ($('pendingOnly').checked) {
+          const rows = pendingRows(),
+            at = rows.findIndex(([i, j]) => i === s && j === g);
+          if (rows.length) choose(...rows[(at + delta + rows.length) % rows.length]);
+          return;
+        }
         let i = s,
           j = g + delta;
         if (j < 0 && i > 0) {
@@ -603,6 +652,7 @@
         }
       }
       async function assign(role) {
+        if ($('pendingOnly').checked && !pendingRows().length) return;
         let from = g + 1;
         if (await post('edit', { source: current().id, index: g, role })) {
           msg('Saved gesture ' + from + ' · ' + names[role]);
@@ -703,7 +753,13 @@
         try {
           data = await (await fetch('/manifest')).json();
           state = data.state;
-          data.sources.forEach((x, i) => $('source').add(new Option(x.id, i)));
+          $('filterControl').hidden = !data.rule_enabled;
+          $('pendingOnly').checked = data.rule_enabled;
+          $('pendingOnly').onchange = () => {
+            const pending = pendingRows();
+            if ($('pendingOnly').checked && pending.length) choose(...pending[0]);
+            else panel();
+          };
           const si = data.sources.findIndex(
             (x) => Object.keys(state.roles[x.id] || {}).length < x.gestures.length,
           );

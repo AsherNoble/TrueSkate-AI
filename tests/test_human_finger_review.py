@@ -42,10 +42,46 @@ def test_roles_round_trip_resume_partial_export_and_stale_edits(tmp_path):
     assert report['recordings'][0]['video_sha256'] == originals[0]['video_sha256']
     assert report['recordings'][0]['gesture_sha256'] == originals[0]['gesture_sha256']
     assert [row['role'] for row in report['recordings'][1]['gestures']] == ['unsure', None]
-    assert report['recordings'][0]['gestures'][1] == dict(gesture_index=1, onset_s=.2, release_s=.4, role='index')
+    row = report['recordings'][0]['gestures'][1]
+    assert (row['gesture_index'], row['onset_s'], row['release_s'], row['role'], row['role_source']) == (1, .2, .4, 'index', 'manual')
     originals[0]['label'].write_text('[]')
     with pytest.raises(ValueError, match='original changed'):
         resumed.edit('export', dict(revision=5))
     altered = [dict(originals[0], gesture_sha256='changed'), originals[1]]
     with pytest.raises(ValueError, match='changed since'):
         Review(altered, out)
+
+
+def test_kickflip_roles_follow_geometry_keep_manual_and_flag_extras(tmp_path):
+    record = source(tmp_path, 'f')
+    record['routine'] = '3 pushes then a kickflip'
+    def gesture(t, a, b):
+        return dict(onset_s=t, release_s=t+.1, points=[a, b], times_ms=[0, 100])
+    record['gestures'] = [
+        gesture(t, [.8, .3], [.75,.7]) for t in (.2, .6, 1.)
+    ] + [gesture(1.4, [.5,.55], [.55,.8]), gesture(1.64, [.6,.5], [.78,.53]),
+         gesture(2., [.52,.52], [.52,.50]), gesture(2.16, [.51,.51], [.52,.50]),
+         gesture(2.65, [.85,.05], [.86,.05]), gesture(3.4, [.55,.5], [.51,.46])]
+    record['label'].write_text(json.dumps(record['gestures']))
+    record['gesture_sha256'] = file_sha256(record['label'])
+    out = tmp_path / 'role-output'
+    review = Review([record], out)
+    assert list(review.state()['roles']['f'].values()) == [
+        'middle','middle','middle','index','middle','middle','middle','invalid']
+    rows = review.report()['recordings'][0]['gestures']
+    assert [r['phase'] for r in rows][-4:] == ['catch','catch_fragment','outside_routine','ambiguous_extra']
+    assert rows[-1]['role'] is None and rows[6]['geometry_status'] == 'possible_split'
+    assert review.report()['recordings'][0]['seed_geometry_status'] == 'needs_geometry_review'
+    review.edit('edit', dict(revision=0, source='f', index=0, role='index'))
+    assert review.report()['recordings'][0]['gestures'][0]['role_source'] == 'manual'
+    review.edit('undo', dict(revision=1))
+    assert review.state()['roles']['f']['0'] == 'middle'
+    assert json.loads((out / 'role-assignments.json').read_text())['recordings'][0]['gestures'][0]['role_source'] == 'operator_rule'
+    from trueskate_ai.model2.scene.finger_rules import kickflip_roles
+    close, notes = kickflip_roles(dict(record, gestures=record['gestures'][:5]))
+    assert len(close) == 5 and notes == ['no catch extracted']
+    same_count = list(record['gestures'][:6])
+    same_count[1] = gesture(.6, [.15,.3], [.75,.7])
+    decisions, notes = kickflip_roles(dict(record, gestures=same_count))
+    assert notes == ['unrecognised push sequence']
+    assert [d['role'] for d in decisions] == ['middle'] + [None]*5
