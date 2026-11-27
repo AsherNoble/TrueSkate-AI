@@ -85,7 +85,19 @@ def load_parents(evidence_root, split, roles=None):
                           source_outcome=row.get('outcome') or 'nominal-success',
                           teacher=raw['model1'], gesture_sha256=sha256(blob).hexdigest(),
                           teacher_flags=sorted({f for s in strokes for f in s['flags']}))
-            parent['roles'] = _roles_for(parent, reviews.get(source), strokes)
+            review = reviews.get(source)
+            parent['roles'] = _roles_for(parent, review, strokes)
+            parent['seed_geometry_status'] = (review or {}).get('seed_geometry_status','as_proposed')
+            if parent['seed_geometry_status'] not in ('as_proposed','needs_geometry_review'):
+                raise ValueError('unknown seed geometry status')
+            role_details = [{} for _ in strokes]
+            for item in (review or {}).get('gestures', []):
+                fields = {k:item[k] for k in ('role_source','phase','geometry_status') if k in item}
+                if fields.get('role_source') not in (
+                        None,'manual','manual_pattern','operator_rule','review_exclusion','unassigned'):
+                    raise ValueError('unknown role assignment source')
+                role_details[item['gesture_index']] = fields
+            parent['role_details'] = role_details
             parent['gestures'] = strokes
             index = len(records)
             records.append(parent)

@@ -78,3 +78,16 @@ def test_review_binds_both_identities_and_original_index():
     review['gestures'][0]['release_s']=1.7
     with pytest.raises(ValueError,match='times changed'):
         seeds._roles_for(record,review,strokes)
+
+
+def test_operator_rule_provenance_and_geometry_exclusions():
+    import random
+    p=parents()[0]
+    p['role_details']=[dict(role_source='operator_rule',phase='flick',geometry_status='original'),
+                       dict(role_source='unassigned')]
+    g,_=sched._human_sequence(random.Random(2),p,'exact')
+    assert g[0]['role_source']=='operator_rule' and g[0]['source_phase']=='flick'
+    assert g[0]['finger']==1 and g[0]['source_geometry_status']=='original'
+    p['seed_geometry_status']='needs_geometry_review'
+    with pytest.raises(ValueError,match='source geometry'):
+        sched._human_sequence(random.Random(2),p,'exact')

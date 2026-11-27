@@ -81,6 +81,8 @@ def _random_sequence(rng, layout):
 
 def _human_sequence(rng, parent, variation):
     raw = parent['gestures']
+    if parent.get('seed_geometry_status') == 'needs_geometry_review':
+        raise ValueError('operator flagged source geometry for review')
     if not raw or 'invalid' in parent['roles']:
         raise ValueError('empty or operator-invalid source')
     # One smoothly varying transformation per routine; keep stationary holds stationary.
@@ -92,18 +94,20 @@ def _human_sequence(rng, parent, variation):
     first_onset = raw[0]['onset_s']
     gestures = []
     for i, (original, role) in enumerate(zip(raw, parent['roles'], strict=True)):
+        detail = parent['role_details'][i] if 'role_details' in parent else {}
         finger = 1 if role == 'middle' else 0
         xs, ys = zip(*original['points'])
         x0, y0 = xs[0], ys[0]
         dx = [(x-x0)*scale_x for x in xs]
         dy = [(y-y0)*scale_y for y in ys]
         gestures.append(dict(finger=finger, family='teacher-waypoints',
-            role=role or 'unknown', role_source='operator' if role in ('middle', 'index') else 'unassigned',
+            role=role or 'unknown', role_source=detail.get('role_source','operator' if role in ('middle','index') else 'unassigned'),
+            source_phase=detail.get('phase'), source_geometry_status=detail.get('geometry_status'),
             source_gesture_index=i, onset_ms=round((original['onset_s']-first_onset)*1000*time_scale, 3),
             times_ms=[round(t*time_scale, 3) for t in original['times_ms']],
             xs=[x0+shift_x+x*ca-y*sa for x,y in zip(dx,dy)],
             ys=[y0+shift_y+x*sa+y*ca for x,y in zip(dx,dy)]))
-    metadata = {k:v for k,v in parent.items() if k not in ('roles','gestures')}
+    metadata = {k:v for k,v in parent.items() if k not in ('roles','role_details','gestures')}
     return gestures, dict(metadata, origin='human-derived', variation=variation,
         perturbation=dict(shift_x=shift_x, shift_y=shift_y, angle_rad=angle,
                           scale_x=scale_x, scale_y=scale_y, time_scale=time_scale))
