@@ -267,16 +267,31 @@ def test_gesture_loop_isolates_selected_path_and_retains_assignment_identity(tmp
         record, = json.loads(saved.read_text())['recordings']
         assert [row['role'] for row in record['gestures']] == [None, 'middle', None, None, None]
 
-        # An unverified proposal animates the selected path over one still. Two
-        # native timeline steps must change its marker while retaining identical
-        # background pixels despite the synthetic movie changing every frame.
+        # An isolated proposal still plays its native footage at the fitted
+        # times. The reviewer can also explicitly choose to see only its path.
         page.call('Page.navigate', url=address+'?queue=kickflip&source=moving&gesture=4')
         eventually(ready)
-        assert frame() == 73
+        assert frame() == page.displayed_frame() == 73
+        page.key('ArrowRight')
+        eventually(lambda: page.displayed_frame() == 74)
+        js("document.querySelector('#pathOnly').click()")
+        eventually(lambda: 'path' in js("document.querySelector('#stamp').innerText").lower())
+        if js("document.querySelector('#play').textContent") == 'Pause':
+            page.key('Space')
+        backdrop = page.background_sample()
+        js("const track = document.querySelector('#time'); track.value=76; track.dispatchEvent(new Event('input'))")
+        eventually(lambda: frame() == 76)
+        assert np.array_equal(backdrop, page.background_sample())
+
+        # A second, overlapping proposal has no checked native interval. Its
+        # moving marker uses a single backdrop so the neighbor cannot intrude.
+        page.call('Page.navigate', url=address+'?queue=kickflip&source=moving&gesture=3')
+        eventually(ready)
+        assert frame() == 65
         backdrop = page.background_sample()
         overlay = js("document.querySelector('#overlay').innerHTML")
         page.key('ArrowRight')
-        eventually(lambda: frame() == 74)
+        eventually(lambda: frame() == 66)
         assert js("document.querySelector('#overlay').innerHTML") != overlay
         assert np.array_equal(backdrop, page.background_sample())
 
