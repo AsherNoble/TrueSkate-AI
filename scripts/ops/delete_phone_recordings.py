@@ -46,10 +46,10 @@ class Proxy(DtxProxyService[XCTestManager_IDEInterface, Daemon]):
     pass
 
 
-async def listing(rsd, *, locations=False):
+async def listing(rsd, *, locations=False, directories=None):
     """Recording UUIDs on the phone. One request per connection: see pull_phone_file.py."""
     paths = {}
-    for directory in DIRECTORIES:
+    for directory in DIRECTORIES if directories is None else directories:
         session = FileServiceService(rsd, Domain.APP_DATA_CONTAINER, 'com.apple.testmanagerd')
         await session.connect()
         control = CoreDeviceService(rsd, FileServiceService.CTRL_SERVICE_NAME)
@@ -82,7 +82,11 @@ async def remove_saved_recording(rsd, path):
 async def run(args):
     rsd = RemoteServiceDiscoveryService((args.rsd[0], int(args.rsd[1])))
     await rsd.connect()
-    before = await listing(rsd)
+    named_dir = getattr(args, 'directory', None)
+    directories = (named_dir,) if named_dir else DIRECTORIES
+    if named_dir and (args.all or (args.uuid and not args.saved_file)):
+        raise ValueError('a single recording directory supports listing or exact saved-file cleanup')
+    before = await listing(rsd, directories=directories)
     targets = before if args.all else [name for name in before if name.upper() in {u.upper() for u in args.uuid}]
     result = None
     if targets:
@@ -95,7 +99,7 @@ async def run(args):
                     NSUUID.uuid4(), XCTCapabilities(CAPABILITIES))
                 result = await asyncio.wait_for(
                     daemon.delete_attachments({NSUUID(name) for name in targets}), 30)
-    remaining = await listing(rsd, locations=True)
+    remaining = await listing(rsd, locations=True, directories=directories)
     # Only an explicitly named, already-pulled recording is eligible for
     # file-service removal. The bulk cleanup path still uses XCTest only.
     if args.saved_file and targets and remaining.keys() & set(targets):
@@ -107,11 +111,13 @@ async def run(args):
             for target in targets:
                 for path in remaining.get(target, []):
                     await remove_saved_recording(rsd, path)
-            remaining = await listing(rsd, locations=True)
+            remaining = await listing(rsd, locations=True, directories=directories)
     after = sorted(remaining)
     print(json.dumps({'before': len(before), 'asked': len(targets), 'after': len(after),
-                      'locations': list(DIRECTORIES), 'remaining_uuids': after, 'reply': repr(result)[:200]}))
+                      'locations': list(directories), 'remaining_uuids': after, 'reply': repr(result)[:200]}))
     requested = set(before) if args.all else {u.upper() for u in args.uuid}
+    if named_dir and args.saved_file and set(before) - set(targets) != set(after):
+        return 1
     return 1 if requested.intersection(after) else 0
 
 
@@ -122,6 +128,8 @@ def main():
     parser.add_argument('--all', action='store_true')
     parser.add_argument('--saved-file', action='store_true',
                         help='permit exact-file removal after verified host export')
+    parser.add_argument('--directory', choices=DIRECTORIES,
+                        help='scope listing or exact saved-file cleanup to the verified recorder directory')
     args = parser.parse_args()
     if args.saved_file and (args.all or len(args.uuid) != 1):
         parser.error('--saved-file requires exactly one --uuid')

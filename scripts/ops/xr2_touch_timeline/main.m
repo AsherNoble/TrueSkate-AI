@@ -2,6 +2,7 @@
 // Keep UIKit sample time, callback entry, draw request and native pixels distinct.
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <Metal/Metal.h>
 #import "TimelineClock.h"
 #include <fcntl.h>
 #include <stdio.h>
@@ -73,23 +74,78 @@ static NSString *phaseName(UITouchPhase p) {
     NSMutableDictionary<NSNumber *,NSMutableSet *> *_seen;
     NSMutableDictionary<NSNumber *,NSValue *> *_positions;
     NSUInteger _nextID, _callbackID, _frameID;
+    CAMetalLayer *_marker;
+    id<MTLCommandQueue> _queue;
+}
+- (BOOL)canBecomeFirstResponder { return YES; }
+- (UIEditingInteractionConfiguration)editingInteractionConfiguration {
+    return UIEditingInteractionConfigurationNone;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self=[super initWithFrame:frame])) {
         self.multipleTouchEnabled=YES; self.opaque=YES;
         _ids=[NSMapTable weakToStrongObjectsMapTable]; _seen=[NSMutableDictionary new];
         _positions=[NSMutableDictionary new];
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--timeline-metal"]) {
+            id<MTLDevice> device=MTLCreateSystemDefaultDevice();
+            if (device) {
+                _marker=[CAMetalLayer layer];
+                _marker.device=device;
+                _marker.pixelFormat=MTLPixelFormatBGRA8Unorm;
+                _marker.framebufferOnly=NO;
+                _marker.drawableSize=CGSizeMake(144,8);
+                _queue=[device newCommandQueue];
+                [self.layer addSublayer:_marker];
+            }
+        }
     }
     return self;
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGSize s=self.bounds.size;
+    if (_marker) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _marker.frame=CGRectMake(s.width/20,s.height*.12,s.width*.9,s.width*.075);
+        _marker.drawableSize=CGSizeMake(144,8);
+        [CATransaction commit];
+    }
     [self.log row:@{@"kind":@"geometry",@"width":@(s.width),@"height":@(s.height),
         @"scale":@(self.window.screen.scale),@"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
 }
 - (void)tick:(CADisplayLink *)link {
     ++_frameID;
+    if (_marker && self.log) {
+        NSUInteger frame=_frameID;
+        id<CAMetalDrawable> drawable=[_marker nextDrawable];
+        if (drawable) {
+            const NSUInteger stride=768;
+            id<MTLBuffer> pixels=[_marker.device newBufferWithLength:stride*8 options:MTLResourceStorageModeShared];
+            if (pixels) {
+                for (NSUInteger y=0;y<8;y++) {
+                    uint32_t *row=(uint32_t *)((uint8_t *)pixels.contents+y*stride);
+                    for (NSUInteger x=0;x<144;x++) {
+                        NSUInteger i=x/8;
+                        BOOL white=i==0 || (i<=16 && ((frame>>(i-1))&1));
+                        row[x]=white?0xffffffff:0xff000000;
+                    }
+                }
+                id<MTLCommandBuffer> command=[_queue commandBuffer];
+                id<MTLBlitCommandEncoder> blit=[command blitCommandEncoder];
+                [blit copyFromBuffer:pixels sourceOffset:0 sourceBytesPerRow:stride sourceBytesPerImage:stride*8
+                          sourceSize:MTLSizeMake(144,8,1) toTexture:drawable.texture destinationSlice:0
+                    destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
+                [blit endEncoding];
+                TimelineLog *log=self.log;
+                [drawable addPresentedHandler:^(id<MTLDrawable> done) {
+                    [log row:@{@"kind":@"presented",@"frame_id":@(frame),@"presented_uptime_s":@(done.presentedTime)}];
+                }];
+                [command presentDrawable:drawable];
+                [command commit];
+            }
+        }
+    }
     [self.log row:@{@"kind":@"display_request",@"frame_id":@(_frameID),@"callback_id":@(_callbackID),
         @"link_timestamp_s":@(link.timestamp),@"link_target_s":@(link.targetTimestamp),
         @"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
@@ -99,7 +155,7 @@ static NSString *phaseName(UITouchPhase p) {
     [[UIColor colorWithWhite:.16 alpha:1] setFill]; UIRectFill(rect);
     // White start cell plus 16 binary cells and a stop cell, left-to-right LSB first.
     CGFloat w=self.bounds.size.width, cell=w/20;
-    for (int i=0;i<18;i++) {
+    for (int i=0;!_marker && i<18;i++) {
         BOOL white=i==0 || (i<=16 && ((_frameID>>(i-1))&1));
         [(white?UIColor.whiteColor:UIColor.blackColor) setFill];
         UIRectFill(CGRectMake(cell*(1+i),self.bounds.size.height*.12,cell,cell*1.5));
@@ -159,6 +215,9 @@ static NSString *phaseName(UITouchPhase p) {
 @interface TimelineController : UIViewController
 @end
 @implementation TimelineController
+- (UIEditingInteractionConfiguration)editingInteractionConfiguration {
+    return UIEditingInteractionConfigurationNone;
+}
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 @end
@@ -193,6 +252,7 @@ static NSString *phaseName(UITouchPhase p) {
 }
 - (void)applicationDidBecomeActive:(UIApplication *)app {
     if (!self.receiver.log) return;
+    [self.receiver becomeFirstResponder];
     [self.receiver.log row:@{@"kind":@"active",@"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
     app.idleTimerDisabled=YES;
     if (!self.receiver.link) {

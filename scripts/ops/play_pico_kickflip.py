@@ -128,7 +128,8 @@ def _check_timed_receipts(path, submitted, raw_lifts):
 
 
 def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, neutral_seconds=0.,
-        knots=None, receipt_sink=None, trajectory='legacy', timed_gestures=None, timed_duration_ms=None):
+        knots=None, receipt_sink=None, trajectory='legacy', timed_gestures=None, timed_duration_ms=None,
+        board_phase_us=None):
     """Play one finite plan. Legacy knots follow first_tick on the 60 Hz grid.
 
     timed_gestures use onset_ms relative to the returned gesture_origin_board_us;
@@ -137,6 +138,9 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
     if trajectory not in ('legacy', 'timed') or not 0 <= phase_ms < 1000 / 60:
         raise ValueError('invalid trajectory mode or phase')
     use_timed = timed_gestures is not None or trajectory == 'timed'
+    if board_phase_us is not None and (not use_timed or type(board_phase_us) is not int
+                                       or not 0 <= board_phase_us < timed.STEP_US):
+        raise ValueError('board phase requires a timed path and an integer within one report period')
     path = stored_until = None
     if use_timed:
         if knots is not None:
@@ -243,6 +247,9 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                 now = time.monotonic_ns() // 1000
                 origin = now + host.clock.minimum_offset_us - 50_000
                 if use_timed:
+                    if board_phase_us is not None:
+                        origin -= (origin - board_phase_us) % timed.STEP_US
+                        result['board_phase_us'] = board_phase_us
                     # First tick is a multiple of three (50 ms). All those choices
                     # preserve the same phase against both the 60 Hz and 2 ms clocks.
                     check = timed.bind_gestures(source, origin + 100_000)

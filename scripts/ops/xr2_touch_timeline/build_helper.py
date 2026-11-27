@@ -22,7 +22,7 @@ sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"],
 subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios18.0",
                 "-isysroot", sdk, "-fobjc-arc", "-fblocks", "-O2", "-Wall", "-Wextra",
                 "-Wno-unused-parameter", "-framework", "Foundation", "-framework", "UIKit",
-                "-framework", "QuartzCore", "main.m", "TimelineClock.m",
+                "-framework", "QuartzCore", "-framework", "Metal", "main.m", "TimelineClock.m",
                 "-o", str(app / "TouchTimeline")], cwd=out, check=True)
 info = plistlib.loads((root / "Info.plist").read_bytes())
 info["CFBundleIdentifier"] = args.bundle

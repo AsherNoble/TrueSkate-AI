@@ -34,6 +34,12 @@ def main():
     ap.add_argument("--run", required=True)
     ap.add_argument("--path-mode", choices=("legacy", "timed"),
                     help="bounded paired UIKit/USB comparison, with no XCTest video")
+    ap.add_argument("--qualification", action="store_true",
+                    help="record the fixed three-contact helper test with native video and timed receipts")
+    ap.add_argument("--metal-marker", action="store_true",
+                    help="request the signed helper's presentation-timestamped Metal marker")
+    ap.add_argument("--attachment-directory", choices=("Attachments", "tmp/Attachments"),
+                    help="require this specific recorder location for pull and verified cleanup")
     target = ap.add_mutually_exclusive_group(required=True)
     target.add_argument("--helper", help="the signed standalone UIKit bundle")
     target.add_argument("--web-dir", type=Path, help="private directory of the temporary Safari measurement server")
@@ -70,7 +76,12 @@ def main():
                         require_clock_progress=True)
         event("board-"+stage)
     plan=json.loads(args.plan.read_text())
-    if args.path_mode:
+    if args.qualification:
+        from xr2_timed_paths.schedule import qualification
+        if args.path_mode != "timed" or not args.helper:
+            raise ValueError("three-contact qualification requires the signed helper and timed mode")
+        expected_plan = qualification()
+    elif args.path_mode:
         from xr2_timed_paths.schedule import build as build_comparison
         if not args.helper or plan.get("phase_pair") not in ("first", "second"):
             raise ValueError("paired playback requires the signed helper and a known phase pair")
@@ -79,9 +90,10 @@ def main():
         expected_plan = build()
     if plan != expected_plan:
         raise ValueError("plan differs from the approved isolated helper schedule")
-    knots=tuple(Knot(r[0],tuple(r[1:])) for r in plan["scheduled_knots"])
+    knots=tuple(Knot(r[0],tuple(r[1:])) for r in plan.get("scheduled_knots", []))
     save("plan.json",plan)
-    if not args.path_mode:
+    native_video = not args.path_mode or args.qualification
+    if native_video:
         daemon=subprocess.run(["launchctl","print","system/com.trueskate.remotexpc-tunnel"],capture_output=True,text=True,check=True)
         if "state = running" not in daemon.stdout: raise RuntimeError("recording cleanup tunnel is down")
     phone="http://"+args.phone_ip+":8100"
@@ -150,7 +162,10 @@ def main():
         else:
             # The logger binds its run ID and token only at process launch.
             http(base+"/wda/apps/terminate", {"bundleId": bundle})
-            http(base+"/wda/apps/launch",{"bundleId":bundle,"arguments":["--timeline-run",args.run,"--timeline-token",token],
+            launch_args = ["--timeline-run",args.run,"--timeline-token",token]
+            if args.metal_marker:
+                launch_args.append("--timeline-metal")
+            http(base+"/wda/apps/launch",{"bundleId":bundle,"arguments":launch_args,
                                          "shouldWaitForQuiescence":False})
             launched=True
             wait_for_foreground(foreground, bundle)
@@ -180,7 +195,7 @@ def main():
                 raise RuntimeError("helper clock did not return five authenticated exchanges")
         if not expected_foreground():
             raise RuntimeError("measurement receiver left foreground")
-        recording = None if args.path_mode else start_recording(phone,60,event,"helper")
+        recording = start_recording(phone,60,event,"helper") if native_video else None
         if recording is not None:
             save("recording.json",recording)
         stop=None
@@ -210,6 +225,8 @@ def main():
                     event("playback-start")
                     if args.path_mode == "timed":
                         program = dict(timed_gestures=plan["gestures"], timed_duration_ms=plan["seconds"] * 1000)
+                        if args.qualification:
+                            program["board_phase_us"] = plan["board_phase_us"]
                     else:
                         program = dict(knots=knots)
                     played=play(ForegroundPort(raw,unsafe), **program, evidence_path=args.out/"receipts.json")
@@ -253,7 +270,8 @@ def main():
                 event("stop-unconfirmed",name="helper")
                 if play_error is None:
                     play_error=RuntimeError("recorder stop did not identify the recording")
-            pulled=service("pull_phone_file.py","--path","Attachments/"+uid,"--output",str(movie))
+            location = args.attachment_directory or "Attachments"
+            pulled=service("pull_phone_file.py","--path",location+"/"+uid,"--output",str(movie))
             save("movie-export.json", pulled)
             if not movie.is_file() or not movie.stat().st_size == pulled["bytes"] > 0:
                 raise RuntimeError("incomplete native movie export; retaining phone attachment")
@@ -264,7 +282,14 @@ def main():
             save("native_pts.json",pts)
             # The exact start UUID, full remote byte count and complete decode verify
             # the local backup. Scientific duration/PTS failure is scored separately.
-            service("delete_phone_recordings.py","--uuid",uid,"--saved-file")
+            cleanup = ["--uuid",uid,"--saved-file"]
+            if args.attachment_directory:
+                cleanup += ["--directory",args.attachment_directory]
+            result = service("delete_phone_recordings.py",*cleanup)
+            if args.attachment_directory and (result.get("asked") != 1 or
+                    result.get("locations") != [args.attachment_directory]):
+                raise ValueError("saved recording was not positively identified at the expected location")
+            save("cleanup.json", result)
             validate_pts(pts, 0 if play_error is not None else plan["seconds"])
         if args.helper:
             export_helper_log()

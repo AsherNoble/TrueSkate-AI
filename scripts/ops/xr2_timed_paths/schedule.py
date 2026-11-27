@@ -11,6 +11,32 @@ BEND = ([0, 153.570, 331.102, 374.012],
         [.4676, .4237, .1520, .7591], [.7366, .3972, .6907, .6192])
 
 
+def qualification():
+    """Short deterministic receiver test. Finger 2 is the physical spin-button slot."""
+    from trueskate_ai.control.live_touch import SPIN_POINT
+    from trueskate_ai.control.pico_timed_path import compile_path
+
+    spin_x, spin_y = SPIN_POINT
+    _, times, xs, ys = ROUTINE[4]
+    strokes = [
+        (750, 1, "short-tap", [0, 28], [.32, .32], [.55, .55]),
+        (1463, 0, "reference-flick", times, xs, ys),
+        (2127, 1, "hold", [0, 142], [.64, .64], [.67, .67]),
+        (3109, 1, "middle-first", [0, 380], [.75, .69], [.64, .59]),
+        (3250, 0, "overlap-index", [0, 230], [.29, .43], [.46, .49]),
+        (4311, 0, "triple-index", [0, 780], [.34, .46], [.48, .54]),
+        (4471, 1, "triple-middle", [0, 450], [.66, .72], [.68, .60]),
+        (4663, 2, "triple-spin", [0, 325], [spin_x]*2, [spin_y]*2),
+        (6271, 2, "spin-only", [0, 273], [spin_x]*2, [spin_y]*2),
+    ]
+    gestures = [dict(gesture_id=i, finger=finger, onset_ms=start, phase_ms=0, condition=kind,
+                     family=kind, times_ms=list(t), xs=list(x), ys=list(y))
+                for i, (start, finger, kind, t, x, y) in enumerate(strokes, 1)]
+    compile_path(gestures, 100942).preflight(942, 8 * 60 + 7)
+    return dict(version=2, phase="xr2-three-contact-qualification", target="standalone-touch-receiver",
+                seconds=8, board_phase_us=942, reset=False, gestures=gestures)
+
+
 def build(pair):
     gestures = []
     for i, phase in enumerate(PAIRS[pair]):

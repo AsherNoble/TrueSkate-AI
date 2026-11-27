@@ -143,3 +143,17 @@ def test_source_error_includes_position_immediately_before_report_changes():
     d = source_error(g, c, 10000)
     assert d["max_same_time_completed_usb_error_xy"] == pytest.approx(.3)
     assert d["completed_down_minus_source_ms"] == d["completed_lift_minus_source_ms"] == 0
+
+
+def test_three_contact_qualification_has_distinct_staggered_third_contact_and_control():
+    from xr2_timed_paths.schedule import qualification
+    from trueskate_ai.control.live_touch import SPIN_POINT
+    from trueskate_ai.control.pico_timed_path import compile_path
+    plan = qualification()
+    origin = 100_000 + plan['board_phase_us']
+    path = compile_path(plan['gestures'], origin)
+    path.preflight(plan['board_phase_us'], plan['seconds'] * 60 + 7)
+    assert path.state_at(((origin + 4_800_000) // 2000) * 2000).mask == 7
+    assert path.state_at(((origin + 6_400_000) // 2000) * 2000).mask == 4
+    assert all(pair == SPIN_POINT for g in plan['gestures'] if g['finger'] == 2
+               for pair in zip(g['xs'], g['ys']))
