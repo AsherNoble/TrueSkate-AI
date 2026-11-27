@@ -82,3 +82,101 @@ def test_native_capture_requires_length_and_frame_density():
         capture.validate_duration([i/60 for i in range(15)],52)
     pts=[i/60 for i in range(3170)]
     assert capture.validate_duration(pts,52)['frames']==3170
+
+
+def test_campaign_cannot_dispatch_past_smoke_without_independent_evidence(tmp_path,monkeypatch):
+    import run_timed_pico_campaign as campaign
+    root=tmp_path/'runs'
+    root.mkdir()
+    smoke=root/'one'
+    smoke.mkdir()
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,{'recordings':[]})
+    capture.save(smoke/'capture.json',{'status':'captured'})
+    monkeypatch.setattr(campaign,'read_campaign',lambda p:[{'id':'one'},{'id':'two'}])
+    monkeypatch.setattr(campaign.subprocess,'run',lambda *a,**kw:pytest.fail('a new recording was dispatched'))
+    args=SimpleNamespace(manifest=manifest,out=root,minutes=10,max_captures=2,admission_only=False)
+    campaign.run(args)
+    assert capture.load(root/'campaign.json')['recordings']['one'].startswith('awaiting independent')
+
+
+def test_capture_manifest_requires_foreground_safe_sweep_membership(monkeypatch):
+    from trueskate_ai.collection import pico_training_schedule as s
+    p=dict(schema=s.SCHEMA,trajectory_version=s.timed.VERSION,board_phase_us=s.BOARD_PHASE_US,
+           duration_ms=s.DURATION_MS,split='train',requested_mix={'procedural':.8,'human-derived':.2},gestures=s.calibration(),
+           sequences=[dict(origin='procedural')]*8 + [dict(origin='human-derived')]*2)
+    p['gestures'][0]['purpose']='training'
+    with pytest.raises(ValueError,match='holdouts'):
+        capture.verify_plan(p)
+
+
+def test_scoped_uuid_cleanup_requires_observed_target_and_supports_verified_retry(recorded,monkeypatch):
+    out,uid=recorded
+    uid=uid.upper()
+    monkeypatch.setattr(capture,'http',lambda url:{'value':None})
+    pts=[i/60 for i in range(62)]
+    monkeypatch.setattr(capture,'native_timeline',lambda *a:({},pts))
+    targets=[]
+    removals=[]
+    def service(script,*args):
+        if script=='pull_phone_file.py':
+            assert args[1].lower()=='tmp/attachments/'+uid.lower()
+            Path(args[-1]).write_bytes(b'abc')
+            return dict(bytes=3)
+        if args:
+            assert args==('--uuid',uid,'--saved-file')
+            assert targets.pop()==uid
+            removals.append(uid)
+            return dict(remaining_uuids=[],asked=1)
+        return dict(remaining_uuids=list(targets),asked=0)
+    with pytest.raises(ValueError,match='never seen'):
+        capture.finish_recording(out,'url',service,'ffprobe',0,silence,'tmp/Attachments')
+    targets.append(uid)
+    for _ in range(2):
+        capture.finish_recording(out,'url',service,'ffprobe',0,silence,'tmp/Attachments')
+    assert removals==[uid] and capture.load(out/'cleanup.json')['already_absent_after_exact_request']
+
+
+def test_marker_bookends_require_two_phone_foregrounds_and_independent_presentations(tmp_path):
+    from xr2_timed_paths.workshop_bookends import lifecycle_windows
+    rows = [dict(kind='started',uptime_s=.1)]
+    for block, start in enumerate((1.,58.)):
+        rows.append(dict(kind='active',uptime_s=start))
+        rows.extend(dict(kind='presented',frame_id=10*block+i,presented_uptime_s=start+i*.017)
+                    for i in range(1,7))
+        rows.append(dict(kind='inactive',uptime_s=start+.5))
+    path=tmp_path/'phone.jsonl'
+    def write(events):
+        path.write_text(''.join(json.dumps(dict(row,run='pilot'))+'\n' for row in events))
+    write(rows)
+    windows=lifecycle_windows(path,'pilot')
+    assert [w['role'] for w in windows]==['opening','closing']
+    assert windows[1]['start_uptime_s']==58 and windows[0]['max_presented_id']==6
+    for changed in (rows[:-1], rows+[dict(kind='touch')],rows+[rows[0]],
+                    [r for r in rows if r['kind']!='presented' or r['frame_id']<10]):
+        write(changed)
+        with pytest.raises(ValueError):
+            lifecycle_windows(path,'pilot')
+
+
+def test_recording_deadline_submits_owned_stop_without_waiting_for_motion(tmp_path,monkeypatch):
+    import time
+    import threading
+    stopped=threading.Event()
+    monkeypatch.setattr(capture,'stop_owned_recording',lambda *a:stopped.set())
+    with capture.recorder_deadline(tmp_path,'phone',time.monotonic()-.1,silence) as expired:
+        assert stopped.wait(1)
+        assert expired.is_set()
+
+@pytest.mark.parametrize('human',[2,5])
+def test_capture_accepts_exact_configured_human_share(human):
+    from trueskate_ai.collection import pico_training_schedule as s
+    plan=dict(schema=s.SCHEMA,trajectory_version=s.timed.VERSION,board_phase_us=s.BOARD_PHASE_US,
+              duration_ms=s.DURATION_MS,split='train',requested_mix={'procedural':(10-human)/10,'human-derived':human/10},
+              gestures=s.calibration(),sequences=[dict(origin='procedural')]*(10-human)+[dict(origin='human-derived')]*human)
+    plan['gestures'][0]['purpose']='training'
+    with pytest.raises(ValueError,match='holdouts'):
+        capture.verify_plan(plan)
+    plan['sequences'].pop()
+    with pytest.raises(ValueError,match='sequence mix'):
+        capture.verify_plan(plan)

@@ -1,0 +1,105 @@
+"""Recorder bookends from the same signed helper process, with the Pico disarmed."""
+import json
+import math
+import secrets
+import socket
+import time
+from pathlib import Path
+
+from record_pico_kickflips import GAME, http
+from xr2_touch_timeline.capture_utils import accept_helper_log, is_timeline_helper, wait_for_foreground
+from xr2_touch_timeline.clock_probe import sample
+
+
+def lifecycle_windows(path, run):
+    with Path(path).open() as f:
+        rows = [json.loads(line) for line in f]
+    if not rows or any(r.get('run') != run for r in rows):
+        raise ValueError('missing or unrelated helper log')
+    if sum(r.get('kind') == 'started' for r in rows) != 1 or any(r.get('kind') == 'touch' for r in rows):
+        raise ValueError('helper restarted or received contacts during a marker window')
+    lifecycle = [r for r in rows if r['kind'] in ('active','inactive')]
+    if [r['kind'] for r in lifecycle] != ['active','inactive','active','inactive']:
+        raise ValueError('expected two complete independently logged foreground periods')
+    times = [float(r['uptime_s']) for r in lifecycle]
+    if not all(math.isfinite(t) and t >= 0 for t in times) or not all(a<b for a,b in zip(times,times[1:])):
+        raise ValueError('invalid helper lifecycle clock')
+    presentations = [(int(r['frame_id']),float(r['presented_uptime_s']))
+                     for r in rows if r['kind']=='presented' and float(r['presented_uptime_s'])>0]
+    windows = []
+    for role, start, end in zip(('opening','closing'), times[::2],times[1::2]):
+        ids = [i for i,t in presentations if start <= t <= end]
+        if len(set(ids)) < 4:
+            raise ValueError('missing independent Metal presentations in '+role)
+        windows.append(dict(role=role,start_uptime_s=start,end_uptime_s=end,
+                            min_presented_id=min(ids),max_presented_id=max(ids)))
+    if windows[0]['max_presented_id']>=windows[1]['min_presented_id']:
+        raise ValueError('helper marker IDs overlap across foreground periods')
+    return windows
+
+
+class Bookends:
+    def __init__(self, phone_ip, base, helper, out, service):
+        if not is_timeline_helper(helper):
+            raise ValueError('expected the signed project touch helper')
+        self.phone_ip = phone_ip
+        self.phone = 'http://'+phone_ip+':8100'
+        self.base, self.helper, self.out, self.service = base,helper,out,service
+        self.run = 'timed-'+secrets.token_hex(10)
+        self.token = secrets.token_hex(24)
+        self.sequence = 0
+        self.launched = False
+
+    def foreground(self):
+        return http(self.phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId']
+
+    def activate(self, app):
+        http(self.base+'/wda/apps/activate',{'bundleId':app},timeout=4)
+        wait_for_foreground(self.foreground,app,timeout=3)
+
+    def probes(self, stage):
+        valid = 0
+        deadline = time.monotonic()+8
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock, (self.out/'phone-clock.jsonl').open('a') as log:
+            sock.connect((self.phone_ip,39817))
+            while valid<8 and time.monotonic()<deadline:
+                row = sample(sock,self.run,self.token,self.sequence)
+                self.sequence += 1
+                log.write(json.dumps(dict(row,stage=stage,run=self.run))+'\n')
+                valid += not row.get('timeout',False)
+                time.sleep(.08)
+        if valid<8:
+            raise RuntimeError('insufficient authenticated phone clock exchanges at '+stage)
+
+    def prepare(self):
+        http(self.base+'/wda/apps/terminate',{'bundleId':self.helper})
+        self.launched = True
+        http(self.base+'/wda/apps/launch',{'bundleId':self.helper,'shouldWaitForQuiescence':False,
+             'arguments':['--timeline-run',self.run,'--timeline-token',self.token,'--timeline-metal']})
+        wait_for_foreground(self.foreground,self.helper)
+        self.probes('opening')
+
+    def opening(self):
+        if self.foreground() != self.helper:
+            raise RuntimeError('opening marker lost foreground')
+        time.sleep(.45)
+        self.activate(GAME)
+
+    def closing(self):
+        self.activate(self.helper)
+        time.sleep(.45)
+
+    def export(self, recording):
+        if self.foreground()==self.helper:
+            try:
+                self.probes('closing')
+            finally:
+                self.activate(GAME)
+        staged = self.out/'phone.partial.jsonl'
+        path = self.out/'phone.jsonl'
+        report = self.service('pull_phone_file.py','--identifier',self.helper,'--path',
+                              'Documents/timeline-'+self.run+'.jsonl','--output',str(staged))
+        accept_helper_log(staged,path,self.run,report['bytes'])
+        return dict(schema='timed-helper-marker-bookends-v1',run=self.run,recording_uuid=recording['uuid'],
+                    phone_log=path.name,windows=lifecycle_windows(path,self.run),
+                    status='pending-independent-interior-evidence')

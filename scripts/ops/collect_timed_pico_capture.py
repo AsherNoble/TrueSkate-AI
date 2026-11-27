@@ -3,6 +3,7 @@
 import argparse
 import base64
 from collections import Counter
+from contextlib import contextmanager
 import fcntl
 from fractions import Fraction
 import gc
@@ -21,6 +22,7 @@ from collect_pico_gestures import start_recording, verify_gameplay, verify_works
 from play_pico_kickflip import run as play
 from record_pico_kickflips import GAME, RUNNER, http
 from xr2_timed_paths.run_comparison import connection
+from xr2_timed_paths.workshop_bookends import Bookends
 from xr2_touch_timeline.capture_utils import ForegroundPort, event_logger
 from trueskate_ai.collection import pico_training_schedule as sched
 
@@ -54,8 +56,13 @@ def verify_plan(plan):
     paths = plan['gestures']
     if not paths or len({g['gesture_id'] for g in paths}) != len(paths):
         raise ValueError('missing or duplicate gesture identities')
+    mix = plan.get('requested_mix')
+    allowed = ({'procedural':.8,'human-derived':.2}, {'procedural':.5,'human-derived':.5})
+    if mix not in allowed:
+        raise ValueError('unsupported requested sequence mix')
+    expected_counts = {origin:round(weight*10) for origin,weight in mix.items()}
     if (min(g['onset_ms'] for g in paths) < 0 or max(map(sched.end_ms, paths)) > plan['duration_ms']
-            or Counter(s['origin'] for s in plan['sequences']) != {'procedural':8,'human-derived':2}):
+            or Counter(s['origin'] for s in plan['sequences']) != expected_counts):
         raise ValueError('plan duration or sequence mix invalid')
     clock = sorted((g for g in paths if g['purpose'] != 'training'), key=lambda g:g['onset_ms'])
     if clock != sched.calibration():
@@ -130,8 +137,7 @@ def validate_scene(image, park_reference, park, deck_reference, deck):
     return dict(park=park_proof,deck=deck_proof)
 
 
-def finish_recording(out, phone, service, ffprobe, minimum_seconds, event):
-    """Stop/reconcile the exact owned recording and keep a verified export before deletion."""
+def stop_owned_recording(out, phone):
     record = load(out/'recording.json')
     uid = str(uuid.UUID(record['uuid'])).upper()
     active = http(phone+'/wda/video')['value']
@@ -147,6 +153,35 @@ def finish_recording(out, phone, service, ffprobe, minimum_seconds, event):
         if stopped and stopped.get('uuid') and str(uuid.UUID(stopped['uuid'])).upper() != uid:
             raise ValueError('stop returned another UUID')
         save(out/'stop.json',dict(uuid=uid,confirmed=bool(stopped and stopped.get('uuid'))))
+
+
+@contextmanager
+def recorder_deadline(out, phone, deadline, event):
+    """Submit an exact-UUID stop before one minute even if a foreground call stalls."""
+    expired = threading.Event()
+    def expire():
+        expired.set()
+        event('recording-deadline')
+        try:
+            stop_owned_recording(out,phone)
+        except Exception as exc:
+            event('deadline-stop-failed',error=str(exc))
+    guard = threading.Timer(max(0,deadline-time.monotonic()),expire)
+    guard.daemon = True
+    guard.start()
+    try:
+        yield expired
+    finally:
+        guard.cancel()
+        guard.join()
+        stop_owned_recording(out,phone)
+
+
+def finish_recording(out, phone, service, ffprobe, minimum_seconds, event, attachment_directory=None):
+    """Reconcile the exact recording and keep a verified export before deletion."""
+    stop_owned_recording(out,phone)
+    record = load(out/'recording.json')
+    uid = str(uuid.UUID(record['uuid'])).upper()
     movie, proof = out/'native.mp4', out/'export.json'
     if proof.exists():
         saved = load(proof)
@@ -155,7 +190,8 @@ def finish_recording(out, phone, service, ffprobe, minimum_seconds, event):
             raise ValueError('stored native file differs from its verified export')
     else:
         temp = out/'native.mp4.partial'
-        exported = service('pull_phone_file.py','--path','Attachments/'+record['uuid'],'--output',str(temp))
+        folder = attachment_directory or 'Attachments'
+        exported = service('pull_phone_file.py','--path',folder+'/'+record['uuid'],'--output',str(temp))
         if not temp.is_file() or not temp.stat().st_size == exported['bytes'] > 0:
             raise ValueError('partial phone export retained; attachment preserved')
         temp.replace(movie)
@@ -165,7 +201,21 @@ def finish_recording(out, phone, service, ffprobe, minimum_seconds, event):
     save(out/'native_pts.json',pts)
     # A complete decoded backup is retained even if the shorter or sparse recording
     # later fails scientific admission. Never remove another recording.
-    cleanup = service('delete_phone_recordings.py','--uuid',uid,'--saved-file')
+    if attachment_directory:
+        before = service('delete_phone_recordings.py')
+        listed = {str(uuid.UUID(x)).upper() for x in before['remaining_uuids']}
+        intent = dict(uuid=uid,directory=attachment_directory,sha256=load(proof)['sha256'])
+        if uid in listed:
+            save(out/'cleanup-intent.json',intent)
+            cleanup = service('delete_phone_recordings.py','--uuid',uid,'--saved-file')
+            if cleanup['asked'] != 1:
+                raise ValueError('first removal did not identify the saved target UUID')
+        elif (out/'cleanup-intent.json').is_file() and load(out/'cleanup-intent.json')==intent:
+            cleanup = dict(before,already_absent_after_exact_request=True)
+        else:
+            raise ValueError('saved target was never seen in the selected attachment directory')
+    else:
+        cleanup = service('delete_phone_recordings.py','--uuid',uid,'--saved-file')
     if uid in {str(uuid.UUID(x)).upper() for x in cleanup['remaining_uuids']}:
         raise ValueError('owned recording still present after exact-file removal')
     save(out/'cleanup.json',cleanup)
@@ -176,7 +226,9 @@ def finish_recording(out, phone, service, ffprobe, minimum_seconds, event):
 def service_for(args, rsd):
     def service(script,*values):
         python = args.cleanup_python if script == 'delete_phone_recordings.py' and args.cleanup_python else args.tunnel_python
-        done = subprocess.run([python,str(OPS/script),'--rsd',*map(str,rsd),*map(str,values)],
+        directory = (['--directory',args.attachment_directory]
+                     if script == 'delete_phone_recordings.py' and args.attachment_directory else [])
+        done = subprocess.run([python,str(OPS/script),'--rsd',*map(str,rsd),*directory,*map(str,values)],
             capture_output=True,text=True,timeout=320)
         with (args.out/(script+'.log')).open('a') as f:
             f.write(done.stdout+'\n'+done.stderr+'\n')
@@ -201,8 +253,7 @@ def board_probe(args, stage):
             raise RuntimeError(f'{stage} disarmed board clock check failed')
 
 
-def run_player(args, plan, phone):
-    unsafe = threading.Event()
+def run_player(args, plan, phone, unsafe):
     done = threading.Event()
     def guard():
         while not done.wait(.5):
@@ -240,6 +291,9 @@ def run_capture(args, rsd, event):
     phone = 'http://'+args.phone_ip+':8100'
     service = service_for(args,rsd)
     if args.recover:
+        intent = load(out/'start-intent.json') if (out/'start-intent.json').is_file() else {}
+        if 'attachment_directory' in intent and intent['attachment_directory'] != args.attachment_directory:
+            raise ValueError('recovery attachment directory differs from saved recording start')
         if not (out/'recording.json').exists():
             # A stale intent alone cannot identify someone else's newer recording.
             if not (out/'start-intent.json').exists() or load(out/'attachments-before.json')['remaining_uuids']:
@@ -255,7 +309,7 @@ def run_capture(args, rsd, event):
             if unique != {expected}:
                 raise ValueError('cannot identify a unique attachment from the interrupted start')
             save(out/'recording.json',dict(uuid=expected,reconciled=True))
-        return finish_recording(out,phone,service,args.ffprobe,0,event)
+        return finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
     plan = load(args.plan)
     verify_plan(plan)
     if args.pause_file.exists():
@@ -279,6 +333,9 @@ def run_capture(args, rsd, event):
             time.sleep(1)
     if not verified:
         raise ValueError('settled park/deck reference could not be verified')
+    shutil.copyfile(args.park_reference,out/'park-reference.png')
+    if args.deck_reference:
+        shutil.copyfile(args.deck_reference,out/'deck-reference.png')
     save(out/'scene.json',verified)
     save(out/'plan.json',plan)
     baseline = service('delete_phone_recordings.py')
@@ -288,22 +345,51 @@ def run_capture(args, rsd, event):
     if http(phone+'/wda/video')['value'] is not None:
         raise RuntimeError('another recorder is active')
     board_probe(args,'preflight')
-    save(out/'start-intent.json',dict(monotonic_ns=time.monotonic_ns()))
-    recording = start_recording(phone,60,event,'timed-native')
-    save(out/'recording.json',recording)
+    marks = Bookends(args.phone_ip,base,args.marker_helper,out,service) if args.marker_helper else None
+    recording = None
     try:
-        if recording.get('recovered_start') or args.pause_file.exists():
-            raise RuntimeError('reconciled start or operator pause; no dispatch')
-        if http(phone+'/wda/activeAppInfo')['value']['bundleId'] != GAME:
-            raise RuntimeError('game lost foreground before motion')
-        time.sleep(.4)
-        run_player(args,plan,phone)
-        time.sleep(.4)
+        if marks:
+            save(out/'marker-intent.json',dict(run=marks.run,helper=marks.helper))
+            marks.prepare()
+        start = time.monotonic()
+        save(out/'start-intent.json',dict(monotonic_s=start,attachment_directory=args.attachment_directory))
+        recording = start_recording(phone,60,event,'timed-native')
+        save(out/'recording.json',recording)
+        with recorder_deadline(out,phone,start+58.5,event) as expired:
+            if recording.get('recovered_start') or args.pause_file.exists():
+                raise RuntimeError('reconciled start or operator pause; no dispatch')
+            if marks:
+                marks.opening()
+                before = out/'before-dispatch.png'
+                before.write_bytes(base64.b64decode(http(phone+'/screenshot',timeout=2)['value'],validate=True))
+                verified['before_dispatch'] = validate_scene(before,args.park_reference,args.park,args.deck_reference,args.deck)
+                save(out/'scene.json',verified)
+            if http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME:
+                raise RuntimeError('game lost foreground before motion')
+            # Include room for the board handshake, closing marker and native stop.
+            if expired.is_set() or time.monotonic()+plan['duration_ms']/1000+2.5 > start+58.5:
+                raise RuntimeError('insufficient native-recording budget for this complete plan')
+            if args.pause_file.exists():
+                raise RuntimeError('operator pause before dispatch')
+            run_player(args,plan,phone,expired)
+            if marks:
+                marks.closing()
+            if expired.is_set():
+                raise RuntimeError('recording budget reached before completion')
     finally:
         try:
-            video = finish_recording(out,phone,service,args.ffprobe,0,event)
+            if recording:
+                board_probe(args,'postflight')
         finally:
-            board_probe(args,'postflight')
+            try:
+                if marks and marks.launched:
+                    if recording:
+                        save(out/'marker-bookends.json',marks.export(recording))
+                    elif marks.foreground() == marks.helper:
+                        marks.activate(GAME)
+            finally:
+                if recording:
+                    video = finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
     validate_duration(load(out/'native_pts.json'),plan['duration_ms']/1000)
     shot = out/'after.png'
     shot.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
@@ -323,7 +409,9 @@ def main():
     parser.add_argument('--rsd',nargs=2)
     parser.add_argument('--tunnel-python',required=True)
     parser.add_argument('--cleanup-python')
+    parser.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
     parser.add_argument('--runner',default=RUNNER)
+    parser.add_argument('--marker-helper',help='signed Metal timeline helper for same-recording bookends')
     parser.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
     parser.add_argument('--park',default='Workshop')
     parser.add_argument('--park-reference',type=Path)
