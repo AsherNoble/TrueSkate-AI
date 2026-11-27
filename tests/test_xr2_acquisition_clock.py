@@ -1,0 +1,152 @@
+import copy
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/ops'))
+from xr2_timed_paths import acquisition_clock as ac, export_game_labels as export, game_witness as gw
+
+
+def coded(code):
+    image=np.zeros((432,200),np.uint8)+32
+    for i in range(18):
+        v=i==0 or (i<=16 and code>>(i-1)&1)
+        image[52:67,10+i*10:20+i*10]=255 if v else 0
+    return image
+
+
+def test_metal_positive_presentations_and_block_holdout():
+    assert ac.marker_id(coded(45321))==45321
+    ambiguous=coded(7)
+    ambiguous[52:67,20:30]=110
+    assert ac.marker_id(ambiguous) is None
+    pts=np.arange(240)/60
+    rows=[dict(kind='presented',run='a',frame_id=i,presented_uptime_s=20+t) for i,t in enumerate(pts)]
+    rows[4]['presented_uptime_s']=0
+    frames,stats=ac.matched_presentations(pts,np.arange(240),rows)
+    assert stats['dropped_presentations']==1 and stats['matched_frames']==238
+    model=ac.marker_fit(frames)
+    assert model['heldout_codes']==60 and model['heldout_max_absolute_ms']<1e-8
+    with pytest.raises(ValueError,match='ambiguous'):
+        ac.matched_presentations(pts,np.arange(240),rows+rows[:1])
+
+
+def test_real_pixels_and_interior_timing_required(tmp_path,monkeypatch):
+    n=100
+    pts=np.arange(n)/60
+    rng=np.random.default_rng(832)
+    raw=[]
+    for i in range(n):
+        if i<18 or i>=82:
+            raw.append(cv2.cvtColor(coded(i),cv2.COLOR_GRAY2RGB))
+        else:
+            thumbnail=rng.integers(15,245,(32,16,3),dtype=np.uint8)
+            raw.append(cv2.resize(thumbnail,(200,432),interpolation=cv2.INTER_NEAREST))
+    class Frame:
+        def __init__(self,im): self.im=im
+        def reformat(self,width,height,format,**kw):
+            im=cv2.cvtColor(self.im,cv2.COLOR_RGB2GRAY) if format=='gray' else self.im
+            a=cv2.resize(im,(width,height),interpolation=cv2.INTER_AREA)
+            return SimpleNamespace(to_ndarray=lambda:a)
+    monkeypatch.setitem(sys.modules,'trueskate_ai.collection.native_video',SimpleNamespace(
+        native_frames=lambda _:((t,Frame(img)) for t,img in zip(pts,raw))))
+    def save(name,data): (tmp_path/name).write_text(json.dumps(data))
+    manifest=dict(recording_uuid='same',run='r')
+    save('recording.json',{'uuid':'same'})
+    save('marker-bookends.json',manifest)
+    save('native_pts.json',pts.tolist())
+    events=[dict(kind='presented',run='r',frame_id=i,presented_uptime_s=20.+t)
+            for i,t in enumerate(pts) if i<18 or i>=82]
+    (tmp_path/'phone.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in events))
+    shots=[]
+    def shot(i,app,lag):
+        p=tmp_path/f'shot-{len(shots)}.png'
+        cv2.imwrite(str(p),cv2.cvtColor(raw[i],cv2.COLOR_RGB2BGR))
+        shots.append(dict(path=p.name,app=app,sha256=ac.digest(p),start_uptime_s=20+pts[i]+lag,
+                          end_uptime_s=20+pts[i]+lag+.00005))
+    for i in (5,7): shot(i,'helper',.002)
+    for i in (30,43,58):
+        shot(i-1,'game',1/60-.0002)
+        shot(i,'game',.0002)
+    for i in (87,89): shot(i,'helper',.002)
+    witness=dict(schema='xr2-device-screenshot-brackets-v1',clock='device-system-uptime',
+                 capture='XCUIScreen.main.screenshot',shots=shots,**manifest)
+    save('frame-witnesses.json',witness)
+    result=gw.verify_game(tmp_path,5000)
+    assert len(result['game_transitions'])==3 and len(result['regions'])==2
+    assert result['regions'][0]['presentation_bound_s']<.001
+    save('frame-witnesses.json',dict(witness,shots=[s for s in shots if s['app']=='helper']))
+    with pytest.raises(ValueError,match='in-game'):
+        gw.verify_game(tmp_path,5000)
+    save('frame-witnesses.json',dict(witness,recording_uuid='elsewhere'))
+    with pytest.raises(ValueError,match='identity'):
+        gw.verify_game(tmp_path,5000)
+
+
+def test_missing_receipt_or_wrong_raw_lift_refused():
+    from trueskate_ai.control.pico_timed_path import compile_path,VERSION
+    g=dict(onset_ms=0,times_ms=[0,4],xs=[.4,.41],ys=[.5,.51],finger=0,purpose='training',gesture_id='0')
+    plan={'gestures':[g]}
+    origin=1000942
+    path=compile_path([g],origin)
+    reports=[]
+    for i,t in enumerate(range(path.first_slot_us-2000,path.lift_slot_us+4001,2000)):
+        state=path.state_at(t)
+        states=[[bool(state.mask&(1<<j)),*state.coords[2*j:2*j+2]] for j in range(3)]
+        if t==path.lift_slot_us: lifted=dict(board_us=t,finger=0,report_id=i,x=4100,y=5100)
+        reports+= [dict(kind='Submission',session=1,report_id=i,board_us=t,state=states),
+                   dict(kind='Completion',session=1,report_id=i,board_us=t+400,success=True)]
+    ledger=dict(failed=False,execution_receipts=reports,raw_lifts=[lifted],summary=dict(
+        status='passed',trajectory_version=VERSION,gesture_origin_board_us=origin,
+        timed_receipt_check={'matched':True},submitted=len(reports)//2,completed=len(reports)//2))
+    c,=export.source_contacts(ledger,plan)
+    assert c['lift_xy']==[.41,.51] and c['lift'][1]==lifted['board_us']+400
+    corrupt=copy.deepcopy(ledger)
+    corrupt['raw_lifts'][0]['report_id']+=1
+    with pytest.raises(ValueError,match='raw HID'):
+        export.source_contacts(corrupt,plan)
+    with pytest.raises(ValueError,match='missing USB'):
+        export.source_contacts(dict(ledger,execution_receipts=reports[:2]+reports[4:]),plan)
+
+
+def test_regions_drop_unqualified_components_and_preserve_edge_bounds():
+    class Clock:
+        def covers(self,x): return True
+        def bounds(self,x): return [x-.00002,x+.00002]
+        def inverse(self,x): return [x-.00002,x+.00002]
+    def stroke(track,at,name,training=True):
+        return dict(finger=track,path=[(at-400,at,5000,5000)],lift=(at+19600,at+20000,0,0),
+            lift_xy=[.5,.5],gesture=dict(purpose='training' if training else 'clock_check',
+                                         gesture_id=name,role='index'))
+    model=dict(native_origin_s=0,phone_origin_s=0,phone_seconds_per_video_second=1,
+               all_unique_max_absolute_ms=.01)
+    witness=dict(marker_fit=model,regions=[dict(native_start_s=0,native_end_s=1,presentation_bound_s=.0001)])
+    actual=[stroke(0,100000,'solo'),stroke(0,300000,'cal',False),
+            stroke(0,600000,'index'),stroke(1,605000,'middle'),stroke(2,610000,'spin')]
+    profile={(0,):dict(ok=True,max_speed={'0':0},time_us=[-10,10],position_error=.001)}
+    intervals,cal,labels,refusals=export.project(actual,witness,Clock(),Clock(),profile,np.arange(60)/60,5000,.02,
+                                                 [(1000,950000)])
+    c,=labels
+    assert c['down_interval_us'][0]<c['down_us']<c['down_interval_us'][1]
+    assert c['up_us']==120000 and c['lift_xy']==[.5,.5]
+    assert all(not (a<=610000<=b) for a,b in intervals) and cal[0][0]<300000
+    assert len(refusals)==4
+
+
+def test_helper_or_missing_game_evidence_never_publishes_training_labels(tmp_path):
+    p=tmp_path
+    for name in ('native.mp4','receipts.json'): (p/name).write_bytes(b'dummy')
+    (p/'plan.json').write_text(json.dumps({'target':'standalone-touch-receiver'}))
+    report,labels=export.compute(p,p)
+    assert report['status']=='withheld' and labels is None
+    (p/'plan.json').write_text(json.dumps({'schema':export.SCHEDULE}))
+    (p/'capture.json').write_text('{"status":"captured"}')
+    (p/'scene.json').write_text('{}')
+    result=export.publish(p,p,5000,.02)
+    assert result['status']=='withheld' and not (p/'labels.json').exists()
+    with pytest.raises(ValueError): export.verify_export(p)
