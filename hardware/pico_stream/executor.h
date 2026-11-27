@@ -11,12 +11,18 @@
 
 namespace pico_stream {
 constexpr std::size_t kContacts = 3, kQueueCapacity = 32, kEventCapacity = 128;
+constexpr std::size_t kTimedQueueCapacity = 128; // at most 256 ms at full density
 constexpr std::uint64_t kStepUs = 2000;
 constexpr std::uint8_t kReportId = 1;
 struct Contact { bool down = false; std::uint16_t x = 0, y = 0; };
 using State = std::array<Contact, kContacts>;
 using Report = std::array<std::uint8_t, 19>;
-struct Action { std::uint64_t timestamp_us = 0; State contacts{}; };
+struct Action {
+  std::uint64_t timestamp_us = 0;
+  State contacts{};
+  bool timed = false;
+  std::uint8_t begin_mask = 0;
+};
 enum class SubmitResult { Busy, Rejected, Accepted };
 enum class Fault {
   None, Cancelled, Watchdog, Underrun, Late, Rejected, TransferFailed,
@@ -49,7 +55,7 @@ using Validator = bool (*)(const State& retained_predecessor, const Action&, voi
 struct Reservation {
   std::uint64_t revision = 0, freeze_before_us = 0;
   State predicted{}, submitted{}, completed{};
-  std::array<Action, kQueueCapacity> prefix{};
+  std::array<Action, kTimedQueueCapacity> prefix{};
   std::size_t prefix_count = 0;
 };
 
@@ -68,7 +74,13 @@ class Executor {
   std::uint64_t revision() const { return revision_; }
   std::uint64_t freeze_before_us() const { return frozen_; }
   std::size_t queued() const { return count_; }
-  std::uint64_t next_action_us() const { return count_ ? queue_[0].timestamp_us : 0; }
+  std::uint64_t next_action_us() const { return count_ ? queued_action(0).timestamp_us : 0; }
+  // Keep the minimum gap from the preceding real submit even when its slot was late.
+  std::uint64_t next_timed_attempt_us() const {
+    if (!armed_ || !count_ || !queued_action(0).timed || outstanding_) return 0;
+    const auto due = queued_action(0).timestamp_us;
+    return due < next_try_us_ ? next_try_us_ : due;
+  }
   const State& predicted() const { return predicted_; }
   const State& submitted() const { return submitted_; }
   const State& completed() const { return completed_; }
@@ -98,15 +110,22 @@ class Executor {
   // inference. It returns a copy, never a pointer into mutable admitted storage.
   bool freeze_before(std::uint64_t session, std::uint64_t expected_revision,
                      std::uint64_t F, std::uint64_t now, Reservation& out) {
+    return freeze_before(session,expected_revision,F,now,&out);
+  }
+  bool freeze_before(std::uint64_t session, std::uint64_t expected_revision,
+                     std::uint64_t F, std::uint64_t now, Reservation* out = nullptr) {
     check_time(now);
     if (!valid_session(session) || expected_revision != revision_ || F < frozen_ ||
         !guarded(F, now) || now < last_now_) return false;
     if (!space(1)) { disarm(Fault::TelemetryOverflow, now); return false; }
     frozen_ = F; ++revision_;
-    out = {}; out.revision = revision_; out.freeze_before_us = frozen_;
-    out.predicted = predicted_; out.submitted = submitted_; out.completed = completed_;
-    for (std::size_t i = 0; i < count_ && queue_[i].timestamp_us < F; ++i)
-      out.prefix[out.prefix_count++] = queue_[i];
+    if (out) {
+      out->revision = revision_; out->freeze_before_us = frozen_;
+      out->predicted = predicted_; out->submitted = submitted_; out->completed = completed_;
+      out->prefix_count = 0;
+      for (std::size_t i = 0; i < count_ && queued_action(i).timestamp_us < F; ++i)
+        out->prefix[out->prefix_count++] = queued_action(i);
+    }
     return emit(EventKind::Reserved, now);
   }
 
@@ -122,14 +141,15 @@ class Executor {
     // pass decision-source time, never renew a stale plan by receive time.
     if (source_us == std::numeric_limits<std::uint64_t>::max()) source_us = now;
     check_time(now);
+    const auto capacity = n && actions && actions[0].timed ? kTimedQueueCapacity : kQueueCapacity;
     if (!valid_session(session) || !valid_source(source_us, now) ||
         expected_revision != revision_ || B < frozen_ ||
-        !guarded(B, now) || now < last_now_ || n > kQueueCapacity || (n && !actions))
+        !guarded(B, now) || now < last_now_ || n > capacity || (n && !actions))
       return reject_plan(now);
     std::size_t keep = 0;
-    while (keep < count_ && queue_[keep].timestamp_us < B) ++keep;
-    if (keep + n > kQueueCapacity) return reject_plan(now);
-    State predecessor = keep ? queue_[keep-1].contacts : submitted_;
+    while (keep < count_ && queued_action(keep).timestamp_us < B) ++keep;
+    if (keep + n > capacity) return reject_plan(now);
+    State predecessor = keep ? queued_action(keep-1).contacts : submitted_;
     for (std::size_t i = 0; i < n; ++i) {
       const Action& a = actions[i];
       if (a.timestamp_us < B || !guarded(a.timestamp_us, now) ||
@@ -137,12 +157,18 @@ class Executor {
           !valid_state(a.contacts) ||
           (validator_ ? !validator_(predecessor, a, validator_ctx_) : any_down(a.contacts)))
         return reject_plan(now);
+      if (a.timed) {
+        for (std::size_t f=0; f<kContacts; ++f) {
+          const bool begins = a.begin_mask & (1u << f);
+          if (a.contacts[f].down && begins == predecessor[f].down) return reject_plan(now);
+        }
+      }
       predecessor = a.contacts;
     }
     if (!space(1)) { disarm(Fault::TelemetryOverflow, now); return false; }
-    for (std::size_t i = 0; i < n; ++i) queue_[keep+i] = actions[i];
+    for (std::size_t i = 0; i < n; ++i) queued_action(keep+i) = actions[i];
     count_ = keep+n; ++revision_; fresh_us_ = source_us;
-    predicted_ = count_ ? queue_[count_-1].contacts : submitted_;
+    predicted_ = count_ ? queued_action(count_-1).contacts : submitted_;
     emit(EventKind::Admitted, now);
     return true;
   }
@@ -190,25 +216,25 @@ class Executor {
   // At most one report attempt per service; no stale next+=step catch-up loop.
   template <class Backend> void service(std::uint64_t now, Backend& backend) {
     if (!check_time(now)) return;
-    if (armed_ && count_ && now > queue_[0].timestamp_us &&
-        now - queue_[0].timestamp_us > config_.lateness_us) disarm(Fault::Late, now);
+    if (armed_ && count_ && now > queued_action(0).timestamp_us &&
+        now - queued_action(0).timestamp_us > config_.lateness_us) disarm(Fault::Late, now);
     if (armed_ && !count_ && started_ && now >= next_try_us_) disarm(Fault::Underrun, now);
     if (outstanding_ || now < next_try_us_) return;
     if (!armed_) {
       if (release_pending_ && backend.ready()) attempt(now, State{}, true, 0, backend);
       return;
     }
-    if (!count_ || (!started_ && now < queue_[0].timestamp_us)) return;
-    if (now < queue_[0].timestamp_us) {
+    if (!count_ || (!started_ && now < queued_action(0).timestamp_us)) return;
+    if (now < queued_action(0).timestamp_us) {
       if (now < next_repeat_us_) return;
       // Reserve spacing for the next admitted obligation. A late repeated HOLD
       // must never occupy the endpoint opportunity needed by its LIFT.
-      if (queue_[0].timestamp_us-now < config_.report_period_us) {
+      if (queued_action(0).timestamp_us-now < config_.report_period_us) {
         if (!space(1)) { disarm(Fault::TelemetryOverflow, now); return; }
         const auto missed = (now-next_repeat_us_)/config_.report_period_us + 1;
         omitted_repeats_ += missed;
         emit(EventKind::RepeatOmitted, now, Fault::None, 0, false, last_action_us_, submitted_, true, missed);
-        next_repeat_us_ = queue_[0].timestamp_us;
+        next_repeat_us_ = queued_action(0).timestamp_us;
         return;
       }
       if (!backend.ready()) return;
@@ -225,15 +251,15 @@ class Executor {
     // Even with a nonzero motion tolerance, NEVER coalesce past a press/lift.
     // With discrete ZOH actions every accepted snapshot is one obligation. If
     // more than one action is already due, fault rather than compress the plan.
-    if (count_ > 1 && queue_[1].timestamp_us <= now) { disarm(Fault::Late, now); return; }
-    if (started_ && next_repeat_us_ < queue_[0].timestamp_us) {
+    if (count_ > 1 && queued_action(1).timestamp_us <= now) { disarm(Fault::Late, now); return; }
+    if (started_ && next_repeat_us_ < queued_action(0).timestamp_us) {
       if (!space(7)) { disarm(Fault::TelemetryOverflow, now); return; }
-      const auto missed = 1+(queue_[0].timestamp_us-1-next_repeat_us_)/config_.report_period_us;
+      const auto missed = 1+(queued_action(0).timestamp_us-1-next_repeat_us_)/config_.report_period_us;
       omitted_repeats_ += missed;
       emit(EventKind::RepeatOmitted, now, Fault::None, 0, false, last_action_us_, submitted_, true, missed);
-      next_repeat_us_ = queue_[0].timestamp_us;
+      next_repeat_us_ = queued_action(0).timestamp_us;
     }
-    attempt(now, queue_[0].contacts, false, queue_[0].timestamp_us, backend);
+    attempt(now, queued_action(0).contacts, false, queued_action(0).timestamp_us, backend);
   }
 
   bool drain_event(Event& out) {
@@ -243,6 +269,12 @@ class Executor {
   }
 
  private:
+  Action& queued_action(std::size_t index) {
+    return queue_[(queue_head_ + index) % queue_.size()];
+  }
+  const Action& queued_action(std::size_t index) const {
+    return queue_[(queue_head_ + index) % queue_.size()];
+  }
   static bool any_down(const State& state) {
     for (const auto& c : state) if (c.down) return true;
     return false;
@@ -392,7 +424,7 @@ class Executor {
         // Submission commits exactly this admitted action, even if callback is
         // already waiting. Previous frozen prefix remains valid for inference.
         if (action >= frozen_) { frozen_ = action+1; ++revision_; }
-        for (std::size_t i=1; i<count_; ++i) queue_[i-1] = queue_[i];
+        queue_head_ = (queue_head_ + 1) % queue_.size();
         --count_; started_ = true; last_action_us_ = action;
       }
       emit(EventKind::Submitted, now, Fault::None, token, release, action, state, repeat);
@@ -414,8 +446,8 @@ class Executor {
   Config config_;
   Validator validator_;
   void* validator_ctx_;
-  std::array<Action,kQueueCapacity> queue_{};
-  std::size_t count_ = 0;
+  std::array<Action,kTimedQueueCapacity> queue_{};
+  std::size_t queue_head_ = 0, count_ = 0;
   std::array<Event,kEventCapacity> events_{};
   std::size_t event_head_ = 0, event_count_ = 0;
   State predicted_{}, submitted_{}, completed_{}, last_maybe_down_{}, pending_state_{};
