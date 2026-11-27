@@ -20,6 +20,7 @@ from trueskate_ai.model1.curved.capture import file_sha256
 from trueskate_ai.collection.pico_seed_library import human_catalog
 from .finger_historical import historical_sources
 from .finger_rules import decide, kickflip_roles
+from .finger_visible import display_gestures
 from .labelling import video_times
 from .review import NativeFrames, parse_byte_range
 from .review_video import _atomic_json
@@ -175,6 +176,7 @@ class Review:
         for source in self.sources:
             decisions, notes = self.rules[source["id"]]
             row = {k: v for k, v in source.items() if k not in ("video", "label", "native_review_times")}
+            row["gestures"] = display_gestures(source)
             rows.append(dict(**row, decisions=decisions, source_notes=notes))
         try:
             targets, error = plan_targets(self.plans, self.by_id), None
