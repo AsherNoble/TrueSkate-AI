@@ -30,16 +30,23 @@ def load_clips(directory, split, chunk=CHUNK):
         if row['split'] != split:
             continue
         d = np.load(directory/f"{row['id']}.npz")
-        if row.get("timed_contacts") and not d["known_tracks"].all():
-            # This trainer has no per-track loss mask. Keep partial evidence in the
-            # dataset and exclude it from batches that would count unknown as up.
-            continue
-        inputs, targets, valid = chunk_targets(d['states'], manifest['lag'], chunk)
-        k = len(valid)
-        frames = d['frames'][:k*chunk].reshape(k, chunk, *d['frames'].shape[1:])
-        clips.append(dict(id=row['id'], frames=frames, inputs=inputs, targets=targets, valid=valid,
-                          raw_frames=d['frames'], raw_states=d['states'], lag=manifest['lag'], chunk=chunk,
-                          outcome=row.get('outcome', 'landed')))
+        raw_frames,raw_states=d['frames'],d['states']
+        spans=[(0,len(raw_states))]
+        if row.get("timed_contacts"):
+            # Current flow/chunk losses require all tracks known. Keep independent
+            # supported intervals apart, so a missing observation never becomes up.
+            edges=np.diff(np.r_[False,d["known_tracks"].all(axis=1),False].astype(int))
+            spans=list(zip(np.flatnonzero(edges==1),np.flatnonzero(edges==-1)))
+        for a,b in spans:
+            inputs,targets,valid=chunk_targets(raw_states[a:b],manifest['lag'],chunk)
+            if row.get("timed_contacts") and not valid.any():
+                continue
+            k=len(valid)
+            frames=raw_frames[a:a+k*chunk].reshape(k,chunk,*raw_frames.shape[1:])
+            name=row["id"] if a==0 and b==len(raw_frames) else f"{row['id']}@{a}-{b}"
+            clips.append(dict(id=name,frames=frames,inputs=inputs,targets=targets,valid=valid,
+                              raw_frames=raw_frames[a:b],raw_states=raw_states[a:b],lag=manifest['lag'],chunk=chunk,
+                              outcome=row.get('outcome',None if row.get("timed_contacts") else 'landed')))
     return manifest, clips
 
 

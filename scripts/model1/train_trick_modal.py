@@ -17,6 +17,7 @@ epoch; fetch them with `modal volume get trueskate-models trick-model1-v0/<run> 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import math
 import os
@@ -33,6 +34,7 @@ DATA_VOLUME = "trueskate-trick-model1"
 MODELS_VOLUME = "trueskate-models"
 RUNS = "trick-model1-v0"
 PICO_RUNS = "pico-model1"
+TIMED_RUNS = "pico-timed-model1"
 OVERHEAD_USD = .5
 
 
@@ -65,6 +67,15 @@ def execute(args) -> dict:
         raise ValueError("a simple run name and an exact bundle hash are required")
     recipe = {k: getattr(args, k, None) for k in ("epochs", "base_channels", "batch_size")}
     recipe = {k: v for k, v in recipe.items() if v is not None}
+    timed = getattr(args,"timed",False)
+    if timed:
+        if args.command!="train" or getattr(args,"test_after",False) or args.pico:
+            raise ValueError("timed teacher uses a separate training run and explicit final test")
+        if not args.budget_ledger:
+            raise ValueError("timed training requires a shared cumulative budget ledger")
+        if args.job_file and args.job_file.exists():
+            return dict(job_id=json.loads(args.job_file.read_text())["job_id"])
+        reserve_timed_budget(args.budget_ledger,args.run,seconds,args.approved_budget_usd)
     import modal
     app = modal.App("trueskate-trick-model1")
     image = (modal.Image.debian_slim(python_version="3.11")
@@ -78,7 +89,7 @@ def execute(args) -> dict:
 
     @app.function(image=image, gpu="L4", cpu=(4, 4), memory=(16384, 16384), timeout=seconds, serialized=True,
                   retries=0, max_containers=1, scaledown_window=2, ephemeral_disk=128*1024, volumes={"/data": data, "/models": models})
-    def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after, launch_token, stop_at):
+    def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after, launch_token, stop_at, timed):
         if launch_token:
             # The same Modal input may restart on a new container after preemption.
             # Its reservation has a single wall-clock deadline across those incarnations.
@@ -94,6 +105,16 @@ def execute(args) -> dict:
             raise RuntimeError("expected pinned L4")
         torch.set_num_threads(4)
         bundle, out = Path("/data")/bundle_hash, Path("/models")/(PICO_RUNS if pico else RUNS)/run
+        if timed:
+            import signal
+            left=int(stop_at-time.time())
+            if left<1:
+                raise TimeoutError("timed teacher runtime reservation expired")
+            signal.alarm(left)
+            from trueskate_ai.model1.timed_training import train as timed_train
+            return timed_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,
+                               width=recipe.get("base_channels",24),epochs=recipe.get("epochs",60),
+                               device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash)
         if pico:  # frames are stored compressed; expand them onto local disk to memory-map
             from trueskate_ai.model1.pico_clips import bundle_hash as pico_hash, expand
             bundle = expand(bundle, Path("/tmp/bundle"))
@@ -110,7 +131,7 @@ def execute(args) -> dict:
         return test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
 
     arguments = (args.command, args.bundle_hash, args.run, getattr(args, "resume", False), recipe,
-                 getattr(args, "pico", False), getattr(args, "test_after", False), getattr(args, "launch_token", None), time.time() + seconds)
+                 getattr(args, "pico", False), getattr(args, "test_after", False), getattr(args, "launch_token", None), time.time() + seconds, timed)
     job_file = getattr(args, "job_file", None)
     if job_file and job_file.exists():
         return dict(job_id=json.loads(job_file.read_text())["job_id"])
@@ -166,6 +187,33 @@ def upload_pico(bundle: Path) -> dict:
     return dict(volume=DATA_VOLUME, bundle_hash=name, gib=round(gib, 3))
 
 
+def reserve_timed_budget(ledger,run,seconds,approved):
+    """Reserve every attempt in full before deployment, including interrupted launches."""
+    cap=min(19.99,approved)
+    cost=math.ceil((hourly_usd()*seconds/3600+OVERHEAD_USD)*100)/100
+    ledger=Path(ledger)
+    ledger.parent.mkdir(parents=True,exist_ok=True)
+    with ledger.with_suffix(ledger.suffix+".lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        rows=json.loads(ledger.read_text()) if ledger.exists() else []
+        if sum(round(r["reserved_usd"]*100) for r in rows)+round(cost*100)>round(cap*100):
+            raise ValueError("cumulative timed teacher budget exhausted")
+        rows.append(dict(run=run,seconds=seconds,reserved_usd=cost,created=time.time()))
+        save_atomic(ledger,rows)
+
+
+def upload_timed(bundle):
+    from trueskate_ai.model1.timed_dataset import load_bundle
+    identity,rows=load_bundle(bundle/"bundle.json")
+    import modal
+    volume=modal.Volume.from_name(DATA_VOLUME,create_if_missing=True)
+    paths={"bundle.json",*(r[0][k] for r in rows for k in ("frames","pts","labels"))}
+    with volume.batch_upload(force=False) as batch:
+        for relative in sorted(paths):
+            batch.put_file(str(bundle/relative),f"/{identity}/{relative}")
+    return dict(volume=DATA_VOLUME,bundle_hash=identity)
+
+
 def summary(run_dir: Path) -> dict:
     pointer = json.loads((run_dir/"latest.json").read_text())
     chosen = int(pointer["best_checkpoint"][6:9])
@@ -194,6 +242,7 @@ def main(argv=None):
     which = u.add_mutually_exclusive_group(required=True)
     which.add_argument("--bundle", type=Path)
     which.add_argument("--pico-bundle", type=Path)
+    which.add_argument("--timed-bundle", type=Path)
     for mode in ("train", "test"):
         r = sub.add_parser(mode)
         r.add_argument("--bundle-hash", required=True)
@@ -208,6 +257,8 @@ def main(argv=None):
             r.add_argument("--resume", action="store_true")
             r.add_argument("--job-file", type=Path)
             r.add_argument("--test-after", action="store_true")
+            r.add_argument("--timed",action="store_true",help="three-track timed Pico teacher")
+            r.add_argument("--budget-ledger",type=Path,help="same local ledger for every timed campaign GPU reservation")
     s = sub.add_parser("summary")
     s.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -220,7 +271,7 @@ def main(argv=None):
         index = pack(args.manifest, args.data_root, args.out, size=(args.width, args.height), jobs=args.jobs)
         result = dict(bundle_hash=index["sha256"], clips=len(index["files"]))
     elif args.command == "upload":
-        result = upload_pico(args.pico_bundle) if args.pico_bundle else upload(args.bundle)
+        result = upload_timed(args.timed_bundle) if args.timed_bundle else upload_pico(args.pico_bundle) if args.pico_bundle else upload(args.bundle)
     elif args.command == "summary":
         result = summary(args.run_dir)
     else:

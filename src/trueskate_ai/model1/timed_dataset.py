@@ -1,0 +1,263 @@
+"""Read qualified timed-label recordings with their original native presentation times."""
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.utils.data import Dataset
+
+from .timed_contacts import STEP_US, query_targets, validate_labels
+from .pico_clips import MARKERS
+
+BUNDLE_SCHEMA = "pico-timed-model1-bundle-v1"
+FRAME_SHAPE = (288,128,3)
+WINDOW = 120
+
+
+def file_hash(path):
+    with Path(path).open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def load_bundle(manifest):
+    manifest = Path(manifest).resolve()
+    root = manifest.parent
+    data = json.loads(manifest.read_text())
+    if data.get("schema") != BUNDLE_SCHEMA or not data.get("recordings"):
+        raise ValueError("expected a nonempty timed teacher bundle")
+    if any((root / m).exists() for m in MARKERS):
+        raise ValueError("timed bundle contains contamination marker")
+    groups, names, sources, records = {}, set(), set(), []
+    digest = hashlib.sha256(manifest.read_bytes())
+    for row in data["recordings"]:
+        group, split, name = row["group"], row["split"], row["id"]
+        if (not group or not name or name in names or split not in ("train","validation","test")
+                or groups.setdefault(group,split) != split or not row.get("park") or not row.get("deck")):
+            raise ValueError("invalid recording identity, condition, or group split")
+        names.add(name)
+        paths = {}
+        for key in ("frames","pts","labels"):
+            p = (root / row[key]).resolve()
+            if (Path(row[key]).is_absolute() or not p.is_relative_to(root) or not p.is_file() or any((p.parent / m).exists()
+                    or p.with_suffix(m).exists() for m in MARKERS)):
+                raise ValueError("invalid or contaminated timed bundle member")
+            identity = file_hash(p)
+            if key == "frames":
+                if identity in sources:
+                    raise ValueError("duplicate recording frames in bundle")
+                sources.add(identity)
+            digest.update(identity.encode())
+            paths[key] = p
+        labels = validate_labels(json.loads(paths["labels"].read_text()))
+        source=labels["source"]
+        if source["kind"] != "pico-usb-completion" or source.get("admission")!="passed":
+            raise ValueError("teacher training requires admitted USB execution truth")
+        for key in ("video_sha256","receipts_sha256","clock_evidence_sha256"):
+            val=source.get(key)
+            if not isinstance(val,str) or len(val)!=64 or any(c not in "0123456789abcdef" for c in val):
+                raise ValueError("missing physical capture identity")
+        raw_id=("source",source["video_sha256"])
+        if raw_id in sources or source.get("park",row["park"])!=row["park"] or source.get("deck",row["deck"])!=row["deck"]:
+            raise ValueError("source or condition does not match its recording")
+        sources.add(raw_id)
+        frames = np.load(paths["frames"],mmap_mode="r",allow_pickle=False)
+        t = np.load(paths["pts"],allow_pickle=False)
+        if (t.ndim!=1 or len(t)<2 or not np.isfinite(t).all() or np.any(np.diff(t)<=0)
+                or frames.shape!=(len(t),*FRAME_SHAPE) or frames.dtype!=np.uint8):
+            raise ValueError("native frame or timestamp mismatch")
+        pts_us = np.rint(t*1e6).astype(np.int64)
+        prior_end = 0
+        if not row["episodes"]:
+            raise ValueError("recording has no admitted episodes")
+        for start, length in row["episodes"]:
+            if (type(start) is not int or type(length) is not int or length not in (120,300,600)
+                    or start<prior_end or start+length>len(t)):
+                raise ValueError("overlapping or invalid admitted episodes")
+            times = pts_us[start:start+length]
+            if (not any(lo <= times[0] and times[-1] <= hi for lo,hi in labels["valid_intervals_us"])
+                    or np.diff(times).max()>50_000 or np.diff(times).min()<=0):
+                raise ValueError("episode crosses unsupported timing or a native frame gap")
+            if any(lo<=times[-1] and hi>=times[0] for lo,hi in source.get("calibration_intervals_us",[])):
+                raise ValueError("calibration contact in training episode")
+            if not oracle_episode(pts_us,labels,start,length):
+                raise ValueError("incomplete or unrepresentable timed episode")
+            prior_end = start+length
+        records.append((row,frames,pts_us,labels))
+    return digest.hexdigest(),records
+
+
+def _verify_capture(folder):
+    import sys
+    ops=Path(__file__).resolve().parents[3]/"scripts"/"ops"
+    if str(ops) not in sys.path:
+        sys.path.insert(0,str(ops))
+    from xr2_timed_paths.export_game_labels import verify_export
+    return verify_export(folder)
+
+
+def pack(sources_manifest,out):
+    """Decode each native frame with its own PTS, validate and atomically publish."""
+    import cv2
+    from trueskate_ai.collection.native_video import native_frames
+    sources_manifest,out=Path(sources_manifest).resolve(),Path(out).resolve()
+    if out.exists():
+        raise FileExistsError(out)
+    out.parent.mkdir(parents=True,exist_ok=True)
+    sources=json.loads(sources_manifest.read_text())["recordings"]
+    with tempfile.TemporaryDirectory(dir=out.parent) as staging_parent:
+        dest=Path(staging_parent)/"bundle"
+        dest.mkdir()
+        recordings=[]
+        for row in sources:
+            name=row["id"]
+            if not name or Path(name).name!=name or name in (".",".."):
+                raise ValueError("unsafe recording id")
+            src=sources_manifest.parent
+            video=src/row["video"]
+            labels=src/row["labels"]
+            if any((p.parent/m).exists() or p.with_suffix(m).exists() for p in (labels,video) for m in MARKERS):
+                raise ValueError("contaminated timed source recording")
+            payload=validate_labels(json.loads(labels.read_text()))
+            source=payload["source"]
+            clock=src/row["clock_evidence"]
+            for path,key in ((video,"video_sha256"),(src/row["receipts"],"receipts_sha256"),(clock,"clock_evidence_sha256")):
+                if source.get(key)!=file_hash(path):
+                    raise ValueError("timed label and capture evidence identity mismatch: "+key)
+            proof=json.loads(clock.read_text())
+            if (proof.get("schema")!="pico-independent-video-clock-v1" or proof.get("status")!="passed"
+                    or any(proof.get(key)!=source[key] for key in ("video_sha256","receipts_sha256"))):
+                raise ValueError("clock evidence does not qualify this native recording")
+            if not (labels.resolve()==(clock.parent/"labels.json").resolve() and
+                    clock.resolve()==(clock.parent/"clock-evidence.json").resolve()):
+                raise ValueError("capture folder does not own the clock evidence and labels")
+            _verify_capture(clock.parent)
+            folder=dest/name;folder.mkdir()
+            # Bounded one-minute captures can be streamed into a fixed-size array
+            # after counting original PTS. A second decode verifies every one.
+            times=np.array([t for t,_ in native_frames(video)])
+            frames=np.lib.format.open_memmap(folder/"frames.npy",mode="w+",dtype=np.uint8,
+                                            shape=(len(times),*FRAME_SHAPE))
+            count=0
+            for i,(t,f) in enumerate(native_frames(video)):
+                if i>=len(times) or t!=times[i]:
+                    raise ValueError("native decoder PTS changed on second pass")
+                frames[i]=cv2.resize(f.to_ndarray(format="rgb24"),FRAME_SHAPE[1::-1],interpolation=cv2.INTER_AREA)
+                count+=1
+            if count!=len(frames):
+                raise ValueError("incomplete second native decode")
+            frames.flush();del frames
+            np.save(folder/"pts.npy",times)
+            (folder/"labels.json").write_bytes(labels.read_bytes())
+            records={k:row[k] for k in ("id","group","split","park","deck","episodes")}
+            recordings.append(dict(**records,frames=f"{name}/frames.npy",pts=f"{name}/pts.npy",labels=f"{name}/labels.json"))
+        manifest=dest/"bundle.json"
+        manifest.write_text(json.dumps(dict(schema=BUNDLE_SCHEMA,recordings=recordings),indent=2))
+        identity,_=load_bundle(manifest)
+        dest.rename(out)
+    return identity
+
+
+def query_grid(first_us,last_us):
+    return np.arange(-(-int(first_us)//STEP_US)*STEP_US, int(last_us)-STEP_US+2, STEP_US, dtype=np.int64)
+
+
+def _supported_episode(t,labels,a,n):
+    pts=t[a:a+n]
+    if len(pts)!=n or not any(lo<=pts[0] and pts[-1]<=hi for lo,hi in labels["valid_intervals_us"]):
+        return False
+    if np.diff(pts).min()<=0 or np.diff(pts).max()>50_000:
+        return False
+    if any(lo<=pts[-1] and hi>=pts[0] for lo,hi in labels["source"].get("calibration_intervals_us",[])):
+        return False
+    q=query_grid(pts[0],pts[-1])
+    if not len(q):
+        return False
+    start,end=int(q[0]),int(q[-1])+STEP_US
+    events=[c for c in labels["contacts"] if c["up_us"]>=pts[0] and c["down_us"]<=pts[-1]]
+    return bool(events) and all(start<=c["down_us"]<c["up_us"]<end for c in events)
+
+
+def oracle_episode(t,labels,a,n):
+    """Check representability at actual event times, independently of video alignment quality."""
+    from .timed_teacher import decode
+    from .timed_training import score_episode
+    if not _supported_episode(t,labels,a,n):
+        return False
+    q=query_grid(t[a],t[a+n-1])
+    target=query_targets(labels,q)
+    for key in ("level","edges","moves"):
+        target[key]=np.where(target[key],12.,-12.)
+    restored=decode(target,q)
+    counts,errs,_=score_episode(labels,restored,int(q[0]),int(q[-1])+STEP_US)
+    return bool(counts[0] and counts[0]==counts[1]==counts[2] and
+                all(on<=1 and off<=1 and xy<1e-6 for on,off,xy in errs))
+
+
+def select_episodes(pts_seconds,labels,quotas):
+    """Choose nonoverlapping complete lessons. Try all length orders for the smoke."""
+    from itertools import permutations
+    validate_labels(labels)
+    pts=np.asarray(pts_seconds,float)
+    if pts.ndim!=1 or len(pts)<2 or not np.isfinite(pts).all() or np.any(np.diff(pts)<=0):
+        raise ValueError("invalid native timestamps for episode selection")
+    if not quotas or any(n not in (120,300,600) or type(k) is not int or k<0 for n,k in quotas.items()):
+        raise ValueError("invalid timed episode quotas")
+    t=np.rint(pts*1e6).astype(np.int64)
+    requested=[n for n,k in sorted(quotas.items(),reverse=True) for _ in range(k)]
+    if not requested:
+        return []
+    if sum(requested)>len(pts):
+        raise ValueError("too few native frames for nonoverlapping episode quotas")
+    # For any fixed order the earliest admissible end leaves the most room after it.
+    # Enumerate the three smoke lengths without imposing an arbitrary time ordering.
+    orders=dict.fromkeys(permutations(requested)) if len(requested)<=3 else [tuple(requested)]
+    cache={}
+    for order in orders:
+        first=0
+        picked=[]
+        for n in order:
+            for a in range(first,len(t)-n+1):
+                key=(a,n)
+                if key not in cache:
+                    cache[key]=oracle_episode(t,labels,a,n)
+                if cache[key]:
+                    picked.append([a,n])
+                    first=a+n
+                    break
+            else:
+                break
+        if len(picked)==len(order):
+            return picked
+    raise ValueError("source cannot supply all requested complete, independently timed episodes")
+
+
+class TimedWindows(Dataset):
+    """Disjoint episode membership; longer episodes contribute contiguous 120-frame losses."""
+    def __init__(self,records,split):
+        self.windows = []
+        for row,frames,t,labels in records:
+            if row["split"]==split:
+                for start,length in row["episodes"]:
+                    end = start+length
+                    for n in range(start,end,WINDOW):
+                        stop = min(n+WINDOW,end)
+                        core_end = t[stop] if stop < end else t[end-1]+1
+                        # Context overlaps, but every complete query cell belongs to one window.
+                        self.windows.append((row,frames,t,labels,max(start,n-7),min(end,stop+7),t[n],core_end,t[end-1]))
+
+    def __len__(self):
+        return len(self.windows)
+
+    def __getitem__(self,i):
+        row,frames,t,labels,a,b,start,stop,last = self.windows[i]
+        q = query_grid(start,last)
+        q = q[q<stop]
+        target = query_targets(labels,q)
+        return dict(video=torch.from_numpy(np.array(frames[a:b])).permute(0,3,1,2),
+                    frame_s=torch.from_numpy((t[a:b]-t[a]).astype(np.float32)/1e6),
+                    query_s=torch.from_numpy((q-t[a]).astype(np.float32)/1e6),
+                    **{k:torch.from_numpy(v) for k,v in target.items()})

@@ -85,6 +85,10 @@ def build(recordings_path, raw_path, out, *, lag=DEFAULT_LAG, video_times=None):
             skipped.append(dict(id=rid, reason='gesture without a timed path')); continue
         if timed:
             from trueskate_ai.collection.native_video import native_frames
+            from trueskate_ai.model1.timed_dataset import file_hash
+            if (gestures["source"].get("video_sha256") and
+                    file_hash(rec["video"])!=gestures["source"]["video_sha256"]):
+                raise ValueError(f"{rid}: teacher labels belong to another movie")
             decoded = [(t, cv2.resize(frame.to_ndarray(format='rgb24'), SIZE, interpolation=cv2.INTER_AREA))
                        for t, frame in native_frames(rec['video'])]
             times = np.array([t for t, _ in decoded])
@@ -114,3 +118,14 @@ def build(recordings_path, raw_path, out, *, lag=DEFAULT_LAG, video_times=None):
                     recordings=rows, skipped=skipped)
     (out/'manifest.json').write_text(json.dumps(manifest, indent=1))
     return manifest
+
+
+if __name__ == "__main__":
+    import argparse
+    parser=argparse.ArgumentParser(description="Import Model 1 gesture files for the chunk and plan Model 2 loaders.")
+    parser.add_argument("--recordings",type=Path,required=True)
+    parser.add_argument("--raw",type=Path,required=True)
+    parser.add_argument("--out",type=Path,required=True)
+    parser.add_argument("--lag",type=int,default=DEFAULT_LAG)
+    args=parser.parse_args()
+    print(json.dumps(build(args.recordings,args.raw,args.out,lag=args.lag),indent=2))

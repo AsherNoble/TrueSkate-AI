@@ -41,6 +41,10 @@ def validate_labels(labels):
             raise ValueError("invalid normalized contact coordinates")
         if track == 2 and not np.allclose(pts, SPIN_XY, rtol=0, atol=.000051):
             raise ValueError("spin changed position")
+        for field,stamp in (("down_interval_us",down),("up_interval_us",up)):
+            lo,hi=c.get(field,(stamp,stamp))
+            if type(lo) is not int or type(hi) is not int or not lo<=stamp<=hi:
+                raise ValueError("reported edge outside its clock uncertainty interval")
     last = None
     for a, b in labels["valid_intervals_us"]:
         if type(a) is not int or type(b) is not int or a >= b or (last is not None and a <= last):
@@ -84,8 +88,32 @@ def query_targets(labels, query_us):
     edges = np.zeros((n, 3, 2), np.float32)
     offsets = np.zeros_like(edges)
     edge_xy = np.zeros((n, 2, 2, 2), np.float32)
+    edge_lo = np.zeros_like(edges)
+    edge_hi = np.zeros_like(edges)
+    soft_edges = np.zeros_like(edges)
+    level_known = np.ones((n,3),bool)
+    moves = np.zeros((n,2,2),np.float32)
+    move_offsets = np.zeros_like(moves)
+    move_xy = np.zeros((n,2,2,2),np.float32)
     for c in labels["contacts"]:
+        if c["up_us"]<q[0] or c["down_us"]>=q[-1]+STEP_US:
+            continue
         k = c["track"]
+        if k < 2:
+            previous=c["samples"][0][1:]
+            for stamp,x,y in c["samples"][1:]:
+                if x==previous[0] and y==previous[1]:
+                    continue
+                previous=(x,y)
+                index=(stamp-int(q[0]))//STEP_US
+                if not 0<=index<n:
+                    continue
+                lane=int(moves[index,k].sum())
+                if lane>=2:
+                    raise ValueError("more than two position changes in a track's 2 ms bin")
+                moves[index,k,lane]=1
+                move_offsets[index,k,lane]=(stamp-q[index])/STEP_US
+                move_xy[index,k,lane]=x,y
         for kind, timestamp, xy in ((0, c["down_us"], c["samples"][0][1:]), (1, c["up_us"], c["lift_xy"])):
             index = (timestamp - int(q[0])) // STEP_US
             if 0 <= index < n:
@@ -93,10 +121,23 @@ def query_targets(labels, query_us):
                     raise ValueError("two same-kind edges in one track's 2 ms bin")
                 edges[index, k, kind] = 1
                 offsets[index, k, kind] = (timestamp - q[index]) / STEP_US
+                field=("down_interval_us","up_interval_us")[kind]
+                lo,hi=c.get(field,(timestamp,timestamp))
+                edge_lo[index,k,kind]=(lo-q[index])/STEP_US
+                edge_hi[index,k,kind]=(hi-q[index])/STEP_US
+                if lo==hi:
+                    soft_edges[index,k,kind]=1
+                else:
+                    # Allocate equal likelihood per microsecond inside a clock bound.
+                    # Boundary occupancy and fine point offsets are unresolved there.
+                    overlap=np.maximum(0,np.minimum(q+STEP_US,hi+1)-np.maximum(q,lo))
+                    soft_edges[:,k,kind]=np.maximum(soft_edges[:,k,kind],overlap/(hi-lo+1))
+                    level_known[(q>=lo)&(q<hi),k]=False
                 if k < 2:
                     edge_xy[index, k, kind] = xy
     valid = support_mask(q, labels) & support_mask(q + STEP_US - 1, labels)
     return dict(level=states[:, [0, 3, 6]], xy=states[:, [1, 2, 4, 5]].reshape(n, 2, 2),
-                edges=edges, offsets=offsets, edge_xy=edge_xy,
+                edges=edges, offsets=offsets, edge_xy=edge_xy, moves=moves,move_offsets=move_offsets,move_xy=move_xy,
+                soft_edges=soft_edges,edge_lower=edge_lo,edge_upper=edge_hi,level_known=level_known,
                 known=valid[:, None] & np.array(labels["tracks_known"], dtype=bool),
                 roles=np.array(labels["roles_known"], dtype=bool))

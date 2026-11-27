@@ -49,7 +49,9 @@ def batch(clips, model_cfg, device, augment=False, *, still=False, strong=False,
     given = torch.zeros(n, k, g_steps, 7); target = torch.zeros(n, k, t_steps, 7)
     mask = torch.zeros(n, k, t_steps, dtype=torch.bool); end = torch.zeros(n, k, t_steps)
     valid = torch.zeros(n, k, dtype=torch.bool); padding = torch.ones(n, k, dtype=torch.bool)
-    outcome = torch.tensor([OUTCOMES[c.get('outcome', 'landed')] for c in clips])
+    if model_cfg.outcomes and any(c.get('outcome','landed') not in OUTCOMES for c in clips):
+        raise ValueError("outcome-conditioned training requires a labelled outcome")
+    outcome = torch.tensor([OUTCOMES.get(c.get('outcome','landed'),0) for c in clips])
     for i, (f, s, g, t, m, e, v) in enumerate(rows):
         m_ = len(v)
         f = torch.from_numpy(f).permute(0, 1, 4, 2, 3).float()/255
