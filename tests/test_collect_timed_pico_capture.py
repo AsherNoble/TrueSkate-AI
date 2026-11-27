@@ -180,3 +180,13 @@ def test_capture_accepts_exact_configured_human_share(human):
     plan['sequences'].pop()
     with pytest.raises(ValueError,match='sequence mix'):
         capture.verify_plan(plan)
+
+
+def test_capture_refuses_corrupt_training_intervals_even_with_identical_gestures(monkeypatch):
+    from trueskate_ai.collection import pico_training_schedule as s
+    plan=dict(schema=s.SCHEMA,trajectory_version=s.timed.VERSION,board_phase_us=s.BOARD_PHASE_US,
+              duration_ms=s.DURATION_MS,split='train',requested_mix={'procedural':.8,'human-derived':.2},
+              gestures=s.calibration(),sequences=[dict(origin='procedural')]*8+[dict(origin='human-derived')]*2,
+              scheduled_training_intervals_ms=[[0,s.DURATION_MS]])
+    with pytest.raises(ValueError,match='calibration boundaries'):
+        capture.verify_plan(plan)

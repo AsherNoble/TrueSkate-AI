@@ -68,6 +68,11 @@ def verify_plan(plan):
     if clock != sched.calibration():
         raise ValueError('wrong sweep identities or holdouts')
     training = {g['gesture_id']:g for g in paths if g['purpose'] == 'training'}
+    intervals = tuple(tuple(span) for span in plan.get('scheduled_training_intervals_ms',[]))
+    if intervals != sched.TRAINING_INTERVALS or any(
+            not any(lo <= g['onset_ms'] and sched.end_ms(g) <= hi for lo,hi in intervals)
+            for g in training.values()):
+        raise ValueError('training contacts or declared frame windows cross calibration boundaries')
     used = []
     for sequence in plan['sequences']:
         if sequence['origin'] == 'human-derived' and sequence['split'] != plan['split']:
