@@ -531,3 +531,22 @@ complete contacts crossing the evidence-bounded change interval are excluded. Re
 held-out gesture errors plus independently measured spatial error must fit the 2%
 normalized position cap at the source path's speed. Missing independent evidence
 excludes the clip. Old alignment/bundle formats remain inspection-only.
+
+## Pico timed playback
+
+`timed-vertices-midpoint-nearest-v2` plays an authored path through the Pico.
+Each contact supplies a finger, onset in milliseconds, and parallel arrays of
+relative waypoint times and normalized x/y coordinates. The Mac sends sparse
+segments relative to one board-clock origin. Down and lift use the nearest
+2 ms slot. The first down report carries the requested start, each bend keeps
+its requested position, and the final down report carries the endpoint.
+Between those points the board reports the intended position at the midpoint
+of each 2 ms interval. Lift retains the last active coordinates. Each finger
+needs a distinct lift report before its next contact. Different fingers can
+overlap, and spin uses the established third-contact position.
+
+The player's evidence keeps the original gesture, scheduled windows, USB
+submissions, successful completions and raw lifts separately. The current
+training reader accepts the legacy trajectory version. The signed XR2 helper
+provides a phone-received path for comparing execution and hand calibration.
+[Wire format](hardware/pico_stream/README.md) · [XR2 and Workshop measurements](research/experiments/TIMED-PICO-PATHS-20261127.md)

@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-27 — Timed paths reach XR2 and change the Workshop trick (TIMED-PICO-PATHS-20261127)
+
+- **Ran** compiled a sparse timed-path protocol, compared four UIKit traces, then recorded five matched Workshop pairs through the regular player.
+- **Result** XR2 matched 1,620/1,620 timed positions. Each 78 ms flick reached the phone as 39 positions over 77.840–77.991 ms. Timed landed 5/5 upright, all HUD HARD FLIP. Legacy landed 4/5 upright, two HUD KICKFLIPs.
+- **Decision** use timed playback for calibrated execution and hand transfer. Preserve landed legacy controls, isolate the flick, and keep training collection paused pending versioned admission. Original rig firmware restored and checked. [Study](experiments/TIMED-PICO-PATHS-20261127.md)
+
 ## 2026-11-27 — The Mac clips source paths before they reach XR2 (PATH-SAMPLING-20261127)
 
 - **Ran** reconstructed archived Pico submissions, checked two earlier operator-audited clips, swept 1,000 placements of the 60 Hz grid and compared alternative encoders offline.
@@ -162,9 +168,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** operator ran Build For Testing in the Xcode window (command-line `xcodebuild` cannot renew the profile on the rig: "No Accounts", as on 5 Nov). Then the version-stamped command-line build, `pymobiledevice3 apps install` through the Wi-Fi tunnel, and the collector.
 - **Result:** install over Wi-Fi worked; new profile expires 2026-11-19 13:10 UTC; WDA launches. Three "Runner Is No Longer Available" alerts covered the game; `phone_session` now dismisses alerts. The Pico then never answered: XR2 still lists it on USB, but the Debug Probe took no bytes and failed a string-descriptor read. A USB reset from the Mac made the probe vanish from the bus. The rig's hubs cannot switch port power.
 - **Decision:** collection waits for someone to unplug and replug the probe's USB cable. Cause of the hang unknown (it began ~132 minutes into soak 5, ~9 hours into use). Offline work continues on the ~290 passing recordings.
-
-## 2026-11-12 — Soak 5 stopped at 143 minutes: XR2's WDA signing profile expired (PICO-WIFI-RECORDING-20261112)
-
-- **Ran:** soak 5 (10 h planned) straight after the dashboard began reading XR2's live video over Wi-Fi all the time.
-- **Result:** 48/125 passed. Frames per recording fell steadily from ~3,310 to ~2,500 over the first 80 minutes (49 short videos, 12 `LATE` disarms), then snapped back to 3,306–3,322 for 50 minutes with nothing changed by us. At 10:34 UTC the runner's 7-day profile expired; the phone's log says `Profile Expired` and every WDA launch is refused. This route relaunches WDA with each 13-minute session, so it stops the moment the profile lapses.
-- **Decision:** collection on XR2 waits for a re-signed WDA. The always-on video relay is the suspect for the slowdown (unconfirmed); the dashboard now reads a Wi-Fi phone's video only between Connect and Disconnect. Judge by the next soak's frame counts.
