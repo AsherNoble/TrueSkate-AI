@@ -90,3 +90,17 @@ def test_helper_log_only_publishes_complete_records_from_this_run(tmp_path):
     staged.write_bytes(b'{"run":"a"}\n')
     accept(staged, final, "a", staged.stat().st_size)
     assert final.read_bytes() == b'{"run":"a"}\n'
+
+
+@pytest.mark.parametrize("stage", ["send", "recv"])
+def test_connected_udp_refusal_while_helper_starts_is_a_missed_sample(stage):
+    class Startup:
+        def send(self, _):
+            if stage == "send":
+                raise ConnectionRefusedError()
+        def settimeout(self, _):
+            pass
+        def recv(self, _):
+            raise ConnectionRefusedError()
+    r = module("clock_probe").sample(Startup(), "pilot", "token", 4)
+    assert r["timeout"] and r["seq"] == 4 and r["error"] == "listener-not-ready"

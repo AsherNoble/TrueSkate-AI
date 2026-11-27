@@ -103,7 +103,7 @@ def longest_ordered_match(usb, phone):
     return int(previous[-1])
 
 
-def phone_contacts(rows):
+def phone_contacts(rows, invalid=None):
     by_id = defaultdict(list)
     for r in rows:
         if r.get("kind") == "touch":
@@ -113,7 +113,11 @@ def phone_contacts(rows):
         ordered = sorted(events, key=lambda e: (e["sample_uptime_s"], e["callback_id"]))
         if (sum(e["phase"] == "began" for e in ordered) != 1 or ordered[0]["phase"] != "began"
                 or ordered[-1]["phase"] != "ended" or any(e["phase"] == "cancelled" for e in ordered)):
-            raise ValueError("incomplete or cancelled UIKit contact")
+            if invalid is None:
+                raise ValueError("incomplete or cancelled UIKit contact")
+            invalid[key] = dict(first=ordered[0]["phase"], last=ordered[-1]["phase"],
+                                samples=len(events), cancelled=any(e["phase"] == "cancelled" for e in ordered))
+            continue
         contacts_by_id[key] = ordered
     return contacts_by_id
 
@@ -147,7 +151,8 @@ def analyze_trace(folder):
     sizes = {(r["width"], r["height"]) for r in phone_rows if r.get("kind") == "geometry"}
     if sizes != {(414, 896)} or any(r.get("touch_type") != 0 for r in phone_rows if r.get("kind") == "touch"):
         raise ValueError("unexpected UIKit geometry or touch type")
-    phone = phone_contacts(phone_rows)
+    invalid_phone = {}
+    phone = phone_contacts(phone_rows, invalid_phone)
     board_clock = fit(usb_exchanges([folder / "clock-preflight.json", folder / "clock-postflight.json"]))
     phone_clock = fit(phone_exchanges(folder / "phone-clock.jsonl"))
     for c in (board_clock, phone_clock):
@@ -219,13 +224,14 @@ def analyze_trace(folder):
                    phone_lift_error_xy=math.dist((seen[-1]["x"], seen[-1]["y"]), xy[-1]),
                    sample_minus_usb_down_ms=delta_ms(phone_clock, board_clock, seen[0]["sample_uptime_s"], records[0][1]),
                    sample_minus_usb_lift_ms=delta_ms(phone_clock, board_clock, seen[-1]["sample_uptime_s"], records[-1][1]))
-    all_phone = len(accepted_ids) == len(phone) == len(desired)
+    all_phone = not invalid_phone and len(accepted_ids) == len(phone) == len(desired)
     phone_edges = all_phone and all(r.get("phone_down_error_xy", float("inf")) <= PHONE_XY_TOLERANCE
                                        and r.get("phone_lift_error_xy", float("inf")) <= PHONE_XY_TOLERANCE
                                        for r in observations)
     return dict(phone_endpoints_within_tolerance=phone_edges, usb_matches_schedule=bool(usb_shapes and usb_timing), raw_lifts_match=raw_lifts_match,
                 max_submit_slot_error_us=deviance_us,
-                plan_contacts=len(desired), usb_contacts=len(actual), phone_contacts=len(phone),
+                plan_contacts=len(desired), usb_contacts=len(actual), phone_contacts=len(phone) + len(invalid_phone),
+                unpaired_phone_ids=sorted(phone.keys() - accepted_ids), incomplete_phone_contacts=invalid_phone,
                 phone_matched_all_edges=all_phone, all_usb_positions_resolved=all_phone and all(
                     r.get("all_usb_positions_resolved", False) for r in observations),
                 usb_reports=len(raw), clock=dict(board=board_clock.metrics, phone=phone_clock.metrics),

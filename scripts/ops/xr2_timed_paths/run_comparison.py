@@ -94,7 +94,7 @@ def main():
     args = p.parse_args()
     os.umask(0o077)
     args.out.mkdir(parents=True, exist_ok=False)
-    from analyze import analyze_suite, analyze_trace
+    from xr2_timed_paths.analyze import analyze_suite, analyze_trace
     with connection(args, args.out) as (address, port):
         for index, (pair, mode) in enumerate(RUNS):
             label = f"{index + 1:02d}-{pair}-{mode}"

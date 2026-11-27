@@ -4,6 +4,7 @@ Use the scene-policy player's src and scripts/ops on PYTHONPATH. An operator-pro
 RSD session and WDA are already live. Output must be a fresh private directory.
 """
 import argparse
+import base64
 import gc
 import json
 import os
@@ -80,8 +81,9 @@ def main():
         raise ValueError("plan differs from the approved isolated helper schedule")
     knots=tuple(Knot(r[0],tuple(r[1:])) for r in plan["scheduled_knots"])
     save("plan.json",plan)
-    daemon=subprocess.run(["launchctl","print","system/com.trueskate.remotexpc-tunnel"],capture_output=True,text=True,check=True)
-    if "state = running" not in daemon.stdout: raise RuntimeError("recording cleanup tunnel is down")
+    if not args.path_mode:
+        daemon=subprocess.run(["launchctl","print","system/com.trueskate.remotexpc-tunnel"],capture_output=True,text=True,check=True)
+        if "state = running" not in daemon.stdout: raise RuntimeError("recording cleanup tunnel is down")
     phone="http://"+args.phone_ip+":8100"
     if http(phone+"/status",timeout=4)["value"]["ready"] is not True:
         raise RuntimeError("WDA not ready")
@@ -146,6 +148,8 @@ def main():
                 raise RuntimeError("Safari measurement page did not return a live visible portrait viewport and clock")
             web_document=json.loads((args.web_dir/"heartbeat.json").read_text())["document"]
         else:
+            # The logger binds its run ID and token only at process launch.
+            http(base+"/wda/apps/terminate", {"bundleId": bundle})
             http(base+"/wda/apps/launch",{"bundleId":bundle,"arguments":["--timeline-run",args.run,"--timeline-token",token],
                                          "shouldWaitForQuiescence":False})
             launched=True
@@ -168,6 +172,11 @@ def main():
             while counter["valid"]<5 and time.monotonic()<deadline:
                 time.sleep(.1)
             if counter["valid"]<5:
+                event("helper-clock-failed", foreground=foreground(), valid=counter["valid"])
+                try:
+                    (args.out/"helper-clock-failed.png").write_bytes(base64.b64decode(http(phone+"/screenshot")["value"]))
+                except Exception as error:
+                    event("diagnostic-screenshot-failed", error=type(error).__name__)
                 raise RuntimeError("helper clock did not return five authenticated exchanges")
         if not expected_foreground():
             raise RuntimeError("measurement receiver left foreground")

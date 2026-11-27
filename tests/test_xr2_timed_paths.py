@@ -64,3 +64,53 @@ def test_phone_cancellation_stays_visible():
     first = dict(kind="touch", contact_id=1, sample_uptime_s=3, callback_id=1, phase="began")
     with pytest.raises(ValueError, match="cancelled"):
         phone_contacts([first, {**first, "sample_uptime_s": 4, "phase": "cancelled"}])
+
+
+def test_paired_timed_score_attributes_a_missing_phone_sample_and_wrong_wire_lift(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    import xr2_timed_paths.analyze as score
+    from trueskate_ai.control.pico_timed_path import compile_path
+    clock = SimpleNamespace(metrics={"heldout_centerline_max_violation_ms": 0},
+                            covers=lambda t: True, bounds=lambda t: np.array([t, t]))
+    monkeypatch.setattr(score, "fit", lambda rows: clock)
+    monkeypatch.setattr(score, "usb_exchanges", lambda paths: [])
+    monkeypatch.setattr(score, "phone_exchanges", lambda path: [])
+    def save(name, value):
+        (tmp_path / name).write_text(json.dumps(value))
+    plan = build("first")
+    player = {"path_mode": "timed", "gesture_origin_board_us": 10300, "status": "passed"}
+    path = compile_path(plan["gestures"], player["gesture_origin_board_us"])
+    save("plan.json", plan)
+    save("player.json", player)
+    rows, lifts = [], []
+    previous = [(False, 0, 0)] * 3
+    for i, slot in enumerate(range(path.first_slot_us, path.lift_slot_us + 1, 2000)):
+        k = path.state_at(slot)
+        state = [(bool(k.mask & (1 << f)), *k.coords[2*f:2*f+2]) for f in range(3)]
+        for f, (old, new) in enumerate(zip(previous, state)):
+            if old[0] and not new[0]:
+                lifts.append(dict(finger=f, x=old[1], y=old[2], board_us=slot))
+        rows.append(dict(kind="Submission", session=1, report_id=i+1, board_us=slot, state=state))
+        rows.append(dict(kind="Completion", session=1, report_id=i+1, board_us=slot+100, success=True))
+        previous = state
+    ledger = {"execution_receipts": rows, "raw_lifts": lifts, "failed": False}
+    save("receipts.json", ledger)
+    phone = [dict(kind="geometry", width=414, height=896)]
+    for key, c in enumerate(contacts(completed(rows))):
+        for n, (_, at, x, y) in enumerate(c["path"]):
+            if key == 0 and n == 16:
+                continue
+            phone.append(dict(kind="touch", touch_type=0, contact_id=key, x=x/10000, y=y/10000,
+                              sample_uptime_s=at/1e6, callback_id=n, point_role="coalesced",
+                              phase="moved" if n else "began"))
+        phone.append({**phone[-1], "phase": "ended", "sample_uptime_s": c["lift"][1]/1e6})
+    (tmp_path / "phone.jsonl").write_text("".join(json.dumps(r)+"\n" for r in phone))
+    result = score.analyze_trace(tmp_path)
+    assert result["usb_matches_schedule"] and result["phone_matched_all_edges"]
+    assert result["raw_lifts_match"] and not result["all_usb_positions_resolved"]
+    flick = result["observations"][0]
+    assert (flick["ordered_positions_matched"], flick["usb_changes"]) == (38, 39)
+    ledger["raw_lifts"][0]["x"] += 1
+    save("receipts.json", ledger)
+    assert not score.analyze_trace(tmp_path)["usb_matches_schedule"]

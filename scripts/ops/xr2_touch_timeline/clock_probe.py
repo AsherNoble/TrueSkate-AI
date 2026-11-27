@@ -13,13 +13,18 @@ def sample(sock, run_id, token, seq):
     request = dict(v=1, run=run_id, token=token, seq=seq, nonce=nonce)
     payload = json.dumps(request, separators=(",", ":")).encode("ascii")
     t1 = time.monotonic_ns() / 1e9
-    sock.send(payload)
+    try:
+        sock.send(payload)
+    except ConnectionRefusedError:
+        return dict(seq=seq, host_send_s=t1, timeout=True, error="listener-not-ready")
     deadline = t1 + .3
     while (wait := deadline - time.monotonic()) > 0:
         sock.settimeout(wait)
         try:
             data = sock.recv(2048)
             t4 = time.monotonic_ns() / 1e9
+        except ConnectionRefusedError:
+            return dict(seq=seq, host_send_s=t1, timeout=True, error="listener-not-ready")
         except socket.timeout:
             break
         try:
