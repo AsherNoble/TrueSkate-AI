@@ -1,0 +1,287 @@
+"""Review the anatomical roles of the gestures in original human recordings.
+
+Example: python -m trueskate_ai.model2.scene.finger_review --evidence-root ... --out ...
+The original model output and footage are read-only. Each keypress is saved locally.
+"""
+import argparse
+from collections import Counter
+from contextlib import suppress
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+import threading
+from urllib.parse import urlparse
+
+from trueskate_ai.model1.curved.capture import file_sha256
+from .labelling import video_times
+from .review import NativeFrames, parse_byte_range
+from .review_video import _atomic_json
+
+ROLES = {"index", "middle", "unsure", "invalid"}
+LIBRARY = "SCENE-ROUTINE-20261102"
+STARTER = ("plain-001", "routine-001", "failed-002", "plain2-001")
+
+
+def load_inventory(evidence):
+    evidence = Path(evidence)
+    current = evidence / LIBRARY
+    training = json.loads((current / "touchstate-v4/manifest.json").read_text())["recordings"]
+    approved = {r["id"]: r for r in training if r["split"] == "train"}
+    manifests = (evidence / "SCENE-ROUTINE-20261029/labels", current / "labels",
+                 current / "labels-plain2", current / "labels-failed")
+    inventory = {}
+    for folder in manifests:
+        raw = json.loads((folder / "raw.json").read_text())
+        for recording in raw["recordings"]:
+            rid = recording["id"]
+            if rid not in approved or recording["origin"] != "human" or recording["split"] != "train":
+                continue
+            if rid in inventory or recording.get("source_recording", rid) != rid:
+                raise ValueError(f"ambiguous training recording {rid}")
+            video = Path(recording["video"]).resolve(strict=True)
+            label = Path(raw["gesture_files"][rid]).resolve(strict=True)
+            gestures = json.loads(label.read_bytes())
+            if not gestures:
+                raise ValueError(f"no gestures for {rid}")
+            inventory[rid] = dict(id=rid, video=video, label=label, gestures=gestures,
+                                  video_sha256=file_sha256(video), gesture_sha256=file_sha256(label),
+                                  routine=recording.get("routine"), deck=approved[rid].get("deck") or recording.get("deck"),
+                                  outcome=recording.get("outcome"), park=recording.get("park"))
+    if not inventory:
+        raise ValueError("no human training recordings found")
+    order = [k for k in STARTER if k in inventory]
+    order.extend(sorted(inventory.keys() - set(order)))
+    return [inventory[k] for k in order]
+
+
+class Review:
+    def __init__(self, sources, out):
+        self.sources = sources
+        self.by_id = {s["id"]: s for s in sources}
+        self.out = Path(out)
+        self.out.mkdir(parents=True, exist_ok=True)
+        self.path = self.out / "progress.json"
+        self.lock = threading.RLock()
+        identity = [(s["id"], s["video_sha256"], s["gesture_sha256"]) for s in sources]
+        self.identity = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+        self.saved = (json.loads(self.path.read_text()) if self.path.exists() else
+                      dict(identity=self.identity, revision=0, roles={}, history=[]))
+        if self.saved["identity"] != self.identity:
+            raise ValueError("recordings or gesture files changed since this review began; choose a new output directory")
+
+    def state(self):
+        return dict(revision=self.saved["revision"], roles=self.saved["roles"],
+                    undo_available=bool(self.saved["history"]))
+
+    def manifest(self):
+        return dict(sources=[{k: v for k, v in s.items() if k not in ("video", "label")} for s in self.sources],
+                    state=self.state())
+
+    def check_source(self, source):
+        if source not in self.by_id:
+            raise ValueError("unknown recording")
+        return self.by_id[source]["gestures"]
+
+    def edit(self, action, request):
+        with self.lock:
+            if request.get("revision") != self.saved["revision"]:
+                raise RuntimeError("another tab saved a change; reload and retry")
+            if action == "export":
+                return self.export()
+            roles = self.saved["roles"].copy()
+            history = self.saved["history"].copy()
+            if action == "undo":
+                if not history:
+                    raise ValueError("nothing to undo")
+                change = history.pop()
+                source = change["source"]
+                updated = roles[source].copy()
+                for i, previous in change["previous"].items():
+                    if previous is None:
+                        updated.pop(i, None)
+                    else:
+                        updated[i] = previous
+            else:
+                source = request.get("source")
+                gestures = self.check_source(source)
+                updated = roles.get(source, {}).copy()
+                if action == "edit":
+                    i, role = request.get("index"), request.get("role")
+                    if type(i) is not int or not 0 <= i < len(gestures) or role not in ROLES:
+                        raise ValueError("invalid gesture or role")
+                    changes = {str(i): role}
+                elif action == "pattern":
+                    prior = request.get("prior")
+                    reference = self.check_source(prior)
+                    changes = roles.get(prior, {})
+                    if (prior == source or len(reference) != len(gestures) or len(changes) != len(gestures)
+                            or any(v not in ("index", "middle") for v in changes.values())):
+                        raise ValueError("choose a fully assigned prior clip with the same gesture count")
+                    if any(updated.get(i, role) != role for i, role in changes.items()):
+                        raise ValueError("previous pattern would replace a different assignment")
+                else:
+                    raise ValueError("unknown action")
+                changes = {i: v for i, v in changes.items() if updated.get(i) != v}
+                if not changes:
+                    return {"state": self.state()}
+                history.append(dict(source=source, previous={i: updated.get(i) for i in changes}))
+                updated.update(changes)
+            roles[source] = updated
+            new = dict(identity=self.identity, roles=roles, revision=self.saved["revision"] + 1, history=history)
+            _atomic_json(self.path, new)
+            self.saved = new
+            return dict(state=self.state(), changed_source=source)
+
+    def export(self):
+        rows, counts = [], Counter()
+        for s in self.sources:
+            if any(file_sha256(s[key]) != s[dig] for key, dig in (("label", "gesture_sha256"), ("video", "video_sha256"))):
+                raise ValueError(f"original changed for {s['id']}; review cannot be exported")
+            assigned = self.saved["roles"].get(s["id"], {})
+            gestures = []
+            for i, gesture in enumerate(s["gestures"]):
+                role = assigned.get(str(i))
+                counts[role or "unreviewed"] += 1
+                gestures.append(dict(gesture_index=i, onset_s=gesture["onset_s"], release_s=gesture["release_s"], role=role))
+            rows.append(dict(source_recording=s["id"], video_sha256=s["video_sha256"],
+                             gesture_sha256=s["gesture_sha256"], gestures=gestures))
+        report = dict(schema="human_gesture_roles_v1", revision=self.saved["revision"],
+                      complete=counts["unreviewed"] == 0, counts=counts, recordings=rows)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        path = self.out / f"roles-{stamp}.json"
+        _atomic_json(path, report)
+        return dict(path=str(path), counts=counts)
+
+
+def server(review, port):
+    sources = {str(i): dict(video=s["video"]) for i, s in enumerate(review.sources)}
+    frames = NativeFrames(sources)
+    path = Path(__file__).with_name("finger_review.html")
+    template = Path(__file__).parents[2] / "model1/trick/review.html"
+    style = re.search(r"<style>(.*?)</style>", template.read_text(), re.S).group(1).encode()
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, data, mime="application/json", status=200):
+            if mime == "application/json":
+                data = json.dumps(data, allow_nan=False).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+
+        def video(self, key):
+            p = sources[key]["video"]
+            with p.open("rb") as src:
+                size = p.stat().st_size
+                try:
+                    extent = parse_byte_range(self.headers.get("Range"), size)
+                except ValueError:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.end_headers()
+                    return
+                first, last = extent or (0, size - 1)
+                self.send_response(206 if extent else 200)
+                self.send_header("Content-Type", "video/quicktime" if p.suffix.lower() == ".mov" else "video/mp4")
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(last - first + 1))
+                if extent:
+                    self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+                self.end_headers()
+                if self.command == "HEAD":
+                    return
+                src.seek(first)
+                remaining = last - first + 1
+                while remaining:
+                    chunk = src.read(min(remaining, 65536))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+
+        def do_GET(self):
+            route = urlparse(self.path).path
+            try:
+                if route == "/":
+                    return self.reply(path.read_bytes(), "text/html; charset=utf-8")
+                if route == "/style.css":
+                    return self.reply(style, "text/css")
+                if route == "/manifest":
+                    with review.lock:
+                        return self.reply(review.manifest())
+                match = re.fullmatch(r"/(video|times|frame)/(\d+)(?:/(\d+))?", route)
+                if not match:
+                    return self.send_error(404)
+                kind, key, frame = match.groups()
+                if key not in sources or (kind == "frame") != (frame is not None):
+                    return self.send_error(404)
+                if kind == "video":
+                    return self.video(key)
+                source = sources[key]
+                if "times" not in source:
+                    source["times"] = video_times(source["video"]).tolist()
+                if kind == "times":
+                    return self.reply({"times": source["times"]})
+                return self.reply(frames.frame(key, int(frame)), "image/jpeg")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except (ValueError, OSError) as error:
+                self.reply({"error": str(error)}, status=400)
+
+        do_HEAD = do_GET
+
+        def do_POST(self):
+            action = urlparse(self.path).path.removeprefix("/")
+            if action not in {"edit", "undo", "pattern", "export"}:
+                return self.send_error(404)
+            origin = self.headers.get("Origin")
+            if self.headers.get_content_type() != "application/json" or (origin and origin != "http://" + self.headers["Host"]):
+                return self.send_error(403)
+            try:
+                size = int(self.headers.get("Content-Length", "-1"))
+                if not 0 < size < 4096:
+                    raise ValueError("invalid request size")
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict):
+                    raise ValueError("invalid request")
+                result = review.edit(action, data)
+                self.reply(result)
+                if action == "export":
+                    print(f"Export saved at {result['path']}", flush=True)
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+            except RuntimeError as error:
+                self.reply({"error": str(error)}, status=409)
+            except (ValueError, TypeError, OSError) as error:
+                self.reply({"error": str(error)}, status=400)
+
+        def log_message(self, *_):
+            pass
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--evidence-root", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--port", type=int, default=8784)
+    args = parser.parse_args()
+    args.out.mkdir(exist_ok=True, parents=True)
+    with (args.out / "server.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        review = Review(load_inventory(args.evidence_root), args.out)
+        with server(review, args.port) as httpd:
+            print(f"http://127.0.0.1:{httpd.server_port}/  {len(review.sources)} original recordings", flush=True)
+            with suppress(KeyboardInterrupt):
+                httpd.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
