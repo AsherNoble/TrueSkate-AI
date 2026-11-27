@@ -17,7 +17,8 @@ import threading
 from urllib.parse import urlparse
 
 from trueskate_ai.model1.curved.capture import file_sha256
-from .finger_rules import kickflip_roles
+from trueskate_ai.collection.pico_seed_library import human_catalog
+from .finger_rules import decide, kickflip_roles
 from .labelling import video_times
 from .review import NativeFrames, parse_byte_range
 from .review_video import _atomic_json
@@ -56,7 +57,26 @@ def load_inventory(evidence):
         raise ValueError("no human training recordings found")
     order = [k for k in STARTER if k in inventory]
     order.extend(sorted(inventory.keys() - set(order)))
-    return [inventory[k] for k in order]
+    original_sources = [inventory[k] for k in order]
+    varied = []
+    for row in human_catalog(evidence):
+        rid = row['source_id']
+        common = {k: row[k] for k in ('source_class', 'source_groups', 'seed_eligible', 'source_split',
+                  'split', 'source_collection', 'unplayable_indices', 'source_filename')}
+        if rid in inventory:
+            if (row['video_sha256'], row['gesture_sha256']) != (inventory[rid]['video_sha256'], inventory[rid]['gesture_sha256']):
+                raise ValueError(f'inconsistent source identity for {rid}')
+            inventory[rid].update(common)
+        elif row['source_class'] == 'varied_play':
+            varied.append(dict(id=rid, video=Path(row['video_path']), label=Path(row['gesture_path']),
+                               gestures=row['gestures'], video_sha256=row['video_sha256'],
+                               gesture_sha256=row['gesture_sha256'], routine='Varied play',
+                               deck=row['source_deck'], outcome=row['source_outcome'], park=row['source_park'],
+                               **common))
+    def priority(source):
+        usable = any(g['verdict'] == 'usable' and g.get('boundaries_checked') for g in source['source_groups'])
+        return (('train', 'validation', 'test').index(source['split']), not usable, source['id'])
+    return original_sources + sorted(varied, key=priority)
 
 
 class Review:
@@ -67,13 +87,34 @@ class Review:
         self.out.mkdir(parents=True, exist_ok=True)
         self.path = self.out / "progress.json"
         self.lock = threading.RLock()
-        self.rules = {s["id"]: kickflip_roles(s) for s in sources}
+        if len(self.by_id) != len(sources):
+            raise ValueError("duplicate review source")
+        self.rules = {}
+        for source in sources:
+            decisions, notes = kickflip_roles(source)
+            for i in source.get("unplayable_indices", ()):
+                decisions[i] = decide(None, "invalid", "no_timed_path",
+                                      "Single-frame detection without a timed gesture path.")
+            self.rules[source["id"]] = decisions, notes
         identity = [(s["id"], s["video_sha256"], s["gesture_sha256"]) for s in sources]
-        self.identity = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+        def digest(entries):
+            return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+        self.identities = {sid: [video, gesture] for sid, video, gesture in identity}
+        self.identity = digest(identity)
         self.saved = (json.loads(self.path.read_text()) if self.path.exists() else
                       dict(identity=self.identity, revision=0, roles={}, history=[]))
         if self.saved["identity"] != self.identity:
-            raise ValueError("recordings or gesture files changed since this review began; choose a new output directory")
+            prior = self.saved.get("source_identities")
+            if prior is None:
+                # Original review format stored the digest of the ordered routine-only inventory.
+                legacy = [row for row in identity if self.by_id[row[0]].get('source_class') != 'varied_play']
+                if digest(legacy) == self.saved["identity"]:
+                    prior = {sid: [video, gesture] for sid, video, gesture in legacy}
+            if not prior or any(self.identities.get(k) != v for k, v in prior.items()):
+                raise ValueError("recordings or gesture files changed since this review began; choose a new output directory")
+            self.saved = dict(self.saved, identity=self.identity, source_identities=self.identities,
+                              revision=self.saved["revision"] + 1)
+            _atomic_json(self.path, self.saved)
 
     def state(self):
         roles, provenance = {}, {}
@@ -157,7 +198,7 @@ class Review:
                 methods.setdefault(source, {}).update(dict.fromkeys(changes, "manual" if action == "edit" else "manual_pattern"))
                 updated.update(changes)
             roles[source] = updated
-            new = dict(identity=self.identity, roles=roles, revision=self.saved["revision"] + 1, history=history,
+            new = dict(identity=self.identity, source_identities=self.identities, roles=roles, revision=self.saved["revision"] + 1, history=history,
                        manual_methods=methods)
             _atomic_json(self.path, new)
             self.saved = new
@@ -179,12 +220,17 @@ class Review:
                 counts[role or "unreviewed"] += 1
                 gestures.append(dict(**{k: v for k, v in decision.items() if k not in ("role", "role_source")},
                                      gesture_index=i, onset_s=gesture["onset_s"], release_s=gesture["release_s"],
-                                     role=role, role_source=state["role_sources"][sid].get(key, "unassigned")))
-            flagged = notes or any(g["role"] == "invalid" for g in gestures)
+                                     role=role, role_known=role in ("index", "middle"),
+                                     role_source=state["role_sources"][sid].get(key, "unassigned")))
+            # Historical varied-play verdicts qualify individual groups independently.
+            flagged = notes or (source.get("source_class") != "varied_play" and
+                                any(g["role"] == "invalid" for g in gestures))
+            provenance = {k: source[k] for k in ("source_class", "source_split", "split", "source_groups",
+                          "source_collection", "seed_eligible", "source_filename") if k in source}
             rows.append(dict(source_recording=sid, video_sha256=source["video_sha256"],
                              gesture_sha256=source["gesture_sha256"], gestures=gestures,
                              seed_geometry_status="needs_geometry_review" if flagged else "as_proposed",
-                             geometry_notes=notes))
+                             geometry_notes=notes, **provenance))
         return dict(schema="human_gesture_roles_v1", revision=self.saved["revision"],
                     complete=counts["unreviewed"] == 0, counts=counts, recordings=rows)
 

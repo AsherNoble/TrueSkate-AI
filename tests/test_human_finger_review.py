@@ -85,3 +85,31 @@ def test_kickflip_roles_follow_geometry_keep_manual_and_flag_extras(tmp_path):
     decisions, notes = kickflip_roles(dict(record, gestures=same_count))
     assert notes == ['unrecognised push sequence']
     assert [d['role'] for d in decisions] == ['middle'] + [None]*5
+
+
+def test_varied_catalog_addition_keeps_legacy_state_and_native_provenance(tmp_path):
+    import hashlib
+    routine = source(tmp_path, 'routine-a')
+    broad = dict(source(tmp_path, 'varied-a'), source_class='varied_play', split='validation',
+                 source_split='train', source_groups=[{'id':'g1','verdict':'usable','indices':[0,1]}],
+                 unplayable_indices=[1], seed_eligible=True)
+    out = tmp_path/'saved'
+    base = Review([routine], out)
+    base.edit('edit', dict(revision=0, source=routine['id'], index=0, role='index'))
+    # Exercise an actual pre-expansion progress file with only a combined digest.
+    saved = json.loads(base.path.read_text())
+    del saved['source_identities']
+    base.path.write_text(json.dumps(saved))
+    merged = Review([routine, broad], out)
+    assert merged.state()['revision'] == 2
+    assert merged.saved['history'] == saved['history']
+    assert merged.state()['roles'] == {'routine-a': {'0':'index'},'varied-a':{'1':'invalid'}}
+    assert merged.report()['recordings'][1]['split'] == 'validation'
+    assert merged.report()['recordings'][1]['source_groups'][0]['indices'] == [0,1]
+    assert merged.report()['recordings'][1]['gestures'][0]['role_known'] is False
+    assert merged.report()['recordings'][0]['gestures'][0]['role_known'] is True
+    assert merged.report()['recordings'][1]['seed_geometry_status'] == 'as_proposed'
+    assert Review([routine,broad],out).state()['revision'] == 2
+    changed = dict(routine, video_sha256=hashlib.sha256(b'new source').hexdigest())
+    with pytest.raises(ValueError, match='changed since'):
+        Review([changed,broad],out)
