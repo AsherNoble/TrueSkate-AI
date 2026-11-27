@@ -30,6 +30,8 @@ A visible marker identified the actual presented Metal frame. Across both native
 
 The offline training path preserves independently timed moves and press/lift edges on two moving finger tracks and a fixed spin. A 2 ms target grid preserves subframe edges and can export the three tracks to the rolling policy. Forty recorded control gestures round-tripped through this target representation. Learned performance on stock gameplay is unmeasured. No new bulk collection or paid training ran.
 
+An offline check on two archived 25 fps Workshop review movies searched the entire recording for each frame during the two seconds before its first trick score. The existing image matcher uniquely recovered all 102 queried frames and all 100 adjacent pairs. These were exact copies of decoded frames. The next timing experiment needs independently acquired, phone-timestamped images of moving gameplay in the same native recording.
+
 ## Evidence
 
 Laptop evidence folder `XR2-INVERSE-CORPUS-20261128` contains both native movies, input logs, USB receipts, clock exchanges, the analyses and prepared plans. `HUMAN-FINGER-ROLES-20261128` contains operator review progress, role assignments and original source identities. See each folder's `INDEX.md`.
