@@ -1,0 +1,21 @@
+name: TouchTimeline
+options:
+  deploymentTarget:
+    iOS: "18.0"
+targets:
+  TouchTimeline:
+    type: application
+    platform: iOS
+    sources:
+      - main.m
+      - TimelineClock.h
+      - TimelineClock.m
+      - PrivacyInfo.xcprivacy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.trueskate.research.touchtimeline
+        INFOPLIST_FILE: Info.plist
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        CLANG_ENABLE_MODULES: YES
