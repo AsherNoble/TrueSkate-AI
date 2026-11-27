@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 from trueskate_ai.model1.curved.capture import file_sha256
 from trueskate_ai.collection.pico_seed_library import human_catalog
+from .finger_historical import historical_sources
 from .finger_rules import decide, kickflip_roles
 from .labelling import video_times
 from .review import NativeFrames, parse_byte_range
@@ -76,7 +77,7 @@ def load_inventory(evidence):
     def priority(source):
         usable = any(g['verdict'] == 'usable' and g.get('boundaries_checked') for g in source['source_groups'])
         return (('train', 'validation', 'test').index(source['split']), not usable, source['id'])
-    return original_sources + sorted(varied, key=priority)
+    return original_sources + sorted(varied, key=priority) + historical_sources(evidence)
 
 
 def plan_targets(paths, sources):
@@ -129,6 +130,9 @@ class Review:
         self.rules = {}
         for source in sources:
             decisions, notes = kickflip_roles(source)
+            if source.get("source_class") == "historical_trick":
+                decisions = [decide(g["name"], reason=f"{g['name']} in the original 360 Flip.")
+                             for g in source["gestures"]]
             for i in source.get("unplayable_indices", ()):
                 decisions[i] = decide(None, "invalid", "no_timed_path",
                                       "Single-frame detection without a timed gesture path.")
@@ -144,7 +148,7 @@ class Review:
             prior = self.saved.get("source_identities")
             if prior is None:
                 # Original review format stored the digest of the ordered routine-only inventory.
-                legacy = [row for row in identity if self.by_id[row[0]].get('source_class') != 'varied_play']
+                legacy = [row for row in identity if self.by_id[row[0]].get('source_class') in (None, 'kickflip_routine')]
                 if digest(legacy) == self.saved["identity"]:
                     prior = {sid: [video, gesture] for sid, video, gesture in legacy}
             if not prior or any(self.identities.get(k) != v for k, v in prior.items()):
@@ -170,7 +174,7 @@ class Review:
         rows = []
         for source in self.sources:
             decisions, notes = self.rules[source["id"]]
-            row = {k: v for k, v in source.items() if k not in ("video", "label")}
+            row = {k: v for k, v in source.items() if k not in ("video", "label", "native_review_times")}
             rows.append(dict(**row, decisions=decisions, source_notes=notes))
         try:
             targets, error = plan_targets(self.plans, self.by_id), None
@@ -267,7 +271,7 @@ class Review:
             flagged = notes or (source.get("source_class") != "varied_play" and
                                 any(g["role"] == "invalid" for g in gestures))
             provenance = {k: source[k] for k in ("source_class", "source_split", "split", "source_groups",
-                          "source_collection", "seed_eligible", "source_filename") if k in source}
+                          "source_collection", "seed_eligible", "source_filename", "label_origin", "contact_timing") if k in source}
             rows.append(dict(source_recording=sid, video_sha256=source["video_sha256"],
                              gesture_sha256=source["gesture_sha256"], gestures=gestures,
                              seed_geometry_status="needs_geometry_review" if flagged else "as_proposed",
@@ -293,6 +297,9 @@ class Review:
 
 def server(review, port):
     sources = {str(i): dict(video=s["video"]) for i, s in enumerate(review.sources)}
+    for i, source in enumerate(review.sources):
+        if "native_review_times" in source:
+            sources[str(i)]["times"] = source["native_review_times"]
     frames = NativeFrames(sources)
     path = Path(__file__).with_name("finger_review.html")
     template = Path(__file__).parents[2] / "model1/trick/review.html"
