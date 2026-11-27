@@ -296,11 +296,14 @@ class Review:
 
 
 def server(review, port):
+    from .review_frame_batches import NativeFrameBatches
+
     sources = {str(i): dict(video=s["video"]) for i, s in enumerate(review.sources)}
     for i, source in enumerate(review.sources):
         if "native_review_times" in source:
             sources[str(i)]["times"] = source["native_review_times"]
     frames = NativeFrames(sources)
+    batches = NativeFrameBatches(sources)
     path = Path(__file__).with_name("finger_review.html")
     template = Path(__file__).parents[2] / "model1/trick/review.html"
     style = re.search(r"<style>(.*?)</style>", template.read_text(), re.S).group(1).encode()
@@ -357,11 +360,11 @@ def server(review, port):
                 if route == "/manifest":
                     with review.lock:
                         return self.reply(review.manifest())
-                match = re.fullmatch(r"/(video|times|frame)/(\d+)(?:/(\d+))?", route)
+                match = re.fullmatch(r"/(video|times|frame|frames)/(\d+)(?:/(\d+))?", route)
                 if not match:
                     return self.send_error(404)
                 kind, key, frame = match.groups()
-                if key not in sources or (kind == "frame") != (frame is not None):
+                if key not in sources or (kind in ("frame", "frames")) != (frame is not None):
                     return self.send_error(404)
                 if kind == "video":
                     return self.video(key)
@@ -370,6 +373,8 @@ def server(review, port):
                     source["times"] = video_times(source["video"]).tolist()
                 if kind == "times":
                     return self.reply({"times": source["times"]})
+                if kind == "frames":
+                    return self.reply(batches.batch(key, int(frame)), "application/octet-stream")
                 return self.reply(frames.frame(key, int(frame)), "image/jpeg")
             except (BrokenPipeError, ConnectionResetError):
                 pass
