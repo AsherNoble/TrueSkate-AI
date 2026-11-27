@@ -217,25 +217,39 @@ def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections):
     raise ValueError(f'unable to construct {kind}/{config} after preflight: {dict(rejections)}')
 
 
-def make_schedule(seed, split, parents):
+def make_schedule(seed, split, parents, *, human_percent=20):
     if split not in ('train','validation','test') or any(p['split'] != split for p in parents):
         raise ValueError('parent split mismatch')
+    if human_percent not in (20, 50):
+        raise ValueError('human-derived share must be 20 or 50 percent')
     rng = random.Random(f'pico-training-v2/{split}/{seed}')
     traces = calibration()
     sequences = []
     rejections = Counter()
-    # Exactly 8 procedural and 2 human sequences per recording. Each bank has one
-    # varied-play source. Across five recordings six human slots are varied play,
-    # two are failed routines, and two nominally successful routines.
-    layouts = ['single','dual','finger-spin','dual-spin'] + [choose(rng, CONTACT_MIX) for _ in range(4)]
+    human_count = human_percent // 10
+    layouts = ['single','dual','finger-spin','dual-spin']
+    layouts.extend(choose(rng, CONTACT_MIX) for _ in range(10-human_count-len(layouts)))
     rng.shuffle(layouts)
-    secondary = ('varied','failed','nominal-success','failed','nominal-success')[seed % 5]
-    outcomes = ['varied',secondary]
-    rng.shuffle(outcomes)
-    for band, (left, right) in enumerate(TRAINING_INTERVALS):
-        # Five slots, one longer human routine and four independently drawn random sequences.
-        recipes = [('procedural',x,2000) for x in layouts[band*4:(band+1)*4]]
-        recipes.append(('human-derived',outcomes[band],5000))
+    if human_percent == 20:
+        # Retain the earlier pilot's RNG order, source identities and complete paths.
+        secondary = ('varied','failed','nominal-success','failed','nominal-success')[seed % 5]
+        outcomes = ['varied',secondary]
+        rng.shuffle(outcomes)
+        banks = [[('procedural', layout, 2000) for layout in layouts[i*4:i*4+4]]
+                 + [('human-derived', outcomes[i], 5000)] for i in range(2)]
+    else:
+        # Each band keeps room for a whole routine. Shorter slots take consecutive
+        # complete gestures from one varied recording, retaining their original gaps.
+        routines = ['failed','nominal-success']
+        rng.shuffle(routines)
+        banks = [[('procedural', layout, 2000) for layout in layouts[:2]]
+                 + [('human-derived', routines[0], 5000), ('human-derived', 'varied', 2500),
+                    ('human-derived', 'varied', 2500)],
+                 [('procedural', layout, 2000) for layout in layouts[2:]]
+                 + [('human-derived', routines[1], 5000), ('human-derived', 'varied', 3000)]]
+        rng.shuffle(banks)
+        outcomes = [config for bank in banks for kind, config, _ in bank if kind == 'human-derived']
+    for recipes, (left, right) in zip(banks, TRAINING_INTERVALS):
         rng.shuffle(recipes)
         margin = (right-left-sum(width for _,_,width in recipes))/6
         onset = left+margin
@@ -253,7 +267,7 @@ def make_schedule(seed, split, parents):
     preflight(traces, DURATION_MS)
     return dict(schema=SCHEMA, trajectory_version=timed.VERSION, seed=seed, split=split,
         board_phase_us=BOARD_PHASE_US, duration_ms=DURATION_MS, gestures=traces, sequences=sequences,
-        scheduled_training_intervals_ms=TRAINING_INTERVALS, requested_mix={'procedural':.8,'human-derived':.2},
+        scheduled_training_intervals_ms=TRAINING_INTERVALS, requested_mix={'procedural':(100-human_percent)/100,'human-derived':human_percent/100},
         random_family_weights=FAMILIES, random_layout_weights=CONTACT_MIX, human_variant_weights=VARIANT_MIX,
         requested_human_slots=outcomes, five_seed_human_mix={'varied':.60,'failed':.20,'nominal-success':.20},
         realized_human_sources=[dict(source=s['source_id'],source_class=s['source_class'],outcome=s['source_outcome'],

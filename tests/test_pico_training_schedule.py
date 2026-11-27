@@ -129,3 +129,17 @@ def test_video_copies_and_fragments_share_most_protected_source_split():
     assert all(row['split']=='validation' for row in rows[:3])
     assert len({row['seed_family'] for row in rows[:3]})==1
     assert other['seed_family']!=original['seed_family']
+
+
+def test_half_human_mix_preserves_varied_sources_random_layouts_and_nominal_windows():
+    from collections import Counter
+    plan = sched.make_schedule(0, 'train', parents(), human_percent=50)
+    assert plan == sched.make_schedule(0, 'train', parents(), human_percent=50)
+    assert plan['requested_mix'] == {'human-derived': .5, 'procedural': .5}
+    assert Counter(row['origin'] for row in plan['sequences']) == {'human-derived': 5, 'procedural': 5}
+    human = [row for row in plan['sequences'] if row['origin'] == 'human-derived']
+    assert Counter(row['source_outcome'] for row in human) == {'unrated': 3, 'failed': 1, 'nominal-success': 1}
+    assert {row['layout'] for row in plan['sequences'] if row['origin']=='procedural'} == set(sched.CONTACT_MIX)
+    assert {row['frame_count'] for row in plan['preflight']['nominal_60hz_windows']} == {120,300,600}
+    with pytest.raises(ValueError, match='share'):
+        sched.make_schedule(0, 'train', parents(), human_percent=80)
