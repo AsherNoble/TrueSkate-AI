@@ -93,6 +93,13 @@
       svg {
         pointer-events: none;
       }
+      #screen.backdrop { filter: grayscale(1) brightness(.65); }
+      #targetCue {
+        color: var(--mint);
+        margin: 0;
+        text-align: center;
+        font-weight: 650;
+      }
       #screen[hidden] {
         display: none;
       }
@@ -309,9 +316,11 @@
           <button id="play" aria-keyshortcuts="Space">Play</button>
           <button id="fullPlay">Play full trick</button
           ><button id="loopPlay">Loop selected gesture</button>
+          <button id="pathOnly">Show path only</button>
           <button id="fullscreen">Fullscreen</button
           ><a id="original" target="_blank" rel="noopener">Open original video ↗</a>
         </div>
+        <p id="targetCue"></p>
         <div id="mediaStatus" role="status" aria-live="polite">Loading recording…</div>
         <div id="stage">
           <div id="picture">
@@ -330,13 +339,14 @@
         <div class="transport">
           <button id="back">← Frame</button><button id="forward">Frame →</button>
           <select id="speed" aria-label="Playback speed">
-            <option value=".25">¼ speed</option>
+            <option value=".25" selected>¼ speed</option>
             <option value=".5">½ speed</option>
-            <option value="1" selected>Normal speed</option>
+            <option value="1">Normal speed</option>
           </select>
           <select id="scope" aria-label="Playback range" hidden>
-            <option value="gesture">Loop gesture</option>
-            <option value="all" selected>Whole trick</option>
+            <option value="gesture" selected>Loop gesture</option>
+            <option value="path">Path only</option>
+            <option value="all">Whole trick</option>
           </select>
         </div>
       </section>
@@ -360,7 +370,7 @@
         <div>
           <h2 id="heading">Loading…</h2>
           <p id="explain">
-            The bright path marks the selected gesture. Other active gestures appear in grey.
+            Which finger made the highlighted movement?
           </p>
         </div>
         <div class="roles">
@@ -407,6 +417,7 @@
         wantsPlayback = false,
         mediaSelection = -1,
         displayedVersion = -1,
+        overlapsAnotherContact = false,
         requestedFrame = 0;
       const batchSize = 24;
       const batches = new Map();
@@ -443,52 +454,70 @@
       function draw(t) {
         lastT = t;
         svg.replaceChildren();
-        if (!$('show').checked) return;
-        current().gestures.forEach((x, i) => {
-          let active = t >= x.onset_s && t <= x.release_s;
-          if (i !== g && !active) return;
-          if (!x.points?.length || !x.times_ms?.length) return;
-          const c = i === g ? '#8bffcc' : '#e8edf1',
-            p = x.points,
-            ts = x.times_ms;
-          mark('polyline', {
-            points: p.map((a) => a.map((u) => u * 1000).join(',')).join(' '),
-            fill: 'none',
-            stroke: c,
-            'stroke-width': i === g ? 3 : 2,
-            'stroke-opacity': i === g ? 0.85 : 0.63,
-            'vector-effect': 'non-scaling-stroke',
-          });
-          let dt = Math.max(0, (t - x.onset_s) * 1000),
-            k = 1;
+        const x = gesture(), visible = x.review_visible;
+        const isolated = $('scope').value !== 'all';
+        if (!x.points?.length || !x.times_ms?.length) return;
+        const interval = visible || x;
+        if (!isolated && (!$('show').checked || t < interval.onset_s || t > interval.release_s)) return;
+        const p = x.points, ts = x.times_ms;
+        const fraction = (t - interval.onset_s) / (interval.release_s - interval.onset_s);
+        const dt = Math.max(0, Math.min(1, fraction || 0)) * ts[ts.length - 1];
+        const c = '#8bffcc';
+        mark('polyline', {
+          points: p.map(a => a.map(u => u * 1000).join(',')).join(' '),
+          fill: 'none', stroke: c, 'stroke-width': 3, 'vector-effect': 'non-scaling-stroke',
+        });
+        let pos = p[0];
+        if (p.length > 1) {
+          let k = 1;
           while (k < ts.length - 1 && ts[k] < dt) k++;
-          let u =
-            ts[k] > ts[k - 1] ? Math.min(1, Math.max(0, (dt - ts[k - 1]) / (ts[k] - ts[k - 1]))) : 0;
-          let pos = active && p.length > 1 ? p[k - 1].map((a, j) => a + u * (p[k][j] - a)) : p[0];
-          let x0 = pos[0] * 1000,
-            y = pos[1] * 1000,
-            dy = height > 0 ? ((1000 / height) * width) / 1000 : 1;
-          mark('ellipse', {
-            cx: x0,
-            cy: y,
-            rx: 14,
-            ry: 14 * dy,
-            fill: active ? c : 'none',
-            stroke: c,
-            'stroke-width': 2,
-            'vector-effect': 'non-scaling-stroke',
-          });
+          const f = ts[k] > ts[k - 1] ? Math.max(0, Math.min(1, (dt - ts[k - 1]) / (ts[k] - ts[k - 1]))) : 0;
+          pos = p[k - 1].map((a, j) => a + f * (p[k][j] - a));
+        }
+        mark('ellipse', {
+          cx: pos[0] * 1000, cy: pos[1] * 1000, rx: 14, ry: 14 * width / height,
+          fill: c, stroke: '#173b30', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke',
         });
       }
-      function stamp() {
+      function hasBackdrop() {
+        const mode = $('scope').value;
+        if (mode === 'path') return true;
+        if (mode === 'all' || gesture().review_visible) return false;
+        if (overlapsAnotherContact) return true;
+        if (!times.length) return false;
+        const [first, last] = bounds();
+        return times[first] > gesture().release_s || times[last] < gesture().onset_s;
+      }
+      function stamp(t = times[fi]) {
         if (!times.length) return;
         $('time').value = fi;
-        $('stamp').textContent =
-          'Frame ' + (fi + 1) + ' / ' + times.length + ' · ' + times[fi].toFixed(3) + ' s';
+        if (hasBackdrop()) {
+          const dt = Math.max(0, Math.min(gesture().release_s, t) - gesture().onset_s);
+          $('stamp').textContent = 'Path preview · ' + Math.round(dt * 1000) + ' ms';
+        } else {
+          $('stamp').textContent = 'Frame ' + (fi + 1) + ' / ' + times.length + ' · ' + times[fi].toFixed(3) + ' s';
+        }
       }
       function bounds() {
         if ($('scope').value === 'all') return [0, times.length - 1];
-        return [timeAt(gesture().onset_s - .22), timeAt(gesture().release_s + .26)];
+        const target = gesture().review_visible || gesture();
+        if (Number.isInteger(target.first_frame) && Number.isInteger(target.last_frame))
+          return [target.first_frame, target.last_frame];
+        let first = timeAt(target.onset_s);
+        if (times[first] < target.onset_s) first++;
+        const last = timeAt(target.release_s);
+        if (first <= last && times[last] <= target.release_s) return [first, last];
+        const next = Math.min(first, times.length - 1), previous = Math.max(0, next - 1);
+        const nearest = target.onset_s - times[previous] <= times[next] - target.release_s ? previous : next;
+        return [nearest, nearest];
+      }
+      function status(playing) {
+        if ($('scope').value === 'all') return playing ? 'Playing full recording' : 'Paused';
+        const interval = gesture().review_visible || gesture();
+        const [first, last] = bounds();
+        if (times[first] > interval.release_s || times[last] < interval.onset_s)
+          return 'Gesture falls between recorded frames · nearest still';
+        return playing ? 'Looping gesture ' + (g + 1) : 'Paused · press Space to play';
       }
       function stop() {
         wantsPlayback = false;
@@ -537,33 +566,39 @@
         return batch.ready;
       }
       async function paint(index, ticket, exact = false) {
-        const source = s;
-        const originalFrame = '/frame/' + source + '/' + index;
-        let url = originalFrame;
-        if (!exact) {
-          try { url = (await frameBatch(index))[index % batchSize]; }
-          catch { if (ticket !== playbackRequest) return; }
-        }
-        if (ticket !== playbackRequest) return;
-        const image = new Image();
-        image.id = 'screen';
-        image.alt = 'Original gameplay frame';
-        image.src = url;
-        try { await image.decode(); }
-        catch (error) {
+        const backdrop = hasBackdrop();
+        const source = s, imageIndex = backdrop ? bounds()[0] : index;
+        const key = source + '/' + imageIndex;
+        const originalFrame = '/frame/' + key;
+        if (!backdrop || $('screen').dataset.backdropKey !== key) {
+          let url = originalFrame;
+          if (!exact && !backdrop) {
+            try { url = (await frameBatch(index))[index % batchSize]; }
+            catch { if (ticket !== playbackRequest) return; }
+          }
           if (ticket !== playbackRequest) return;
-          if (url === originalFrame) throw error;
-          image.src = originalFrame;
-          await image.decode();
+          const image = new Image();
+          image.id = 'screen';
+          image.alt = 'Original gameplay frame';
+          image.src = url;
+          try { await image.decode(); }
+          catch (error) {
+            if (ticket !== playbackRequest) return;
+            if (url === originalFrame) throw error;
+            image.src = originalFrame;
+            await image.decode();
+          }
+          if (ticket !== playbackRequest) return;
+          image.dataset.backdropKey = backdrop ? key : '';
+          image.classList.toggle('backdrop', backdrop);
+          $('screen').replaceWith(image);
+          if (width * image.naturalHeight !== height * image.naturalWidth) {
+            width = image.naturalWidth;
+            height = image.naturalHeight;
+            size();
+          }
         }
-        if (ticket !== playbackRequest) return;
-        $('screen').replaceWith(image);
         displayedVersion = version;
-        if (width * image.naturalHeight !== height * image.naturalWidth) {
-          width = image.naturalWidth;
-          height = image.naturalHeight;
-          size();
-        }
         fi = requestedFrame = index;
         stamp();
         draw(times[index]);
@@ -577,35 +612,45 @@
       async function native(index) {
         if (!times.length) return;
         stop();
-        requestedFrame = Math.max(0, Math.min(times.length - 1, index));
+        const [first, last] = bounds();
+        requestedFrame = Math.max(first, Math.min(last, index));
         const ticket = playbackRequest;
         try {
           await paint(requestedFrame, ticket, true);
-          if (ticket === playbackRequest) $('mediaStatus').textContent = 'Paused · press Space to play';
+          if (ticket === playbackRequest) $('mediaStatus').textContent = status(false);
         } catch (error) { reportFrameError(error, ticket); }
       }
       async function runFrames(index, ticket) {
         const [first, last] = bounds();
         const frameDuration = last > first ? times[last] - times[last - 1] : 1 / 60;
-        const end = times[last] + frameDuration;
-        const length = end - times[first];
+        const path = hasBackdrop();
+        const interval = gesture().review_visible || gesture();
+        const start = path ? interval.onset_s : times[first];
+        const end = path ? interval.release_s : times[last] + frameDuration;
+        const length = end - start;
         try {
           await paint(index, ticket);
           if (ticket !== playbackRequest) return;
-          let clock = performance.now(), t = times[index];
-          $('mediaStatus').textContent = $('scope').value === 'all' ? 'Playing full recording' : 'Looping selected gesture';
+          if (!(length > 0)) {
+            stop();
+            $('mediaStatus').textContent = status(false);
+            return;
+          }
+          let clock = performance.now(), t = Math.max(start, Math.min(end, times[index]));
+          $('mediaStatus').textContent = status(true);
           while (ticket === playbackRequest) {
             const now = await new Promise(requestAnimationFrame);
             if (ticket !== playbackRequest) return;
             // Keep the last painted frame visible while a new chunk decodes.
             t += Math.min(100, now - clock) * Number($('speed').value) / 1000;
             clock = now;
-            if (t >= end) t = times[first] + (t - times[first]) % length;
+            if (t >= end) t = start + (t - start) % length;
             const next = Math.max(first, Math.min(last, timeAt(t)));
             if (next !== fi) await paint(next, ticket);
             if (ticket !== playbackRequest) return;
+            if (path) { stamp(t); draw(t); }
             const following = (Math.floor(next / batchSize) + 1) * batchSize;
-            if (following < times.length && following <= last && following - next <= 12) {
+            if (!hasBackdrop() && following < times.length && following <= last && following - next <= 12) {
               frameBatch(following).catch(() => {});
             }
           }
@@ -615,7 +660,7 @@
         if (closed || !data) return;
         if (wantsPlayback && !restart) {
           stop();
-          $('mediaStatus').textContent = 'Paused';
+          $('mediaStatus').textContent = times.length ? status(false) : 'Paused';
           return;
         }
         wantsPlayback = true;
@@ -701,14 +746,16 @@
           review_exclusion: 'outside usable geometry',
         };
         const r = src.decisions?.[g];
+        const target = gesture();
+        const mode = $('scope').value === 'all' ? 'Full recording' : hasBackdrop() ? 'Reconstructed path on a still' : 'Original footage';
+        $('targetCue').textContent = 'Label gesture ' + (g + 1) + ' · ' + mode;
         $('source').replaceChildren();
         data.sources.forEach((x, i) => {
           if (inQueue(x) && (!filtered || ids.has(i))) $('source').add(new Option(x.id, i));
         });
         $('source').value = s;
         $('explain').textContent =
-          r?.reason ||
-          'The bright path marks the selected gesture. Other active gestures appear in grey.';
+          target.review_visible?.description || r?.reason || 'Which finger made the highlighted movement?';
         const group = groupFor(src, g);
         $('meta').textContent = [
           src.source_filename,
@@ -742,7 +789,8 @@
             role = document.createElement('span');
           n.textContent = i + 1;
           duration.className = 'duration';
-          duration.textContent = x.onset_s.toFixed(2) + ' – ' + x.release_s.toFixed(2) + ' s';
+          const interval = x.review_visible || x;
+          duration.textContent = interval.onset_s.toFixed(2) + ' – ' + interval.release_s.toFixed(2) + (x.review_visible ? ' s · visible' : ' s · estimate');
           role.textContent = roles[i]
             ? names[roles[i]] + ' · ' + (how[state.role_sources[src.id]?.[i]] || '')
             : 'Unassigned';
@@ -770,9 +818,13 @@
         const my = ++version;
         s = nextS;
         g = nextG;
+        const target = gesture();
+        overlapsAnotherContact = current().gestures.some((x, i) =>
+          i !== g && x.release_s > target.onset_s && x.onset_s < target.release_s);
+        if (changed) times = [];
+        setScope('gesture');
         panel();
         if (changed) {
-          times = [];
           fi = requestedFrame = 0;
           mediaSelection = s;
           clearBatches();
@@ -797,14 +849,16 @@
             if (my !== version) return;
             if (!response.ok || !value.times?.length) throw Error(value.error || 'No frame times');
             times = value.times;
-            $('time').max = times.length - 1;
+            panel();
             $('time').disabled = $('back').disabled = $('forward').disabled = false;
           }
-          const first = bounds()[0];
+          const [first, last] = bounds();
+          $('time').min = first;
+          $('time').max = last;
           if (wantsPlayback) play(true);
           else {
             await native(first);
-            if (my === version && !wantsPlayback) frameBatch(first).catch(() => {});
+            if (my === version && !wantsPlayback && !hasBackdrop()) frameBatch(first).catch(() => {});
           }
         } catch (error) {
           if (my === version) reportFrameError(error, playbackRequest);
@@ -927,12 +981,28 @@
       $('play').onclick = () => play();
       $('picture').onclick = () => play();
       $('time').oninput = () => native(Number($('time').value));
-      function chooseRange(mode) {
+      const speeds = {gesture: '.25', path: '.25', all: '1'};
+      function setScope(mode) {
+        speeds[$('scope').value] = $('speed').value;
         $('scope').value = mode;
+        $('speed').value = speeds[mode];
+        $('show').disabled = mode !== 'all';
+        if (mode !== 'all') $('show').checked = true;
         $('fullPlay').setAttribute('aria-pressed', mode === 'all');
         $('loopPlay').setAttribute('aria-pressed', mode === 'gesture');
+        $('pathOnly').setAttribute('aria-pressed', mode === 'path');
+      }
+      function chooseRange(mode) {
+        setScope(mode);
+        panel();
+        if (times.length) {
+          const [first, last] = bounds();
+          $('time').min = first;
+          $('time').max = last;
+        }
         play(true);
       }
+      $('pathOnly').onclick = () => chooseRange('path');
       $('fullPlay').onclick = () => chooseRange('all');
       $('loopPlay').onclick = () => chooseRange('gesture');
       $('fullscreen').onclick = () =>
@@ -1021,10 +1091,6 @@
           const id = params.get('source'),
             which = Number(params.get('gesture')) - 1,
             direct = data.sources.findIndex((x) => x.id === id && inQueue(x));
-          if ($('queue').value === 'pilot' || (direct >= 0 && which >= 0)) {
-            $('scope').value = 'gesture';
-            $('loopPlay').setAttribute('aria-pressed', 'true');
-          } else $('fullPlay').setAttribute('aria-pressed', 'true');
           if (
             direct >= 0 &&
             Number.isInteger(which) &&
