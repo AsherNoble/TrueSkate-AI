@@ -82,8 +82,7 @@
         transform: translate(-50%, -50%);
         aspect-ratio: 414/896;
       }
-      video,
-      #still,
+      #screen,
       svg {
         width: 100%;
         height: 100%;
@@ -94,7 +93,7 @@
       svg {
         pointer-events: none;
       }
-      #still[hidden] {
+      #screen[hidden] {
         display: none;
       }
       #studio input[type='range'] {
@@ -307,6 +306,7 @@
     <main>
       <section id="studio">
         <div class="videoActions">
+          <button id="play" aria-keyshortcuts="Space">Play</button>
           <button id="fullPlay">Play full trick</button
           ><button id="loopPlay">Loop selected gesture</button>
           <button id="fullscreen">Fullscreen</button
@@ -315,8 +315,7 @@
         <div id="mediaStatus" role="status" aria-live="polite">Loading recording…</div>
         <div id="stage">
           <div id="picture">
-            <video id="video" preload="auto" muted playsinline></video
-            ><img id="still" alt="Original video frame" hidden /><svg
+            <img id="screen" alt="Original gameplay frame" hidden /><svg
               id="overlay"
               viewBox="0 0 1000 1000"
               preserveAspectRatio="none"
@@ -329,8 +328,7 @@
         </div>
         <input type="range" id="time" aria-label="Native video frame" min="0" max="0" value="0" />
         <div class="transport">
-          <button id="back">← Frame</button><button id="play">Play</button
-          ><button id="forward">Frame →</button>
+          <button id="back">← Frame</button><button id="forward">Frame →</button>
           <select id="speed" aria-label="Playback speed">
             <option value=".25">¼ speed</option>
             <option value=".5">½ speed</option>
@@ -348,6 +346,7 @@
             <option value="pilot">Pilot capture excerpts</option>
             <option value="varied_play">Varied play · full library</option>
             <option value="kickflip_routine">Three-push kickflips</option>
+            <option value="historical_trick">Historical tricks</option>
           </select></label
         >
         <label id="filterControl" hidden
@@ -390,8 +389,6 @@
     <script>
       'use strict';
       const $ = (id) => document.getElementById(id),
-        v = $('video'),
-        img = $('still'),
         svg = $('overlay');
       const names = { index: 'Index', middle: 'Middle', unsure: 'Unsure', invalid: 'Bad detection' };
       let data,
@@ -406,11 +403,13 @@
         lastT = 0,
         width = 414,
         height = 896,
-        requestFrame = 0,
         playbackRequest = 0,
         wantsPlayback = false,
         mediaSelection = -1,
-        initialSeek = null;
+        displayedVersion = -1,
+        requestedFrame = 0;
+      const batchSize = 24;
+      const batches = new Map();
       const current = () => data.sources[s],
         assigned = () => state.roles[current().id] || {},
         gesture = () => current().gestures[g];
@@ -488,148 +487,146 @@
           'Frame ' + (fi + 1) + ' / ' + times.length + ' · ' + times[fi].toFixed(3) + ' s';
       }
       function bounds() {
-        const x = gesture(),
-          start = times[0] ?? 0,
-          end = Number.isFinite(v.duration) ? v.duration : (times.at(-1) ?? Infinity);
-        return $('scope').value === 'all'
-          ? [start, end]
-          : [Math.max(start, x.onset_s - 0.22), Math.min(end, x.release_s + 0.26)];
-      }
-      function clearFrameCallback() {
-        if (requestFrame && v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(requestFrame);
-        requestFrame = 0;
+        if ($('scope').value === 'all') return [0, times.length - 1];
+        return [timeAt(gesture().onset_s - .22), timeAt(gesture().release_s + .26)];
       }
       function stop() {
         wantsPlayback = false;
-        initialSeek = null;
         ++playbackRequest;
-        clearFrameCallback();
-        v.pause();
         $('play').textContent = 'Play';
       }
-      function native(index) {
-        if (!times.length) {
-          $('mediaStatus').textContent = 'Loading original frame times…';
-          return;
-        }
-        stop();
-        fi = Math.max(0, Math.min(times.length - 1, index));
-        img.src = '/frame/' + s + '/' + fi;
-        img.hidden = false;
-        draw(times[fi]);
-        stamp();
-        $('mediaStatus').textContent = 'Paused on original frame';
+      function discard(batch) {
+        batch.controller.abort();
+        batch.urls.forEach(url => URL.revokeObjectURL(url));
       }
-      function live(t) {
-        if (v.paused || !wantsPlayback) return;
-        const [lo, hi] = bounds();
-        if ($('scope').value === 'gesture' && t >= hi) {
-          v.currentTime = lo;
-          t = lo;
-        }
-        if (times.length) {
-          fi = timeAt(t);
-          stamp();
-        } else {
-          $('stamp').textContent = t.toFixed(3) + ' s · locating native frames';
-        }
-        draw(t);
+      function clearBatches() {
+        for (const batch of batches.values()) discard(batch);
+        batches.clear();
       }
-      function animate(ticket) {
-        if (!v.requestVideoFrameCallback || ticket !== playbackRequest || !wantsPlayback) return;
-        requestFrame = v.requestVideoFrameCallback((_, f) => {
-          if (ticket !== playbackRequest) return;
-          live(f.mediaTime);
-          animate(ticket);
+      function frameBatch(index) {
+        const start = index - index % batchSize;
+        let batch = batches.get(start);
+        if (batch) return batch.ready;
+        if (batches.size >= 6) {
+          const [oldest, expired] = batches.entries().next().value;
+          batches.delete(oldest);
+          discard(expired);
+        }
+        batch = {controller: new AbortController(), urls: []};
+        batches.set(start, batch);
+        const expected = Math.min(batchSize, times.length - start);
+        batch.ready = (async () => {
+          const response = await fetch('/frames/' + s + '/' + start, {signal: batch.controller.signal});
+          if (!response.ok) throw Error('Frame batch unavailable');
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          const lengths = new DataView(bytes.buffer);
+          for (let offset = 0; offset < bytes.length;) {
+            const length = lengths.getUint32(offset);
+            offset += 4;
+            if (!length || offset + length > bytes.length) throw Error('Incomplete frame batch');
+            batch.urls.push(URL.createObjectURL(new Blob([bytes.subarray(offset, offset + length)], {type:'image/jpeg'})));
+            offset += length;
+          }
+          if (batch.urls.length !== expected) throw Error('Frame count mismatch');
+          return batch.urls;
+        })().catch(error => {
+          if (batches.get(start) === batch) batches.delete(start);
+          discard(batch);
+          throw error;
         });
+        return batch.ready;
       }
-      v.ontimeupdate = () => {
-        if (!v.requestVideoFrameCallback) live(v.currentTime);
-      };
-      function startMedia() {
-        if (closed || !wantsPlayback || mediaSelection !== s || v.readyState < 1) return;
-        const ticket = ++playbackRequest;
-        clearFrameCallback();
-        const [lo, hi] = bounds();
-        if (initialSeek !== null) {
-          const t = initialSeek === 'start' ? lo : initialSeek;
-          v.currentTime = Math.min(hi, Math.max(lo, t));
-          initialSeek = null;
+      async function paint(index, ticket, exact = false) {
+        const source = s;
+        const originalFrame = '/frame/' + source + '/' + index;
+        let url = originalFrame;
+        if (!exact) {
+          try { url = (await frameBatch(index))[index % batchSize]; }
+          catch { if (ticket !== playbackRequest) return; }
         }
-        v.playbackRate = Number($('speed').value);
-        $('mediaStatus').textContent = 'Starting ' + current().id + '…';
-        v.play()
-          .then(() => {
-            if (ticket !== playbackRequest || !wantsPlayback) return;
-            img.hidden = true;
-            v.style.visibility = 'visible';
-            $('play').textContent = 'Pause';
-            $('mediaStatus').textContent =
-              $('scope').value === 'all' ? 'Playing full recording' : 'Looping selected gesture';
-            animate(ticket);
-          })
-          .catch((error) => {
-            if (ticket !== playbackRequest || error.name === 'AbortError') return;
-            stop();
-            $('mediaStatus').textContent =
-              'Playback unavailable. Open the original video or step through frames.';
-            if (times.length) {
-              fi = timeAt(gesture().onset_s);
-              img.src = '/frame/' + s + '/' + fi;
-              img.hidden = false;
-              stamp();
-              draw(times[fi]);
+        if (ticket !== playbackRequest) return;
+        const image = new Image();
+        image.id = 'screen';
+        image.alt = 'Original gameplay frame';
+        image.src = url;
+        try { await image.decode(); }
+        catch (error) {
+          if (ticket !== playbackRequest) return;
+          if (url === originalFrame) throw error;
+          image.src = originalFrame;
+          await image.decode();
+        }
+        if (ticket !== playbackRequest) return;
+        $('screen').replaceWith(image);
+        displayedVersion = version;
+        if (width * image.naturalHeight !== height * image.naturalWidth) {
+          width = image.naturalWidth;
+          height = image.naturalHeight;
+          size();
+        }
+        fi = requestedFrame = index;
+        stamp();
+        draw(times[index]);
+      }
+      function reportFrameError(error, ticket) {
+        if (ticket !== playbackRequest) return;
+        stop();
+        $('mediaStatus').textContent = 'Frame unavailable. Retry Play or open the original video.';
+        msg(error.message, true);
+      }
+      async function native(index) {
+        if (!times.length) return;
+        stop();
+        requestedFrame = Math.max(0, Math.min(times.length - 1, index));
+        const ticket = playbackRequest;
+        try {
+          await paint(requestedFrame, ticket, true);
+          if (ticket === playbackRequest) $('mediaStatus').textContent = 'Paused · press Space to play';
+        } catch (error) { reportFrameError(error, ticket); }
+      }
+      async function runFrames(index, ticket) {
+        const [first, last] = bounds();
+        const frameDuration = last > first ? times[last] - times[last - 1] : 1 / 60;
+        const end = times[last] + frameDuration;
+        const length = end - times[first];
+        try {
+          await paint(index, ticket);
+          if (ticket !== playbackRequest) return;
+          let clock = performance.now(), t = times[index];
+          $('mediaStatus').textContent = $('scope').value === 'all' ? 'Playing full recording' : 'Looping selected gesture';
+          while (ticket === playbackRequest) {
+            const now = await new Promise(requestAnimationFrame);
+            if (ticket !== playbackRequest) return;
+            // Keep the last painted frame visible while a new chunk decodes.
+            t += Math.min(100, now - clock) * Number($('speed').value) / 1000;
+            clock = now;
+            if (t >= end) t = times[first] + (t - times[first]) % length;
+            const next = Math.max(first, Math.min(last, timeAt(t)));
+            if (next !== fi) await paint(next, ticket);
+            if (ticket !== playbackRequest) return;
+            const following = (Math.floor(next / batchSize) + 1) * batchSize;
+            if (following < times.length && following <= last && following - next <= 12) {
+              frameBatch(following).catch(() => {});
             }
-          });
+          }
+        } catch (error) { reportFrameError(error, ticket); }
       }
       function play(restart = false) {
         if (closed || !data) return;
-        if (!restart && wantsPlayback && !v.paused && v.readyState >= 2) {
-          if (times.length) native(timeAt(v.currentTime));
-          else {
-            stop();
-            $('mediaStatus').textContent = 'Paused';
-          }
+        if (wantsPlayback && !restart) {
+          stop();
+          $('mediaStatus').textContent = 'Paused';
           return;
         }
         wantsPlayback = true;
-        if (restart) initialSeek = 'start';
-        else if (!img.hidden && times.length) initialSeek = times[fi];
-        $('play').textContent = 'Play';
-        $('mediaStatus').textContent = 'Loading ' + current().id + ' for playback…';
-        startMedia();
+        const ticket = ++playbackRequest;
+        $('play').textContent = 'Pause';
+        $('mediaStatus').textContent = 'Loading frames…';
+        if (times.length) {
+          const [first, last] = bounds();
+          runFrames(restart || fi < first || fi > last ? first : fi, ticket);
+        }
       }
-      v.onended = () => {
-        if (!closed && wantsPlayback) play(true);
-      };
-      v.onwaiting = () => {
-        if (wantsPlayback) $('mediaStatus').textContent = 'Buffering ' + current().id + '…';
-      };
-      v.onplaying = () => {
-        if (wantsPlayback)
-          $('mediaStatus').textContent =
-            $('scope').value === 'all' ? 'Playing full recording' : 'Looping selected gesture';
-      };
-      v.onerror = () => {
-        if (v.currentSrc && v.error)
-          $('mediaStatus').textContent =
-            'Video decode failed. Open original video or use native frame stepping.';
-      };
-      v.onloadedmetadata = () => {
-        if (v.videoWidth) {
-          width = v.videoWidth;
-          height = v.videoHeight;
-          size();
-        }
-        if (wantsPlayback) startMedia();
-      };
-      img.onload = () => {
-        if (img.naturalWidth) {
-          width = img.naturalWidth;
-          height = img.naturalHeight;
-          size();
-        }
-      };
       function previousPattern() {
         for (let i = s - 1; i >= 0; i--) {
           let x = data.sources[i],
@@ -767,6 +764,7 @@
       }
       async function choose(nextS, nextG) {
         if (busy || closed) return;
+        const resume = wantsPlayback;
         stop();
         const changed = mediaSelection !== nextS || !times.length;
         const my = ++version;
@@ -775,40 +773,41 @@
         panel();
         if (changed) {
           times = [];
-          fi = 0;
+          fi = requestedFrame = 0;
           mediaSelection = s;
-          img.hidden = true;
-          img.removeAttribute('src');
+          clearBatches();
+          $('screen').hidden = true;
           svg.replaceChildren();
-          v.style.visibility = 'hidden';
           $('stamp').textContent = 'Loading ' + current().id + '…';
           $('time').value = 0;
-          $('time').disabled = true;
-          $('back').disabled = true;
-          $('forward').disabled = true;
+          $('time').disabled = $('back').disabled = $('forward').disabled = true;
           $('original').href = '/video/' + s;
-          v.src = '/video/' + s;
-          v.load();
         }
-        // Playback starts as soon as media metadata is ready. ffprobe may finish later.
-        play(true);
-        if (changed) {
-          try {
+        const page = new URL(location.href);
+        page.searchParams.set('source', current().id);
+        page.searchParams.set('gesture', String(g + 1));
+        history.replaceState(null, '', page);
+        wantsPlayback = resume;
+        $('play').textContent = resume ? 'Pause' : 'Play';
+        $('mediaStatus').textContent = 'Loading frames…';
+        try {
+          if (changed) {
             const response = await fetch('/times/' + s);
             const value = await response.json();
             if (my !== version) return;
-            if (!response.ok) throw Error(value.error);
+            if (!response.ok || !value.times?.length) throw Error(value.error || 'No frame times');
             times = value.times;
             $('time').max = times.length - 1;
-            $('time').disabled = false;
-            $('back').disabled = false;
-            $('forward').disabled = false;
-            fi = timeAt(v.currentTime);
-            stamp();
-            if (!wantsPlayback) native(fi);
-          } catch (error) {
-            if (my === version) msg('Exact frame stepping unavailable: ' + error.message, true);
+            $('time').disabled = $('back').disabled = $('forward').disabled = false;
           }
+          const first = bounds()[0];
+          if (wantsPlayback) play(true);
+          else {
+            await native(first);
+            if (my === version && !wantsPlayback) frameBatch(first).catch(() => {});
+          }
+        } catch (error) {
+          if (my === version) reportFrameError(error, playbackRequest);
         }
       }
       function move(delta) {
@@ -859,6 +858,10 @@
         }
       }
       async function assign(role) {
+        if (displayedVersion !== version) {
+          msg('Wait for the selected gesture to appear before assigning a finger.');
+          return;
+        }
         if ($('pendingOnly').checked && !pendingRows().length) return;
         let from = g + 1;
         if (await post('edit', { source: current().id, index: g, role })) {
@@ -917,15 +920,13 @@
         let j = orderedGestures(data.sources[i]).find((j) => !(j in roles)) ?? 0;
         choose(i, Math.max(j, 0));
       };
-      $('back').onclick = () => native(fi - 1);
-      $('forward').onclick = () => native(fi + 1);
+      $('back').onclick = () => native(requestedFrame - 1);
+      $('forward').onclick = () => native(requestedFrame + 1);
       $('previous').onclick = () => move(-1);
       $('next').onclick = () => move(1);
       $('play').onclick = () => play();
+      $('picture').onclick = () => play();
       $('time').oninput = () => native(Number($('time').value));
-      $('speed').onchange = () => {
-        v.playbackRate = Number($('speed').value);
-      };
       function chooseRange(mode) {
         $('scope').value = mode;
         $('fullPlay').setAttribute('aria-pressed', mode === 'all');
@@ -949,10 +950,15 @@
           e.ctrlKey ||
           e.metaKey ||
           e.altKey ||
-          e.repeat ||
-          ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)
-        )
+          e.target.isContentEditable ||
+          e.target.matches?.('textarea, input:not([type="range"]):not([type="checkbox"])')
+        ) return;
+        if (e.code === 'Space' || e.key === ' ') {
+          e.preventDefault();
+          if (!e.repeat) play();
           return;
+        }
+        if (e.repeat || ['INPUT', 'SELECT'].includes(e.target.tagName)) return;
         let key = e.key.toLowerCase();
         const keys = {
           i: () => assign('index'),
@@ -962,9 +968,8 @@
           z: () => $('undo').click(),
           '[': () => move(-1),
           ']': () => move(1),
-          ' ': () => play(),
-          arrowleft: () => native(fi - (e.shiftKey ? 10 : 1)),
-          arrowright: () => native(fi + (e.shiftKey ? 10 : 1)),
+          arrowleft: () => native(requestedFrame - (e.shiftKey ? 10 : 1)),
+          arrowright: () => native(requestedFrame + (e.shiftKey ? 10 : 1)),
         };
         if (keys[key]) {
           e.preventDefault();
@@ -978,7 +983,7 @@
           const params = new URLSearchParams(location.search),
             hasVaried = data.sources.some((x) => x.source_class === 'varied_play');
           const hasPilot = data.sources.some((x) => pilotSelection(x).length);
-          const queues = { varied: 'varied_play', kickflip: 'kickflip_routine', pilot: 'pilot' };
+          const queues = { varied: 'varied_play', kickflip: 'kickflip_routine', pilot: 'pilot', historical: 'historical_trick' };
           $('queue').value =
             queues[params.get('queue')] ||
             (params.has('view')
@@ -989,6 +994,7 @@
                   ? 'varied_play'
                   : 'kickflip_routine');
           $('queue').querySelector('[value=varied_play]').disabled = !hasVaried;
+          $('queue').querySelector('[value=historical_trick]').disabled = !data.sources.some(x => x.source_class === 'historical_trick');
           $('queue').querySelector('[value=pilot]').disabled = !hasPilot;
           if ($('queue').value === 'pilot' && !hasPilot)
             $('queue').value = hasVaried ? 'varied_play' : 'kickflip_routine';
@@ -1015,7 +1021,7 @@
           const id = params.get('source'),
             which = Number(params.get('gesture')) - 1,
             direct = data.sources.findIndex((x) => x.id === id && inQueue(x));
-          if ($('queue').value === 'pilot') {
+          if ($('queue').value === 'pilot' || (direct >= 0 && which >= 0)) {
             $('scope').value = 'gesture';
             $('loopPlay').setAttribute('aria-pressed', 'true');
           } else $('fullPlay').setAttribute('aria-pressed', 'true');
