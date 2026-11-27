@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-27 — The Mac clips source paths before they reach XR2 (PATH-SAMPLING-20261127)
+
+- **Ran** reconstructed archived Pico submissions, checked two earlier operator-audited clips, swept 1,000 placements of the 60 Hz grid and compared alternative encoders offline.
+- **Result** the measured 78 ms reference flick retained 64.1% of its travel and reached XR2 as 66 ms. In two Workshop schedules, preserving timestamped vertices at 2 ms reduced contacts with same-time position error over 2% from 62/99 to 5/99. All stored endpoints and bends were represented.
+- **Decision** implement versioned timed paths, verify delivery with the XR2 touch logger, then compare matched Workshop landings. Keep old execution labels and the video clock correction independent. [Study and plan](experiments/PATH-SAMPLING-20261127.md)
+
 ## 2026-11-27 — XR2 logs the Pico finger on the phone clock (INPUT-TIMELINE-20261127)
 
 - **Ran** one native 28.965 s UIKit recording on XR2 after renewing the helper's Personal Team profile. Measured independent clock exchanges, eight taps, eight sweeps and four reference flicks.
@@ -345,10 +351,3 @@ them. Link a record only when one exists. Current state lives in
   false alarms in 157.5 s of no-touch footage; B had none. B rejected 12/60 mid
   markers (post-hoc cause: early upper-corner triggers). The blind 132-item
   viewer is ready. [Record](experiments/M1-DIE5-COMPARE-20260925.md).
-
-## 2026-09-25 — Five-touch die calibration pilot
-
-- Twelve markers across three bounded XR2 recordings lit all five requested
-  positions on the same first-visible frame. The single-centre detector also
-  succeeded in this stationary scene, so no improvement or calibration change
-  is claimed. [Record](experiments/M1-DIE5-20260925.md).
