@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""One isolated native XR2 recording for a preflighted timed training schedule."""
+import argparse
+import base64
+from collections import Counter
+import fcntl
+from fractions import Fraction
+import gc
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+
+from bench_pico_disarmed_link import run as check_board
+from collect_pico_gestures import start_recording, verify_gameplay, verify_workshop
+from play_pico_kickflip import run as play
+from record_pico_kickflips import GAME, RUNNER, http
+from xr2_timed_paths.run_comparison import connection
+from xr2_touch_timeline.capture_utils import ForegroundPort, event_logger
+from trueskate_ai.collection import pico_training_schedule as sched
+
+OPS = Path(__file__).resolve().parent
+
+
+def save(path, data):
+    staged = path.with_suffix(path.suffix + '.partial')
+    with staged.open('w') as f:
+        json.dump(data, f, allow_nan=False)
+        f.write('\n')
+        f.flush()
+        os.fsync(f.fileno())
+    staged.replace(path)
+
+
+def load(path):
+    return json.loads(path.read_text())
+
+
+def file_hash(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def verify_plan(plan):
+    if (plan.get('schema') != sched.SCHEMA or plan.get('trajectory_version') != sched.timed.VERSION
+            or plan.get('board_phase_us') != sched.BOARD_PHASE_US or
+            plan.get('duration_ms') != sched.DURATION_MS or plan['split'] not in ('train','validation','test')):
+        raise ValueError('unsupported timed native capture manifest')
+    paths = plan['gestures']
+    if not paths or len({g['gesture_id'] for g in paths}) != len(paths):
+        raise ValueError('missing or duplicate gesture identities')
+    if (min(g['onset_ms'] for g in paths) < 0 or max(map(sched.end_ms, paths)) > plan['duration_ms']
+            or Counter(s['origin'] for s in plan['sequences']) != {'procedural':8,'human-derived':2}):
+        raise ValueError('plan duration or sequence mix invalid')
+    clock = sorted((g for g in paths if g['purpose'] != 'training'), key=lambda g:g['onset_ms'])
+    if clock != sched.calibration():
+        raise ValueError('wrong sweep identities or holdouts')
+    training = {g['gesture_id']:g for g in paths if g['purpose'] == 'training'}
+    used = []
+    for sequence in plan['sequences']:
+        if sequence['origin'] == 'human-derived' and sequence['split'] != plan['split']:
+            raise ValueError('human source split leakage')
+        for gid in sequence['gesture_ids']:
+            if training[gid]['sequence_id'] != sequence['sequence_id']:
+                raise ValueError('inconsistent gesture-to-sequence assignment')
+            used.append(gid)
+    if Counter(used) != Counter(training.keys()):
+        raise ValueError('unaccounted for training contacts')
+    sched.preflight(paths, plan['duration_ms'])
+    return sched.forecast_windows(paths)
+
+
+def native_timeline(movie, ffprobe):
+    """Decode every video frame; retain its integer native presentation timestamp."""
+    result = subprocess.run([ffprobe, '-v','error','-err_detect','explode','-select_streams','v:0',
+        '-show_frames','-show_streams','-show_entries',
+        'frame=pts,best_effort_timestamp,width,height:stream=time_base,nb_frames,width,height',
+        '-of','json',str(movie)], check=True, capture_output=True, text=True, timeout=120)
+    if result.stderr.strip():
+        raise ValueError('native decoder reported a damaged frame')
+    meta = json.loads(result.stdout)
+    stream, = meta['streams']
+    frames = meta['frames']
+    if not frames or len(frames) < 2 or (
+            stream.get('nb_frames') not in (None,'N/A','0') and len(frames) != int(stream['nb_frames'])):
+        raise ValueError('native decoded frame count differs from header')
+    ticks = [int(row['pts']) for row in frames]
+    if any(a >= b for a,b in zip(ticks,ticks[1:])) or any(
+            frame['width'] != stream['width'] or frame['height'] != stream['height'] for frame in frames):
+        raise ValueError('native PTS or dimensions changed')
+    scale = Fraction(stream['time_base'])
+    pts = [float(t*scale) for t in ticks]
+    if scale <= 0:
+        raise ValueError('invalid movie clock time base')
+    return dict(width=stream['width'],height=stream['height'],time_base=str(scale),pts=ticks), pts
+
+
+def validate_duration(pts, min_seconds):
+    duration = pts[-1]-pts[0]
+    if not min_seconds <= duration <= 60 or len(pts) < .95*60*duration:
+        raise ValueError(f'native clip duration or frame count failed: {duration:.3f}s/{len(pts)}')
+    return dict(frames=len(pts), duration_s=duration, max_frame_gap_s=max(b-a for a,b in zip(pts,pts[1:])))
+
+
+def validate_scene(image, park_reference, park, deck_reference, deck):
+    # The existing distributed scenery matcher is valid for any operator-identified
+    # reference in the same saved camera view. The supplied park gives its provenance.
+    park_proof = dict(verify_workshop(image, park_reference),park=park)
+    deck_proof = dict(id=deck or 'unidentified', screenshot_sha256=file_hash(image))
+    if deck_reference:
+        import cv2
+        import numpy as np
+        def patch(path):
+            frame = cv2.resize(cv2.imread(str(path)), (414,896))
+            # Central face of the griptape on the settled portrait view.
+            return frame[443:550,197:217].astype('float32')
+        a,b = patch(image),patch(deck_reference)
+        score = float(np.abs(a-b).mean())
+        if score > 12:
+            raise ValueError('visible deck differs from the supplied deck reference')
+        deck_proof.update(reference_sha256=file_hash(deck_reference), grip_mean_abs_colour_error=score,
+                          evidence='operator-identified reference and visible grip comparison')
+    else:
+        deck_proof['evidence']='screenshot only; deck identity unassigned'
+    return dict(park=park_proof,deck=deck_proof)
+
+
+def finish_recording(out, phone, service, ffprobe, minimum_seconds, event):
+    """Stop/reconcile the exact owned recording and keep a verified export before deletion."""
+    record = load(out/'recording.json')
+    uid = str(uuid.UUID(record['uuid'])).upper()
+    active = http(phone+'/wda/video')['value']
+    if active is not None:
+        if str(uuid.UUID(active['uuid'])).upper() != uid:
+            raise ValueError('a different recording is active; check saved UUID before recovery')
+        try:
+            stopped = http(phone+'/wda/video/stop',{},timeout=75)['value']
+        except Exception:
+            if http(phone+'/wda/video')['value'] is not None:
+                raise
+            stopped = None
+        if stopped and stopped.get('uuid') and str(uuid.UUID(stopped['uuid'])).upper() != uid:
+            raise ValueError('stop returned another UUID')
+        save(out/'stop.json',dict(uuid=uid,confirmed=bool(stopped and stopped.get('uuid'))))
+    movie, proof = out/'native.mp4', out/'export.json'
+    if proof.exists():
+        saved = load(proof)
+        if (saved['uuid'] != uid or movie.stat().st_size != saved['bytes']
+                or file_hash(movie) != saved['sha256']):
+            raise ValueError('stored native file differs from its verified export')
+    else:
+        temp = out/'native.mp4.partial'
+        exported = service('pull_phone_file.py','--path','Attachments/'+record['uuid'],'--output',str(temp))
+        if not temp.is_file() or not temp.stat().st_size == exported['bytes'] > 0:
+            raise ValueError('partial phone export retained; attachment preserved')
+        temp.replace(movie)
+        save(proof,dict(uuid=uid,bytes=exported['bytes'],sha256=file_hash(movie)))
+    timeline, pts = native_timeline(movie,ffprobe)
+    save(out/'native-clock.json',timeline)
+    save(out/'native_pts.json',pts)
+    # A complete decoded backup is retained even if the shorter or sparse recording
+    # later fails scientific admission. Never remove another recording.
+    cleanup = service('delete_phone_recordings.py','--uuid',uid,'--saved-file')
+    if uid in {str(uuid.UUID(x)).upper() for x in cleanup['remaining_uuids']}:
+        raise ValueError('owned recording still present after exact-file removal')
+    save(out/'cleanup.json',cleanup)
+    event('verified-export', uuid=uid, frames=len(pts))
+    return validate_duration(pts,minimum_seconds)
+
+
+def service_for(args, rsd):
+    def service(script,*values):
+        python = args.cleanup_python if script == 'delete_phone_recordings.py' and args.cleanup_python else args.tunnel_python
+        done = subprocess.run([python,str(OPS/script),'--rsd',*map(str,rsd),*map(str,values)],
+            capture_output=True,text=True,timeout=320)
+        with (args.out/(script+'.log')).open('a') as f:
+            f.write(done.stdout+'\n'+done.stderr+'\n')
+        done.check_returncode()
+        return json.loads(done.stdout.strip().splitlines()[-1])
+    return service
+
+
+def board_port(args):
+    import serial
+    return serial.Serial(args.port, baudrate=1000000,timeout=0,write_timeout=0,exclusive=True,
+                         rtscts=False,dsrdtr=False)
+
+
+def board_probe(args, stage):
+    with board_port(args) as port:
+        time.sleep(.25)
+        port.reset_input_buffer()
+        result = check_board(port,mode='paced',count=8,output=args.out/f'clock-{stage}.json',
+                             require_clock_progress=True)
+        if result['status'] != 'passed':
+            raise RuntimeError(f'{stage} disarmed board clock check failed')
+
+
+def run_player(args, plan, phone):
+    unsafe = threading.Event()
+    done = threading.Event()
+    def guard():
+        while not done.wait(.5):
+            try:
+                if not args.pause_file.exists() and http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] == GAME:
+                    continue
+            except Exception:
+                pass
+            unsafe.set()
+            return
+    guard_thread = threading.Thread(target=guard,daemon=True)
+    with board_port(args) as port:
+        time.sleep(.25)
+        port.reset_input_buffer()
+        guard_thread.start()
+        was_enabled = gc.isenabled()
+        gc.collect()
+        gc.disable()
+        try:
+            result = play(ForegroundPort(port,unsafe),trajectory='timed',timed_gestures=plan['gestures'],
+                timed_duration_ms=plan['duration_ms'],board_phase_us=plan['board_phase_us'],
+                evidence_path=args.out/'receipts.json')
+        finally:
+            if was_enabled:
+                gc.enable()
+            done.set()
+            guard_thread.join(3)
+    save(args.out/'player.json',result)
+    if result['status'] != 'passed' or unsafe.is_set() or not result['timed_receipt_check']['matched']:
+        raise RuntimeError('player, receipts or foreground guard failed')
+
+
+def run_capture(args, rsd, event):
+    out = args.out
+    phone = 'http://'+args.phone_ip+':8100'
+    service = service_for(args,rsd)
+    if args.recover:
+        if not (out/'recording.json').exists():
+            # A stale intent alone cannot identify someone else's newer recording.
+            if not (out/'start-intent.json').exists() or load(out/'attachments-before.json')['remaining_uuids']:
+                raise ValueError('no owned recorder start to recover')
+            if not args.recover_uuid:
+                raise ValueError('no saved start UUID; recover with the independently verified recording UUID')
+            expected = str(uuid.UUID(args.recover_uuid))
+            candidates = set(service('delete_phone_recordings.py')['remaining_uuids'])
+            active = http(phone+'/wda/video')['value']
+            if active:
+                candidates.add(active['uuid'])
+            unique = {str(uuid.UUID(x)) for x in candidates}
+            if unique != {expected}:
+                raise ValueError('cannot identify a unique attachment from the interrupted start')
+            save(out/'recording.json',dict(uuid=expected,reconciled=True))
+        return finish_recording(out,phone,service,args.ffprobe,0,event)
+    plan = load(args.plan)
+    verify_plan(plan)
+    if args.pause_file.exists():
+        raise RuntimeError('pause file is set')
+    if http(phone+'/wda/locked')['value']:
+        raise ValueError('phone is locked')
+    session = http(phone+'/session',{'capabilities':{'alwaysMatch':{}}})['value']['sessionId']
+    base = phone+'/session/'+session
+    if http(phone+'/wda/activeAppInfo')['value']['bundleId'] != GAME:
+        http(base+'/wda/apps/activate',{'bundleId':GAME})
+    verified = None
+    for _ in range(8):
+        if http(phone+'/wda/activeAppInfo')['value']['bundleId'] != GAME:
+            raise ValueError('game is not foreground')
+        image = out/'before.png'
+        image.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
+        try:
+            verified = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck)
+            break
+        except ValueError:
+            time.sleep(1)
+    if not verified:
+        raise ValueError('settled park/deck reference could not be verified')
+    save(out/'scene.json',verified)
+    save(out/'plan.json',plan)
+    baseline = service('delete_phone_recordings.py')
+    save(out/'attachments-before.json',baseline)
+    if baseline['remaining_uuids']:
+        raise RuntimeError('existing capture attachments require reconciliation before starting')
+    if http(phone+'/wda/video')['value'] is not None:
+        raise RuntimeError('another recorder is active')
+    board_probe(args,'preflight')
+    save(out/'start-intent.json',dict(monotonic_ns=time.monotonic_ns()))
+    recording = start_recording(phone,60,event,'timed-native')
+    save(out/'recording.json',recording)
+    try:
+        if recording.get('recovered_start') or args.pause_file.exists():
+            raise RuntimeError('reconciled start or operator pause; no dispatch')
+        if http(phone+'/wda/activeAppInfo')['value']['bundleId'] != GAME:
+            raise RuntimeError('game lost foreground before motion')
+        time.sleep(.4)
+        run_player(args,plan,phone)
+        time.sleep(.4)
+    finally:
+        try:
+            video = finish_recording(out,phone,service,args.ffprobe,0,event)
+        finally:
+            board_probe(args,'postflight')
+    validate_duration(load(out/'native_pts.json'),plan['duration_ms']/1000)
+    shot = out/'after.png'
+    shot.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
+    verify_gameplay(shot)
+    return dict(status='captured',split=plan['split'],video=video,
+                trajectory_version=plan['trajectory_version'],training_admission='pending-independent-clock')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--plan',type=Path)
+    parser.add_argument('--out',type=Path,required=True)
+    parser.add_argument('--recover',action='store_true',help='only stop/export/check existing recording; never send motion')
+    parser.add_argument('--recover-uuid',help='independently verified UUID if the original reply was lost')
+    parser.add_argument('--phone-ip',required=True)
+    parser.add_argument('--port')
+    parser.add_argument('--rsd',nargs=2)
+    parser.add_argument('--tunnel-python',required=True)
+    parser.add_argument('--cleanup-python')
+    parser.add_argument('--runner',default=RUNNER)
+    parser.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
+    parser.add_argument('--park',default='Workshop')
+    parser.add_argument('--park-reference',type=Path)
+    parser.add_argument('--deck')
+    parser.add_argument('--deck-reference',type=Path)
+    parser.add_argument('--pause-file',type=Path)
+    parser.add_argument('--ffprobe',default=shutil.which('ffprobe') or '/usr/local/bin/ffprobe')
+    args = parser.parse_args()
+    os.umask(0o077)
+    if args.recover and not args.out.is_dir():
+        parser.error('--recover needs an existing run')
+    if not args.recover and (not args.plan or not args.port or not args.park_reference
+                             or bool(args.deck_reference)!=bool(args.deck)):
+        parser.error('capture requires plan, port, park reference and paired optional deck name/reference')
+    args.out = args.out.resolve()
+    args.pause_file = args.pause_file or args.out.parent/'PAUSE'
+    if not args.recover:
+        verify_plan(load(args.plan))
+    daemon = subprocess.run(['launchctl','print','system/com.trueskate.remotexpc-tunnel'],
+                            check=True,text=True,capture_output=True)
+    if 'state = running' not in daemon.stdout:
+        raise RuntimeError('root recording tunnel daemon is not running')
+    with (Path.home()/'.trueskate-pico-collection.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        args.out.mkdir(parents=True,exist_ok=args.recover)
+        event = event_logger(args.out/'events.jsonl')
+        session = args.out/f'connection-{time.time_ns()}'
+        session.mkdir()
+        with connection(args,session) as rsd:
+            try:
+                result = run_capture(args,rsd,event)
+            except BaseException as exc:
+                event('stopped',error=str(exc))
+                raise
+        save(args.out/('recovery.json' if args.recover else 'capture.json'),result)
+        print(json.dumps(result))
+
+
+if __name__=='__main__':
+    main()
