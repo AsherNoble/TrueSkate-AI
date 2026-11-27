@@ -46,11 +46,22 @@ inline bool joins(const TimedSegment& a, const TimedSegment& b) {
            a.x1 == b.x0 && a.y1 == b.y0;
 }
 
+inline Contact timed_position(const TimedSegment& s, int32_t slot, int32_t lo, int32_t hi) {
+    if (slot == lo) return {true,s.x0,s.y0};
+    if (slot == hi) return {true,s.x1,s.y1};
+    const auto elapsed = uint32_t(int64_t(slot) * int32_t(kStepUs) + 1000 - s.t0_us);
+    const auto duration = uint32_t(int64_t(s.t1_us) - s.t0_us);
+    return {true,timed_coordinate(s.x0,s.x1,elapsed,duration),
+                 timed_coordinate(s.y0,s.y1,elapsed,duration)};
+}
+
 inline bool render_window(const Command& c, uint64_t begin, uint64_t end,
-                          std::array<Action,kMaxWindowSlots>& actions, std::size_t& count) {
+                          std::array<Action,kMaxWindowSlots>& actions, std::size_t& count,
+                          State* predecessor = nullptr) {
     if (c.kind != Type::TimedReplace || begin % kStepUs || end % kStepUs || end <= begin ||
         end - begin > kStepUs * actions.size()) return false;
     const auto slots = int32_t((end - begin) / kStepUs);
+    if (predecessor) *predecessor = {};
     for (int32_t i=0; i<slots; ++i) {
         auto& a = actions[i];
         a = {};
@@ -72,28 +83,18 @@ inline bool render_window(const Command& c, uint64_t begin, uint64_t end,
         if (prev) {
             if (!joins(*prev,s) && (!(prev->flags & 8) || !(s.flags & 4) ||
                                     lo <= final_pin(*prev) + 1)) return false;
-        } else if (!(s.flags & 4) && lo > 0) return false;
+        } else if (!(s.flags & 4) && lo >= 0) return false;
         previous[f] = &s;
         const auto until = hi < slots ? hi : slots - 1;
-        const auto duration = uint32_t(int64_t(s.t1_us) - s.t0_us);
+        if (predecessor && lo <= -1) (*predecessor)[f] = timed_position(s,-1,lo,hi);
         for (int32_t slot = lo > 0 ? lo : 0; slot <= until; ++slot) {
             auto& a = actions[slot];
-            auto& value = a.contacts[f];
-            value.down = true;
-            if (slot == lo) {
-                value.x = s.x0; value.y = s.y0;
-                if (s.flags & 4) a.begin_mask |= uint8_t(1u << f);
-            } else if (slot == hi) {
-                value.x = s.x1; value.y = s.y1;
-            } else {
-                const auto elapsed = uint32_t(int64_t(slot) * kStepUs + 1000 - s.t0_us);
-                value.x = timed_coordinate(s.x0, s.x1, elapsed, duration);
-                value.y = timed_coordinate(s.y0, s.y1, elapsed, duration);
-            }
+            a.contacts[f] = timed_position(s,slot,lo,hi);
+            if (slot == lo && (s.flags & 4)) a.begin_mask |= uint8_t(1u << f);
         }
     }
     for (const auto* p : previous)
-        if (p && !(p->flags & 8) && final_pin(*p) < slots-1) return false;
+        if (p && !(p->flags & 8) && final_pin(*p) < slots) return false;
     // Repeated identical slots already use the executor's bounded local hold.
     // Keep first/last slots so the full window stays covered, even while neutral.
     count = 0;

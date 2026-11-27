@@ -136,7 +136,8 @@ class Executor {
   bool replace_suffix(std::uint64_t session, std::uint64_t expected_revision,
                       std::uint64_t B, const Action* actions, std::size_t n,
                       std::uint64_t now,
-                      std::uint64_t source_us = std::numeric_limits<std::uint64_t>::max()) {
+                      std::uint64_t source_us = std::numeric_limits<std::uint64_t>::max(),
+                      const State* timed_predecessor = nullptr) {
     // Omitted source is an offline-test convenience ONLY. A live binder MUST
     // pass decision-source time, never renew a stale plan by receive time.
     if (source_us == std::numeric_limits<std::uint64_t>::max()) source_us = now;
@@ -150,6 +151,16 @@ class Executor {
     while (keep < count_ && queued_action(keep).timestamp_us < B) ++keep;
     if (keep + n > capacity) return reject_plan(now);
     State predecessor = keep ? queued_action(keep-1).contacts : submitted_;
+    // A timed source segment crossing B already specifies its position at
+    // B-2ms. The immutable prefix must place each continuing finger there.
+    if (timed_predecessor) {
+      for (std::size_t f=0; f<kContacts; ++f) {
+        const auto& requested = (*timed_predecessor)[f];
+        const auto& actual = predecessor[f];
+        if (requested.down && (!actual.down || requested.x!=actual.x || requested.y!=actual.y))
+          return reject_plan(now);
+      }
+    }
     for (std::size_t i = 0; i < n; ++i) {
       const Action& a = actions[i];
       if (a.timestamp_us < B || !guarded(a.timestamp_us, now) ||

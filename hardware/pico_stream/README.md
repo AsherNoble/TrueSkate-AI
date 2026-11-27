@@ -69,7 +69,10 @@ last in bits 2 and 3), two signed i32 microsecond timestamps relative to the
 first 2 ms board slot, then x0, y0, x1 and y1 (u16 HID units). The motion
 header is version 2/type 6. CRC32C, COBS and the existing 189-byte frame cap
 apply. Supply each finger's intersecting segments in source order, including
-bracketing vertices when a contact spans two windows.
+bracketing vertices when a contact spans two windows. Timed replacements must
+overlap or abut the previously covered interval. For a finger that crosses a
+replacement boundary, the candidate's preceding slot must match the retained
+path. Each armed session uses one motion format.
 
 The board rounds press/lift to the nearest report slot, with ties rounded up.
 It reports source XY at press, each interior vertex's containing slot and the

@@ -102,6 +102,25 @@ void protected_window() {
     for (int i=2;i<=5;++i) assert(backend.reports[0][i]==backend.reports[1][i]);
     assert(issue(rx,c,20000).kind==Type::Status);
 }
+void replacement_continuity() {
+    Executor e({},xr_profile); StreamReceiver rx(e);
+    assert(rx.begin(1,0,0));
+    auto original=window(1,1,3,0);  // [50,150) ms, source duration 200 ms
+    original.count=1;
+    original.segments[0]={12,0,200000,3000,4000,7000,8000};
+    assert(issue(rx,original,0).kind==Type::Ack);
+    auto gap=window(2,e.revision(),10,0);
+    assert(issue(rx,gap,0).kind==Type::Status && e.revision()==2);
+    auto suffix=window(3,e.revision(),6,0);
+    suffix.count=1;
+    suffix.segments[0]={12,-50000,150000,5000,4000,7000,8000};
+    assert(issue(rx,suffix,0).kind==Type::Status && e.revision()==2);
+    suffix.seq++; suffix.segments[0].x0=3000;
+    assert(issue(rx,suffix,0).kind==Type::Ack && e.revision()==3);
+    Command v1{}; v1.kind=Type::Replace; v1.session=1; v1.seq=5; v1.start_tick=7;
+    v1.count=1; v1.expected_revision=e.revision();
+    assert(issue(rx,v1,0).kind==Type::Status && e.revision()==3);
+}
 void jitter_and_lease(bool moving) {
     Config cfg; cfg.lateness_us=500;
     Executor e(cfg,xr_profile); StreamReceiver rx(e); Backend backend{e};
@@ -135,5 +154,5 @@ void jitter_and_lease(bool moving) {
 }
 }
 int main() {
-    shape_and_wire(); protected_window(); jitter_and_lease(true); jitter_and_lease(false);
+    shape_and_wire(); protected_window(); replacement_continuity(); jitter_and_lease(true); jitter_and_lease(false);
 }

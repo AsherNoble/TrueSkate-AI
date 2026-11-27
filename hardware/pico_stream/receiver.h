@@ -24,7 +24,7 @@ class StreamReceiver {
         !executor_.arm(session,now)) return false;
     parser_ = Receiver{}; origin_ = timeline_origin_us; began_ = now;
     have_last_ = false; replies_ = {}; reply_head_=reply_count_=0;
-    stored_tick_ = 0;
+    stored_tick_ = 0; have_motion_ = false;
     return true;
   }
 
@@ -155,14 +155,19 @@ class StreamReceiver {
       const auto age=std::uint32_t(std::uint32_t(now)-c.source_us);
       if (std::uint64_t(age)>now) { status(c.seq,now,false); return; }
       const auto source=now-age;
+      if (have_motion_ && c.kind!=motion_kind_) {
+        // Each session has one interpretation of stored coverage and continuity.
+        last_=c; have_last_=true; last_reply_=status(c.seq,now,false); return;
+      }
       if (c.kind == Type::TimedReplace) {
         const uint64_t final_tick = uint64_t(c.start_tick) + c.span_ticks;
         uint64_t begin=0, end=0;
         std::size_t count=0;
-        if (final_tick <= UINT32_MAX && slot_us(c.start_tick,begin) && slot_us(final_tick,end) &&
+        State predecessor{};
+        if ((!have_motion_ || c.start_tick<=stored_tick_) && final_tick <= UINT32_MAX && slot_us(c.start_tick,begin) && slot_us(final_tick,end) &&
             begin >= now && end-now <= config_.max_horizon_us &&
-            render_window(c,begin,end,timed_actions_,count)) {
-          ok = executor_.replace_suffix(c.session,c.expected_revision,begin,timed_actions_.data(),count,now,source);
+            render_window(c,begin,end,timed_actions_,count,&predecessor)) {
+          ok = executor_.replace_suffix(c.session,c.expected_revision,begin,timed_actions_.data(),count,now,source,&predecessor);
           if (ok) stored_tick_=uint32_t(final_tick);
         }
       } else {
@@ -182,6 +187,7 @@ class StreamReceiver {
           if (ok) stored_tick_=c.start_tick+c.count; // exclusive, no wrap inside session
         }
       }
+      if (ok) { have_motion_=true; motion_kind_=c.kind; }
     }
     last_=c; have_last_=true; last_reply_=status(c.seq,now,ok);
   }
@@ -194,6 +200,8 @@ class StreamReceiver {
   Command last_{},last_reply_{};
   bool have_last_=false;
   std::uint32_t stored_tick_=0;
+  bool have_motion_=false;
+  Type motion_kind_=Type::Replace;
   std::array<Command,4> replies_{};
   std::size_t reply_head_=0,reply_count_=0;
 };
