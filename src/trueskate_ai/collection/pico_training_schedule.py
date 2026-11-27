@@ -1,0 +1,219 @@
+"""Plan an XR2 timely labelled capture without touching the phone or opening a serial port."""
+from collections import Counter
+import math
+import random
+
+from trueskate_ai.collection.pico_gestures import FAMILIES, sample_gesture
+from trueskate_ai.control import pico_timed_path as timed
+from trueskate_ai.control.live_touch import SPIN_POINT
+from trueskate_ai.data.control_hitboxes import segment_is_safe
+
+SCHEMA = 'pico-training-schedule-v2'
+BOARD_PHASE_US = 942
+DURATION_MS = 52_000
+TRAINING_INTERVALS = ((6_700, 22_650), (29_050, 45_000))
+# All start differences across concurrently active contacts exceed the XR 120 ms stagger.
+CONTACT_MIX = {'single': 0.40, 'dual': 0.30, 'finger-spin': 0.15, 'dual-spin': 0.15}
+VARIANT_MIX = {'exact': .20, 'mild': .60, 'broad': .20}
+
+
+def choose(rng, weights):
+    return rng.choices(list(weights), weights=list(weights.values()))[0]
+
+
+def end_ms(gesture):
+    return gesture['onset_ms'] + gesture['times_ms'][-1]
+
+
+def shifted(gestures, ms):
+    return [dict(g, onset_ms=round(g['onset_ms'] + ms, 3)) for g in gestures]
+
+
+def check_geometry(gestures):
+    """Validate full authored and HID-rounded paths including menu-control margins."""
+    source = timed.prepare_gestures(gestures)
+    for g, exact in zip(gestures, source):
+        if g['finger'] == 2:
+            continue
+        points = list(zip(g['xs'], g['ys']))
+        quantized = [(x/10000, y/10000) for x, y in exact.xy]
+        if any(not segment_is_safe(a, b) for path in (points, quantized)
+               for a, b in zip(path, path[1:])):
+            raise ValueError('protected control margin')
+    for i, g in enumerate(gestures):
+        for other in gestures[i+1:]:
+            if (other['finger'] != g['finger'] and
+                    min(end_ms(g), end_ms(other)) > max(g['onset_ms'], other['onset_ms']) and
+                    abs(g['onset_ms']-other['onset_ms']) < 122):
+                raise ValueError('overlapping downs need a 120 ms stagger after grid rounding')
+    return source
+
+
+def preflight(gestures, duration_ms):
+    origin = 1_000_000 + BOARD_PHASE_US
+    plan = timed.bind_gestures(check_geometry(gestures), origin)
+    plan.preflight(origin, math.ceil(duration_ms * .06) + 7)
+
+
+def _random_sequence(rng, layout):
+    # Solo draws may use either programmable digit. Complex layouts retain independently
+    # drawn geometry on both channels, with enough shared time for a real overlap.
+    count = 2 if layout in ('dual', 'dual-spin') else 1
+    fingers = rng.sample([0, 1], count)
+    has_spin = layout.endswith('spin')
+    gestures = []
+    for i, finger in enumerate(fingers):
+        family = choose(rng, FAMILIES)
+        g = sample_gesture(rng, finger, family, dense=family == 'waypoints')
+        g.update(onset_ms=i*140, role=('index', 'middle')[finger], role_source='programmed')
+        if (count == 2 or has_spin) and g['times_ms'][-1] < 365 - g['onset_ms']:
+            # Fast taps/short flicks stay in the solo stratum with the original speed.
+            raise ValueError('requested contact layout needs longer overlap')
+        gestures.append(g)
+    if has_spin:
+        onset = 140 * count
+        duration = max(400., max(map(end_ms, gestures)) - onset + rng.randint(300, 600))
+        gestures.append(dict(finger=2, family='spin', role='spin', role_source='programmed',
+                             onset_ms=onset, times_ms=[0., duration], xs=[SPIN_POINT[0]]*2,
+                             ys=[SPIN_POINT[1]]*2))
+    return gestures, dict(origin='procedural', layout=layout)
+
+
+def _human_sequence(rng, parent, variation):
+    raw = parent['gestures']
+    if not raw or 'invalid' in parent['roles']:
+        raise ValueError('empty or operator-invalid source')
+    # One smoothly varying transformation per routine; keep stationary holds stationary.
+    severity = {'exact': 0., 'mild': 1., 'broad': 2.5}[variation]
+    shift_x, shift_y = (rng.uniform(-.012, .012)*severity for _ in range(2))
+    angle = rng.uniform(-.045, .045)*severity
+    scale_x, scale_y, time_scale = (1 + rng.uniform(-.07, .07)*severity for _ in range(3))
+    ca, sa = math.cos(angle), math.sin(angle)
+    first_onset = raw[0]['onset_s']
+    gestures = []
+    for i, (original, role) in enumerate(zip(raw, parent['roles'], strict=True)):
+        finger = 1 if role == 'middle' else 0
+        xs, ys = zip(*original['points'])
+        x0, y0 = xs[0], ys[0]
+        dx = [(x-x0)*scale_x for x in xs]
+        dy = [(y-y0)*scale_y for y in ys]
+        gestures.append(dict(finger=finger, family='teacher-waypoints',
+            role=role or 'unknown', role_source='operator' if role in ('middle', 'index') else 'unassigned',
+            source_gesture_index=i, onset_ms=round((original['onset_s']-first_onset)*1000*time_scale, 3),
+            times_ms=[round(t*time_scale, 3) for t in original['times_ms']],
+            xs=[x0+shift_x+x*ca-y*sa for x,y in zip(dx,dy)],
+            ys=[y0+shift_y+x*sa+y*ca for x,y in zip(dx,dy)]))
+    metadata = {k:v for k,v in parent.items() if k not in ('roles','gestures')}
+    return gestures, dict(metadata, origin='human-derived', variation=variation,
+        perturbation=dict(shift_x=shift_x, shift_y=shift_y, angle_rad=angle,
+                          scale_x=scale_x, scale_y=scale_y, time_scale=time_scale))
+
+
+def calibration():
+    gestures = []
+    for band, start in enumerate((550, 23_000, 45_450)):
+        for i in range(6):
+            a, b = (.29, .79) if i % 2 == 0 else (.79, .29)
+            y = (.48, .62, .74)[i//2]
+            gestures.append(dict(gesture_id=f'cal-{band}-{i}', sequence_id=f'cal-{band}-{i}',
+                purpose='clock_check' if i in (1,4) else 'clock_fit', family='straight',
+                finger=0, role='index', role_source='programmed', onset_ms=start+i*930,
+                xs=[a,b], ys=[y,y], times_ms=[0., 400.]))
+    return gestures
+
+
+def forecast_windows(gestures):
+    """Find disjoint nominal frame windows, with complete contacts and neutral edges.
+
+    This only establishes space on the authored timeline. Actual admission requires
+    the decoded PTS, independent alignment and every successful USB receipt.
+    """
+    selected = []
+    for length in (600, 300, 120):
+        for start in range(math.ceil(DURATION_MS * .06) - length + 1):
+            stop = start + length
+            left, right = start / .06, stop / .06
+            if not any(lo <= left and right <= hi for lo, hi in TRAINING_INTERVALS):
+                continue
+            if any(start < row['end_frame'] and stop > row['start_frame'] for row in selected):
+                continue
+            touched = [g for g in gestures if g['onset_ms'] < right and end_ms(g) > left]
+            if not touched or any(g['purpose'] != 'training' or g['onset_ms'] < left + 5/.06
+                                  or end_ms(g) > right - 5/.06 for g in touched):
+                continue
+            if length == 120 and len(touched) > 4:
+                continue
+            selected.append(dict(start_frame=start, end_frame=stop, frame_count=length))
+            break
+        else:
+            raise ValueError(f'no disjoint {length}-frame nominal training window')
+    return selected
+
+
+def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections):
+    variant = choose(rng, VARIANT_MIX) if kind == 'human-derived' else None
+    if kind == 'human-derived':
+        candidates = [p for p in parents if (p['source_outcome']=='failed') == (config=='failed')]
+        if not candidates:
+            raise ValueError(f'no {config} human parents in this split')
+    # Each retry keeps the requested provenance/layout. Rejected proposals are enumerated.
+    for _ in range(200):
+        parent = rng.choice(candidates) if kind == 'human-derived' else None
+        try:
+            if parent is None:
+                contacts, metadata = _random_sequence(rng, config)
+            else:
+                contacts, metadata = _human_sequence(rng, parent, variant)
+            if max(map(end_ms, contacts)) > limit_ms:
+                raise ValueError('does not fit bounded sequence interval')
+            placed = shifted(contacts, start_ms)
+            preflight(placed, max(map(end_ms, placed)))
+        except ValueError as exc:
+            reason = str(exc)
+            source_id = parent['source_id'] if parent else config
+            rejections[(kind, source_id, reason)] += 1
+            continue
+        return placed, metadata
+    raise ValueError(f'unable to construct {kind}/{config} after preflight: {dict(rejections)}')
+
+
+def make_schedule(seed, split, parents):
+    if split not in ('train','validation','test') or any(p['split'] != split for p in parents):
+        raise ValueError('parent split mismatch')
+    rng = random.Random(f'pico-training-v2/{split}/{seed}')
+    traces = calibration()
+    sequences = []
+    rejections = Counter()
+    # Exactly 8 procedural and 2 human sequences per recording. Each bank has one
+    # observed failure parent and one nominal success. Operator role evidence is optional.
+    layouts = ['single','dual','finger-spin','dual-spin'] + [choose(rng, CONTACT_MIX) for _ in range(4)]
+    rng.shuffle(layouts)
+    outcomes = ['failed','nominal-success']
+    rng.shuffle(outcomes)
+    for band, (left, right) in enumerate(TRAINING_INTERVALS):
+        # Five slots, one longer human routine and four independently drawn random sequences.
+        recipes = [('procedural',x,2000) for x in layouts[band*4:(band+1)*4]]
+        recipes.append(('human-derived',outcomes[band],5000))
+        rng.shuffle(recipes)
+        margin = (right-left-sum(width for _,_,width in recipes))/6
+        onset = left+margin
+        for kind, config, width in recipes:
+            contacts, metadata = _sequence(rng, kind, config, parents, width, onset, rejections)
+            sid = f'seq-{len(sequences):02d}'
+            ids = []
+            for i, g in enumerate(contacts):
+                gid = f'{sid}-{i:02d}'
+                ids.append(gid)
+                traces.append(dict(g, gesture_id=gid, sequence_id=sid, purpose='training'))
+            sequences.append(dict(metadata, sequence_id=sid, gesture_ids=ids))
+            onset += width+margin
+    traces.sort(key=lambda g:(g['onset_ms'],g['finger']))
+    preflight(traces, DURATION_MS)
+    return dict(schema=SCHEMA, trajectory_version=timed.VERSION, seed=seed, split=split,
+        board_phase_us=BOARD_PHASE_US, duration_ms=DURATION_MS, gestures=traces, sequences=sequences,
+        scheduled_training_intervals_ms=TRAINING_INTERVALS, requested_mix={'procedural':.8,'human-derived':.2},
+        random_family_weights=FAMILIES, random_layout_weights=CONTACT_MIX, human_variant_weights=VARIANT_MIX,
+        preflight=dict(passed=True, receipt_step_us=timed.STEP_US, calibration_fit_gestures=12,
+                       calibration_check_gestures=6, nominal_60hz_windows=forecast_windows(traces)),
+        rejections=[dict(origin=kind,source=source,reason=reason,count=count)
+                    for (kind,source,reason),count in sorted(rejections.items())])
