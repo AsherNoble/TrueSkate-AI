@@ -79,11 +79,11 @@ def _random_sequence(rng, layout):
     return gestures, dict(origin='procedural', layout=layout)
 
 
-def _human_sequence(rng, parent, variation):
-    raw = parent['gestures']
+def _human_sequence(rng, parent, variation, *, budget_ms=5000):
+    complete = parent['gestures']
     if parent.get('seed_geometry_status') == 'needs_geometry_review':
         raise ValueError('operator flagged source geometry for review')
-    if not raw or 'invalid' in parent['roles']:
+    if not complete:
         raise ValueError('empty or operator-invalid source')
     # One smoothly varying transformation per routine; keep stationary holds stationary.
     severity = {'exact': 0., 'mild': 1., 'broad': 2.5}[variation]
@@ -91,9 +91,37 @@ def _human_sequence(rng, parent, variation):
     angle = rng.uniform(-.045, .045)*severity
     scale_x, scale_y, time_scale = (1 + rng.uniform(-.07, .07)*severity for _ in range(3))
     ca, sa = math.cos(angle), math.sin(angle)
-    first_onset = raw[0]['onset_s']
+    # Draw whole strokes from one original episode. A bad or missing stroke
+    # breaks the excerpt, as does a discontinuity in the operator's grouping.
+    original_indices = list(range(len(complete)))
+    group = None
+    invalid = set(parent.get('unplayable_indices',[]))
+    invalid.update(i for i,role in enumerate(parent['roles']) if role == 'invalid')
+    if parent.get('source_class') == 'varied_play':
+        groups = [g for g in parent['source_groups'] if g['indices'] and g['verdict'] in ('usable','unchecked')]
+        if not groups:
+            raise ValueError('no eligible human-reviewed or unchecked source episode')
+        group = rng.choice(groups)
+        source_indices = group['indices']
+        start = rng.randrange(len(source_indices))
+        original_indices = []
+        max_contacts = rng.randint(2,8)
+        for index in source_indices[start:start+max_contacts]:
+            if index in invalid or (original_indices and index!=original_indices[-1]+1):
+                break
+            start_s = complete[source_indices[start]]['onset_s']
+            last_ms = 1000*(complete[index]['onset_s']-start_s) + complete[index]['times_ms'][-1]
+            if last_ms*time_scale > budget_ms:
+                break
+            original_indices.append(index)
+    elif invalid:
+        raise ValueError('empty or operator-invalid source')
+    if not original_indices:
+        raise ValueError('no complete original strokes in selected source interval')
+    first_onset = complete[original_indices[0]]['onset_s']
     gestures = []
-    for i, (original, role) in enumerate(zip(raw, parent['roles'], strict=True)):
+    for i in original_indices:
+        original,role=complete[i],parent['roles'][i]
         detail = parent['role_details'][i] if 'role_details' in parent else {}
         finger = 1 if role == 'middle' else 0
         xs, ys = zip(*original['points'])
@@ -104,10 +132,17 @@ def _human_sequence(rng, parent, variation):
             role=role or 'unknown', role_source=detail.get('role_source','operator' if role in ('middle','index') else 'unassigned'),
             source_phase=detail.get('phase'), source_geometry_status=detail.get('geometry_status'),
             source_gesture_index=i, onset_ms=round((original['onset_s']-first_onset)*1000*time_scale, 3),
+            source_onset_s=original['onset_s'],source_release_s=original['release_s'],
             times_ms=[round(t*time_scale, 3) for t in original['times_ms']],
             xs=[x0+shift_x+x*ca-y*sa for x,y in zip(dx,dy)],
             ys=[y0+shift_y+x*sa+y*ca for x,y in zip(dx,dy)]))
-    metadata = {k:v for k,v in parent.items() if k not in ('roles','role_details','gestures')}
+    metadata = {k:v for k,v in parent.items() if k not in (
+        'roles','role_details','gestures','source_groups','video_path','gesture_path','origin','unplayable_indices')}
+    if group:
+        metadata.update(source_episode_id=group['id'], source_group_verdict=group['verdict'],
+                        source_group_boundaries_checked=group['boundaries_checked'],source_group_reviewer=group['reviewer'])
+    metadata.update(source_gesture_indices=original_indices,source_start_s=first_onset,
+                    source_end_s=complete[original_indices[-1]]['release_s'])
     return gestures, dict(metadata, origin='human-derived', variation=variation,
         perturbation=dict(shift_x=shift_x, shift_y=shift_y, angle_rad=angle,
                           scale_x=scale_x, scale_y=scale_y, time_scale=time_scale))
@@ -157,7 +192,8 @@ def forecast_windows(gestures):
 def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections):
     variant = choose(rng, VARIANT_MIX) if kind == 'human-derived' else None
     if kind == 'human-derived':
-        candidates = [p for p in parents if (p['source_outcome']=='failed') == (config=='failed')]
+        candidates = [p for p in parents if ('varied' if p.get('source_class')=='varied_play'
+                                             else p['source_outcome']) == config]
         if not candidates:
             raise ValueError(f'no {config} human parents in this split')
     # Each retry keeps the requested provenance/layout. Rejected proposals are enumerated.
@@ -167,7 +203,7 @@ def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections):
             if parent is None:
                 contacts, metadata = _random_sequence(rng, config)
             else:
-                contacts, metadata = _human_sequence(rng, parent, variant)
+                contacts, metadata = _human_sequence(rng, parent, variant, budget_ms=limit_ms)
             if max(map(end_ms, contacts)) > limit_ms:
                 raise ValueError('does not fit bounded sequence interval')
             placed = shifted(contacts, start_ms)
@@ -189,10 +225,12 @@ def make_schedule(seed, split, parents):
     sequences = []
     rejections = Counter()
     # Exactly 8 procedural and 2 human sequences per recording. Each bank has one
-    # observed failure parent and one nominal success. Operator role evidence is optional.
+    # varied-play source. Across five recordings six human slots are varied play,
+    # two are failed routines, and two nominally successful routines.
     layouts = ['single','dual','finger-spin','dual-spin'] + [choose(rng, CONTACT_MIX) for _ in range(4)]
     rng.shuffle(layouts)
-    outcomes = ['failed','nominal-success']
+    secondary = ('varied','failed','nominal-success','failed','nominal-success')[seed % 5]
+    outcomes = ['varied',secondary]
     rng.shuffle(outcomes)
     for band, (left, right) in enumerate(TRAINING_INTERVALS):
         # Five slots, one longer human routine and four independently drawn random sequences.
@@ -217,6 +255,10 @@ def make_schedule(seed, split, parents):
         board_phase_us=BOARD_PHASE_US, duration_ms=DURATION_MS, gestures=traces, sequences=sequences,
         scheduled_training_intervals_ms=TRAINING_INTERVALS, requested_mix={'procedural':.8,'human-derived':.2},
         random_family_weights=FAMILIES, random_layout_weights=CONTACT_MIX, human_variant_weights=VARIANT_MIX,
+        requested_human_slots=outcomes, five_seed_human_mix={'varied':.60,'failed':.20,'nominal-success':.20},
+        realized_human_sources=[dict(source=s['source_id'],source_class=s['source_class'],outcome=s['source_outcome'],
+            source_group=s.get('source_episode_id'),original_indices=s['source_gesture_indices'])
+            for s in sequences if s['origin']=='human-derived'],
         preflight=dict(passed=True, receipt_step_us=timed.STEP_US, calibration_fit_gestures=12,
                        calibration_check_gestures=6, nominal_60hz_windows=forecast_windows(traces)),
         rejections=[dict(origin=kind,source=source,reason=reason,count=count)

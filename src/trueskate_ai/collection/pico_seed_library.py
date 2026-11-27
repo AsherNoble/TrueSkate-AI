@@ -39,71 +39,18 @@ def _roles_for(record, review, gestures):
     return assignments
 
 
-def load_parents(evidence_root, split, roles=None):
-    """Select human v4 sources, never using old held-outs for training.
+def _sha(path):
+    from hashlib import file_digest
+    with path.open('rb') as f:
+        return file_digest(f,'sha256').hexdigest()
 
-    A deterministic subdivision of historical training sources supplies fresh test
-    groups and validation failures, since all historical failed routines were train.
-    Exact movie copies and any known shared recording IDs form one family.
-    """
-    if split not in SPLITS:
-        raise ValueError('invalid source split')
-    root = Path(evidence_root)
-    retained = {r['id']: r for r in _read(root/'SCENE-ROUTINE-20261102'/
-                    'touchstate-v4'/'manifest.json')['recordings']}
-    reviews = {}
-    if roles is not None:
-        sidecar = _read(Path(roles))
-        if sidecar.get('schema') != 'human_gesture_roles_v1':
-            raise ValueError('unknown role export version')
-        for r in sidecar['recordings']:
-            key = r['source_recording']
-            if key in reviews:
-                raise ValueError('duplicate operator review source')
-            reviews[key] = r
-    records = []
+
+def _group_splits(records):
+    # Associate original-file copies and any declared fragments of the same source.
     by_key = defaultdict(list)
-    for campaign, labels, intake in LIBRARIES:
-        directory = root/campaign
-        imported = _read(directory/intake)
-        hashes = {a['id']: a['sha256'] for a in imported['mapping']}
-        raw = _read(directory/labels/'raw.json')
-        for row in raw['recordings']:
-            rid = row['id']
-            if rid not in retained or row['origin'] != 'human':
-                continue
-            source = row['source_recording']
-            legacy_split = retained[rid]['split']
-            if not source or legacy_split != row['split'] or legacy_split not in SPLITS:
-                raise ValueError(f'inconsistent source split for {rid}')
-            path = directory/labels/Path(raw['gesture_files'][rid]).name
-            blob = path.read_bytes()
-            strokes = json.loads(blob)
-            parent = dict(source_id=rid, source_recording=source, video_sha256=hashes[rid],
-                          source_split=legacy_split, source_park=row['park'], source_device=row['device'],
-                          source_deck=retained[rid].get('deck', row.get('deck', 'unknown')),
-                          source_outcome=row.get('outcome') or 'nominal-success',
-                          teacher=raw['model1'], gesture_sha256=sha256(blob).hexdigest(),
-                          teacher_flags=sorted({f for s in strokes for f in s['flags']}))
-            review = reviews.get(source)
-            parent['roles'] = _roles_for(parent, review, strokes)
-            parent['seed_geometry_status'] = (review or {}).get('seed_geometry_status','as_proposed')
-            if parent['seed_geometry_status'] not in ('as_proposed','needs_geometry_review'):
-                raise ValueError('unknown seed geometry status')
-            role_details = [{} for _ in strokes]
-            for item in (review or {}).get('gestures', []):
-                fields = {k:item[k] for k in ('role_source','phase','geometry_status') if k in item}
-                if fields.get('role_source') not in (
-                        None,'manual','manual_pattern','operator_rule','review_exclusion','unassigned'):
-                    raise ValueError('unknown role assignment source')
-                role_details[item['gesture_index']] = fields
-            parent['role_details'] = role_details
-            parent['gestures'] = strokes
-            index = len(records)
-            records.append(parent)
-            for key in (('video', hashes[rid]), ('source', source)):
-                by_key[key].append(index)
-    # Use connected components, including transitive movie and source aliases.
+    for i, r in enumerate(records):
+        for key in (('video',r['video_sha256']),('source',r['source_recording'])):
+            by_key[key].append(i)
     groups = list(range(len(records)))
     def group(index):
         while groups[index] != index:
@@ -111,22 +58,138 @@ def load_parents(evidence_root, split, roles=None):
             index = groups[index]
         return index
     for indices in by_key.values():
-        for index in indices[1:]:
-            groups[group(index)] = group(indices[0])
-    families = defaultdict(list)
+        for i in indices[1:]:
+            groups[group(i)] = group(indices[0])
+    families=defaultdict(list)
     for i, r in enumerate(records):
         families[group(i)].append(r)
-    selected = []
     for rows in families.values():
-        family = min(row['video_sha256'] for row in rows)
-        historical = {row['source_split'] for row in rows}
-        if 'test' in historical:
-            assigned = 'test'
-        elif 'validation' in historical:
-            assigned = 'validation'
-        else:
-            bucket = int(family[:12], 16) % 10
-            assigned = ('test', 'validation')[bucket] if bucket < 2 else 'train'
-        if assigned == split:
-            selected.extend(dict(row, seed_family=family, split=assigned) for row in rows)
+        identity=min(r['video_sha256'] for r in rows)
+        legacy={r['source_split'] for r in rows}
+        bucket=int(identity[:12],16)%10
+        assigned = ('test' if 'test' in legacy else 'validation' if 'validation' in legacy
+                    else 'test' if bucket==0 else 'validation' if bucket==1 else 'train')
+        for r in rows:
+            r.update(seed_family=identity,split=assigned)
+    return records
+
+
+def _broad_groups(report, raw):
+    verdicts={r['id']:r for r in report['episodes']}
+    episodes=defaultdict(list)
+    for ep in raw['episodes']:
+        episodes[ep['recording']].append(ep['id'])
+    groups={}
+    for row in report['boundaries']:
+        source=row['recording']
+        entries=[]
+        if len(row['groups'])!=len(episodes[source]):
+            raise ValueError('review groups changed; original episode-to-verdict mapping needs verification')
+        for eid, indices in zip(episodes[source],row['groups'],strict=True):
+            r=verdicts[eid]
+            entries.append(dict(id=eid,indices=indices,verdict=r.get('verdict') or 'unchecked',
+                boundaries_checked=bool(r.get('boundaries_checked')),reviewer=r.get('reviewer_provenance')))
+        groups[source]=entries
+    return groups
+
+
+def human_catalog(evidence_root):
+    """The original human recording and complete teacher touch path for each source.
+
+    The Oct 26 raw index supersedes the October 17 copy of its first 30 sources.
+    October/November routine raw indexes retain even historical exclusions for
+    operator review. Derived NPZ, movie transcodes and robot collections are excluded.
+    """
+    root=Path(evidence_root)
+    v4 = _read(root/'SCENE-ROUTINE-20261102'/'touchstate-v4'/'manifest.json')
+    retained={r['id']:r for r in v4['recordings']}
+    libraries = (('SCENE-PLAYER-20261018','labels-20261026','intake-20261026/intake.json'),*LIBRARIES)
+    records=[]
+    for campaign,labels,intake in libraries:
+        directory = root/campaign
+        imported = _read(directory/intake)
+        aliases = {a['id']:a for a in imported['mapping']}
+        raw = _read(directory/labels/'raw.json')
+        broad = labels == 'labels-20261026'
+        historical_groups = (_broad_groups(_read(directory/labels/'review-20261026T022119796578Z.json'),raw)
+                             if broad else {})
+        for row in raw['recordings']:
+            if row['origin'] != 'human':
+                continue
+            rid=row['id']
+            source=row['source_recording']
+            if not source or row['split'] not in SPLITS:
+                raise ValueError(f'invalid historical source split for {rid}')
+            original=Path(row['video'])
+            path=Path(raw['gesture_files'][rid])
+            if not original.is_file() and broad and rid.startswith('workshop-attempt-'):
+                original=root/'SCENE-POLICY-20261017'/original.name
+            if not path.is_file() and broad and rid.startswith('workshop-attempt-'):
+                path=root/'SCENE-POLICY-20261017'/'labels-v1'/path.name
+            if not path.is_file():
+                path=directory/labels/path.name
+            if not original.is_file() and rid in aliases:
+                original=directory/Path(intake).parent/'clips'/Path(aliases[rid]['copy']).name
+            movie_hash=_sha(original)
+            archived_hash=aliases.get(rid,{}).get('sha256')
+            if archived_hash and archived_hash != movie_hash:
+                raise ValueError(f'original video digest differs from intake: {rid}')
+            blob=path.read_bytes()
+            strokes=json.loads(blob)
+            incomplete=[i for i,g in enumerate(strokes) if not
+                (g['release_s']>g['onset_s'] and len(g.get('times_ms',()))==len(g.get('points',()))>=2)]
+            groups=(historical_groups[rid] if broad else
+                    [dict(id=rid,indices=list(range(len(strokes))),verdict='not-assessed')])
+            flat=[n for g in groups for n in g['indices']]
+            if len(set(flat))!=len(flat) or any(type(n)!=int or not 0<=n<len(strokes) for n in flat):
+                raise ValueError('invalid original gesture membership')
+            retained_row=retained.get(rid,{})
+            if retained_row and retained_row['split']!=row['split']:
+                raise ValueError(f'inconsistent historical source split for {rid}')
+            records.append(dict(source_id=rid,source_recording=source,source_split=row['split'],
+                source_class='varied_play' if broad else 'kickflip_routine',
+                source_outcome=row.get('outcome') or ('unrated' if broad else 'nominal-success'),
+                source_park=row['park'],source_device=row['device'],
+                source_deck=retained_row.get('deck',row.get('deck','unknown')),
+                seed_eligible=broad or bool(retained_row),source_groups=groups,unplayable_indices=incomplete,
+                source_collection=campaign,origin='human',label_origin='model1-inferred',
+                teacher=raw['model1'],video_path=str(original.resolve()),gesture_path=str(path.resolve()),
+                source_filename=Path(aliases[rid]['original']).name if rid in aliases else original.name,
+                video_sha256=movie_hash,gesture_sha256=sha256(blob).hexdigest(),
+                teacher_flags=sorted({f for s in strokes for f in s['flags']}),gestures=strokes))
+    return _group_splits(records)
+
+
+def load_parents(evidence_root, split, roles=None):
+    """Split-aware eligible proposals. The anatomical evidence is optional."""
+    if split not in SPLITS:
+        raise ValueError('invalid source split')
+    reviews = {}
+    if roles is not None:
+        sidecar = _read(Path(roles))
+        if sidecar.get('schema')!='human_gesture_roles_v1':
+            raise ValueError('unknown role export version')
+        for r in sidecar['recordings']:
+            key=r['source_recording']
+            if key in reviews:
+                raise ValueError('duplicate operator review source')
+            reviews[key]=r
+    selected=[]
+    for parent in human_catalog(evidence_root):
+        if parent['split']!=split or not parent['seed_eligible']:
+            continue
+        review=reviews.get(parent['source_recording'])
+        strokes=parent['gestures']
+        parent['roles']=_roles_for(parent,review,strokes)
+        parent['seed_geometry_status']=(review or {}).get('seed_geometry_status','as_proposed')
+        if parent['seed_geometry_status'] not in ('as_proposed','needs_geometry_review'):
+            raise ValueError('unknown seed geometry status')
+        details=[{} for _ in strokes]
+        for item in (review or {}).get('gestures',[]):
+            fields={k:item[k] for k in ('role_source','phase','geometry_status') if k in item}
+            if fields.get('role_source') not in (None,'manual','manual_pattern','operator_rule','review_exclusion','unassigned'):
+                raise ValueError('unknown role assignment source')
+            details[item['gesture_index']]=fields
+        parent['role_details']=details
+        selected.append(parent)
     return selected

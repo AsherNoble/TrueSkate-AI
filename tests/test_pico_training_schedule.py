@@ -10,8 +10,10 @@ from trueskate_ai.control.live_touch import SPIN_POINT
 
 def parents():
     rows = []
-    for outcome in ('failed', 'nominal-success'):
+    for outcome in ('failed', 'nominal-success','unrated'):
         rows.append(dict(source_id=outcome, source_recording=outcome, split='train',
+            source_class='varied_play' if outcome=='unrated' else 'kickflip_routine',
+            source_groups=[dict(id='group',indices=[0,1],verdict='usable',boundaries_checked=True,reviewer='human')],
             source_outcome=outcome, roles=['middle',None],
             gestures=[dict(onset_s=1., release_s=1.2, points=[[.5,.5],[.65,.55]], times_ms=[0,200]),
                       dict(onset_s=1.5, release_s=1.8, points=[[.68,.57],[.57,.63]], times_ms=[0,300])]))
@@ -23,7 +25,7 @@ def test_reproducible_realistic_mix_and_calibration():
     assert plan == sched.make_schedule(34, 'train', parents())
     assert plan['duration_ms'] < 60000
     human = [s for s in plan['sequences'] if s['origin'] == 'human-derived']
-    assert sorted(s['source_outcome'] for s in human) == ['failed','nominal-success']
+    assert sorted(s['source_outcome'] for s in human) == ['nominal-success','unrated']
     assert len(plan['sequences']) == 10
     assert all(sorted({g['purpose'] for g in plan['gestures'] if g['sequence_id']==s['sequence_id']})
                == ['training'] for s in plan['sequences'])
@@ -36,7 +38,7 @@ def test_reproducible_realistic_mix_and_calibration():
     relative = lambda g: g['times_ms'][-1]
     for s in plan['sequences']:
         contacts = [g for g in plan['gestures'] if g['sequence_id']==s['sequence_id']]
-        if s['origin']=='human-derived':
+        if s['origin']=='human-derived' and s['source_class']=='kickflip_routine':
             assert contacts[0]['finger']==1 and contacts[0]['role_source']=='operator'
             assert contacts[1]['role_source']=='unassigned'
         if s.get('layout')=='dual-spin':
@@ -91,3 +93,39 @@ def test_operator_rule_provenance_and_geometry_exclusions():
     p['seed_geometry_status']='needs_geometry_review'
     with pytest.raises(ValueError,match='source geometry'):
         sched._human_sequence(random.Random(2),p,'exact')
+
+
+def test_varied_excerpt_stays_in_one_original_group_and_never_bridges_a_bad_stroke():
+    import random
+    parent=parents()[-1]
+    base=parent['gestures'][0]
+    parent['gestures']=[dict(base,onset_s=i*.45,release_s=i*.45+.20) for i in range(5)]
+    parent['roles']=[None]*5
+    parent['unplayable_indices']=[1]
+    parent['source_groups']=[dict(id='bad',indices=[0],verdict='incorrect'),
+        dict(id='allowed',indices=[1,2,3,4],verdict='usable',boundaries_checked=True,reviewer='human')]
+    seen=[]
+    for n in range(20):
+        try:
+            contacts,meta=sched._human_sequence(random.Random(n),parent,'exact')
+        except ValueError as e:
+            assert 'no complete original strokes' in str(e)
+            continue
+        idx=[g['source_gesture_index'] for g in contacts]
+        assert meta['source_episode_id']=='allowed' and idx==list(range(idx[0],idx[-1]+1))
+        assert min(idx)>=2 and meta['source_start_s']==parent['gestures'][idx[0]]['onset_s']
+        seen.extend(idx)
+    assert set(seen)=={2,3,4}
+
+
+def test_video_copies_and_fragments_share_most_protected_source_split():
+    def r(source, digest, split):
+        return dict(source_recording=source,video_sha256=digest*64,source_split=split)
+    original=r('part-a','a','train')
+    alias=r('part-b','a','train')
+    sibling=r('part-b','b','validation')
+    other=r('elsewhere','c','train')
+    rows=seeds._group_splits([original,alias,sibling,other])
+    assert all(row['split']=='validation' for row in rows[:3])
+    assert len({row['seed_family'] for row in rows[:3]})==1
+    assert other['seed_family']!=original['seed_family']
