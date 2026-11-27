@@ -31,6 +31,8 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--plan", type=Path, required=True)
     ap.add_argument("--run", required=True)
+    ap.add_argument("--path-mode", choices=("legacy", "timed"),
+                    help="bounded paired UIKit/USB comparison, with no XCTest video")
     target = ap.add_mutually_exclusive_group(required=True)
     target.add_argument("--helper", help="the signed standalone UIKit bundle")
     target.add_argument("--web-dir", type=Path, help="private directory of the temporary Safari measurement server")
@@ -67,7 +69,14 @@ def main():
                         require_clock_progress=True)
         event("board-"+stage)
     plan=json.loads(args.plan.read_text())
-    if plan != build():
+    if args.path_mode:
+        from xr2_timed_paths.schedule import build as build_comparison
+        if not args.helper or plan.get("phase_pair") not in ("first", "second"):
+            raise ValueError("paired playback requires the signed helper and a known phase pair")
+        expected_plan = build_comparison(plan["phase_pair"])
+    else:
+        expected_plan = build()
+    if plan != expected_plan:
         raise ValueError("plan differs from the approved isolated helper schedule")
     knots=tuple(Knot(r[0],tuple(r[1:])) for r in plan["scheduled_knots"])
     save("plan.json",plan)
@@ -162,12 +171,13 @@ def main():
                 raise RuntimeError("helper clock did not return five authenticated exchanges")
         if not expected_foreground():
             raise RuntimeError("measurement receiver left foreground")
-        recording=start_recording(phone,60,event,"helper")
-        save("recording.json",recording)
+        recording = None if args.path_mode else start_recording(phone,60,event,"helper")
+        if recording is not None:
+            save("recording.json",recording)
         stop=None
         play_error=None
         try:
-            if recording.get("recovered_start"):
+            if recording and recording.get("recovered_start"):
                 raise RuntimeError("recorder start acknowledgement lost; ending before dispatch")
             if not expected_foreground(): raise RuntimeError("receiver left foreground before playback")
             unsafe=threading.Event()
@@ -189,7 +199,13 @@ def main():
                 gc.disable()
                 try:
                     event("playback-start")
-                    played=play(ForegroundPort(raw,unsafe),knots=knots,evidence_path=args.out/"receipts.json")
+                    if args.path_mode == "timed":
+                        program = dict(timed_gestures=plan["gestures"], timed_duration_ms=plan["seconds"] * 1000)
+                    else:
+                        program = dict(knots=knots)
+                    played=play(ForegroundPort(raw,unsafe), **program, evidence_path=args.out/"receipts.json")
+                    if args.path_mode:
+                        played["path_mode"] = args.path_mode
                     save("player.json",played)
                     if played["status"]!="passed" or unsafe.is_set(): raise RuntimeError("executor or app guard failed")
                 finally:
@@ -202,9 +218,10 @@ def main():
             play_error=error
             event("playback-failed",error=str(error))
         finally:
-            stop=http(phone+"/wda/video/stop",{},timeout=45)["value"]
-            save("recording-stop.json",stop)
-            event("recording-stopped")
+            if recording is not None:
+                stop=http(phone+"/wda/video/stop",{},timeout=45)["value"]
+                save("recording-stop.json",stop)
+                event("recording-stopped")
         post_error=None
         try:
             board_check("postflight")
@@ -217,27 +234,29 @@ def main():
         else:
             clock_stop.set()
             background_helper()
-        movie=args.out/"native.mp4"
-        uid=recording["uuid"]
-        if stop and stop.get("uuid") and stop["uuid"]!=uid:
-            raise ValueError("recording UUID mismatch; exact-file audit required")
-        if not stop or not stop.get("uuid"):
-            event("stop-unconfirmed",name="helper")
-            if play_error is None:
-                play_error=RuntimeError("recorder stop did not identify the recording")
-        pulled=service("pull_phone_file.py","--path","Attachments/"+uid,"--output",str(movie))
-        save("movie-export.json", pulled)
-        if not movie.is_file() or not movie.stat().st_size == pulled["bytes"] > 0:
-            raise RuntimeError("incomplete native movie export; retaining phone attachment")
-        subprocess.run(["/usr/local/bin/ffmpeg","-v","error","-xerror","-i",str(movie),"-f","null","-"],check=True,timeout=90)
-        buf=subprocess.check_output(["/usr/local/bin/ffprobe","-v","error","-select_streams","v:0","-show_frames",
-               "-show_entries","frame=best_effort_timestamp_time","-of","json",str(movie)],timeout=90)
-        pts=[float(r["best_effort_timestamp_time"]) for r in json.loads(buf)["frames"]]
-        save("native_pts.json",pts)
-        # The exact start UUID, full remote byte count and complete decode verify
-        # the local backup. Scientific duration/PTS failure is scored separately.
-        service("delete_phone_recordings.py","--uuid",uid,"--saved-file")
-        validate_pts(pts, 0 if play_error is not None else plan["seconds"])
+        pts=[]
+        if recording is not None:
+            movie=args.out/"native.mp4"
+            uid=recording["uuid"]
+            if stop and stop.get("uuid") and stop["uuid"]!=uid:
+                raise ValueError("recording UUID mismatch; exact-file audit required")
+            if not stop or not stop.get("uuid"):
+                event("stop-unconfirmed",name="helper")
+                if play_error is None:
+                    play_error=RuntimeError("recorder stop did not identify the recording")
+            pulled=service("pull_phone_file.py","--path","Attachments/"+uid,"--output",str(movie))
+            save("movie-export.json", pulled)
+            if not movie.is_file() or not movie.stat().st_size == pulled["bytes"] > 0:
+                raise RuntimeError("incomplete native movie export; retaining phone attachment")
+            subprocess.run(["/usr/local/bin/ffmpeg","-v","error","-xerror","-i",str(movie),"-f","null","-"],check=True,timeout=90)
+            buf=subprocess.check_output(["/usr/local/bin/ffprobe","-v","error","-select_streams","v:0","-show_frames",
+                   "-show_entries","frame=best_effort_timestamp_time","-of","json",str(movie)],timeout=90)
+            pts=[float(r["best_effort_timestamp_time"]) for r in json.loads(buf)["frames"]]
+            save("native_pts.json",pts)
+            # The exact start UUID, full remote byte count and complete decode verify
+            # the local backup. Scientific duration/PTS failure is scored separately.
+            service("delete_phone_recordings.py","--uuid",uid,"--saved-file")
+            validate_pts(pts, 0 if play_error is not None else plan["seconds"])
         if args.helper:
             export_helper_log()
         else:

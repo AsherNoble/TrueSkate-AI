@@ -1,0 +1,120 @@
+"""Run four bounded UIKit/USB traces over the established XR2 debug probe and Wi-Fi."""
+import argparse
+from contextlib import contextmanager, ExitStack
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+OPS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(OPS))
+from record_pico_kickflips import WRAPPER, http
+from xr2_timed_paths.schedule import RUNS, build
+
+
+def finish(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(5)
+
+
+@contextmanager
+def connection(args, out):
+    with ExitStack() as stack:
+        if args.rsd:
+            address, port = args.rsd
+        else:
+            tunnel = subprocess.Popen(["sudo", "-n", WRAPPER, args.phone_ip], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, text=True)
+            stack.callback(finish, tunnel)
+            stack.callback(tunnel.stdin.close)
+            for line in tunnel.stdout:
+                if not line.startswith("{"):
+                    continue
+                ready = json.loads(line)
+                if ready["event"] == "pmd3-tunnel-error":
+                    raise RuntimeError(ready["error"])
+                if ready["event"] == "pmd3-tunnel-ready":
+                    break
+            else:
+                raise RuntimeError("XR2 tunnel closed before ready")
+            if ready["host"] != args.phone_ip:
+                raise RuntimeError("Wi-Fi tunnel resolved a different address")
+            address, port = ready["address"], str(ready["rsd_port"])
+        verify = """
+import asyncio,sys
+from pathlib import Path
+from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService
+async def run():
+    async with RemoteServiceDiscoveryService((sys.argv[1],int(sys.argv[2]))) as r:
+        if r.udid.casefold()!=Path(sys.argv[3]).read_text().strip().casefold():
+            raise ValueError('RSD target differs from registered XR2')
+asyncio.run(run())
+"""
+        subprocess.run([args.tunnel_python, "-c", verify, address, port, args.device_id_file],
+                       check=True, timeout=20)
+        base = "http://" + args.phone_ip + ":8100"
+        def wda_ready():
+            try:
+                return http(base + "/status", timeout=2)["value"]["ready"] is True
+            except OSError:
+                return False
+        if not wda_ready():
+            if not args.runner:
+                raise RuntimeError("WDA is stopped, provide the installed XR2 runner bundle")
+            log = stack.enter_context((out / "wda.log").open("x"))
+            runner = subprocess.Popen([args.tunnel_python, "-m", "pymobiledevice3", "developer", "dvt",
+                                       "xcuitest", args.runner, "--rsd", address, port],
+                                      stdout=log, stderr=subprocess.STDOUT)
+            stack.callback(finish, runner)
+            limit = time.monotonic() + 45
+            while not wda_ready():
+                if runner.poll() is not None or time.monotonic() > limit:
+                    raise RuntimeError("bounded XR2 WDA launch failed, see wda.log")
+                time.sleep(.5)
+        yield address, port
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--port", required=True)
+    p.add_argument("--phone-ip", required=True)
+    p.add_argument("--rsd", nargs=2, help="use an already established XR2 tunnel")
+    p.add_argument("--tunnel-python", required=True)
+    p.add_argument("--helper", required=True)
+    p.add_argument("--runner", help="registered WDA runner bundle to start if idle")
+    p.add_argument("--device-id-file", default="/usr/local/libexec/trueskate/xr2.udid")
+    args = p.parse_args()
+    os.umask(0o077)
+    args.out.mkdir(parents=True, exist_ok=False)
+    from analyze import analyze_suite, analyze_trace
+    with connection(args, args.out) as (address, port):
+        for index, (pair, mode) in enumerate(RUNS):
+            label = f"{index + 1:02d}-{pair}-{mode}"
+            plan = args.out / (label + ".plan.json")
+            plan.write_text(json.dumps(build(pair)) + "\n")
+            # An aborted earlier experiment may still have a named log in the app.
+            run = f"paths-{time.time_ns()}-{index}"
+            subprocess.run([sys.executable, str(OPS / "xr2_touch_timeline/run_helper_pilot.py"),
+                            "--out", str(args.out / label), "--plan", str(plan), "--run", run,
+                            "--path-mode", mode, "--helper", args.helper, "--phone-ip", args.phone_ip,
+                            "--port", args.port, "--rsd", address, port, "--tunnel-python", args.tunnel_python,
+                            "--scene-ops", str(OPS)], check=True, timeout=120)
+            checked = analyze_trace(args.out / label)
+            (args.out / label / "comparison.json").write_text(json.dumps(checked, indent=2) + "\n")
+            if not checked["usb_matches_schedule"]:
+                raise RuntimeError(f"{label} USB differs from the planned trajectory; remaining dispatches stopped")
+    result = analyze_suite(args.out)
+    print(json.dumps(result["summary"], indent=2))
+    return 0 if result["summary"]["usb_matches_schedule"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
