@@ -46,19 +46,17 @@ def clock_regions(pts, captures, model, max_time_us):
     return boundaries,regions
 
 
-def verify_game(folder,max_time_us):
-    import cv2
-    from trueskate_ai.collection.native_video import native_frames
+def fit_bookends(folder,max_time_us):
+    from .workshop_bookends import lifecycle_windows
     manifest=load(folder/'marker-bookends.json')
-    device=load(folder/'frame-witnesses.json')
     log_path,logs=phone_log(folder)
     recording=load(folder/'recording.json')
-    if (device.get('schema')!='xr2-device-screenshot-brackets-v1' or
-            device.get('clock')!='device-system-uptime' or device.get('capture')!='XCUIScreen.main.screenshot' or
-            not recording.get('uuid') or any(str(d.get('recording_uuid','')).upper()!=str(recording['uuid']).upper()
-                                              for d in (manifest,device)) or
-            {r.get('run') for r in logs}!={device.get('run')} or not device.get('run')):
-        raise ValueError('witness clock, source or recording identity mismatch')
+    if (manifest.get('schema')!='timed-helper-marker-bookends-v1' or not manifest.get('run')
+            or not recording.get('uuid') or str(manifest.get('recording_uuid','')).upper()!=str(recording['uuid']).upper()):
+        raise ValueError('helper marker recording identity mismatch')
+    windows=lifecycle_windows(log_path,manifest['run'])
+    if windows!=manifest.get('windows'):
+        raise ValueError('helper bookends disagree with the phone lifecycle log')
     pts,codes=read_movie(folder)
     frames,counts=matched_presentations(pts,codes,logs)
     # Numeric code equality in the game can arise by accident. Qualify only runs of
@@ -70,18 +68,40 @@ def verify_game(folder,max_time_us):
             groups.append([])
         groups[-1].append(f)
     groups=[g for g in groups if len({f[2] for f in g})>=8]
-    if len(groups)<2:
+    marks=[]
+    for window in windows:
+        choices=[[f for f in g if window['start_uptime_s']<=f[3]<=window['end_uptime_s']
+                  and window['min_presented_id']<=f[2]<=window['max_presented_id']] for g in groups]
+        if choices: marks.append(max(choices,key=len))
+    if len(marks)!=2 or min(len({f[2] for f in g}) for g in marks)<8:
         raise ValueError('native movie lacks two independently identified Metal marker blocks')
-    bookends=groups[0]+groups[-1]
+    opening,closing=marks
+    bookends=opening+closing
     withheld=set()
-    for g in (groups[0],groups[-1]):
+    for g in marks:
         ids=list(dict.fromkeys(f[2] for f in g))
         withheld.update(ids[len(ids)//3:2*len(ids)//3])
     model=marker_fit(bookends,withheld)
     # Fit validation must include a presentation at each end even for short bookends.
     present={f[0]:f for f in bookends}
-    if groups[0][-1][3]>=groups[-1][0][3] or model['heldout_max_absolute_ms']*1000>max_time_us:
+    if opening[-1][3]>=closing[0][3] or model['heldout_max_absolute_ms']*1000>max_time_us:
         raise ValueError('marker presentation fit exceeds clock budget')
+    report=dict(marker_fit=model,marker_counts=counts,marker_sha256=digest(log_path),
+                opening_matches=len(opening),closing_matches=len(closing),run=manifest['run'],
+                recording_uuid=recording['uuid'])
+    return report,(pts,groups,opening,closing,present)
+
+
+def verify_game(folder,max_time_us):
+    import cv2
+    from trueskate_ai.collection.native_video import native_frames
+    report,(pts,groups,opening,closing,present)=fit_bookends(folder,max_time_us)
+    device=load(folder/'frame-witnesses.json')
+    if (device.get('schema')!='xr2-device-screenshot-brackets-v1' or
+            device.get('clock')!='device-system-uptime' or device.get('capture')!='XCUIScreen.main.screenshot' or
+            str(device.get('recording_uuid','')).upper()!=str(report['recording_uuid']).upper() or device.get('run')!=report['run']):
+        raise ValueError('witness clock, source or recording identity mismatch')
+    model=report['marker_fit']
     imgs=np.stack([f.reformat(width=48,height=96,format='rgb24',interpolation='AREA').to_ndarray()
                    for _,f in native_frames(folder/'native.mp4')])
     # The foreground Metal patterns differ only in a small picture band, so compare
@@ -112,11 +132,11 @@ def verify_game(folder,max_time_us):
             matches=[f for f in present.values() if f[2]==code and f[3]<=lo<=hi<f[4]]
             if len(matches)!=1:
                 raise ValueError('screenshot time bracket failed the positive Metal presentation check')
-            checked['opening' if matches[0][0]<=groups[0][-1][0] else 'closing']+=1
+            checked['opening' if matches[0][0]<=opening[-1][0] else 'closing']+=1
         elif s['app']=='game':
             rgb=cv2.cvtColor(cv2.resize(shot,(48,96),interpolation=cv2.INTER_AREA),cv2.COLOR_BGR2RGB)
             idx=image_matches(imgs,rgb)
-            if idx is not None and groups[0][-1][0]<idx<groups[-1][0][0] and all(
+            if idx is not None and opening[-1][0]<idx<closing[0][0] and all(
                     not g[0][0]<=idx<=g[-1][0] for g in groups):
                 shots.append((idx,lo,hi))
         else:
@@ -128,6 +148,5 @@ def verify_game(folder,max_time_us):
          g[-1][1]>=r['native_start_s'] for g in groups)]
     if len(edges)<3 or not regions:
         raise ValueError('insufficient narrow, independent in-game frame transition brackets')
-    return dict(marker_fit=model,marker_counts=counts,game_transitions=edges,regions=regions,
-                marker_sha256=digest(log_path),witness_sha256=digest(folder/'frame-witnesses.json'),
-                screenshot_sha256=raw,method='Metal presentations checked by independent device-clock game screenshots')
+    return report|dict(game_transitions=edges,regions=regions,witness_sha256=digest(folder/'frame-witnesses.json'),
+                       screenshot_sha256=raw,method='Metal presentations checked by independent device-clock game screenshots')

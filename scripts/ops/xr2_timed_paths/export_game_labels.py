@@ -22,7 +22,7 @@ from trueskate_ai.model1.timed_contacts import SCHEMA, validate_labels
 from .acquisition_clock import digest, load
 from .analyze import PHONE_XY_TOLERANCE, analyze_trace, completed, contacts, delta_ms, expected, phone_contacts
 from .clock_envelope import fit, phone_exchanges, read_lines, usb_exchanges
-from .game_witness import verify_game
+from .game_witness import fit_bookends, verify_game
 
 
 def connected(rows):
@@ -248,6 +248,9 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02):
         if load(folder/'capture.json').get('status')!='captured':
             raise ValueError('game capture is incomplete')
         scene=load(folder/'scene.json')
+        if not (folder/'frame-witnesses.json').exists():
+            bookends,_=fit_bookends(folder,max_time_us)
+            return proof|dict(bookends=bookends,reason='no independent stock gameplay frame witnesses'),None
         witness=verify_game(folder,max_time_us)
         board=fit(usb_exchanges([folder/'clock-preflight.json',folder/'clock-postflight.json']))
         phone=fit(phone_exchanges(folder/'phone-clock.jsonl'))
@@ -276,7 +279,7 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02):
         source=dict(kind='pico-usb-completion',admission='passed',park=scene['park']['park'],deck=scene['deck']['id'],
                     calibration_intervals_us=cal,video_sha256=proof['video_sha256'],receipts_sha256=proof['receipts_sha256'],
                     clock_evidence_sha256=hashlib.sha256(serialize(proof)).hexdigest())
-        roles=[all(c['role']==r for c in rows if c['track']==f) for f,r in enumerate(('index','middle'))]
+        roles=[{c['role'] for c in rows if c['track']==f}=={r} for f,r in enumerate(('index','middle'))]
         labels=dict(schema=SCHEMA,timebase='native-video-us',source=source,tracks_known=[True]*3,roles_known=roles,
                     contacts=rows,valid_intervals_us=intervals)
         return proof,validate_labels(labels)

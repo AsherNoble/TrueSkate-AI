@@ -4,8 +4,12 @@ import hashlib
 import json
 from collections import Counter
 from pathlib import Path
+import sys
 
 import numpy as np
+
+if __name__=='__main__' and not __package__:
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 
 
 def digest(path):
@@ -139,9 +143,41 @@ def analyze_receiver(folder):
             counts['one_native_frame_with_displayed_marker']+=1
         else:
             counts['multiple_native_frames_with_same_displayed_marker']+=1
+    # Use the independent USB/phone clocks, not touches or pixel onset, to locate
+    # completed changes. This tests frame ambiguity even assuming zero additional
+    # USB-to-phone sample latency. A missing UIKit contact remains unobserved.
+    from xr2_timed_paths.analyze import completed, contacts as usb_contacts
+    from xr2_timed_paths.clock_envelope import fit as fit_clock,usb_exchanges,phone_exchanges
+    board=fit_clock(usb_exchanges([folder/'clock-preflight.json',folder/'clock-postflight.json']))
+    phone=fit_clock(phone_exchanges(folder/'phone-clock.jsonl'))
+    if any(c.metrics['heldout_centerline_max_violation_ms']>.01 for c in (board,phone)):
+        raise ValueError('independent exchange holdouts failed the USB uncertainty diagnostic')
+    traces=usb_contacts(completed(load(folder/'receipts.json')['execution_receipts']))
+    interval_counts=Counter()
+    widths=[]
+    for c in traces:
+        for _,us,_,_ in c['path']+[c['lift']]:
+            if not board.covers(us/1e6):
+                interval_counts['outside_clock_support']+=1
+                continue
+            a,b=board.bounds(us/1e6)
+            lo,hi=phone.inverse(a)[0],phone.inverse(b)[1]
+            if not (phone.covers(lo) and phone.covers(hi)):
+                interval_counts['outside_clock_support']+=1
+                continue
+            widths.append(1000*(hi-lo))
+            i=bisect_right(starts,lo)-1
+            if i>=0 and seen[i][0]<=lo<=hi<seen[i][1] and captured[seen[i][2]]==1:
+                interval_counts['one_native_frame']+=1
+            else:
+                interval_counts['ambiguous_or_unrecorded']+=1
     return dict(schema='xr2-metal-presentation-diagnostic-v1',status='receiver diagnostic',
                 movie_sha256=digest(folder/'native.mp4'),phone_log_sha256=digest(path),
                 **metadata,fit=fit,unique_touch_samples=len(contacts),touch_to_native_marker=dict(counts),
+                completed_usb_change_projection=dict(counts=dict(interval_counts),
+                    clock_width_ms_median=float(np.median(widths)) if widths else None,
+                    clock_width_ms_max=float(np.max(widths)) if widths else None,
+                    interpretation='USB completion projected onto helper presentation spans; assumes zero additional phone sampling latency'),
                 interpretation='Marker presentation identifies the helper layer. This result does not qualify gameplay.')
 
 

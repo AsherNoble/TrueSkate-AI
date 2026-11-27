@@ -58,11 +58,15 @@ def test_real_pixels_and_interior_timing_required(tmp_path,monkeypatch):
     def save(name,data): (tmp_path/name).write_text(json.dumps(data))
     manifest=dict(recording_uuid='same',run='r')
     save('recording.json',{'uuid':'same'})
-    save('marker-bookends.json',manifest)
     save('native_pts.json',pts.tolist())
     events=[dict(kind='presented',run='r',frame_id=i,presented_uptime_s=20.+t)
             for i,t in enumerate(pts) if i<18 or i>=82]
+    events.extend(dict(kind=kind,run='r',uptime_s=t) for kind,t in [
+        ('started',19.),('active',19.9),('inactive',20.3),('active',21.36),('inactive',21.7)])
     (tmp_path/'phone.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in events))
+    from xr2_timed_paths.workshop_bookends import lifecycle_windows
+    save('marker-bookends.json',dict(manifest,schema='timed-helper-marker-bookends-v1',
+                                     windows=lifecycle_windows(tmp_path/'phone.jsonl','r')))
     shots=[]
     def shot(i,app,lag):
         p=tmp_path/f'shot-{len(shots)}.png'
@@ -88,10 +92,10 @@ def test_real_pixels_and_interior_timing_required(tmp_path,monkeypatch):
         gw.verify_game(tmp_path,5000)
 
 
-def test_missing_receipt_or_wrong_raw_lift_refused():
+def ledger_fixture():
     from trueskate_ai.control.pico_timed_path import compile_path,VERSION
-    g=dict(onset_ms=0,times_ms=[0,4],xs=[.4,.41],ys=[.5,.51],finger=0,purpose='training',gesture_id='0')
-    plan={'gestures':[g]}
+    g=dict(onset_ms=0,times_ms=[0,4],xs=[.4,.41],ys=[.5,.51],finger=0,purpose='training',gesture_id='0',role='index')
+    plan={'gestures':[g],'schema':export.SCHEDULE,'scheduled_training_intervals_ms':[[-2,6]]}
     origin=1000942
     path=compile_path([g],origin)
     reports=[]
@@ -104,6 +108,13 @@ def test_missing_receipt_or_wrong_raw_lift_refused():
     ledger=dict(failed=False,execution_receipts=reports,raw_lifts=[lifted],summary=dict(
         status='passed',trajectory_version=VERSION,gesture_origin_board_us=origin,
         timed_receipt_check={'matched':True},submitted=len(reports)//2,completed=len(reports)//2))
+    return plan,ledger
+
+
+def test_missing_receipt_or_wrong_raw_lift_refused():
+    plan,ledger=ledger_fixture()
+    reports=ledger['execution_receipts']
+    lifted,=ledger['raw_lifts']
     c,=export.source_contacts(ledger,plan)
     assert c['lift_xy']==[.41,.51] and c['lift'][1]==lifted['board_us']+400
     corrupt=copy.deepcopy(ledger)
@@ -150,3 +161,49 @@ def test_helper_or_missing_game_evidence_never_publishes_training_labels(tmp_pat
     result=export.publish(p,p,5000,.02)
     assert result['status']=='withheld' and not (p/'labels.json').exists()
     with pytest.raises(ValueError): export.verify_export(p)
+
+
+def test_export_binding_retry_and_recompute(tmp_path,monkeypatch):
+    game=tmp_path/'game'
+    game.mkdir()
+    receiver=tmp_path/'receiver'
+    receiver.mkdir()
+    plan,ledger=ledger_fixture()
+    def write(name,obj): (game/name).write_text(json.dumps(obj))
+    write('capture.json',dict(status='captured'))
+    write('plan.json',plan)
+    write('receipts.json',ledger)
+    write('scene.json',dict(park={'park':'Workshop'},deck={'id':'example'}))
+    write('native_pts.json',(np.arange(120)/60).tolist())
+    (game/'native.mp4').write_bytes(b'fixture')
+    for name in ('phone-clock.jsonl','clock-preflight.json','clock-postflight.json','clock-preflight.bin','clock-postflight.bin'):
+        (game/name).write_bytes(b'fixture')
+        (receiver/name).write_bytes(b'fixture')
+    for name in ('plan.json','player.json','receipts.json','phone.jsonl'):
+        (receiver/name).write_bytes(b'helper')
+    assert export.publish(game,receiver,5000,.02)['status']=='withheld'
+    write('marker-bookends.json',dict(run='example'))
+    write('frame-witnesses.json',{})
+    model=dict(native_origin_s=0,phone_origin_s=0,phone_seconds_per_video_second=1,
+               all_unique_max_absolute_ms=.001)
+    monkeypatch.setattr(export,'verify_game',lambda *a:dict(marker_fit=model,regions=[
+        dict(native_start_s=.90,native_end_s=1.10,presentation_bound_s=.00002)]))
+    class Clock:
+        metrics={'heldout_centerline_max_violation_ms':0.}
+        def covers(self,t): return True
+        def bounds(self,t): return [t,t]
+        def inverse(self,t): return [t,t]
+    monkeypatch.setattr(export,'usb_exchanges',lambda *a:[])
+    monkeypatch.setattr(export,'phone_exchanges',lambda *a:[])
+    monkeypatch.setattr(export,'fit',lambda *a: Clock())
+    monkeypatch.setattr(export,'receiver_capabilities',lambda *a:{
+        (0,):dict(ok=True,max_speed={'0':20},time_us=[-10,10],position_error=.0002)})
+    passed=export.publish(game,receiver,5000,.02)
+    assert passed['status']=='passed'
+    verified=export.verify_export(game)
+    assert verified['contacts'][0]['lift_xy']==[.41,.51]
+    assert verified['source']['clock_evidence_sha256']==ac.digest(game/'clock-evidence.json')
+    assert export.publish(game,receiver,5000,.02)==passed
+    (receiver/'phone.jsonl').write_bytes(b'changed helper observations')
+    with pytest.raises(ValueError,match='reproduce'):
+        export.verify_export(game)
