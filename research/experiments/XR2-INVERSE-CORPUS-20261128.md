@@ -1,0 +1,35 @@
+# Human replay sources and timed XR2 labels
+
+**Question.** Can varied human play supply replay paths for a three-track Model 1, and how closely do the recorded frames and touch samples agree on XR2?
+
+**Result.** Recovered 68 varied-play originals with their previous labels. Two phone experiments measured single and overlapping touches against a visible timestamped marker. Both lost the active touches when a third finger landed.
+
+**Decision.** Include previously reviewed, usable excerpts of varied play in the sampler. Keep a separate record of which finger performed a gesture. Require evidence from inside a stock-game recording before admitting a timed training clip.
+
+**Next.** Review the five selected varied-play sources, then use the resulting roles when generating replay plans. Independently measure game-frame time and resolve the XR2 three-contact cancellation before using three-contact examples.
+
+**Link.** Expert video → timed human replay → recorded game frames and input targets → inverse Model 1 → Model 2.
+
+## What was in the footage
+
+The October 26 Workshop intake in `SCENE-PLAYER-20261018` retains 68 distinct original human videos, 95 groups of consecutive actions and 1,402 proposed gestures. The previous review marked 59 groups usable, 33 unchecked, two incorrect and one incomplete. The old smaller selection covered 30 of these movies and 112 gestures. The other 38 movies contribute 1,290 proposals. Five of the 1,402 proposals lack coordinates. Review verdicts and earlier split assignments travel with the originals. A previous usable path still needs a separate anatomical label if the performer’s finger matters.
+
+The live reviewer includes those 68 movies alongside 168 routine originals and one separately archived, operator-checked Workshop 360 flip. The 360 flip has eight reconstructed strokes on its original 265-frame timeline. Its training split is unknown, so it is available for review only. The operator's middle–middle–middle–index–middle–middle rule applies to the identified three-push kickflip sequence. Mixed-play footage starts with its historical path labels and open finger assignments. The reviewer saves direct choices separately from inferred roles. It can loop a single gesture or play the whole original for context.
+
+In five prepared training schedules, 40 sequences are random and ten are human-derived. Six of the ten use varied play, two come from nominal routines and two from previously failed routines. The six varied excerpts contain 20 distinct gestures from five original movies. For example, gestures 14–16 of `workshop-clip-0042` occupy 8.16–9.37 s of the original. A second set of five training schedules tested the requested 50:50 mix. All five passed offline safety, timing and window checks. They contain 25 random sequences and 25 human excerpts from 23 distinct originals. Fifteen excerpts come from varied play (12 previously rated usable and three unchecked), five from nominal routines and five from failed routines. The planner now defaults to 50% at the command line. Both sets await game capture.
+
+The operator's screen recording showed clip 0042 stuck at frame 477 with a green overlay over an empty stage. The reviewer now displays JPEGs decoded from each original at its native frame times. It holds the last displayed image when paused and uses the full-resolution frame for stepping. A separate Chrome test profile displayed the board and park and advanced through the original clip even with native video playback disabled. A second regression compares the rendered pixels with individually identifiable source frames through pause, resume and stepping.
+
+## What the phone received
+
+Two bounded XR2 measurements used the signed input helper and native video. Each sent nine contacts and completed all 4,146 USB reports. Both reference flicks reached UIKit with 39 distinct positions, lasting 77.993 and 77.897 ms. Both moving fingers could press and lift together, and the fixed spin contact worked on its own. On one slow stroke the phone reported 117 distinct positions for 190 tiny position changes sent. Keep source, completed USB and received path distinct.
+
+Adding the fixed spin while both moving contacts were down cancelled both active UIKit touches in each run. UIKit delivered eight starts, six normal ends and two cancellations per run. Turning off the helper's standard three-finger editing interaction for the second run produced the same result. The cause and the stock game's own handling remain open. The rig's original firmware was restored and checked after each run.
+
+A visible marker identified the actual presented Metal frame. Across both native movies, all 1,218 frames decoded to a unique marker and all 1,250 measured UIKit samples matched one captured helper frame. Held-out presentation-time fit errors reached 0.013 and 0.0221 ms in these movies. Using only USB completion and the independent clock exchanges, 624/972 and 583/972 position or contact changes could be assigned to one native helper frame even assuming zero extra delay between USB and the touch sample. Absolute uncertainty is larger near frame boundaries. Applying Instruments over the existing Wi-Fi connection yielded zero stock-game runs. A helper's presented frame has known content and time. A training label for stock gameplay needs separate evidence tying its native image to device time and an uncertainty interval for the completed input.
+
+The offline training path preserves independently timed moves and press/lift edges on two moving finger tracks and a fixed spin. A 2 ms target grid preserves subframe edges and can export the three tracks to the rolling policy. Forty recorded control gestures round-tripped through this target representation. Learned performance on stock gameplay is unmeasured. No new bulk collection or paid training ran.
+
+## Evidence
+
+Laptop evidence folder `XR2-INVERSE-CORPUS-20261128` contains both native movies, input logs, USB receipts, clock exchanges, the analyses and prepared plans. `HUMAN-FINGER-ROLES-20261128` contains operator review progress, role assignments and original source identities. See each folder's `INDEX.md`.

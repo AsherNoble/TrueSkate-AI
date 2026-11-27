@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-28 — Varied human replay sources recovered and three-contact XR2 tested (XR2-INVERSE-CORPUS-20261128)
+
+- **Ran** recovered the October varied-play archive, preflighted 20% and 50% human-derived schedules and measured two nine-contact sequences during native XR2 helper recording.
+- **Result** 68 human originals held 1,402 path proposals. Five 50:50 schedules used 15 varied excerpts and ten routine excerpts alongside 25 random sequences. All 8,292 USB reports completed and 1,250 UIKit samples matched a recorded helper frame. Adding spin to two moving fingers cancelled both in both runs.
+- **Decision** use the original varied footage for finger review and replay. Qualify in-game frame time and three-contact delivery before bulk capture or training. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
+
 ## 2026-11-27 — Timed paths reach XR2 and change the Workshop trick (TIMED-PICO-PATHS-20261127)
 
 - **Ran** compiled a sparse timed-path protocol, compared four UIKit traces, then recorded five matched Workshop pairs through the regular player.
@@ -162,9 +168,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** decision round, no experiment. `label_pico_recordings.py` labels every passing recording from the Pico's report times (running on the rig).
 - **Result:** operator chose: leave two-finger gestures out of Model 1 for now; make the gesture mix as diverse as possible, as several random families (straight, many waypoints with uneven segment times, curves, taps, holds, mid-gesture pauses, 20–1500 ms); Modal cap US$15 for the retrain.
 - **Decision:** the collector plays the new mix from the next run (second finger one in ten). Retrain once the probe is replugged and new data is labelled.
-
-## 2026-11-13 — WDA re-signed over Wi-Fi; the Debug Probe has hung and needs a replug (PICO-WIFI-RECORDING-20261112)
-
-- **Ran:** operator ran Build For Testing in the Xcode window (command-line `xcodebuild` cannot renew the profile on the rig: "No Accounts", as on 5 Nov). Then the version-stamped command-line build, `pymobiledevice3 apps install` through the Wi-Fi tunnel, and the collector.
-- **Result:** install over Wi-Fi worked; new profile expires 2026-11-19 13:10 UTC; WDA launches. Three "Runner Is No Longer Available" alerts covered the game; `phone_session` now dismisses alerts. The Pico then never answered: XR2 still lists it on USB, but the Debug Probe took no bytes and failed a string-descriptor read. A USB reset from the Mac made the probe vanish from the bus. The rig's hubs cannot switch port power.
-- **Decision:** collection waits for someone to unplug and replug the probe's USB cable. Cause of the hang unknown (it began ~132 minutes into soak 5, ~9 hours into use). Offline work continues on the ~290 passing recordings.
