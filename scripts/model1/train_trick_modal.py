@@ -8,8 +8,9 @@ epoch; fetch them with `modal volume get trueskate-models trick-model1-v0/<run> 
   freeze   --data-root DIR --roots trial trial-xr2 --out manifest.json
   pack     --manifest manifest.json --data-root DIR --out BUNDLE [--width 64 --height 144]
   upload   --bundle BUNDLE
+  upload   --pico-bundle DIR   (a build_pico_bundle.py output; frames stay compressed on the volume)
   train    --bundle-hash H --run NAME --approved-budget-usd X --max-seconds S [--epochs N] [--batch-size N]
-           [--resume]
+           [--resume] [--pico]
   test     --bundle-hash H --run NAME --approved-budget-usd X --max-seconds S   (once per run)
   summary  --run-dir DIR   (a fetched run: the chosen epoch's validation, and test if scored)
 """
@@ -18,6 +19,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import tempfile
+import time
 from pathlib import Path
 import re
 import sys
@@ -28,6 +32,7 @@ sys.path.insert(0, str(ROOT/"src"))
 DATA_VOLUME = "trueskate-trick-model1"
 MODELS_VOLUME = "trueskate-models"
 RUNS = "trick-model1-v0"
+PICO_RUNS = "pico-model1"
 OVERHEAD_USD = .5
 
 
@@ -36,17 +41,26 @@ def hourly_usd() -> float:
     return 3600*(RATES["gpu_l4_s"] + 4*RATES["cpu_core_s"] + 16*RATES["memory_gib_s"])
 
 
-def approved_seconds(amount: float, seconds: int) -> int:
-    if not math.isfinite(amount) or amount <= 0 or not 60 <= seconds <= 3600:
-        raise ValueError("explicit positive budget and a runtime cap of 60–3600 s required")
+def approved_seconds(amount: float, seconds: int, *, maximum=3600) -> int:
+    if not math.isfinite(amount) or amount <= 0 or not 60 <= seconds <= maximum:
+        raise ValueError(f"explicit positive budget and a runtime cap of 60–{maximum} s required")
     if amount < seconds/3600*hourly_usd() + OVERHEAD_USD:
         raise ValueError(f"the cap costs up to ${seconds/3600*hourly_usd():.2f}; "
                          f"the approved budget must cover it plus ${OVERHEAD_USD:.2f}")
     return seconds
 
 
+def save_atomic(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as handle:
+        json.dump(value, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(handle.name, path)
+
+
 def execute(args) -> dict:
-    seconds = approved_seconds(args.approved_budget_usd, args.max_seconds)
+    seconds = approved_seconds(args.approved_budget_usd, args.max_seconds,
+                               maximum=43200 if getattr(args, "job_file", None) else 3600)
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.run) or not re.fullmatch(r"[a-f0-9]{64}", args.bundle_hash):
         raise ValueError("a simple run name and an exact bundle hash are required")
     recipe = {k: getattr(args, k, None) for k in ("epochs", "base_channels", "batch_size")}
@@ -63,21 +77,50 @@ def execute(args) -> dict:
     models = modal.Volume.from_name(MODELS_VOLUME)
 
     @app.function(image=image, gpu="L4", cpu=(4, 4), memory=(16384, 16384), timeout=seconds, serialized=True,
-                  retries=0, max_containers=1, scaledown_window=2, volumes={"/data": data, "/models": models})
-    def worker(mode, bundle_hash, run, resume, recipe):
+                  retries=0, max_containers=1, scaledown_window=2, ephemeral_disk=128*1024, volumes={"/data": data, "/models": models})
+    def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after, launch_token, stop_at):
+        if launch_token:
+            # The same Modal input may restart on a new container after preemption.
+            # Its reservation has a single wall-clock deadline across those incarnations.
+            import signal
+            left = int(stop_at - time.time())
+            if left < 1:
+                raise TimeoutError("campaign attempt reservation expired")
+            signal.alarm(left)
+            modal.Dict.from_name("trueskate-pico-launches", create_if_missing=True)[launch_token] = modal.current_function_call_id()
         import torch
         from trueskate_ai.model1.trick.training import Recipe, test_once, train
         if not torch.cuda.is_available() or "L4" not in torch.cuda.get_device_name():
             raise RuntimeError("expected pinned L4")
         torch.set_num_threads(4)
-        bundle, out = Path("/data")/bundle_hash, Path("/models")/RUNS/run
+        bundle, out = Path("/data")/bundle_hash, Path("/models")/(PICO_RUNS if pico else RUNS)/run
+        if pico:  # frames are stored compressed; expand them onto local disk to memory-map
+            from trueskate_ai.model1.pico_clips import bundle_hash as pico_hash, expand
+            bundle = expand(bundle, Path("/tmp/bundle"))
+            if pico_hash(bundle) != bundle_hash:
+                raise ValueError("stored Pico bundle does not match its hash")
+        if launch_token and (out / "latest.json").is_file():
+            resume = True
         if mode == "train":
-            return train(bundle, out, recipe=Recipe(**recipe), device="cuda", resume=resume,
-                         on_commit=models.commit)
-        return test_once(bundle, out, device="cuda", on_commit=models.commit)
+            result = train(bundle, out, recipe=Recipe(**recipe), device="cuda", resume=resume,
+                           on_commit=models.commit, pico=pico)
+            if evaluate_after and not (launch_token and (out / "test-results.json").exists()):
+                test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
+            return result
+        return test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
 
-    with app.run():
-        return worker.remote(args.command, args.bundle_hash, args.run, getattr(args, "resume", False), recipe)
+    arguments = (args.command, args.bundle_hash, args.run, getattr(args, "resume", False), recipe,
+                 getattr(args, "pico", False), getattr(args, "test_after", False), getattr(args, "launch_token", None), time.time() + seconds)
+    job_file = getattr(args, "job_file", None)
+    if job_file and job_file.exists():
+        return dict(job_id=json.loads(job_file.read_text())["job_id"])
+    with app.run(detach=bool(job_file)):
+        if not job_file:
+            return worker.remote(*arguments)
+        call = worker.spawn(*arguments)
+        result = dict(job_id=call.object_id)
+        save_atomic(job_file, result)
+        return result
 
 
 def upload(bundle: Path) -> dict:
@@ -93,6 +136,34 @@ def upload(bundle: Path) -> dict:
         batch.put_directory(str(bundle), "/" + index["sha256"])
     gib = sum(p.stat().st_size for p in Path(bundle).rglob("*") if p.is_file())/2**30
     return dict(volume=DATA_VOLUME, bundle_hash=index["sha256"], gib=round(gib, 3))
+
+
+def check_campaign_disk(bundle):
+    index = json.loads((bundle / "bundle.json").read_text())
+    if "remaining" not in index:
+        return
+    if any(index["remaining"].values()) or not all(e.get("packed_frames") for e in index["recordings"]):
+        raise ValueError("complete packed episode bundle required")
+    frames = sum(length for e in index["recordings"] for _, length in e["episodes"])
+    size = frames * index["image_width"] * index["image_height"] * 3
+    extra = sum((bundle / e["labels"]).stat().st_size + 256 for e in index["recordings"])
+    if size + extra > 128 * 2**30:
+        raise ValueError("bundle exceeds worker disk reservation")
+
+
+def upload_pico(bundle: Path) -> dict:
+    check_campaign_disk(bundle)
+    from trueskate_ai.model1.pico_clips import bundle_hash
+    name = bundle_hash(bundle)
+    import modal
+    volume = modal.Volume.from_name(DATA_VOLUME, create_if_missing=True)
+    with volume.batch_upload(force=False) as batch:
+        index = json.loads((bundle / "bundle.json").read_text())
+        files = {"bundle.json", *(entry[key] for entry in index["recordings"] for key in ("labels", "frames"))}
+        for relative in sorted(files):
+            batch.put_file(str(bundle / relative), f"/{name}/{relative}")
+    gib = sum((bundle / relative).stat().st_size for relative in files)/2**30
+    return dict(volume=DATA_VOLUME, bundle_hash=name, gib=round(gib, 3))
 
 
 def summary(run_dir: Path) -> dict:
@@ -120,18 +191,23 @@ def main(argv=None):
     p.add_argument("--height", type=int, default=144)
     p.add_argument("--jobs", type=int, default=4)
     u = sub.add_parser("upload")
-    u.add_argument("--bundle", type=Path, required=True)
+    which = u.add_mutually_exclusive_group(required=True)
+    which.add_argument("--bundle", type=Path)
+    which.add_argument("--pico-bundle", type=Path)
     for mode in ("train", "test"):
         r = sub.add_parser(mode)
         r.add_argument("--bundle-hash", required=True)
         r.add_argument("--run", required=True)
         r.add_argument("--approved-budget-usd", type=float, required=True)
         r.add_argument("--max-seconds", type=int, required=True)
+        r.add_argument("--pico", action="store_true", help="a Pico bundle (model1/pico_clips.py)")
         if mode == "train":
             r.add_argument("--epochs", type=int)
             r.add_argument("--base-channels", type=int)
             r.add_argument("--batch-size", type=int)
             r.add_argument("--resume", action="store_true")
+            r.add_argument("--job-file", type=Path)
+            r.add_argument("--test-after", action="store_true")
     s = sub.add_parser("summary")
     s.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -144,7 +220,7 @@ def main(argv=None):
         index = pack(args.manifest, args.data_root, args.out, size=(args.width, args.height), jobs=args.jobs)
         result = dict(bundle_hash=index["sha256"], clips=len(index["files"]))
     elif args.command == "upload":
-        result = upload(args.bundle)
+        result = upload_pico(args.pico_bundle) if args.pico_bundle else upload(args.bundle)
     elif args.command == "summary":
         result = summary(args.run_dir)
     else:

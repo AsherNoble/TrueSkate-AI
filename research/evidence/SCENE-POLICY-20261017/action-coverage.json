@@ -1,0 +1,363 @@
+{
+  "clips_received": 30,
+  "operator_rejected_sources": [
+    "workshop-attempt-004",
+    "workshop-attempt-011"
+  ],
+  "raw_label_verdicts": {
+    "usable": 27,
+    "incomplete": 2,
+    "incorrect": 1
+  },
+  "included": 21,
+  "split": {
+    "train": 15,
+    "validation": 6
+  },
+  "capacity": {
+    "max_gestures": 6,
+    "max_segments": 4
+  },
+  "coverage": [
+    {
+      "id": "recording-000-episode-0000",
+      "behavior": "",
+      "split": "validation",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate",
+        "outside_model1_50_600ms_training"
+      ],
+      "included": false,
+      "excluded": "insufficient 167 ms of observation history"
+    },
+    {
+      "id": "recording-001-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-002-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-003-episode-0000",
+      "behavior": "",
+      "split": "validation",
+      "verdict": "incomplete",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": false,
+      "excluded": "Operator excluded flawed source clip from experiment",
+      "exclusion_origin": "operator_source_rejection"
+    },
+    {
+      "id": "recording-004-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-005-episode-0000",
+      "behavior": "",
+      "split": "validation",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate",
+        "outside_model1_50_600ms_training"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-006-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-007-episode-0000",
+      "behavior": "",
+      "split": "validation",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-008-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-009-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate",
+        "outside_model1_50_600ms_training"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-010-episode-0000",
+      "behavior": "",
+      "split": "validation",
+      "verdict": "incomplete",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": false,
+      "excluded": "Operator excluded flawed source clip from experiment",
+      "exclusion_origin": "operator_source_rejection"
+    },
+    {
+      "id": "recording-011-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-012-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-013-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-014-episode-0000",
+      "behavior": "",
+      "split": "validation",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-015-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate",
+        "short_clip_padded_model1_context"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-016-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate",
+        "outside_model1_50_600ms_training"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-017-episode-0000",
+      "behavior": "",
+      "split": "validation",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-018-episode-0000",
+      "behavior": "",
+      "split": "validation",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-019-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-020-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate",
+        "short_clip_padded_model1_context"
+      ],
+      "included": false,
+      "excluded": "insufficient 167 ms of observation history"
+    },
+    {
+      "id": "recording-021-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-022-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-023-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": false,
+      "excluded": "path outside usable bounds"
+    },
+    {
+      "id": "recording-024-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "incorrect",
+      "flags": [
+        "model1_four_segment_fit_inadequate",
+        "outside_model1_50_600ms_training"
+      ],
+      "included": false,
+      "excluded": "raw labels not usable in this view"
+    },
+    {
+      "id": "recording-025-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-026-episode-0000",
+      "behavior": "",
+      "split": "validation",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": true,
+      "provenance": "raw"
+    },
+    {
+      "id": "recording-027-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": false,
+      "excluded": "moving segment collapses after pixel quantization"
+    },
+    {
+      "id": "recording-028-episode-0000",
+      "behavior": "",
+      "split": "train",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate",
+        "outside_model1_50_600ms_training"
+      ],
+      "included": false,
+      "excluded": "insufficient 167 ms of observation history"
+    },
+    {
+      "id": "recording-029-episode-0000",
+      "behavior": "",
+      "split": "validation",
+      "verdict": "usable",
+      "flags": [
+        "model1_four_segment_fit_inadequate"
+      ],
+      "included": false,
+      "excluded": "insufficient 167 ms of observation history"
+    }
+  ]
+}

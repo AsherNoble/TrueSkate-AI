@@ -4,6 +4,13 @@ XR2 (iOS 18.7.10), Freenove ESP32-WROVER-E, esp32 core 3.3.12, AssistiveTouch on
 "Perform Touch Gestures", default Tracking Speed. Record:
 [HID-POINTER-20261004](../../research/experiments/HID-POINTER-20261004.md).
 
+## Deployed 2026-10-29: protocol v2 plus live auto-lift
+
+Flashed from `228b750b` (`esp32:esp32:esp32wrover:UploadSpeed=115200`, no erase, bond kept;
+XR2 reconnected by itself). A held `NOW` press lifts itself after 100 ms without commands
+(`ABORT live-timeout`, seen 132 ms after the last command) and `NOW` is refused until
+`NEUTRAL`. Live hosts send a report every step, `NOW 0 0 1` to hold still.
+
 ## Source safety revision (2026-10-05)
 
 The supported measured runner is restricted to XR2. Source now requires protocol

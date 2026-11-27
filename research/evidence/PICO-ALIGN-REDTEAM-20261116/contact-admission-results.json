@@ -1,0 +1,11 @@
+{
+  "max_gap_ms": 33.33333333333333,
+  "second_contact_down_report_us": [
+    318000
+  ],
+  "second_contact_up_report_us": 334000,
+  "second_contact_frames": 0,
+  "admitted_single_finger_clip_starts": [
+    0
+  ]
+}

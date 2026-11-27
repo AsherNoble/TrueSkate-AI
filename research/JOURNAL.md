@@ -5,363 +5,171 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
-## 2026-11-01 — XR remote control recovered; instrumented XR1 retained
 
-- **Ran:** restored the stopped control service, reconnected XRs, enabled private Appium discovery; bounded Connect/Disconnect on both, no gestures or recordings.
-- **Result:** both available with fresh video; XR1 kept its October 26 instrumented runner. Duplicate standard XR1 supervision was removed; 45 synthetic tests and archive/public-safety checks passed.
-- **Decision:** managed control/Appium jobs; standard WDA supervisor selects XR2 only. Launcher source and [startup/ownership recovery](../docs/XR_CONTROL.md) now live in Git. Collection stays off.
+## 2026-11-26 — Pico delivery restored, Workshop smoke stopped at onset alignment (PICO-CAMPAIGN-20261125)
 
+- **Ran** batch-0002 after the replug. Eight disarmed pings passed with clock progress, then XR2 recorded 46 Workshop gestures across 3,319 frames in 55.48 s.
+- **Result** all 23,682 submitted reports completed. The detector found 38 onsets, four bright enough for the initial timing fit (eight required). Zero episodes reached length admission.
+- **Decision** keep collection paused. Within 84 ms, 30/38 onsets reached the brightness threshold, but selecting by peak brightness left 20.9 ms timing spread across 13 retained onsets (15 ms limit). Inspect early and late trails against receipts. Evidence is in the rig campaign folder PICO-EPISODES-20261118-run2/batch-0002 and its diagnostics.
 
-## 2026-10-16 — The kickflip lands with 2% position error, not 5%
+## 2026-11-26 — WDA trust restored, Pico link silent in the Workshop smoke (PICO-CAMPAIGN-20261125)
 
-- **Ran:** your approved kickflip (19/19) on XR1 in Workshop with its pop and flick moved a fixed distance in a random
-  direction: 0, 2, 5 and 10% of the screen, 10 attempts each (KICKFLIP-TOLERANCE-20261015); your blinded review.
-- **Result:** landed 10/10 at 0, 8/10 at 2%, 1/9 at 5% (one technical failure), 0/10 at 10%. Both misses at 2% were
-  caught a quarter turn late; at 5% half the misses were near misses; at 10% the pop or flick failed (3 pop shove-its).
-- **Decision:** labels, Model 1 and the hand need positions within ~2% of the screen; MVP v0 (37% of test gestures at
-  2%) misses it, so the pops' end (item 10) comes before the 1,000 clips ([record](experiments/KICKFLIP-TOLERANCE-20261015.md)).
+- **Ran** the directly signed XR2 runner in Workshop with one bounded recording, followed by a disarmed 1 Mbaud Debug Probe check.
+- **Result** the routine timed out. Export recovered 74,055,090 bytes and 3,708 frames over 61.86 s. No usable gesture receipts or episodes. The enumerated probe returned zero bytes to HELLO.
+- **Decision** restore the Pico link before further capture. Isolated collection now checks the disarmed link before recorder start and requests stop before the failure backoff.
 
-## 2026-10-16 — Live frames: WDA's MJPEG stream tops out at ~28 frames a second; Model 2 takes 30 fps at 207×448
+## 2026-11-26 — Saved XR2 frame mismatch reproduced and campaign fixes checked offline (PICO-CAMPAIGN-20261125)
 
-- **Ran:** XR1 Workshop, no gameplay touches: the stream read through 60 fps recorded minutes with die-five markers
-  (LIVE-FRAMES-20261016): 10 fps full size, then 30 and 60 fps at 50% and 25% size (six minutes; one never started).
-- **Result:** 9.6 fps at the 10 fps setting; 27.4–28.8 at every 30 or 60 fps setting and both sizes, so ~28 is WDA's
-  capture ceiling. None stale (0 of 374 spans where the screen moved); the recording held 59.9 fps. A tap shows in the
-  stream about as soon as in the recording (0.11–0.16 s); run2's delay creep didn't repeat (−52 to +24 ms/min).
-- **Decision:** Model 2 trains on 30 fps frames at 207×448; live play asks for 30 fps at 25%, taking the newest frame.
+- **Ran** the Nov 18 movie through the rig decoder, native admission, and two dry ledger replays. Checked 880 schedules and exercised packing, CPU resume, and simulated Modal interruptions.
+- **Result** AVFoundation inserted frame 0 at 0 ms. Native decode returned 3,320 frames starting at 91.667 ms. Only five moving gestures agreed on timing, so zero episodes qualified. The revised seed 0 produced 31 overlapping 600-frame candidates at zero phase with ideal timing.
+- **Decision** reconnect the Pico and verify one Workshop recording yields all three lengths before collection or paid training. Diagnostics are in the laptop evidence folder PICO-CAMPAIGN-20261125.
 
-## 2026-10-16 — Trick Model 1 MVP v0 finds and times fast gestures; placing them is the weak part
+## 2026-11-19 — XR2 recording cleanup verified with exact-file removal
 
-- **Ran:** curved v1's network with per-frame touching, touch-down and lift signals and a gesture decoder; trained
-  on the 182 trial clips of minutes 1–5 at 64×144 and 128×288 (Modal, US$1.28 in all); minute 6 chose 128×288.
-- **Result:** test (minute 7, 78 gestures, scored once): 99% on time at both ends (touch-down −8 to +7 ms, 10–90%);
-  worst path point within 5% of the screen for 90%, within 2% for 37%. Predicted ends fall short, pops most.
-- **Decision:** clears the "half the gestures" bar at 5%, not at 2%; item 1's tolerance picks the next step
-  ([record](experiments/MODEL1-TRICK-MVP-20261016.md)).
+- **Ran:** recovered and hashed four old recordings, reset XR2 testmanagerd, added an exact-UUID file-service fallback for exported recordings.
+- **Result:** XCTest returned success while leaving the new file. The fallback removed it. Two gesture-free captures, 5.2 and 1.2 seconds, were exported and each verified zero attachments after cleanup.
+- **Decision:** use the isolated release with the cleanup fix for a bounded Pico smoke after reconnection. Full-length frame admission remains to be verified.
 
-## 2026-10-15 — Trick-gesture labels re-timed to the visible trail
+## 2026-11-18 — XR2 Pico episode campaign stopped on attachment cleanup (PICO-EPISODES-20261118)
 
-- **Ran:** XR2 and XR1 trick-speed trials (TRICK-SPEED-20261015: 125 clips each, 277 direct gestures each, all
-  admitted); operator spot check of 20; trail-vs-label timing every 8 ms along each path; 205 pilot gestures.
-- **Result:** rig-clock labels sat −23 to +25 ms off the trail (10–90%), mostly per recording; no clear speed
-  error once the trail's glow is allowed for. Pilot (phone-timestamped) labels: −16 to +4 ms. Spot check: 9/20 OK.
-- **Decision:** admission re-times each gesture to its own trail (misreads take the recording's median). Re-check:
-  12/20 OK; the rest are speed-ups seen after bends and pops whose trail stops 10–20 pt short (24% of pops).
+- **Ran:** isolated XR2 campaign with 120/300/600-frame quotas, dense waypoints, and a quota-gated Model 1 launch.
+- **Result:** first recording returned 3,320 frames with all 23,680 Pico reports delivered. The exact-UUID deletion returned success but left all four attachments listed. Supervisor stopped capture. No training launched.
+- **Decision:** preserve the recording and run offline admission. Confirm the documented XR2 attachment recovery before restarting the campaign.
 
-## 2026-10-14 — Model 1's 32-frame sampling is too sparse for trick gestures
+## 2026-11-17 — Separate actual input from the trail response (INPUT-TRACE-BOUNDARIES-20261117)
+- **Ran:** operator clarification and existing label-convention audit; no device run or data changes.
+- **Result:** executor delivery, input-to-visible response and clock mapping are distinct. Pico USB completion is not game input receipt; trail-fitted alignment cannot independently establish actual-input synchronisation.
+- **Decision:** retain old labels/conventions; measure explicitly named input boundaries before any correction. Prepared a bounded physical-contact/trace visibility check with occlusion refusal, pending operator approval/readiness. [Scope](experiments/INPUT-TRACE-BOUNDARIES-20261117.md).
 
-- **Ran:** filmed kickflip (60 fps) through linear Model 1's frame picks
-  (~73 ms apart) at five phases; about an hour, laptop only.
-- **Result:** each gesture's motion lands in ~1 picked frame and its trail in
-  1–2 (rule: ≥2); at 60 Hz, 3 (pop) and 5 (flick). The flick pauses ~70 ms first.
-- **Decision:** trick models read every 60 Hz frame, as curved v1 does.
-  [Contact sheet](evidence/SAMPLING-CHECK-20261014/contact-sheet.jpg).
+## 2026-11-17 — Native frames matched to the optical reference (PICO-TRACE-DELAY-20261117)
+- **Ran:** all 2,135 native frames/actual PTS, fixed spatial registration, all 30 contact diagnostics; 20 moving-profile matches and six paired visual checks including late pauses/reversals; read-only overlay research.
+- **Result:** one image-time offset, per-gesture empirical median/p90/max 4/8/12 ms, later held-out gestures max 12 ms; native bright-patch centre estimates 81–113 ms. Absolute capture/display clocks remain inseparable. No supported overlay-off switch found; operator confirms the first gesture restores brightness and fades (does not remove) the overlay.
+- **Decision:** retain display-referenced frame correspondence; resolve exact head geometry before a label correction. No training, admission changes or rig actions. [Comparison](experiments/PICO-NATIVE-OPTICAL-COMPARISON-20261117.md).
 
-## 2026-10-13 — Free Colab reproduces Model 1 training but not Modal's turnaround
+## 2026-11-17 — Moving optical head proxy is about 100 ms late (PICO-TRACE-DELAY-20261117)
+- **Ran:** all 14,262 camera frames, 64 LED-spill/receipt matches, all 30 gesture onsets, 12 straight centre crossings, threshold/position sensitivity and early→late reference check.
+- **Result:** 4.166611 ms/frame; late LED edges predicted within 4.99 ms. Brightest-patch proxy 85–123 ms (position/persistence sensitivity 77–144); moving first glow 69–90 ms, taps 110–173 ms depending threshold. No physical-finger or exact head-delay claim.
+- **Decision:** use saved paired native movie to resolve capture timing/head geometry next; no universal shift, admission relaxation, labels or training. [Measurement](experiments/PICO-OPTICAL-MEASUREMENT-20261117.md).
 
-- **What ran:** one Model 1 seed on a free Colab T4, with the reference recipe
-  and pins. The frame cache was off, because free Colab's 12.7 GB of RAM cannot
-  hold it.
-- **Matches Modal:** the Modal checkpoint scored 91.25% on Colab, 0.0 pp from
-  its Modal score. Validation over epochs 1–19 averaged −0.08 pp against Modal
-  seed 0. Resuming at epoch 6 on a new VM restored the state exactly.
-- **Slower:** uncached epochs took 943 s, against Modal's 270 s. Colab ended the
-  second session after 4.15 h. With two attempts per UTC day, a 3-seed batch
-  would take about 35 GPU-h over five or more days. The operator stopped the run
-  at 19/40 epochs (5.94 GPU-h).
-- **Effort:** about zero active operator minutes after one-time setup; the agent
-  drove the browser.
-- **Cost comparison:** Modal's L4 list price for three seeds is $12.46, and 39%
-  of that is the 64 GiB memory request. Starter's $30/month credit may cover
-  about two runs a month. Colab's paid L4 could fit the cache for $2–5 of units,
-  but seeds run serially and need a live session. For occasional training,
-  Modal has more pros. The Modal plan and credit balance are still unknown.
-  [M1-COLAB-20261006](experiments/M1-COLAB-20261006.md).
+## 2026-11-17 — Moving optical retry delivered in full (PICO-TRACE-DELAY-20261117)
+- **Ran:** fresh camera-confirmed 30-gesture pilot, non-halting SRAM read, receipt matching and full native-video decode.
+- **Result:** 14,750/14,750 reports; all 64 LED edges match successful completions; GPIO 2–9 us after callback. Native 2,135 frames/35.597 s, largest gap 33.334 ms. Cleanup RPC still leaves the attachment.
+- **Decision:** retain paired evidence and measure the original Slo-mo movie next; no moving-delay estimate, label shift or training yet. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).
 
-## 2026-10-03 — Repeated finding: bundled gestures are conjoined
+## 2026-11-17 — Moving optical pilot stopped clock repaired (PICO-TRACE-DELAY-20261117)
+- **Ran:** inspected failed pilot receipts, reproduced with neutral reports, read core/timer state; idle reset, non-halting SRAM extraction and before/after clock/neutral checks; 37 offline checks.
+- **Result:** first command correctly rejected a source 4,083 us ahead of a frozen timer; core 1 was debug-halted after prior SWD extraction. Reset restored clock; running reads preserve it; 757/757 and 761/761 neutral reports, zero touches. Native export recovered via newer attachment path; deletion still unconfirmed.
+- **Decision:** retain failure, require spaced clock progress before filming, retry the approved 30 gestures only after fresh camera confirmation; no label changes or training. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).
 
-- **Do not bundle sequential gestures into one request.** A replay of an expert
-  demo sent all eight gestures (pushes, two trick flicks, catch) as one W3C
-  request with one pointer each. In 9/9 replays, at native, 33 ms and 50 ms point
-  spacing, True Skate drew one continuous chain, with each gesture joined to the
-  next.
-- This was already solved in May 2026, when the `perform_trick_gestures` WDA
-  endpoint work found that multi-path records and hover moves both leak touch
-  events. It resurfaced as "joined gestures" in September's run04b. The knowledge
-  had survived only in archived files; it is now a hard rule in GESTURES.md.
-- The one-request-per-gesture replay works, but each request returns about 0.3 s
-  after its gesture ends. Flick B started 315–343 ms after flick A instead of
-  168 ms. Tighter sequences need on-device scheduling.
-  [CURVE-AUDIT-20261003](experiments/CURVE-AUDIT-20261003.md).
+## 2026-11-17 — Optical pilot measures two trace-onset delays (PICO-TRACE-DELAY-20261117)
+- **Ran:** opt-in Pico completion LED, bounded camera-gated schedules, 30 offline checks, isolated RP2350 build/flash and disarmed preflight; original flash preserved.
+- **Result:** two camera-visible taps, 1,898/1,898 reports and four receipt-matched LED edges: onset windows ≈126–147 / 84–105 ms; n=2, scanout/exposure uncalibrated. Native export refused by phone access policy.
+- **Decision:** method usable; no universal-delay or physical-finger claim. Resolve native export, then moving pilot; no label shifts, rebuild or training. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).
 
-## 2026-10-03 — Blinded linear gesture duration × length audit
+## 2026-11-17 — Pico timing regions recover part of the fault (PICO-TIMING-RECOVERY-20261117)
+- **Ran:** local median/L1 recovery, v4 label/loader contract, independent native edges and the same-ten reviewer; no rig, paid work or corpus training.
+- **Result:** exact jump found after 1139 with transient retained; 01/frame 40 improves 84.4→9.3 pt but remains 2.20% (fast max 3.48%); three moving windows survive admission.
+- **Decision:** review imported: 10/10 OK, including 01; server stopped. All ten still excluded by empirical checks; resolve edge-measurement/admission discrepancy before rebuild/training. [Record](experiments/PICO-TIMING-RECOVERY-20261117.md).
 
-- Reviewed all 135 XR1/Inbound clips: nine durations from 10 to 50 ms in
-  **5 ms increments**, five lengths and three repetitions per combination.
-- **Board response:** movement in 120/120 clips at ≥15 ms, versus 0/15 at
-  10 ms. The observed transition lies between 10 and 15 ms in this session.
-- **Visible trace:** 75/75 at 30–50 ms; 12/15 at 25 ms; 7/15 at both 20 and
-  15 ms; 0/15 at 10 ms. Remaining labels were Flicker.
-- **Trace visibility is not a reliable proxy for board response:** 19
-  Flicker-labelled gestures still moved the board. These observations do not
-  establish input-path collapse.
-- Length effects were inconsistent across durations. Three repeats per
-  combination do not establish a universal threshold. Both comments about
-  unusually short traces corresponded to the shortest length at 45 ms.
-- Results are explicitly saved human assessments; the viewer preselected Trace
-  and Board moved. Full labels, mappings and results are preserved in
-  [LINEAR-LENGTH-20261003](experiments/LINEAR-LENGTH-20261003.md).
+## 2026-11-16 — Lingering Pico fault and over-broad admission (PICO-LINGERING-ERROR-20261116)
+- **Ran:** imported nine OK/one Fault; three requested research agents plus parent exact-state, native-edge and clock-detector reproductions; server stopped.
+- **Result:** 01 retains the original 84 pt lead. The new midpoint detector misses its known 17 ms jump; broad gates reject eight reviewed-OK clips and admit only a stationary reset.
+- **Decision:** training/rebuild held; regress real contradictory tracks and validate robust stability admission before recovery. Capture versus input/render origin remains unresolved. [Investigation](experiments/PICO-LINGERING-ERROR-20261116.md).
 
-## 2026-10-02 — Cubic gesture execution gate implemented
+## 2026-11-16 — Complete Pico source recovery and timing refusals (PICO-COMPLETE-SOURCE-FIX-20261116)
+- **Ran:** local implementation, synthetic/CPU checks and cached-evidence recheck of the same ten clips; no corpus training, test scoring or rig actions.
+- **Result:** complete-source targets and Pico endpoint decoding recover all 11 TRAIN gestures within 2%; nine of ten clips now refused by clock/position gates, one review candidate.
+- **Decision:** training held; inspect the same ten with explicit rejection reasons before rebuilding. Old corpus and checkpoints retained. [Fix and review](experiments/PICO-COMPLETE-SOURCE-FIX-20261116.md).
 
-- **CURVE-EXEC:** additive nine-number Bernstein cubic, exact-ms compiler and
-  matching command labels; legacy defaults and checkpoint formats unchanged.
-- Offline twelve-curve bounds admit 10/20 ms spacing; 40 ms fails two curves.
-  N=2/4 remain offline. Pilot/main/confirmation ceiling is 204 diagnostics,
-  with automatic orange-trail measurement and blinded audits.
-- Inbound pilot stopped after eight XR1 diagnostics: native FFmpeg reanalysis
-  passes calibration (middle error 5.8 ms), but orange extraction is 0/8
-  evaluable. Fidelity/floor inconclusive; main and confirmation withheld.
-  [Protocol and evidence](https://github.com/AsherNoble/TrueSkate-AI/blob/3f6709ebeeee42d3acbae0a732b87eec1580382e/research/experiments/CURVE-EXEC-20261002.md).
-- Operator viewed clips and requested a wide fast arc: three XR1 commands at
-  300/200/120 ms recorded for human viewing. Gameplay admission failed; retained
-  without replacement. [Visual speed probe](experiments/CURVE-SPEED-20261002.md).
-- Requested jagged organic path: five joined cubics in one touch, recorded at
-  600/300 ms. Gameplay check flagged the preserved recording; human viewer ready.
-  [Jagged probe](experiments/CURVE-JAGGED-20261002.md).
-- Operator review: 600 ms looked good; 300 ms appeared as a tap yet had a strong
-  gameplay effect. Rendering/delivery cause unresolved; spacing also changed.
-- Frozen duration-only linear sweep (600–10 ms, two reversed repeats) aborted
-  on the first sleep overrun before any control/drag. Short video and empty WDA
-  report retained; no replacement. [Record](experiments/LINEAR-SPEED-20261002.md).
-- Operator overrode replacements: complete reversed pair now records 16 drags;
-  native-frame Safari viewer works. Timing middle residuals 14/9 ms; original
-  gameplay admissions remain failed (first flags show scenery). Assistant review:
-  trail at ≥50 ms, 20 ms indeterminate, 10 ms tap-like; rendering, not input fidelity.
+## 2026-11-16 — Research explains the admitted Pico faults (PICO-LABEL-CAUSE-20261116)
+- **Ran:** three requested research agents and parent native-frame/oracle reproductions; offline, no models, training, rig actions or pipeline edits.
+- **Result:** 01 averages timing across a ~17 ms within-record shift; frame 40's label leads the edge by 84 pt. 10 loses 71/38 pt of source starts; 4/11 TRAIN oracle gestures also exceed 2% under the decoder's 40 ms limit.
+- **Decision:** readiness revoked, bundle bytes retained. Fix complete-source targets/decoding and recording-stability admission before rebuilding; physical origin of timing changes remains unlocalized. [Evidence and bounded next proposal](experiments/PICO-LABEL-CAUSE-20261116.md).
 
-- Operator assessment: ≥50 ms trace/board movement; 20 ms no trace/board movement;
-  10 ms tiny flicker/no board movement. Requested finer reversed 50–20 ms sweep.
-  All 14 completed; timing 11.8/6.4 ms. Operator requested human gameplay review.
-  [Fine sweep](experiments/LINEAR-SPEED-FINE-20261002.md).
+## 2026-11-16 — Random corrected Pico review exposes two faults (PICO-CORPUS-CORRECTED-20261116)
+- **Ran:** ten random clips, stratified 4 train / 3 validation / 3 test, in the native-frame reviewer; validated/imported the operator export and confirmed server stopped.
+- **Result:** eight OK, two Fault: 01's ring runs ahead on fast motion; 10 has spatial mismatches at frames 34–36 and 90–96 while timing looks accurate. Causes not independently verified yet.
+- **Decision:** retain bundle unchanged; inspect those exact native frames before training. Format/loader checks do not establish visual approval. [Export and mapping](experiments/PICO-CORPUS-CORRECTED-20261116.md#operator-review-follow-up).
 
-- Follow-up (2026-10-03): fine trace visible in 13/14; board moves in all 14.
-  The separate 135-clip length experiment and its complete human findings are
-  recorded once in the 2026-10-03 entry above.
-- MVP 2.0 direction: arbitrary timed single-drag paths, any initial board state,
-  five-touch-aligned moving-circle review and frame-position accuracy.
-  Provisional 15-point cap, hollow 10 pt ring, linear-equivalent tolerances;
-  practical check is expert single-drag trick inference/replay in Workshop.
-  [Requirements](protocols/model1_curved_mvp2.md).
+## 2026-11-16 — Corrected Pico training bundle ready (PICO-CORPUS-CORRECTED-20261116)
+- **Ran:** local soak 1–5 rebuild with checked knots/contact admission; ≤4 workers, 346 offline tests and CPU train/validation loading; all 1,038 source file hashes match.
+- **Result:** 143/300 recordings → 4,212 clips; 157 explicit refusals. Max board reconstruction difference 9 µs; version-2 identity binds labels, frames and processing versions. No corpus training or test scoring.
+- **Decision:** use the separate bundle for a new validation-selected Model 1; originals/checkpoints unchanged, no paid training. [Counts, identity and evidence](experiments/PICO-CORPUS-CORRECTED-20261116.md).
 
-## 2026-10-01 — Modal storage audit; deleted the June–July corpus
+## 2026-11-16 — Red team breaks Pico label generalization (PICO-ALIGN-REDTEAM-20261116)
+- **Ran:** four independent offline code/synthetic attacks, scoped to alignment and adjacent code; parent reproduced all main failures.
+- **Result:** valid hold smears by 101.4 points; contradictory observations can report zero scatter; static background passes; normal builder still selects old labels and its identity ignores changed contents; a short second-finger event can evade clip admission.
+- **Decision:** no corpus promotion/training yet. Fix shared path reconstruction, fitter admission and versioned training integration; retain three real clip approvals. All prior training being affected is unproven. [Audit](experiments/PICO-ALIGN-REDTEAM-20261116.md).
 
-- The account held ≈ 1,293 GiB of Volumes. Modal charges $0.09/GiB-month
-  above a free 1 TiB, so this cost ≈ $24/month. `trueskate-corpus` alone
-  was 929 GiB (52 June–July sessions, ≈ 95k gestures, collected before tap
-  calibration, so timing is unusable).
-- **Deleted `trueskate-corpus`** (operator-approved). ≈ 364 GiB remain, so
-  storage is now free. The loss is permanent: no other copy existed.
-  Recollect with the calibrated pipeline instead.
-  [MODAL_STORAGE_20261001](history/MODAL_STORAGE_20261001.md).
+## 2026-11-16 — Operator approves continuous-path labels (PICO-MOVING-ALIGN-20261116)
+- **Ran:** read v3 export for the same three clips; confirmed temporary reviewer stopped. No fresh fitting, collection or training.
+- **Result:** all three marked OK, each with “Zero perceptible lag”. Offsets were fitted automatically; continuous sampling interpolates reported positions within contacts, with no manual timestamp or position edits.
+- **Decision:** retain v3; recommend applying the same fitter/sampler to a separate corpus candidate, keeping refusals and original labels. Three reviewed clips do not establish whole-corpus quality. [Record](experiments/PICO-MOVING-ALIGN-20261116.md).
 
-## 2026-10-01 — Doubling the data still helps, but less
+## 2026-11-16 — Operator rejects endpoint v2; fix sampling mismatch (PICO-MOVING-ALIGN-20261116)
+- **Ran:** read three exported faults, confirmed viewer stopped; inspected consecutive native frames; compared continuous fitter against stepwise output.
+- **Result:** clip 1 had seven repeated-position moving pairs; interpolation changes some positions by up to 67 screen points across the three clips. Offset unchanged; residual visual mismatch remains in places.
+- **Decision:** v2 rejected, corpus/training unchanged. v3 interpolates only within a contact, retaining holds/lifts; same clips prepared for human review. [Record](experiments/PICO-MOVING-ALIGN-20261116.md).
 
-- **M1-EXPAND:** 10,131 new screened clips (Kansas City and Los Angeles
-  weighted; three new parks), audit 3 passed (99/100 by the frozen scorer,
-  100/100 with an operator-attested entry correction). Training doubled to
-  18,394; validation and test unchanged.
-- **Result** (64×144, cosine, three seeds): last-10 validation **91.37%**
-  against 89.17%, a 20.3% error reduction. That clears the fixed 20%
-  data-limited line by 0.04 pp; the previous doubling gave 39.7%.
-  Los Angeles failures fell 21.4% → 15.4% and Kansas City 16.3% → 12.8%.
-  ≈ $12.8. [M1-EXPAND](experiments/M1-EXPAND-20260929.md).
-- **New-park holdout** (907 clips selected in whole recording sessions in Portland, Super
-  Crown 2016 and Inbound; best checkpoint, scored once): **87.32%**, against
-  92.16% validation in the original parks. Mostly end-point misses. The park
-  and stricter-split effects are confounded.
-- **Free analysis of those results:**
-  - Each original park's gain matches its own added data. The new-park
-    clips gave no visible lift; Skateboard GB is a weak exception.
-  - No detected dose-response with the number of training clips sharing a recording; a step between any sharing and none remains untested.
-  - Holdout failures are spread evenly across recordings.
-  - The gap is compatible with insufficient per-park data; a shared-recording
-    step effect remains unresolved.
+## 2026-11-16 — Moving-trail labels prepared for review (PICO-MOVING-ALIGN-20261116)
+- **Ran:** operator's partial 15/30 review; offline endpoint fit on three existing recordings, one offset each, pooled drift retained; 29 targeted alignment/clip/review checks pass.
+- **Result:** old codes 05/07/10 advance 13.3/11.8/9.6 ms; equal-gesture fit residual p90 6.0/1.8/5.4 ms, not independent accuracy. Brightest-point prototype refused; fading-trail endpoint model passes.
+- **Decision:** inspect the same three native clips with corrected labels before applying to the corpus. Training and collection remain held. [Record](experiments/PICO-MOVING-ALIGN-20261116.md).
 
-## 2026-09-30 — End misses: temporal averaging is part of it
+## 2026-11-13 — Pico report times label 297 of 300 recordings (PICO-WIFI-RECORDING-20261112)
 
-- **Frozen-checkpoint probe** (three cosine seeds, validation only): narrowing
-  the end time window from σ 0.15 to 0.05 recovers **+1.09 pp** (89.40 →
-  90.48%), with 68 clips gained against 4 lost across seeds. Using the true
-  liftoff changes nothing, since the duration estimate is already accurate.
-  End-short failures fall only 15%, so most of the shortfall remains
-  unexplained. The single-frame variant was an invalid test.
-  [M1-ENDPROBE](experiments/M1-ENDPROBE-20260930.md).
+- **Ran:** `label_pico_recordings.py` over the 300 passing recordings of soaks 1–5 on the rig (bright single-finger onsets fit one offset per recording; one pooled clock drift).
+- **Result:** 297 labelled, 22,949 gestures; drift −23 ppm; onset scatter about the fit 7.7 ms median, 10.8 ms p90 (under one 16.7 ms frame). Labels sit next to each video as `.labels.npz`.
+- **Decision:** cut single-finger Model 1 training clips from them next; retrain once the new gesture mix adds data.
 
-## 2026-09-29 — Quarter resolution is the floor
+## 2026-11-13 — Operator decisions for the Model 1 retrain (PICO-WIFI-RECORDING-20261112)
 
-- **32×72** (seed 0, cosine): last-10 validation mean **82.00%**, against
-  89.66% at 64×144 (−7.66 pp). By the fixed rule, 64×144 stays the
-  development default. ≈ $0.8.
-  [M1-QUARTERRES](experiments/M1-QUARTERRES-20260929.md).
+- **Ran:** decision round, no experiment. `label_pico_recordings.py` labels every passing recording from the Pico's report times (running on the rig).
+- **Result:** operator chose: leave two-finger gestures out of Model 1 for now; make the gesture mix as diverse as possible, as several random families (straight, many waypoints with uneven segment times, curves, taps, holds, mid-gesture pauses, 20–1500 ms); Modal cap US$15 for the retrain.
+- **Decision:** the collector plays the new mix from the next run (second finger one in ten). Retrain once the probe is replugged and new data is labelled.
 
-## 2026-09-28 — Half resolution is not worse
+## 2026-11-13 — WDA re-signed over Wi-Fi; the Debug Probe has hung and needs a replug (PICO-WIFI-RECORDING-20261112)
 
-- Identical recipe at 64×144 instead of 128×288, seed 0: validation last-10
-  mean 86.99% (against 85.32%), best 88.70% (against 87.63%); paired
-  McNemar p = 0.13. Kansas City and Los Angeles misses are unchanged. At
-  ~4× less compute, resolution is not the bottleneck in this range.
-  Seeds 1–2 confirmed it: the three-seed last-10 mean is 87.11% at 64, against
-  84.68% at 128; every seed is no worse. 64×144 is adopted for development.
-  The best-validation checkpoint (64 seed 2, 90.94%) scored **91.04% on test**
-  in the partition's second exposure: McNemar p = 0.0003 against the 88.50%
-  model, and +11.0 pp (+8.8 to +13.2) against 80.05%.
-  [M1-HALFRES](experiments/M1-HALFRES-20260928.md).
+- **Ran:** operator ran Build For Testing in the Xcode window (command-line `xcodebuild` cannot renew the profile on the rig: "No Accounts", as on 5 Nov). Then the version-stamped command-line build, `pymobiledevice3 apps install` through the Wi-Fi tunnel, and the collector.
+- **Result:** install over Wi-Fi worked; new profile expires 2026-11-19 13:10 UTC; WDA launches. Three "Runner Is No Longer Available" alerts covered the game; `phone_session` now dismisses alerts. The Pico then never answered: XR2 still lists it on USB, but the Debug Probe took no bytes and failed a string-descriptor read. A USB reset from the Mac made the probe vanish from the bus. The rig's hubs cannot switch port power.
+- **Decision:** collection waits for someone to unplug and replug the probe's USB cable. Cause of the hang unknown (it began ~132 minutes into soak 5, ~9 hours into use). Offline work continues on the ~290 passing recordings.
 
-## 2026-09-28 — Cosine lr adopted; model still data-limited
+## 2026-11-12 — Soak 5 stopped at 143 minutes: XR2's WDA signing profile expired (PICO-WIFI-RECORDING-20261112)
 
-- **Cosine decay at 64×144:** the three-seed last-10 validation mean went
-  from 87.11% to **89.17%**, and the epoch-to-epoch SD fell 5–12×. Adopted.
-  [M1-LRDECAY](experiments/M1-LRDECAY-20260928.md).
-- **Nested subsets** (2,293 / 4,585 / 9,170; cosine; 64×144): 77.73% →
-  82.05% → 89.17%. Validation error fell 19.4% for the first doubling, then
-  39.7% for the second. By the fixed rule, **collect a doubling.** Kansas City
-  failures fell 32.9% → 22.8% → 16.3%.
-  [M1-SCALE-SUBSETS](experiments/M1-SCALE-SUBSETS-20260928.md).
-- The spend guard now projects from the median epoch time; one stalled epoch
-  had falsely stopped three runs.
+- **Ran:** soak 5 (10 h planned) straight after the dashboard began reading XR2's live video over Wi-Fi all the time.
+- **Result:** 48/125 passed. Frames per recording fell steadily from ~3,310 to ~2,500 over the first 80 minutes (49 short videos, 12 `LATE` disarms), then snapped back to 3,306–3,322 for 50 minutes with nothing changed by us. At 10:34 UTC the runner's 7-day profile expired; the phone's log says `Profile Expired` and every WDA launch is refused. This route relaunches WDA with each 13-minute session, so it stops the moment the profile lapses.
+- **Decision:** collection on XR2 waits for a re-signed WDA. The always-on video relay is the suspect for the slowdown (unconfirmed); the dashboard now reads a Wi-Fi phone's video only between Connect and Disconnect. Judge by the next soak's frame counts.
 
-## 2026-09-28 — Clean-label retrain: 88.50% test recovery
+## 2026-11-12 — Pico collector passes 84–94% of recordings; the rest are phone hiccups (PICO-WIFI-RECORDING-20261112)
 
-- Same recipe, size, park mix and split protocol as the 80.05% model, on
-  `model1_linear_good13100_20260927`. All three seeds beat every original
-  seed on validation. Selected on validation only: seed 0, epoch 30 (87.63%).
-  A single test exposure scored **88.50%** (1,739/1,965): +8.45 pp, 95% CI
-  +6.2 to +10.7. [M1-RETRAIN](experiments/M1-RETRAIN-GOOD13100-PLAN-20260927.md).
-- **Validation autopsy:** 74% of failures involve the end point, almost all
-  falling short along the path. They concentrate in Kansas City and Los
-  Angeles (21–24%, against The Workshop's 2.4% on similar data volume) and on
-  fast gestures. An equal-weight seed ensemble lowered recovery (86.21%) and
-  was not adopted. [M1-DIAG](experiments/M1-DIAG-20260928.md).
-- **Planned, not approved:** learning-rate decay (~$25) and nested subset
-  scaling (~$24). [M1-SCALE-SUBSETS](experiments/M1-SCALE-SUBSETS-20260928.md).
+- **Ran:** soak 3 (125 min, session replaced before the tunnel limit) and soak 4 (97 min, disarm errors now name the Pico's fault). Then the control dashboard was pointed at XR2's WDA over Wi-Fi with a pause file shared with the collector.
+- **Result:** soak 3 94/112, soak 4 75/80; no tunnel-limit failures. Soak 3 lost 10 recordings to dropped frames (3,035–3,144 of ~3,300, clustered 40–53 min in) and 5 to Pico disarms; the one disarm named so far is `LATE`: the phone did not take a touch report in time, so the host link is not at fault. Others: 2 corrupt serial frames, 2 interrupted pulls, 2 brief foreground losses (probably the WDA runner starting). Dashboard: Connect pauses the collector within one recording, a drawn gesture, Open True Skate and Disconnect all worked on XR2 with no USB link.
+- **Decision:** keep discarding those recordings (their timing is suspect) and accept the ~10% loss; no fix needed before collection. Heat is the unconfirmed suspect for the phone hiccups. Next: gesture mix from the operator, then the recording-to-training-clip step.
 
-## 2026-09-27 — Screened corpus passes blind random audit
+## 2026-11-12 — Pico collector soak: the Pico holds, a 15-minute tunnel limit caused most failures (PICO-WIFI-RECORDING-20261112)
 
-- `corpus-screen-v1` is frozen as a whole-segment rule: rate within 0.0008 and
-  controls within 85–210 ms of their commands. The latency gate was supported
-  on the held-out corpus first (90/90 high-rate segments had an early start).
-  The screen keeps 12,113/13,592 clips.
-- A blind uniform 100-clip audit passed 100/100 within one displayed frame
-  (97 exact), bounding bad clips below 3%.
-- Plan: top up ~1,480 good clips and audit a fresh 100.
-  [Record](experiments/M1-CORPUS-AUDIT-20260927.md).
+- **Ran:** `scripts/ops/collect_pico_gestures.py` on XR2 (no USB link): per segment one reset tap, 3 s settle, ~50 s of random gestures (50–600 ms, 1–3 straight segments, one in five with a second finger; a placeholder mix), native 60 fps recording pulled and deleted over Wi-Fi. Soak 2 ran 97 minutes. `measure_pico_label_timing.py` on four segments: each gesture's first Pico report against the first frame its glow shows at the start point.
+- **Result:** 71/91 segments passed, 5,470 gestures, 3,298–3,325 frames each, every report completed. 17 failures were the root tunnel helper's own 900 s lifetime limit and the segments around it; 3 were the Pico link (one corrupt frame, two disarms, both disarms at a tunnel shutdown). Timing: fast, bright gestures scatter 7–10 ms sd around one offset and drift per segment (almost all within ±16 ms); slow gestures fade in and read up to ~110 ms late; fitted drift is poorly pinned (−535 to +507 ppm from 13–20 points). Gestures overlapping another in time were not measured.
+- **Decision:** operator agreed labels use the frame the trail appears. Label every gesture from the Pico's timestamps through a per-recording offset and drift fitted on fast gestures. The collector now replaces its session before the tunnel limit; soak 3 checks that.
 
-## 2026-09-27 — 13,100 good-label manifest passes final audit
+## 2026-11-12 — Native 60 fps recording works with the Pico attached and no USB link (PICO-WIFI-RECORDING-20261112)
 
-- A settle-wait top-up on release `080bb97` collected 722 clips (Los Angeles
-  331). All passed `corpus-screen-v1`, against 47% for Los Angeles before.
-- `park-mix` built `model1_linear_good13100_20260927` with the 80.05% corpus's
-  exact park counts.
-- A fresh blind 100-clip audit passed 100/100, all exact.
-  [Record](experiments/M1-CORPUS-AUDIT-20260927.md).
+- **Ran:** `scripts/ops/check_wifi_recording.py` on XR2 with the Pico 2 in its Lightning port and no USB link to the rig: WDA's `/wda/video/start` and `/stop` over the Wi-Fi tunnel, then `pull_phone_file.py` pulls `Attachments/<UUID>` from testmanagerd's container through the same tunnel. One 60 s recording while the Pico played four reset-and-kickflip routines.
+- **Result:** 828×1792 H.264, 3,595 frames in 60.1 s (59.8 fps), 70.5 MB pulled in 12 s; all four routines sent in full. Appium's own pull (`devicectl`) cannot see a phone on another subnet, and pymobiledevice3's `read-file` crashed the phone's file daemon (a second request on the session's connection; "non-reply msg on the reply channel" in the phone log). Sending the transfer request on a fresh connection works.
+- **Delete after pull:** `delete_phone_recordings.py` (testmanagerd's delete call, as Appium uses) removed the three test recordings through the same tunnel; the phone lists none. Open: label timing against the trails and a multi-hour soak.
+- **Decision:** one phone can collect Pico-played clips with no new hardware. Next: clock anchors and label timing, then the soak. Operator's plan: new Model 1 data played by the Pico, one unscuffed deck, Workshop only.
 
-## 2026-09-26 — Five-touch comparisons scored; timing gate proposed
+## 2026-11-11 — Model 2 plays live through the Pico from Wi-Fi frames (MODEL2-PICO-LIVE-20261111)
 
-- Blind labels scored for the 49.5 pt and 100 pt five-touch runs.
-  - 49.5 pt: A 1 vs B 0 gross Los Angeles start errors, p = 1.0.
-  - 100 pt, a heavy post-reset-motion session: A 12 vs B 3, 9 discordant for
-    B, p = 0.004. B's 3 errors fired before the command was sent, and it
-    rejected 45% of XR1 starts.
-  - Wider spacing cut post-swipe rejections from 12/60 to 4/60.
-- Multi-anchor fits cut leave-one-out gross errors from 36 to 9 and the worst
-  error from 26 to 2 frames.
-- All 120 labelled controls appeared 118–174 ms after WDA submission, and all
-  gross errors earlier. A latency gate is preregistered for a held-out corpus
-  test. [Record](experiments/M1-DIE5-R100-20260925.md).
+- **Ran:** `scripts/model2/play_plan_pico.py`: the BLE player's closed loop with WDA's MJPEG stream over Wi-Fi as its frames and the Pico 2 (1 Mbaud, plans queued 60 ms ahead) as its touches; plan-08, 3 episodes of 6 s, one reset tap each. The model is fed its own planned states, not the Pico's receipts.
+- **Result:** 3/3 episodes ran to the end with clean cancels, every report completed, no rejected plans; 79–90 planned touch frames each, touch glow seen. Frames arrive at ~30 fps (59–61% of 60 Hz ticks repeat a frame) and a touch shows up in them ~200 ms after it is sent (six test pushes, 174–209 ms), so every plan lands roughly 100 ms after its first state was due. Inference 36–38 ms a decision.
+- **Fixes on the way:** a 35 ms queue lead got plans rejected (replies wait behind receipts at 1 Mbaud); a Python full collection stalled the Pico thread 62 ms and tripped its 100 ms watchdog (collection now off during an episode).
+- **Operator review** ([export](evidence/MODEL2-PICO-LIVE-20261111/review.json)): all three episodes failed, "the same jittery, sporadic" play as before on the Bluetooth board.
+- **Decision:** the whole loop now runs on the phone, so the executor is no longer the blocker; plan-08's play is. The frame delay (~200 ms, probably WDA's screen capture: ping is ~20 ms) makes it worse but did not cause it. Next: retrain Model 2 on frames at the live rate and delay, planning further ahead. Clips: laptop `MODEL2-PICO-LIVE-20261111/plan08-run-4/`.
 
-## 2026-09-25 — Two-finger XR2 visibility probe
+## 2026-11-11 — Streamed kickflip routine completes on XR2 at 1 Mbaud (PICO-PROBE-LINK-20261111)
 
-- The operator found no pair in the first viewer. Selenium `ActionChains` had
-  silently retained only the last pointer source, invalidating those recordings
-  as a two-finger test. A corrected two-source payload completed in three new
-  XR2 originals, and the operator saw two simultaneous marks in each. No
-  calibration method was adopted.
-  [Record](experiments/M1-MULTITAP-20260925.md).
-
-## 2026-09-25 — Post-reset settle wait (smoke)
-
-- Los Angeles boards move for ~7–8 s after the pre-segment reset, and moving
-  starts coincided with weak start detections. An opt-in settle wait produced
-  still start controls in 17/17 bounded recordings (9/30 moving without).
-  Red-team: its effect on anchor errors is untested. A confirmatory interleaved
-  test is proposed, not run. [Record](experiments/M1-SETTLE-20260925.md).
-
-## 2026-09-25 — Multi-anchor consensus calibration (smoke)
-
-- An opt-in consensus fit over ≥3 single centre controls rejects anchors that
-  disagree. Offline over 44 LA segments it matched the label-free proxy.
-  Production-path smoke: 4/4 segments accepted, and one 17-frame mid outlier
-  rejected (not human-checked). Red-team: self-consistency only, accuracy
-  unproven; screen and fit gates tightened.
-  [Record](experiments/M1-MULTIANCHOR-20260925.md).
-
-## 2026-09-25 — Four simultaneous XR2 touches
-
-- Removed the on-film single-touch control; sent four fingers at the corners
-  of a 66-logical-point square in three bounded recordings. All commands
-  completed without leaving gameplay; four spots are visible in a preliminary
-  frame review. Exact timing awaits operator inspection in the new viewer.
-  [Record](experiments/M1-MULTITAP4-20260925.md).
-
-## 2026-09-25 — Five-touch vs single-touch calibration (labels pending)
-
-- Preregistered and red-teamed the comparison. 30 Los Angeles recordings were
-  captured (20 XR1, 10 XR2). XR1 had no start anomaly, so the gate pauses its
-  extension. One XR2 start anomaly (+6,056 ppm): B declined to anchor. A had 7
-  false alarms in 157.5 s of no-touch footage; B had none. B rejected 12/60 mid
-  markers (post-hoc cause: early upper-corner triggers). The blind 132-item
-  viewer is ready. [Record](experiments/M1-DIE5-COMPARE-20260925.md).
-
-## 2026-09-25 — Five-touch die calibration pilot
-
-- Twelve markers across three bounded XR2 recordings lit all five requested
-  positions on the same first-visible frame. The single-centre detector also
-  succeeded in this stationary scene, so no improvement or calibration change
-  is claimed. [Record](experiments/M1-DIE5-20260925.md).
-
-## 2026-09-25 — Eight-touch XR2 limit probe
-
-- Unity documents five concurrent iPhone touches. Three XR2 recordings sent
-  eight distinct touch sources in different orders; exactly five requested
-  positions brightened each time. The sender and deployed WDA event builder
-  retain all eight paths; the limiting downstream layer remains unknown.
-  [Record](experiments/M1-MULTITAP8-20260925.md).
-
-## 2026-09-25 — Draft corpus timing screen
-
-- A per-clip anchor-error screen (opt-in in the cohort builder) keeps 12,628 or
-  12,517 of 13,592 replacement clips at rate thresholds 0.002 or 0.0008.
-  Red-team: 0.002 hides up to ~3-frame errors in 74 kept LA clips, so it is not
-  recommended. Los Angeles falls below its 1,261 target, so ~320 raw LA clips
-  must be recollected. A sealed LA-only blind mid-band check is prepared, not
-  labelled. [Record](experiments/M1-SCREEN-DRAFT-20260925.md).
-
-## 2026-09-25 — 91-touch XR2 grid probe
-
-- Three isolated recordings captured a 7 × 13, 50-point grid command. WDA
-  returned success and gameplay remained visible, but a frame check found
-  only five requested positions brightening in each recording. The full grid
-  was not delivered visibly; command duration varied from 7.6 to 30.5 s.
-  [Record](experiments/M1-MULTITAP91-20260925.md).
-
-## 2026-09-24 — Replacement park top-up completed
-
-- The second bounded stage stopped at 4,052 XR1/Workshop and 3,809 XR2/Kansas
-  City strict clips. One operator-confirmed XR2/Skateboard GB segment added 12
-  audited clips, bringing that park to 2,020 including its 310-clip baseline.
-  Both recorders returned idle. The operator clarified that the
-  replacement should match aggregate park totals, not device-by-park cells;
-  Super Crown is the remaining park. After the operator loaded both XRs there,
-  two finite collectors started with separate targets of 1,150 and 860. Their
-  first segments passed strict audits with 10 and 12 accepted clips.
-  [Counts and audit](experiments/M1-RECOLLECT-20260922.md).
+- **Ran:** Pico 2 on XR2, Debug Probe UART, Wi-Fi WDA video running. At 2M a second gameplay attempt again lost bytes at a receipt boundary (five bytes across two frames); three 10 s no-touch loads at 2M had passed. Rebuilt at 1 Mbaud (full receipts need ~85 of 100 KB/s): three 10 s no-touch loads, then four attempts (one reset tap, routine at 0/4/8/12 ms against the 60 Hz grid).
+- **Result:** 1 Mbaud: 3/3 loads and 4/4 attempts complete, submissions = completions (3,969–3,972), all seven gestures sent. The flick as sent is 62 ms (x 0.60–0.62 → 0.78–0.79) at 0/4 ms and 80 ms (x 0.58–0.59 → 0.81–0.82) at 8/12 ms; reference 78 ms, 0.56 → 0.83. Clips ~26 fps; attempt 1's clip is 5 s with a 1.4 s gap.
+- **Operator review** ([export](evidence/PICO-PROBE-LINK-20261111/review-1m.json)): attempts 2–4 each show three pushes and a landed kickflip with the catch; 2 (4 ms) clean, 3 and 4 (8/12 ms) labelled HARD FLIP by the game, which the operator disputes; 3 "a bit wonky". Attempt 1's short clip shows only the reset.
+- **Decision:** 60 Hz states through the Pico land the kickflip, so no firmware in-filling for now; keep 1 Mbaud (the 2M loss under gameplay plus video is unexplained). Next: Model 2's live output through this path.

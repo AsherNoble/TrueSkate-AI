@@ -53,6 +53,13 @@ inline bool reportValues(int64_t dx, int64_t dy, int64_t buttons) {
   return dx >= -127 && dx <= 127 && dy >= -127 && dy <= 127 && (buttons == 0 || buttons == 1);
 }
 
+// A live (NOW) press lifts itself when the host stops commanding it: the host
+// streams a report every step, holding still with NOW 0 0 1.
+constexpr uint32_t kLiveLiftMs = 100;
+inline bool liveLiftDue(uint8_t buttons, uint32_t nowMs, uint32_t lastCommandMs) {
+  return buttons != 0 && static_cast<uint32_t>(nowMs - lastCommandMs) > kLiveLiftMs;  // wrap-safe
+}
+
 struct Event { uint32_t t_us; int8_t dx, dy; uint8_t buttons; };
 enum class Tick { idle, waiting, sent, done, aborted };
 

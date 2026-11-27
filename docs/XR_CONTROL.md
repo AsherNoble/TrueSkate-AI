@@ -107,6 +107,17 @@ to the standard build. Never run two WDA supervisors for the same phone.
   change, not permission for this launcher to restart Appium or healthy WDA.
   Keep Appium private. See the [Appium API](https://appium.io/docs/en/latest/reference/api/appium/).
 
+## A phone with no USB link (Pico attached)
+
+Launch with `--wifi XR2 <phone address> --pause-file <path>` and give the Pico
+collector the same `--pause-file`. That phone is then reached through its own
+WDA and video ports over Wi-Fi with no Appium. **Connect** creates the pause
+file and succeeds once the collector has finished its current recording (up to
+about a minute; press it again). The collector plays nothing until
+**Disconnect** removes the file, so return to gameplay before disconnecting.
+WDA on that phone is started by the collector, so it is reachable only while a
+collector is running, and it restarts for a few seconds every 13 minutes.
+
 ## Launch
 
 The manual launch below is an alternative to the managed service. Do not run

@@ -1,0 +1,81 @@
+{
+  "experiment": "TRICK-SPEED-20261015",
+  "seed": [
+    20261015,
+    1
+  ],
+  "admitted": 10,
+  "clips": [
+    {
+      "code": "01",
+      "recording": "soak-2_segment-0058",
+      "run": 559,
+      "clip_sha256": "e454f53f7bd7c7f8129cf8389fccea78f8198eb95892cb181a3c30519bb5ab03",
+      "meta_sha256": "33588cddaf3b6cef1b5dd39e795598e57d97a7d543c900f9815e1fee0e1df192"
+    },
+    {
+      "code": "02",
+      "recording": "soak-3_segment-0014",
+      "run": 412,
+      "clip_sha256": "44d6f3261f1b6415aa50007dbeeff9a1222e7a79ae13a0bf243b755dfee1106d",
+      "meta_sha256": "de808a4790af96e5bf662912bd0902647ea30e4a6b22994c5f13e709d97acbed"
+    },
+    {
+      "code": "03",
+      "recording": "soak-3_segment-0092",
+      "run": 2142,
+      "clip_sha256": "647d7ba9b06e5ead119e1e5a834b912a71958f4ebd8425c903c94f4999fd0e21",
+      "meta_sha256": "fa7e2e92d54aec7608c6241cf0ef804736109c6541bb550f901b93c8bf2fc8b2"
+    },
+    {
+      "code": "04",
+      "recording": "soak-3_segment-0111",
+      "run": 928,
+      "clip_sha256": "895463fa9c8267056e96274b1d6e161924a89d43eb95feb3aed2a48b1c5c3c95",
+      "meta_sha256": "82b543aaadf32420c85c7e0ee7361615eb71944973a7124d5b1716b2bfd7bf40"
+    },
+    {
+      "code": "05",
+      "recording": "soak-4_segment-0008",
+      "run": 1107,
+      "clip_sha256": "7ad545e7871aac5a4b8d6807cd66a5a47506038ad852c623f7cf5930a64ed2c7",
+      "meta_sha256": "5418866f8f620bcd0a8ac4f17610353d15a830009d00fa6c98539d917e501fee"
+    },
+    {
+      "code": "06",
+      "recording": "soak-4_segment-0033",
+      "run": 2639,
+      "clip_sha256": "993eb3223cc20672f52358b494df0fc77f9de550b700c52958c8063a0b823b18",
+      "meta_sha256": "5eab5ce9ad9f9a100641b9672f163785242b145eb2f07769bccaf0058d165196"
+    },
+    {
+      "code": "07",
+      "recording": "soak-4_segment-0041",
+      "run": 60,
+      "clip_sha256": "f2a1d1b6fe8d5d13dd1fb75903142783e1ded849703f7aae764375a7888bd6fc",
+      "meta_sha256": "4003d1ae2347027a34b67294e4346eebdddd8f3117c64fd6f67c2caf0f6c3a8e"
+    },
+    {
+      "code": "08",
+      "recording": "soak-4_segment-0041",
+      "run": 2092,
+      "clip_sha256": "8d1530c9d2140aa055c964551b318cea6b30962ea82b174e5e5bbba0cdd70b4c",
+      "meta_sha256": "aed30e3f15b054edf3f5e7e113edb9eb89ea59fc317c3d57daeef306438ee046"
+    },
+    {
+      "code": "09",
+      "recording": "soak-4_segment-0049",
+      "run": 1522,
+      "clip_sha256": "254538d6f66c6cc01565a1190fdf9a31912dae0346f1ee084be62f4aabf622e6",
+      "meta_sha256": "0bbfe7a845cb5baa768b285d47cb2fd0c500e24dd5d4c5c56e303ef0b18a6c2f"
+    },
+    {
+      "code": "10",
+      "recording": "soak-5_segment-0092",
+      "run": 2845,
+      "clip_sha256": "d0e1c0f16c1b5c38412b0294d391d1c60d28bb0c5579c2cc966bd32d3cf36895",
+      "meta_sha256": "917c9e2bf0a2387597d6ae288cab9d24aa73825455c3c0e0877c2e019f08c6a6"
+    }
+  ],
+  "sha256": "6c897a07e4765ad11cc56c22fcb7f7653e2dc050f459fd50a4df8622f81bac17"
+}

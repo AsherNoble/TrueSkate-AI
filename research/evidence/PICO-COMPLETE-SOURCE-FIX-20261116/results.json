@@ -1,0 +1,159 @@
+[
+  {
+    "code": "01",
+    "recording": "soak-2/segment-0058",
+    "start": 559,
+    "split": "validation",
+    "status": "REJECTED: incompatible recording anchor offsets; old timing shown for diagnosis",
+    "offset_range_rejected": true,
+    "timing_uncertainty_s": 0.015561791799230562
+  },
+  {
+    "code": "02",
+    "recording": "soak-3/segment-0014",
+    "start": 412,
+    "split": "train",
+    "status": "REJECTED: incompatible recording anchor offsets; old timing shown for diagnosis",
+    "oracle": [
+      {
+        "start_error": 1.4203745591995285e-08,
+        "onset_error_ms": -9.808331924432423e-08,
+        "end_error": 2.8046497989325997e-08
+      },
+      {
+        "start_error": 2.1601565367628926e-08,
+        "onset_error_ms": -2.724218628458175e-07,
+        "end_error": 3.034677995159867e-08
+      },
+      {
+        "start_error": 5.3171085154486414e-09,
+        "onset_error_ms": 7.397871204517514e-07,
+        "end_error": 2.6573994114874722e-08
+      },
+      {
+        "start_error": 1.8665967018078875e-08,
+        "onset_error_ms": -2.37968311722625e-07,
+        "end_error": 2.7492298514498008e-08
+      }
+    ],
+    "geometry_refusal": null,
+    "offset_range_rejected": true,
+    "timing_uncertainty_s": 0.030542295769775407
+  },
+  {
+    "code": "03",
+    "recording": "soak-3/segment-0092",
+    "start": 2142,
+    "split": "train",
+    "status": "REJECTED: incompatible recording anchor offsets; old timing shown for diagnosis",
+    "oracle": [
+      {
+        "start_error": 1.3907959338295602e-08,
+        "onset_error_ms": -5.336038833014811e-07,
+        "end_error": 7.864922657393884e-09
+      },
+      {
+        "start_error": 1.154733810308694e-08,
+        "onset_error_ms": 8.317315725037133e-07,
+        "end_error": 1.002991567830652e-08
+      }
+    ],
+    "geometry_refusal": null,
+    "offset_range_rejected": true,
+    "timing_uncertainty_s": 0.018989836973126728
+  },
+  {
+    "code": "04",
+    "recording": "soak-3/segment-0111",
+    "start": 928,
+    "split": "validation",
+    "status": "REJECTED: timing uncertainty exceeds 2% position",
+    "offset_range_rejected": false,
+    "timing_uncertainty_s": 0.021757243618357514
+  },
+  {
+    "code": "05",
+    "recording": "soak-4/segment-0008",
+    "start": 1107,
+    "split": "validation",
+    "status": "REJECTED: incompatible recording anchor offsets; old timing shown for diagnosis",
+    "offset_range_rejected": true,
+    "timing_uncertainty_s": 0.028362976491131064
+  },
+  {
+    "code": "06",
+    "recording": "soak-4/segment-0033",
+    "start": 2639,
+    "split": "test",
+    "status": "REJECTED: incompatible recording anchor offsets; old timing shown for diagnosis",
+    "offset_range_rejected": true,
+    "timing_uncertainty_s": 0.016642279877702393
+  },
+  {
+    "code": "07",
+    "recording": "soak-4/segment-0041",
+    "start": 60,
+    "split": "test",
+    "status": "Candidate: human review required",
+    "offset_range_rejected": false,
+    "timing_uncertainty_s": 0.010701219671691575
+  },
+  {
+    "code": "08",
+    "recording": "soak-4/segment-0041",
+    "start": 2092,
+    "split": "test",
+    "status": "REJECTED: timing uncertainty exceeds 2% position",
+    "offset_range_rejected": false,
+    "timing_uncertainty_s": 0.010701219671691575
+  },
+  {
+    "code": "09",
+    "recording": "soak-4/segment-0049",
+    "start": 1522,
+    "split": "train",
+    "status": "REJECTED: incompatible recording anchor offsets; old timing shown for diagnosis",
+    "oracle": [
+      {
+        "start_error": 8.70720837864652e-09,
+        "onset_error_ms": 1.056836285151519e-07,
+        "end_error": 1.419541901522334e-08
+      },
+      {
+        "start_error": 2.8112694780114972e-08,
+        "onset_error_ms": 5.882339060292452e-08,
+        "end_error": 1.7081755305315006e-08
+      },
+      {
+        "start_error": 7.583060233363713e-09,
+        "onset_error_ms": -4.484534965598641e-07,
+        "end_error": 1.9874044243988387e-08
+      }
+    ],
+    "geometry_refusal": null,
+    "offset_range_rejected": true,
+    "timing_uncertainty_s": 0.022274305762516988
+  },
+  {
+    "code": "10",
+    "recording": "soak-5/segment-0092",
+    "start": 2845,
+    "split": "train",
+    "status": "REJECTED: incompatible recording anchor offsets; old timing shown for diagnosis",
+    "oracle": [
+      {
+        "start_error": 1.7475154842672758e-08,
+        "onset_error_ms": -9.8706742779342e-07,
+        "end_error": 3.787480060101783e-08
+      },
+      {
+        "start_error": 2.927407355764307e-08,
+        "onset_error_ms": -4.346878412775368e-08,
+        "end_error": 8.331970432230977e-09
+      }
+    ],
+    "geometry_refusal": null,
+    "offset_range_rejected": true,
+    "timing_uncertainty_s": 0.01634457847720938
+  }
+]

@@ -24,7 +24,7 @@ from trueskate_ai.model1.curved.training import atomic_checkpoint
 from .contract import SCHEMA
 from .dataset import TrickDataset, load_bundle
 from .decoder import LEVELS, decode, score_clip
-from .model import TrickModel, loss_function
+from .model import TrickModel, PicoModel, loss_function
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,7 @@ def implementation_hash():
     model1 = Path(__file__).parents[1]
     return digest({name: file_sha256(model1/name) for name in (
         "trick/training.py", "trick/model.py", "trick/dataset.py", "trick/decoder.py", "trick/contract.py",
-        "curved/model.py")})
+        "curved/model.py", "pico_clips.py", "pico_decoder.py")})
 
 
 def duration_bin(ms) -> str:
@@ -99,19 +99,79 @@ def predict(model, video, times, *, device) -> list[list[dict]]:
     model.eval()
     pred = model(video.to(device), times.to(device))
     values = {k: v.float().cpu().numpy() for k, v in pred.items() if k != "heatmap"}
+    if 'endpoints' in values:
+        from ..pico_decoder import decode as pico_decode
+        return [pico_decode(*(values[k][i] for k in ('xy','contact','down','up')), times[i].numpy(),
+                            values['endpoints'][i]) for i in range(len(video))]
     return [decode(values["xy"][i], values["contact"][i], values["down"][i], values["up"][i], times[i].numpy())
             for i in range(len(video))]
 
 
+class PicoTrainingWindows:
+    """Slice existing episode targets without creating contact events at cuts."""
+
+    target_version = 'complete-source-v1'
+    variable = True
+
+    def __init__(self, episodes):
+        self.episodes = episodes
+        self.windows = [(i, start) for i, meta in enumerate(episodes.meta)
+                        for start in range(0, len(meta["frame_times_s"]), 120)]
+
+    def __len__(self):
+        return len(self.windows)
+
+    def __getitem__(self, index):
+        i, start = self.windows[index]
+        episode = self.episodes[i]
+        window = {key: value[start:start+120] for key, value in episode.items()
+                  if key not in ("index", "count")}
+        window["times"] = window["times"] - window["times"][0]
+        return window
+
+
+@torch.no_grad()
+def predict_episode(model, episode, device):
+    from ..pico_decoder import decode as pico_decode
+
+    times = episode["times"]
+    sums = {}
+    counts = torch.zeros(len(times))
+    starts = list(range(0, max(1, len(times) - 119), 96))
+    if starts[-1] + 120 < len(times):
+        starts.append(len(times) - 120)
+    model.eval()
+    for start in starts:
+        window = slice(start, start + 120)
+        local = times[window] - times[start]
+        prediction = model(episode["video"][None, window].to(device), local[None].to(device))
+        counts[window] += 1
+        for key in ("xy", "contact", "down", "up", "endpoints"):
+            values = prediction[key][0].float().cpu()
+            if key not in sums:
+                sums[key] = torch.zeros((len(times), *values.shape[1:]))
+            sums[key][window] += values
+    averaged = {key: values / counts.reshape(-1, *([1] * (values.ndim - 1)))
+                for key, values in sums.items()}
+    return pico_decode(*(averaged[key].numpy() for key in ("xy", "contact", "down", "up")),
+                       times.numpy(), averaged["endpoints"].numpy())
+
+
 def evaluate(model, dataset, *, device, batch_size=8) -> dict:
     rows = []
-    for batch in DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0):
-        for index, gestures in zip(batch["index"].tolist(), predict(model, batch["video"], batch["times"], device=device)):
-            row, score = dataset.rows[index], score_clip(gestures, dataset.meta[index])
-            for s in score["strokes"]:
-                s["duration_bin"] = duration_bin(s["duration_ms"])
-            rows.append(dict(id=row["id"], device=row["device"], recording=row["recording"], run=row["run"],
-                             prediction=gestures, **score))
+    if getattr(dataset, "variable", False):
+        predictions = ((i, predict_episode(model, dataset[i], device)) for i in range(len(dataset)))
+    else:
+        loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0)
+        predictions = ((index, gestures) for batch in loader
+                       for index, gestures in zip(batch["index"].tolist(),
+                                                  predict(model, batch["video"], batch["times"], device=device)))
+    for index, gestures in predictions:
+        row, score = dataset.rows[index], score_clip(gestures, dataset.meta[index])
+        for stroke in score["strokes"]:
+            stroke["duration_bin"] = duration_bin(stroke["duration_ms"])
+        rows.append(dict(id=row["id"], device=row["device"], recording=row["recording"], run=row["run"],
+                         prediction=gestures, **score))
     return dict(summary=summarize(rows), samples=rows)
 
 
@@ -129,10 +189,13 @@ def fit(train, validation, out: Path, *, recipe=Recipe(), identity, device="cpu"
         torch.cuda.manual_seed_all(recipe.seed)
     torch.use_deterministic_algorithms(True)
     torch.backends.cudnn.benchmark = False
-    model = TrickModel(recipe.base_channels).to(device)
+    target_version = getattr(train,'target_version',None)
+    if target_version != getattr(validation,'target_version',None):
+        raise ValueError('training/validation target versions differ')
+    model = (PicoModel if target_version else TrickModel)(recipe.base_channels).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=recipe.lr, weight_decay=recipe.weight_decay)
     generator = torch.Generator().manual_seed(recipe.seed)
-    config = dict(recipe=asdict(recipe), identity=identity, implementation=implementation_hash(),
+    config = dict(target_version=target_version, recipe=asdict(recipe), identity=identity, implementation=implementation_hash(),
                   train_count=len(train), validation_count=len(validation), device=str(device),
                   torch_version=torch.__version__, numpy_version=np.__version__)
     start, history, best_key, best_epoch = 0, [], None, None
@@ -201,35 +264,52 @@ def fit(train, validation, out: Path, *, recipe=Recipe(), identity, device="cpu"
 
 
 def train(bundle: Path, out: Path, *, recipe=Recipe(), device="cpu", resume=False, stop_after_epochs=None,
-          on_commit=lambda: None):
-    index, manifest = load_bundle(bundle)
-    return fit(TrickDataset(bundle, "train"), TrickDataset(bundle, "validation"), out, recipe=recipe,
-               identity=dict(bundle=index["sha256"], manifest=manifest["sha256"]), device=device, resume=resume,
+          on_commit=lambda: None, pico=False):
+    """`pico`: an expanded Pico bundle (model1/pico_clips.py) instead of a trick bundle."""
+    if pico:
+        from trueskate_ai.model1.pico_clips import PicoClipDataset, bundle_hash
+        data, identity = PicoClipDataset, dict(bundle=bundle_hash(bundle), kind="pico")
+    else:
+        index, manifest = load_bundle(bundle)
+        data, identity = TrickDataset, dict(bundle=index["sha256"], manifest=manifest["sha256"])
+    training = data(bundle, "train")
+    if getattr(training, "variable", False):
+        if recipe.batch_size != 1:
+            raise ValueError("variable Pico episodes require batch size 1")
+        training = PicoTrainingWindows(training)
+    return fit(training, data(bundle, "validation"), out, recipe=recipe,
+               identity=identity, device=device, resume=resume,
                stop_after_epochs=stop_after_epochs, on_commit=on_commit)
 
 
 def load_model(checkpoint: Path, *, device="cpu") -> TrickModel:
     payload = torch.load(checkpoint, map_location="cpu", weights_only=False)
-    model = TrickModel(payload["config"]["recipe"]["base_channels"]).to(device)
+    version = payload['config'].get('target_version')
+    if version not in (None,'complete-source-v1'): raise ValueError('unknown checkpoint target version')
+    model = (PicoModel if version else TrickModel)(payload["config"]["recipe"]["base_channels"]).to(device)
     model.load_state_dict(payload["model"])
     return model
 
 
-def test_once(bundle: Path, out: Path, *, device="cpu", on_commit=lambda: None):
+def test_once(bundle: Path, out: Path, *, device="cpu", on_commit=lambda: None, pico=False):
     """Score the validation-chosen checkpoint on the test split; a second call refuses."""
     out = Path(out)
     pointer = json.loads((out/"latest.json").read_text())
     if not pointer["complete"]:
         raise ValueError("finish training before exposing test")
     chosen = out/pointer["best_checkpoint"]
-    index, _ = load_bundle(bundle)
-    if torch.load(chosen, map_location="cpu", weights_only=False)["config"]["identity"]["bundle"] != index["sha256"]:
+    if pico:
+        from trueskate_ai.model1.pico_clips import PicoClipDataset as data, bundle_hash
+        expected = bundle_hash(bundle)
+    else:
+        data, expected = TrickDataset, load_bundle(bundle)[0]["sha256"]
+    if torch.load(chosen, map_location="cpu", weights_only=False)["config"]["identity"]["bundle"] != expected:
         raise ValueError("checkpoint was trained on another bundle")
     # Consume the exposure before loading test labels: an interrupted test still counts.
-    save_json(out/"test-exposure.json", dict(bundle=index["sha256"], checkpoint=chosen.name,
+    save_json(out/"test-exposure.json", dict(bundle=expected, checkpoint=chosen.name,
                                              checkpoint_sha256=file_sha256(chosen)))
     on_commit()
-    result = evaluate(load_model(chosen, device=device), TrickDataset(bundle, "test"), device=device)
+    result = evaluate(load_model(chosen, device=device), data(bundle, "test"), device=device)
     save_json(out/"test-results.json", result)
     on_commit()
     return result["summary"]

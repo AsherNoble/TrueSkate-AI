@@ -1,0 +1,12 @@
+{
+  "recordings": 30,
+  "gestures": 112,
+  "verdicts": {
+    "usable": 27,
+    "incomplete": 2,
+    "incorrect": 1
+  },
+  "existing_labels_preserved": true,
+  "original_one_export_exception_retained_as_history": true,
+  "new_exports_require_boundary_checks": true
+}

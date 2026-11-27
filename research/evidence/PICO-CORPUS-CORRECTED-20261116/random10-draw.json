@@ -1,0 +1,57 @@
+{
+  "bundle_identity": "e5e8e594b1bbddac48e9e840fbef3f5fe3d22d741c2d94849bc411db74300c0e",
+  "seed": 17377117152134865125,
+  "method": "random within split: 4 train, 3 validation, 3 test",
+  "clips": [
+    {
+      "recording": "soak-4/segment-0033",
+      "start": 2639,
+      "split": "test"
+    },
+    {
+      "recording": "soak-4/segment-0041",
+      "start": 2092,
+      "split": "test"
+    },
+    {
+      "recording": "soak-2/segment-0058",
+      "start": 559,
+      "split": "validation"
+    },
+    {
+      "recording": "soak-4/segment-0008",
+      "start": 1107,
+      "split": "validation"
+    },
+    {
+      "recording": "soak-5/segment-0092",
+      "start": 2845,
+      "split": "train"
+    },
+    {
+      "recording": "soak-3/segment-0111",
+      "start": 928,
+      "split": "validation"
+    },
+    {
+      "recording": "soak-4/segment-0041",
+      "start": 60,
+      "split": "test"
+    },
+    {
+      "recording": "soak-3/segment-0014",
+      "start": 412,
+      "split": "train"
+    },
+    {
+      "recording": "soak-3/segment-0092",
+      "start": 2142,
+      "split": "train"
+    },
+    {
+      "recording": "soak-4/segment-0049",
+      "start": 1522,
+      "split": "train"
+    }
+  ]
+}

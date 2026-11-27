@@ -149,16 +149,18 @@ def import_report(root, report, *, replace: bool = False) -> int:
     return tolerance.write_verdicts(root, checked, replace=replace, source=Path(report).name)
 
 
-def serve(root, *, port: int = PORT, open_browser=False) -> Path | None:
+def serve(root, *, port: int = PORT, open_browser=False, prepared=None) -> Path | None:
     """Serve the review until it is exported (returns the saved report), imported, or SIGINT/SIGTERM."""
     root = Path(root).resolve()
-    manifest, sources = review_manifest(root)
+    manifest, sources = review_manifest(root) if prepared is None else prepared
     numbers = [sample['id'] for sample in manifest['samples']]
     judged = [f'{n:02d}' for n in numbers if (tolerance.attempt_dir(root, n) / 'verdict.json').exists()]
     if judged:
         raise ValueError(f"attempt(s) {' '.join(judged)} already have verdicts; the report step shows them")
     for number, source in sources.items():
-        if recipe.file_sha(source['video']) != recipe.read_json(source['video'].with_name('admission.json'))['video_sha256']:
+        expected = (recipe.read_json(source['video'].with_name('admission.json'))['video_sha256']
+                    if prepared is None else source['video_sha256'])
+        if recipe.file_sha(source['video']) != expected:
             raise ValueError(f'attempt {number:02d} video changed after admission')
     page = Path(__file__).with_name('kickflip_review.html').read_bytes()
     body = json.dumps(manifest).encode()

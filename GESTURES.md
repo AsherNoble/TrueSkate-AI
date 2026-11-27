@@ -69,6 +69,21 @@ The kind depends only on the path, never on speed.
 | **marker** | A calibration gesture with a known place and time, used to fit the video clock. An **anchor** is a marker used in that fit. |
 | **waypoint** | True Skate's saved spot in a park, where a reset returns the board. Never a point on a path. |
 
+### Input time and visible response (2026-11-17 clarification)
+
+Actual input timing and visible trail timing are separate quantities. A timing
+claim must name its reference: command/submission, Pico USB completion, observed
+physical contact, game input receipt, rendered frame or displayed frame. These
+references are not interchangeable. Clock synchronisation does not remove the
+response delay between them. Alignment fitted to the visible trail alone is not
+independent evidence of actual-input-time synchronisation.
+
+The desired actual-input labels mark when the input happens; their later visible
+trail may lag. Existing alignment/bundle formats retain their recorded convention
+until independent evidence supports a versioned change. Do not silently reinterpret
+historical labels or apply the Pico bright-patch estimate to WDA/physical fingers.
+See [measurement boundaries and proposed check](research/experiments/INPUT-TRACE-BOUNDARIES-20261117.md).
+
 ### Measuring gesture error
 
 | Term | Meaning |
@@ -245,7 +260,9 @@ Negative delays (inter-gesture overlap) are supported: `execute_n_slot_gestures(
 
 ### `spin` (optional)
 
-Spin-family tricks (BIG SPIN, BIG FLIP, GAZELLE FLIP, …) need True Skate's rotate button, which single-finger gestures can't express. When a curriculum sets `"use_spin": true`, the CMA-ES action vector gains a trailing 3-param spin block and recipes carry a decoded `spin` object:
+Spin-family tricks (BIG SPIN, BIG FLIP, GAZELLE FLIP, …) need True Skate's rotate button, which single-finger gestures can't express.
+
+**Visible effect of the hold:** while the spin button is held, the camera swings from looking forward to looking straight down at the board, as if the skater were looking at their feet (seen on XR2 with the BLE digitizer, 2026-10-29; operator-confirmed as part of the button's effect). Frames captured during a spin hold therefore show a different view; models must not read the view change as a scene change or an error. When a curriculum sets `"use_spin": true`, the CMA-ES action vector gains a trailing 3-param spin block and recipes carry a decoded `spin` object:
 
 ```json
 {
@@ -455,3 +472,62 @@ This path is diagnostic, not a curved training schema or model certification.
 spacing and visibility before any model recovery/generation tranche. Its primary
 0.01 normalized Euclidean metric is anisotropic: 4.14 horizontal or 8.96 vertical
 points on an XR. A pilot measurement floor determines whether it is measurable.
+
+### Scene-policy sequence (`scene_sequence_v1`)
+
+`model2/scene/sequence.py` adds a variable-length list of gestures, each with integer
+`onset_ms` relative to the first touch, normalized `points` and increasing integer
+`times_ms` starting at zero. Each path retains `TimedWaypoints`' 2–15-point capacity,
+including repeated points for holds/pauses; Model 1's training duration limits do
+not constrain this interface. Nominal onsets may overlap. This sprint's WDA adapter
+serializes them and records any lateness; simultaneous spin remains outside scope.
+
+`direct_payload()` explicitly emits `{"gestures":[{"waypoints":[...]}]}` for
+`/wda/perform_trick_gestures`, one request per touch. `TimedWaypoints.payload()`
+continues to emit W3C actions and is not interchangeable. The compiler keeps every
+point and segment inside the operator-approved usable region (`data/usable_region.py`,
+2026-10-28: x 0.12–1 × y 0.12–0.90, plus x 0–0.12 × y 0.465–0.90) before/after XR integer-point truncation,
+rejects collapsed moving segments, and preserves intentional repeated positions.
+No simplification or clipping repairs an invalid policy output. First submission
+starts the sequence clock after inference/guards; later submissions occur at the
+later of requested onset or previous return. Execution is capped at 20 s and never
+retries. See [the runnable workflow](docs/SCENE_POLICY.md).
+
+
+### Scene-policy timed plan (`scene_plan_v1`)
+
+`model2/scene/plan.py` wraps an optional existing `scene_sequence_v1` with
+`delay_ms`. A gesture-bearing plan starts within500ms of the last actual model
+input frame; its entire sequence follows. A null sequence means500ms of observed
+no-touch time and sends no gesture. Initial delay leaves the screen untouched;
+repeated positions remain pauses inside a gesture, with the finger down.
+
+Validate the whole plan before waiting or touching. Initial delay plus the full
+sequence must fit20seconds. First submission is scheduled at the later of input
+receive time plus delay or current time, so inference consumes the pause. Input
+receive age is at most250ms at acceptance; unplanned lateness at first submission
+is at most250ms. Preserve the original model-input timestamp, record intentional
+delay separately, and keep the live stream fresh through waiting/execution.
+The actual request budget remains20seconds from first submission, bounded by
+the calibration deadline. Subsequent gestures keep the existing first-submission-
+relative, separate-request schedule. A pause-only plan obtains a new observation when its horizon ends.
+
+## Pico offline label recovery (complete-source-v1)
+
+Pico bundle version 4 retains complete executed knots and contact boundaries separately
+from frame states. The endpoint head supervises down/up positions at the first/last
+sampled contact frames; event Gaussians use the source contact times. The Pico decoder
+fits event times inside the surrounding contact transition and simplifies the timed
+path only within 1% normalized distance, retaining additional points as needed.
+It does not create a WDA payload or change model1_trick_v1's 40 ms execution constraint.
+Source paths that cannot survive frame reduction within 2% are excluded from training.
+Historical checkpoints use their original model and decoder; corrected Pico checkpoints
+explicitly carry complete-source-v1 and cannot silently resume the old format.
+
+Timing alignment `pico-timing-regions-v1` uses one or two recording regions with the
+pooled drift, never per-gesture shifts. Board-time source knots and contacts are kept;
+all derived frame/path/event times share the same mapping. Unsupported frames and
+complete contacts crossing the evidence-bounded change interval are excluded. Region
+held-out gesture errors plus independently measured spatial error must fit the 2%
+normalized position cap at the source path's speed. Missing independent evidence
+excludes the clip. Old alignment/bundle formats remain inspection-only.
