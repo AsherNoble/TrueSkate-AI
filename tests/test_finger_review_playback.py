@@ -1,6 +1,6 @@
 """Keyboard playback against original native frames in an isolated headless Chrome."""
 import base64
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from io import BytesIO
 import json
 from pathlib import Path
@@ -24,7 +24,7 @@ PALETTE = np.array([(36 + 24*(i%8), 40 + 24*((i//8)%8), 48 + 29*(i//64))
                     for i in range(FPS*6)], dtype=np.int16)
 
 
-def moving_source(root, ffmpeg):
+def moving_source(root, ffmpeg, gestures=None):
     video = root/'moving.mp4'
     label = root/'gestures.json'
     frames = np.empty((len(PALETTE), 192, 96, 3),dtype=np.uint8)
@@ -37,7 +37,9 @@ def moving_source(root, ffmpeg):
                     '-framerate',str(FPS),'-i','pipe:0','-c:v','libx264','-crf','12',
                     '-pix_fmt','yuv420p','-movflags','+faststart',str(video)],
                    input=frames.tobytes(),check=True,timeout=30)
-    gestures = [dict(onset_s=1.0,release_s=4.7,times_ms=[0,3700],points=[[.55,.6],[.65,.7]])]
+    if gestures is None:
+        gestures = [dict(onset_s=1.0, release_s=4.7, times_ms=[0,3700], points=[[.55,.6],[.65,.7]],
+                         review_visible=dict(onset_s=1.0, release_s=4.7))]
     label.write_text(json.dumps(gestures))
     return dict(id='moving',video=video,label=label,gestures=gestures,
                 video_sha256=file_sha256(video),gesture_sha256=file_sha256(label))
@@ -78,24 +80,29 @@ class ChromePage:
             self.call('Input.dispatchKeyEvent',type=event,key=key,code=code,
                       windowsVirtualKeyCode=number,nativeVirtualKeyCode=number)
 
-    def displayed_frame(self):
+    def background_sample(self):
         clip = self.evaluate("""(()=>{const r=document.querySelector('#picture').getBoundingClientRect();
             return {x:r.x+.18*r.width,y:r.y+.22*r.height,width:8,height:8,scale:1};})()""")
         data = self.call('Page.captureScreenshot',format='png',clip=clip,fromSurface=True)['data']
         rgb = np.array(Image.open(BytesIO(base64.b64decode(data))).convert('RGB'))
-        error = np.abs(PALETTE-np.median(rgb,axis=(0,1))).max(axis=1)
-        assert error.min()<10, f'No source frame matches the displayed color: {rgb[0,0]}'
+        return np.median(rgb, axis=(0,1))
+
+    def displayed_frame(self):
+        rgb = self.background_sample()
+        error = np.abs(PALETTE-rgb).max(axis=1)
+        assert error.min()<10, f'No source frame matches the displayed color: {rgb}'
         return int(error.argmin())
 
 
-def test_space_pauses_and_resumes_visible_native_frame(tmp_path):
+@contextmanager
+def isolated_review(tmp_path, gestures=None):
     websocket = pytest.importorskip('websocket')
     chrome = next((p for p in (shutil.which('google-chrome'),shutil.which('chromium'),
                    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome') if p and Path(p).is_file()),None)
     ffmpeg = shutil.which('ffmpeg')
     if not chrome or not ffmpeg or not shutil.which('ffprobe'):
         pytest.skip('Chrome, ffmpeg and ffprobe required for native playback regression')
-    source = moving_source(tmp_path,ffmpeg)
+    source = moving_source(tmp_path, ffmpeg, gestures)
     with ExitStack() as stack:
         http = stack.enter_context(server(Review([source],tmp_path/'review'),0))
         thread = threading.Thread(target=http.serve_forever,daemon=True)
@@ -130,6 +137,11 @@ def test_space_pauses_and_resumes_visible_native_frame(tmp_path):
                 return Promise.reject(new DOMException('Synthetic decoder failure','NotSupportedError'));
             };
         """)
+        yield page, address
+
+
+def test_space_pauses_and_resumes_visible_native_frame(tmp_path):
+    with isolated_review(tmp_path) as (page, address):
         page.call('Page.navigate',url=address+'?queue=kickflip&source=moving&gesture=1')
         js = page.evaluate
         def index():
@@ -193,3 +205,83 @@ def test_space_pauses_and_resumes_visible_native_frame(tmp_path):
         eventually(lambda: button()=='Pause')
         eventually(lambda: page.displayed_frame() > before+1)
         assert_resume_from(before+1)
+
+
+def test_gesture_loop_isolates_selected_path_and_retains_assignment_identity(tmp_path):
+    def gesture(start, end, start_x):
+        return dict(onset_s=start, release_s=end, times_ms=[0, (end-start)*1000],
+                    points=[[start_x, .4], [start_x, .6]])
+
+    gestures = [gesture(.89, .97, .12), gesture(1.078, 1.204, .35),
+                gesture(1.081, 1.190, .72), gesture(1.209, 1.298, .52),
+                gesture(1.328, 1.331, .65)]
+    # The visible trail in the movie starts 75 ms before the fitted contact.
+    gestures[1]['review_visible'] = dict(onset_s=1.003, release_s=1.129)
+    with isolated_review(tmp_path, gestures) as (page, address):
+        js = page.evaluate
+
+        def frame():
+            return int(js("document.querySelector('#time').value"))
+
+        def ready():
+            return js("document.querySelector('#screen')?.naturalWidth>0 && !document.querySelector('#screen').hidden")
+
+        page.call('Page.navigate', url=address+'?queue=kickflip&source=moving&gesture=2')
+        eventually(ready)
+        # Native frame 60 predates the checked interval by 3 ms. A second fitted
+        # path becomes active mid-loop and must not be overlaid on this target.
+        assert frame() == page.displayed_frame() == 61
+        # The highlighted position follows the verified phase on this frame.
+        phase = (61/FPS - 1.003) / (1.129 - 1.003)
+        marker_y = js("Number(document.querySelector('#overlay ellipse').getAttribute('cy'))")
+        assert marker_y == pytest.approx(400 + 200*phase, abs=.01)
+        js("""window.rendered = [];
+            new MutationObserver(() => {
+                const paths = [...document.querySelectorAll('#overlay polyline')];
+                window.rendered.push({
+                    frame: +document.querySelector('#time').value,
+                    paths: paths.map(p => p.points.getItem(0).x)
+                });
+            }).observe(document.querySelector('#stamp'),{childList:true,subtree:true})""")
+        page.key('Space')
+        eventually(lambda: js("rendered.some((sample, i) => i && sample.frame < rendered[i-1].frame)"))
+        page.key('Space')
+        observed = js("rendered")
+        assert len({row['frame'] for row in observed}) >= 2
+        assert all(61 <= row['frame'] <= 67 for row in observed), observed
+        assert all(set(row['paths']) == {350} for row in observed), observed
+
+        # Scrubbing to a neighboring gesture remains inside this selection.
+        js("const slider = document.querySelector('#time'); slider.value=100; slider.dispatchEvent(new Event('input'))")
+        eventually(lambda: page.displayed_frame() == 67)
+        page.key('ArrowRight')
+        assert frame() == page.displayed_frame() == 67
+
+        js("document.querySelector('#fullPlay').click()")
+        eventually(lambda: frame() < 61)
+        js("document.querySelector('#loopPlay').click()")
+        eventually(lambda: 61 <= frame() <= 67)
+        js("document.querySelector('#roleMiddle').click()")
+        saved = tmp_path/'review'/'role-assignments.json'
+        eventually(saved.is_file)
+        record, = json.loads(saved.read_text())['recordings']
+        assert [row['role'] for row in record['gestures']] == [None, 'middle', None, None, None]
+
+        # An unverified proposal animates the selected path over one still. Two
+        # native timeline steps must change its marker while retaining identical
+        # background pixels despite the synthetic movie changing every frame.
+        page.call('Page.navigate', url=address+'?queue=kickflip&source=moving&gesture=4')
+        eventually(ready)
+        assert frame() == 73
+        backdrop = page.background_sample()
+        overlay = js("document.querySelector('#overlay').innerHTML")
+        page.key('ArrowRight')
+        eventually(lambda: frame() == 74)
+        assert js("document.querySelector('#overlay').innerHTML") != overlay
+        assert np.array_equal(backdrop, page.background_sample())
+
+        # The last gesture falls between frames 79 and 80, nearer frame 80.
+        page.call('Page.navigate', url=address+'?queue=kickflip&source=moving&gesture=5')
+        eventually(ready)
+        assert frame() == 80
+        assert 'between recorded frames' in js("document.querySelector('#mediaStatus').innerText").lower()
