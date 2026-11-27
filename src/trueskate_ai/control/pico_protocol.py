@@ -1,4 +1,4 @@
-"""Experimental v1 Pico stream framing; grants no live execution authority.
+"""Pico stream framing for policy knots (v1) and timed path segments (v2).
 
 The receiver reports an overlong frame only at its delimiter, after discarding
 its remainder. Clock, lease, sequence and admission policy belong to the executor.
@@ -6,13 +6,17 @@ its remainder. Clock, lease, sequence and admission policy belong to the executo
 Unreleased v1 includes revision-checked REPLACE/RESERVE: maximum wire sizes
 are REPLACE189, CANCEL20, ACK/STATUS38, RESERVE28 bytes. One maximum data
 packet plus reserved CANCEL is209 bytes, within256 usable RX bytes.
+TIMED_REPLACE carries up to nine 17-byte source segments in a 187-byte packet.
 """
 from dataclasses import dataclass
 from enum import IntEnum
 import struct
 
 VERSION = 1
+TIMED_VERSION = 2
 MAX_KNOTS = 12
+MAX_SEGMENTS = 9
+MAX_SPAN_TICKS = 6
 MAX_RAW = 187
 MAX_ENCODED = 188
 MAX_WIRE = 189
@@ -24,6 +28,7 @@ class Type(IntEnum):
     ACK = 3
     STATUS = 4
     RESERVE = 5
+    TIMED_REPLACE = 6
 
 
 class ProtocolError(ValueError):
@@ -45,6 +50,29 @@ class Knot:
 
 
 @dataclass(frozen=True)
+class TimedSegment:
+    """One original linear segment, in microseconds relative to the window start."""
+    flags: int
+    t0_us: int
+    t1_us: int
+    x0: int
+    y0: int
+    x1: int
+    y1: int
+
+    def __post_init__(self):
+        _uint(self.flags, 15, "segment flags")
+        if self.flags & 3 == 3:
+            raise ProtocolError("unknown finger")
+        if any(type(t) is not int or abs(t) > 1_800_000_000 for t in (self.t0_us, self.t1_us)):
+            raise ProtocolError("invalid relative segment time")
+        if self.t0_us >= self.t1_us:
+            raise ProtocolError("segment must have positive duration")
+        for value in (self.x0, self.y0, self.x1, self.y1):
+            _uint(value, 10000, "coordinate")
+
+
+@dataclass(frozen=True)
 class Command:
     kind: Type
     session: int
@@ -60,6 +88,8 @@ class Command:
     expected_revision: int = 0
     queue_revision: int = 0
     frozen_tick: int = 0
+    span_ticks: int = 0
+    segments: tuple[TimedSegment, ...] = ()
 
     def __post_init__(self):
         if type(self.kind) not in (int, Type):
@@ -69,6 +99,8 @@ class Command:
         except (ValueError, TypeError) as exc:
             raise ProtocolError("unknown type") from exc
         object.__setattr__(self, "knots", tuple(self.knots))
+        object.__setattr__(self, "segments", tuple(self.segments))
+        _uint(self.span_ticks, MAX_SPAN_TICKS, "span_ticks")
         _uint(self.session, (1 << 64) - 1, "session")
         if not self.session:
             raise ProtocolError("zero session")
@@ -79,6 +111,7 @@ class Command:
         _uint(self.flags, 15, "flags")
         allowed = {
             Type.REPLACE: {"source_us", "start_tick", "expected_revision"},
+            Type.TIMED_REPLACE: {"source_us", "start_tick", "expected_revision"},
             Type.RESERVE: {"frozen_tick", "expected_revision"},
             Type.ACK: {"device_us", "committed_until", "stored_until", "queue_revision", "credit", "flags"},
             Type.STATUS: {"device_us", "committed_until", "stored_until", "queue_revision", "credit", "flags"},
@@ -92,6 +125,12 @@ class Command:
                 raise ProtocolError("invalid knots")
         elif self.knots:
             raise ProtocolError("unexpected knots")
+        if self.kind == Type.TIMED_REPLACE:
+            if not self.span_ticks or len(self.segments) > MAX_SEGMENTS or not all(
+                    isinstance(s, TimedSegment) for s in self.segments):
+                raise ProtocolError("invalid timed window")
+        elif self.span_ticks or self.segments:
+            raise ProtocolError("unexpected timed window")
 
 
 def _uint(value, maximum, name):
@@ -152,11 +191,17 @@ def _cobs_decode(encoded: bytes) -> bytes:
 def encode(command: Command) -> bytes:
     if not isinstance(command, Command):
         raise ProtocolError("Command required")
-    raw = bytearray(struct.pack("<BBQI", VERSION, command.kind, command.session, command.seq))
+    version = TIMED_VERSION if command.kind == Type.TIMED_REPLACE else VERSION
+    raw = bytearray(struct.pack("<BBQI", version, command.kind, command.session, command.seq))
     if command.kind == Type.REPLACE:
         raw.extend(struct.pack("<IIIB", command.source_us, command.start_tick, command.expected_revision, len(command.knots)))
         for knot in command.knots:
             raw.extend(struct.pack("<B6H", knot.mask, *knot.coords))
+    elif command.kind == Type.TIMED_REPLACE:
+        raw.extend(struct.pack("<IIIBB", command.source_us, command.start_tick, command.expected_revision,
+                               command.span_ticks, len(command.segments)))
+        for s in command.segments:
+            raw.extend(struct.pack("<Bii4H", s.flags, s.t0_us, s.t1_us, s.x0, s.y0, s.x1, s.y1))
     elif command.kind == Type.RESERVE:
         raw.extend(struct.pack("<II", command.frozen_tick, command.expected_revision))
     elif command.kind in (Type.ACK, Type.STATUS):
@@ -171,6 +216,15 @@ def decode(encoded: bytes) -> Command:
     if len(raw) < 18 or crc32c(raw[:-4]) != struct.unpack_from("<I", raw, len(raw) - 4)[0]:
         raise ProtocolError("length or CRC")
     version, kind, session, seq = struct.unpack_from("<BBQI", raw)
+    if kind == Type.TIMED_REPLACE:
+        if version != TIMED_VERSION or len(raw) < 32:
+            raise ProtocolError("invalid timed version/length")
+        source, start, revision, span, count = struct.unpack_from("<IIIBB", raw, 14)
+        if count > MAX_SEGMENTS or len(raw) != 32 + count * 17:
+            raise ProtocolError("timed length/count")
+        segments = tuple(TimedSegment(*fields) for fields in struct.iter_unpack("<Bii4H", raw[28:-4]))
+        return Command(Type.TIMED_REPLACE, session, seq, source_us=source, start_tick=start,
+                       expected_revision=revision, span_ticks=span, segments=segments)
     if version != VERSION:
         raise ProtocolError("unknown version")
     if kind == Type.REPLACE:

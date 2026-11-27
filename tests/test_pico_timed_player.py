@@ -1,0 +1,68 @@
+"""Run the shipping host entry point against the real firmware runtime without a phone."""
+import importlib.util
+from pathlib import Path
+import subprocess
+
+from test_pico_policy_loop import policy_loop_binary
+
+
+class SimulatedPort:
+    def __init__(self, runtime):
+        self.device = subprocess.Popen([str(runtime)], stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, text=True, bufsize=1)
+        self.us = 1_000_000
+        self.incoming = bytearray()
+        self.operation('service')
+
+    def operation(self, op, data=b''):
+        self.device.stdin.write(f'{op} {self.us} {data.hex()}\n')
+        self.device.stdin.flush()
+        while True:
+            line = self.device.stdout.readline()
+            if line.startswith('state '):
+                break
+            assert line.startswith('wire ')
+            self.incoming.extend(bytes.fromhex(line.split()[1]))
+
+    def read(self, fd, size):
+        self.operation('service')
+        data = bytes(self.incoming[:size])
+        del self.incoming[:size]
+        return data
+
+    def write(self, fd, data):
+        self.operation('feed', data)
+        return len(data)
+
+    def fileno(self):
+        return 1
+
+    def monotonic_ns(self):
+        return self.us * 1000
+
+    def monotonic(self):
+        return self.us / 1_000_000
+
+    def sleep(self, seconds):
+        self.us += round(seconds * 1_000_000)
+
+    def close(self):
+        self.device.stdin.close()
+        assert self.device.wait(timeout=2) == 0
+
+
+def test_known_six_contact_routine_through_entire_timed_player(policy_loop_binary, monkeypatch):
+    script = Path(__file__).resolve().parents[1] / 'scripts/ops/play_pico_kickflip.py'
+    spec = importlib.util.spec_from_file_location('play_pico_kickflip_test', script)
+    player = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(player)
+    port = SimulatedPort(policy_loop_binary)
+    try:
+        monkeypatch.setattr(player, 'time', port)
+        monkeypatch.setattr(player, 'os', port)
+        played = player.run(port, trajectory='timed', phase_ms=4)
+        assert played['status'] == 'passed', played
+        assert played['submitted'] == played['completed']
+        assert played['timed_receipt_check']['expected'] > 500
+    finally:
+        port.close()

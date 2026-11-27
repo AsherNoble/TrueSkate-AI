@@ -187,7 +187,8 @@ class HostSession:
             self._cancel_pending = command.seq
             self.armed = False
             return motion.encode(command)
-        if command.kind not in (motion.Type.REPLACE, motion.Type.RESERVE) or self._pending is not None:
+        if command.kind not in (motion.Type.REPLACE, motion.Type.TIMED_REPLACE,
+                                motion.Type.RESERVE) or self._pending is not None:
             raise ValueError('one admission credit; await previous reply')
         self._pending = command.seq
         return motion.encode(command)

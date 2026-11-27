@@ -56,6 +56,23 @@ def test_known_crc_and_golden(cpp):
     assert len(p.encode(p.Command(p.Type.ACK, 1, 1))) == 38
 
 
+def test_timed_motion_keeps_v1_control_envelope(cpp):
+    segment = p.TimedSegment(12, -1000, 25000, 3510, 4800, 6500, 5600)
+    full = p.Command(p.Type.TIMED_REPLACE, 99, 6, source_us=1234, start_tick=30,
+                     expected_revision=7, span_ticks=6, segments=(segment,) * 9)
+    packet = p.encode(full)
+    assert len(packet) == 187 <= p.MAX_WIRE
+    assert p.decode(packet[:-1]) == full
+    assert_both(cpp, packet, ['C ' + packet.hex()])
+    raw = bytearray(p._cobs_decode(packet[:-1])[:-4])
+    for offset, value in ((0, 1), (1, p.Type.REPLACE), (26, 0), (26, 7), (27, 10), (28, 3), (28, 16)):
+        bad = raw.copy()
+        bad[offset] = value
+        assert_both(cpp, semantic_packet(bad), ['F'])
+    empty = dataclasses.replace(full, segments=())
+    assert_both(cpp, p.encode(empty), ['C ' + p.encode(empty).hex()])
+
+
 def test_crc_table_matches_independent_bitwise_python_across_prefixes(cpp):
     data=bytes((i*37+(i>>8)*17)&255 for i in range(4096))
     lengths=[*range(257),511,1024,4096]
