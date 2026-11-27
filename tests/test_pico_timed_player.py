@@ -1,5 +1,6 @@
 """Run the shipping host entry point against the real firmware runtime without a phone."""
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 
@@ -51,7 +52,7 @@ class SimulatedPort:
         assert self.device.wait(timeout=2) == 0
 
 
-def test_known_six_contact_routine_through_entire_timed_player(policy_loop_binary, monkeypatch):
+def test_known_six_contact_routine_through_entire_timed_player(policy_loop_binary, monkeypatch, tmp_path):
     script = Path(__file__).resolve().parents[1] / 'scripts/ops/play_pico_kickflip.py'
     spec = importlib.util.spec_from_file_location('play_pico_kickflip_test', script)
     player = importlib.util.module_from_spec(spec)
@@ -60,9 +61,16 @@ def test_known_six_contact_routine_through_entire_timed_player(policy_loop_binar
     try:
         monkeypatch.setattr(player, 'time', port)
         monkeypatch.setattr(player, 'os', port)
-        played = player.run(port, trajectory='timed', phase_ms=4)
+        path = tmp_path / 'receipts.json'
+        played = player.run(port, trajectory='timed', phase_ms=4, evidence_path=path)
         assert played['status'] == 'passed', played
         assert played['submitted'] == played['completed']
         assert played['timed_receipt_check']['expected'] > 500
+        saved = json.loads(path.read_text())
+        assert saved['authored_gestures'][4]['times_ms'] == [0, 78]
+        windows = saved['scheduled_windows']
+        assert len(windows) > 16 and len({c['seq'] for c in windows}) == len(windows)
+        assert any(c['segments'] for c in windows)
+        assert len(saved['raw_lifts']) == 6
     finally:
         port.close()

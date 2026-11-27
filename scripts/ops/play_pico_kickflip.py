@@ -147,6 +147,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
             timed_gestures, timed_duration_ms = [], neutral_seconds * 1000
         if timed_gestures is None:
             timed_gestures = routine_gestures(phase_ms, reset)
+        timed_gestures = tuple(timed_gestures)
         source = timed.prepare_gestures(timed_gestures, allow_reset=reset)
         last_us = max((g.times[-1] for g in source), default=0)
         duration_ms = last_us / 1000 + 20 if timed_duration_ms is None else timed_duration_ms
@@ -170,6 +171,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
     drained_at = 0
     command_seq = decision_source = next_decision = rejected = 0
     commands, replies, events = deque(maxlen=16), deque(maxlen=16), deque(maxlen=16)
+    timed_windows = []
     raw_lifts, down_mask = [], 0
     result = {'status': 'failed', 'phase_ms': phase_ms, 'reset': reset, 'neutral_seconds': neutral_seconds}
     if use_timed:
@@ -177,7 +179,10 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
 
     def command_wire(command):
         commands.append((time.monotonic_ns() // 1000, command))
-        return host.command(command)
+        packet = host.command(command)
+        if evidence_path is not None and command.kind == motion.Type.TIMED_REPLACE:
+            timed_windows.append(command)
+        return packet
     try:
         while time.monotonic() < deadline:
             now = time.monotonic_ns() // 1000
@@ -347,7 +352,14 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                 {'kind': type(r.receipt).__name__, **asdict(r.receipt),
                  'received_at_host_ns': r.received_at_host_ns} for r in host.ledger.events]
             output.write_text(json.dumps({'phase': host.phase, 'failed': host.failed,
-                **({'raw_lifts': raw_lifts} if use_timed else {}),
+                **({'raw_lifts': raw_lifts, 'authored_gestures': [
+                    dict(finger=g['finger'], onset_ms=float(g['onset_ms']),
+                         times_ms=list(map(float, g['times_ms'])), xs=list(map(float, g['xs'])),
+                         ys=list(map(float, g['ys']))) for g in timed_gestures],
+                    'scheduled_windows': [dict(seq=c.seq, start_tick=c.start_tick,
+                                               span_ticks=c.span_ticks,
+                                               segments=[asdict(s) for s in c.segments])
+                                          for c in timed_windows]} if use_timed else {}),
                 'summary': result, 'execution_receipts': rows,
                 'command_diagnostics': {
                     'clock': asdict(host.clock) if host.clock else None,
