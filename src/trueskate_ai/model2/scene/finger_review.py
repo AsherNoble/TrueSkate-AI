@@ -79,8 +79,45 @@ def load_inventory(evidence):
     return original_sources + sorted(varied, key=priority)
 
 
+def plan_targets(paths, sources):
+    """Deduplicate varied, original gesture IDs actually selected by training plans."""
+    files = []
+    for path in paths:
+        path = Path(path)
+        if path.is_dir():
+            matches = sorted(path.glob("pilot-train-*.json"))
+            if not matches:
+                raise ValueError(f"no training plans found in {path}")
+            files.extend(matches)
+        else:
+            files.append(path)
+    result = {}
+    for path in files:
+        plan = json.loads(path.read_text())
+        if plan.get("split") != "train":
+            raise ValueError(f"review pilot requires a training plan: {path.name}")
+        sequences = [seq for seq in plan['sequences'] if seq.get('source_class') == 'varied_play']
+        # The shortest excerpt in the first plan gives the operator a quick first task.
+        for sequence in sorted(sequences, key=lambda seq: len(seq['source_gesture_indices'])):
+            rid = sequence['source_recording']
+            source = sources.get(rid)
+            if (source is None or source.get('source_class') != 'varied_play' or
+                    source.get('split') != 'train' or source['gesture_sha256'] != sequence['gesture_sha256']
+                    or source['video_sha256'] != sequence['video_sha256']):
+                raise ValueError(f"plan refers to a different source or split: {rid}")
+            excerpt = sequence['source_gesture_indices']
+            group = next((g for g in source['source_groups'] if g['id'] == sequence['source_episode_id']), None)
+            if (not group or not excerpt or any(type(i) is not int or i not in group['indices']
+                                                or i in source.get('unplayable_indices', ()) for i in excerpt)):
+                raise ValueError(f"plan gesture outside original reviewed group: {rid}")
+            selected = result.setdefault(rid, dict(hash=source['gesture_sha256'], indices=[]))
+            selected['indices'].extend(i for i in excerpt if i not in selected['indices'])
+    return result
+
+
 class Review:
-    def __init__(self, sources, out):
+    def __init__(self, sources, out, plans=()):
+        self.plans = tuple(plans)
         self.sources = sources
         self.by_id = {s["id"]: s for s in sources}
         self.out = Path(out)
@@ -135,7 +172,11 @@ class Review:
             decisions, notes = self.rules[source["id"]]
             row = {k: v for k, v in source.items() if k not in ("video", "label")}
             rows.append(dict(**row, decisions=decisions, source_notes=notes))
-        return dict(sources=rows, state=self.state(),
+        try:
+            targets, error = plan_targets(self.plans, self.by_id), None
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            targets, error = {}, str(exc)
+        return dict(sources=rows, state=self.state(), pilot_targets=targets, pilot_error=error,
                     rule_enabled=any(s.get("routine") == "3 pushes then a kickflip" for s in self.sources))
 
 
@@ -365,11 +406,13 @@ def main():
     parser.add_argument("--evidence-root", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8784)
+    parser.add_argument("--plans", type=Path, nargs="+", default=(),
+                        help="training plan JSONs or folder of pilot-train-*.json files for the pilot review queue")
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
     with (args.out / "server.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        review = Review(load_inventory(args.evidence_root), args.out)
+        review = Review(load_inventory(args.evidence_root), args.out, args.plans)
         review.publish()
         with server(review, args.port) as httpd:
             print(f"http://127.0.0.1:{httpd.server_port}/  {len(review.sources)} original recordings", flush=True)

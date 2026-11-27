@@ -345,7 +345,7 @@
       <aside>
         <label
           >Review queue<select id="queue">
-            <option value="pilot">First five capture plans</option>
+            <option value="pilot">Pilot capture excerpts</option>
             <option value="varied_play">Varied play · full library</option>
             <option value="kickflip_routine">Three-push kickflips</option>
           </select></label
@@ -642,32 +642,8 @@
         }
         return null;
       }
-      // Original, zero-based gesture indices selected by November 28 training plans 0–4.
-      // Retain their label digests so the shortcuts cannot select a revised teacher's paths.
-      const firstPlans = {
-        'workshop-clip-0042': {
-          hash: '42967b094e3102e18704b9196b1db0bb329a4684cf6aebf8729585cb96f627b0',
-          indices: [13, 14, 15, 9, 10, 11, 12],
-        },
-        'workshop-clip-0068': {
-          hash: '3fa8997d8c69f8821af3b77e541bccdf6e3e9d488184e035271512a84c961559',
-          indices: [2, 3, 4, 5, 6, 7],
-        },
-        'workshop-attempt-021': {
-          hash: '8c99a96e7976955abf559a7d6298ab3eba5b804cb7dd3508b713b6aa7c254a7d',
-          indices: [1, 2],
-        },
-        'workshop-attempt-016': {
-          hash: '2fa420dbb70dfd9a46046016a815046fa62509bff7d4c0c196aa7d88ecd44d19',
-          indices: [0, 1, 2],
-        },
-        'workshop-clip-0059': {
-          hash: 'a81afa4e0fef00c23d9c25dd1e987ca59799e8e74f59055ec589943add130472',
-          indices: [10, 11],
-        },
-      };
       function pilotSelection(src) {
-        const pick = firstPlans[src.id];
+        const pick = (data.pilot_targets || {})[src.id];
         return pick && pick.hash === src.gesture_sha256 ? pick.indices : [];
       }
       function inQueue(src) {
@@ -703,7 +679,7 @@
           });
         });
         if ($('queue').value === 'pilot') {
-          const ids = Object.keys(firstPlans);
+          const ids = Object.keys(data.pilot_targets || {});
           result.sort(([a], [b]) => ids.indexOf(data.sources[a].id) - ids.indexOf(data.sources[b].id));
         }
         return result;
@@ -1014,6 +990,9 @@
                   : 'kickflip_routine');
           $('queue').querySelector('[value=varied_play]').disabled = !hasVaried;
           $('queue').querySelector('[value=pilot]').disabled = !hasPilot;
+          if ($('queue').value === 'pilot' && !hasPilot)
+            $('queue').value = hasVaried ? 'varied_play' : 'kickflip_routine';
+          if (data.pilot_error) msg('Pilot queue unavailable: ' + data.pilot_error, true);
           $('filterControl').hidden = false;
           $('pendingOnly').checked = true;
           function openQueue() {
