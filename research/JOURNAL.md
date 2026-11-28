@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-29 — Moving board contacts and spin verified on XR2 (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** a 15-second receiver replay with both board fingers, spin and every ordered pair on the distinct inactive-ID firmware. A separate four-point check restored the phone's 1:1 coordinate mapping.
+- **Result** all 7,398 USB reports completed, with 17 normal contacts and 467 matching positions. Worst independent timing error was 0.116 ms and position error 0.000554 normalized. All six stationary triple orders cancelled in a separate test.
+- **Decision** collect 50 mixed-length Workshop clips using measured pair layouts. Verify every recording against its own display and touch clocks. [Pilot and input coverage](experiments/M1-RECURSIVE-PILOT-20261129.md)
+
 ## 2026-11-28 — First camera-free Pico gameplay admitted for Model 1 (XR2-FRAME-GENERATIONS-20261128)
 
 - **Ran** one 42-second Workshop schedule with five human-derived and five random sequences on XR2. Recorded same-boot touch anchors, native video and the physical display trace.
@@ -174,8 +180,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** fresh camera-confirmed 30-gesture pilot, non-halting SRAM read, receipt matching and full native-video decode.
 - **Result:** 14,750/14,750 reports; all 64 LED edges match successful completions; GPIO 2–9 us after callback. Native 2,135 frames/35.597 s, largest gap 33.334 ms. Cleanup RPC still leaves the attachment.
 - **Decision:** retain paired evidence and measure the original Slo-mo movie next; no moving-delay estimate, label shift or training yet. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).
-
-## 2026-11-17 — Moving optical pilot stopped clock repaired (PICO-TRACE-DELAY-20261117)
-- **Ran:** inspected failed pilot receipts, reproduced with neutral reports, read core/timer state; idle reset, non-halting SRAM extraction and before/after clock/neutral checks; 37 offline checks.
-- **Result:** first command correctly rejected a source 4,083 us ahead of a frozen timer; core 1 was debug-halted after prior SWD extraction. Reset restored clock; running reads preserve it; 757/757 and 761/761 neutral reports, zero touches. Native export recovered via newer attachment path; deletion still unconfirmed.
-- **Decision:** retain failure, require spaced clock progress before filming, retry the approved 30 gestures only after fresh camera confirmation; no label changes or training. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).

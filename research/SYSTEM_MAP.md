@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-11-28. The goal set for November 20 was a learned trick on a real phone through WDA or the robotic hand. The first slice is one plain kickflip in The Workshop. Explore mode is current.
+Updated 2026-11-29. The goal set for November 20 was a learned trick on a real phone through WDA or the robotic hand. The first slice is one plain kickflip in The Workshop. Explore mode is current.
 
 ## Where we are
 
@@ -40,6 +40,8 @@ Collection is paused. The November 26 study on `codex/scene-policy` used XR2 in 
 ## Decision in front of us
 
 The operator chose index, middle, overlapping contacts and spin for the first recursive Model 1. Each trained version proposes paths from more human footage. Replaying those paths with the Pico supplies measured labels for the next version. Keep about half the sequences procedural as the human-derived pool grows, and keep descendants of each original in its original split. Begin with 50 distinct Workshop gameplay clips, mixing 120, 300 and 600 frames. The five-park and deck plan is in the [Workshop pilot record](experiments/M1-RECURSIVE-PILOT-20261129.md).
+
+With distinct inactive contact IDs and full-scale coordinates, the XR2 helper recovered 467 of 467 moving and stationary positions. Both board fingers can overlap, and either can move while spin is held. Three simultaneous stationary contacts still cancelled. The operator plans seven equivalent-physics deck graphics; keep the native movies for qualitative wear review if needed. The proposed 2,625-clip collection and training have not started as a bulk run.
 
 The earlier 52-second Pico schedule and two WDA display controls produced no training episodes. In the next bounded run, the Mac drove the Pico through the existing 10-port hub and recorded XR2 over Wi-Fi. The player sent a 42-second schedule from a fresh desktop launch. XR2 completed all 20,274 USB reports. One tap before gameplay and one after fitted the touch clock and 12 edges from six other taps agreed within 0.097 ms. The game's physical display trace matched 2,694 native images. Across 26 labelled contacts, the widest one-sided movie-time uncertainty was 1.779 ms. Separately, 791 input-stamped display swaps measured a median of 37.62 ms from OS input to panel presentation. True Skate's simulation tick and physical robot fingertip contact remain unmeasured. [Camera-free timing](experiments/XR2-FRAME-GENERATIONS-20261128.md#first-admitted-pico-gameplay)
 

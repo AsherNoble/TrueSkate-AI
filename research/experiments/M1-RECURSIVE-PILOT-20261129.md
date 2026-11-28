@@ -18,6 +18,8 @@ The target mix is about 50% random and 50% human-derived sequences. Report the r
 
 The first five parks are The Workshop, Skateboard GB 2024, SLS 2016 Super Crown, SLS 2016 Newark and SLS 2013 Super Crown. The three SLS parks were drawn without replacement from the 11 arenas in `scripts/collection/collect_sls_xctest.py` using Python's `Random(20261129).sample`. The first 50 clips use the current Workshop deck. Its identity requires a matching reference before it can be counted against a named deck. The current camera-free capture route has only been verified in Workshop. Establish independent park and display-timing evidence at each new park before admitting its clips.
 
+The proposed first full collection is 525 accepted clips per park, 2,625 in total, giving 75 for each of the 35 combinations of five parks and seven equivalent-physics decks. Mix lengths and input layouts across those combinations and split by recording and original human source. Decks wear naturally. The operator chose to retain their appearance in the native videos for optional qualitative review later, with no wear metric, per-stage quota or required grading step. The proposed model width is 12, giving 97,723 trainable parameters against 92,918 for the October command teacher. The active capture booking covers the first 50 Workshop clips.
+
 The laptop and rig evidence folder `M1-RECURSIVE-PILOT-20261129/` contains the separate full three-contact and two-contact schedules. Each includes five random and five human-derived sequences per recording. The two-contact plans include board-finger overlaps and board-finger-plus-spin overlaps. Only intervals supported by measured contacts and displayed frame times count toward the 50.
 
 ## Receiver checks and scene
@@ -26,14 +28,18 @@ With distinct IDs in inactive USB slots, all six ordered pairs held for about 65
 
 The first moving helper replay after changing Accessibility Zoom delivered 17 starts and 17 normal ends. All 467 distinct USB positions had phone counterparts. Across the entire replay the phone reported approximately `x_phone = 0.8 × x_sent + 0.2` and `y_phone = 0.8 × y_sent`, consistent to within 0.00081 in normalized coordinates. The original coordinates failed validation, including the stationary anchors. A separate run after the operator software changed the Zoom switch to off recorded zero touches. The setting subsequently read on again, so its state throughout that run is unknown. Both are diagnostic evidence under `XR2-INVERSE-CORPUS-20261128/receiver-*-distinct-*` and `receiver-distinct-zoomoff-03`.
 
+A genuine Pico three-finger double-tap restored 1:1 coordinates while the accessibility feature remained enabled. Four independent stationary points agreed to within 0.000397 in normalized coordinates. Repeating the moving qualification delivered 7,398 successful USB reports, 17 of 17 complete touches and all 467 distinct positions at their requested coordinates. Both board fingers individually, spin alone, both fingers moving together and either finger moving with spin passed. Across those layouts the worst independent input-time residual was 0.116 ms and the largest normalized position error was 0.000554. These are phone input measurements. Each game recording must establish its own display timing. Receiver evidence is in `receiver-zoom-identity-05` and `receiver-moving-identity-06`.
+
 The current grip differs from the one used for the previous recording. The in-game menu identified deck slot 02. After returning to the saved start, fixed Workshop roof beams, arch windows and the closed door aligned with three earlier screenshots at zero pixel offset. A fresh post-menu still is the new park reference. The deck tip overlapped two of the older park-matching regions. Four separate scenery regions above the deck retain the existing texture and correlation thresholds. All 15 confirmed Workshop views passed, including two grip designs and the earlier moving dispatch. All 20 training frames from five other parks and all 11 menu or editor views were rejected. A narrow DIY toolbar required measuring the red controls in the occupied part of the toolbar row.
 
-## Recent curved and trick models
+## Recent trained models
 
-All four models below learned one moving contact at a time, without spin or finger identity. Counts refer to separate clips in training, validation and test.
+All models below learned one moving contact at a time, without spin or finger identity. Counts refer to separate clips in training, validation and test.
 
 | Model | Train / validation / test | Parks | Modal training cost (USD) |
 |---|---:|---|---:|
+| September straight-line model, 64×144 | 9,170 / 1,965 / 1,965 | Workshop, Skateboard GB 2024, SLS 2013 Kansas City, SLS 2015 Los Angeles, SLS 2015 Super Crown | About $6.30 across three training runs |
+| October expanded straight-line model | 18,394 / 1,965 / 1,965, plus 907 from separate recordings | The same five plus Inbound, SLS 2013 Portland and SLS 2016 Super Crown | About $12.46 across three training runs |
 | October isolated curved pilot | 320 / 30 / 80 | Macba | About $0.30, estimated |
 | October trick teacher, epoch 46 | 182 / 28 / 40 | Workshop | $0.85 winning run, $1.28 for the entire experiment |
 | Five-park command teacher | 1,820 / 390 / 390 | Inbound, Macba, SLS 2016 Newark, SLS 2015 Super Crown, SLS 2015 Los Angeles | $13.49 training |
