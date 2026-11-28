@@ -51,27 +51,30 @@ def file_hash(path):
 
 
 def verify_plan(plan):
-    if (plan.get('schema') != sched.SCHEMA or plan.get('trajectory_version') != sched.timed.VERSION
-            or plan.get('board_phase_us') != sched.BOARD_PHASE_US or
-            plan.get('duration_ms') != sched.DURATION_MS or plan['split'] not in ('train','validation','test')):
+    profile = plan.get('timing_profile')
+    duration_ms = sched.COMPACT_DURATION_MS if profile == sched.COMPACT_PROFILE else sched.DURATION_MS
+    if (profile not in (None, sched.COMPACT_PROFILE) or plan.get('schema') != sched.SCHEMA
+            or plan.get('trajectory_version') != sched.timed.VERSION
+            or plan.get('board_phase_us') != sched.BOARD_PHASE_US
+            or plan.get('duration_ms') != duration_ms or plan['split'] not in ('train','validation','test')):
         raise ValueError('unsupported timed native capture manifest')
     paths = plan['gestures']
     if not paths or len({g['gesture_id'] for g in paths}) != len(paths):
         raise ValueError('missing or duplicate gesture identities')
     mix = plan.get('requested_mix')
     allowed = ({'procedural':.8,'human-derived':.2}, {'procedural':.5,'human-derived':.5})
-    if mix not in allowed:
+    if mix not in allowed or (profile == sched.COMPACT_PROFILE and mix != allowed[1]):
         raise ValueError('unsupported requested sequence mix')
     expected_counts = {origin:round(weight*10) for origin,weight in mix.items()}
     if (min(g['onset_ms'] for g in paths) < 0 or max(map(sched.end_ms, paths)) > plan['duration_ms']
             or Counter(s['origin'] for s in plan['sequences']) != expected_counts):
         raise ValueError('plan duration or sequence mix invalid')
     clock = sorted((g for g in paths if g['purpose'] != 'training'), key=lambda g:g['onset_ms'])
-    if clock != sched.calibration():
+    if clock != sched.calibration(duration_ms):
         raise ValueError('wrong sweep identities or holdouts')
     training = {g['gesture_id']:g for g in paths if g['purpose'] == 'training'}
     intervals = tuple(tuple(span) for span in plan.get('scheduled_training_intervals_ms',[]))
-    if intervals != sched.TRAINING_INTERVALS or any(
+    if intervals != sched.training_intervals(duration_ms) or any(
             not any(lo <= g['onset_ms'] and sched.end_ms(g) <= hi for lo,hi in intervals)
             for g in training.values()):
         raise ValueError('training contacts or declared frame windows cross calibration boundaries')
@@ -96,7 +99,7 @@ def verify_plan(plan):
         raise ValueError('unaccounted for training contacts')
     sched.check_contact_profile(paths, plan.get('contact_profile', 'all'))
     sched.preflight(paths, plan['duration_ms'])
-    return sched.forecast_windows(paths)
+    return sched.forecast_windows(paths, duration_ms)
 
 
 def native_timeline(movie, ffprobe):

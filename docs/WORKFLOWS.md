@@ -333,4 +333,12 @@ For a single timed capture or bounded campaign, add the following options to the
 
 After the opening touch anchors and disarmed Pico clock check, the collector opens the system picker. Tap **Start Broadcast** on XR2 when the collector logs `waiting-for-operator-broadcast`. The default consent wait is 90 seconds. Omit `--in-app-picker` to use Control Center. The one-minute source limit starts at actual broadcast launch. The 52-second gesture plan and closing marker must fit within both recording budgets. Late consent or a delayed native start can leave too little time to dispatch. On the board’s confirmed disarm, the collector captures the closing marker and requests the native stop before serializing USB receipts.
 
+If the recording clocks leave too little time for the default 52-second plan, prepare an optional 42-second copy offline. The input must be an existing 50:50 plan with five complete sequences in each training block.
+
+```bash
+PYTHONPATH=src python scripts/ops/compact_timed_pico_plan.py --plan "$original_plan" --out "$new_plan"
+```
+
+Use the new plan path in a separate finite campaign row. The converter moves whole sequences on the 2 ms Pico report grid, keeps the 18 calibration sweeps and checks for disjoint nominal windows of 600, 300 and 120 frames. Physical admission still depends on the recorded clocks, frames and receipts.
+
 Run the ordinary `xr2_timed_paths.export_game_labels` command with the calibrated receiver folders. It rechecks the source and native marker fits and matches uniquely identifiable adjacent game frames. It reports each clock difference, observed frame rates and supported native spans. An observed disagreement above the timing limit rejects the recording. A missing packet or missed refresh removes the affected span. Packing repeats the calculations from each stock recording’s original files. The existing contact, timing and path limits still apply. Physical ReplayKit/native coexistence and admission on a complete 52-second XR2 stock run require measurement.

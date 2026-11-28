@@ -12,6 +12,10 @@ SCHEMA = 'pico-training-schedule-v2'
 BOARD_PHASE_US = 942
 DURATION_MS = 52_000
 TRAINING_INTERVALS = ((6_700, 22_650), (29_050, 45_000))
+COMPACT_PROFILE = 'compact-42s'
+COMPACT_DURATION_MS = 42_000
+COMPACT_INTERVALS = ((6_700, 17_650), (24_050, 35_000))
+
 # All start differences across concurrently active contacts exceed the XR 120 ms stagger.
 CONTACT_MIX = {'single': 0.40, 'dual': 0.30, 'finger-spin': 0.15, 'dual-spin': 0.15}
 CONTACT_PROFILES = {
@@ -214,9 +218,19 @@ def _human_sequence(rng, parent, variation, *, budget_ms=5000):
     return gestures, dict(metadata, origin='human-derived', variation=variation, perturbation=perturbation)
 
 
-def calibration():
+def training_intervals(duration_ms):
+    if duration_ms == DURATION_MS:
+        return TRAINING_INTERVALS
+    if duration_ms == COMPACT_DURATION_MS:
+        return COMPACT_INTERVALS
+    raise ValueError('unsupported training schedule duration')
+
+
+def calibration(duration_ms=DURATION_MS):
+    # Keep the original 350 and 450 ms clearances after the two training blocks.
+    first, second = training_intervals(duration_ms)
     gestures = []
-    for band, start in enumerate((550, 23_000, 45_450)):
+    for band, start in enumerate((550, first[1]+350, second[1]+450)):
         for i in range(6):
             a, b = (.29, .79) if i % 2 == 0 else (.79, .29)
             y = (.48, .62, .74)[i//2]
@@ -227,18 +241,19 @@ def calibration():
     return gestures
 
 
-def forecast_windows(gestures):
+def forecast_windows(gestures, duration_ms=DURATION_MS):
     """Find disjoint nominal frame windows, with complete contacts and neutral edges.
 
     This only establishes space on the authored timeline. Actual admission requires
     the decoded PTS, independent alignment and every successful USB receipt.
     """
+    intervals = training_intervals(duration_ms)
     selected = []
     for length in (600, 300, 120):
-        for start in range(math.ceil(DURATION_MS * .06) - length + 1):
+        for start in range(math.ceil(duration_ms * .06) - length + 1):
             stop = start + length
             left, right = start / .06, stop / .06
-            if not any(lo <= left and right <= hi for lo, hi in TRAINING_INTERVALS):
+            if not any(lo <= left and right <= hi for lo, hi in intervals):
                 continue
             if any(start < row['end_frame'] and stop > row['start_frame'] for row in selected):
                 continue

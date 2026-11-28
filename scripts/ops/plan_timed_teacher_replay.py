@@ -200,7 +200,7 @@ def replace_sequence(plan, sequence_id, labels, source, lo, hi, variation, revie
     old = [g for g in plan['gestures'] if g['sequence_id']==sequence_id]
     others = [g for g in plan['gestures'] if g['sequence_id']!=sequence_id]
     start = min(g['onset_ms'] for g in old)
-    end = next(right for left,right in sched.TRAINING_INTERVALS if left <= start < right)
+    end = next(right for left,right in sched.training_intervals(plan['duration_ms']) if left <= start < right)
     end = min([end]+[g['onset_ms'] for g in others if g['onset_ms']>start])
     selected = excerpt(labels,lo,hi)
     roles = review_contacts(review_template(source,lo,hi,selected),review)
