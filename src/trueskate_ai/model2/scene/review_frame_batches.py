@@ -33,13 +33,15 @@ def _pack_jpegs(data, count):
     return bytes(response)
 
 
-def _decode(video, expected, seek):
+def _decode(video, expected, seek, *, full_size=False):
     # Select in source PTS before scaling. FFmpeg applies the movie's display matrix
     # automatically, so the width cap applies to the upright frame.
     tolerance = .000002
     start, end = expected[0] - tolerance, expected[-1] + tolerance
     filters = (f"select=between(t\\,{start:.9f}\\,{end:.9f}),"
-               "showinfo=checksum=0,scale='min(480,iw)':-1")
+               "showinfo=checksum=0")
+    if not full_size:
+        filters += ",scale='min(480,iw)':-1"
     command = ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-v", "info",
                "-ss", str(seek), "-copyts", "-threads", "2", "-i", str(video),
                "-map", "0:v:0", "-vf", filters, "-frames:v", str(len(expected)),
@@ -88,14 +90,7 @@ class NativeFrameBatches:
             if cached is not None:
                 return cached
             expected = times[index:index + BATCH_SIZE]
-            seek = max(0., expected[0] - times[0] - .5)
-            try:
-                payload = _decode(row["video"], expected, seek)
-            except ValueError:
-                if not seek:
-                    raise
-                # Some edit lists seek into a different edit. Restart in native order.
-                payload = _decode(row["video"], expected, 0.)
+            payload = self._read(row, expected)
             with self.lock:
                 if key not in self.cache and len(payload) <= self.max_bytes:
                     self.cache[key] = payload
@@ -104,3 +99,22 @@ class NativeFrameBatches:
                         _, evicted = self.cache.popitem(last=False)
                         self.cache_bytes -= len(evicted)
             return payload
+
+    @staticmethod
+    def _read(row, expected, *, full_size=False):
+        seek = max(0., expected[0] - row.get("first_pts", row["times"][0]) - .5)
+        try:
+            return _decode(row["video"], expected, seek, full_size=full_size)
+        except ValueError:
+            if not seek:
+                raise
+            # Edit lists can place a seek in a different edit.
+            return _decode(row["video"], expected, 0., full_size=full_size)
+
+    def frame(self, source, index):
+        """Return one original-resolution frame for a paused inspection."""
+        row = self.sources[source]
+        if not 0 <= index < len(row["times"]):
+            raise ValueError("unknown native frame")
+        with self.decoders:
+            return self._read(row, [row["times"][index]], full_size=True)[4:]
