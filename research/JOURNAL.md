@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-28 — First camera-free Pico gameplay admitted for Model 1 (XR2-FRAME-GENERATIONS-20261128)
+
+- **Ran** one 42-second Workshop schedule with five human-derived and five random sequences on XR2. Recorded same-boot touch anchors, native video and the physical display trace.
+- **Result** all 20,274 USB reports completed. The trace matched 2,694 game images. All 26 contacts qualified at up to 1.779 ms one-sided timing uncertainty. Disjoint 600-, 300- and 120-frame episodes contained 23 contacts. The real loader read all nine batches and one CPU forward pass returned finite loss.
+- **Decision** use this recording for training. Capture a separate validation recording with held-out source clips before scaling. The original Pico firmware is restored and collection is paused. [Timing and admission](experiments/XR2-FRAME-GENERATIONS-20261128.md#first-admitted-pico-gameplay)
+
 ## 2026-11-28 — Restored Pico link exposed an opening touch-clock timeout (XR2-FRAME-GENERATIONS-20261128)
 
 - **Ran** retried the four opening helper taps after cycling the probe’s hub port. Compared the failed command receipts with the board watchdog, then measured sender scheduling on the training Mac.
@@ -173,8 +179,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** inspected failed pilot receipts, reproduced with neutral reports, read core/timer state; idle reset, non-halting SRAM extraction and before/after clock/neutral checks; 37 offline checks.
 - **Result:** first command correctly rejected a source 4,083 us ahead of a frozen timer; core 1 was debug-halted after prior SWD extraction. Reset restored clock; running reads preserve it; 757/757 and 761/761 neutral reports, zero touches. Native export recovered via newer attachment path; deletion still unconfirmed.
 - **Decision:** retain failure, require spaced clock progress before filming, retry the approved 30 gestures only after fresh camera confirmation; no label changes or training. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).
-
-## 2026-11-17 — Optical pilot measures two trace-onset delays (PICO-TRACE-DELAY-20261117)
-- **Ran:** opt-in Pico completion LED, bounded camera-gated schedules, 30 offline checks, isolated RP2350 build/flash and disarmed preflight; original flash preserved.
-- **Result:** two camera-visible taps, 1,898/1,898 reports and four receipt-matched LED edges: onset windows ≈126–147 / 84–105 ms; n=2, scanout/exposure uncalibrated. Native export refused by phone access policy.
-- **Decision:** method usable; no universal-delay or physical-finger claim. Resolve native export, then moving pilot; no label shifts, rebuild or training. [Pilot](experiments/PICO-TRACE-DELAY-20261117.md).

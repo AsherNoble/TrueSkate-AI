@@ -2,11 +2,11 @@
 
 **Question.** Can varied human play supply replay paths for a three-track Model 1, and how closely do the recorded frames and touch samples agree on XR2?
 
-**Result.** Recovered 68 varied-play originals with their previous labels. XR2 matched 571/571 receiver position changes. The first reviewed 52-second Workshop replay completed all 24,988 USB reports. Native footage contains the executed sequence. It has yet to qualify for training.
+**Result.** Recovered 68 varied-play originals with their previous labels. The first 52-second Workshop replay remains diagnostic. A later 42-second schedule with five human-derived and five random sequences produced three timed Model 1 episodes and 23 complete contacts within them. [First admitted replay](XR2-FRAME-GENERATIONS-20261128.md#first-admitted-pico-gameplay)
 
-**Decision.** Include previously reviewed, usable excerpts of varied play in the sampler. Keep a separate record of which finger performed a gesture. Require evidence from inside a stock-game recording before admitting a timed training clip.
+**Decision.** Include reviewed excerpts of varied play in the sampler, retaining the performer’s finger assignments and original source split. Use the same-boot touch anchors and stock display trace from each admitted recording.
 
-**Next.** Time the next Workshop replay with direct touch anchors outside the movie and an independent witness of moving game frames inside it. Test the separate inactive-contact firmware variant against the observed index glitch.
+**Next.** Capture a source-disjoint validation replay. The separate inactive-contact firmware experiment remains open for the observed index glitch during overlapping contacts.
 
 **Link.** Expert video → timed human replay → recorded game frames and input targets → inverse Model 1 → Model 2.
 
@@ -54,7 +54,7 @@ A local-background glow check found 17/18 planned calibration sweeps and no glow
 
 A separate zero-contact run bracketed screenshots with two readings of the phone's Mach clock. Each of four stock screenshots took 531–654 ms and matched several hundred nearly identical frames of the stationary game. All 16 helper screenshots matched their visible marker in the broad interval. Native video decoded to 988 frames, with a maximum held-out bookend error of 0.352 ms on 205 presentations. This method supplied no narrow stock-frame boundaries.
 
-To improve the contact clock, fit a straight line from two isolated HID contacts, using each press and lift's completed USB time and UIKit sample time. On three timed captures, 743 samples from other contacts fell within 0.402 ms of prediction. A separate older 24.37 s control added 224 held-out samples with a maximum error of 0.101 ms. The worst press or lift across all four was 0.093 ms. This establishes a short-run prediction for phone-assigned sample time. It does not measure an internal simulation tick or a physical fingertip. The collector can now acquire four helper taps before and four after stock recordings, outside their native movie and on the same Pico boot. An offline scorer fits only two of those gestures and checks the other six. This stock-length transfer still needs a physical run.
+To improve the contact clock, fit a straight line from two isolated HID contacts, using each press and lift's completed USB time and UIKit sample time. On three timed captures, 743 samples from other contacts fell within 0.402 ms of prediction. A separate older 24.37 s control added 224 held-out samples with a maximum error of 0.101 ms. The worst press or lift across all four was 0.093 ms. This establishes a short-run prediction for phone-assigned sample time. It does not measure an internal simulation tick or a physical fingertip. The collector can now acquire four helper taps before and four after stock recordings, outside their native movie and on the same Pico boot. An offline scorer fits only two of those gestures and checks the other six. Run 22 subsequently measured 0.0962 ms maximum error across the six withheld taps bracketing stock gameplay.
 
 For seed 44, the previously measured receiver timing intervals would allow 15/26 planned training contacts within the 2% position budget even with a perfect movie clock. All 26 would fit under a hypothetical ±0.402 ms timing uncertainty with the same receiver spatial error. This is a planning bound. It explains why the direct touch-clock experiment matters for the fast strokes.
 

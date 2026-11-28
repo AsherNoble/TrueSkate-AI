@@ -2,11 +2,11 @@
 
 **Question.** Can the native Workshop movie be placed on the phone clock accurately enough to label timed Pico gestures?
 
-**Result.** Two rolling Workshop recordings linked 675 and 918 actual game presentations to native frames. The second contained 752 uninterrupted, verified gameplay frames with a 1.101 ms maximum timing discrepancy.
+**Result.** In a real XR2/Pico Workshop recording, 2,694 game presentations matched native frames. All 26 training contacts received labels. The largest one-sided timing uncertainty was 1.779 ms.
 
-**Decision.** Use the native movie and Apple Instruments display trace for the first Pico smoke. The two WDA runs established the frame clock.
+**Decision.** Use the three disjoint episodes from this recording to train the next Model 1. The 600-, 300- and 120-frame episodes passed the production loader.
 
-**Next.** Verify the same frame correspondence, before/after UIKit touch anchors and approved 120-, 300- and 600-frame labels from one bounded real Pico run.
+**Next.** Run the prepared validation schedule, seed 18, with held-out human sources and fresh random paths. A second recording will test whether this timing transfers.
 
 **Link.** Known gesture → timed gameplay pixels → Model 1 labels → Model 2 control.
 
@@ -64,4 +64,24 @@ We moved the actual USB contact trajectories from the earlier 52-second seed-44 
 
 With an assumed 0.402 ms maximum error at the new stock touch anchors, the production exporter retained all 26 training contacts at every tested offset. The production selector found three disjoint windows of 600, 300 and 120 frames. At the first offset, 0.75 ms retained 24 contacts and all three windows. At 1.00 ms, 22 survived and the three windows no longer fit. Removing one native frame at the centre of either training block still allowed all three lengths at 0.402 ms. Removing one there in each block left all 26 contacts but prevented a 600-frame window. Run the unchanged schedule and inspect the measured touch residual and continuous gameplay intervals if admission fails. The executable forecast and results are in the evidence folder under `stock-pico-ready-20/forecast-first-stock-smoke.{py,json}`.
 
-Bulk recordings and signed material are in `XR2-INVERSE-CORPUS-20261128` on the laptop and training Mac. The per-run folders retain source packets, native exports, phone logs and restoration evidence. None of these diagnostics admitted Model 1 examples.
+## First admitted Pico gameplay
+
+Run 22 used the existing 10-port USB hub. The sender ran from a fresh desktop launch with its reservation timestamp taken after reading receipts. The rig verified the Pico accessory and eight same-boot clock replies before arming. All 20,274 stock USB reports completed, and all 5,894 scheduled state changes matched the receipts. The largest delay against the Pico's 2 ms playback grid was 1 µs. The rig restored and verified the original firmware after the recording, checked the disarmed board and left the recorder idle.
+
+Four helper taps before and four after gameplay bracketed the movie on the same Pico boot. One opening tap and one closing tap fitted the mapping from completed USB time to phone-assigned touch time. The other six supplied 12 withheld press and lift edges across 74.315 s, with 0.0962 ms maximum residual. Earlier moving-contact qualifications supplied the individual finger path and time errors. Across 2,250 path samples in the new movie, the largest one-sided label timing uncertainty was 1.779 ms. The worst combined position and timing bound was 1.676% in normalized screen coordinates.
+
+The 52.06 s movie contained 3,110 native frames. Four rolling display holds uniquely placed 2,694 game presentations on native frames 313–3006. The verifier uses the guarded prelude screenshot for those early holds and the separate dispatch screenshot for the player interval. Nine pairings of unrelated recordings failed to reproduce the multi-hold match. Within the guarded gameplay interval, two consecutive spans of 1,320 and 1,273 frames each verified to a maximum 1.2663 ms discrepancy, including the physical clock check.
+
+The 42-second plan contained five human-derived sequences and five random sequences, comprising 21 human-derived and five random contacts. All 26 training contacts qualified with finger assignments, nine index and 17 middle. The exporter withheld all 18 calibration sweeps. The three training episodes are disjoint within this one recording. Frame numbers start at zero.
+
+| Native frames, inclusive | Frames | Complete contacts | Human-derived / random |
+| --- | ---: | ---: | ---: |
+| 866–1465 | 600 | 11 | 8 / 3 |
+| 1905–2204 | 300 | 9 | 9 / 0 |
+| 2205–2324 | 120 | 3 | 3 / 0 |
+
+The production Model 1 loader read all nine batches and 8,472 distinct 2 ms queries. An ordinary CPU forward pass and loss on the first batch were finite. This check performed zero parameter updates.
+
+During the 42-second schedule, 791 driver samples identified an OS input timestamp and the corresponding panel presentation. Median elapsed time was 37.621 ms, with 5th–95th percentiles of 35.281–53.755 ms. The individual stage medians were 23.486 ms from input to driver queue, 1.689 ms from queue to display programming and 13.233 ms from programming to panel presentation. Each median summarizes its own distribution. The trace provides neither a finger identity nor the game's simulation tick.
+
+Bulk evidence is in `XR2-INVERSE-CORPUS-20261128/stock-pico-display-clock-22/` on the laptop and training Mac. The private index maps the original movie, receipts, phone and display clocks, labels, packed episodes and loader audit. The other recordings described here remain diagnostics.
