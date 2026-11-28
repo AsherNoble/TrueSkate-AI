@@ -150,6 +150,11 @@ static NSString *phaseName(UITouchPhase p) {
 }
 - (void)tick:(CADisplayLink *)link {
     ++_frameID;
+#if TIMELINE_PACED_MARKERS
+    // Place the earliest display time between two refreshes. This avoids queue
+    // depth deciding which of two refreshes first displays the calibration tag.
+    CFTimeInterval requestedTime = link.targetTimestamp + 1.5 * link.duration;
+#endif
     if (_marker && self.log) {
         NSUInteger frame=_frameID;
         id<CAMetalDrawable> drawable=[_marker nextDrawable];
@@ -175,13 +180,20 @@ static NSString *phaseName(UITouchPhase p) {
                 [drawable addPresentedHandler:^(id<MTLDrawable> done) {
                     [log row:@{@"kind":@"presented",@"frame_id":@(frame),@"presented_uptime_s":@(done.presentedTime)}];
                 }];
+#if TIMELINE_PACED_MARKERS
+                [command presentDrawable:drawable atTime:requestedTime];
+#else
                 [command presentDrawable:drawable];
+#endif
                 [command commit];
             }
         }
     }
     [self.log row:@{@"kind":@"display_request",@"frame_id":@(_frameID),@"callback_id":@(_callbackID),
         @"link_timestamp_s":@(link.timestamp),@"link_target_s":@(link.targetTimestamp),
+#if TIMELINE_PACED_MARKERS
+        @"requested_presentation_s":@(requestedTime), @"display_period_s":@(link.duration),
+#endif
         @"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
     [self setNeedsDisplay];
 }
