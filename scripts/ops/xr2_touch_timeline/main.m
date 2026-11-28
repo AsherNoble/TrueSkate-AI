@@ -17,6 +17,34 @@ static NSString *arg(NSString *key) {
     return i != NSNotFound && i+1 < args.count ? args[i+1] : nil;
 }
 
+static BOOL validRun(NSString *run) {
+    NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:
+        @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"];
+    return run.length>0 && run.length<=64 && [run rangeOfCharacterFromSet:allowed.invertedSet].location==NSNotFound;
+}
+
+#if TIMELINE_BROADCAST_PICKER
+static BOOL privateHex(NSString *value) {
+    NSCharacterSet *hex=[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"];
+    return value.length==48 && [value rangeOfCharacterFromSet:hex.invertedSet].location==NSNotFound;
+}
+
+static NSDictionary *markerRequest(NSURL *url, NSString *nonce) {
+    NSString *raw=url.absoluteString;
+    if (!nonce || raw.length>256 || ![raw hasPrefix:@"trueskate-timeline://marker/start?"] ||
+        [raw containsString:@"%"]) return nil;
+    NSURLComponents *parts=[NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+    if (parts.fragment || parts.queryItems.count!=3) return nil;
+    NSMutableDictionary *fields=[NSMutableDictionary new];
+    for (NSURLQueryItem *item in parts.queryItems) {
+        if (!item.value || fields[item.name]) return nil;
+        fields[item.name]=item.value;
+    }
+    if (![fields[@"nonce"] isEqualToString:nonce] || !validRun(fields[@"run"]) || !privateHex(fields[@"token"])) return nil;
+    return fields;
+}
+#endif
+
 static NSString *phaseName(UITouchPhase p) {
     switch (p) {
         case UITouchPhaseBegan: return @"began";
@@ -229,19 +257,21 @@ static NSString *phaseName(UITouchPhase p) {
 @property(nonatomic,strong) TimelineClock *clock;
 @property(nonatomic,strong) TimelineView *receiver;
 @property(nonatomic) BOOL presentsBroadcastPicker;
+@property(nonatomic) BOOL timelineActive;
+#if TIMELINE_BROADCAST_PICKER
+@property(nonatomic,copy) NSString *pickerNonce;
+@property(nonatomic,copy) NSString *pendingRun;
+@property(nonatomic,copy) NSString *pendingToken;
+#endif
 @end
 @implementation App
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
-    NSString *run=arg(@"--timeline-run"), *token=arg(@"--timeline-token"), *error=nil;
-    NSCharacterSet *runChars=[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"];
-    NSCharacterSet *hex=[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"];
-    BOOL valid=run.length>0 && run.length<=64 && [run rangeOfCharacterFromSet:runChars.invertedSet].location==NSNotFound &&
-        token.length>=32 && token.length<=128 && [token rangeOfCharacterFromSet:hex.invertedSet].location==NSNotFound;
+    NSString *run=arg(@"--timeline-run"), *token=arg(@"--timeline-token");
     self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    TimelineController *vc=[TimelineController new];
 #if TIMELINE_BROADCAST_PICKER
     if (!run) {
-        self.presentsBroadcastPicker=YES;
+        TimelineController *vc=[TimelineController new];
+        [self configurePickerForLaunch:options];
         vc.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;
         vc.view.backgroundColor=UIColor.systemBackgroundColor;
         UILabel *instruction=[UILabel new];
@@ -283,41 +313,90 @@ static NSString *phaseName(UITouchPhase p) {
         return YES;
     }
 #endif
+    [self installTimelineForRun:run token:token fromPicker:NO];
+    return YES;
+}
+
+- (void)installTimelineForRun:(NSString *)run token:(NSString *)token fromPicker:(BOOL)fromPicker {
+    TimelineController *vc=[TimelineController new];
+    NSString *error=nil;
+    NSCharacterSet *hex=[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"];
+    BOOL valid=validRun(run) && token.length>=32 && token.length<=128 &&
+        [token rangeOfCharacterFromSet:hex.invertedSet].location==NSNotFound;
     self.receiver=[[TimelineView alloc] initWithFrame:self.window.bounds];
     if (valid) self.receiver.log=[[TimelineLog alloc] initWithRun:run error:&error];
     else error=@"Supply a run ID and clock token at launch.";
     self.receiver.status=error ?: [NSString stringWithFormat:@"Touch Timeline  %@",run];
     if (self.receiver.log) {
         TimelineLog *log=self.receiver.log;
-        [log row:@{@"kind":@"started",@"schema":@1,@"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
+        NSMutableDictionary *start=[@{@"kind":@"started",@"schema":@1,
+            @"uptime_s":@(NSProcessInfo.processInfo.systemUptime)} mutableCopy];
+        if (fromPicker) {
+            start[@"start_method"]=@"live-picker";
+            start[@"process_id"]=@(NSProcessInfo.processInfo.processIdentifier);
+        }
+        [log row:start];
         self.clock=[[TimelineClock alloc] initWithRun:run token:token state:^(NSString *state,int code) {
             [log row:@{@"kind":@"clock_state",@"state":state,@"errno":@(code),
                        @"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
         }];
     }
     vc.view=self.receiver; self.window.rootViewController=vc; [self.window makeKeyAndVisible];
+}
+
+#if TIMELINE_BROADCAST_PICKER
+- (void)configurePickerForLaunch:(NSDictionary *)options {
+    self.presentsBroadcastPicker=YES;
+    NSString *nonce=arg(@"--picker-nonce");
+    if (!options[UIApplicationLaunchOptionsURLKey] && !arg(@"--timeline-token") && privateHex(nonce) &&
+        [NSProcessInfo.processInfo.arguments containsObject:@"--timeline-metal"]) self.pickerNonce=nonce;
+}
+
+- (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary *)options {
+    if (!self.presentsBroadcastPicker) return NO;
+    NSDictionary *request=markerRequest(url,self.pickerNonce);
+    if (!request) return NO;
+    self.pickerNonce=nil; // The live process can start at most one timeline.
+    self.pendingRun=request[@"run"];
+    self.pendingToken=request[@"token"];
+    if (app.applicationState==UIApplicationStateActive) [self configureForeground:app];
     return YES;
 }
+#endif
+
 - (void)applicationDidEnterBackground:(UIApplication *)app {
     if (self.presentsBroadcastPicker) app.idleTimerDisabled=NO;
 }
 - (void)applicationDidBecomeActive:(UIApplication *)app {
+    [self configureForeground:app];
+}
+
+- (void)configureForeground:(UIApplication *)app {
+#if TIMELINE_BROADCAST_PICKER
+    if (self.pendingRun) {
+        NSString *run=self.pendingRun, *token=self.pendingToken;
+        self.pendingRun=nil; self.pendingToken=nil;
+        self.presentsBroadcastPicker=NO;
+        [self installTimelineForRun:run token:token fromPicker:YES];
+    }
+#endif
     if (self.presentsBroadcastPicker) {
         // The iOS consent sheet can make the app inactive while it remains visible.
         app.idleTimerDisabled=YES;
         return;
     }
-    if (!self.receiver.log) return;
+    if (!self.receiver.log || self.timelineActive) return;
+    self.timelineActive=YES;
     [self.receiver becomeFirstResponder];
     [self.receiver.log row:@{@"kind":@"active",@"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
     app.idleTimerDisabled=YES;
-    if (!self.receiver.link) {
-        self.receiver.link=[CADisplayLink displayLinkWithTarget:self.receiver selector:@selector(tick:)];
-        [self.receiver.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    }
+    self.receiver.link=[CADisplayLink displayLinkWithTarget:self.receiver selector:@selector(tick:)];
+    [self.receiver.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self.clock setForeground:YES];
 }
 - (void)applicationWillResignActive:(UIApplication *)app {
+    if (!self.timelineActive) return;
+    self.timelineActive=NO;
     [self.clock setForeground:NO];
     [self.receiver.link invalidate]; self.receiver.link=nil;
     [self.receiver.log row:@{@"kind":@"inactive",@"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];

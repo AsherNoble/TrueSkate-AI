@@ -31,7 +31,9 @@ def stage(out, bundle, receiver, port, build_version=None):
         if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}',build_version):
             raise ValueError('invalid iOS build version')
         host_info['CFBundleVersion']=build_version
-        (host/'Info.plist').write_bytes(plistlib.dumps(host_info))
+    host_info.setdefault('CFBundleURLTypes',[]).append(dict(CFBundleURLName=bundle+'.marker',
+        CFBundleTypeRole='Editor',CFBundleURLSchemes=['trueskate-timeline']))
+    (host/'Info.plist').write_bytes(plistlib.dumps(host_info))
     shutil.copy2(here/'SampleHandler.m', extension/'SampleHandler.m')
     info = dict(CFBundleExecutable='$(EXECUTABLE_NAME)', CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)',
                 CFBundleName='XR2 Frame Witness', CFBundleDisplayName='XR2 Frame Witness',
