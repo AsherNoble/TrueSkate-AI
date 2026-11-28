@@ -11,7 +11,7 @@ import shutil
 import subprocess
 
 
-def stage(out, bundle, receiver, port):
+def stage(out, bundle, receiver, port, build_version=None):
     if not re.fullmatch(r'[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+', bundle):
         raise ValueError('invalid helper bundle identifier')
     ip = ipaddress.IPv4Address(receiver)
@@ -26,10 +26,17 @@ def stage(out, bundle, receiver, port):
     extension.mkdir()
     for name in ('main.m','TimelineClock.h','TimelineClock.m','Info.plist','PrivacyInfo.xcprivacy'):
         shutil.copy2(original/name, host/name)
+    host_info=plistlib.loads((host/'Info.plist').read_bytes())
+    if build_version is not None:
+        if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}',build_version):
+            raise ValueError('invalid iOS build version')
+        host_info['CFBundleVersion']=build_version
+        (host/'Info.plist').write_bytes(plistlib.dumps(host_info))
     shutil.copy2(here/'SampleHandler.m', extension/'SampleHandler.m')
     info = dict(CFBundleExecutable='$(EXECUTABLE_NAME)', CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)',
                 CFBundleName='XR2 Frame Witness', CFBundleDisplayName='XR2 Frame Witness',
-                CFBundlePackageType='XPC!', CFBundleVersion='2', CFBundleShortVersionString='2.0',
+                CFBundlePackageType='XPC!', CFBundleVersion=host_info['CFBundleVersion'],
+                CFBundleShortVersionString=host_info['CFBundleShortVersionString'],
                 NSLocalNetworkUsageDescription='Send timing and low-resolution frame samples to the local gesture rig.',
                 NSExtension=dict(NSExtensionPointIdentifier='com.apple.broadcast-services-upload',
                                  NSExtensionPrincipalClass='SampleHandler',
@@ -62,6 +69,7 @@ if __name__=='__main__':
     p.add_argument('--helper-bundle',required=True)
     p.add_argument('--receiver',required=True)
     p.add_argument('--port',type=int,default=39831)
+    p.add_argument('--build-version',help='set the same CFBundleVersion on the staged host and extension')
     a=p.parse_args()
     os.umask(0o077)
-    print(stage(a.out.resolve(),a.helper_bundle,a.receiver,a.port))
+    print(stage(a.out.resolve(),a.helper_bundle,a.receiver,a.port,a.build_version))

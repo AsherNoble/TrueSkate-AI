@@ -1,0 +1,139 @@
+"""One operator-started ReplayKit diagnostic with optional simultaneous native recording."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+from contextlib import ExitStack
+
+from collect_timed_pico_capture import (cleanup_step, finish_recording, recorder_deadline, save,
+                                        service_for, start_recording)
+from probe_xr2_frame_witness import push_once
+from record_pico_kickflips import GAME, http
+from xr2_timed_paths.run_comparison import connection
+from xr2_timed_paths.workshop_bookends import Bookends
+from xr2_touch_timeline.capture_utils import event_logger
+
+
+def wait_for_broadcast(folder, receiver, pause, deadline):
+    samples=folder/'samples.jsonl'
+    while time.monotonic()<deadline:
+        if pause.exists() or receiver.poll() is not None:
+            raise RuntimeError('operator paused or local broadcast receiver ended')
+        if samples.exists():
+            with samples.open() as stream:
+                first=stream.readline()
+                if first.endswith('\n') and json.loads(first).get('kind')=='start':
+                    return
+        time.sleep(.2)
+    raise TimeoutError('no operator-started XR2 broadcast received')
+
+
+def capture(args,rsd,event):
+    folder=args.out
+    phone='http://'+args.phone_ip+':8100'
+    if (http(phone+'/wda/locked')['value'] or http(phone+'/wda/activeAppInfo')['value']['bundleId']!=GAME
+            or http(phone+'/wda/video')['value'] is not None):
+        raise RuntimeError('expected unlocked foreground True Skate and an idle native recorder')
+    service=service_for(args,rsd)
+    if args.native:
+        baseline=service('delete_phone_recordings.py')
+        save(folder/'attachments-before.json',baseline)
+        if baseline['remaining_uuids']:
+            raise RuntimeError('existing native recording attachment requires reconciliation')
+    session=http(phone+'/session',{'capabilities':{'alwaysMatch':{}}})['value']['sessionId']
+    marks=Bookends(args.phone_ip,phone+'/session/'+session,args.marker_helper,folder,service)
+    save(folder/'marker-intent.json',dict(run=marks.run,helper=marks.helper))
+    cmd=[sys.executable,str(Path(__file__).parent/'xr2_timed_paths/replaykit/receive.py'),
+         '--config',str(args.config),'--phone-ip',args.phone_ip,'--out',str(folder/'broadcast')]
+    recording=None
+    receiver=subprocess.Popen(cmd)
+    try:
+        event('waiting-for-operator-broadcast')
+        wait_for_broadcast(folder/'broadcast',receiver,args.pause_file,time.monotonic()+90)
+        # Let the operator dismiss the system sheet before starting this helper run.
+        limit=time.monotonic()+8
+        while http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId']!=GAME:
+            if args.pause_file.exists() or time.monotonic()>limit:
+                raise RuntimeError('stock game did not resume after system broadcast consent')
+            time.sleep(.2)
+        try:
+            marks.prepare()
+            with ExitStack() as stack:
+                start=time.monotonic()
+                if args.native:
+                    save(folder/'start-intent.json',dict(monotonic_s=start,attachment_directory=args.attachment_directory))
+                    recording=start_recording(phone,60,event,'replaykit-coexistence')
+                    save(folder/'recording.json',recording)
+                    expired=stack.enter_context(recorder_deadline(folder,phone,start+35,event))
+                    if recording.get('recovered_start'):
+                        raise RuntimeError('ambiguous native start; no motion')
+                if args.pause_file.exists() or receiver.poll() is not None:
+                    raise RuntimeError('broadcast ended or operator paused')
+                time.sleep(1)
+                marks.opening()
+                if args.one_workshop_push:
+                    push_once(args,phone,recording,start+35,expired,event)
+                for _ in range(8):
+                    if (args.pause_file.exists() or receiver.poll() is not None
+                            or http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId']!=GAME):
+                        raise RuntimeError('game lost foreground, broadcast ended or operator paused')
+                    time.sleep(.5)
+                marks.closing()
+                time.sleep(1)
+                if args.native and expired.is_set():
+                    raise RuntimeError('native recording expired')
+        finally:
+            try:
+                if marks.launched:
+                    with cleanup_step('ReplayKit marker export',event):
+                        output='marker-bookends.json' if recording else 'standalone-marker-windows.json'
+                        save(folder/output,marks.export(recording))
+            finally:
+                if recording:
+                    with cleanup_step('native movie and exact attachment',event):
+                        finish_recording(folder,phone,service,args.ffprobe,0,event,args.attachment_directory)
+        event('bookends-complete-stop-broadcast')
+        if receiver.wait(timeout=70)!=0:
+            raise RuntimeError('broadcast receiver has incomplete evidence')
+    finally:
+        if receiver.poll() is None:
+            receiver.terminate()
+            receiver.wait(timeout=5)
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--config',type=Path,required=True,help='private WitnessConfig.plist embedded in this extension')
+    p.add_argument('--phone-ip',required=True)
+    p.add_argument('--tunnel-python',required=True)
+    p.add_argument('--cleanup-python')
+    p.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
+    p.add_argument('--rsd',nargs=2)
+    p.add_argument('--runner')
+    p.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
+    p.add_argument('--marker-helper',required=True)
+    p.add_argument('--pause-file',type=Path)
+    p.add_argument('--native',action='store_true',help='attempt exactly one simultaneous native WDA recording')
+    p.add_argument('--one-workshop-push',type=Path,help='one existing reference-guarded WDA stroke; needs --native')
+    p.add_argument('--ffprobe',default=shutil.which('ffprobe') or '/usr/local/bin/ffprobe')
+    args=p.parse_args()
+    if args.one_workshop_push and (not args.native or not args.one_workshop_push.is_file()):
+        p.error('guarded motion requires --native and a saved Workshop reference')
+    os.umask(0o077)
+    args.out=args.out.resolve()
+    args.pause_file=args.pause_file or args.out.parent/'PAUSE'
+    state=subprocess.check_output(['launchctl','print','system/com.trueskate.remotexpc-tunnel'],text=True)
+    if 'state = running' not in state or args.pause_file.exists():
+        raise RuntimeError('root rig tunnel is down or operator pause is set')
+    with (Path.home()/'.trueskate-pico-collection.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        args.out.mkdir(parents=True,exist_ok=False)
+        event=event_logger(args.out/'events.jsonl')
+        with connection(args,args.out) as rsd:
+            capture(args,rsd,event)

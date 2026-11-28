@@ -109,6 +109,8 @@ class Bookends:
         report = self.service('pull_phone_file.py','--identifier',self.helper,'--path',
                               'Documents/timeline-'+self.run+'.jsonl','--output',str(staged))
         accept_helper_log(staged,path,self.run,report['bytes'])
-        return dict(schema='timed-helper-marker-bookends-v1',run=self.run,recording_uuid=recording['uuid'],
-                    phone_log=path.name,windows=lifecycle_windows(path,self.run),
+        result = dict(run=self.run,phone_log=path.name,windows=lifecycle_windows(path,self.run))
+        if recording is None:
+            return dict(result,schema='standalone-helper-marker-windows-v1')
+        return dict(result,schema='timed-helper-marker-bookends-v1',recording_uuid=recording['uuid'],
                     status='pending-independent-interior-evidence')

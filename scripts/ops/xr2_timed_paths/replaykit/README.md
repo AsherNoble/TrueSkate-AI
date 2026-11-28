@@ -1,0 +1,43 @@
+# Phone-timestamped ReplayKit probe for XR2
+
+XR2 was measured running iOS 18.7.10 (22H374). On this OS a system broadcast upload extension receives a video sample buffer with its source presentation time. The sample handler records the original CMTime numerator, timescale, epoch and flags. It stores callback uptime separately. The source clock's relationship to the displayed image is an experimental question. [Apple sample handler](https://developer.apple.com/documentation/replaykit/rpbroadcastsamplehandler) · [Apple Core Media presentation time](https://developer.apple.com/documentation/coremedia/cmsamplebuffer/presentationtimestamp)
+
+## Build and provision
+
+Use a fresh private stage. Set the existing signed marker helper's base bundle ID and the training Mac's numeric private Wi-Fi address. The build embeds a random 128-bit token shared only with that receiver. Keep the stage outside Git. The two targets share their build and marketing versions.
+
+```sh
+"$PROJECT_PYTHON" scripts/ops/xr2_timed_paths/replaykit/stage.py \
+  --out "$STAGE" --helper-bundle "$HELPER_BUNDLE" --build-version "$HELPER_BUILD" \
+  --receiver "$RIG_LAN_IP"
+xcodebuild -project "$STAGE/TouchTimeline.xcodeproj" -scheme TouchTimeline \
+  -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
+  -derivedDataPath "$STAGE/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+```
+
+Before installing, retain the original signed marker helper, its profile and a successful device-identity/signature check for rollback. The generated Xcode project embeds `$HELPER_BUNDLE.FrameWitness` in that same marker app. Both targets require matching development profiles for XR2, with the same Team ID. Use the rig's usual Xcode GUI Personal Team signing. The nested extension needs its own bundle ID and profile. The previous three valid profiles covered the helper, its UI tests and WDA. Installation replaces the helper host in its existing slot and may still reach Apple's free provisioning limits. Preserve other apps and profiles. This probe uses the local network and requests no App Groups entitlement. Inspect the signed extension, its embedded profile and the containing app's sealed signature before installation. After the run, reinstall the original signed helper and check its normal signed clock reply.
+
+## Run one measurement
+
+In a free booked slot, start unlocked in the saved Workshop scene. With the private config from the exact build, run the command below. Once the rig reports `waiting-for-operator-broadcast`, the operator opens Control Center, long-presses Screen Recording, chooses **XR2 Frame Witness**, and selects **Start Broadcast**, then returns to Workshop. Keep the microphone off. The extension ignores all audio and sends only 18 marker intensities, a 20×32 grayscale grid and timing metadata to the registered local rig. It sends for at most 60 seconds. The UDP receiver checks the registered phone address, private token and broadcast UUID. It reports missing packets.
+
+```sh
+PYTHONPATH=src "$PROJECT_PYTHON" scripts/ops/probe_xr2_replaykit.py \
+  --out "$NEW_RUN" --config "$STAGE/Witness/WitnessConfig.plist" \
+  --marker-helper "$HELPER_BUNDLE" --runner "$ORDINARY_WDA_RUNNER" \
+  --phone-ip "$XR2_WIFI" --rsd "$RSD_HOST" "$RSD_PORT" \
+  --tunnel-python "$TUNNEL_PYTHON" --cleanup-python "$CLEANUP_PYTHON" \
+  --attachment-directory tmp/Attachments --native --one-workshop-push "$VERIFIED_WORKSHOP_REFERENCE"
+```
+
+This performs one guarded WDA push, one native recorder start and one opening/closing pair from the Metal helper. On `bookends-complete-stop-broadcast`, stop the broadcast in Control Center if it has not already reached its one-minute cutoff. Preserve the raw `broadcast/samples.jsonl`, native movie, UUID, original PTS and `phone.jsonl`. If simultaneous capture fails, reconcile the original WDA start or UUID before another attempt. An additional, explicitly started run without `--native` or `--one-workshop-push` records only the ReplayKit stream and the helper log. That mode measures source-clock transfer alone. Apple documents capture availability constraints when another recorder is active. [Apple recorder availability](https://developer.apple.com/documentation/replaykit/rpscreenrecorder/isavailable)
+
+## Evaluate the evidence
+
+```sh
+PYTHONPATH=src:scripts/ops "$PROJECT_PYTHON" -m xr2_timed_paths.replaykit.analyze \
+  --samples "$NEW_RUN/broadcast/samples.jsonl" --phone-log "$NEW_RUN/phone.jsonl" \
+  --native-run "$NEW_RUN"
+```
+
+Omit `--native-run` for a standalone measurement. The analyzer pairs adjacent source-marker changes with the helper's logged Metal presentation on both sides of the game. It fits source PTS on the outside thirds of each bookend and scores the reserved middle thirds. The native movie has its own checked marker fit. During game motion, it searches the original movie for each sampled grayscale grid, checks uniqueness and consecutive frames on both paths, then adds the observed clock difference and both held-out maxima. The report lists each comparison, the count within 5 ms, and missing packets. Too few measured transitions, ambiguous game pixels, unsupported formats, pauses, changed CMTime epoch or a missing end prevent a positive diagnostic. A successful diagnostic still requires integration and verification across a complete training window before this source can admit a label.

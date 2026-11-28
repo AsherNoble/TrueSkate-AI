@@ -35,10 +35,13 @@ def receive(config, phone_ip, out, *, wait_seconds=90):
             except (KeyError,ValueError,TypeError,AttributeError):
                 continue
             if stream is None:
-                if msg.get('kind')!='start' or msg.get('schema')!='xr2-replaykit-pts-v1':
+                if (msg.get('kind')!='start' or msg.get('sequence')!=0
+                        or msg.get('schema')!='xr2-replaykit-pts-v1'):
                     continue
                 stream=uid
                 deadline=time.monotonic()+65
+            elif msg.get('kind')=='start':
+                continue
             if uid!=stream:
                 continue
             log.write(json.dumps(msg,allow_nan=False)+'\n')

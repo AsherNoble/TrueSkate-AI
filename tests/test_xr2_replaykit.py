@@ -1,0 +1,164 @@
+import base64
+import json
+from pathlib import Path
+import sys
+import uuid
+
+import numpy as np
+import pytest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+from xr2_timed_paths.replaykit import analyze as probe, receive
+
+
+def fixture(tmp_path, *, jitter=False):
+    rng=np.random.default_rng(88)
+    grids=rng.integers(0,256,size=(72,640),dtype=np.uint8)
+    uid=str(uuid.uuid4())
+    packets=[dict(kind='start',schema='xr2-replaykit-pts-v1',stream=uid,sequence=0)]
+    logs=[dict(kind='started'),dict(kind='active',uptime_s=99.99)]
+    for i,pixels in enumerate(grids):
+        phone=100+i/60
+        if i==21:
+            logs.append(dict(kind='inactive',uptime_s=phone-.001))
+        if i==51:
+            logs.append(dict(kind='active',uptime_s=phone-.001))
+        marker=bytes(18)
+        if i<21 or i>=51:
+            marker=bytes([255]+[255 if i&(1<<j) else 0 for j in range(16)]+[0])
+            logs.append(dict(kind='presented',frame_id=i,presented_uptime_s=phone))
+        ticks=round(i*1e6/60)+(7000 if jitter and i in (10,60) else 0)
+        packets.append(dict(kind='video',sequence=i+1,stream=uid,pts=7_000_000+ticks,scale=1_000_000,
+                    epoch=0,flags=1,callback_uptime_s=phone+.024,
+                    cells=base64.b64encode(marker+pixels.tobytes()).decode()))
+    logs.append(dict(kind='inactive',uptime_s=102))
+    packets.append(dict(kind='end',stream=uid,sequence=73))
+    path,log=tmp_path/'samples.jsonl',tmp_path/'phone.jsonl'
+    path.write_text(''.join(json.dumps(r)+'\n' for r in packets))
+    log.write_text(''.join(json.dumps(dict(r,run='real-helper'))+'\n' for r in logs))
+    return path,log,grids,packets
+
+
+def test_source_time_calibrated_on_two_marker_blocks_and_callback_only_arrival(tmp_path):
+    path,log,grids,_=fixture(tmp_path)
+    report=probe.analyze(path,log)
+    assert report['status']=='helper clock only' and not report['training_admission']
+    assert report['source_clock']['heldout_max_ms']<.001
+    assert report['source_clock']['phone_origin_s']<100.02
+    samples,_=probe.read_samples(path)
+    source,windows=probe.fit_source(samples,log)
+    native=dict(phone_origin_s=100,native_origin_s=0,phone_seconds_per_video_second=1,
+                heldout_max_absolute_ms=.35)
+    result=probe.match_game(samples,source,windows,np.arange(72)/60,grids.astype(np.int16),native)
+    assert len(result)>=20 and max(r['empirical_sum_ms'] for r in result)<.36
+    # Repeated native pixels have no identifiable frame, even with precise source clocks.
+    static=np.repeat(grids[25:26],72,axis=0).astype(np.int16)
+    assert not probe.match_game(samples,source,windows,np.arange(72)/60,static,native)
+
+
+def test_heldout_shift_refuses_source_fit_before_native_movie_is_used(tmp_path):
+    path,log,_,_=fixture(tmp_path,jitter=True)
+    report=probe.analyze(path,log,tmp_path/'never-read')
+    assert report['status'].startswith('source clock failed') and report['source_clock']['heldout_max_ms']>6
+
+
+def test_missing_and_reordered_udp_packets_preserved_without_bridging_boundaries(tmp_path):
+    path,log,grids,packets=fixture(tmp_path)
+    packets[10], packets[11]=packets[11],packets[10]
+    packets.pop(30)
+    path.write_text(''.join(json.dumps(r)+'\n' for r in packets))
+    samples,detail=probe.read_samples(path)
+    assert detail['missing_packets']==1
+    source,windows=probe.fit_source(samples,log)
+    model=dict(phone_origin_s=100,native_origin_s=0,phone_seconds_per_video_second=1,heldout_max_absolute_ms=0.)
+    matches=probe.match_game(samples,source,windows,np.arange(72)/60,grids.astype(np.int16),model)
+    assert not any(r['packet'] in (30,31) for r in matches)
+    path.write_text(''.join(json.dumps(r)+'\n' for r in packets[:-1]))
+    with pytest.raises(ValueError,match='incomplete'):
+        probe.read_samples(path)
+
+
+def test_changed_source_epoch_cannot_be_calibrated(tmp_path):
+    path,_,_,packets=fixture(tmp_path)
+    packets[30]['epoch']=2
+    path.write_text(''.join(json.dumps(r)+'\n' for r in packets))
+    with pytest.raises(ValueError,match='source clock stepped'):
+        probe.read_samples(path)
+
+
+def test_receiver_limits_to_one_authenticated_stream_and_registered_peer(tmp_path,monkeypatch):
+    key='k'*32
+    sender='registered'
+    uid=str(uuid.uuid4())
+    start=dict(key=key,sequence=0,stream=uid,schema='xr2-replaykit-pts-v1',kind='start')
+    end=dict(key=key,sequence=1,stream=uid,kind='end')
+    packets=[(dict(start,key='wrong'),sender),(start,'unregistered'),(start,sender),(start,sender),
+             (dict(end,stream=str(uuid.uuid4())),sender),(end,sender)]
+    class Socket:
+        def __enter__(self): return self
+        def __exit__(self,*a): pass
+        def settimeout(self,*a): pass
+        def bind(self,*a): pass
+        def recvfrom(self,*a):
+            row,peer=packets.pop(0)
+            return json.dumps(row).encode(),(peer,9000)
+    monkeypatch.setattr(receive.socket,'socket',lambda *a:Socket())
+    out=tmp_path/'received'
+    result=receive.receive(dict(receiver='rig',port=9000,key=key),sender,out)
+    assert result==dict(complete=True,packets=2)
+    saved=(out/'samples.jsonl').read_text()
+    assert key not in saved and 'unregistered' not in saved
+    assert [json.loads(s)['kind'] for s in saved.splitlines()]==['start','end']
+
+
+@pytest.mark.parametrize('native',[False,True])
+def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,monkeypatch,native):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    import probe_xr2_replaykit as live
+    steps=[]
+    args=SimpleNamespace(out=tmp_path,phone_ip='registered',marker_helper='helper',native=native,
+                         config='private.plist',pause_file=tmp_path/'PAUSE',one_workshop_push=None,
+                         attachment_directory='tmp/Attachments',ffprobe='ffprobe')
+    def http(url,*a,**kw):
+        return dict(value={'locked':False,'activeAppInfo':{'bundleId':live.GAME},
+                           'session':{'sessionId':'session'},'video':None}[url.split('/')[-1]])
+    monkeypatch.setattr(live,'http',http)
+    monkeypatch.setattr(live,'service_for',lambda *a:lambda *b:dict(remaining_uuids=[]))
+    class Receiver:
+        def poll(self):return None if 'receiver-end' not in steps else 0
+        def wait(self,timeout):steps.append('receiver-end');return 0
+    monkeypatch.setattr(live.subprocess,'Popen',lambda *a:Receiver())
+    monkeypatch.setattr(live,'wait_for_broadcast',lambda *a:steps.append('operator-start'))
+    monkeypatch.setattr(live.time,'sleep',lambda *a:None)
+    class Markers:
+        helper='helper'
+        run='run'
+        launched=True
+        def __init__(self,*a):pass
+        def prepare(self):steps.append('prepare')
+        def opening(self):steps.append('opening')
+        def closing(self):steps.append('closing')
+        def export(self,recording):
+            assert bool(recording)==native
+            steps.append('export-markers')
+            return {}
+    monkeypatch.setattr(live,'Bookends',Markers)
+    def start(*a):steps.append('native-start');return {'uuid':'native'}
+    @contextmanager
+    def deadline(*a):
+        yield SimpleNamespace(is_set=lambda:False)
+        steps.append('native-stop')
+    monkeypatch.setattr(live,'start_recording',start)
+    monkeypatch.setattr(live,'recorder_deadline',deadline)
+    monkeypatch.setattr(live,'finish_recording',lambda *a:steps.append('native-verified'))
+    monkeypatch.setattr(live,'push_once',lambda *a:pytest.fail('unexpected motion'))
+    live.capture(args,(),lambda *a,**kw:None)
+    expected=['operator-start','prepare']
+    if native:expected.append('native-start')
+    expected+=['opening','closing']
+    if native:expected.append('native-stop')
+    expected.append('export-markers')
+    if native:expected.append('native-verified')
+    assert steps==expected+['receiver-end']
+    assert (tmp_path/'recording.json').exists()==native
