@@ -339,6 +339,21 @@ PYTHONPATH=src:scripts/ops python scripts/ops/probe_xr2_frame_witness.py \
 
 The collector records a single WDA push in the prelude. When the rolling game resumes, distinctive pauses in its display refreshes can identify exactly which native images were on screen. The 42-second plan preserves the five human-derived sequences, five random sequences and their finger assignments. Only Pico reports from the planned training intervals supply labels. The export checks each recording's own game images, display events, same-boot UIKit anchors and USB receipts. Campaign registration requires separate 120-, 300- and 600-frame episodes from the first admitted recording.
 
+The timed player needs the tested Pico firmware. The previous Workshop transaction restored the original image when it finished. For the next run, use the same booked install, neutral-report check and verified restore procedure. The campaign command itself only operates the recorder and player.
+
+After capture, set `CAMPAIGN_OUT` to the original campaign directory, `CAMPAIGN_MANIFEST` to its input manifest and `EVIDENCE_ROOT` to the directory containing the four signed-helper receiver runs. Rebuild the timed labels from the first recording and register its episodes offline.
+
+```bash
+export PYTHONPATH=src:scripts/ops
+python -m xr2_timed_paths.export_game_labels "$CAMPAIGN_OUT/reviewed-train-044" \
+  --receiver "$EVIDENCE_ROOT/receiver-01" --receiver "$EVIDENCE_ROOT/receiver-02" \
+  --receiver "$EVIDENCE_ROOT/receiver-order-01" --receiver "$EVIDENCE_ROOT/receiver-reviewed-motion-02" &&
+python scripts/ops/run_timed_pico_campaign.py --manifest "$CAMPAIGN_MANIFEST" \
+  --out "$CAMPAIGN_OUT" --admission-only
+```
+
+A successful registration writes `reviewed-train-044/admission.json` with the three episode ranges. Its Model 1 loader input is `reviewed-train-044/admitted-bundle/bundle.json`.
+
 ## Time a stock Pico recording with ReplayKit
 
 First run the separate moving Workshop diagnostic with the same signed extension and a simultaneous native recording. Keep the diagnostic folder on the collection Mac with its raw packets, original movie, marker log and acknowledged push. The normal collector replays those original observations before starting. Each new stock recording then supplies its own evidence. [Diagnostic setup](../scripts/ops/xr2_timed_paths/replaykit/README.md)
