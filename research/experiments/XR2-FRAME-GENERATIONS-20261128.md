@@ -80,7 +80,9 @@ The 42-second plan contained five human-derived sequences and five random sequen
 | 1905–2204 | 300 | 9 | 9 / 0 |
 | 2205–2324 | 120 | 3 | 3 / 0 |
 
-The production Model 1 loader read all nine batches and 8,472 distinct 2 ms queries. An ordinary CPU forward pass and loss on the first batch were finite. This check performed zero parameter updates.
+The laptop and training Mac each rebuilt the labels and bundle from raw evidence. Both production loaders read nine batches and 8,472 distinct 2 ms queries. All contact targets, usable intervals, native frame times and selected episodes agreed exactly. An ordinary CPU forward pass and loss on the laptop’s first batch were finite. This check performed zero parameter updates.
+
+The independent bundles had different file digests. Their fitted timing residuals agreed to better than a nanosecond. Across all 343,941,120 decoded RGB values, the mean absolute difference was 0.435 on a 0–255 scale. In 98.94% of values the difference was at most one level. The maximum was 22. Copy the complete bundle when an experiment needs identical image bytes. The cross-host comparison and both bundle digests are in the private index.
 
 During the 42-second schedule, 791 driver samples identified an OS input timestamp and the corresponding panel presentation. Median elapsed time was 37.621 ms, with 5th–95th percentiles of 35.281–53.755 ms. The individual stage medians were 23.486 ms from input to driver queue, 1.689 ms from queue to display programming and 13.233 ms from programming to panel presentation. Each median summarizes its own distribution. The trace provides neither a finger identity nor the game's simulation tick.
 

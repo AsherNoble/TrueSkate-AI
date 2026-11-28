@@ -341,7 +341,9 @@ PYTHONPATH=src:scripts/ops python scripts/ops/probe_xr2_frame_witness.py \
 
 The collector records a single WDA push in the prelude. When the rolling game resumes, distinctive pauses in its display refreshes can identify exactly which native images were on screen. The 42-second plan preserves the five human-derived sequences, five random sequences and their finger assignments. Only Pico reports from the planned training intervals supply labels. The export checks each recording's own game images, display events, same-boot UIKit anchors and USB receipts. Campaign registration requires separate 120-, 300- and 600-frame episodes from the first admitted recording.
 
-The timed player needs the tested Pico firmware. The previous Workshop transaction restored the original image when it finished. For the next run, use the same booked install, neutral-report check and verified restore procedure. The campaign command itself only operates the recorder and player.
+Start the bounded transaction with a fresh instance of the GUI launcher in the training Mac’s existing desktop session. This gave the sender enough time to replenish the Pico queue before its 100 ms watchdog expired. [Rig launcher](../scripts/ops/gui_run/README.md)
+
+The timed player needs the tested Pico firmware. After installing it, wait for XR2 to identify the Pico USB accessory and check eight advancing board-clock replies on the same boot before the neutral-report test. Finish the booking by restoring and verifying the saved firmware. The campaign command itself operates the recorder and player.
 
 After capture, set `CAMPAIGN_OUT` to the original campaign directory, `CAMPAIGN_MANIFEST` to its input manifest and `EVIDENCE_ROOT` to the directory containing the four signed-helper receiver runs. Rebuild the timed labels from the first recording and register its episodes offline.
 
@@ -354,7 +356,7 @@ python scripts/ops/run_timed_pico_campaign.py --manifest "$CAMPAIGN_MANIFEST" \
   --out "$CAMPAIGN_OUT" --admission-only
 ```
 
-A successful registration writes `reviewed-train-044/admission.json` with the three episode ranges. Its Model 1 loader input is `reviewed-train-044/admitted-bundle/bundle.json`.
+A successful registration writes `reviewed-train-044/admission.json` with the three episode ranges. Its Model 1 loader input is `reviewed-train-044/admitted-bundle/bundle.json`. Copy the complete admitted bundle to use the same bytes on another machine. To reproduce admission from raw evidence on that machine, run both commands there. On the first Pico recording, the laptop and training Mac recovered identical training targets, frame times and episodes. Rounding in the clock fit and differences in the decoded RGB arrays gave the two bundles different digests.
 
 ## Time a stock Pico recording with ReplayKit
 
