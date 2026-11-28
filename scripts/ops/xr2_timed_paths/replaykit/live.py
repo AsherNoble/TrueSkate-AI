@@ -1,0 +1,60 @@
+"""Coordinate the independently timed source without extending the native recorder budget."""
+from contextlib import contextmanager
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from record_pico_kickflips import GAME, http
+
+
+def wait_for_broadcast(folder, receiver, pause, deadline):
+    samples = folder/'samples.jsonl'
+    while time.monotonic() < deadline:
+        if pause.exists() or receiver.poll() is not None:
+            raise RuntimeError('operator paused or local broadcast receiver ended')
+        if samples.exists():
+            with samples.open() as stream:
+                first = stream.readline()
+            if first.endswith('\n') and json.loads(first).get('kind') == 'start':
+                return json.loads(first)
+        time.sleep(.2)
+    raise TimeoutError('no operator-started XR2 broadcast received')
+
+
+@contextmanager
+def stock_broadcast(args, phone, event):
+    folder = args.out/'broadcast'
+    command = [sys.executable, str(Path(__file__).with_name('receive.py')),
+               '--config', str(args.replaykit_config), '--phone-ip', args.phone_ip, '--out', str(folder)]
+    receiver = subprocess.Popen(command)
+    try:
+        event('waiting-for-operator-broadcast')
+        start = wait_for_broadcast(folder, receiver, args.pause_file, time.monotonic()+90)
+        deadline = time.monotonic()+8
+        while http(phone+'/wda/activeAppInfo', timeout=2)['value']['bundleId'] != GAME:
+            if args.pause_file.exists() or receiver.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError('game did not resume after system broadcast consent')
+            time.sleep(.2)
+        yield receiver, start
+        if receiver.wait(timeout=70) != 0:
+            raise RuntimeError('broadcast receiver did not retain a complete source stream')
+    finally:
+        if receiver.poll() is None:
+            receiver.terminate()
+            receiver.wait(timeout=5)
+
+
+def source_deadline(start, opening_log, run):
+    # The repeated first packet includes the actual extension launch uptime.
+    # A packet's arrival on the Mac could be seconds late during network consent.
+    began = float(start['uptime'])
+    rows = (json.loads(line) for line in opening_log.read_text().splitlines())
+    bounds = [row['host_send_s'] + 60-(row['phone_send_s']-began)
+              for row in rows if row['stage']=='opening' and row['run']==run and not row.get('timeout')
+              and 0 < began <= row['phone_receive_s'] <= row['phone_send_s']]
+    if not bounds or not all(math.isfinite(b) for b in bounds):
+        raise ValueError('cannot bound remaining broadcast time from opening phone clock exchanges')
+    return min(bounds) - .1
