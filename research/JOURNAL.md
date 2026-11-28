@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-28 — XR2 delivered timestamped ReplayKit frames (XR2-INVERSE-CORPUS-20261128)
+
+- **Ran** started the signed ReplayKit extension on XR2 and recovered the final 976 video samples.
+- **Result** The saved 16.249 seconds had continuous frame timestamps at 60.004 Hz. The control tunnel expired during the operator wait. This run has no simultaneous native movie or game gesture.
+- **Decision** keep listening for the phone independently, then open a fresh control connection on broadcast start for the paired moving-game diagnostic. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
+
 ## 2026-11-28 — On-device screenshots miss the game clock budget (XR2-INVERSE-CORPUS-20261128)
 
 - **Ran** timed eight XCTest screenshots inside stock True Skate, tried CoreDevice streaming, applied validation finger review revision 40 and passed one UIKit control through the rolling Model 2 minibatch.
@@ -162,9 +168,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** operator's partial 15/30 review; offline endpoint fit on three existing recordings, one offset each, pooled drift retained; 29 targeted alignment/clip/review checks pass.
 - **Result:** old codes 05/07/10 advance 13.3/11.8/9.6 ms; equal-gesture fit residual p90 6.0/1.8/5.4 ms, not independent accuracy. Brightest-point prototype refused; fading-trail endpoint model passes.
 - **Decision:** inspect the same three native clips with corrected labels before applying to the corpus. Training and collection remain held. [Record](experiments/PICO-MOVING-ALIGN-20261116.md).
-
-## 2026-11-13 — Pico report times label 297 of 300 recordings (PICO-WIFI-RECORDING-20261112)
-
-- **Ran:** `label_pico_recordings.py` over the 300 passing recordings of soaks 1–5 on the rig (bright single-finger onsets fit one offset per recording; one pooled clock drift).
-- **Result:** 297 labelled, 22,949 gestures; drift −23 ppm; onset scatter about the fit 7.7 ms median, 10.8 ms p90 (under one 16.7 ms frame). Labels sit next to each video as `.labels.npz`.
-- **Decision:** cut single-finger Model 1 training clips from them next; retrain once the new gesture mix adds data.

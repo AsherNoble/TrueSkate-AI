@@ -220,3 +220,58 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
     assert steps==expected+['receiver-end']
     assert (tmp_path/'recording.json').exists()==native
     assert not (tmp_path/'picker-session.json').exists()
+
+
+@pytest.mark.parametrize('remaining',[4.,25.])
+def test_fresh_control_joins_existing_broadcast_and_uses_phone_time(tmp_path,monkeypatch,remaining):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import probe_xr2_replaykit as live
+
+    args=SimpleNamespace(out=tmp_path,phone_ip='registered',marker_helper='helper',native=True,
+                         pause_file=tmp_path/'PAUSE',one_workshop_push=None,
+                         attachment_directory='tmp/Attachments',ffprobe='ffprobe',in_app_picker=True)
+    marks=Mock(helper='helper',run='run')
+    marks.foreground.return_value='com.apple.springboard'
+    marks.export.return_value={}
+    active=['com.apple.springboard']
+    def activate(app):
+        active[0]=app
+        marks.foreground.return_value=app
+    marks.activate.side_effect=activate
+    def http(url,*a,**kw):
+        return dict(value={'locked':False,'activeAppInfo':{'bundleId':active[0]},
+                           'session':{'sessionId':'new-control'},'video':None}[url.split('/')[-1]])
+    bookends=Mock(return_value=marks)
+    monkeypatch.setattr(live,'http',http)
+    monkeypatch.setattr(live,'Bookends',bookends)
+    monkeypatch.setattr(live,'service_for',lambda *a:lambda *b:dict(remaining_uuids=[]))
+    monkeypatch.setattr(live,'inline_broadcast',lambda *a:pytest.fail('second receiver or picker'))
+    monkeypatch.setattr(live.time,'sleep',lambda *a:None)
+    start_recording=Mock(return_value={'uuid':'native'})
+    monkeypatch.setattr(live,'start_recording',start_recording)
+    monkeypatch.setattr(live,'finish_recording',lambda *a:None)
+    deadline=Mock(return_value=nullcontext(SimpleNamespace(is_set=lambda:False)))
+    monkeypatch.setattr(live,'recorder_deadline',deadline)
+    mono=live.time.monotonic()
+    phone_bound=Mock(return_value=mono+remaining)
+    monkeypatch.setattr(live,'source_deadline',phone_bound)
+    receiver=Mock()
+    receiver.poll.return_value=None
+    receiver.wait.return_value=0
+    first={'kind':'start','uptime':7003.}
+    active_broadcast=(receiver,first,mono+64)
+    if remaining<8:
+        with pytest.raises(RuntimeError,match='insufficient time'):
+            live.capture(args,('lease2','port'),lambda *a,**kw:None,active_broadcast=active_broadcast)
+        start_recording.assert_not_called()
+    else:
+        live.capture(args,('lease2','port'),lambda *a,**kw:None,active_broadcast=active_broadcast)
+        start_recording.assert_called_once()
+        assert deadline.call_args.args[2]==mono+remaining
+        receiver.wait.assert_not_called()  # The owner drains the original source after control is released.
+    assert bookends.call_args.args[1].endswith('/session/new-control')
+    marks.activate.assert_called_once_with(live.GAME)
+    phone_bound.assert_called_once_with(first,tmp_path/'phone-clock.jsonl','run')
+    receiver.terminate.assert_not_called()

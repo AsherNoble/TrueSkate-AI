@@ -25,13 +25,15 @@ In a free booked slot, start unlocked in the saved Workshop scene. Use the priva
 PYTHONPATH=src "$PROJECT_PYTHON" scripts/ops/probe_xr2_replaykit.py \
   --out "$NEW_RUN" --config "$STAGE/Witness/WitnessConfig.plist" \
   --marker-helper "$HELPER_BUNDLE" --runner "$ORDINARY_WDA_RUNNER" \
-  --phone-ip "$XR2_WIFI" --rsd "$RSD_HOST" "$RSD_PORT" \
+  --phone-ip "$XR2_WIFI" --defer-control \
   --tunnel-python "$TUNNEL_PYTHON" --cleanup-python "$CLEANUP_PYTHON" \
   --in-app-picker --operator-wait 1800 --attachment-directory tmp/Attachments \
   --native --one-workshop-push "$VERIFIED_WORKSHOP_REFERENCE"
 ```
 
-This performs one guarded WDA push, one native recorder start and one opening/closing pair from the Metal helper. On `bookends-complete-stop-broadcast`, stop the broadcast in Control Center if it has not already reached its one-minute cutoff. Preserve the raw `broadcast/samples.jsonl`, native movie, UUID, original PTS and `phone.jsonl`. If simultaneous capture fails, reconcile the original WDA start or UUID before another attempt. An additional, explicitly started run without `--native` or `--one-workshop-push` records only the ReplayKit stream and the helper log. That mode measures source-clock transfer alone. Apple documents capture availability constraints when another recorder is active. [Apple recorder availability](https://developer.apple.com/documentation/replaykit/rpscreenrecorder/isavailable)
+The rig's Wi-Fi control connection lasts at most 15 minutes. In deferred mode the UDP receiver listens through the operator's wait. The probe uses one short control connection to show the picker and a fresh one after the authenticated start to acquire the movie. A supervisor opening the picker can use the session in `picker-session.json` and acknowledge the checked sheet in `picker-shown.json` with schema `xr2-picker-shown-v1` and the same `session_id`. The opening phone-clock exchanges determine how much of the one-minute broadcast remains for the native recording and guarded push.
+
+This performs one guarded WDA push, one native recorder start and one opening/closing pair from the Metal helper when the timing and scene checks pass. On `bookends-complete-stop-broadcast`, stop the broadcast in Control Center if it has not already reached its one-minute cutoff. Preserve the raw `broadcast/samples.jsonl`, native movie, UUID, original PTS and `phone.jsonl`. If simultaneous capture fails, reconcile the original WDA start or UUID before another attempt. An additional, explicitly started run without `--native` or `--one-workshop-push` records only the ReplayKit stream and the helper log. That mode measures source-clock transfer alone. Apple documents capture availability constraints when another recorder is active. [Apple recorder availability](https://developer.apple.com/documentation/replaykit/rpscreenrecorder/isavailable)
 
 ## Evaluate the evidence
 
