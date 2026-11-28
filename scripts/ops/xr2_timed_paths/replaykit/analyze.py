@@ -70,6 +70,7 @@ def fit_source(samples,phone_log):
         raise ValueError('reused helper frame code')
     fit,held=[],[]
     reversals = {}
+    bookend_offsets = []
     for window in windows:
         reversals[window['role']] = 0
         block=[]
@@ -93,7 +94,9 @@ def fit_source(samples,phone_log):
         if len(block)<8:
             raise ValueError('insufficient observed adjacent source marker transitions in '+window['role'])
         n=len(block)
-        fit.extend(block[:n//3]+block[2*n//3:])
+        outside = block[:n//3]+block[2*n//3:]
+        bookend_offsets.append(float(np.median([t-pts for pts,t,_ in outside])))
+        fit.extend(outside)
         held.extend(block[n//3:2*n//3])
     origin=fit[0][0]
     x=np.asarray([a-origin for a,_,_ in fit])
@@ -106,6 +109,8 @@ def fit_source(samples,phone_log):
     return dict(helper_run=run,fit_transitions=len(fit),heldout_transitions=len(held),
                 pts_origin_s=origin,phone_origin_s=base,rate=float(rate),
                 heldout_max_ms=float(errors.max()*1000),heldout_median_ms=float(np.median(errors)*1000),
+                unit_rate_cross_bookend_max_ms=1000*max(abs((t-pts)-offset)
+                    for pts,t,_ in held for offset in bookend_offsets),
                 marker_reversals=reversals,helper_sha256=digest(phone_log)),windows
 
 

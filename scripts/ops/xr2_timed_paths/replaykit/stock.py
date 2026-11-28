@@ -63,7 +63,21 @@ def regions_from_matches(rows, samples, pts, bookends, marker_groups, source, na
     return transitions, regions
 
 
-def measured_game(folder, max_time_us):
+def _native_cross_bookend_error_ms(blocks):
+    offsets, withheld = [], []
+    for block in blocks:
+        # A code may remain visible for several refreshes. Compare its first observed frame.
+        first = {}
+        for _,pts,code,shown,_ in block:
+            first.setdefault(code, shown-pts)
+        values = list(first.values())
+        middle, last = len(values)//3, 2*len(values)//3
+        offsets.append(float(np.median(values[:middle]+values[last:])))
+        withheld.extend(values[middle:last])
+    return 1000*max(abs(v-offset) for v in withheld for offset in offsets)
+
+
+def measured_game(folder, max_time_us, *, use_delayed=False):
     original = load(folder/'export.json')
     movie = folder/'native.mp4'
     if (uuid.UUID(original['uuid']) != uuid.UUID(load(folder/'recording.json')['uuid'])
@@ -71,11 +85,24 @@ def measured_game(folder, max_time_us):
         raise ValueError('original native recording export, UUID or content differs')
     native, (saved_pts, groups, opening, closing, _) = fit_bookends(folder, max_time_us)
     raw = folder/'broadcast'/'samples.jsonl'
-    samples, stream = read_samples(raw)
+    if use_delayed:
+        from .compare_reads import stable_delayed_samples
+        samples, stream = stable_delayed_samples(folder/'broadcast')
+    else:
+        samples, stream = read_samples(raw)
     source, windows = fit_source(samples, folder/'phone.jsonl')
     model = native['marker_fit']
     if source['helper_run'] != native['run'] or source['helper_sha256'] != native['marker_sha256']:
         raise ValueError('same-recording helper identity failed')
+    if use_delayed:
+        # A smooth affine fit through a one-refresh phase change can pass both
+        # short holdouts while misdating the game. Cross-predict the reserved
+        # markers with each independently measured bookend offset as well.
+        model['unit_rate_cross_bookend_max_ms'] = _native_cross_bookend_error_ms((opening,closing))
+        source['heldout_max_ms'] = max(source['heldout_max_ms'],source['unit_rate_cross_bookend_max_ms'])
+        model['heldout_max_absolute_ms'] = max(model['heldout_max_absolute_ms'],model['unit_rate_cross_bookend_max_ms'])
+        if model['heldout_max_absolute_ms']*1000>max_time_us:
+            raise ValueError('native time offset did not transfer between the two marker periods')
     reason = source_clock_failure(source, max_time_us)
     if reason:
         raise ValueError(reason)
@@ -99,7 +126,7 @@ def measured_game(folder, max_time_us):
                 regions=regions, method='ReplayKit source PTS and unique adjacent native game frames')
 
 
-def qualify_diagnostic(folder):
+def qualify_diagnostic(folder, *, use_delayed=False):
     """Positive control for starting a campaign, independent of later training admission."""
     uid = uuid.UUID(load(folder/'recording.json')['uuid'])
     intent, response = load(folder/'push-intent.json'), load(folder/'push-response.json')
@@ -108,7 +135,7 @@ def qualify_diagnostic(folder):
             or intent['gesture'].get('transport') != 'wda_perform_trick_gestures'
             or intent['scene']['park'].get('park') != 'Workshop'):
         raise ValueError('separate moving diagnostic lacks an acknowledged same-recording Workshop push')
-    result = measured_game(folder, 5000)
+    result = measured_game(folder, 5000, use_delayed=use_delayed)
     return dict(recording_uuid=str(uid), stream=result['stream']['stream'],
                 moving_transitions=len(result['game_transitions']), supported_spans=len(result['regions']))
 

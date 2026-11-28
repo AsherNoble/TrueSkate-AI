@@ -9,6 +9,7 @@ import uuid
 import numpy as np
 
 from .analyze import decode_cells, fit_source, read_samples, source_clock_failure
+from ..acquisition_clock import digest
 from ..workshop_bookends import lifecycle_windows
 
 
@@ -49,7 +50,7 @@ def _outcomes(samples, present, windows):
     return by_phase
 
 
-def compare(folder, phone_log):
+def _read_pairs(folder):
     main, side = folder/'samples.jsonl',folder/'read-pairs.jsonl'
     records, pairs = _jsonl(main),_jsonl(side)
     early, receipt = read_samples(main)
@@ -141,6 +142,25 @@ def compare(folder, phone_log):
     report['original_pts_gaps_over_25ms'] = int(np.sum(delta>.025))
     if report['side_packets_missing_after_send']<0:
         raise ValueError('more distinct paired datagrams than reported sent')
+    return report, early, paired_early, late, observations
+
+
+def stable_delayed_samples(folder):
+    """On-time, unchanged-generation snapshots; original callback sequence/PTS preserve every hole."""
+    report, early, paired_early, late, observations = _read_pairs(folder)
+    stable = {row['sequence'] for row in observations if row['delayed_surface'] is not None
+              and row['delayed_surface'][1] == row['delayed_surface'][2]}
+    samples = [row for row in late if row['seq'] in stable]
+    receipt = dict(report['original_stream'], delayed_sidecar_sha256=digest(folder/'read-pairs.jsonl'),
+                   original_samples=len(early), stable_delayed_samples=len(samples),
+                   source_method='within-callback delayed read', target_delay_ms=report['target_ms'])
+    return samples, receipt
+
+
+def compare(folder, phone_log):
+    report, early, paired_early, late, observations = _read_pairs(folder)
+    expected_stream = uuid.UUID(report['original_stream']['stream'])
+    source = {row['seq']:row for row in early}
     if phone_log is not None:
         logs=[json.loads(line) for line in phone_log.read_text().splitlines()]
         if not logs: raise ValueError('empty helper log')
