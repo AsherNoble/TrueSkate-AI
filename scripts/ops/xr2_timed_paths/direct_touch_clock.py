@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from .acquisition_clock import load
-from .analyze import analyze_trace, phone_contacts, PHONE_XY_TOLERANCE
+from .analyze import analyze_trace, completed, contacts, phone_contacts, PHONE_XY_TOLERANCE
 from .clock_envelope import read_lines
 from .export_game_labels import source_contacts
 
@@ -20,8 +20,21 @@ def match_contacts(folder):
     plan = load(folder / 'plan.json')
     if plan.get('target') != 'standalone-touch-receiver':
         raise ValueError('expected a signed-helper timed capture')
-    actual = source_contacts(load(folder / 'receipts.json'), plan)
-    observations = {r['id']: r for r in analyze_trace(folder)['observations']}
+    ledger = load(folder / 'receipts.json')
+    checked = analyze_trace(folder)
+    if not checked['usb_matches_schedule']:
+        raise ValueError('scheduled path differs from USB reports')
+    observations = {r['id']: r for r in checked['observations']}
+    if plan.get('version') == 1 and 'scheduled_knots' in plan and 'trajectory_version' not in ledger['summary']:
+        # This archived 60 Hz schedule predates raw lift reporting. The analysis
+        # above checks its actually completed positions and all press/lift times.
+        actual = contacts(completed(ledger['execution_receipts']))
+        for contact, gesture in zip(actual, sorted(plan['gestures'], key=lambda g: (g['onset_ms'], g['finger'])), strict=True):
+            if contact['finger'] != gesture['finger']:
+                raise ValueError('legacy finger order differs from schedule')
+            contact['gesture'] = gesture
+    else:
+        actual = source_contacts(ledger, plan)
     phone = phone_contacts(read_lines(folder / 'phone.jsonl'), {})
     matched = []
     excluded = Counter()
