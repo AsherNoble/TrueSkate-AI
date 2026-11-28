@@ -190,9 +190,7 @@ def _read_scenes(folder, uid, run):
     return result
 
 
-def game_scope(folder, uid, run, pts, model, found):
-    """Prove an interval between independently observed game frames in the native movie."""
-    from .clock_envelope import fit, phone_exchanges
+def _foreground_interval(folder, uid, run):
     scenes={r['phase']:r for r in load(folder/'pip-scenes.json')}
     foreground=load(folder/'pip-game-foreground.json')
     polls=foreground['samples']
@@ -204,6 +202,34 @@ def game_scope(folder, uid, run, pts, model, found):
     times.append(scenes['game-end']['host_begin_s'])
     if not np.isfinite(times).all() or min(np.diff(times))<0 or max(np.diff(times))>2.6:
         raise ValueError('discontinuous game foreground observation')
+    return scenes,times,len(polls)
+
+
+def visual_game_scope(folder, uid, run, pts, found):
+    """Original native pixels and WDA foreground confirm the scene without supplying a presentation clock."""
+    _,_,count=_foreground_interval(folder,uid,run)
+    matched={}
+    for role in ('game','game-end'):
+        frames=[r['frame'] for r in found if r['anchor_mae'].get(role,math.inf)<=4]
+        if not frames or frames[-1]-frames[0]+1!=len(frames):
+            raise ValueError('missing or temporally ambiguous visual game anchor '+role)
+        matched[role]=frames[-1] if role=='game' else frames[0]
+    first,last=matched['game']+1,matched['game-end']-1
+    if first+2>last: raise ValueError('game screenshots do not bound distinct native frames')
+    inside=[r for r in found if first<=r['frame']<=last]
+    edges=[r for old,r in zip(inside,inside[1:]) if r['frame']==old['frame']+1 and
+           r['pts_s']-old['pts_s']<=.025 and r['frame_id']>old['frame_id']]
+    return dict(first_frame=first,last_frame=last,anchors=matched,foreground_checks=count,
+                duration_s=float(pts[last]-pts[first]),visible_frames=len(inside),
+                unique_codes=len({r['frame_id'] for r in inside}),adjacent_advances=len(edges),
+                advancing_thirds=sorted({min(2,3*(r['frame']-first)//(last-first+1)) for r in edges}),
+                longest_continuous_hold=_longest_visible_hold(inside))
+
+
+def game_scope(folder, uid, run, pts, model, found):
+    """Also require agreement with both screenshot request times on the independent native/phone clock."""
+    from .clock_envelope import fit, phone_exchanges
+    scenes,times,count=_foreground_interval(folder,uid,run)
     clock_path=folder/'phone-clock.jsonl'
     raw=[json.loads(l) for l in clock_path.read_text().splitlines()]
     if (any(r.get('run')!=run for r in raw) or
@@ -226,7 +252,7 @@ def game_scope(folder, uid, run, pts, model, found):
                           (phone-pad>=clock.support[0])&(phone+pad<=clock.support[1])&
                           (np.arange(len(pts))>anchors['game'])&(np.arange(len(pts))<anchors['game-end']))
     if len(frames)<3: raise ValueError('no verified foreground game interval')
-    return dict(first_frame=int(frames[0]),last_frame=int(frames[-1]),anchors=anchors,foreground_checks=len(polls),
+    return dict(first_frame=int(frames[0]),last_frame=int(frames[-1]),anchors=anchors,foreground_checks=count,
                 duration_s=float(pts[frames[-1]]-pts[frames[0]]))
 
 

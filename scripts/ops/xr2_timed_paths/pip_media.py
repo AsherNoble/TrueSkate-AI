@@ -8,7 +8,7 @@ import numpy as np
 from .acquisition_clock import digest, load, phone_log
 from .game_witness import fit_bookends
 from .pip_clock import (_anchor_images, _button_proof, _read_scenes, _scan_movie, _validated_timeline,
-                        decode_marker, game_scope)
+                        decode_marker, game_scope, visual_game_scope)
 
 
 def verify_asset(path, identity):
@@ -134,6 +134,7 @@ def analyze(folder):
             raise ValueError('missing one or both foreground media marker observations')
         found,_=_scan_movie(folder,pts,_anchor_images(folder,scenes))
         out['decoded_frames']=len(found)
+        out['visually_bracketed_game']=visual_game_scope(folder,uid,run,pts,found)
         native,(saved,_,opening,closing,_)=fit_bookends(folder,5000,top_fraction=.72)
         if uuid.UUID(native['recording_uuid'])!=uid or not np.array_equal(saved,pts):
             raise ValueError('main Metal movie identity differs')

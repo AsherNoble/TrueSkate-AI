@@ -52,6 +52,7 @@ def test_signed_finite_playback_media_clock_on_observed_game_interior(movie):
     assert result['status']=='coded video advanced over verified gameplay',result['reasons']
     assert result['training_admission'] is False
     assert result['verified_game_interval']['anchors']=={'game':28,'game-end':132}
+    assert result['visually_bracketed_game']['advancing_thirds']==[0,1,2]
     game=result['phases']['game']
     assert game['advancing_thirds']==[0,1,2] and game['adjacent_advances']>80
     assert game['max_abs_native_minus_schedule_ms']<.001 and game['max_anchor_spread_ms']<.03
@@ -66,6 +67,16 @@ def test_asset_identity_and_no_write_mode_are_required(movie,tmp_path):
     save(tmp_path/'push-intent.json',{})
     report=media.analyze(tmp_path)
     assert not report['training_admission'] and 'zero game' in str(report['reasons'])
+
+
+def test_movie_can_show_real_gameplay_when_native_bookend_timing_fails(movie,monkeypatch):
+    def reject(*args,**kwargs):
+        raise ValueError('independent bookend clock failed')
+    monkeypatch.setattr(media,'fit_bookends',reject)
+    report=media.analyze(movie)
+    assert report['visually_bracketed_game']['adjacent_advances']>80
+    assert report['status']=='unqualified' and not report['training_admission']
+    assert report['reasons']==['independent bookend clock failed']
 
 
 def test_media_holds_and_frame_reversals_are_measured_inside_given_game_scope():
