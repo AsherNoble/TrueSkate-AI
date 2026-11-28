@@ -72,14 +72,17 @@ class Bookends:
         if valid<8:
             raise RuntimeError('insufficient authenticated phone clock exchanges at '+stage)
 
-    def prepare(self):
+    def prepare(self, *, pip_clock=False):
         http(self.base+'/wda/apps/terminate',{'bundleId':self.helper})
-        self._launch_marker()
+        self._launch_marker(pip_clock=pip_clock)
 
-    def _launch_marker(self):
+    def _launch_marker(self, *, pip_clock=False):
         self.launched = True
+        arguments = ['--timeline-run', self.run, '--timeline-token', self.token, '--timeline-metal']
+        if pip_clock:
+            arguments.append('--timeline-pip-clock')
         http(self.base+'/wda/apps/launch',{'bundleId':self.helper,'shouldWaitForQuiescence':False,
-             'arguments':['--timeline-run',self.run,'--timeline-token',self.token,'--timeline-metal']})
+             'arguments':arguments})
         wait_for_foreground(self.foreground,self.helper)
         self.probes('opening')
 

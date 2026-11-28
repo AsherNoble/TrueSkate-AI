@@ -4,6 +4,9 @@
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
 #import "TimelineClock.h"
+#if TIMELINE_PIP_CLOCK
+#import "PipClock.h"
+#endif
 #if TIMELINE_BROADCAST_PICKER
 #import <ReplayKit/ReplayKit.h>
 #endif
@@ -258,6 +261,10 @@ static NSString *phaseName(UITouchPhase p) {
 @property(nonatomic,strong) TimelineView *receiver;
 @property(nonatomic) BOOL presentsBroadcastPicker;
 @property(nonatomic) BOOL timelineActive;
+#if TIMELINE_PIP_CLOCK
+@property(nonatomic,strong) PipClock *pipClock;
+@property(nonatomic) BOOL pipWasBackgrounded;
+#endif
 #if TIMELINE_BROADCAST_PICKER
 @property(nonatomic,copy) NSString *pickerNonce;
 @property(nonatomic,copy) NSString *pendingRun;
@@ -342,6 +349,13 @@ static NSString *phaseName(UITouchPhase p) {
         }];
     }
     vc.view=self.receiver; self.window.rootViewController=vc; [self.window makeKeyAndVisible];
+#if TIMELINE_PIP_CLOCK
+    if (self.receiver.log && [NSProcessInfo.processInfo.arguments containsObject:@"--timeline-pip-clock"]) {
+        TimelineLog *log=self.receiver.log;
+        self.pipClock=[[PipClock alloc] initWithParent:vc log:^(NSDictionary *row){ [log row:row]; }];
+        [self.pipClock start];
+    }
+#endif
 }
 
 #if TIMELINE_BROADCAST_PICKER
@@ -365,9 +379,15 @@ static NSString *phaseName(UITouchPhase p) {
 #endif
 
 - (void)applicationDidEnterBackground:(UIApplication *)app {
+#if TIMELINE_PIP_CLOCK
+    if (self.pipClock) self.pipWasBackgrounded=YES;
+#endif
     if (self.presentsBroadcastPicker) app.idleTimerDisabled=NO;
 }
 - (void)applicationDidBecomeActive:(UIApplication *)app {
+#if TIMELINE_PIP_CLOCK
+    if (self.pipWasBackgrounded) [self.pipClock stop];
+#endif
     [self configureForeground:app];
 }
 

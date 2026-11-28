@@ -28,6 +28,9 @@ def push_once(args,phone,recording,expires,expired,event):
     scene_args = SimpleNamespace(out=args.out,park='Workshop',park_reference=args.one_workshop_push,
                                  deck=None,deck_reference=None)
     proof = verify_dispatched_scene(scene_args,phone,min(time.monotonic()+4,expires-10),event)
+    if getattr(args, 'method', None) == 'pip-metal':
+        from xr2_timed_paths.pip_probe import verify_push_clear
+        proof['pip'] = verify_push_clear(args.out/'before-dispatch.png', gesture)
     active = http(phone+'/wda/video',timeout=2)['value']
     if (not active or uuid.UUID(active['uuid']) != uuid.UUID(recording['uuid'])
             or http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME
@@ -54,7 +57,8 @@ def probe(args, rsd, event):
     phone = 'http://'+args.phone_ip+':8100'
     service = service_for(args, rsd)
     instruments = args.method == 'instruments'
-    if not instruments:
+    pip = args.method == 'pip-metal'
+    if args.method == 'xctest':
         check_route(phone)
     if (http(phone+'/wda/locked')['value']
             or http(phone+'/wda/activeAppInfo')['value']['bundleId'] != GAME
@@ -69,37 +73,44 @@ def probe(args, rsd, event):
     save(out/'marker-intent.json',dict(run=marks.run,helper=marks.helper))
     recording = None
     try:
-        marks.prepare()
+        if pip:
+            marks.prepare(pip_clock=True)
+        else:
+            marks.prepare()
         start = time.monotonic()
         save(out/'start-intent.json',dict(monotonic_s=start,attachment_directory=args.attachment_directory))
-        recording = start_recording(phone,60,event,'screenshot-width-probe')
+        recording = start_recording(phone,60,event,'pip-clock' if pip else 'screenshot-width-probe')
         save(out/'recording.json',recording)
         expires = start+45
         with recorder_deadline(out,phone,expires,event) as expired:
-            shots = (InstrumentsWitnesses(args,rsd,recording['uuid'],marks.run) if instruments
-                     else Witnesses(out,recording['uuid'],marks.run))
-            for phase,bundle in (('opening',marks.helper),('game',GAME),('closing',marks.helper)):
-                if expired.is_set() or args.pause_file.exists() or recording.get('recovered_start'):
-                    raise RuntimeError('recording stopped or operator pause')
-                if phase == 'game':
-                    marks.opening()
-                    if args.one_workshop_push:
-                        push_once(args,phone,recording,expires,expired,event)
-                elif phase == 'closing':
-                    marks.closing()
-                shots.collect(phone,phase,bundle)
-                timing = shots.timing(5000)
-                save(out/'screenshot-call-widths.json',timing)
-                # Exceptionally short calls can complete a whole burst between two native
-                # refreshes. Sample two more bursts during this same coast only if useful.
-                if phase=='game' and args.one_workshop_push and timing['game']['pairs_within_twice_budget']:
-                    for _ in range(2):
-                        if expired.is_set() or args.pause_file.exists() or time.monotonic() >= expires-20:
-                            break
-                        shots.collect(phone,phase,bundle)
-                        save(out/'screenshot-call-widths.json',shots.timing(5000))
-            if expired.is_set():
-                raise RuntimeError('screenshot feasibility recording expired')
+            if pip:
+                from xr2_timed_paths.pip_probe import capture_phases
+                capture_phases(args,phone,marks,recording,expires,expired,event,push_once)
+            else:
+                shots = (InstrumentsWitnesses(args,rsd,recording['uuid'],marks.run) if instruments
+                         else Witnesses(out,recording['uuid'],marks.run))
+                for phase,bundle in (('opening',marks.helper),('game',GAME),('closing',marks.helper)):
+                    if expired.is_set() or args.pause_file.exists() or recording.get('recovered_start'):
+                        raise RuntimeError('recording stopped or operator pause')
+                    if phase == 'game':
+                        marks.opening()
+                        if args.one_workshop_push:
+                            push_once(args,phone,recording,expires,expired,event)
+                    elif phase == 'closing':
+                        marks.closing()
+                    shots.collect(phone,phase,bundle)
+                    timing = shots.timing(5000)
+                    save(out/'screenshot-call-widths.json',timing)
+                    # Exceptionally short calls can complete a whole burst between two native
+                    # refreshes. Sample two more bursts during this same coast only if useful.
+                    if phase=='game' and args.one_workshop_push and timing['game']['pairs_within_twice_budget']:
+                        for _ in range(2):
+                            if expired.is_set() or args.pause_file.exists() or time.monotonic() >= expires-20:
+                                break
+                            shots.collect(phone,phase,bundle)
+                            save(out/'screenshot-call-widths.json',shots.timing(5000))
+                if expired.is_set():
+                    raise RuntimeError('screenshot feasibility recording expired')
     finally:
         try:
             if marks.launched:
@@ -116,10 +127,13 @@ def probe(args, rsd, event):
         if exc.name not in ('av','cv2'):
             raise
         return dict(status='captured; offline decoder required',method=args.method,
-                    missing_module=exc.name,device_call_timing_ms=shots.timing(5000),**motion_evidence(out))
+                    missing_module=exc.name,**({} if pip else dict(device_call_timing_ms=shots.timing(5000))),**motion_evidence(out))
 
 
 def analyze(out,method):
+    if method == 'pip-metal':
+        from xr2_timed_paths.pip_clock import analyze as analyze_pip
+        return analyze_pip(out, feasibility=not (out/'push-response.json').exists())
     try:
         verification = compare(out) if method=='instruments' else verify_game(out,5000)
         status = 'diagnostic only' if method=='instruments' else 'matched held-out game intervals'
@@ -133,7 +147,7 @@ def analyze(out,method):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--out',type=Path,required=True)
-    p.add_argument('--method',choices=('instruments','xctest'),default='instruments',
+    p.add_argument('--method',choices=('instruments','xctest','pip-metal'),default='instruments',
                    help='the developer service works with the existing WDA runner')
     p.add_argument('--analyze-only',action='store_true',help='verify saved native frames offline')
     p.add_argument('--phone-ip')
@@ -145,7 +159,7 @@ def main():
     p.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
     p.add_argument('--marker-helper')
     p.add_argument('--one-workshop-push',type=Path,metavar='VERIFIED_PARK_REFERENCE',
-                   help='XCTest only: one reference-guarded 130 ms WDA push before the game screenshots')
+                   help='one reference-guarded 130 ms WDA push for an XCTest or PiP diagnostic')
     p.add_argument('--pause-file',type=Path)
     p.add_argument('--ffprobe',default=shutil.which('ffprobe') or '/usr/local/bin/ffprobe')
     args = p.parse_args()
@@ -158,8 +172,8 @@ def main():
         return
     if not args.phone_ip or not args.tunnel_python or not args.marker_helper:
         p.error('capture requires --phone-ip, --tunnel-python and --marker-helper')
-    if args.one_workshop_push and (args.method!='xctest' or not args.one_workshop_push.is_file()):
-        p.error('single push needs --method xctest and an existing verified Workshop reference')
+    if args.one_workshop_push and (args.method not in ('xctest','pip-metal') or not args.one_workshop_push.is_file()):
+        p.error('single push needs a supported method and an existing verified Workshop reference')
     args.pause_file = args.pause_file or args.out.parent/'PAUSE'
     state = subprocess.check_output(['launchctl','print','system/com.trueskate.remotexpc-tunnel'],text=True)
     if 'state = running' not in state or args.pause_file.exists():
