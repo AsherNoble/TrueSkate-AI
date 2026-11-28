@@ -15,6 +15,7 @@ from collect_timed_pico_capture import (cleanup_step, finish_recording, recorder
 from probe_xr2_frame_witness import push_once
 from record_pico_kickflips import GAME, http
 from xr2_timed_paths.replaykit.live import launch_marker_picker, picker_session, source_deadline, wait_for_broadcast
+from xr2_timed_paths.replaykit.game_coast import record_coast
 from xr2_timed_paths.replaykit.marker_liveness import wait_for_live_markers
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.replaykit.start_broadcast import start_on_verified_sheet
@@ -119,7 +120,7 @@ def capture(args,rsd,event,*,active_broadcast=None,picker_nonce=None):
                     capture_until=min(capture_until,source_limit)
                     # Scheduled marker/game waits take 7.55 s. A guarded push
                     # also requires 10 s left after the opening game transition.
-                    if capture_until-start < (12 if args.one_workshop_push else 8):
+                    if capture_until-start < (12 if args.one_workshop_push else 8) + getattr(args,'game_coast_seconds',4)-4:
                         raise RuntimeError('broadcast has insufficient time for the scheduled diagnostic')
                 if args.pause_file.exists() or receiver.poll() is not None:
                     raise RuntimeError('broadcast ended or operator paused before native start')
@@ -138,12 +139,10 @@ def capture(args,rsd,event,*,active_broadcast=None,picker_nonce=None):
                 time.sleep(1)
                 marks.opening()
                 if args.one_workshop_push:
+                    if time.monotonic()+getattr(args,'game_coast_seconds',4)+8 >= capture_until:
+                        raise RuntimeError('insufficient time for one guarded push, coast and closing markers')
                     push_once(args,phone,recording,capture_until,expired,event)
-                for _ in range(8):
-                    if (args.pause_file.exists() or receiver.poll() is not None
-                            or http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId']!=GAME):
-                        raise RuntimeError('game lost foreground, broadcast ended or operator paused')
-                    time.sleep(.5)
+                record_coast(args,phone,marks,recording,receiver,capture_until)
                 marks.closing()
                 time.sleep(1)
                 if args.native and expired.is_set():
@@ -183,6 +182,8 @@ if __name__=='__main__':
     p.add_argument('--defer-control',action='store_true',help='open a fresh control connection after broadcast consent')
     p.add_argument('--operator-wait',type=operator_wait_seconds,default=90,help='seconds to wait for consent before acquisition (1–1800)')
     p.add_argument('--one-workshop-push',type=Path,help='one existing reference-guarded WDA stroke; needs --native')
+    p.add_argument('--game-coast-seconds',type=int,choices=range(4,21),default=4,metavar='4..20',
+                   help='bounded foreground-game observation after the optional push')
     p.add_argument('--ffprobe',default=shutil.which('ffprobe') or '/usr/local/bin/ffprobe')
     args=p.parse_args()
     if args.start_broadcast and not args.in_app_picker:
