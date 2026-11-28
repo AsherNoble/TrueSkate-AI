@@ -22,6 +22,10 @@ RULE = re.compile(
     r'\(class (0x[0-9a-f]+)\) \(subclass (0x[0-9a-f]+)\) '
     r'\(code (0x[0-9a-f]+)\) \(event-type ([a-z0-9_]+)\)', re.I)
 GAME_NAMES = {b'true skate', b'trueskate'}
+HELPER_NAME = b'touchtimeline'
+TRACE_LOST_EVENTS = 0x07020008
+TRACE_NEW_THREAD = 0x07000004
+TRACE_END_THREAD = 0x0700000c
 
 
 def instrument_codes(rule_directory):
@@ -51,9 +55,14 @@ def header_bounds(data):
 
 
 class ScopedTrace:
-    def __init__(self, file, codes):
+    def __init__(self, file, codes, *, helper=False, on_ready=None):
         self.file = file
         self.codes = codes
+        self.helper = helper
+        self.on_ready = on_ready
+        self.pids = {}
+        self.helper_threads = set()
+        self.lost_records = 0
         self.game_threads = set()
         self.saw_header = False
         self.kept = 0
@@ -65,13 +74,20 @@ class ScopedTrace:
             header = bytearray(data[:end])
             for i in range(count):
                 offset = THREAD_MAP_OFFSET + THREAD.size * i
-                tid, _, name = THREAD.unpack_from(header, offset)
-                if name.partition(b'\0')[0].lower() in GAME_NAMES:
+                tid, pid, name = THREAD.unpack_from(header, offset)
+                name = name.partition(b"\0")[0].lower()
+                if name in GAME_NAMES:
                     self.game_threads.add(tid)
+                    self.pids[pid] = self.game_threads
+                elif self.helper and name == HELPER_NAME:
+                    self.helper_threads.add(tid)
+                    self.pids[pid] = self.helper_threads
                 else:
                     header[offset:offset + THREAD.size] = bytes(THREAD.size)
             self.file.write(header)
             self.saw_header = True
+            if self.on_ready:
+                self.on_ready(self)
             data = data[end:]
         if len(data) % EVENT.size:
             raise ValueError('misaligned ktrace records')
@@ -79,7 +95,19 @@ class ScopedTrace:
         for offset in range(0, len(data), EVENT.size):
             event = EVENT.unpack_from(data, offset)
             raw_id = event[6] & ~3
-            if raw_id in self.codes and (raw_id >> 16 != CA_CLASS or event[5] in self.game_threads):
+            scoped = event[5] in self.game_threads or event[5] in self.helper_threads
+            keep = raw_id in self.codes and (raw_id >> 16 != CA_CLASS or scoped)
+            if raw_id == TRACE_LOST_EVENTS:
+                self.lost_records += 1
+                keep = True
+            elif raw_id == TRACE_NEW_THREAD and event[2] in self.pids:
+                self.pids[event[2]].add(event[1])
+                keep = True
+            elif raw_id == TRACE_END_THREAD and (event[1] in self.game_threads or event[1] in self.helper_threads):
+                self.game_threads.discard(event[1])
+                self.helper_threads.discard(event[1])
+                keep = True
+            if keep:
                 retained.extend(data[offset:offset + EVENT.size])
                 self.kept += 1
             else:
@@ -98,32 +126,57 @@ def media_seconds(bits):
 
 def decode(raw, codes, before, after):
     """Both clocks are retained. A callback time alone cannot identify movie pixels."""
-    _, start = header_bounds(raw)
+    count, start = header_bounds(raw)
+    threads, pids = {}, {}
+    for i in range(count):
+        tid, pid, name = THREAD.unpack_from(raw, THREAD_MAP_OFFSET+i*THREAD.size)
+        name = name.partition(b'\0')[0].lower()
+        if name in GAME_NAMES or name == HELPER_NAME:
+            owner = 'game' if name in GAME_NAMES else 'helper'
+            threads[tid] = pids[pid] = owner
     if ((before['numer'], before['denom']) != (after['numer'], after['denom'])
             or min(before['numer'], before['denom']) <= 0
             or after['mach_absolute_time'] <= before['mach_absolute_time']):
         raise ValueError('discontinuous device Mach clock')
     tick = before['numer'] / before['denom'] / 1e9
     counts = Counter()
-    glass, presented, surfaces, composited = [], [], {}, []
+    glass, presented, helper_presented, surfaces, composited, requests = [], [], [], {}, [], []
+    layer_events = {'IOMFB_V2_SWAP_PROGRAM_RGBLAYER0': 'rgb0', 'IOMFB_V2_SWAP_PROGRAM_RGBLAYER1': 'rgb1',
+                    'IOMFB_V2_SWAP_PROGRAM_YUVLAYER': 'yuv'}
     for stamp, a, b, c, d, thread, raw_id, _, _ in EVENT.iter_unpack(raw[start:]):
-        name = codes[raw_id & ~3]
+        event_id = raw_id & ~3
+        if event_id == TRACE_NEW_THREAD and b in pids:
+            threads[a] = pids[b]
+            continue
+        if event_id == TRACE_END_THREAD:
+            threads.pop(a, None)
+            continue
+        if event_id == TRACE_LOST_EVENTS:
+            counts['TRACE_LOST_EVENTS'] += 1
+            continue
+        name = codes[event_id]
         counts[name] += 1
         if name in ('IOMFB_V2_SWAP_ON_GLASS', 'IOMFB_V2_SWAP_REPEAT'):
             glass.append(dict(trace_ticks=stamp, payload_ticks=(c & 0xffffffff) << 32 | (d & 0xffffffff),
                               swap_id=a, repeat=name.endswith('_REPEAT')))
-        elif name == 'IOMFB_V2_SWAP_PROGRAM_RGBLAYER0':
-            surfaces.setdefault(a, set()).add(b)
+        elif name in layer_events:
+            surfaces.setdefault(a, {}).setdefault(layer_events[name], set()).add(b)
+        elif name == 'CA_METAL_PRESENT_REQUEST':
+            requests.append(dict(trace_ticks=stamp, surface_id=a, requested_time_bits=b, delay_bits=c,
+                                 owner=threads.get(thread)))
         elif name == 'CA_METAL_LAYER_COMPOSITED':
-            composited.append(dict(trace_ticks=stamp, surface_id=a, arg2=b, arg3=c))
+            composited.append(dict(trace_ticks=stamp, surface_id=a, arg2=b, arg3=c, owner=threads.get(thread)))
         elif name == 'CA_CLIENT_METAL_PRESENTED_HANDLER' and a:
             seconds = media_seconds(c)
-            if b == 2 and math.isfinite(seconds) and seconds > 0:
-                presented.append(dict(trace_ticks=stamp, drawable_id=a, at_time_s=seconds,
+            owner = threads.get(thread)
+            if b == 2 and math.isfinite(seconds) and seconds > 0 and owner:
+                target = presented if owner == 'game' else helper_presented
+                target.append(dict(trace_ticks=stamp, drawable_id=a, at_time_s=seconds,
                                       status=b, thread=thread))
     for row in glass:
-        actual = surfaces.get(row['swap_id'], set())
-        row['layer0_surface_id'] = next(iter(actual)) if len(actual) == 1 else None
+        actual = surfaces.get(row['swap_id'], {})
+        row['layers'] = {k: next(iter(ids)) for k, ids in actual.items() if len(ids) == 1}
+        row['layer0_surface_id'] = row['layers'].get('rgb0')
 
     # Pair reported drawable presentation to the independently timed kernel event. Reject
     # duplicated or ambiguous pairing. The payload can use a different (continuous) clock.
@@ -149,6 +202,6 @@ def decode(raw, codes, before, after):
     offsets = [r['payload_ticks'] * tick - r['at_time_s'] for r in pairs]
     offset = median(offsets[::2]) if len(offsets) >= 4 else None
     return dict(schema='xr2-game-display-events-v1', training_admission=False, event_counts=dict(counts),
-                timebase_before=before, timebase_after=after, on_glass=glass, game_presented=presented,
-                composited=composited, pairs=pairs, payload_minus_game_clock_s=offset,
+                timebase_before=before, timebase_after=after, on_glass=glass, game_presented=presented, helper_presented=helper_presented,
+                composited=composited, present_requests=requests, pairs=pairs, payload_minus_game_clock_s=offset,
                 heldout_max_residual_ms=max(abs(v-offset) * 1000 for v in offsets[1::2]) if offset is not None else None)

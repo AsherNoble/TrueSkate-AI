@@ -83,3 +83,41 @@ def test_ownership_and_native_triggers(tmp_path):
     (tmp_path/'PAUSE').touch()
     with pytest.raises(RuntimeError, match='paused or stopped'):
         asyncio.run(dvt_display.owned_coast(run))
+
+
+def test_helper_opt_in_dynamic_thread_and_loss():
+    h = bytearray(header())
+    ev.THREAD.pack_into(h, 320, 200, 6, b'TouchTimeline')
+    callbacks = []
+    out = io.BytesIO()
+    sink = ev.ScopedTrace(out, CODES, helper=True,
+                          on_ready=lambda trace: callbacks.append((len(trace.game_threads), len(trace.helper_threads))))
+    sink.write(h)
+    sink.write(record(100, ev.TRACE_NEW_THREAD, 201, 6))
+    own = record(100000010, HANDLER, 3, 2, seconds(.1), thread=201)
+    sink.write(own)
+    sink.write(record(100000011, ev.TRACE_END_THREAD, 201, 0))
+    sink.write(own)
+    sink.write(record(100000012, ev.TRACE_LOST_EVENTS, 0, 0))
+    result = ev.decode(out.getvalue(), CODES, BEFORE, AFTER)
+    assert callbacks == [(1, 1)]
+    assert len(result['helper_presented']) == 1 and not result['game_presented']
+    assert result['event_counts']['TRACE_LOST_EVENTS'] == sink.lost_records == 1
+    assert sink.omitted == 1
+
+    game_only = io.BytesIO()
+    second = ev.ScopedTrace(game_only, CODES)
+    second.write(h)
+    second.write(record(100000010, HANDLER, 3, 2, seconds(.1), thread=200))
+    assert second.kept == 0 and b'TouchTimeline' not in game_only.getvalue()
+
+
+def test_switch_handshake_atomic_and_uuid_bound(tmp_path):
+    from xr2_timed_paths.frame_witness.dvt_transition import save_ready
+    path = tmp_path/'observer-ready.json'
+    ready = dict(recording_uuid='12345678-0000-4000-8000-000000000001', trace_started_host_s=1000)
+    save_ready(path, ready)
+    assert json.loads(path.read_text()) == ready
+    assert not path.with_suffix('.pending').exists()
+    with pytest.raises(FileExistsError):
+        save_ready(path, {'recording_uuid':'different'})

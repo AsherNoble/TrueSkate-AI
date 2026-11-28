@@ -1,0 +1,118 @@
+"""Observe one recorder-owned, zero-gesture helper/game transition using Apple Instruments."""
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+import time
+from uuid import UUID
+
+if __package__:
+    from . import display_events as events, dvt_display as base
+else:
+    import display_events as events
+    import dvt_display as base
+
+
+def save_ready(path, value):
+    if path.exists():
+        raise FileExistsError('collector already has a readiness receipt')
+    temp = path.with_suffix('.pending')
+    with temp.open('x') as stream:
+        json.dump(value, stream)
+    os.replace(temp, path)
+
+
+async def observe(run, device_id_file, rules):
+    from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService
+    from pymobiledevice3.services.dvt.instruments.core_profile_session_tap import CoreProfileSessionTap
+    from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
+
+    path = run/'capture-control'/'observer-rsd.json'
+    deadline = time.monotonic() + 150
+    codes = events.instrument_codes(rules)
+
+    def closed():
+        return (run.parent/'PAUSE').exists() or (run/'cleanup-intent.json').exists() or (run/'stop.json').exists()
+
+    async def wait(path):
+        while not path.is_file():
+            if closed() or time.monotonic() >= deadline:
+                raise TimeoutError('capture owner stopped or pretrigger expired')
+            await asyncio.sleep(.035)
+
+    await wait(path)
+    endpoint = json.loads(path.read_text())
+    out = run/'switch-instruments'
+    out.mkdir(mode=0o700, exist_ok=False)
+    base.save(out, 'graphics-codes.json', codes)
+    try:
+        async with asyncio.timeout(85):
+            async with RemoteServiceDiscoveryService((endpoint['address'], int(endpoint['port']))) as rsd:
+                if rsd.udid.casefold() != device_id_file.read_text().strip().casefold():
+                    raise ValueError('RSD belongs to a different physical device')
+                async with DvtProvider(rsd) as dvt:
+                    async def clock():
+                        val = await CoreProfileSessionTap.get_time_config(dvt)
+                        return {k: val[k] for k in ('numer', 'denom', 'mach_absolute_time')}
+
+                    await wait(run/'recording.json')
+                    recording = json.loads((run/'recording.json').read_text())['uuid']
+                    UUID(recording)
+                    before = await clock()
+                    base.save(out, 'timebase.json', before)
+                    filters = {event & 0xffff0000 for event in codes} | {0x07000000, 0x07020000}
+                    tap = CoreProfileSessionTap(dvt, before, filters)
+                    trigger, = tap._config['tc']
+                    trigger.update(ta=[[0],[2]])
+                    trigger.pop('csd', None)
+                    tap._config['ur'] = 100
+                    started = time.monotonic()
+                    def ready(trace):
+                        if closed() or not trace.game_threads or not trace.helper_threads:
+                            raise RuntimeError('game and signed helper must already have live mapped threads')
+                        save_ready(path.parent/'observer-ready.json',
+                                   dict(recording_uuid=recording, trace_started_host_s=started))
+                    async def stop():
+                        while path.is_file() and not closed():
+                            await asyncio.sleep(.05)
+                    wall = time.time_ns()
+                    with (out/'display.ktrace').open('xb') as raw:
+                        trace = events.ScopedTrace(raw, codes, helper=True, on_ready=ready)
+                        tasks = []
+                        try:
+                            async with asyncio.timeout(33):
+                                await tap.__aenter__()
+                                tasks = [asyncio.create_task(tap.dump(trace)), asyncio.create_task(stop())]
+                                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                                for task in done:
+                                    task.result()
+                        except TimeoutError:
+                            pass
+                        finally:
+                            for task in tasks:
+                                task.cancel()
+                            await asyncio.gather(*tasks, return_exceptions=True)
+                            await asyncio.wait_for(tap.__aexit__(None,None,None), 1)
+                            base.save(out, 'status.json', dict(recording_uuid=recording, host_start_monotonic_s=started,
+                                host_end_monotonic_s=time.monotonic(), host_wall_start_ns=wall,
+                                host_wall_end_ns=time.time_ns(), events=trace.kept, omitted_other_events=trace.omitted,
+                                kernel_loss_notices=trace.lost_records, game_threads=len(trace.game_threads),
+                                helper_threads=len(trace.helper_threads), bytes=raw.tell()))
+                    after = await clock()
+                    base.save(out, 'timebase-after.json', after)
+        report = events.decode((out/'display.ktrace').read_bytes(), codes, before, after)
+        base.save(out, 'decoded.json', report)
+    except BaseException as exc:
+        base.save(out, 'failure.json', dict(type=type(exc).__name__, error=str(exc)))
+        raise
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('run', type=Path)
+    parser.add_argument('--device-id-file', type=Path, default=Path('/usr/local/libexec/trueskate/xr2.udid'))
+    parser.add_argument('--rules', type=Path, default=base.RULES)
+    args = parser.parse_args()
+    os.umask(0o077)
+    asyncio.run(observe(args.run, args.device_id_file, args.rules))
