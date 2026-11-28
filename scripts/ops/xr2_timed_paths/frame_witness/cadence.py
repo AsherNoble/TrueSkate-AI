@@ -1,6 +1,4 @@
 """Rebuild a bounded stock-game clock from moving pixels and physical display repeats."""
-import json
-import math
 from pathlib import Path
 from uuid import UUID
 
@@ -38,6 +36,8 @@ def physical_recording(folder,uid,windows,budget):
         raise ValueError('incomplete same-run game drawable to display-swap correspondence')
     phys=np.array([r['at_time_s'] for r in game])
     ordered=[pairs[r['drawable_id']] for r in game]
+    if any(r['repeat'] for r in ordered) or len({r['swap_id'] for r in ordered})!=len(ordered):
+        raise ValueError('a new game drawable was assigned to a repeated physical display swap')
     tb=trace['timebase_before']
     scale=tb['numer']/tb['denom']/1e9
     def on_screen(row):
@@ -124,7 +124,7 @@ def measure(folder,max_time_us=5000):
         raise ValueError('independent stock game presentation timing exceeded budget')
     a,b=match['first'],match['last']
     model=dict(native_origin_s=float(pts[a]),phone_origin_s=float(pts[a]+match['offset_s']),
-               phone_seconds_per_video_second=1.,heldout_max_absolute_ms=error)
+               phone_seconds_per_video_second=1.,heldout_max_absolute_ms=error,all_unique_max_absolute_ms=error)
     lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model)
     lo,hi=max(lo,a),min(hi,b)
     if lo>=hi:
