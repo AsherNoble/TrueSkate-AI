@@ -112,30 +112,53 @@ def test_receiver_limits_to_one_authenticated_stream_and_registered_peer(tmp_pat
 
 
 @pytest.mark.parametrize('native',[False,True])
-def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,monkeypatch,native):
+@pytest.mark.parametrize('picker,consent',[(False,True),(True,True),(True,False)])
+def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,monkeypatch,native,picker,consent):
     from contextlib import contextmanager
     from types import SimpleNamespace
     import probe_xr2_replaykit as live
     steps=[]
     args=SimpleNamespace(out=tmp_path,phone_ip='registered',marker_helper='helper',native=native,
                          config='private.plist',pause_file=tmp_path/'PAUSE',one_workshop_push=None,
-                         attachment_directory='tmp/Attachments',ffprobe='ffprobe')
+                         attachment_directory='tmp/Attachments',ffprobe='ffprobe',in_app_picker=picker)
+    foreground=live.GAME
     def http(url,*a,**kw):
-        return dict(value={'locked':False,'activeAppInfo':{'bundleId':live.GAME},
-                           'session':{'sessionId':'session'},'video':None}[url.split('/')[-1]])
+        nonlocal foreground
+        path=url.split('/')[-1]
+        if path in ('terminate','launch'):
+            assert a[0]['bundleId']=='helper'
+            if path=='launch':
+                assert a[0]['arguments']==[]
+                foreground='helper'
+            steps.append(path)
+            return {'value':None}
+        return dict(value={'locked':False,'activeAppInfo':{'bundleId':foreground},
+                           'session':{'sessionId':'session'},'video':None}[path])
     monkeypatch.setattr(live,'http',http)
     monkeypatch.setattr(live,'service_for',lambda *a:lambda *b:dict(remaining_uuids=[]))
     class Receiver:
         def poll(self):return None if 'receiver-end' not in steps else 0
         def wait(self,timeout):steps.append('receiver-end');return 0
+        def terminate(self):steps.append('receiver-stop')
     monkeypatch.setattr(live.subprocess,'Popen',lambda *a:Receiver())
-    monkeypatch.setattr(live,'wait_for_broadcast',lambda *a:steps.append('operator-start'))
+    def wait_for_broadcast(*args):
+        if not consent:
+            raise TimeoutError('no consent')
+        steps.append('operator-start')
+    monkeypatch.setattr(live,'wait_for_broadcast',wait_for_broadcast)
     monkeypatch.setattr(live.time,'sleep',lambda *a:None)
     class Markers:
+        base='http://registered/session/session'
         helper='helper'
         run='run'
         launched=True
         def __init__(self,*a):pass
+        def foreground(self):return foreground
+        def activate(self,app):
+            nonlocal foreground
+            assert app==live.GAME
+            foreground=app
+            steps.append('game')
         def prepare(self):steps.append('prepare')
         def opening(self):steps.append('opening')
         def closing(self):steps.append('closing')
@@ -153,8 +176,14 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
     monkeypatch.setattr(live,'recorder_deadline',deadline)
     monkeypatch.setattr(live,'finish_recording',lambda *a:steps.append('native-verified'))
     monkeypatch.setattr(live,'push_once',lambda *a:pytest.fail('unexpected motion'))
+    if not consent:
+        with pytest.raises(TimeoutError,match='no consent'):
+            live.capture(args,(),lambda *a,**kw:None)
+        assert steps==['terminate','launch','receiver-stop','receiver-end','game']
+        assert not (tmp_path/'recording.json').exists()
+        return
     live.capture(args,(),lambda *a,**kw:None)
-    expected=['operator-start','prepare']
+    expected=['terminate','launch','operator-start','game','prepare'] if picker else ['operator-start','prepare']
     if native:expected.append('native-start')
     expected+=['opening','closing']
     if native:expected.append('native-stop')

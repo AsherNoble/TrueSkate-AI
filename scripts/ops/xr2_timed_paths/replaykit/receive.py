@@ -57,8 +57,11 @@ if __name__=='__main__':
     p.add_argument('--config',type=Path,required=True)
     p.add_argument('--phone-ip',required=True)
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--wait-seconds',type=int,default=90,help='wait for the operator to start one broadcast')
     a=p.parse_args()
+    if not 1<=a.wait_seconds<=300:
+        p.error('--wait-seconds must be between 1 and 300')
     os.umask(0o077)
-    result=receive(plistlib.loads(a.config.read_bytes()),a.phone_ip,a.out)
+    result=receive(plistlib.loads(a.config.read_bytes()),a.phone_ip,a.out,wait_seconds=a.wait_seconds)
     print(json.dumps(result))
     raise SystemExit(0 if result['complete'] else 1)

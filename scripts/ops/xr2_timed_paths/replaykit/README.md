@@ -19,7 +19,7 @@ Before installing, retain the original signed marker helper, its profile and a s
 
 ## Run one measurement
 
-In a free booked slot, start unlocked in the saved Workshop scene. With the private config from the exact build, run the command below. Once the rig reports `waiting-for-operator-broadcast`, the operator opens Control Center, long-presses Screen Recording, chooses **XR2 Frame Witness**, and selects **Start Broadcast**, then returns to Workshop. Keep the microphone off. The extension ignores all audio and sends only 18 marker intensities, a 20×32 grayscale grid and timing metadata to the registered local rig. It sends for at most 60 seconds. The UDP receiver checks the registered phone address, private token and broadcast UUID. It reports missing packets.
+In a free booked slot, start unlocked in the saved Workshop scene. Use the private config from the installed build. The command opens the signed **Touch Timeline** app on XR2. Once the rig reports `waiting-for-operator-broadcast`, tap the circle below **Tap the circle, then Start Broadcast.** Confirm **Start Broadcast** on the iOS sheet. The rig returns to Workshop automatically after receiving an authenticated start packet. The extension ignores audio and sends 18 marker intensities, a 20×32 grayscale grid and timing metadata to the registered local rig for at most 60 seconds. The UDP receiver checks the phone address, private token and broadcast UUID. It reports missing packets.
 
 ```sh
 PYTHONPATH=src "$PROJECT_PYTHON" scripts/ops/probe_xr2_replaykit.py \
@@ -27,7 +27,8 @@ PYTHONPATH=src "$PROJECT_PYTHON" scripts/ops/probe_xr2_replaykit.py \
   --marker-helper "$HELPER_BUNDLE" --runner "$ORDINARY_WDA_RUNNER" \
   --phone-ip "$XR2_WIFI" --rsd "$RSD_HOST" "$RSD_PORT" \
   --tunnel-python "$TUNNEL_PYTHON" --cleanup-python "$CLEANUP_PYTHON" \
-  --attachment-directory tmp/Attachments --native --one-workshop-push "$VERIFIED_WORKSHOP_REFERENCE"
+  --in-app-picker --operator-wait 300 --attachment-directory tmp/Attachments \
+  --native --one-workshop-push "$VERIFIED_WORKSHOP_REFERENCE"
 ```
 
 This performs one guarded WDA push, one native recorder start and one opening/closing pair from the Metal helper. On `bookends-complete-stop-broadcast`, stop the broadcast in Control Center if it has not already reached its one-minute cutoff. Preserve the raw `broadcast/samples.jsonl`, native movie, UUID, original PTS and `phone.jsonl`. If simultaneous capture fails, reconcile the original WDA start or UUID before another attempt. An additional, explicitly started run without `--native` or `--one-workshop-push` records only the ReplayKit stream and the helper log. That mode measures source-clock transfer alone. Apple documents capture availability constraints when another recorder is active. [Apple recorder availability](https://developer.apple.com/documentation/replaykit/rpscreenrecorder/isavailable)

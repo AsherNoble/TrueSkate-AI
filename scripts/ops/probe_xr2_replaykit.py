@@ -14,23 +14,10 @@ from collect_timed_pico_capture import (cleanup_step, finish_recording, recorder
                                         service_for, start_recording)
 from probe_xr2_frame_witness import push_once
 from record_pico_kickflips import GAME, http
+from xr2_timed_paths.replaykit.live import wait_for_broadcast
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.workshop_bookends import Bookends
-from xr2_touch_timeline.capture_utils import event_logger
-
-
-def wait_for_broadcast(folder, receiver, pause, deadline):
-    samples=folder/'samples.jsonl'
-    while time.monotonic()<deadline:
-        if pause.exists() or receiver.poll() is not None:
-            raise RuntimeError('operator paused or local broadcast receiver ended')
-        if samples.exists():
-            with samples.open() as stream:
-                first=stream.readline()
-                if first.endswith('\n') and json.loads(first).get('kind')=='start':
-                    return
-        time.sleep(.2)
-    raise TimeoutError('no operator-started XR2 broadcast received')
+from xr2_touch_timeline.capture_utils import event_logger, wait_for_foreground
 
 
 def capture(args,rsd,event):
@@ -48,13 +35,23 @@ def capture(args,rsd,event):
     session=http(phone+'/session',{'capabilities':{'alwaysMatch':{}}})['value']['sessionId']
     marks=Bookends(args.phone_ip,phone+'/session/'+session,args.marker_helper,folder,service)
     save(folder/'marker-intent.json',dict(run=marks.run,helper=marks.helper))
+    wait_seconds=getattr(args,'operator_wait',90)
+    picker=getattr(args,'in_app_picker',False)
     cmd=[sys.executable,str(Path(__file__).parent/'xr2_timed_paths/replaykit/receive.py'),
-         '--config',str(args.config),'--phone-ip',args.phone_ip,'--out',str(folder/'broadcast')]
+         '--config',str(args.config),'--phone-ip',args.phone_ip,'--out',str(folder/'broadcast'),
+         '--wait-seconds',str(wait_seconds)]
     recording=None
     receiver=subprocess.Popen(cmd)
     try:
+        if picker:
+            http(marks.base+'/wda/apps/terminate',{'bundleId':args.marker_helper})
+            http(marks.base+'/wda/apps/launch',{'bundleId':args.marker_helper,'arguments':[],
+                                                'shouldWaitForQuiescence':False})
+            wait_for_foreground(marks.foreground,args.marker_helper,timeout=4)
         event('waiting-for-operator-broadcast')
-        wait_for_broadcast(folder/'broadcast',receiver,args.pause_file,time.monotonic()+90)
+        wait_for_broadcast(folder/'broadcast',receiver,args.pause_file,time.monotonic()+wait_seconds)
+        if picker:
+            marks.activate(GAME)
         # Let the operator dismiss the system sheet before starting this helper run.
         limit=time.monotonic()+8
         while http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId']!=GAME:
@@ -104,6 +101,8 @@ def capture(args,rsd,event):
         if receiver.poll() is None:
             receiver.terminate()
             receiver.wait(timeout=5)
+        if picker and marks.foreground()==args.marker_helper:
+            marks.activate(GAME)
 
 
 if __name__=='__main__':
@@ -120,9 +119,13 @@ if __name__=='__main__':
     p.add_argument('--marker-helper',required=True)
     p.add_argument('--pause-file',type=Path)
     p.add_argument('--native',action='store_true',help='attempt exactly one simultaneous native WDA recording')
+    p.add_argument('--in-app-picker',action='store_true',help='show the system broadcast picker scoped to this extension')
+    p.add_argument('--operator-wait',type=int,default=90,help='seconds to wait for consent before acquisition (1–300)')
     p.add_argument('--one-workshop-push',type=Path,help='one existing reference-guarded WDA stroke; needs --native')
     p.add_argument('--ffprobe',default=shutil.which('ffprobe') or '/usr/local/bin/ffprobe')
     args=p.parse_args()
+    if not 1<=args.operator_wait<=300:
+        p.error('--operator-wait must be between 1 and 300 seconds')
     if args.one_workshop_push and (not args.native or not args.one_workshop_push.is_file()):
         p.error('guarded motion requires --native and a saved Workshop reference')
     os.umask(0o077)
