@@ -57,7 +57,11 @@ def probe(args, rsd, event):
     phone = 'http://'+args.phone_ip+':8100'
     service = service_for(args, rsd)
     instruments = args.method == 'instruments'
-    pip = args.method == 'pip-metal'
+    pip = args.method in ('pip-metal','pip-media')
+    if args.method=='pip-media':
+        if args.one_workshop_push or not args.pip_media_asset or not args.pip_media_asset.is_file():
+            raise ValueError('media PiP requires the signed build asset and zero game gestures')
+        shutil.copy2(args.pip_media_asset,out/'pip-media-asset.mp4')
     if args.method == 'xctest':
         check_route(phone)
     if (http(phone+'/wda/locked')['value']
@@ -131,6 +135,9 @@ def probe(args, rsd, event):
 
 
 def analyze(out,method):
+    if method=='pip-media':
+        from xr2_timed_paths.pip_media import analyze
+        return analyze(out)
     if method == 'pip-metal':
         from xr2_timed_paths.pip_clock import analyze as analyze_pip
         return analyze_pip(out, feasibility=not (out/'push-response.json').exists())
@@ -147,7 +154,7 @@ def analyze(out,method):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--out',type=Path,required=True)
-    p.add_argument('--method',choices=('instruments','xctest','pip-metal'),default='instruments',
+    p.add_argument('--method',choices=('instruments','xctest','pip-metal','pip-media'),default='instruments',
                    help='the developer service works with the existing WDA runner')
     p.add_argument('--analyze-only',action='store_true',help='verify saved native frames offline')
     p.add_argument('--phone-ip')
@@ -158,6 +165,9 @@ def main():
     p.add_argument('--runner',help='installed staged runner bundle to start only if WDA is idle')
     p.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
     p.add_argument('--marker-helper')
+    p.add_argument('--pip-game-seconds',type=int,choices=range(4,21),default=12,
+                   help='bounded observation between independently captured game screenshots')
+    p.add_argument('--pip-media-asset',type=Path,help='PipClockVideo.mp4 from the same signed media helper build')
     p.add_argument('--one-workshop-push',type=Path,metavar='VERIFIED_PARK_REFERENCE',
                    help='one reference-guarded 130 ms WDA push for an XCTest or PiP diagnostic')
     p.add_argument('--pause-file',type=Path)
@@ -172,6 +182,8 @@ def main():
         return
     if not args.phone_ip or not args.tunnel_python or not args.marker_helper:
         p.error('capture requires --phone-ip, --tunnel-python and --marker-helper')
+    if args.method=='pip-media' and (args.pip_media_asset is None or not args.pip_media_asset.is_file()):
+        p.error('media PiP requires --pip-media-asset from the exact signed build')
     if args.one_workshop_push and (args.method not in ('xctest','pip-metal') or not args.one_workshop_push.is_file()):
         p.error('single push needs a supported method and an existing verified Workshop reference')
     args.pause_file = args.pause_file or args.out.parent/'PAUSE'

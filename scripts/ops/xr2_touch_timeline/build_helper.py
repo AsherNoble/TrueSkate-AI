@@ -1,5 +1,6 @@
 """Build the standalone arm64 helper and stage its Xcode project for signing."""
 import argparse
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -10,7 +11,9 @@ import subprocess
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--out", type=Path, required=True)
 parser.add_argument("--bundle", default="com.trueskate.research.touchtimeline")
-parser.add_argument("--pip-clock", action="store_true", help="include the bounded Metal Picture in Picture diagnostic")
+pip_source=parser.add_mutually_exclusive_group()
+pip_source.add_argument("--pip-clock", action="store_true", help="include the bounded Metal Picture in Picture diagnostic")
+pip_source.add_argument("--pip-media-clock",action="store_true",help="include the finite AVPlayerLayer PiP diagnostic")
 parser.add_argument("--build-version", type=int, help="private helper build number")
 args = parser.parse_args()
 if args.build_version is not None and args.build_version < 1:
@@ -29,24 +32,36 @@ info = plistlib.loads((out / "Info.plist").read_bytes())
 if args.build_version is not None:
     info["CFBundleVersion"] = str(args.build_version)
 options = []
-if args.pip_clock:
+if args.pip_clock or args.pip_media_clock:
     info["UIBackgroundModes"] = ["audio"]
     names = ("PipClock.h", "PipClock.m")
     for name in names:
         shutil.copy2(root / "pip" / name, out / name)
     frameworks = ["MetalKit", "AVFoundation", "AVKit"]
     options = ["-DTIMELINE_PIP_CLOCK=1", "PipClock.m"]
+    resources=[]
+    flags="$(inherited) TIMELINE_PIP_CLOCK=1"
+    if args.pip_media_clock:
+        from pip_media_asset import encode
+        asset=out/'PipClockVideo.mp4'
+        encode(asset)
+        info['PipMediaSHA256']=hashlib.sha256(asset.read_bytes()).hexdigest()
+        shutil.copy2(asset,app/asset.name)
+        resources.append(asset.name)
+        options.append("-DTIMELINE_PIP_MEDIA=1")
+        flags+=" TIMELINE_PIP_MEDIA=1"
+        frameworks.append("CoreMedia")
     for framework in frameworks:
         options.extend(["-framework", framework])
     # This isolated host keeps the original signed helper's bundle identifier.
     # Only its explicit diagnostic launch flag can start the PiP clock.
     spec = dict(name="TouchTimeline", targets=dict(TouchTimeline=dict(
         type="application", platform="iOS", deploymentTarget="18.0",
-        sources=["main.m", "TimelineClock.m", "TimelineClock.h", *names, "PrivacyInfo.xcprivacy"],
+        sources=["main.m", "TimelineClock.m", "TimelineClock.h", *names, "PrivacyInfo.xcprivacy", *resources],
         dependencies=[dict(sdk=f+".framework") for f in ["UIKit","QuartzCore","Metal",*frameworks]],
         settings=dict(base=dict(PRODUCT_BUNDLE_IDENTIFIER=args.bundle, INFOPLIST_FILE="Info.plist",
             CODE_SIGN_STYLE="Automatic", TARGETED_DEVICE_FAMILY="1", CLANG_ENABLE_OBJC_ARC="YES",
-            GCC_PREPROCESSOR_DEFINITIONS="$(inherited) TIMELINE_PIP_CLOCK=1")))))
+            GCC_PREPROCESSOR_DEFINITIONS=flags)))))
     (out/"project.yml").write_text(json.dumps(spec,indent=2))
 (out / "Info.plist").write_bytes(plistlib.dumps(info))
 subprocess.run(["xcodegen", "generate", "--spec", "project.yml"], cwd=out, check=True)

@@ -53,6 +53,28 @@ An acknowledged tap records the attempt. The Metal presentation log and decoded
 movie pixels establish whether a render reached the recording.
 [Apple video-call PiP source views](https://developer.apple.com/documentation/avkit/adopting-picture-in-picture-for-video-calls)
 
+### Check a finite media player over Workshop
+
+The separate `build_helper.py --pip-media-clock --build-version 13` build stages
+a sixty-second H.264 clip with one complement-checked code per frame and a
+synthetic silent audio track. Use a new private build and the existing helper's
+signing and rollback procedure. For one zero-game-gesture measurement run the
+normal probe with `--method pip-media --pip-media-asset "$STAGE/PipClockVideo.mp4"
+--pip-game-seconds 12`. The observation can be 4–20 seconds. WDA checks the
+game before and after each endpoint screenshot and polls foreground throughout.
+The visible helper stop button ends playback after the closing screenshot.
+
+The analyzer checks every source frame against its original PTS and the asset
+digest from the installed helper. It matches both game screenshots to their
+native frames using the visible code, distributed pixels outside the PiP window
+and independently calibrated phone-clock exchanges. The separate primary Metal
+strip sits at 72% of screen height in the media build. The report compares
+native time with the AVPlayer item/host timebase in opening, verified game and
+closing intervals. It tests a fixed timing offset in the opposite bookend and
+in the game. Player scheduling provides no physical drawable callbacks. This
+probe can report advancing video over the game and always sets training
+admission to false. [Apple custom player PiP](https://developer.apple.com/documentation/avkit/adopting-picture-in-picture-in-a-custom-player)
+
 ## Check for stock display swaps in Instruments
 
 The training Mac's Xcode 16.2 Metal System Trace template includes display swaps with timestamps, surface IDs and swap IDs. Its command-buffer table also includes the presenting process and surface ID. These fields could tie stock True Skate to display updates. First establish that the phone actually exports both tables.

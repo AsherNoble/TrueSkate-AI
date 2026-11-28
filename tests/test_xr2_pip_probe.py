@@ -39,8 +39,11 @@ def test_pip_probe_records_only_foreground_bracketed_scenes(tmp_path, monkeypatc
     else:
         record()
     scenes = json.loads((tmp_path/'pip-scenes.json').read_text())
-    assert [row['phase'] for row in scenes] == (['opening'] if lose_game else ['opening','game','closing'])
+    assert [row['phase'] for row in scenes] == (['opening'] if lose_game else ['opening','game','game-end','closing'])
     assert calls == ([] if lose_game else [pip_probe.GAME])
+    if not lose_game:
+        telemetry=json.loads((tmp_path/'pip-game-foreground.json').read_text())
+        assert len(telemetry['samples'])==25 and all(r['bundle']==pip_probe.GAME for r in telemetry['samples'])
     for row in scenes:
         assert row['recording_uuid']=='recording' and row['run']=='r'
         assert row['host_begin_s']<=row['host_end_s']

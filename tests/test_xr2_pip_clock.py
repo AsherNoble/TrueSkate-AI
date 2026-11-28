@@ -52,7 +52,7 @@ def test_color_guards_complements_geometry_ambiguity_and_bgra():
     assert clock.decode_marker(native) is None
 
 
-def capture(folder, moving):
+def capture(folder, moving, *, media=False):
     av = pytest.importorskip('av')
     run, uid = 'pip-test', str(uuid.uuid4())
     helper='com.trueskate.research.touchtimeline'
@@ -72,15 +72,17 @@ def capture(folder, moving):
             i_game=20<=i<140
             gray=np.where(((xx+(i*5 if moving and i_game else 0))//10+yy//12)%2,158,72)
             image=np.repeat(gray.astype(np.uint8)[:,:,None],3,axis=2)
-            image[50:70]=30
+            band=311 if media else 52
+            image[band-2:band+18]=30
             if not i_game:
                 for k,v in enumerate([255]+[255 if i&(1<<j) else 0 for j in range(16)]+[0]):
-                    image[52:67,10+10*k:20+10*k]=v
+                    image[band:band+15,10+10*k:20+10*k]=v
                 log.append(dict(kind='presented',frame_id=i,presented_uptime_s=99+t))
-            image[320:384,12:172]=marker(i+1)
+            top=110 if media else 320
+            image[top:top+64,12:172]=marker(i+1)
             log.append(dict(kind='pip_presented',frame_id=i+1,presented_uptime_s=99+t))
-            if i in (8,80,150):
-                role={8:'opening',80:'game',150:'closing'}[i]
+            if i in (8,28,132,150):
+                role={8:'opening',28:'game',132:'game-end',150:'closing'}[i]
                 path=folder/f'pip-{role}.png'
                 assert cv2.imwrite(str(path),image)
                 scenes.append(dict(phase=role,bundle=clock.GAME if i_game else helper,
@@ -99,9 +101,16 @@ def capture(folder, moving):
     save(folder/'marker-bookends.json',dict(schema='timed-helper-marker-bookends-v1',run=run,recording_uuid=uid,
                                             windows=lifecycle_windows(folder/'phone.jsonl',run)))
     save(folder/'pip-scenes.json',scenes)
+    polls=np.linspace(44+pts[28]+.10,44+pts[132]-.10,5)
+    save(folder/'pip-game-foreground.json',dict(run=run,recording_uuid=uid,expected_seconds=1.5,
+         samples=[dict(begin_s=t,end_s=t+.001,bundle=clock.GAME) for t in polls]))
+    write_rows(folder/'phone-clock.jsonl',[dict(run=run,seq=i,stage='opening' if i<8 else 'closing',
+               holdout=i%4==1,phone_receive_s=t,phone_send_s=t+.00001,
+               host_send_s=t-55-.001,host_receive_s=t-55+.001)
+               for i,t in enumerate(np.r_[np.linspace(98.1,98.9,8),np.linspace(102.1,102.9,8)])])
     dispatch=folder/'before-dispatch.png'
     shutil.copy(folder/'pip-game.png',dispatch)
-    gesture=dict(name='push',transport='wda_perform_trick_gestures',points=[[.4,.38],[.4,.59]])
+    gesture=dict(name='push',transport='wda_perform_trick_gestures',points=[[.4,.56],[.4,.62]])
     proof=dict(park=dict(park='Workshop'),deck=dict(screenshot_sha256=clock.digest(dispatch)),
                pip=verify_push_clear(dispatch,gesture))
     save(folder/'push-intent.json',dict(gesture=gesture,scene=proof,recording_uuid=uid))
@@ -123,7 +132,8 @@ def test_independent_bookends_score_real_encoded_movie_and_expose_seekable_trans
     assert min(result['transitions_by_phase'].values())>=17
     assert all(e['frame_id']==e['frame']+1 and e['pts_s']==pytest.approx(e['frame']/60)
                for e in result['transitions'])
-    assert set(result['screenshots'])=={'opening','game','closing'}
+    assert set(result['screenshots'])=={'opening','game','game-end','closing'}
+    assert result['verified_game_interval']['anchors']=={'game':28,'game-end':132}
 
 
 def test_overlay_only_changes_cannot_qualify_game_motion(tmp_path):
@@ -190,6 +200,23 @@ def test_mismatched_export_identity_or_timeline_refused(good,tmp_path):
     assert 'timestamps differ' in str(clock.analyze(folder)['reasons'])
 
 
+def test_real_game_scope_requires_nonoverlay_pixels_and_continuous_foreground(good,tmp_path):
+    folder=tmp_path/'capture'
+    shutil.copytree(good,folder)
+    checks=clock.load(folder/'pip-game-foreground.json')
+    checks['samples'][2]['bundle']='elsewhere'
+    save(folder/'pip-game-foreground.json',checks)
+    assert 'foreground-game telemetry' in str(clock.analyze(folder)['reasons'])
+    shutil.copy2(good/'pip-game-foreground.json',folder/'pip-game-foreground.json')
+    shot=folder/'pip-game-end.png'
+    im=cv2.imread(str(shot)); im[:300]=255
+    assert cv2.imwrite(str(shot),im) and clock.decode_marker(im)['frame_id']==133
+    scenes=clock.load(folder/'pip-scenes.json')
+    next(s for s in scenes if s['phase']=='game-end')['sha256']=clock.digest(shot)
+    save(folder/'pip-scenes.json',scenes)
+    assert 'screenshot missing from original native pixels' in str(clock.analyze(folder)['reasons'])
+
+
 def test_foreground_control_proof_rejects_the_real_run_11_preactive_order(tmp_path):
     uid=uuid.uuid4()
     save(tmp_path/'pip-button-intent.json',dict(run='r',recording_uuid=str(uid),button='xr2.pip.start',
@@ -204,5 +231,6 @@ def test_foreground_control_proof_rejects_the_real_run_11_preactive_order(tmp_pa
     with pytest.raises(ValueError,match='before the active'): clock._button_proof(tmp_path,uid,'r',[request,opening])
     later=dict(request,uptime_s=opening['uptime_s']+.5)
     assert clock._button_proof(tmp_path,uid,'r',[opening,later])['opening_active_to_request_ms']==500.
+    assert clock._button_proof(tmp_path,uid,'r',[opening,dict(later,inline_window=1)])['status']=='clicked'
     with pytest.raises(ValueError,match='single native'):
         clock._button_proof(tmp_path,uid,'r',[opening,later,later])

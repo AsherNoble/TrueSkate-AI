@@ -21,6 +21,11 @@
     BOOL _requested;
     NSUInteger _drawCalls, _missingDrawables, _wrongSize, _submitted;
     NSUInteger _lastDrawableWidth, _lastDrawableHeight;
+#if TIMELINE_PIP_MEDIA
+    AVPlayer *_player;
+    AVPlayerLayer *_playerLayer;
+    id _observer;
+#endif
 }
 
 - (instancetype)initWithParent:(UIViewController *)parent log:(void (^)(NSDictionary *))log {
@@ -52,8 +57,35 @@
         entry[@"error_code"] = @(error.code);
         entry[@"error_message"] = error.localizedDescription;
     }
+#if TIMELINE_PIP_MEDIA
+    entry[@"source"]=@"bounded-avplayer";
+    entry[@"layer_ready"]=@(_playerLayer.readyForDisplay);
+    entry[@"player_status"]=@(_player.timeControlStatus);
+    entry[@"item_status"]=@(_player.currentItem.status);
+#endif
     _log(entry);
 }
+
+#if TIMELINE_PIP_MEDIA
+static NSArray *rawTime(CMTime time) {
+    return @[@(time.value),@(time.timescale),@(time.flags),@(time.epoch)];
+}
+
+- (void)mediaAnchor {
+    CMTimebaseRef item=_player.currentItem.timebase;
+    if (!item) return;
+    double before=NSProcessInfo.processInfo.systemUptime;
+    CMClockRef host=CMClockGetHostTimeClock();
+    CMTime now=CMClockGetTime(host), itemAnchor=kCMTimeInvalid, hostAnchor=kCMTimeInvalid;
+    Float64 rate=0;
+    OSStatus status=CMSyncGetRelativeRateAndAnchorTime(item,host,&rate,&itemAnchor,&hostAnchor);
+    double after=NSProcessInfo.processInfo.systemUptime;
+    _log(@{@"kind":@"pip_media_anchor",@"uptime_bracket_s":@[@(before),@(after)],@"host_now":rawTime(now),
+           @"item_anchor":rawTime(itemAnchor),@"host_anchor":rawTime(hostAnchor),
+           @"rate":isfinite(rate) ? @(rate) : NSNull.null,@"status":@(status),
+           @"time_control":@(_player.timeControlStatus),@"item_status":@(_player.currentItem.status)});
+}
+#endif
 
 - (void)start {
     if (![AVPictureInPictureController isPictureInPictureSupported]) {
@@ -69,6 +101,28 @@
         return;
     }
     _audioActive = YES;
+    _inlineSource = [[UIView alloc] initWithFrame:CGRectMake(16, _parent.view.bounds.size.height-108, 160, 64)];
+    _inlineSource.backgroundColor = UIColor.darkGrayColor;
+    _inlineSource.userInteractionEnabled = NO;
+    [_parent.view addSubview:_inlineSource];
+#if TIMELINE_PIP_MEDIA
+    NSURL *url=[NSBundle.mainBundle URLForResource:@"PipClockVideo" withExtension:@"mp4"];
+    if (!url) { [self event:@"media_missing" error:nil]; [self stop]; return; }
+    _player=[AVPlayer playerWithURL:url];
+    _player.automaticallyWaitsToMinimizeStalling=NO;
+    _player.actionAtItemEnd=AVPlayerActionAtItemEndPause;
+    _playerLayer=[AVPlayerLayer playerLayerWithPlayer:_player];
+    _playerLayer.frame=_inlineSource.bounds;
+    _playerLayer.videoGravity=AVLayerVideoGravityResizeAspect;
+    [_inlineSource.layer addSublayer:_playerLayer];
+    _pip=[[AVPictureInPictureController alloc] initWithPlayerLayer:_playerLayer];
+    _log(@{@"kind":@"pip_media_asset",@"sha256":[NSBundle.mainBundle objectForInfoDictionaryKey:@"PipMediaSHA256"] ?: @"",
+           @"fps":@60,@"frames":@3600,@"first_code":@1});
+    __weak PipClock *weakSelf=self;
+    _observer=[_player addPeriodicTimeObserverForInterval:CMTimeMake(1,4) queue:dispatch_get_main_queue()
+                                              usingBlock:^(CMTime t){ [weakSelf mediaAnchor]; }];
+    [_player play];
+#else
     _content = [AVPictureInPictureVideoCallViewController new];
     _content.preferredContentSize = CGSizeMake(320, 128);
     _marker = [[MTKView alloc] initWithFrame:_content.view.bounds device:MTLCreateSystemDefaultDevice()];
@@ -92,14 +146,11 @@
         [_marker.topAnchor constraintEqualToAnchor:_content.view.topAnchor],
         [_marker.bottomAnchor constraintEqualToAnchor:_content.view.bottomAnchor]]];
 
-    _inlineSource = [[UIView alloc] initWithFrame:CGRectMake(16, _parent.view.bounds.size.height-108, 160, 64)];
-    _inlineSource.backgroundColor = UIColor.darkGrayColor;
-    _inlineSource.userInteractionEnabled = NO;
-    [_parent.view addSubview:_inlineSource];
     AVPictureInPictureControllerContentSource *source =
         [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:_inlineSource
                                                                       contentViewController:_content];
     _pip = [[AVPictureInPictureController alloc] initWithContentSource:source];
+#endif
     _pip.delegate = self;
     _pip.canStartPictureInPictureAutomaticallyFromInline = NO;
     UIButtonConfiguration *buttonStyle=UIButtonConfiguration.filledButtonConfiguration;
@@ -126,6 +177,9 @@
 
 - (BOOL)readyToStart {
     return !_stopped && !_requested && UIApplication.sharedApplication.applicationState==UIApplicationStateActive
+#if TIMELINE_PIP_MEDIA
+        && _playerLayer.readyForDisplay && _player.rate>0
+#endif
         && _inlineSource.window.isKeyWindow && _startButton.window==_inlineSource.window
         && _inlineSource.bounds.size.width>0 && _inlineSource.bounds.size.height>0
         && _startButton.bounds.size.width>0 && _startButton.bounds.size.height>0
@@ -149,6 +203,13 @@
 
 - (void)startFromButton:(UIButton *)sender {
     [_parent.view layoutIfNeeded];
+#if TIMELINE_PIP_MEDIA
+    if (sender==_startButton && _requested && _pip.pictureInPictureActive &&
+        UIApplication.sharedApplication.applicationState==UIApplicationStateActive && _startButton.window.isKeyWindow) {
+        [self stop];
+        return;
+    }
+#endif
     if (sender!=_startButton || !sender.enabled || ![self readyToStart]) {
         [self event:@"button_refused" error:nil];
         return;
@@ -170,6 +231,11 @@
     [self event:@"stop_requested" error:nil];
     _marker.paused = YES;
     if (_pip.pictureInPictureActive) [_pip stopPictureInPicture];
+#if TIMELINE_PIP_MEDIA
+    [self mediaAnchor];
+    if (_observer) { [_player removeTimeObserver:_observer]; _observer=nil; }
+    [_player pause];
+#endif
     [_startButton removeFromSuperview];
     [_inlineSource removeFromSuperview];
     if (_audioActive) {
@@ -183,6 +249,15 @@
 }
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)controller {
     [self event:@"active" error:nil];
+#if TIMELINE_PIP_MEDIA
+    UIButtonConfiguration *style=UIButtonConfiguration.filledButtonConfiguration;
+    style.title=@"Stop timing picture in picture";
+    _startButton.configuration=style;
+    _startButton.accessibilityLabel=style.title;
+    _startButton.accessibilityIdentifier=@"xr2.pip.stop";
+    _startButton.enabled=YES;
+    [self mediaAnchor];
+#endif
 }
 - (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)controller {
     [self event:@"will_stop" error:nil];

@@ -76,6 +76,20 @@ def _read_presentations(rows):
     return positive, len(seen)-len(positive)
 
 
+def _longest_visible_hold(found):
+    longest=None
+    first=None
+    last=None
+    for r in found:
+        if last is None or r['frame_id']!=last['frame_id'] or r['frame']!=last['frame']+1:
+            first=r
+        interval=r['pts_s']-first['pts_s']
+        if longest is None or interval>longest['duration_s']:
+            longest=dict(frame_id=r['frame_id'],first_frame=first['frame'],last_frame=r['frame'],duration_s=interval)
+        last=r
+    return longest
+
+
 def _motion(previous, current, boxes):
     """Require distributed change outside both overlay footprints and the upper marker/HUD."""
     h, w = current.shape
@@ -95,7 +109,31 @@ def _motion(previous, current, boxes):
     return blocks >= 3
 
 
-def _scan_movie(folder, pts):
+def _anchor_images(folder, scenes):
+    anchors={}
+    for phase in ('game','game-end'):
+        if phase not in scenes or scenes[phase] is None:
+            continue
+        image=cv2.imread(str(folder/('pip-'+phase+'.png')),cv2.IMREAD_COLOR)
+        anchors[phase]=(scenes[phase]['frame_id'],cv2.resize(image,(48,80),interpolation=cv2.INTER_AREA),
+                        np.asarray(scenes[phase]['window_box'])/np.tile(image.shape[1::-1],2))
+    return anchors
+
+
+def _anchor_score(image, box, reference, reference_box):
+    shape=(48,80)
+    small=cv2.resize(image,shape,interpolation=cv2.INTER_AREA)
+    mask=np.zeros(shape[::-1],bool)
+    mask[15:70,4:44]=True
+    for coords in (np.asarray(box)/np.tile(image.shape[1::-1],2),reference_box):
+        x,y,x1,y1=coords*np.tile(shape,2)
+        mask[max(0,math.floor(y)-2):math.ceil(y1)+2,max(0,math.floor(x)-2):math.ceil(x1)+2]=False
+    if mask.sum()<900:
+        raise ValueError('too few original scene pixels outside the PiP overlay')
+    return float(cv2.absdiff(small,reference)[mask].mean())
+
+
+def _scan_movie(folder, pts, anchors=None):
     from trueskate_ai.collection.native_video import native_frames
 
     found, last, previous, dims = [], None, None, None
@@ -117,7 +155,9 @@ def _scan_movie(folder, pts):
             def native_box(box):
                 return [fn(n*ratio) for n,ratio,fn in zip(box,(frame.width/width,frame.height/height)*2,
                                                          (math.floor,math.floor,math.ceil,math.ceil))]
-            found.append(dict(frame=i, pts_s=float(stamp), frame_id=hit['frame_id'], moving=moving,
+            match={role:_anchor_score(bgr,hit['window_box'],reference,box)
+                   for role,(code,reference,box) in (anchors or {}).items() if code==hit['frame_id']}
+            found.append(dict(frame=i, pts_s=float(stamp), frame_id=hit['frame_id'], moving=moving,anchor_mae=match,
                               window_box=native_box(hit['window_box']),guard_box=native_box(hit['guard_box'])))
         last, previous = hit, gray
     if dims is None or i+1 != len(pts):
@@ -130,8 +170,8 @@ def _read_scenes(folder, uid, run):
     marker = load(folder/'marker-intent.json')
     if marker.get('run') != run or not is_timeline_helper(marker.get('helper','')):
         raise ValueError('foreground screenshots lost the signed helper identity')
-    if [s.get('phase') for s in scenes] != ['opening','game','closing']:
-        raise ValueError('three independent foreground screenshots required')
+    if [s.get('phase') for s in scenes] not in (['opening','game','closing'],['opening','game','game-end','closing']):
+        raise ValueError('invalid independent foreground screenshot sequence')
     result = {}
     last_end = -math.inf
     for s in scenes:
@@ -140,7 +180,7 @@ def _read_scenes(folder, uid, run):
         begin, end = float(s['host_begin_s']), float(s['host_end_s'])
         if (uuid.UUID(s['recording_uuid']) != uid or s.get('run') != run or s.get('screenshot') != path.name
                 or s['sha256'] != digest(path) or not math.isfinite(begin+end) or not last_end <= begin <= end
-                or s['bundle'] != (GAME if role=='game' else marker['helper'])):
+                or s['bundle'] != (GAME if role.startswith('game') else marker['helper'])):
             raise ValueError('PiP foreground screenshot identity, source or order differs')
         last_end = end
         image = cv2.imread(str(path),cv2.IMREAD_COLOR)
@@ -148,6 +188,46 @@ def _read_scenes(folder, uid, run):
             raise ValueError('unreadable PiP foreground screenshot')
         result[role] = decode_marker(image)
     return result
+
+
+def game_scope(folder, uid, run, pts, model, found):
+    """Prove an interval between independently observed game frames in the native movie."""
+    from .clock_envelope import fit, phone_exchanges
+    scenes={r['phase']:r for r in load(folder/'pip-scenes.json')}
+    foreground=load(folder/'pip-game-foreground.json')
+    polls=foreground['samples']
+    if (uuid.UUID(foreground['recording_uuid'])!=uid or foreground['run']!=run or len(polls)<3
+            or any(r.get('bundle')!=GAME for r in polls)):
+        raise ValueError('missing same-recording foreground-game telemetry')
+    times=[scenes['game']['host_end_s']]
+    for r in polls: times.extend([r['begin_s'],r['end_s']])
+    times.append(scenes['game-end']['host_begin_s'])
+    if not np.isfinite(times).all() or min(np.diff(times))<0 or max(np.diff(times))>2.6:
+        raise ValueError('discontinuous game foreground observation')
+    clock_path=folder/'phone-clock.jsonl'
+    raw=[json.loads(l) for l in clock_path.read_text().splitlines()]
+    if (any(r.get('run')!=run for r in raw) or
+            {r.get('stage') for r in raw if not r.get('timeout')}!={'opening','closing'}):
+        raise ValueError('foreground clock logs differ from marker run')
+    clock=fit(phone_exchanges(clock_path))
+    if clock.metrics['heldout_centerline_max_violation_ms']>.01:
+        raise ValueError('foreground clock held-out exchange failed')
+    phone=model['phone_origin_s']+(pts-model['native_origin_s'])*model['phone_seconds_per_video_second']
+    pad=model['heldout_max_absolute_ms']/1000.
+    host=np.asarray([(clock.bounds(t-pad)[0],clock.bounds(t+pad)[1]) for t in phone])
+    anchors={}
+    for role in ('game','game-end'):
+        shot=scenes[role]
+        matches=[r for r in found if r['anchor_mae'].get(role,math.inf)<=4 and
+                 host[r['frame'],1]>=shot['host_begin_s']-.020 and host[r['frame'],0]<=shot['host_end_s']]
+        if not matches: raise ValueError('game screenshot missing from original native pixels and clock at '+role)
+        anchors[role]=max(r['frame'] for r in matches) if role=='game' else min(r['frame'] for r in matches)
+    frames=np.flatnonzero((host[:,0]>=times[0])&(host[:,1]<=times[-1])&
+                          (phone-pad>=clock.support[0])&(phone+pad<=clock.support[1])&
+                          (np.arange(len(pts))>anchors['game'])&(np.arange(len(pts))<anchors['game-end']))
+    if len(frames)<3: raise ValueError('no verified foreground game interval')
+    return dict(first_frame=int(frames[0]),last_frame=int(frames[-1]),anchors=anchors,foreground_checks=len(polls),
+                duration_s=float(pts[frames[-1]]-pts[frames[0]]))
 
 
 def _validated_timeline(folder):
@@ -179,7 +259,8 @@ def _button_proof(folder, uid, run, rows):
     request=requested[0]
     opening=next((r['uptime_s'] for r in rows if r['kind']=='active'),None)
     if (opening is None or request['uptime_s']<opening or request.get('application_state')!='active'
-            or any(request.get(k) is not True for k in ('inline_window','inline_key_window','button_enabled','possible'))
+            or type(request.get('inline_window')) not in (bool,int) or request['inline_window']!=1
+            or any(request.get(k) is not True for k in ('inline_key_window','button_enabled','possible'))
             or any(request.get(k) is not False for k in ('active','suspended'))
             or len(request.get('inline_points',[]))!=2 or min(request['inline_points'])<=0):
         raise ValueError('PiP control was requested before the active, laid-out helper was ready')
@@ -187,7 +268,7 @@ def _button_proof(folder, uid, run, rows):
                 opening_clock_seq=intent['opening_clock_seq'])
 
 
-def _score(found, pts, model, positive, opening, closing, windows):
+def _score(found, pts, model, positive, opening, closing, windows, game_bounds=None):
     role_hits = Counter()
     unlogged = sum(hit['frame_id'] not in positive for hit in found)
     reversals = sum(new['frame_id']<old['frame_id'] for old,new in zip(found,found[1:]))
@@ -202,7 +283,8 @@ def _score(found, pts, model, positive, opening, closing, windows):
             role = 'opening'
         elif closing[0][0] <= i <= closing[-1][0]:
             role = 'closing'
-        elif windows[0]['end_uptime_s']+.5 <= predicted <= windows[1]['start_uptime_s']-.5:
+        elif (windows[0]['end_uptime_s']+.5 <= predicted <= windows[1]['start_uptime_s']-.5 and
+              (game_bounds is None or game_bounds['first_frame']<=i<=game_bounds['last_frame'])):
             role = 'game'
         hit['role'] = role
         if role:
@@ -229,8 +311,14 @@ def analyze(folder, *, feasibility=False):
     try:
         uid, pts, movie_hash = _validated_timeline(folder)
         report.update(recording_uuid=str(uid),native_frames=len(pts),native_movie_sha256=movie_hash)
-        found, dims = _scan_movie(folder,pts)
+        scenes={}
+        try:
+            scenes=_read_scenes(folder,uid,load(folder/'marker-intent.json')['run'])
+        except (OSError,KeyError,ValueError) as exc:
+            reasons.append(f'foreground screenshots: {exc}')
+        found, dims = _scan_movie(folder,pts,_anchor_images(folder,scenes))
         report.update(native_size=list(dims),decoded_frames=len(found),unique_ids=len({h['frame_id'] for h in found}),
+                      longest_continuous_native_hold=_longest_visible_hold(found),
                       box_units='half-open native pixels; window_box estimates rendered content, before shadow and controls',
                       motion_check='distributed change in at least three of six game regions outside both padded PiP boxes',
                       first_visible=found[0] if found else None,last_visible=found[-1] if found else None)
@@ -262,17 +350,18 @@ def analyze(folder, *, feasibility=False):
             reasons.append(f'native stop: {exc}')
         manifest = load(folder/'marker-bookends.json')
         run, windows = manifest['run'], manifest['windows']
+        stamps=[windows[0]['end_uptime_s'],*[t for t in positive.values()
+                if windows[0]['end_uptime_s']<t<windows[1]['start_uptime_s']],windows[1]['start_uptime_s']]
+        report['helper_background_interval_s']=stamps[-1]-stamps[0]
+        report['max_pip_presentation_gap_during_helper_background_s']=max(np.diff(stamps))
         phases = [(windows[0]['start_uptime_s'],windows[0]['end_uptime_s']),
                   (windows[0]['end_uptime_s'],windows[1]['start_uptime_s']),
                   (windows[1]['start_uptime_s'],windows[1]['end_uptime_s'])]
-        try:
-            scenes = _read_scenes(folder,uid,run)
-            report['screenshots'] = scenes
-            if any(hit is None or not lo <= positive.get(hit['frame_id'],-math.inf) <= hi
-                   for hit,(lo,hi) in zip(scenes.values(),phases)):
-                reasons.append('foreground screenshot lacks a logged visible PiP code')
-        except (OSError, KeyError, ValueError) as exc:
-            reasons.append(f'foreground screenshots: {exc}')
+        report['screenshots'] = scenes
+        for role,hit in scenes.items():
+            lo,hi=phases[0 if role=='opening' else 2 if role=='closing' else 1]
+            if hit is None or not lo <= positive.get(hit['frame_id'],-math.inf) <= hi:
+                reasons.append('foreground screenshot lacks a logged visible PiP code in '+role)
         native, (checked_pts, _, opening, closing, _) = fit_bookends(folder,5000)
         if (uuid.UUID(native['recording_uuid']) != uid or native['run'] != run
                 or native['marker_sha256'] != digest(log_path) or not np.array_equal(checked_pts,pts)):
@@ -280,7 +369,13 @@ def analyze(folder, *, feasibility=False):
         model = native['marker_fit']
         report['run'] = run
         report['main_marker_clock'] = model
-        edges, counts, reversed_ids, unlogged = _score(found,pts,model,positive,opening,closing,windows)
+        bounds=None
+        if 'game-end' in scenes:
+            bounds=game_scope(folder,uid,run,pts,model,found)
+            report['verified_game_interval']=bounds
+        elif not feasibility:
+            reasons.append('qualification requires two foreground game screenshot anchors')
+        edges, counts, reversed_ids, unlogged = _score(found,pts,model,positive,opening,closing,windows,bounds)
         report.update(transitions=edges,visible_frames_by_phase=counts,order_reversals=reversed_ids,
                       visible_without_presentation=unlogged)
         phase_counts = Counter(e['phase'] for e in edges)

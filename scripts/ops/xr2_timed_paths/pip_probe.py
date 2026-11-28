@@ -81,6 +81,12 @@ def start_from_button(args, phone, marks, recording, expires, expired, event):
 
 def capture_phases(args, phone, marks, recording, expires, expired, event, push):
     scenes = []
+    media=getattr(args,'method','pip-metal')=='pip-media'
+    if media and args.one_workshop_push:
+        raise ValueError('bounded media PiP feasibility requires zero game gestures')
+    seconds=getattr(args,'pip_game_seconds',12)
+    if type(seconds) is not int or not 4<=seconds<=20:
+        raise ValueError('PiP game observation must be 4 to 20 seconds')
 
     def guard():
         if (expired.is_set() or args.pause_file.exists() or time.monotonic() >= expires
@@ -115,13 +121,37 @@ def capture_phases(args, phone, marks, recording, expires, expired, event, push)
     if args.one_workshop_push:
         guard()
         push(args,phone,recording,expires,expired,event)
-    for _ in range(12):
+    start=time.monotonic()
+    if start+seconds+6>=expires:
+        raise RuntimeError('insufficient time for both game anchors and closing')
+    polls=[]
+    for index in range(2*seconds+1):
+        time.sleep(max(0,start+index*.5-time.monotonic()))
         guard()
-        if marks.foreground() != GAME:
+        begin=time.monotonic()
+        bundle=marks.foreground()
+        polls.append(dict(begin_s=begin,end_s=time.monotonic(),bundle=bundle))
+        if bundle != GAME:
             raise RuntimeError('PiP diagnostic lost foreground gameplay')
-        time.sleep(.5)
+    save(args.out/'pip-game-foreground.json',dict(run=marks.run,recording_uuid=recording['uuid'],
+        expected_seconds=seconds,samples=polls))
+    scene('game-end',GAME)
     marks.closing()
     scene('closing', marks.helper)
+    if media and clicked:
+        guard()
+        predicate=("type == 'XCUIElementTypeButton' AND name == 'xr2.pip.stop' AND "
+                   "label == 'Stop timing picture in picture' AND enabled == 1 AND visible == 1")
+        matches=http(marks.base+'/elements',{'using':'predicate string','value':predicate},timeout=2)['value']
+        if len(matches)==1 and marks.foreground()==marks.helper:
+            element=matches[0].get('element-6066-11e4-a52e-4f735466cecf') or matches[0].get('ELEMENT')
+            if not isinstance(element,str) or not element.replace('-','').isalnum():
+                raise ValueError('invalid media PiP stop control')
+            guard()
+            with (args.out/'pip-stop-control.json').open('x') as f:
+                json.dump(dict(run=marks.run,recording_uuid=recording['uuid'],host_s=time.monotonic()),f)
+            http(marks.base+'/element/'+element+'/click',{},timeout=2)
+            time.sleep(.8)
 
 
 def verify_push_clear(path, gesture):

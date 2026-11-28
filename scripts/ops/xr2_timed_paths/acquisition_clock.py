@@ -21,10 +21,10 @@ def load(path):
     return json.loads(path.read_text())
 
 
-def marker_id(frame):
+def marker_id(frame, top_fraction=.12):
     """White pilot, sixteen unambiguous binary cells, black pilot."""
     h, w = frame.shape
-    y = round(.12*h + .75*w/20)
+    y = round(top_fraction*h + .75*w/20)
     centers = [int((1.5+i)*w/20) for i in range(18)]
     levels = np.asarray([np.median(frame[y-1:y+2, x-2:x+3]) for x in centers])
     white, black = levels[0], levels[-1]
@@ -47,7 +47,7 @@ def phone_log(folder):
     return path, rows
 
 
-def read_movie(folder):
+def read_movie(folder, top_fraction=.12):
     from trueskate_ai.collection.native_video import native_frames
     saved = np.asarray(load(folder/'native_pts.json'), dtype=float)
     if saved.ndim != 1 or not np.isfinite(saved).all() or len(saved)<2 or np.any(np.diff(saved)<=0):
@@ -57,7 +57,7 @@ def read_movie(folder):
         if i >= len(saved) or abs(t-saved[i]) > .51e-6:
             raise ValueError('original decoded PTS differs from saved clock')
         small = frame.reformat(width=200,height=432,format='gray',interpolation='AREA').to_ndarray()
-        codes.append(marker_id(small))
+        codes.append(marker_id(small,top_fraction))
     if len(codes) != len(saved):
         raise ValueError('native PTS and frame count disagree')
     return saved, codes

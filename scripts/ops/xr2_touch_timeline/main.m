@@ -141,11 +141,18 @@ static NSString *phaseName(UITouchPhase p) {
     if (_marker) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        _marker.frame=CGRectMake(s.width/20,s.height*.12,s.width*.9,s.width*.075);
+        CGFloat markerY=.12;
+#if TIMELINE_PIP_MEDIA
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--timeline-pip-clock"]) markerY=.72;
+#endif
+        _marker.frame=CGRectMake(s.width/20,s.height*markerY,s.width*.9,s.width*.075);
         _marker.drawableSize=CGSizeMake(144,8);
         [CATransaction commit];
     }
     [self.log row:@{@"kind":@"geometry",@"width":@(s.width),@"height":@(s.height),
+#if TIMELINE_PIP_MEDIA
+        @"marker_top_fraction":@(s.height>0 && _marker ? _marker.frame.origin.y/s.height : .12),
+#endif
         @"scale":@(self.window.screen.scale),@"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
 }
 - (void)tick:(CADisplayLink *)link {
