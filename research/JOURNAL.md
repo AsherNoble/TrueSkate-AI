@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-28 — XR2 ReplayKit passes the phone marker clock check (XR2-INVERSE-CORPUS-20261128)
+
+- **Ran** recorded the opening and closing marker periods from the running picker on XR2, using ReplayKit alone.
+- **Result** the rig received 2,691 source video samples and missed 885 packets. On 165 held-out marker changes the maximum difference from the phone’s logged presentation was 0.011 ms.
+- **Decision** record one guarded Workshop push through ReplayKit and the native recorder together. Require independent agreement on moving game frames before using this clock for training labels. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
+
 ## 2026-11-28 — Fresh XR2 control starts the recorder, source ends before markers (XR2-INVERSE-CORPUS-20261128)
 
 - **Ran** opened a fresh control connection after the broadcast began and exported the short native recording.
@@ -164,8 +170,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** read v3 export for the same three clips; confirmed temporary reviewer stopped. No fresh fitting, collection or training.
 - **Result:** all three marked OK, each with “Zero perceptible lag”. Offsets were fitted automatically; continuous sampling interpolates reported positions within contacts, with no manual timestamp or position edits.
 - **Decision:** retain v3; recommend applying the same fitter/sampler to a separate corpus candidate, keeping refusals and original labels. Three reviewed clips do not establish whole-corpus quality. [Record](experiments/PICO-MOVING-ALIGN-20261116.md).
-
-## 2026-11-16 — Operator rejects endpoint v2; fix sampling mismatch (PICO-MOVING-ALIGN-20261116)
-- **Ran:** read three exported faults, confirmed viewer stopped; inspected consecutive native frames; compared continuous fitter against stepwise output.
-- **Result:** clip 1 had seven repeated-position moving pairs; interpolation changes some positions by up to 67 screen points across the three clips. Offset unchanged; residual visual mismatch remains in places.
-- **Decision:** v2 rejected, corpus/training unchanged. v3 interpolates only within a contact, retaining holds/lifts; same clips prepared for human review. [Record](experiments/PICO-MOVING-ALIGN-20261116.md).
