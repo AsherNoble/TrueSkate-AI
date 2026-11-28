@@ -249,6 +249,12 @@ static NSString *phaseName(UITouchPhase p) {
         RPSystemBroadcastPickerView *picker=[[RPSystemBroadcastPickerView alloc] initWithFrame:CGRectMake(0,0,64,64)];
         picker.preferredExtension=[NSBundle.mainBundle.bundleIdentifier stringByAppendingString:@".FrameWitness"];
         picker.showsMicrophoneButton=NO;
+        // The system recording glyph stays black on XR2 even when its host is dark.
+        picker.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;
+        picker.backgroundColor=UIColor.whiteColor;
+        picker.tintColor=UIColor.blackColor;
+        picker.layer.cornerRadius=12;
+        picker.clipsToBounds=YES;
         UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[instruction,picker]];
         stack.axis=UILayoutConstraintAxisVertical;
         stack.alignment=UIStackViewAlignmentCenter;
