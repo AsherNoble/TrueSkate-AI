@@ -5,11 +5,11 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
-## 2026-11-28 — Reviewed human paths reach XR2; three-contact orders cancel (XR2-INVERSE-CORPUS-20261128)
+## 2026-11-28 — Reviewed 50:50 replay reached stock True Skate (XR2-INVERSE-CORPUS-20261128)
 
-- **Ran** applied 20 operator decisions to five 50:50 schedules. Measured the fastest reviewed paths on both fingers, six ordered pairs and all six triples using native XR2 touch logs and video.
-- **Result** the plans include all 18 accepted varied gestures. XR2 reproduced 571/571 receiver position changes. Every triple cancelled. In two pairs a held index briefly jumped to the origin when the other finger lifted.
-- **Decision** replay sequential contacts in Workshop and measure native game-frame time before admitting labels. Keep two- and three-contact evidence distinct. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
+- **Ran** applied 20 finger decisions, tested both moving fingers and six triple orders, then replayed a reviewed 52-second schedule in Workshop. Measured screenshot timing and direct USB-to-UIKit clock transfer separately.
+- **Result** 571/571 receiver changes and 24,988/24,988 stock USB reports completed. All triple orders cancelled. Video showed 17/18 detected calibration sweeps. Five closing marker codes and zero in-game clock witnesses left zero admitted episodes. Two isolated contacts predicted 967 held-out UIKit sample times within 0.402 ms in four helper recordings.
+- **Decision** bracket the next stock replay with same-boot touch anchors, allow time for both markers and measure moving game-frame presentation. Use sequential schedules and the measured two-finger hand recipe. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
 
 ## 2026-11-27 — Timed paths reach XR2 and change the Workshop trick (TIMED-PICO-PATHS-20261127)
 

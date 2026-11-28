@@ -2,11 +2,11 @@
 
 **Question.** Can varied human play supply replay paths for a three-track Model 1, and how closely do the recorded frames and touch samples agree on XR2?
 
-**Result.** Recovered 68 varied-play originals with their previous labels. The first reviewed solo-finger replay paths reached XR2 with all 571 position changes across nine receiver probes. All six three-finger orders cancelled.
+**Result.** Recovered 68 varied-play originals with their previous labels. XR2 matched 571/571 receiver position changes. The first reviewed 52-second Workshop replay completed all 24,988 USB reports. Native footage contains the executed sequence. It has yet to qualify for training.
 
 **Decision.** Include previously reviewed, usable excerpts of varied play in the sampler. Keep a separate record of which finger performed a gesture. Require evidence from inside a stock-game recording before admitting a timed training clip.
 
-**Next.** Use the reviewed solo-finger replay schedules in Workshop. Measure stock-game frame time independently and investigate the two-finger release defect and three-finger cancellations.
+**Next.** Time the next Workshop replay with direct touch anchors outside the movie and an independent witness of moving game frames inside it. Test the separate inactive-contact firmware variant against the observed index glitch.
 
 **Link.** Expert video → timed human replay → recorded game frames and input targets → inverse Model 1 → Model 2.
 
@@ -45,6 +45,20 @@ All six ordered pairs ended normally in a separate 25-second run. In the two pai
 The signed XR2 helper registered the reviewed index path over 99.909 ms and the middle path over 120.015 ms. The index traversed 166.5 × 38 logical points and the middle traversed 54 × 357.5 points. At the XR display’s nominal pixel pitch, their sampled paths cover about 26.8 and 56.4 mm. The qualification combined excerpts from two different source movies with 898.011 ms between index lift and middle press. [Apple XR display specifications](https://support.apple.com/en-au/111868)
 
 `hand-calibration-044/reference.json` in the evidence folder retains all 112 UIKit samples, the issued waypoints, completed USB positions and source identities. Its two-gesture recipe loads in the hand repository. The uniform waypoint timing in that API approximates the received timestamps to within 0.107 ms. To compare a physical replay, record the same two contacts in the signed helper and run `python -m xr2_timed_paths.hand_reference compare` with their known finger IDs. The report measures duration, inter-contact timing, endpoint and path discrepancies. An independent contact sensor or optical clock reference is needed to measure actuator-to-glass latency.
+
+## Stock Workshop and clock transfer
+
+The saved Workshop waypoint matched its independent reference after one reset. A first recorder attempt saw the iOS app-switch animation and stopped before sending a gesture. The collector now waits for a verified post-switch game frame within its recording deadline. On the next attempt seed 44 ran in stock True Skate. Five human-derived and five random sequences included 26 training contacts. The Pico completed 24,988 of 24,988 reports, matched all 5,894 timed states checked by the player and recorded at most 1 µs of schedule lateness. The native movie decoded to 3,507 frames, with 58.645 s between the first and last frame timestamps and an 83.3 ms largest gap. The HUD showed VARIAL HEELFLIP near the end. This clip has zero admitted Model 1 episodes. Only five distinct closing marker codes were inside the signed helper's closing window, below eight required. There were no independent stock-frame witnesses in this movie. The collector now budgets more time for closing.
+
+A local-background glow check found 17/18 planned calibration sweeps and no glow in the 18 pre-sweep control windows. Of 12 sweeps reserved to fit the relative appearance time, 11 gave an onset. The fit recovered all six other sweeps, with 15 ms median absolute difference to their first-visible interval midpoint. The missed sweep was visible for a single frame at its starting position before it moved out of the detector's patch. The detector requires two successive frames there. These measurements align a repeatable visual event rather than dating the game’s simulation tick.
+
+A separate zero-contact run bracketed screenshots with two readings of the phone's Mach clock. Each of four stock screenshots took 531–654 ms and matched several hundred nearly identical frames of the stationary game. All 16 helper screenshots matched their visible marker in the broad interval. Native video decoded to 988 frames, with a maximum held-out bookend error of 0.352 ms on 205 presentations. This method supplied no narrow stock-frame boundaries.
+
+To improve the contact clock, fit a straight line from two isolated HID contacts, using each press and lift's completed USB time and UIKit sample time. On three timed captures, 743 samples from other contacts fell within 0.402 ms of prediction. A separate older 24.37 s control added 224 held-out samples with a maximum error of 0.101 ms. The worst press or lift across all four was 0.093 ms. This establishes a short-run prediction for phone-assigned sample time. It does not measure an internal simulation tick or a physical fingertip. The collector can now acquire four helper taps before and four after stock recordings, outside their native movie and on the same Pico boot. An offline scorer fits only two of those gestures and checks the other six. This stock-length transfer still needs a physical run.
+
+For seed 44, the previously measured receiver timing intervals would allow 15/26 planned training contacts within the 2% position budget even with a perfect movie clock. All 26 would fit under a hypothetical ±0.402 ms timing uncertainty with the same receiver spatial error. This is a planning bound. It explains why the direct touch-clock experiment matters for the fast strokes.
+
+Five fully sequential train schedules (seeds 44, 47, 9, 14, 41) put all 18 accepted varied-play contacts within at least one nominal 120-, 300- or 600-frame window. Each includes five human-derived and five random sequences. The separate validation proposal needs three finger decisions from two validation originals. The source identities and existing historical segmentation verdicts were matched before the review queue was opened.
 
 ## Evidence
 
