@@ -482,6 +482,8 @@ def _run_capture(args, rsd, event, resources):
             marks.activate(GAME)
         display_stack=resources.enter_context(ExitStack())
         display_process=display_stack.enter_context(stock_capture.observer(args,rsd,event))
+        marks.preterminate()
+        event('cadence-helper-preterminated')
     recording = None
     try:
         if marks:

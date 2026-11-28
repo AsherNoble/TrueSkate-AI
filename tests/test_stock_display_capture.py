@@ -62,9 +62,10 @@ def test_prelude_uses_only_its_own_gesture_evidence_and_never_retries(tmp_path,m
     cap.save(control/'observer-ready.json',dict(recording_uuid=uid,trace_started_host_s=now-.1))
     args=SimpleNamespace(out=tmp_path,pause_file=tmp_path/'PAUSE',park_reference=tmp_path/'park.png')
     observed=[]
-    def push(options,phone,recording,deadline,expired,event):
+    def push(options,phone,recording,deadline,expired,event,*,before_send):
         assert options.out==tmp_path/'cadence-prelude' and options.one_workshop_push==args.park_reference
         assert recording['uuid']==uid and deadline<=now+58 and not expired.is_set()
+        before_send()
         (options.out/'push-intent.json').touch()
         event('dispatch-scene',screenshot='before-dispatch.png',verified=True)
         observed.append('push')
@@ -80,13 +81,15 @@ def test_prelude_uses_only_its_own_gesture_evidence_and_never_retries(tmp_path,m
 
 
 def test_observer_closes_its_own_rsd_and_child_on_failure(tmp_path,monkeypatch):
-    args=SimpleNamespace(out=tmp_path,tunnel_python='device-python',device_id_file='device-file')
+    args=SimpleNamespace(out=tmp_path,tunnel_python='device-python',device_id_file='device-file',pause_file=tmp_path/'PAUSE')
     endpoint=tmp_path/'capture-control'/'observer-rsd.json'
     events=[]
     class Child:
         def __init__(self,cmd,**kwargs):
-            assert cap.load(endpoint)==dict(address='address',port=42)
+            config=cap.load(endpoint)
+            assert config['address']=='address' and config['port']==42 and len(config['challenge'])==32
             assert cmd[0]=='device-python' and cmd[-3:]==['--game-first','--capture-seconds','59']
+            cap.save(endpoint.parent/'observer-armed.json',dict(challenge=config['challenge'],armed_host_s=time.monotonic()))
         def poll(self): return None
         def terminate(self): events.append('terminate')
         def wait(self,timeout):
@@ -97,7 +100,48 @@ def test_observer_closes_its_own_rsd_and_child_on_failure(tmp_path,monkeypatch):
         with stock.observer(args,('address','42'),lambda kind,**kw:events.append(kind)):
             raise ValueError('native start failed')
     assert any('display observer' in n for n in error.value.__notes__)
-    assert events==['terminate','display-observer-closed','cleanup-failed'] and not endpoint.exists()
+    assert events==['display-observer-armed','terminate','display-observer-closed','cleanup-failed'] and not endpoint.exists()
+
+
+def test_late_trace_renews_the_workshop_image_before_the_single_push(tmp_path,monkeypatch):
+    uid=str(uuid4())
+    now=[100.]
+    events=[]
+    monkeypatch.setattr(probe,'time',SimpleNamespace(monotonic=lambda:now[0]))
+    def verify(*args):
+        events.append('scene')
+        return dict(park=dict(park='Workshop'))
+    monkeypatch.setattr(probe,'verify_dispatched_scene',verify)
+    def before_send():
+        if events==['scene']: now[0]+=.7
+        events.append('source-ready')
+    def request(url,*args,**kwargs):
+        if url.endswith('/wda/video'): return dict(value=dict(uuid=uid))
+        if url.endswith('/wda/activeAppInfo'): return dict(value=dict(bundleId=cap.GAME))
+        assert url.endswith('/wda/perform_trick_gestures')
+        events.append('push')
+        return dict(value=None)
+    monkeypatch.setattr(probe,'http',request)
+    args=SimpleNamespace(out=tmp_path,one_workshop_push=tmp_path/'park.png',pause_file=tmp_path/'PAUSE')
+    probe.push_once(args,'phone',dict(uuid=uid),125.,threading.Event(),lambda *a:None,before_send=before_send)
+    assert events==['scene','source-ready','scene','source-ready','push']
+
+
+def test_pretermination_is_verified_outside_native_and_consumed_once(tmp_path,monkeypatch):
+    from xr2_timed_paths import workshop_bookends as bookends
+    obj=bookends.Bookends('phone','wda','com.trueskate.research.touchtimeline',tmp_path,None)
+    monkeypatch.setattr(obj,'foreground',lambda:cap.GAME)
+    events=[]
+    def request(url,*args,**kwargs):
+        events.append(url.split('/')[-1])
+        return dict(value=1)
+    monkeypatch.setattr(bookends,'http',request)
+    monkeypatch.setattr(obj,'_launch_marker',lambda **kwargs:events.append('launch'))
+    obj.preterminate()
+    obj.prepare()
+    assert events==['terminate','state','launch'] and not obj.preterminated
+    obj.prepare()
+    assert events[-2:]==['terminate','launch']
 
 
 def test_campaign_forwards_cadence_and_never_marks_failed_first_example_complete(tmp_path,monkeypatch):

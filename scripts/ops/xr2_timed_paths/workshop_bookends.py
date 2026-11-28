@@ -50,6 +50,7 @@ class Bookends:
         self.sequence = 0
         self.launched = False
         self.picker_nonce = None
+        self.preterminated = False
 
     def foreground(self):
         return http(self.phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId']
@@ -72,8 +73,20 @@ class Bookends:
         if valid<8:
             raise RuntimeError('insufficient authenticated phone clock exchanges at '+stage)
 
+    def preterminate(self):
+        """Prove this signed helper is stopped while the disarmed game is foreground."""
+        if self.launched or self.foreground()!=GAME:
+            raise RuntimeError('helper pretermination needs an unused marker run and foreground game')
+        http(self.base+'/wda/apps/terminate',{'bundleId':self.helper},timeout=4)
+        state=http(self.base+'/wda/apps/state',{'bundleId':self.helper},timeout=3)['value']
+        if state!=1 or self.foreground()!=GAME:
+            raise RuntimeError('unable to confirm stopped helper and foreground game before native start')
+        self.preterminated=True
+
     def prepare(self, *, pip_clock=False):
-        http(self.base+'/wda/apps/terminate',{'bundleId':self.helper})
+        if not self.preterminated:
+            http(self.base+'/wda/apps/terminate',{'bundleId':self.helper})
+        self.preterminated=False
         self._launch_marker(pip_clock=pip_clock)
 
     def _launch_marker(self, *, pip_clock=False):

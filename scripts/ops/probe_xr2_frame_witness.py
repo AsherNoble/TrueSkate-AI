@@ -2,6 +2,7 @@
 """Measure XR2 screenshot acquisition in one recording, optionally after one Workshop push."""
 import argparse
 import fcntl
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -22,12 +23,25 @@ from xr2_timed_paths.workshop_bookends import Bookends
 from xr2_touch_timeline.capture_utils import event_logger
 
 
-def push_once(args,phone,recording,expires,expired,event):
+@cache
+def workshop_push():
     from trueskate_ai.research.kickflip_repeatability import KICKFLIP,direct_gesture
-    gesture = direct_gesture('push',[KICKFLIP['push_start'],KICKFLIP['push_end']],[KICKFLIP['push_s']])
+    return direct_gesture('push',[KICKFLIP['push_start'],KICKFLIP['push_end']],[KICKFLIP['push_s']])
+
+
+def push_once(args,phone,recording,expires,expired,event,*,before_send=None):
+    gesture=workshop_push()
     scene_args = SimpleNamespace(out=args.out,park='Workshop',park_reference=args.one_workshop_push,
                                  deck=None,deck_reference=None)
     proof = verify_dispatched_scene(scene_args,phone,min(time.monotonic()+4,expires-10),event)
+    if before_send is not None:
+        proof_ready=time.monotonic()
+        before_send()
+        if time.monotonic()-proof_ready>.5:
+            # The passive observer arrived later than the scene. Renew the ordinary
+            # Workshop check before issuing the single possible gesture.
+            proof=verify_dispatched_scene(scene_args,phone,min(time.monotonic()+4,expires-10),event)
+            before_send()
     if getattr(args, 'method', None) == 'pip-metal':
         from xr2_timed_paths.pip_probe import verify_push_clear
         proof['pip'] = verify_push_clear(args.out/'before-dispatch.png', gesture)

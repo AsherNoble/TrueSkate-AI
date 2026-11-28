@@ -214,6 +214,7 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         launched=True
         def __init__(self,*a):pass
         def foreground(self):return cap.GAME
+        def preterminate(self):assert cadence_mode and not recording[0] and observed==['trace']
         def prepare(self):assert not broadcast and recording[0] is cadence_mode
         def prepare_broadcast(self):
             assert broadcast and not recording[0]
