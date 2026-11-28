@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 import time
 from uuid import UUID
@@ -29,7 +30,41 @@ def capture_duration(seconds):
     return seconds
 
 
-async def observe(run, device_id_file, rules, *, game_first=False, seconds=33):
+async def recording_trigger(run, endpoint_path, endpoint, deadline, closed, *, prearm, clock):
+    """Wait for this collector's recording after connecting to its confirmed device."""
+    recording = run/'recording.json'
+
+    def check_owner():
+        if closed() or time.monotonic() >= deadline or not endpoint_path.is_file():
+            raise TimeoutError('capture owner stopped or recording trigger expired')
+        if json.loads(endpoint_path.read_text()) != endpoint:
+            raise RuntimeError('display observer endpoint changed during setup')
+
+    check_owner()
+    if prearm:
+        challenge = endpoint.get('challenge', '')
+        if not isinstance(challenge, str) or not re.fullmatch(r'[0-9a-f]{32}', challenge):
+            raise ValueError('invalid display observer challenge')
+        if recording.exists():
+            raise RuntimeError('native recording already started before display observer armed')
+        # Exercise the read-only Instruments service before the recorder starts.
+        # The capture independently samples the device clock again at trace start.
+        await clock()
+        check_owner()
+        if recording.exists():
+            raise RuntimeError('native recording already started before display observer armed')
+        save_ready(endpoint_path.parent/'observer-armed.json',
+                   dict(challenge=challenge, armed_host_s=time.monotonic()))
+    while not recording.is_file():
+        check_owner()
+        await asyncio.sleep(.035)
+    check_owner()
+    recording_uuid = json.loads(recording.read_text())['uuid']
+    UUID(recording_uuid)
+    return recording_uuid
+
+
+async def observe(run, device_id_file, rules, *, game_first=False, seconds=33, arm_before_recording=False):
     seconds = capture_duration(seconds)
     from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService
     from pymobiledevice3.services.dvt.instruments.core_profile_session_tap import CoreProfileSessionTap
@@ -63,9 +98,8 @@ async def observe(run, device_id_file, rules, *, game_first=False, seconds=33):
                         val = await CoreProfileSessionTap.get_time_config(dvt)
                         return {k: val[k] for k in ('numer', 'denom', 'mach_absolute_time')}
 
-                    await wait(run/'recording.json')
-                    recording = json.loads((run/'recording.json').read_text())['uuid']
-                    UUID(recording)
+                    recording = await recording_trigger(run, path, endpoint, deadline, closed,
+                                                        prearm=arm_before_recording, clock=clock)
                     before = await clock()
                     base.save(out, 'timebase.json', before)
                     filters = {event & 0xffff0000 for event in codes} | {0x07000000, 0x07020000}
@@ -124,6 +158,9 @@ if __name__ == '__main__':
     parser.add_argument('--capture-seconds', type=int, choices=range(4,60), default=33, metavar='4..59',
                         help='maximum active profile, excluding one second reserved for stop')
     parser.add_argument('--game-first', action='store_true', help='start during game foreground; verify any unmapped helper from its own signed log')
+    parser.add_argument('--arm-before-recording', action='store_true',
+                        help='publish the collector challenge after warming the device connection and before native start')
     args = parser.parse_args()
     os.umask(0o077)
-    asyncio.run(observe(args.run, args.device_id_file, args.rules, game_first=args.game_first, seconds=args.capture_seconds))
+    asyncio.run(observe(args.run, args.device_id_file, args.rules, game_first=args.game_first,
+                        seconds=args.capture_seconds, arm_before_recording=args.arm_before_recording))
