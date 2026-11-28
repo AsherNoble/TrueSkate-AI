@@ -60,6 +60,10 @@ For seed 44, the previously measured receiver timing intervals would allow 15/26
 
 Five fully sequential train schedules (seeds 44, 47, 9, 14, 41) put all 18 accepted varied-play contacts within at least one nominal 120-, 300- or 600-frame window. Each includes five human-derived and five random sequences. The separate validation proposal needs three finger decisions from two validation originals. The source identities and existing historical segmentation verdicts were matched before the review queue was opened.
 
+## Current Model 1 on the actual game movie
+
+The frozen October 128×288 epoch-46 teacher ran locally on the 3,336 continuous native gameplay frames after the app-switch gaps. It predicted 45 contacts. All 26 training contacts and all 18 calibration sweeps had a distinct plausible match, with one extra prediction at the end of the excerpt. The matching tolerance was 200 ms from the optically aligned schedule and 0.2 in normalized start position. On the 26 training gestures, median absolute duration error was 10.5 ms. Comparing the positions at 33 equally spaced points through each gesture, only 8/26 stayed within 2% of the scheduled path across all 33 points. Six of 21 human-derived gestures and two of five random gestures met that spatial check. The current teacher can find these touches while still losing part of the executed path. This diagnostic used one training-source schedule; the new Model 1 has not been trained.
+
 ## Evidence
 
 Laptop evidence folder `XR2-INVERSE-CORPUS-20261128` contains both native movies, input logs, USB receipts, clock exchanges, the analyses and prepared plans. `HUMAN-FINGER-ROLES-20261128` contains operator review progress, role assignments and original source identities. See each folder's `INDEX.md`.
