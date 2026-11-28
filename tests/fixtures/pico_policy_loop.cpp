@@ -8,12 +8,15 @@ struct OfflineBackend {
   pico_stream::Executor& target;
   bool neutral=true,ready_=true;
   std::uint64_t now=0;
+  bool defer_next=false;
+  std::uint32_t pending_token=0;
   bool ready() const {return ready_;}
   bool neutral_confirmed() const {return neutral;}
   void poll_link(std::uint64_t) {}
   pico_stream::SubmitResult request_neutral(std::uint64_t) {return pico_stream::SubmitResult::Busy;}
   pico_stream::SubmitResult try_submit(std::uint32_t token,const pico_stream::Report&) {
-    target.complete(token,true,now);
+    if(defer_next) {pending_token=token;defer_next=false;}
+    else target.complete(token,true,now);
     return pico_stream::SubmitResult::Accepted;
   }
 };
@@ -31,6 +34,11 @@ int main() {
     } else if(operation=="service") link.service(output.now,output);
     else if(operation=="busy") output.ready_=false;
     else if(operation=="ready") output.ready_=true;
+    else if(operation=="defer") output.defer_next=true;
+    else if(operation=="complete" && output.pending_token) {
+      target.complete(output.pending_token,true,output.now);
+      output.pending_token=0;
+    }
     else return 2;
     while(link.tx_size()) {
       std::cout<<"wire ";

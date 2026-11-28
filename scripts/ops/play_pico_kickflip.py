@@ -172,6 +172,8 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
     armed_at = origin = first_tick = boundary = None
     pending = None
     cancelled = False
+    stop_error = None
+    draining_stop = False
     drained_at = 0
     command_seq = decision_source = next_decision = rejected = 0
     commands, replies, events = deque(maxlen=16), deque(maxlen=16), deque(maxlen=16)
@@ -189,7 +191,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
         return packet
     try:
         while time.monotonic() < deadline:
-            if outgoing:
+            if outgoing and not draining_stop:
                 try:
                     n = os.write(port.fileno(), outgoing[0][offset:offset + link.MAX_WIRE])
                 except BlockingIOError:
@@ -240,8 +242,24 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                     replies.append((time.monotonic_ns() // 1000, reply))
                     if not cancelled and (reply.kind != motion.Type.ACK or reply.flags & 1):
                         rejected += 1
-                        raise ValueError(f'{pending} was not admitted (flags {reply.flags})')
+                        error = f'{pending} was not admitted (flags {reply.flags})'
+                        if host.phase != 'stopped':
+                            raise ValueError(error)
+                        stop_error = error
                     pending = None
+            if host.phase == 'stopped':
+                if not draining_stop:
+                    # DISARMED can precede a matched STATUS, then the outstanding
+                    # USB completion and the board's safety lift. Receive these
+                    # through the normal sequence/CRC checks without writing.
+                    draining_stop = True
+                    deadline = time.monotonic() + .060
+                    if stop_error is None:
+                        faults = [link.Fault(int(row.receipt.reason)).name for row in host.ledger.events
+                                  if isinstance(row.receipt, Fault)]
+                        stop_error = f'executor disarmed during the routine: device fault {faults}'
+                time.sleep(.0005)
+                continue
             if host.phase == 'neutral':
                 result['board_boot_challenge'] = host.boot
                 if expected_boot is not None and expected_boot != host.boot:
@@ -331,6 +349,8 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                     break
             time.sleep(.0005)
         else:
+            if draining_stop:
+                raise ValueError(stop_error)
             raise TimeoutError('routine deadline expired')
         receipts = [row.receipt for row in host.ledger.events]
         submitted = {r.report_id: r for r in receipts if isinstance(r, Submission)}

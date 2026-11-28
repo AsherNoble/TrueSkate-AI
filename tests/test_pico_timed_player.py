@@ -3,8 +3,10 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import pytest
 
 from test_pico_policy_loop import policy_loop_binary
+from trueskate_ai.control import pico_link_protocol as link
 from trueskate_ai.control import pico_protocol as motion
 
 
@@ -84,7 +86,6 @@ def test_known_six_contact_routine_through_entire_timed_player(policy_loop_binar
 
 
 def test_reboot_between_anchor_and_stock_refuses_to_arm(policy_loop_binary, monkeypatch, tmp_path):
-    import pytest
     script = Path(__file__).resolve().parents[1] / 'scripts/ops/play_pico_kickflip.py'
     spec = importlib.util.spec_from_file_location('pico_boot_guard_test', script)
     player = importlib.util.module_from_spec(spec)
@@ -100,6 +101,77 @@ def test_reboot_between_anchor_and_stock_refuses_to_arm(policy_loop_binary, monk
         assert saved['summary']['board_boot_challenge'] != 0
         assert saved['command_diagnostics']['armed_board_us'] is None
         assert not saved['scheduled_windows'] and not saved['raw_lifts']
+    finally:
+        port.close()
+
+
+@pytest.mark.parametrize('recover', [True, False])
+def test_late_moving_usb_receipt_drains_after_reserve_rejection(
+        policy_loop_binary, monkeypatch, tmp_path, recover):
+    class OutstandingPort(SimulatedPort):
+        saw_down = False
+        rejected_at = None
+        completed = False
+
+        def write(self, fd, data):
+            if self.rejected_at is not None:
+                # Even on timeout, only the existing final emergency CANCEL may be written.
+                assert data[0] == 0 and motion.decode(data[1:-1]).kind == motion.Type.CANCEL
+            if self.saw_down and self.rejected_at is None and motion.decode(data[:-1]).kind == motion.Type.RESERVE:
+                # This request is outstanding on the host while a physical report
+                # misses its next 2 ms obligation and its 500 us lateness cap.
+                self.operation('defer')
+                for _ in range(60):
+                    self.us += 100
+                    self.operation('service')
+                self.rejected_at = self.us
+            return super().write(fd, data)
+
+        def read(self, fd, size):
+            if recover and self.rejected_at is not None and not self.completed and self.us >= self.rejected_at + 3000:
+                self.operation('complete')
+                self.completed = True
+            data = super().read(fd, size)
+            if not self.saw_down:
+                for packet in data.split(b'\0'):
+                    try:
+                        message = link.decode(packet)
+                    except ValueError:
+                        continue
+                    if (message.kind == link.Type.EVENT and message.event.kind == link.EventKind.SUBMITTED
+                            and message.event.contacts[0].down):
+                        self.saw_down = True
+            return data
+
+    script = Path(__file__).resolve().parents[1] / 'scripts/ops/play_pico_kickflip.py'
+    spec = importlib.util.spec_from_file_location('pico_stopped_player_test', script)
+    player = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(player)
+    port = OutstandingPort(policy_loop_binary)
+    try:
+        monkeypatch.setattr(player, 'time', port)
+        monkeypatch.setattr(player, 'os', port)
+        path = tmp_path / 'receipts.json'
+        with pytest.raises(ValueError, match=r'RESERVE was not admitted \(flags 15\)'):
+            player.run(port, trajectory='timed', evidence_path=path)
+        assert port.rejected_at + 60_000 <= port.us <= port.rejected_at + 62_000
+        saved = json.loads(path.read_text())
+        assert saved['phase'] == 'stopped' and saved['summary']['status'] == 'failed'
+        rows = saved['execution_receipts']
+        fault = next(i for i, row in enumerate(rows) if row['kind'] == 'Fault')
+        assert rows[fault]['reason'] == '4'
+        pending = rows[fault-1]
+        assert pending['kind'] == 'Submission' and pending['state'][0][0]
+        tail = rows[fault+1:]
+        if recover:
+            assert [r['kind'] for r in tail] == ['Completion', 'Submission', 'Completion']
+            assert tail[0]['report_id'] == pending['report_id'] and tail[0]['success']
+            assert tail[1]['report_id'] == tail[2]['report_id'] and tail[2]['success']
+            assert not any(c[0] for c in tail[1]['state'])
+            assert saved['raw_lifts'][-1]['report_id'] == tail[1]['report_id']
+        else:
+            assert [r['kind'] for r in tail] == ['Fault']
+            assert not saved['raw_lifts']
     finally:
         port.close()
 
