@@ -38,6 +38,21 @@ After the moving-game probe qualifies this runner, add `--frame-witnesses --touc
 
 Inspect `game-witness-schedule.json` for missed slots and `screenshot-call-widths.json` for the measured widths. The recorder still has its 58.5-second deadline. After the Pico acknowledges disarm and drains its final reports, the collector closes the marker and stops the recorder before serializing the USB ledger. Capture success still requires complete matching receipts. The frame verifier checks the saved pixels and PTS before the label exporter can use a span. A ten-second, 600-frame example needs an uninterrupted chain of supported intervals across its whole duration.
 
+## Start the visible PiP clock from the active helper
+
+The native PiP diagnostic uses a separate standalone helper. Stage it with
+`build_helper.py --pip-clock --build-version 11` and invoke the bounded probe
+with `--method pip-metal` for a zero-game-gesture run. The helper enables its
+PiP button once its scene is active, laid out, visible in the key window and
+AVKit reports PiP possible. After the eight opening phone-clock replies and
+native recorder start, WDA locates the single enabled button and taps it once.
+The helper records app state, controller state, delegate events, view geometry
+and drawable counts in `phone.jsonl`. Check `pip-button-intent.json`,
+`pip-button-result.json`, the three original screenshots and the native movie.
+An acknowledged tap records the attempt. The Metal presentation log and decoded
+movie pixels establish whether a render reached the recording.
+[Apple video-call PiP source views](https://developer.apple.com/documentation/avkit/adopting-picture-in-picture-for-video-calls)
+
 ## Check for stock display swaps in Instruments
 
 The training Mac's Xcode 16.2 Metal System Trace template includes display swaps with timestamps, surface IDs and swap IDs. Its command-buffer table also includes the presenting process and surface ID. These fields could tie stock True Skate to display updates. First establish that the phone actually exports both tables.

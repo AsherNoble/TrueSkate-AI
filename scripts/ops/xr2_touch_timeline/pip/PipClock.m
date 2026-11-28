@@ -10,6 +10,7 @@
     __weak UIViewController *_parent;
     void (^_log)(NSDictionary *);
     UIView *_inlineSource;
+    UIButton *_startButton;
     MTKView *_marker;
     AVPictureInPictureVideoCallViewController *_content;
     AVPictureInPictureController *_pip;
@@ -17,6 +18,9 @@
     NSUInteger _frame;
     BOOL _stopped;
     BOOL _audioActive;
+    BOOL _requested;
+    NSUInteger _drawCalls, _missingDrawables, _wrongSize, _submitted;
+    NSUInteger _lastDrawableWidth, _lastDrawableHeight;
 }
 
 - (instancetype)initWithParent:(UIViewController *)parent log:(void (^)(NSDictionary *))log {
@@ -28,8 +32,21 @@
 }
 
 - (void)event:(NSString *)event error:(NSError *)error {
+    UIApplicationState state=UIApplication.sharedApplication.applicationState;
+    CGSize inlineSize=_inlineSource.bounds.size, markerSize=_marker.bounds.size;
     NSMutableDictionary *entry = [@{@"kind": @"pip_state", @"state": event,
-                                     @"uptime_s": @(NSProcessInfo.processInfo.systemUptime)} mutableCopy];
+        @"uptime_s": @(NSProcessInfo.processInfo.systemUptime),
+        @"application_state":state==UIApplicationStateActive ? @"active" :
+                             (state==UIApplicationStateInactive ? @"inactive" : @"background"),
+        @"possible":@(_pip.pictureInPicturePossible), @"active":@(_pip.pictureInPictureActive),
+        @"suspended":@(_pip.pictureInPictureSuspended), @"inline_window":@(_inlineSource.window!=nil),
+        @"inline_key_window":@(_inlineSource.window.isKeyWindow),
+        @"inline_points":@[@(inlineSize.width),@(inlineSize.height)], @"marker_window":@(_marker.window!=nil),
+        @"marker_points":@[@(markerSize.width),@(markerSize.height)],
+        @"draw_calls":@(_drawCalls), @"missing_drawables":@(_missingDrawables),
+        @"wrong_drawable_size":@(_wrongSize), @"submitted_frames":@(_submitted),
+        @"last_drawable_pixels":@[@(_lastDrawableWidth),@(_lastDrawableHeight)],
+        @"button_enabled":@(_startButton.enabled)} mutableCopy];
     if (error) {
         entry[@"error_domain"] = error.domain;
         entry[@"error_code"] = @(error.code);
@@ -67,8 +84,13 @@
     _marker.preferredFramesPerSecond = 60;
     _marker.autoResizeDrawable = NO;
     _marker.drawableSize = CGSizeMake(160, 64);
-    _marker.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _marker.translatesAutoresizingMaskIntoConstraints = NO;
     [_content.view addSubview:_marker];
+    [NSLayoutConstraint activateConstraints:@[
+        [_marker.leadingAnchor constraintEqualToAnchor:_content.view.leadingAnchor],
+        [_marker.trailingAnchor constraintEqualToAnchor:_content.view.trailingAnchor],
+        [_marker.topAnchor constraintEqualToAnchor:_content.view.topAnchor],
+        [_marker.bottomAnchor constraintEqualToAnchor:_content.view.bottomAnchor]]];
 
     _inlineSource = [[UIView alloc] initWithFrame:CGRectMake(16, _parent.view.bounds.size.height-108, 160, 64)];
     _inlineSource.backgroundColor = UIColor.darkGrayColor;
@@ -80,25 +102,65 @@
     _pip = [[AVPictureInPictureController alloc] initWithContentSource:source];
     _pip.delegate = self;
     _pip.canStartPictureInPictureAutomaticallyFromInline = NO;
+    UIButtonConfiguration *buttonStyle=UIButtonConfiguration.filledButtonConfiguration;
+    buttonStyle.title=@"Start timing picture in picture";
+    _startButton=[UIButton buttonWithConfiguration:buttonStyle primaryAction:nil];
+    _startButton.isAccessibilityElement=YES;
+    _startButton.accessibilityLabel=@"Start timing picture in picture";
+    _startButton.accessibilityIdentifier=@"xr2.pip.start";
+    _startButton.enabled=NO;
+    _startButton.translatesAutoresizingMaskIntoConstraints=NO;
+    [_startButton addTarget:self action:@selector(startFromButton:) forControlEvents:UIControlEventTouchUpInside];
+    [_parent.view addSubview:_startButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [_startButton.centerXAnchor constraintEqualToAnchor:_parent.view.centerXAnchor],
+        [_startButton.bottomAnchor constraintEqualToAnchor:_parent.view.safeAreaLayoutGuide.bottomAnchor constant:-16.],
+        [_startButton.heightAnchor constraintGreaterThanOrEqualToConstant:44.]]];
+    [_parent.view layoutIfNeeded];
     [self event:@"configured" error:nil];
-    [self startWhenPossible:30];
+    [self checkButtonReadiness:60];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self stop];
     });
 }
 
-- (void)startWhenPossible:(NSUInteger)remaining {
-    if (_stopped) return;
-    if (_pip.pictureInPicturePossible) {
-        [self event:@"start_requested" error:nil];
-        [_pip startPictureInPicture];
-    } else if (remaining) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.1*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self startWhenPossible:remaining-1];
+- (BOOL)readyToStart {
+    return !_stopped && !_requested && UIApplication.sharedApplication.applicationState==UIApplicationStateActive
+        && _inlineSource.window.isKeyWindow && _startButton.window==_inlineSource.window
+        && _inlineSource.bounds.size.width>0 && _inlineSource.bounds.size.height>0
+        && _startButton.bounds.size.width>0 && _startButton.bounds.size.height>0
+        && _pip.pictureInPicturePossible && !_pip.pictureInPictureActive && !_pip.pictureInPictureSuspended;
+}
+
+- (void)checkButtonReadiness:(NSUInteger)remaining {
+    if (_stopped || _requested) return;
+    [_parent.view layoutIfNeeded];
+    BOOL ready=[self readyToStart];
+    if (_startButton.enabled!=ready) {
+        _startButton.enabled=ready;
+        [self event:ready ? @"button_ready" : @"button_unavailable" error:nil];
+    }
+    if (remaining) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.15*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            [self checkButtonReadiness:remaining-1];
         });
-    } else {
-        [self event:@"never_possible" error:nil];
-        [self stop];
+    } else if (!ready) [self event:@"button_never_ready" error:nil];
+}
+
+- (void)startFromButton:(UIButton *)sender {
+    [_parent.view layoutIfNeeded];
+    if (sender!=_startButton || !sender.enabled || ![self readyToStart]) {
+        [self event:@"button_refused" error:nil];
+        return;
+    }
+    _requested=YES;
+    [self event:@"start_requested" error:nil];
+    sender.enabled=NO;
+    [_pip startPictureInPicture];
+    // Bound diagnostics even when AVKit delivers no delegate callback at all.
+    for (NSNumber *delay in @[@.25,@1,@3,@8]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),
+                       dispatch_get_main_queue(),^{ if (!self->_stopped) [self event:@"request_snapshot" error:nil]; });
     }
 }
 
@@ -108,6 +170,7 @@
     [self event:@"stop_requested" error:nil];
     _marker.paused = YES;
     if (_pip.pictureInPictureActive) [_pip stopPictureInPicture];
+    [_startButton removeFromSuperview];
     [_inlineSource removeFromSuperview];
     if (_audioActive) {
         [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
@@ -115,8 +178,14 @@
     }
 }
 
+- (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)controller {
+    [self event:@"will_start" error:nil];
+}
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)controller {
     [self event:@"active" error:nil];
+}
+- (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)controller {
+    [self event:@"will_stop" error:nil];
 }
 - (void)pictureInPictureController:(AVPictureInPictureController *)controller
 failedToStartPictureInPictureWithError:(NSError *)error {
@@ -131,8 +200,18 @@ failedToStartPictureInPictureWithError:(NSError *)error {
 
 - (void)drawInMTKView:(MTKView *)view {
     if (_stopped || _frame >= 5000) return;
+    _drawCalls++;
     id<CAMetalDrawable> drawable = view.currentDrawable;
-    if (!drawable || drawable.texture.width != 160 || drawable.texture.height != 64) return;
+    if (!drawable) {
+        if (++_missingDrawables==1) [self event:@"first_missing_drawable" error:nil];
+        return;
+    }
+    _lastDrawableWidth=drawable.texture.width;
+    _lastDrawableHeight=drawable.texture.height;
+    if (drawable.texture.width != 160 || drawable.texture.height != 64) {
+        if (++_wrongSize==1) [self event:@"unexpected_drawable_size" error:nil];
+        return;
+    }
     NSUInteger frame = ++_frame;
     const NSUInteger stride = 768;
     id<MTLBuffer> buffer = [view.device newBufferWithLength:stride*64 options:MTLResourceStorageModeShared];
@@ -166,5 +245,6 @@ failedToStartPictureInPictureWithError:(NSError *)error {
     }];
     [command presentDrawable:drawable];
     [command commit];
+    if (++_submitted==1) [self event:@"first_submitted_frame" error:nil];
 }
 @end

@@ -163,6 +163,30 @@ def _validated_timeline(folder):
     return uid, pts, exported['sha256']
 
 
+def _button_proof(folder, uid, run, rows):
+    from .pip_probe import opening_replies
+    intent=load(folder/'pip-button-intent.json')
+    result=load(folder/'pip-button-result.json')
+    replies=opening_replies(folder,run)
+    if (any(uuid.UUID(r['recording_uuid'])!=uid or r.get('run')!=run for r in (intent,result))
+            or intent.get('button')!='xr2.pip.start' or not intent.get('element')
+            or result.get('status')!='clicked' or intent.get('opening_clock_seq')!=max(r['seq'] for r in replies)
+            or not intent['host_s']>=max(r['host_receive_s'] for r in replies)):
+        raise ValueError('missing acknowledged PiP control for this recording')
+    requested=[r for r in rows if r.get('state')=='start_requested']
+    if len(requested)!=1:
+        raise ValueError('expected a single native PiP button request')
+    request=requested[0]
+    opening=next((r['uptime_s'] for r in rows if r['kind']=='active'),None)
+    if (opening is None or request['uptime_s']<opening or request.get('application_state')!='active'
+            or any(request.get(k) is not True for k in ('inline_window','inline_key_window','button_enabled','possible'))
+            or any(request.get(k) is not False for k in ('active','suspended'))
+            or len(request.get('inline_points',[]))!=2 or min(request['inline_points'])<=0):
+        raise ValueError('PiP control was requested before the active, laid-out helper was ready')
+    return dict(status=result['status'],opening_active_to_request_ms=1000*(request['uptime_s']-opening),
+                opening_clock_seq=intent['opening_clock_seq'])
+
+
 def _score(found, pts, model, positive, opening, closing, windows):
     role_hits = Counter()
     unlogged = sum(hit['frame_id'] not in positive for hit in found)
@@ -214,6 +238,14 @@ def analyze(folder, *, feasibility=False):
         positive, zero = _read_presentations(rows)
         states = [(r.get('state'),r.get('uptime_s')) for r in rows if r['kind']=='pip_state']
         report.update(pip_states=states,positive_presentations=len(positive),undisplayed_callbacks=zero)
+        snapshots=[r for r in rows if r['kind']=='pip_state' and 'application_state' in r]
+        if snapshots:
+            report['controller_snapshots']=[{k:v for k,v in r.items() if k not in ('run','error_message')}
+                                            for r in snapshots]
+            try:
+                report['button_proof']=_button_proof(folder,uid,rows[0].get('run'),rows)
+            except (OSError,KeyError,ValueError,TypeError) as exc:
+                reasons.append(f'PiP start control: {exc}')
         state_names = [s for s,_ in states]
         if (state_names.count('active') != 1 or state_names.count('stopped') != 1
                 or state_names.index('active') >= state_names.index('stopped')

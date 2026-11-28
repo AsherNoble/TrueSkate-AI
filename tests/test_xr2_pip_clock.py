@@ -188,3 +188,21 @@ def test_mismatched_export_identity_or_timeline_refused(good,tmp_path):
     pts[10]+=.003
     save(folder/'native_pts.json',pts)
     assert 'timestamps differ' in str(clock.analyze(folder)['reasons'])
+
+
+def test_foreground_control_proof_rejects_the_real_run_11_preactive_order(tmp_path):
+    uid=uuid.uuid4()
+    save(tmp_path/'pip-button-intent.json',dict(run='r',recording_uuid=str(uid),button='xr2.pip.start',
+                                                element='button',opening_clock_seq=7,host_s=90.))
+    save(tmp_path/'pip-button-result.json',dict(run='r',recording_uuid=str(uid),status='clicked'))
+    write_rows(tmp_path/'phone-clock.jsonl',[dict(seq=i,run='r',stage='opening',phone_receive_s=80+i,
+               phone_send_s=80.1+i,host_send_s=40+i,host_receive_s=40.2+i) for i in range(8)])
+    request=dict(kind='pip_state',state='start_requested',uptime_s=81585.180451,application_state='active',
+                 inline_window=True,inline_key_window=True,button_enabled=True,possible=True,
+                 active=False,suspended=False,inline_points=[160,64])
+    opening=dict(kind='active',uptime_s=81585.217593)
+    with pytest.raises(ValueError,match='before the active'): clock._button_proof(tmp_path,uid,'r',[request,opening])
+    later=dict(request,uptime_s=opening['uptime_s']+.5)
+    assert clock._button_proof(tmp_path,uid,'r',[opening,later])['opening_active_to_request_ms']==500.
+    with pytest.raises(ValueError,match='single native'):
+        clock._button_proof(tmp_path,uid,'r',[opening,later,later])
