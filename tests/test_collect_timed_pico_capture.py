@@ -190,3 +190,43 @@ def test_capture_refuses_corrupt_training_intervals_even_with_identical_gestures
               scheduled_training_intervals_ms=[[0,s.DURATION_MS]])
     with pytest.raises(ValueError,match='calibration boundaries'):
         capture.verify_plan(plan)
+
+
+def test_app_switch_retry_requires_an_actual_matched_frame_and_records_intervals(tmp_path,monkeypatch):
+    import base64
+    frames = iter([b'switch',b'settled'])
+    args = SimpleNamespace(out=tmp_path,park_reference='reference',park='Workshop',deck_reference=None,deck=None)
+    monkeypatch.setattr(capture,'http',lambda *a,**k:dict(value=base64.b64encode(next(frames)).decode()))
+    def match(image,*args):
+        if image.read_bytes()!=b'settled':
+            raise ValueError('Workshop scenery unverified')
+        return {'matched':True}
+    monkeypatch.setattr(capture,'validate_scene',match)
+    events=[]
+    report=capture.verify_dispatched_scene(args,'phone',capture.time.monotonic()+1,
+        lambda name,**data:events.append(data))
+    assert report=={'matched':True} and [e['verified'] for e in events]==[False,True]
+    assert [e['attempt'] for e in events]==[1,2]
+    assert events[0]['reply_end_host_s'] <= events[1]['request_start_host_s']
+    assert (tmp_path/events[0]['screenshot']).read_bytes()==b'switch'
+    assert (tmp_path/events[1]['screenshot']).read_bytes()==b'settled'
+    with pytest.raises(ValueError,match='deadline'):
+        capture.verify_dispatched_scene(args,'phone',capture.time.monotonic()-1,silence)
+
+
+def test_cleanup_reports_additional_fault_without_masking_dispatch_error():
+    events=[]
+    def event(name,**data): events.append((name,data))
+    with pytest.raises(ValueError,match='screen did not match') as failed:
+        try:
+            raise ValueError('screen did not match')
+        finally:
+            with capture.cleanup_step('marker bookends',event):
+                raise RuntimeError('only opening marker')
+            with capture.cleanup_step('native export and validation',event):
+                raise ValueError('short aborted movie')
+    assert len(failed.value.__notes__)==2
+    assert [data['stage'] for _,data in events]==['marker bookends','native export and validation']
+    with pytest.raises(RuntimeError,match='unresolved cleanup'):
+        with capture.cleanup_step('postflight board clock',event):
+            raise RuntimeError('unresolved cleanup')

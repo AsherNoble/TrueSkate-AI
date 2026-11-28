@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -149,6 +150,43 @@ def validate_scene(image, park_reference, park, deck_reference, deck):
     return dict(park=park_proof,deck=deck_proof)
 
 
+def verify_dispatched_scene(args, phone, deadline, event):
+    """Allow the iOS app switch animation to settle within the existing dispatch budget."""
+    image = args.out/'before-dispatch.png'
+    attempt = 0
+    while (remaining := deadline - time.monotonic()) > 0:
+        attempt += 1
+        started = time.monotonic()
+        encoded = http(phone+'/screenshot',timeout=min(2.,remaining))['value']
+        received = time.monotonic()
+        image.write_bytes(base64.b64decode(encoded,validate=True))
+        timing = dict(attempt=attempt,request_start_host_s=started,reply_end_host_s=received)
+        try:
+            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck)
+        except ValueError as exc:
+            rejected = args.out/f'before-dispatch-rejected-{attempt}.png'
+            image.rename(rejected)
+            event('dispatch-scene',**timing,screenshot=rejected.name,verified=False,error=str(exc))
+            time.sleep(max(0.,min(.10,deadline-time.monotonic())))
+        else:
+            event('dispatch-scene',**timing,screenshot=image.name,verified=True)
+            return proof
+    raise ValueError('settled stock scene did not match before the motion dispatch deadline')
+
+
+@contextmanager
+def cleanup_step(stage, event):
+    """Report cleanup failures while preserving an earlier capture or cleanup exception."""
+    primary = sys.exc_info()[1]
+    try:
+        yield
+    except Exception as exc:
+        if primary is None:
+            raise
+        primary.add_note(f'{stage} also failed: {exc}')
+        event('cleanup-failed',stage=stage,error=str(exc))
+
+
 def stop_owned_recording(out, phone):
     record = load(out/'recording.json')
     uid = str(uuid.UUID(record['uuid'])).upper()
@@ -186,7 +224,8 @@ def recorder_deadline(out, phone, deadline, event):
     finally:
         guard.cancel()
         guard.join()
-        stop_owned_recording(out,phone)
+        with cleanup_step('deadline stop',event):
+            stop_owned_recording(out,phone)
 
 
 def finish_recording(out, phone, service, ffprobe, minimum_seconds, event, attachment_directory=None):
@@ -372,9 +411,8 @@ def run_capture(args, rsd, event):
                 raise RuntimeError('reconciled start or operator pause; no dispatch')
             if marks:
                 marks.opening()
-                before = out/'before-dispatch.png'
-                before.write_bytes(base64.b64decode(http(phone+'/screenshot',timeout=2)['value'],validate=True))
-                verified['before_dispatch'] = validate_scene(before,args.park_reference,args.park,args.deck_reference,args.deck)
+                latest_dispatch = start+58.5-plan['duration_ms']/1000-2.5
+                verified['before_dispatch'] = verify_dispatched_scene(args,phone,latest_dispatch,event)
                 save(out/'scene.json',verified)
             if http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME:
                 raise RuntimeError('game lost foreground before motion')
@@ -391,17 +429,20 @@ def run_capture(args, rsd, event):
     finally:
         try:
             if recording:
-                board_probe(args,'postflight')
+                with cleanup_step('postflight board clock',event):
+                    board_probe(args,'postflight')
         finally:
             try:
-                if marks and marks.launched:
-                    if recording:
-                        save(out/'marker-bookends.json',marks.export(recording))
-                    elif marks.foreground() == marks.helper:
-                        marks.activate(GAME)
+                with cleanup_step('marker bookends',event):
+                    if marks and marks.launched:
+                        if recording:
+                            save(out/'marker-bookends.json',marks.export(recording))
+                        elif marks.foreground() == marks.helper:
+                            marks.activate(GAME)
             finally:
                 if recording:
-                    video = finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
+                    with cleanup_step('native export and validation',event):
+                        video = finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
     validate_duration(load(out/'native_pts.json'),plan['duration_ms']/1000)
     shot = out/'after.png'
     shot.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
