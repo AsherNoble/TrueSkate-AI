@@ -41,17 +41,18 @@ def infer_arrays(model, frames, pts_us, device):
     return q,contacts
 
 
-def score_episode(true, guesses, first, last):
+def score_episode(true, guesses, first, last, *, contact_results=None):
     actual = [c for c in true["contacts"] if first<=c["down_us"]<c["up_us"]<=last]
     def on_track(k,pred_slot):
         refs = [c for c in actual if c["track"]==k]
         preds = [c for c in guesses if c["track"]==pred_slot and first<=c["down_us"]<c["up_us"]<=last]
         if not true["tracks_known"][k]:
-            return np.zeros(5,np.int64),[]
+            return np.zeros(5,np.int64),[],{}
         candidates = sorted((abs(c["down_us"]-p["down_us"]),i,j) for i,c in enumerate(refs)
                             for j,p in enumerate(preds) if abs(c["down_us"]-p["down_us"])<=33000)
         match, used, err = set(),set(),[]
         passed=0
+        matched_refs={}
         for _,i,j in candidates:
             if i in match or j in used:
                 continue
@@ -61,6 +62,7 @@ def score_episode(true, guesses, first, last):
             lo,hi = max(ref["down_us"],p["down_us"]),min(ref["up_us"],p["up_us"])
             if hi<=lo:
                 err.append((onset,lift,1.5))
+                matched_refs[(k,ref["down_us"])]=(False,err[-1])
                 continue
             ticks=np.unique([lo]+[s[0] for c in (ref,p) for s in c["samples"] if lo<=s[0]<hi])
             rstate=sample_states({"contacts":[ref]},ticks)
@@ -70,30 +72,41 @@ def score_episode(true, guesses, first, last):
             if k<2:
                 max_xy=max(max_xy,float(np.linalg.norm(np.subtract(ref["samples"][0][1:],p["samples"][0][1:]))),
                            float(np.linalg.norm(np.subtract(ref["lift_xy"],p["lift_xy"]))))
-            passed+=onset<=8000 and lift<=8000 and max_xy<=.02
+            strict=onset<=8000 and lift<=8000 and max_xy<=.02
+            passed+=strict
             err.append((onset,lift,max_xy))
-        return np.array([len(refs),len(preds),len(match),passed,len(preds)-len(used)],dtype=np.int64),err
+            matched_refs[(k,ref["down_us"])]=(strict,err[-1])
+        return np.array([len(refs),len(preds),len(match),passed,len(preds)-len(used)],dtype=np.int64),err,matched_refs
     def pairing(order):
         rows=[on_track(k,p) for k,p in enumerate(order)]
-        return sum((r[0] for r in rows)),[e for _,errors in rows for e in errors],rows
+        return sum((r[0] for r in rows)),[e for _,errors,_ in rows for e in errors],rows
     direct=pairing([0,1,2])
-    if any(true["roles_known"]):
-        return direct
-    alt=pairing([1,0,2])
-    return max((direct,alt),key=lambda r:(r[0][3],r[0][2],-sum(x[2] for x in r[1])))
+    chosen=direct
+    if not any(true["roles_known"]):
+        alt=pairing([1,0,2])
+        chosen=max((direct,alt),key=lambda r:(r[0][3],r[0][2],-sum(x[2] for x in r[1])))
+    counts,errors,rows=chosen
+    if contact_results is not None:
+        for _,_,matched_refs in rows:
+            contact_results.update(matched_refs)
+    return counts,errors,[(c,e) for c,e,_ in rows]
 
 
 @torch.inference_mode()
 def evaluate(model, records, split, device):
+    from .timed_metrics import ContactBreakdown
     totals=np.zeros(5,np.int64)
     errors=[]
     groups={}
+    detail=ContactBreakdown()
     for row,frames,t,labels in records:
         if row["split"]!=split:
             continue
         for a,n in row["episodes"]:
             q,pred=infer_arrays(model,frames[a:a+n],t[a:a+n],device)
-            counts,err,tracks=score_episode(labels,pred,int(q[0]),int(q[-1])+STEP_US)
+            matched={}
+            counts,err,tracks=score_episode(labels,pred,int(q[0]),int(q[-1])+STEP_US,contact_results=matched)
+            detail.add(row,labels,pred,q,matched,t[a:a+n])
             totals+=counts
             errors+=err
             for group,value in [(f"{row['park']}/{row['deck']}",counts)]+[(f"track-{k}",v[0]) for k,v in enumerate(tracks)]:
@@ -102,11 +115,12 @@ def evaluate(model, records, split, device):
         raise ValueError(f"no known reference contacts in {split}")
     def fmt(c):
         r,p,m,ok,fp=map(int,c)
-        return dict(reference=r,predicted=p,matched=m,strict_pass=ok,extra=fp,
+        return dict(reference=r,predicted=p,matched=m,strict_pass=ok,extra=fp,missed=r-m,
                     strict_f1=2*ok/max(1,r+p),event_f1=2*m/max(1,r+p))
     metrics=fmt(totals)
     metrics["by_condition_and_track"]={g:fmt(c) for g,c in groups.items()}
     metrics["matched_p90_down_us_lift_us_xy"]=np.quantile(errors,.9,axis=0).tolist() if errors else None
+    metrics.update(detail.report())
     return metrics
 
 
