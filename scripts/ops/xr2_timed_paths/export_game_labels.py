@@ -320,10 +320,10 @@ def combine_profiles(captures):
 def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=()):
     if not 0<max_time_us<=5000 or not 0<max_xy<=.02:
         raise ValueError('clock or spatial error budget exceeds admission limits')
-    if (folder/'broadcast').is_dir() and not all((folder/name).is_file() for name in
+    if any((folder/p).is_dir() for p in ('broadcast','switch-instruments')) and not all((folder/name).is_file() for name in
             ('native.mp4','capture.json','plan.json','receipts.json')):
         return dict(schema='pico-independent-video-clock-v1',status='withheld',
-                    reason='broadcast diagnostic or incomplete stock recording'),None
+                    reason='display or broadcast diagnostic or incomplete stock recording'),None
     proof=dict(schema='pico-independent-video-clock-v1',status='withheld',
                receiver=os.path.relpath(receiver,folder),max_time_us=max_time_us,max_position_error=max_xy,
                video_sha256=digest(folder/'native.mp4'),receipts_sha256=digest(folder/'receipts.json'))
@@ -338,8 +338,15 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=())
             raise ValueError('game capture is incomplete')
         scene=load(folder/'scene.json')
         from .replaykit.stock import MANIFEST, SOURCE, verify_stock
+        from .frame_witness import cadence
         source_mode = capture.get('frame_witness_source')
-        if source_mode == SOURCE:
+        if source_mode==cadence.SOURCE:
+            if any((folder/p).exists() for p in (MANIFEST,'broadcast','frame-witnesses.json')):
+                raise ValueError('conflicting stock frame witness sources')
+            witness=cadence.verify_stock(folder,max_time_us)
+        elif (folder/cadence.MANIFEST).exists() or (folder/'switch-instruments').exists():
+            raise ValueError('missing or conflicting stock display witness source')
+        elif source_mode == SOURCE:
             witness = verify_stock(folder,max_time_us)
         elif source_mode or (folder/MANIFEST).exists() or (folder/'broadcast').exists():
             raise ValueError('missing or conflicting stock frame witness source')
