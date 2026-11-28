@@ -20,6 +20,7 @@ COMPACT_INTERVALS = ((6_700, 17_650), (24_050, 35_000))
 CONTACT_MIX = {'single': 0.40, 'dual': 0.30, 'finger-spin': 0.15, 'dual-spin': 0.15}
 CONTACT_PROFILES = {
     'all': CONTACT_MIX,
+    'two-active': {'single': 8/17, 'dual': 6/17, 'finger-spin': 3/17},
     'solo-board': {'single': 1.},
     'board-pair': {'single': 4/7, 'dual': 3/7},
 }
@@ -70,6 +71,15 @@ def check_contact_profile(gestures, profile):
     if profile not in CONTACT_PROFILES:
         raise ValueError('unknown contact profile')
     if profile == 'all':
+        return
+    if profile == 'two-active':
+        # A release at the next onset frees its slot on that same report.
+        edges = [(g['onset_ms'], 1) for g in gestures] + [(end_ms(g), -1) for g in gestures]
+        active = 0
+        for _, delta in sorted(edges):
+            active += delta
+            if active > 2:
+                raise ValueError('two-active schedule includes a third simultaneous contact')
         return
     if any(g['finger'] not in (0, 1) for g in gestures):
         raise ValueError('board-finger schedule includes a spin contact')

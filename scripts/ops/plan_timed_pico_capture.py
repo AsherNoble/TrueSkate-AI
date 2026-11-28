@@ -19,7 +19,7 @@ def main():
     parser.add_argument('--reviewed-only', action='store_true',
                         help='use only complete paths assigned an index or middle finger by the operator')
     parser.add_argument('--contact-profile', choices=CONTACT_PROFILES, default='all',
-                        help='solo-board prevents overlap; board-pair permits two fingers without spin')
+                        help='two-active allows any pair including spin; board-pair omits spin; solo-board allows one board finger')
     parser.add_argument('--seed', type=int, required=True)
     parser.add_argument('--split', choices=SPLITS, required=True)
     parser.add_argument('--out', type=Path, required=True, help='new private schedule JSON')

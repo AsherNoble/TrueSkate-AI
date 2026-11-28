@@ -145,6 +145,19 @@ def test_half_human_mix_preserves_varied_sources_random_layouts_and_nominal_wind
         sched.make_schedule(0, 'train', parents(), human_percent=80)
 
 
+def test_two_active_includes_board_overlap_and_spin_but_refuses_a_third_contact():
+    plan = sched.make_schedule(5, 'train', parents(), human_percent=50, contact_profile='two-active')
+    assert {s['layout'] for s in plan['sequences'] if s['origin'] == 'procedural'} == {
+        'single', 'dual', 'finger-spin'}
+    def contact(finger, down, up):
+        return dict(finger=finger, onset_ms=down, times_ms=[0, up-down])
+
+    index, middle = contact(0, 0, 500), contact(1, 140, 720)
+    sched.check_contact_profile([index, middle, contact(2, 500, 900)], 'two-active')
+    with pytest.raises(ValueError, match='third simultaneous'):
+        sched.check_contact_profile([index, middle, contact(2, 498, 900)], 'two-active')
+
+
 def test_reviewed_parent_runs_preserve_original_indices_and_geometry_status():
     varied = parents()[-1]
     varied['gestures'] *= 3
