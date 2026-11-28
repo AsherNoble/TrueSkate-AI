@@ -56,17 +56,18 @@ def test_anchor_dispatch_retains_verified_pairing_and_refuses_existing_run(tmp_p
 
 
 @pytest.mark.parametrize('interrupted',[False,True])
-@pytest.mark.parametrize('mode',['none','screenshots','replaykit','short-broadcast'])
+@pytest.mark.parametrize('mode',['none','screenshots','replaykit','short-broadcast','late-markers',
+                                 'missing-markers','missing-native-markers'])
 def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_outside_movie(
         tmp_path,monkeypatch,interrupted,mode):
     from contextlib import contextmanager
     import threading
     import collect_timed_pico_capture as cap
     from xr2_timed_paths import clock_envelope
-    from xr2_timed_paths.replaykit import live, stock
+    from xr2_timed_paths.replaykit import live, marker_liveness, stock
     import uuid
     witnesses = mode=='screenshots'
-    broadcast = mode in ('replaykit','short-broadcast')
+    broadcast = mode not in ('none','screenshots')
     recording_id = str(uuid.uuid4())
     from xr2_timed_paths.frame_witness import capture as images, distributed
     out=tmp_path/'capture'
@@ -102,12 +103,32 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
     monkeypatch.setattr(cap,'service_for',lambda *a:lambda _:dict(remaining_uuids=[]))
     monkeypatch.setattr(cap,'board_probe',lambda args,stage:observed.append('board-'+stage) if broadcast else None)
     source_process = SimpleNamespace(poll=lambda:None)
+    marker_proof = dict(run='bookends',marker_samples=[1,2,3,4])
     if broadcast:
         prior = dict(recording_uuid=str(uuid.uuid4()),stream=str(uuid.uuid4()),moving_transitions=10,supported_spans=9)
         monkeypatch.setattr(stock,'qualify_diagnostic',lambda path:prior)
+        now = [1000.0]
+        monkeypatch.setattr(cap,'time',SimpleNamespace(monotonic=lambda:now[0],sleep=lambda _:None))
         def source_deadline(*args):
-            return cap.time.monotonic()+(55 if mode=='short-broadcast' else 59)
+            return now[0]+{'short-broadcast':55,'late-markers':57}.get(mode,59)
         monkeypatch.setattr(live,'source_deadline',source_deadline)
+        def check_markers(folder,run,receiver,pause,deadline):
+            assert (folder,run,receiver,pause)==(out,'bookends',source_process,args.pause_file)
+            if recording[0]:
+                assert observed==['board-preflight','consent','prepare-broadcast','live-markers']
+                assert deadline==now[0]+2.5
+                observed.append('native-live-markers')
+                if mode=='missing-native-markers':
+                    raise TimeoutError('new native recording lacks live markers')
+                return dict(run='bookends',marker_samples=[5,6,7,8])
+            assert observed==['board-preflight','consent','prepare-broadcast'] and deadline==now[0]+3
+            observed.append('live-markers')
+            if mode=='missing-markers':
+                raise TimeoutError('no fresh sequence of changing helper markers')
+            if mode=='late-markers':
+                now[0]+=2
+            return marker_proof
+        monkeypatch.setattr(marker_liveness,'wait_for_live_markers',check_markers)
         @contextmanager
         def operator(*args):
             assert not recording[0] and steps==['before'] and observed==['board-preflight']
@@ -142,6 +163,8 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         return 391
     monkeypatch.setattr(touch_anchors,'capture',anchor)
     def start(*a):
+        if broadcast:
+            assert cap.load(out/'live-source-markers.json')==marker_proof
         steps.append('record')
         recording[0]=True
         return {'uuid':recording_id}
@@ -172,9 +195,15 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         launched=True
         def __init__(self,*a):pass
         def foreground(self):return cap.GAME
-        def prepare(self):assert not recording[0]
+        def prepare(self):assert not broadcast and not recording[0]
+        def prepare_broadcast(self):
+            assert broadcast and not recording[0]
+            observed.append('prepare-broadcast')
         def opening(self,collect_screenshots=None):
             assert recording[0]
+            if broadcast:
+                paired=cap.load(out/'live-source-markers-native.json')
+                assert paired==dict(run='bookends',recording_uuid=recording_id,marker_samples=[5,6,7,8])
             if collect_screenshots: collect_screenshots()
         def closing(self):assert recording[0]
         def export(self,record):
@@ -187,10 +216,23 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         cap.save(out/'native_pts.json',[i/60 for i in range(3150)])
         return {}
     monkeypatch.setattr(cap,'finish_recording',finish)
-    if mode=='short-broadcast':
-        with pytest.raises(RuntimeError,match='one-minute ReplayKit'):
+    before_native=['board-preflight','consent','prepare-broadcast','live-markers']
+    if mode in ('short-broadcast','late-markers','missing-markers'):
+        error,reason=(TimeoutError,'no fresh sequence') if mode=='missing-markers' else (RuntimeError,'one-minute ReplayKit')
+        with pytest.raises(error,match=reason):
             cap.run_capture(args,('target','port'),lambda *a,**k:None)
-        assert steps==['before'] and observed==['board-preflight','consent','end-source']
+        wanted = before_native[:-1] if mode=='short-broadcast' else before_native
+        assert steps==['before'] and observed==wanted+['end-source']
+        assert not (out/'start-intent.json').exists()
+        assert (out/'live-source-markers.json').exists() is (mode=='late-markers')
+        return
+    after_start=before_native+['native-live-markers']
+    if mode=='missing-native-markers':
+        with pytest.raises(TimeoutError,match='new native recording lacks live markers'):
+            cap.run_capture(args,('target','port'),lambda *a,**k:None)
+        assert steps==['before','record','stop','export']
+        assert observed==after_start+['board-postflight','end-source']
+        assert not (out/'live-source-markers-native.json').exists()
         return
     if interrupted:
         with pytest.raises(RuntimeError,match='stock guard'):
@@ -198,14 +240,14 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         assert steps==['before','record','stock','stop','export']
         assert not (out/'touch-anchors.json').exists()
         assert observed==(['route','opening','game','end-game'] if witnesses else
-                          ['board-preflight','consent','board-postflight','end-source'] if broadcast else [])
+                          after_start+['board-postflight','end-source'] if broadcast else [])
     else:
         result=cap.run_capture(args,('target','port'),lambda *a,**k:None)
         assert result['status']=='captured' and result['touch_anchors']
         assert result['frame_witnesses'] is witnesses
         assert steps==['before','record','stock','stop','after','export']
         assert observed==(['route','opening','game','end-game','closing','serializing-ledger']
-                          if witnesses else ['board-preflight','consent','serializing-ledger','board-postflight','end-source']
+                          if witnesses else after_start+['serializing-ledger','board-postflight','end-source']
                           if broadcast else [])
         assert cap.load(out/'touch-anchors.json')['recording_uuid']==recording_id
         if broadcast:

@@ -391,6 +391,7 @@ def _run_capture(args, rsd, event, resources):
     replaykit = getattr(args, 'replaykit_config', None)
     if replaykit:
         from xr2_timed_paths.replaykit.live import source_deadline, stock_broadcast
+        from xr2_timed_paths.replaykit.marker_liveness import wait_for_live_markers
         from xr2_timed_paths.replaykit.stock import MANIFEST, SCHEMA, SOURCE, qualify_diagnostic
         if (want_witnesses or not args.marker_helper or not args.touch_anchors
                 or not getattr(args, 'replaykit_qualification', None)):
@@ -450,10 +451,19 @@ def _run_capture(args, rsd, event, resources):
     try:
         if marks:
             save(out/'marker-intent.json',dict(run=marks.run,helper=marks.helper))
+        if replaykit:
+            marks.prepare_broadcast()
+            source_limit = source_deadline(broadcast_start,out/'phone-clock.jsonl',marks.run)
+            latest_start = source_limit-plan['duration_ms']/1000-4.0
+            now = time.monotonic()
+            if now > latest_start:
+                raise RuntimeError('insufficient time left in the one-minute ReplayKit stream before marker check')
+            proof = wait_for_live_markers(out,marks.run,broadcast_receiver,args.pause_file,min(now+3,source_limit))
+            save(out/'live-source-markers.json',proof)
+        elif marks:
             marks.prepare()
-        source_limit = source_deadline(broadcast_start,out/'phone-clock.jsonl',marks.run) if replaykit else None
         start = time.monotonic()
-        if source_limit is not None and source_limit < start+plan['duration_ms']/1000+4.0:
+        if replaykit and start > latest_start:
             raise RuntimeError('insufficient time left in the one-minute ReplayKit stream before native start')
         save(out/'start-intent.json',dict(monotonic_s=start,attachment_directory=args.attachment_directory))
         recording = start_recording(phone,60,event,'timed-native')
@@ -467,6 +477,10 @@ def _run_capture(args, rsd, event, resources):
             expired = recorder.enter_context(recorder_deadline(out,phone,stop_deadline,event))
             if recording.get('recovered_start') or args.pause_file.exists():
                 raise RuntimeError('reconciled start or operator pause; no dispatch')
+            if replaykit:
+                proof = wait_for_live_markers(out,marks.run,broadcast_receiver,args.pause_file,
+                                              min(latest_dispatch,time.monotonic()+3))
+                save(out/'live-source-markers-native.json',dict(recording_uuid=recording['uuid'],**proof))
             shots = Witnesses(out,recording['uuid'],marks.run) if want_witnesses else None
             if marks:
                 event('opening-marker-started')
