@@ -330,6 +330,13 @@ For one bounded smoke, add these arguments to the existing timed campaign comman
 --display-cadence-qualification "$ROLLING_WORKSHOP_DIAGNOSTIC"
 ```
 
+To reproduce a rolling control's measured frame range and error from its original files, run the diagnostic offline.
+
+```bash
+PYTHONPATH=src:scripts/ops python scripts/ops/probe_xr2_frame_witness.py \
+  --analyze-only --method rolling-reentry --out "$ROLLING_WORKSHOP_DIAGNOSTIC"
+```
+
 The collector records a single WDA push in the prelude. When the rolling game resumes, distinctive pauses in its display refreshes can identify exactly which native images were on screen. The 42-second plan preserves the five human-derived sequences, five random sequences and their finger assignments. Only Pico reports from the planned training intervals supply labels. The export checks each recording's own game images, display events, same-boot UIKit anchors and USB receipts. Campaign registration requires separate 120-, 300- and 600-frame episodes from the first admitted recording.
 
 ## Time a stock Pico recording with ReplayKit

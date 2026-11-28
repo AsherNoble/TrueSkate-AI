@@ -149,12 +149,15 @@ def probe(args, rsd, event):
         if exc.name not in ('av','cv2'):
             raise
         return dict(status='captured; offline decoder required',method=args.method,
-                    missing_module=exc.name,**({} if pip else dict(device_call_timing_ms=shots.timing(5000))),**motion_evidence(out))
+                    missing_module=exc.name,**({} if pip or rolling else dict(device_call_timing_ms=shots.timing(5000))),**motion_evidence(out))
 
 
 def analyze(out,method):
     if method=='rolling-reentry':
-        return dict(method=method,status='captured for independent display and motion comparison',
+        from xr2_timed_paths.frame_witness.cadence import check_prelude,measure
+        result=measure(out)
+        check_prelude(out,uuid.UUID(result['recording_uuid']))
+        return dict(result,status='matched moving Workshop frames to physical display swaps',
                     training_admission=False,**motion_evidence(out))
     if method=='pip-media':
         from xr2_timed_paths.pip_media import analyze
