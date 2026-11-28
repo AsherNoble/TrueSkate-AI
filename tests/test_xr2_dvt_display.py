@@ -1,0 +1,85 @@
+import asyncio
+import io
+import json
+from pathlib import Path
+import struct
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts' / 'ops'))
+from xr2_timed_paths.frame_witness import display_events as ev, dvt_display
+
+
+ON_GLASS, REPEAT, LAYER = (0x31800000 | code << 2 for code in (0xd1, 0xd2, 0xc8))
+HANDLER = 0x31ca0000 | 0x51 << 2
+CODES = {ON_GLASS: 'IOMFB_V2_SWAP_ON_GLASS', REPEAT: 'IOMFB_V2_SWAP_REPEAT',
+         LAYER: 'IOMFB_V2_SWAP_PROGRAM_RGBLAYER0', HANDLER: 'CA_CLIENT_METAL_PRESENTED_HANDLER'}
+BEFORE = dict(numer=1, denom=1, mach_absolute_time=1)
+AFTER = {**BEFORE, 'mach_absolute_time': 10**9}
+
+
+def header():
+    data = bytearray(4096)
+    data[:4] = ev.V2_MAGIC
+    struct.pack_into('<I', data, 4, 2)
+    struct.pack_into('<I', data, 20, 1)
+    ev.THREAD.pack_into(data, 288, 100, 5, b'True Skate')
+    ev.THREAD.pack_into(data, 320, 200, 6, b'unrelated')
+    return bytes(data)
+
+
+def record(stamp, code, a, b, c=0, d=0, thread=0):
+    return ev.EVENT.pack(stamp, a, b, c, d, thread, code, 0, 0)
+
+
+def seconds(value):
+    return struct.unpack('<Q', struct.pack('<d', value))[0]
+
+
+def test_device_game_time_and_physical_flip_survive_filter():
+    stream = io.BytesIO()
+    writer = ev.ScopedTrace(stream, CODES)
+    writer.write(header())
+    for i in range(6):
+        stamp = 100000000 + 16666666*i
+        physical = (1 << 33) + stamp
+        writer.write(record(stamp+50000, ON_GLASS if i != 3 else REPEAT, i, 0, physical >> 32, physical & 0xffffffff))
+        writer.write(record(stamp, LAYER, i, 20+i%3))
+        writer.write(record(stamp+1000000, HANDLER, 10+i, 2, seconds(stamp/1e9), thread=100))
+        writer.write(record(stamp, HANDLER, 1001, 2, seconds(stamp/1e9), thread=200))
+        writer.write(record(stamp, 0x11111111, 7, 3))
+    raw = stream.getvalue()
+    assert writer.kept == 18 and writer.omitted == 12 and b'unrelated' not in raw
+    report = ev.decode(raw, CODES, BEFORE, AFTER)
+    assert report['training_admission'] is False and len(report['pairs']) == 6
+    assert report['pairs'][3]['repeat'] and report['pairs'][3]['layer0_surface_id'] == 20
+    assert report['pairs'][2]['kernel_delivery_ms'] == pytest.approx(.05)
+    assert report['payload_minus_game_clock_s'] == pytest.approx((1 << 33)/1e9)
+    assert report['heldout_max_residual_ms'] < .000001
+
+
+def test_ambiguous_or_zero_time_does_not_count():
+    event = record(100000000, ON_GLASS, 1, 0, 1, 1)
+    valid = record(102000000, HANDLER, 10, 2, seconds(.100), thread=100)
+    zero = record(100000000, HANDLER, 0, 0)
+    report = ev.decode(header()+event+valid+valid+zero, CODES, BEFORE, AFTER)
+    assert report['pairs'] == [] and len(report['game_presented']) == 2
+    assert report['heldout_max_residual_ms'] is None
+    with pytest.raises(ValueError, match='Mach clock'):
+        ev.decode(header(), CODES, BEFORE, {**AFTER, 'denom':3})
+    with pytest.raises(ValueError, match='header'):
+        ev.ScopedTrace(io.BytesIO(), CODES).write(b'bad')
+
+
+def test_ownership_and_native_triggers(tmp_path):
+    run = tmp_path/'native'; run.mkdir()
+    (run/'capture-control').mkdir()
+    receipt = dict(address='::1', port=1234)
+    (run/'capture-control'/'observer-rsd.json').write_text(json.dumps(receipt))
+    (run/'push-response.json').write_text('{}')
+    (run/'game-coast-opening.png').write_bytes(b'fixture')
+    assert asyncio.run(dvt_display.owned_coast(run)) == receipt
+    (tmp_path/'PAUSE').touch()
+    with pytest.raises(RuntimeError, match='paused or stopped'):
+        asyncio.run(dvt_display.owned_coast(run))
