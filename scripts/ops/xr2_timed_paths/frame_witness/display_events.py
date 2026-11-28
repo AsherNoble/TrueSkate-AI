@@ -141,7 +141,7 @@ def decode(raw, codes, before, after):
     tick = before['numer'] / before['denom'] / 1e9
     counts = Counter()
     glass, presented, helper_presented, surfaces, composited, requests = [], [], [], {}, [], []
-    hid_payloads = {}
+    hid_payloads, driver_times = {}, {}
     layer_events = {'IOMFB_V2_SWAP_PROGRAM_RGBLAYER0': 'rgb0', 'IOMFB_V2_SWAP_PROGRAM_RGBLAYER1': 'rgb1',
                     'IOMFB_V2_SWAP_PROGRAM_YUVLAYER': 'yuv'}
     for stamp, a, b, c, d, thread, raw_id, _, _ in EVENT.iter_unpack(raw[start:]):
@@ -160,6 +160,9 @@ def decode(raw, codes, before, after):
         if name in ('IOMFB_V2_SWAP_ON_GLASS', 'IOMFB_V2_SWAP_REPEAT'):
             glass.append(dict(trace_ticks=stamp, payload_ticks=(c & 0xffffffff) << 32 | (d & 0xffffffff),
                               swap_id=a, repeat=name.endswith('_REPEAT')))
+        elif name in ('IOMFB_V2_SWAP_QUEUE', 'IOMFB_V2_SWAP_PROGRAM'):
+            stage = 'queue_ticks' if name.endswith('_QUEUE') else 'program_ticks'
+            driver_times.setdefault(a, {}).setdefault(stage, set()).add(stamp)
         elif name == 'IOMFB_V2_SWAP_PROGRAM_EXT2':
             hid = (b & 0xffffffff) << 32 | (c & 0xffffffff)
             if hid:
@@ -182,6 +185,9 @@ def decode(raw, codes, before, after):
         actual = surfaces.get(row['swap_id'], {})
         row['layers'] = {k: next(iter(ids)) for k, ids in actual.items() if len(ids) == 1}
         row['layer0_surface_id'] = row['layers'].get('rgb0')
+        for stage, values in driver_times.get(row['swap_id'], {}).items():
+            if len(values) == 1:
+                row[stage] = next(iter(values))
         hid = hid_payloads.get(row['swap_id'], set())
         if len(hid) == 1:
             row['hid_payload_ticks'] = next(iter(hid))
@@ -210,6 +216,17 @@ def decode(raw, codes, before, after):
                           kernel_delivery_ms=1000 * (stamps[i] - row['at_time_s'])))
     offsets = [r['payload_ticks'] * tick - r['at_time_s'] for r in pairs]
     offset = median(offsets[::2]) if len(offsets) >= 4 else None
+    if offset is not None:
+        for row in glass:
+            if row['repeat'] or not {'hid_payload_ticks', 'queue_ticks', 'program_ticks'} <= row.keys():
+                continue
+            hid_s = row['hid_payload_ticks'] * tick - offset
+            glass_s = row['payload_ticks'] * tick - offset
+            queue_s, program_s = row['queue_ticks'] * tick, row['program_ticks'] * tick
+            if hid_s <= queue_s <= program_s <= glass_s:
+                row['hid_to_queue_ms'] = 1000 * (queue_s - hid_s)
+                row['queue_to_program_ms'] = 1000 * (program_s - queue_s)
+                row['program_to_on_glass_ms'] = 1000 * (glass_s - program_s)
     return dict(schema='xr2-game-display-events-v1', training_admission=False, event_counts=dict(counts),
                 timebase_before=before, timebase_after=after, on_glass=glass, game_presented=presented, helper_presented=helper_presented,
                 composited=composited, present_requests=requests, pairs=pairs, payload_minus_game_clock_s=offset,
