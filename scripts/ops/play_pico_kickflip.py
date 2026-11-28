@@ -129,7 +129,7 @@ def _check_timed_receipts(path, submitted, raw_lifts):
 
 def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, neutral_seconds=0.,
         knots=None, receipt_sink=None, trajectory='legacy', timed_gestures=None, timed_duration_ms=None,
-        board_phase_us=None, expected_boot=None):
+        board_phase_us=None, expected_boot=None, on_timed_origin=None, after_disarm=None):
     """Play one finite plan. Legacy knots follow first_tick on the 60 Hz grid.
 
     timed_gestures use onset_ms relative to the returned gesture_origin_board_us;
@@ -288,6 +288,10 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                             gesture_origin = origin + first_tick * 1_000_000 // 60
                             result['gesture_origin_board_us'] = gesture_origin
                             path = timed.bind_gestures(source, gesture_origin)
+                            if on_timed_origin is not None:
+                                # Only a wake-up estimate for the screenshot process. Frame labels
+                                # use its independent on-device timestamps and the actual USB receipts.
+                                on_timed_origin((gesture_origin - host.clock.minimum_offset_us) / 1e6)
                     command_seq += 1
                     common = dict(source_us=decision_source & 0xffffffff, start_tick=boundary,
                                   expected_revision=host.revision)
@@ -319,6 +323,8 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                 # Keep reading for the trailing lift receipts before closing.
                 drained_at = drained_at or now
                 if now - drained_at > 60_000:
+                    if after_disarm is not None:
+                        after_disarm()
                     break
             time.sleep(.0005)
         else:

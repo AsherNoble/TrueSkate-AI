@@ -32,14 +32,14 @@ class Witnesses:
         self.images = folder/'frame-witness-images'
         self.images.mkdir()
 
-    def collect(self, phone, stage, bundle, count=8):
+    def collect(self, phone, stage, bundle, count=8, *, timeout=12):
         app = 'game' if stage == 'game' else 'helper'
         if (stage not in ('opening','game','closing') or not 1 <= count <= 8
                 or (bundle != GAME if app == 'game' else not is_timeline_helper(bundle))):
             raise ValueError('unexpected screenshot stage, count or foreground bundle')
         reply = http(phone+'/wda/frameWitness', dict(
             run=self.run, bundleId=bundle, recording_uuid=self.uid, count=count,
-        ), timeout=12)['value']
+        ), timeout=timeout)['value']
         if (reply['schema'] != BURST or reply['clock'] != CLOCK or reply['capture'] != CAPTURE
                 or str(uuid.UUID(reply['recording_uuid'])) != self.uid or reply['run'] != self.run
                 or reply['bundleId'] != bundle or not 1 <= len(reply['shots']) <= count):

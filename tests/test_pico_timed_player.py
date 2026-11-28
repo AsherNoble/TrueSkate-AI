@@ -62,11 +62,17 @@ def test_known_six_contact_routine_through_entire_timed_player(policy_loop_binar
         monkeypatch.setattr(player, 'time', port)
         monkeypatch.setattr(player, 'os', port)
         path = tmp_path / 'receipts.json'
-        played = player.run(port, trajectory='timed', phase_ms=4, evidence_path=path)
+        origin = []
+        disarmed = []
+        played = player.run(port, trajectory='timed', phase_ms=4, evidence_path=path,
+                            on_timed_origin=origin.append, after_disarm=lambda: disarmed.append(port.monotonic()))
         assert played['status'] == 'passed', played
         assert played['submitted'] == played['completed']
         assert played['timed_receipt_check']['expected'] > 500
         saved = json.loads(path.read_text())
+        assert origin == [(played['gesture_origin_board_us'] -
+                           saved['command_diagnostics']['clock']['minimum_offset_us']) / 1e6]
+        assert len(disarmed) == 1 and disarmed[0] > origin[0]
         assert saved['authored_gestures'][4]['times_ms'] == [0, 78]
         windows = saved['scheduled_windows']
         assert len(windows) > 16 and len({c['seq'] for c in windows}) == len(windows)

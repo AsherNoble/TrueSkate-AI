@@ -243,3 +243,18 @@ def test_bookends_allow_the_real_switch_to_settle_on_both_sides(monkeypatch):
     helper.opening()
     helper.closing()
     assert times==[.25,wb.GAME,.50,helper.helper,.80]
+
+
+def test_witness_capture_refuses_an_ordinary_runner_before_recorder_or_motion(tmp_path,monkeypatch):
+    from xr2_timed_paths.frame_witness import capture as images
+    plan=tmp_path/'plan.json'
+    capture.save(plan,{})
+    args=SimpleNamespace(out=tmp_path,phone_ip='phone',recover=False,plan=plan,
+                         pause_file=tmp_path/'PAUSE',marker_helper='signed',frame_witnesses=True)
+    monkeypatch.setattr(capture,'service_for',lambda *a:lambda *b:pytest.fail('attachment operation'))
+    monkeypatch.setattr(capture,'verify_plan',lambda plan:None)
+    monkeypatch.setattr(capture,'http',lambda *a,**kw:pytest.fail('unexpected phone operation'))
+    monkeypatch.setattr(images,'http',lambda *a,**kw:{'value':{'schema':'ordinary-runner'}})
+    with pytest.raises(RuntimeError,match='route is unavailable'):
+        capture.run_capture(args,('device','port'),silence)
+    assert not (tmp_path/'start-intent.json').exists()

@@ -175,6 +175,7 @@ def run(args):
             command.extend(('--deck',entry['deck'],'--deck-reference',entry['deck_reference']))
         if args.rsd: command.extend(('--rsd',*args.rsd))
         if args.touch_anchors: command.append('--touch-anchors')
+        if args.frame_witnesses: command.append('--frame-witnesses')
         if args.marker_helper: command.extend(('--marker-helper',args.marker_helper))
         if args.runner: command.extend(('--runner',args.runner))
         if args.cleanup_python: command.extend(('--cleanup-python',args.cleanup_python))
@@ -201,14 +202,15 @@ def main():
     p.add_argument('--runner')
     p.add_argument('--marker-helper')
     p.add_argument('--touch-anchors',action='store_true',help='collect same-boot UIKit calibration outside the movie')
+    p.add_argument('--frame-witnesses',action='store_true',help='collect independent moving-game screenshots in this movie')
     p.add_argument('--cleanup-python')
     p.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
     p.add_argument('--rsd',nargs=2)
     args=p.parse_args()
     if not args.admission_only and not all((args.phone_ip,args.port,args.tunnel_python)):
         p.error('physical capture requires a phone IP, Pico UART and tunnel Python')
-    if args.touch_anchors and not args.marker_helper:
-        p.error('--touch-anchors requires a signed --marker-helper')
+    if (args.touch_anchors or args.frame_witnesses) and not args.marker_helper:
+        p.error('touch anchors and frame witnesses require a signed --marker-helper')
     if args.max_captures<1 or not 0<args.minutes<=480:
         p.error('expected a positive capture cap and at most the project eight-hour window')
     args.out=args.out.resolve()

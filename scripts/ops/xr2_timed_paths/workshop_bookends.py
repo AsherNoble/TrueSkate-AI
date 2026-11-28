@@ -79,11 +79,16 @@ class Bookends:
         wait_for_foreground(self.foreground,self.helper)
         self.probes('opening')
 
-    def opening(self):
+    def opening(self, collect_screenshots=None):
         if self.foreground() != self.helper:
             raise RuntimeError('opening marker lost foreground')
         # Recording starts on an already visible helper (42 opening codes in the first stock run).
-        time.sleep(.25)
+        if collect_screenshots is None:
+            time.sleep(.25)
+        else:
+            settled_at = time.monotonic() + .25
+            collect_screenshots()
+            time.sleep(max(0, settled_at - time.monotonic()))
         self.activate(GAME)
         # App activation completes before iOS finishes its screen transition.
         time.sleep(.50)

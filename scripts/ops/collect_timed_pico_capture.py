@@ -3,7 +3,7 @@
 import argparse
 import base64
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import fcntl
 from fractions import Fraction
 import gc
@@ -306,16 +306,23 @@ def board_probe(args, stage):
             raise RuntimeError(f'{stage} disarmed board clock check failed')
 
 
-def run_player(args, plan, phone, unsafe, *, expected_boot=None):
+def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=None, after_disarm=None):
     done = threading.Event()
+    def confirmed_disarm():
+        done.set()
+        after_disarm()
     def guard():
         while not done.wait(.5):
             try:
+                if witness_worker and witness_worker[0].exitcode not in (None, 0):
+                    raise RuntimeError('game screenshot process failed')
                 if not args.pause_file.exists() and http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] == GAME:
                     continue
             except Exception:
                 pass
-            unsafe.set()
+            # A request issued while armed can return during the closing helper switch.
+            if not done.is_set():
+                unsafe.set()
             return
     guard_thread = threading.Thread(target=guard,daemon=True)
     with board_port(args) as port:
@@ -328,6 +335,8 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None):
         try:
             result = play(ForegroundPort(port,unsafe),trajectory='timed',timed_gestures=plan['gestures'],
                 timed_duration_ms=plan['duration_ms'],board_phase_us=plan['board_phase_us'],expected_boot=expected_boot,
+                on_timed_origin=witness_worker[1] if witness_worker else None,
+                after_disarm=confirmed_disarm if after_disarm else None,
                 evidence_path=args.out/'receipts.json')
         finally:
             if was_enabled:
@@ -367,6 +376,13 @@ def run_capture(args, rsd, event):
     verify_plan(plan)
     if args.pause_file.exists():
         raise RuntimeError('pause file is set')
+    want_witnesses = getattr(args, 'frame_witnesses', False)
+    if want_witnesses:
+        from xr2_timed_paths.frame_witness.capture import Witnesses, check_route
+        from xr2_timed_paths.frame_witness.distributed import during_playback
+        if not args.marker_helper:
+            raise ValueError('frame witnesses require a signed marker helper')
+        check_route(phone)
     if http(phone+'/wda/locked')['value']:
         raise ValueError('phone is locked')
     session = http(phone+'/session',{'capabilities':{'alwaysMatch':{}}})['value']['sessionId']
@@ -420,12 +436,22 @@ def run_capture(args, rsd, event):
         # cutoff interrupted the closing marker. Reserve startup and closing time before arming.
         reserved_seconds = 4.0 if marks else 2.5
         latest_dispatch = stop_deadline-plan['duration_ms']/1000-reserved_seconds
-        with recorder_deadline(out,phone,stop_deadline,event) as expired:
+        with ExitStack() as recorder:
+            expired = recorder.enter_context(recorder_deadline(out,phone,stop_deadline,event))
             if recording.get('recovered_start') or args.pause_file.exists():
                 raise RuntimeError('reconciled start or operator pause; no dispatch')
+            shots = Witnesses(out,recording['uuid'],marks.run) if want_witnesses else None
             if marks:
                 event('opening-marker-started')
-                marks.opening()
+                if shots:
+                    def opening_shots():
+                        remaining = latest_dispatch - time.monotonic()
+                        if remaining <= 0:
+                            raise RuntimeError('opening screenshots missed dispatch deadline')
+                        shots.collect(phone,'opening',marks.helper,count=2,timeout=min(remaining,2))
+                    marks.opening(opening_shots)
+                else:
+                    marks.opening()
                 event('game-activation-settled')
                 verified['before_dispatch'] = verify_dispatched_scene(args,phone,latest_dispatch,event)
                 save(out/'scene.json',verified)
@@ -437,11 +463,35 @@ def run_capture(args, rsd, event):
             if args.pause_file.exists():
                 raise RuntimeError('operator pause before dispatch')
             event('player-started',remaining_s=stop_deadline-time.monotonic(),reserved_s=reserved_seconds)
-            run_player(args,plan,phone,expired,expected_boot=boot)
+            if shots:
+                with ExitStack() as gameplay:
+                    worker = gameplay.enter_context(during_playback(
+                        shots,phone,plan['scheduled_training_intervals_ms'],args.pause_file))
+                    def close_after_disarm():
+                        # The board acknowledged cancellation and drained its last reports.
+                        # Stop the movie before building and serializing the large USB ledger.
+                        event('board-disarmed',remaining_s=stop_deadline-time.monotonic())
+                        gameplay.close()
+                        if expired.is_set() or args.pause_file.exists():
+                            raise RuntimeError('recording stopped or paused before closing witness')
+                        marks.closing()
+                        remaining = stop_deadline - time.monotonic()
+                        if remaining <= 0 or expired.is_set() or args.pause_file.exists():
+                            raise RuntimeError('closing screenshots missed recording deadline or operator pause')
+                        shots.collect(phone,'closing',marks.helper,count=2,timeout=min(remaining,2))
+                        if expired.is_set() or time.monotonic() >= stop_deadline:
+                            raise RuntimeError('closing screenshots missed recording deadline')
+                        event('closing-witness-finished',remaining_s=stop_deadline-time.monotonic())
+                        recorder.close()
+                        save(out/'screenshot-call-widths.json',shots.timing(5000))
+                    run_player(args,plan,phone,expired,expected_boot=boot,
+                               witness_worker=worker,after_disarm=close_after_disarm)
+            else:
+                run_player(args,plan,phone,expired,expected_boot=boot)
+                if marks:
+                    marks.closing()
+                    event('closing-marker-finished',remaining_s=stop_deadline-time.monotonic())
             event('player-finished',remaining_s=stop_deadline-time.monotonic())
-            if marks:
-                marks.closing()
-                event('closing-marker-finished',remaining_s=stop_deadline-time.monotonic())
             if expired.is_set():
                 raise RuntimeError('recording budget reached before completion')
     finally:
@@ -476,6 +526,7 @@ def run_capture(args, rsd, event):
     shot.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
     verify_gameplay(shot)
     return dict(status='captured',split=plan['split'],video=video,
+                touch_anchors=args.touch_anchors,frame_witnesses=want_witnesses,
                 trajectory_version=plan['trajectory_version'],training_admission='pending-independent-clock')
 
 
@@ -493,6 +544,8 @@ def main():
     parser.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
     parser.add_argument('--runner',default=RUNNER)
     parser.add_argument('--touch-anchors',action='store_true',help='capture signed-helper tap edges before/after the stock movie')
+    parser.add_argument('--frame-witnesses',action='store_true',
+                        help='capture signed on-device screenshots before, during and after the Pico motion')
     parser.add_argument('--marker-helper',help='signed Metal timeline helper for same-recording bookends')
     parser.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
     parser.add_argument('--park',default='Workshop')
@@ -508,8 +561,8 @@ def main():
     if not args.recover and (not args.plan or not args.port or not args.park_reference
                              or bool(args.deck_reference)!=bool(args.deck)):
         parser.error('capture requires plan, port, park reference and paired optional deck name/reference')
-    if args.touch_anchors and (args.recover or not args.marker_helper):
-        parser.error('--touch-anchors requires a physical stock capture and --marker-helper')
+    if (args.touch_anchors or args.frame_witnesses) and (args.recover or not args.marker_helper):
+        parser.error('touch anchors and frame witnesses require a physical stock capture and --marker-helper')
     args.out = args.out.resolve()
     args.pause_file = args.pause_file or args.out.parent/'PAUSE'
     if not args.recover:
