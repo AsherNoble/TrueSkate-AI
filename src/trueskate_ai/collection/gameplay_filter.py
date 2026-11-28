@@ -232,12 +232,15 @@ def is_editor_frame(img) -> bool:
     carousel_white = (c_r > 0.83) & (c_g > 0.83) & (c_b > 0.83) & (c_sat < 0.18)
     carousel_dark = carousel.mean(-1) < 0.28
 
-    return (
-        float(toolbar_red.mean()) > 0.04
-        and float(toolbar_dark.mean()) > 0.15
-        and float(carousel_white.mean()) > 0.02
-        and float(carousel_dark.mean()) > 0.30
-    )
+    if float(carousel_white.mean()) <= 0.02 or float(carousel_dark.mean()) <= 0.30:
+        return False
+    if float(toolbar_red.mean()) > 0.04 and float(toolbar_dark.mean()) > 0.15:
+        return True
+    # XR's compact DIY toolbar occupies only the lower part of the toolbar
+    # region. Above it, visible gameplay can dilute the row-wide red fraction.
+    compact_start = int(0.845 * h) - int(0.80 * h)
+    return (float(toolbar_red[compact_start:].mean()) > 0.07
+            and float(toolbar_dark[compact_start:].mean()) > 0.60)
 
 
 def bolt_modal_score(img) -> float:

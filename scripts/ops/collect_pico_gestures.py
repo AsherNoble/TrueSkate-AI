@@ -52,25 +52,30 @@ def verify_gameplay(image):
     return hashlib.sha256(image.read_bytes()).hexdigest()
 
 
-def verify_workshop(image, reference):
-    """Match distributed scenery on a known Workshop frame, excluding game HUD and board."""
+def verify_workshop(image, reference, *, closed_door=False):
+    """Match four distributed scenery regions in an independently identified reference view."""
     import cv2
-    import numpy as np
     screenshot_hash = verify_gameplay(image)
 
     def scenery(path):
         gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
         if gray is None:
             raise ValueError("unreadable park evidence")
-        return cv2.resize(gray, (414, 896))[150:490, 70:380]
-    # Conservative reference-view check. A changed camera can require another reference.
+        return cv2.resize(gray, (414, 896))
+
+    if closed_door:
+        # Two outer walls and two central door/floor landmarks at the saved
+        # Workshop start. All four are disjoint and lie above the deck.
+        regions = ((58, 113, 144, 257), (270, 113, 380, 257),
+                   (144, 189, 207, 355), (207, 189, 270, 355))
+    else:
+        regions = tuple((x, y, x + 155, y + 170) for y in (150, 320) for x in (70, 225))
     a, b = scenery(image), scenery(reference)
-    for row in range(2):
-        for col in range(2):
-            sl = np.s_[row*170:(row+1)*170, col*155:(col+1)*155]
-            if min(a[sl].std(), b[sl].std()) < 8 or cv2.matchTemplate(
-                    a[sl], b[sl], cv2.TM_CCOEFF_NORMED)[0, 0] < .80:
-                raise ValueError("Workshop scenery unverified")
+    for left, top, right, bottom in regions:
+        live, known = a[top:bottom, left:right], b[top:bottom, left:right]
+        if min(live.std(), known.std()) < 8 or cv2.matchTemplate(
+                live, known, cv2.TM_CCOEFF_NORMED)[0, 0] < .80:
+            raise ValueError("Workshop scenery unverified")
     return dict(park="Workshop", screenshot=image.name,
                 screenshot_sha256=screenshot_hash,
                 reference_sha256=hashlib.sha256(reference.read_bytes()).hexdigest())

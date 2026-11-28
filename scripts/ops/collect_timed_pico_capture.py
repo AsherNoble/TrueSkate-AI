@@ -156,9 +156,9 @@ def validate_duration(pts, min_seconds):
 
 
 def validate_scene(image, park_reference, park, deck_reference, deck):
-    # The existing distributed scenery matcher is valid for any operator-identified
-    # reference in the same saved camera view. The supplied park gives its provenance.
-    park_proof = dict(verify_workshop(image, park_reference),park=park)
+    # The timed Workshop route starts at the closed door. Other parks retain
+    # their original reference regions until their own start is qualified.
+    park_proof = dict(verify_workshop(image, park_reference, closed_door=park == 'Workshop'), park=park)
     deck_proof = dict(id=deck or 'unidentified', screenshot_sha256=file_hash(image))
     if deck_reference:
         import cv2
