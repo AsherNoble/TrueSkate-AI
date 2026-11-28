@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
 import plan_timed_teacher_replay as replay
 from test_pico_training_schedule import parents
+from test_pico_timed_path import renderer, render_window
 from trueskate_ai.collection import pico_training_schedule as sched
 from trueskate_ai.control import pico_timed_path as timed
 from trueskate_ai.model1.timed_contacts import SCHEMA, SPIN_XY
@@ -52,7 +53,7 @@ def campaign(tmp_path):
 
 
 @pytest.mark.parametrize('variation',['exact','mild','broad'])
-def test_roundtrip_through_complete_capture_plan_and_board_reports(campaign,variation):
+def test_roundtrip_through_complete_capture_plan_and_board_reports(campaign,variation,renderer):
     recordings,export,template,sid,lo = campaign
     labels,source = replay.load_source(recordings,export,'human')
     hi = lo+800000
@@ -92,6 +93,14 @@ def test_roundtrip_through_complete_capture_plan_and_board_reports(campaign,vari
         assert abs(g['replay_fidelity']['down_rounding_us'])<=1000 and abs(g['replay_fidelity']['lift_rounding_us'])<=1000
         assert not (board.state_at(start-2000).mask & (1<<finger) or board.state_at(stop).mask & (1<<finger))
     assert board.state_at(timed._nearest_slot(stamp(lo+510000))).mask==7
+    # Send actual wire packets from the planner to the firmware C++ decoder/renderer.
+    # Overlapping replacement windows check the same report through every packet seam.
+    start_tick = math.floor((first-replay.ORIGIN_US)*60/1e6)-1
+    end_tick = math.ceil((stamp(hi)-replay.ORIGIN_US)*60/1e6)+1
+    packets,expected = zip(*(render_window(board,replay.ORIGIN_US,tick) for tick in range(start_tick,end_tick)))
+    rendered = subprocess.run([renderer],input='\n'.join(packets)+'\n',text=True,
+        capture_output=True,check=True).stdout.splitlines()
+    assert [list(map(int,line.split())) for line in rendered] == list(expected)
     if variation=='exact':
         assert placed[0]['replay_fidelity']['reports']==39
         assert len(placed[0]['times_ms'])<8
@@ -135,6 +144,21 @@ def test_infeasible_density_or_lift_and_partial_contact_fail(campaign):
         replay.replace_sequence(plan,sid,labels,source,lo+2000,lo+100000,'exact')
     with pytest.raises(ValueError,match='split'):
         replay.replace_sequence(plan,sid,labels,dict(source,split='validation'),lo,lo+100000,'exact')
+
+
+def test_partial_review_preserves_unknown_overlapping_contact_without_inventing_its_role(campaign):
+    recordings,export,plan,sid,lo = campaign
+    labels,source = replay.load_source(recordings,export,'human')
+    hi = lo+800000
+    review = replay.review_template(source,lo,hi,replay.excerpt(labels,lo,hi))
+    review['contacts'][1]['role']='middle'
+    proposed = replay.replace_sequence(plan,sid,labels,source,lo,hi,'exact',review)
+    contacts = [g for g in proposed['gestures'] if g['sequence_id']==sid]
+    assert [(g['source_track'],g['finger'],g['role']) for g in contacts]==[
+        (0,0,'unknown'),(0,1,'middle'),(1,0,'unknown'),(2,2,'spin')]
+    review['contacts'][2]['role']='middle'
+    with pytest.raises(ValueError,match='conflicting board fingers'):
+        replay.replace_sequence(plan,sid,labels,source,lo,hi,'exact',review)
 
 
 def test_manifest_leakage_provenance_and_exclusions(campaign):

@@ -110,6 +110,29 @@ def review_contacts(template, review):
     return review['contacts']
 
 
+def board_fingers(selected, roles):
+    """Keep an overlapping pair on distinct channels when only one identity is known."""
+    fingers = {i:c['track'] for i,c in selected}
+    overlapping = []
+    end = None
+    for (i,c),row in sorted(zip(selected,roles,strict=True),key=lambda pair:pair[0][1]['down_us']):
+        if c['track']==2:
+            continue
+        if end is None or c['down_us']>=end:
+            overlapping.append([])
+            end = c['up_us']
+        overlapping[-1].append((i,c['track'],row['role']))
+        end = max(end,c['up_us'])
+    for group in overlapping:
+        swaps = {track != ('index','middle').index(role) for _,track,role in group if role!='unknown'}
+        if len(swaps)>1:
+            raise ValueError('review assigns overlapping source contacts to conflicting board fingers')
+        if swaps=={True}:
+            for i,track,_ in group:
+                fingers[i] = 1-track
+    return fingers
+
+
 def compact_contact(raw, board_times, max_error):
     """Fit the board interpolation to held source positions at every active report."""
     first, last = board_times[0], board_times[-1]
@@ -181,6 +204,7 @@ def replace_sequence(plan, sequence_id, labels, source, lo, hi, variation, revie
     end = min([end]+[g['onset_ms'] for g in others if g['onset_ms']>start])
     selected = excerpt(labels,lo,hi)
     roles = review_contacts(review_template(source,lo,hi,selected),review)
+    fingers = board_fingers(selected,roles)
     rng = random.Random(f"{plan['seed']}/{sequence_id}/{source['gesture_sha256']}/{lo}/{hi}/{variation}")
     transform = sched.human_perturbation(rng, variation)
     if start+(hi-lo)*transform['time_scale']/1000 > end:
@@ -196,8 +220,7 @@ def replace_sequence(plan, sequence_id, labels, source, lo, hi, variation, revie
             xs,ys = [SPIN_POINT[0]]*len(points),[SPIN_POINT[1]]*len(points)
         else:
             xs,ys = sched.transform_points(points,transform)
-        finger = ('index','middle').index(role) if role in ('index','middle') else track
-        raw = dict(finger=finger, source_track=track, family='timed-teacher', role=role,
+        raw = dict(finger=fingers[i], source_track=track, family='timed-teacher', role=role,
             role_source='fixed_spin' if track==2 else 'unassigned' if role=='unknown' else 'manual',
             source_geometry_status=row['geometry_status'], source_gesture_index=i,
             source_down_us=c['down_us'], source_up_us=c['up_us'], sequence_id=sequence_id,
