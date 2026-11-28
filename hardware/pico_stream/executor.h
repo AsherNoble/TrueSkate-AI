@@ -397,7 +397,13 @@ class Executor {
     Report result{};
     for (std::size_t i = 0; i < kContacts; ++i) {
       const auto& c = state[i];
-      if (!c.down && !last_maybe_down_[i].down) continue;
+      if (!c.down && !last_maybe_down_[i].down) {
+#if defined(PICO_STREAM_DISTINCT_INACTIVE_IDS) && PICO_STREAM_DISTINCT_INACTIVE_IDS
+        // Receiver A/B: keep an inactive slot from sharing ID 0 with the index.
+        result[i*6+1] = static_cast<std::uint8_t>(i);
+#endif
+        continue;
+      }
       const auto& position = c.down ? c : last_maybe_down_[i];
       const auto p = i*6;
       result[p] = c.down ? 0x03 : 0x02;

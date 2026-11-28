@@ -184,3 +184,22 @@ TX readback matches all1973B, but Mac gets1129B at2M/1829B at1M;115200 is exact.
 This isolates the current fault to the CH340/AppleUSBCHCOM USB host path, not
 Pico response encoding.115200 cannot carry80KB/s full receipts without exact
 batching. No driver change installed. See [boundary result](../../research/experiments/PICO-BOUNDARY-COUNTS-20261105.md).
+
+## XR2 inactive contact IDs
+
+The default HID payload leaves unused six-byte finger collections zero-filled.
+In the stationary pair receiver test, lifting slot 1 or 2 while slot 0 remained
+down produced one UIKit sample for slot 0 at the screen origin. The next sample
+returned to the held location. Both reverse orders preserved the held position.
+An unused collection carries contact ID 0 and coordinates (0,0), which could
+explain that extra sample. The USB receipts show the held index position was
+constant.
+
+The opt-in C++ build flag `-DPICO_STREAM_DISTINCT_INACTIVE_IDS=1` writes each
+unused collection's slot number into its ID byte. All coordinates, flags, active
+IDs, lift reports and the reported count follow the same encoding rules. The
+host regression checks the full report before, at and after peer lift in both
+builds. The phone comparison uses the fixed `xr2_timed_paths.contact_order`
+plan and its `score_contact_order` report. Compare the off-path samples in
+orders 01 and 02 with the two recorded in the original candidate, and check
+all other pairs and the triple outcomes separately.

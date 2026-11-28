@@ -39,6 +39,31 @@ static void plan(Executor& e,std::initializer_list<Action> actions) {
 }
 static void start(Executor& e) { assert(e.arm(1,0)); }
 
+static void inactive_id_after_peer_lift() {
+  for (std::size_t peer : {1u, 2u}) {
+    Executor e({},allow); Backend b{e}; start(e);
+    State both=touch(); both[peer]={true,6600,6800};
+    plan(e,{{4000,touch()},{6000,both},{8000,touch()},{14000,{}}});
+    for (unsigned at=4000;at<=14000;at+=2000) e.service(at,b);
+    assert(b.reports.size()==6);
+    for (std::size_t i=0;i<b.reports.size();++i) {
+      const auto& report=b.reports[i];
+      Report want{};
+      want[0]=i<5?3:2; want[2]=0xd2; want[3]=4; want[4]=0x2e; want[5]=0x16;
+#if defined(PICO_STREAM_DISTINCT_INACTIVE_IDS) && PICO_STREAM_DISTINCT_INACTIVE_IDS
+      want[7]=1; want[13]=2;
+#endif
+      if (i==1 || i==2) {
+        const auto p=peer*6;
+        want[p]=i==1?3:2; want[p+1]=static_cast<std::uint8_t>(peer);
+        want[p+2]=0xc8; want[p+3]=0x19; want[p+4]=0x90; want[p+5]=0x1a;
+      }
+      want[18]=(i==1 || i==2)?2:1;
+      assert(report==want);
+    }
+  }
+}
+
 static void golden() {
   Executor e({},allow);Backend b{e}; start(e);
   State all=touch();all[1]={true,0,10000};all[2]={true,10000,0};
@@ -394,6 +419,7 @@ int main(int argc,char**argv) {
   else if(name=="source_lease") source_lease();
   else if(name=="retained_predecessor_validation") retained_predecessor_validation();
   else if(name=="completion_clock") completion_clock();
+  else if(name=="inactive_id_after_peer_lift") inactive_id_after_peer_lift();
   else return 2;
   std::cout<<name<<" passed\n";
 }
