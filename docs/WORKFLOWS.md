@@ -25,6 +25,45 @@ to test a refactor. `--help` on each entrypoint describes its existing flags.
 | Corpus preview/progress | Supported | `scripts/train_dashboard.py` |
 | Pi/Pico UART inventory | Read-only preparation; no port opens/settings changes | `scripts/ops/pico_pi_preflight.py` ([bench guide](PI_PICO_BENCH.md)) |
 
+## Replay a timed Model 1 prediction from human footage
+
+Export the validation-selected timed checkpoint over the human recording manifest.
+Use that same manifest and its original source split for the replay. Source times
+are integer microseconds on the original video's native presentation clock.
+
+```bash
+python scripts/model1/timed_teacher.py export --recordings "$recordings" --checkpoint "$best" --out "$predictions"
+jq -r '.sequences[] | select(.source_class=="varied_play") | .sequence_id' "$plan"
+jq '.contacts | to_entries[] | [.key,.value.track,.value.down_us,.value.up_us]' "$predictions/$recording.timed-contacts.json"
+args=(--plan "$plan" --recordings "$recordings" --export "$predictions/raw.json"
+      --sequence "$slot" --source "$recording" --from-us "$first_us" --to-us "$end_us")
+python scripts/ops/plan_timed_teacher_replay.py "${args[@]}" --write-review "$review"
+```
+
+Watch the selected contacts in the original video. Enter `index` or `middle` in
+each board contact's `role` if known. Spin has its own fixed coordinate and
+track. Set `geometry_status` to `as_proposed` only for contacts whose paths and
+boundaries you accept. A reviewed-only plan requires these checks and known
+board finger assignments. For an exploratory plan, omitting `--review` keeps
+the two predicted board slots distinct and their anatomy unknown.
+
+```bash
+python scripts/ops/plan_timed_teacher_replay.py "${args[@]}" --review "$review" --variation exact --out "$new_plan"
+```
+
+The command replaces one varied human sequence. The other human and procedural
+sequences, calibration bands and collection duration retain their original
+schedule. `--variation mild` and `--variation broad` use the existing human
+perturbations. The planner checks the compacted path against the held prediction
+at every 2 ms USB report time and records the maximum normalized Euclidean error
+and press/lift rounding per contact. The default position bound is 0.002 and can
+be tightened with `--max-xy-error`. Inputs outside the protected geometry,
+contact-profile, packet-capacity or fidelity limits fail planning.
+
+Point the appropriate finite campaign row at the new plan. Predicted contacts
+provide the proposed motion. Training labels come from successful USB completions
+with the usual independent native-video alignment and admission checks.
+
 ## Offline verification
 
 ```bash

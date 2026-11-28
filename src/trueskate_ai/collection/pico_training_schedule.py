@@ -136,18 +136,33 @@ def _random_sequence(rng, layout):
     return gestures, dict(origin='procedural', layout=layout)
 
 
+def human_perturbation(rng, variation):
+    """Draw one shared spatial and timing transform for a human-derived sequence."""
+    severity = {'exact': 0., 'mild': 1., 'broad': 2.5}[variation]
+    shift_x, shift_y = (rng.uniform(-.012, .012)*severity for _ in range(2))
+    angle = rng.uniform(-.045, .045)*severity
+    scale_x, scale_y, time_scale = (1 + rng.uniform(-.07, .07)*severity for _ in range(3))
+    return dict(shift_x=shift_x, shift_y=shift_y, angle_rad=angle,
+                scale_x=scale_x, scale_y=scale_y, time_scale=time_scale)
+
+
+def transform_points(points, perturbation):
+    x0, y0 = points[0]
+    ca, sa = math.cos(perturbation['angle_rad']), math.sin(perturbation['angle_rad'])
+    dx = [(x-x0)*perturbation['scale_x'] for x, y in points]
+    dy = [(y-y0)*perturbation['scale_y'] for x, y in points]
+    return ([x0+perturbation['shift_x']+x*ca-y*sa for x,y in zip(dx,dy)],
+            [y0+perturbation['shift_y']+x*sa+y*ca for x,y in zip(dx,dy)])
+
+
 def _human_sequence(rng, parent, variation, *, budget_ms=5000):
     complete = parent['gestures']
     if parent.get('seed_geometry_status') == 'needs_geometry_review':
         raise ValueError('operator flagged source geometry for review')
     if not complete:
         raise ValueError('empty or operator-invalid source')
-    # One smoothly varying transformation per routine; keep stationary holds stationary.
-    severity = {'exact': 0., 'mild': 1., 'broad': 2.5}[variation]
-    shift_x, shift_y = (rng.uniform(-.012, .012)*severity for _ in range(2))
-    angle = rng.uniform(-.045, .045)*severity
-    scale_x, scale_y, time_scale = (1 + rng.uniform(-.07, .07)*severity for _ in range(3))
-    ca, sa = math.cos(angle), math.sin(angle)
+    perturbation = human_perturbation(rng, variation)
+    time_scale = perturbation['time_scale']
     # Draw whole strokes from one original episode. A bad or missing stroke
     # breaks the excerpt, as does a discontinuity in the operator's grouping.
     original_indices = list(range(len(complete)))
@@ -181,18 +196,14 @@ def _human_sequence(rng, parent, variation, *, budget_ms=5000):
         original,role=complete[i],parent['roles'][i]
         detail = parent['role_details'][i] if 'role_details' in parent else {}
         finger = 1 if role == 'middle' else 0
-        xs, ys = zip(*original['points'])
-        x0, y0 = xs[0], ys[0]
-        dx = [(x-x0)*scale_x for x in xs]
-        dy = [(y-y0)*scale_y for y in ys]
+        xs, ys = transform_points(original['points'], perturbation)
         gestures.append(dict(finger=finger, family='teacher-waypoints',
             role=role or 'unknown', role_source=detail.get('role_source','operator' if role in ('middle','index') else 'unassigned'),
             source_phase=detail.get('phase'), source_geometry_status=detail.get('geometry_status'),
             source_gesture_index=i, onset_ms=round((original['onset_s']-first_onset)*1000*time_scale, 3),
             source_onset_s=original['onset_s'],source_release_s=original['release_s'],
             times_ms=[round(t*time_scale, 3) for t in original['times_ms']],
-            xs=[x0+shift_x+x*ca-y*sa for x,y in zip(dx,dy)],
-            ys=[y0+shift_y+x*sa+y*ca for x,y in zip(dx,dy)]))
+            xs=xs, ys=ys))
     metadata = {k:v for k,v in parent.items() if k not in (
         'roles','role_details','gestures','source_groups','video_path','gesture_path','origin','unplayable_indices')}
     if group:
@@ -200,9 +211,7 @@ def _human_sequence(rng, parent, variation, *, budget_ms=5000):
                         source_group_boundaries_checked=group['boundaries_checked'],source_group_reviewer=group['reviewer'])
     metadata.update(source_gesture_indices=original_indices,source_start_s=first_onset,
                     source_end_s=complete[original_indices[-1]]['release_s'])
-    return gestures, dict(metadata, origin='human-derived', variation=variation,
-        perturbation=dict(shift_x=shift_x, shift_y=shift_y, angle_rad=angle,
-                          scale_x=scale_x, scale_y=scale_y, time_scale=time_scale))
+    return gestures, dict(metadata, origin='human-derived', variation=variation, perturbation=perturbation)
 
 
 def calibration():
