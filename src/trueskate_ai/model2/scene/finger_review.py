@@ -81,30 +81,33 @@ def load_inventory(evidence):
     return original_sources + sorted(varied, key=priority) + historical_sources(evidence)
 
 
-def plan_targets(paths, sources):
-    """Deduplicate varied, original gesture IDs actually selected by training plans."""
+def plan_targets(paths, sources, split="train"):
+    """Select original varied-play gestures from the requested train or validation plans."""
+    if split not in ("train", "validation"):
+        raise ValueError("finger review requires a training or validation plan")
+    label = "training" if split == "train" else "validation"
     files = []
     for path in paths:
         path = Path(path)
         if path.is_dir():
-            matches = sorted(path.glob("pilot-train-*.json"))
+            matches = sorted(path.glob(f"pilot-{split}-*.json"))
             if not matches:
-                raise ValueError(f"no training plans found in {path}")
+                raise ValueError(f"no {label} plans found in {path}")
             files.extend(matches)
         else:
             files.append(path)
     result = {}
     for path in files:
         plan = json.loads(path.read_text())
-        if plan.get("split") != "train":
-            raise ValueError(f"review pilot requires a training plan: {path.name}")
+        if plan.get("split") != split:
+            raise ValueError(f"review pilot requires a {label} plan: {path.name}")
         sequences = [seq for seq in plan['sequences'] if seq.get('source_class') == 'varied_play']
         # The shortest excerpt in the first plan gives the operator a quick first task.
         for sequence in sorted(sequences, key=lambda seq: len(seq['source_gesture_indices'])):
             rid = sequence['source_recording']
             source = sources.get(rid)
             if (source is None or source.get('source_class') != 'varied_play' or
-                    source.get('split') != 'train' or source['gesture_sha256'] != sequence['gesture_sha256']
+                    source.get('split') != split or source['gesture_sha256'] != sequence['gesture_sha256']
                     or source['video_sha256'] != sequence['video_sha256']):
                 raise ValueError(f"plan refers to a different source or split: {rid}")
             excerpt = sequence['source_gesture_indices']
@@ -118,7 +121,8 @@ def plan_targets(paths, sources):
 
 
 class Review:
-    def __init__(self, sources, out, plans=()):
+    def __init__(self, sources, out, plans=(), *, plan_split="train"):
+        self.plan_split = plan_split
         self.plans = tuple(plans)
         self.sources = sources
         self.by_id = {s["id"]: s for s in sources}
@@ -179,7 +183,7 @@ class Review:
             row["gestures"] = display_gestures(source)
             rows.append(dict(**row, decisions=decisions, source_notes=notes))
         try:
-            targets, error = plan_targets(self.plans, self.by_id), None
+            targets, error = plan_targets(self.plans, self.by_id, self.plan_split), None
         except (OSError, ValueError, KeyError, TypeError) as exc:
             targets, error = {}, str(exc)
         return dict(sources=rows, state=self.state(), pilot_targets=targets, pilot_error=error,
@@ -421,12 +425,14 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8784)
     parser.add_argument("--plans", type=Path, nargs="+", default=(),
-                        help="training plan JSONs or folder of pilot-train-*.json files for the pilot review queue")
+                        help="explicit plan JSONs or a folder of pilot-<split>-*.json files")
+    parser.add_argument("--plan-split", choices=("train", "validation"), default="train",
+                        help="only select pilot targets from plans and original sources in this split")
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
     with (args.out / "server.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        review = Review(load_inventory(args.evidence_root), args.out, args.plans)
+        review = Review(load_inventory(args.evidence_root), args.out, args.plans, plan_split=args.plan_split)
         review.publish()
         with server(review, args.port) as httpd:
             print(f"http://127.0.0.1:{httpd.server_port}/  {len(review.sources)} original recordings", flush=True)

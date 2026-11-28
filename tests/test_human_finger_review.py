@@ -137,3 +137,9 @@ def test_pilot_queue_reads_only_requested_train_excerpts_and_rechecks_changes(tm
     save(train,'train',[0],gesture_sha256='changed')
     assert 'different source' in review.manifest()['pilot_error']
     assert 'training plan' in Review([original],tmp_path/'other-review',[other]).manifest()['pilot_error']
+    save(other, 'validation', [0])
+    validation = Review([dict(original,split='validation')], tmp_path/'valid', [other], plan_split='validation')
+    assert validation.manifest()['pilot_targets']['varied']['indices'] == [0]
+    assert 'different source' in Review([original], tmp_path/'mismatch', [other], plan_split='validation').manifest()['pilot_error']
+    save(other, 'test', [0])
+    assert 'validation plan' in validation.manifest()['pilot_error']
