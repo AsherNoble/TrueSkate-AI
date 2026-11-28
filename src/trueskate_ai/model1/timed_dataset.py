@@ -23,7 +23,7 @@ def file_hash(path):
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def load_bundle(manifest):
+def load_bundle(manifest, *, member_hashes=None):
     manifest = Path(manifest).resolve()
     root = manifest.parent
     data = json.loads(manifest.read_text())
@@ -40,17 +40,21 @@ def load_bundle(manifest):
             raise ValueError("invalid recording identity, condition, or group split")
         names.add(name)
         paths = {}
+        hashes = {}
         for key in ("frames","pts","labels"):
             p = (root / row[key]).resolve()
             if (Path(row[key]).is_absolute() or not p.is_relative_to(root) or not p.is_file() or any((p.parent / m).exists()
                     or p.with_suffix(m).exists() for m in MARKERS)):
                 raise ValueError("invalid or contaminated timed bundle member")
             identity = file_hash(p)
+            if "member_sha256" in row and row["member_sha256"].get(key) != identity:
+                raise ValueError(f"assembled timed bundle member changed: {name}/{key}")
             if key == "frames":
                 if identity in sources:
                     raise ValueError("duplicate recording frames in bundle")
                 sources.add(identity)
             digest.update(identity.encode())
+            hashes[key] = identity
             paths[key] = p
         labels = validate_labels(json.loads(paths["labels"].read_text()))
         source=labels["source"]
@@ -87,6 +91,8 @@ def load_bundle(manifest):
                 raise ValueError("incomplete or unrepresentable timed episode")
             prior_end = start+length
         records.append((row,frames,pts_us,labels))
+        if member_hashes is not None:
+            member_hashes[name] = hashes
     return digest.hexdigest(),records
 
 

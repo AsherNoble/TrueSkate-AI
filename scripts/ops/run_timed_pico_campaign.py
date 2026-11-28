@@ -133,7 +133,12 @@ def register(out, entry, *, smoke):
     result=dict(schema='pico-timed-capture-admission-v1',status='admitted',id=entry['id'],
                 video_sha256=proof['sha256'],receipts_sha256=receipts_hash,clock_evidence_sha256=clock_hash,
                 labels_sha256=labels_hash,bundle_digest=digest,episodes=episodes)
-    save(out/'admission.json',result)
+    receipt = out/'admission.json'
+    if receipt.exists():
+        if load(receipt) != result:
+            raise ValueError("stored admission differs from the original registered capture or packed bytes")
+    else:
+        save(receipt,result)
     return result
 
 
