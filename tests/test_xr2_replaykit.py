@@ -118,8 +118,10 @@ def test_receiver_limits_to_one_authenticated_stream_and_registered_peer(tmp_pat
 
 
 @pytest.mark.parametrize('native',[False,True])
-@pytest.mark.parametrize('picker,consent',[(False,True),(True,True),(True,False)])
-def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,monkeypatch,native,picker,consent):
+@pytest.mark.parametrize('picker,consent,returned,switch_error',[
+    (False,True,False,False),(True,True,False,False),(True,False,False,False),
+    (True,True,True,False),(True,True,False,True)])
+def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,monkeypatch,native,picker,consent,returned,switch_error):
     from contextlib import contextmanager
     from types import SimpleNamespace
     import probe_xr2_replaykit as live
@@ -128,9 +130,13 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
                          config='private.plist',pause_file=tmp_path/'PAUSE',one_workshop_push=None,
                          attachment_directory='tmp/Attachments',ffprobe='ffprobe',in_app_picker=picker)
     foreground=live.GAME
+    session_requests=[]
     def http(url,*a,**kw):
         nonlocal foreground
         path=url.split('/')[-1]
+        if path=='session':
+            session_requests.append(url)
+            assert len(session_requests)==1
         if path in ('terminate','launch'):
             assert a[0]['bundleId']=='helper'
             if path=='launch':
@@ -148,8 +154,14 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
         def terminate(self):steps.append('receiver-stop')
     monkeypatch.setattr(live.subprocess,'Popen',lambda *a:Receiver())
     def wait_for_broadcast(*args):
+        nonlocal foreground
+        if picker:
+            manifest=json.loads((tmp_path/'picker-session.json').read_text())
+            assert manifest==dict(schema='xr2-broadcast-picker-session-v1',session_id='session',helper='helper')
         if not consent:
             raise TimeoutError('no consent')
+        if returned:
+            foreground=live.GAME
         steps.append('operator-start')
     monkeypatch.setattr(live,'wait_for_broadcast',wait_for_broadcast)
     monkeypatch.setattr(live.time,'sleep',lambda *a:None)
@@ -163,6 +175,8 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
         def activate(self,app):
             nonlocal foreground
             assert app==live.GAME
+            if switch_error:
+                raise RuntimeError('lost controller')
             foreground=app
             steps.append('game')
         def prepare(self):steps.append('prepare')
@@ -182,14 +196,22 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
     monkeypatch.setattr(live,'recorder_deadline',deadline)
     monkeypatch.setattr(live,'finish_recording',lambda *a:steps.append('native-verified'))
     monkeypatch.setattr(live,'push_once',lambda *a:pytest.fail('unexpected motion'))
+    if switch_error:
+        with pytest.raises(RuntimeError,match='lost controller'):
+            live.capture(args,(),lambda *a,**kw:None)
+        assert steps==['terminate','launch','operator-start','receiver-end']
+        assert not (tmp_path/'picker-session.json').exists()
+        return
     if not consent:
         with pytest.raises(TimeoutError,match='no consent'):
             live.capture(args,(),lambda *a,**kw:None)
         assert steps==['terminate','launch','receiver-stop','receiver-end','game']
         assert not (tmp_path/'recording.json').exists()
+        assert not (tmp_path/'picker-session.json').exists()
         return
     live.capture(args,(),lambda *a,**kw:None)
     expected=['terminate','launch','operator-start','game','prepare'] if picker else ['operator-start','prepare']
+    if returned:expected.remove('game')
     if native:expected.append('native-start')
     expected+=['opening','closing']
     if native:expected.append('native-stop')
@@ -197,3 +219,4 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
     if native:expected.append('native-verified')
     assert steps==expected+['receiver-end']
     assert (tmp_path/'recording.json').exists()==native
+    assert not (tmp_path/'picker-session.json').exists()

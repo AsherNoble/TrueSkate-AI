@@ -240,12 +240,19 @@ static NSString *phaseName(UITouchPhase p) {
     TimelineController *vc=[TimelineController new];
 #if TIMELINE_BROADCAST_PICKER
     if (!run) {
+        vc.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;
         vc.view.backgroundColor=UIColor.systemBackgroundColor;
         UILabel *instruction=[UILabel new];
         instruction.text=@"Tap the circle, then Start Broadcast.";
         instruction.textAlignment=NSTextAlignmentCenter;
         instruction.numberOfLines=0;
         instruction.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+        UILabel *next=[UILabel new];
+        next.text=@"After the countdown, leave XR2 as it is. The rig will open True Skate automatically.";
+        next.textAlignment=NSTextAlignmentCenter;
+        next.numberOfLines=0;
+        next.textColor=UIColor.secondaryLabelColor;
+        next.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];
         RPSystemBroadcastPickerView *picker=[[RPSystemBroadcastPickerView alloc] initWithFrame:CGRectMake(0,0,64,64)];
         picker.preferredExtension=[NSBundle.mainBundle.bundleIdentifier stringByAppendingString:@".FrameWitness"];
         picker.showsMicrophoneButton=NO;
@@ -255,7 +262,7 @@ static NSString *phaseName(UITouchPhase p) {
         picker.tintColor=UIColor.blackColor;
         picker.layer.cornerRadius=12;
         picker.clipsToBounds=YES;
-        UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[instruction,picker]];
+        UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[instruction,picker,next]];
         stack.axis=UILayoutConstraintAxisVertical;
         stack.alignment=UIStackViewAlignmentCenter;
         stack.spacing=16;
@@ -265,6 +272,7 @@ static NSString *phaseName(UITouchPhase p) {
             [stack.leadingAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.leadingAnchor constant:20],
             [stack.trailingAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.trailingAnchor constant:-20],
             [stack.centerYAnchor constraintEqualToAnchor:vc.view.centerYAnchor],
+            [next.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
             [picker.widthAnchor constraintEqualToConstant:64],
             [picker.heightAnchor constraintEqualToConstant:64]
         ]];

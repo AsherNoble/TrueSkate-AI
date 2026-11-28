@@ -8,13 +8,13 @@ import shutil
 import subprocess
 import sys
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 
 from collect_timed_pico_capture import (cleanup_step, finish_recording, recorder_deadline, save,
                                         service_for, start_recording)
 from probe_xr2_frame_witness import push_once
 from record_pico_kickflips import GAME, http
-from xr2_timed_paths.replaykit.live import wait_for_broadcast
+from xr2_timed_paths.replaykit.live import picker_session, wait_for_broadcast
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.workshop_bookends import Bookends
@@ -42,6 +42,7 @@ def capture(args,rsd,event):
          '--config',str(args.config),'--phone-ip',args.phone_ip,'--out',str(folder/'broadcast'),
          '--wait-seconds',str(wait_seconds)]
     recording=None
+    source_deadline=None
     receiver=subprocess.Popen(cmd)
     try:
         if picker:
@@ -49,9 +50,12 @@ def capture(args,rsd,event):
             http(marks.base+'/wda/apps/launch',{'bundleId':args.marker_helper,'arguments':[],
                                                 'shouldWaitForQuiescence':False})
             wait_for_foreground(marks.foreground,args.marker_helper,timeout=4)
-        event('waiting-for-operator-broadcast')
-        wait_for_broadcast(folder/'broadcast',receiver,args.pause_file,time.monotonic()+wait_seconds)
-        if picker:
+        with picker_session(folder,session,args.marker_helper) if picker else nullcontext():
+            event('waiting-for-operator-broadcast')
+            wait_for_broadcast(folder/'broadcast',receiver,args.pause_file,time.monotonic()+wait_seconds)
+            source_deadline=time.monotonic()+65
+            event('broadcast-start-received')
+        if picker and marks.foreground()!=GAME:
             marks.activate(GAME)
         # Let the operator dismiss the system sheet before starting this helper run.
         limit=time.monotonic()+8
@@ -99,11 +103,23 @@ def capture(args,rsd,event):
         if receiver.wait(timeout=70)!=0:
             raise RuntimeError('broadcast receiver has incomplete evidence')
     finally:
+        # Once the operator has started the extension it runs independently on
+        # XR2. Retain the bounded source evidence even if native control fails.
+        with cleanup_step('retain bounded source samples',event):
+            while (source_deadline is not None and receiver.poll() is None
+                   and not args.pause_file.exists() and time.monotonic()<source_deadline
+                   and marks.foreground() in (GAME,args.marker_helper)):
+                try:
+                    receiver.wait(timeout=min(.5, max(.001, source_deadline-time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    pass
         if receiver.poll() is None:
             receiver.terminate()
             receiver.wait(timeout=5)
-        if picker and marks.foreground()==args.marker_helper:
-            marks.activate(GAME)
+        if picker:
+            with cleanup_step('restore foreground game',event):
+                if marks.foreground()==args.marker_helper:
+                    marks.activate(GAME)
 
 
 if __name__=='__main__':
