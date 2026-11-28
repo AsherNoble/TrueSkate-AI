@@ -16,9 +16,30 @@ The first model includes two board fingers and the spin control. In later rounds
 
 The target mix is about 50% random and 50% human-derived sequences. Report the resulting mix in clips and contacts as well, since one sequence can contain several contacts. The operator will specify the park counts and deck list. Cover the park and deck combinations once these are supplied.
 
-The first five parks are The Workshop, Skateboard GB 2024, SLS 2016 Super Crown, SLS 2016 Newark and SLS 2013 Super Crown. The three SLS parks were drawn without replacement from the 11 arenas in `scripts/collection/collect_sls_xctest.py` using Python's `Random(20261129).sample`. The first 50 clips use the current Workshop deck. Its identity requires a matching reference before it can be counted against a named deck.
+The first five parks are The Workshop, Skateboard GB 2024, SLS 2016 Super Crown, SLS 2016 Newark and SLS 2013 Super Crown. The three SLS parks were drawn without replacement from the 11 arenas in `scripts/collection/collect_sls_xctest.py` using Python's `Random(20261129).sample`. The first 50 clips use the current Workshop deck. Its identity requires a matching reference before it can be counted against a named deck. The current camera-free capture route has only been verified in Workshop. Establish independent park and display-timing evidence at each new park before admitting its clips.
 
 The laptop and rig evidence folder `M1-RECURSIVE-PILOT-20261129/` contains the separate full three-contact and two-contact schedules. Each includes five random and five human-derived sequences per recording. The two-contact plans include board-finger overlaps and board-finger-plus-spin overlaps. Only intervals supported by measured contacts and displayed frame times count toward the 50.
+
+## Receiver checks and scene
+
+With distinct IDs in inactive USB slots, all six ordered pairs held for about 650 ms and ended normally without a spurious jump to the origin. All six three-contact orders cancelled. These were stationary positions measured in the signed helper.
+
+The first moving helper replay after changing Accessibility Zoom delivered 17 starts and 17 normal ends. All 467 distinct USB positions had phone counterparts. Across the entire replay the phone reported approximately `x_phone = 0.8 × x_sent + 0.2` and `y_phone = 0.8 × y_sent`, consistent to within 0.00081 in normalized coordinates. The original coordinates failed validation, including the stationary anchors. A separate run after the operator software changed the Zoom switch to off recorded zero touches. The setting subsequently read on again, so its state throughout that run is unknown. Both are diagnostic evidence under `XR2-INVERSE-CORPUS-20261128/receiver-*-distinct-*` and `receiver-distinct-zoomoff-03`.
+
+The current grip differs from the one used for the previous recording. The in-game menu identified deck slot 02. After returning to the saved start, fixed Workshop roof beams, arch windows and the closed door aligned with three earlier screenshots at zero pixel offset. A fresh post-menu still is the new park reference. The deck tip overlapped two of the older park-matching regions. Four separate scenery regions above the deck retain the existing texture and correlation thresholds. All 15 confirmed Workshop views passed, including two grip designs and the earlier moving dispatch. All 20 training frames from five other parks and all 11 menu or editor views were rejected. A narrow DIY toolbar required measuring the red controls in the occupied part of the toolbar row.
+
+## Recent curved and trick models
+
+All four models below learned one moving contact at a time, without spin or finger identity. Counts refer to separate clips in training, validation and test.
+
+| Model | Train / validation / test | Parks | Modal training cost (USD) |
+|---|---:|---|---:|
+| October isolated curved pilot | 320 / 30 / 80 | Macba | About $0.30, estimated |
+| October trick teacher, epoch 46 | 182 / 28 / 40 | Workshop | $0.85 winning run, $1.28 for the entire experiment |
+| Five-park command teacher | 1,820 / 390 / 390 | Inbound, Macba, SLS 2016 Newark, SLS 2015 Super Crown, SLS 2015 Los Angeles | $13.49 training |
+| Command teacher fine-tuned with Workshop | 2,184 / 468 / 468 | The same five plus Workshop | $4.73 additional training, including the interrupted attempt |
+
+On the paired human replay comparison the original Workshop teacher reproduced the reference trick in six of six trials. The six-park fine-tune landed five of six and reproduced the reference trick in three. Keep the original teacher as the human-video comparison. See [the Workshop experiment](MODEL1-TRICK-MVP-20261016.md) and the evidence folders `LEARN-REPLAY-PILOT-20261013` and `M1-COMMAND-RECOVERY-20261027`.
 
 ## Storage at the previous yield
 
