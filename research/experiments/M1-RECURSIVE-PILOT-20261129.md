@@ -64,6 +64,12 @@ The phone-side Pico and the Mac-facing Debug Probe are separate devices. Updatin
 
 Evidence is in `M1-RECURSIVE-PILOT-20261129/software-recovery-3206/` on both machines. The `diagnostics/` folder on the laptop also contains the firmware source comparison and host restart preflight.
 
+## Debug Probe update and zero-contact load test
+
+On November 29 the operator held BOOTSEL on the Mac-facing Debug Probe. Its RP2040 flash identity matched the previously working probe at the same hub port. The rig backed up and verified the full 2 MiB of original probe flash, programmed Raspberry Pi's Debug Probe v2.3.1, separately verified the written image and read USB version 2.31 after reboot. Read-only SWD identified both cores in the attached RP2350. XR2 identified the Pico accessory independently. The collection software received 24 of 24 advancing clock replies with 1.867–2.477 ms uncertainty; an earlier SSH-launched series had two replies outside the existing 10 ms gate.
+
+With the timed Pico image installed and the accessory confirmed on XR2, the one-second all-up test completed 819 of 819 submitted USB reports. The ten-second test disarmed after 5.227 seconds with a late-report fault. The ledger contained 2,437 submissions and 2,436 confirmed completions. The remaining report was unconfirmed. Every submitted report had all three contacts up. The median interval between completions was 2 ms in both runs. The full 4 MiB target image was then restored, verified against its backup, and the disarmed target passed a fresh clock check. No gameplay recording was started. The operator paused collection pending further instructions. Evidence is in `software-recovery-3206/manufacturer-upgrade-01/`.
+
 ## Recent trained models
 
 All models below learned one moving contact at a time, without spin or finger identity. Counts refer to separate clips in training, validation and test.
