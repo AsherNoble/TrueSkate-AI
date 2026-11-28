@@ -52,6 +52,9 @@ def synthetic_capture(folder):
                     image[52:67,10+10*k:20+10*k] = v
                 events.append(dict(kind='presented',frame_id=i,presented_uptime_s=99+t))
             frame = av.VideoFrame.from_ndarray(np.repeat(image[:,:,None],3,axis=2),format='rgb24')
+            if i==23:
+                import cv2
+                assert cv2.imwrite(str(folder/'before-dispatch.png'),image)
             for packet in video.encode(frame):
                 movie.mux(packet)
             # Sample the uncompressed original with the extension's sample centers.
@@ -72,6 +75,21 @@ def synthetic_capture(folder):
     save(folder/'marker-bookends.json',dict(schema='timed-helper-marker-bookends-v1',recording_uuid=uid,
          run='signed-stock-test',windows=lifecycle_windows(folder/'phone.jsonl','signed-stock-test')))
     save(folder/'native_pts.json',pts.tolist())
+    # Authenticated rig observations bracket a settled stock scene. App switches
+    # also produce unique pixels and therefore cannot delimit a game by themselves.
+    shot=folder/'before-dispatch.png'
+    scene={'park':{'park':'Workshop','screenshot_sha256':stock.digest(shot)}}
+    save(folder/'scene.json',dict(before_dispatch=scene))
+    write_log(folder/'events.jsonl',[
+        dict(event='start-confirmed',host_s=100.,uuid=uid),
+        dict(event='dispatch-scene',verified=True,request_start_host_s=100+22.5/60,
+             reply_end_host_s=100+23.5/60,screenshot=shot.name),
+        dict(event='player-started',host_s=100+24.5/60),
+        dict(event='board-disarmed',host_s=100+90.5/60)])
+    write_log(folder/'phone-clock.jsonl',[
+        dict(run='signed-stock-test',stage='opening' if i<8 else 'closing',holdout=i%5==2,
+             host_send_s=100+t-.0005,phone_receive_s=99+t,phone_send_s=99+t+.00001,
+             host_receive_s=100+t+.0005) for i,t in enumerate(list(np.arange(8)*.01)+list(2+np.arange(8)*.01))])
     save(folder/'capture.json',dict(status='captured',touch_anchors=True,frame_witness_source=stock.SOURCE))
     prior = dict(recording_uuid=str(uuid.uuid4()),stream=str(uuid.uuid4()),moving_transitions=5,supported_spans=3)
     save(folder/stock.MANIFEST,dict(schema=stock.SCHEMA,recording_uuid=uid,run='signed-stock-test',
@@ -149,6 +167,23 @@ def test_source_deadline_counts_consent_delay_and_rejects_unrelated_helper(tmp_p
         live.source_deadline(dict(uptime=92),log,'other')
 
 
+def test_switch_animation_pixels_cannot_qualify_as_game(tmp_path):
+    synthetic_capture(tmp_path)
+    ref=stock.verify_stock(tmp_path,5000)
+    first,last=ref['game_frames']
+    assert (first,last)==(25,90)
+    assert all(first<=r['native_frame']-1<r['native_frame']<=last for r in ref['game_transitions'])
+    events=tmp_path/'events.jsonl'
+    rows=[json.loads(line) for line in events.read_text().splitlines()]
+    write_log(events,[r for r in rows if r['event']!='board-disarmed'])
+    with pytest.raises(ValueError,match='game scope'):
+        stock.verify_stock(tmp_path,5000)
+    write_log(events,rows)
+    (tmp_path/'before-dispatch.png').write_bytes(b'not the original screen')
+    with pytest.raises(ValueError,match='screenshot content'):
+        stock.verify_stock(tmp_path,5000)
+
+
 def test_native_and_source_refresh_holes_and_widely_separated_transitions_leave_no_span():
     pts = np.arange(420)/60
     samples = [dict(seq=i+1,pts_s=float(t)) for i,t in enumerate(pts)]
@@ -179,10 +214,10 @@ def test_export_and_pack_recompute_every_same_recording_source_pixel(tmp_path,mo
     plan,ledger = ledger_fixture()
     save(folder/'plan.json',plan)
     save(folder/'receipts.json',ledger)
-    save(folder/'scene.json',dict(park={'park':'Workshop'},deck={'id':'example'}))
+    save(folder/'scene.json',dict(stock.load(folder/'scene.json'),park={'park':'Workshop'},deck={'id':'example'}))
     save(folder/'touch-anchors.json',{})
     clocks = ('phone-clock.jsonl','clock-preflight.json','clock-postflight.json','clock-preflight.bin','clock-postflight.bin')
-    for name in clocks:
+    for name in clocks[1:]:
         (folder/name).write_bytes(b'synthetic clock')
     for name in (*clocks,'plan.json','player.json','receipts.json','phone.jsonl'):
         (receiver/name).write_bytes(b'synthetic isolated helper')

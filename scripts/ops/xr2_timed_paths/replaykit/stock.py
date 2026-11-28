@@ -7,6 +7,7 @@ import numpy as np
 from ..acquisition_clock import digest, load
 from ..game_witness import fit_bookends
 from .analyze import fit_source, match_game, native_grids, read_samples, source_clock_failure
+from .game_scope import game_frame_bounds
 
 SOURCE = 'replaykit-source-pts'
 MANIFEST = 'replaykit-witness.json'
@@ -110,14 +111,17 @@ def measured_game(folder, max_time_us, *, use_delayed=False):
     if len(pts) != len(saved_pts) or not np.allclose(pts, saved_pts, rtol=0, atol=.51e-6):
         raise ValueError('source image comparison decoded a different native timeline')
     rows = match_game(samples, source, windows, pts, grids, model)
-    edges, regions = regions_from_matches(rows, samples, pts, (opening[-1][0], closing[0][0]),
+    first, last = game_frame_bounds(folder,native['run'],native['recording_uuid'],pts,grids,model)
+    first, last = max(first,opening[-1][0]+1),min(last,closing[0][0]-1)
+    edges, regions = regions_from_matches(rows, samples, pts, (first-1, last+1),
                                           [(g[0][0], g[-1][0]) for g in groups], source, model, max_time_us)
-    game_source = np.asarray([sample['pts_s'] for sample in samples if windows[0]['end_uptime_s'] <
-        source['phone_origin_s']+(sample['pts_s']-source['pts_origin_s'])*source['rate'] < windows[1]['start_uptime_s']])
-    game_native = pts[opening[-1][0]+1:closing[0][0]]
+    game_native = pts[first:last+1]
+    ends = model['phone_origin_s']+(game_native[[0,-1]]-model['native_origin_s'])*model['phone_seconds_per_video_second']
+    game_source = np.asarray([sample['pts_s'] for sample in samples if ends[0] <=
+        source['phone_origin_s']+(sample['pts_s']-source['pts_origin_s'])*source['rate'] <= ends[1]])
     def observed_fps(times, rate):
         return float((len(times)-1)/((times[-1]-times[0])*rate))
-    return dict(native, stream=stream, source_marker_clock=source, game_transitions=edges,
+    return dict(native, stream=stream, source_marker_clock=source, game_transitions=edges,game_frames=[first,last],
                 native_export_sha256=digest(folder/'export.json'),
                 source_observed_fps=observed_fps(game_source,source['rate']),
                 native_observed_fps=observed_fps(game_native,model['phone_seconds_per_video_second']),
