@@ -205,3 +205,26 @@ def test_three_contact_join_varies_only_prior_motion_and_third_arrival():
         assert (len(a["path"]) > 1) == (len(b["path"]) > 1)
         conditions.append(((arrival - a["path"][0][0]) // 1000, len(a["path"]) > 1))
     assert conditions == [(320, False), (320, True), (1260, False), (1260, True)]
+
+
+def test_zoom_control_has_one_double_tap_and_measures_a_translated_scale():
+    from xr2_timed_paths import overlap_motion
+    from xr2_timed_paths.analyze import expected
+    from xr2_timed_paths.score_zoom_points import summarize
+    plan = overlap_motion.build(overlap_motion.ZOOM)
+    rows = expected(plan, dict(path_mode="timed", gesture_origin_board_us=100942))
+    assert len(rows) == 14
+    for pulse in (rows[4:7], rows[7:10]):
+        assert [r["finger"] for r in pulse] == [0, 1, 2]
+        assert len({r["path"][0][0] for r in pulse}) == 1
+        assert all(r["lift"][0] - r["path"][0][0] == 66000 for r in pulse)
+    assert rows[7]["path"][0][0] - rows[4]["lift"][0] == 66000
+    pts = []
+    for a, b in zip(rows[:4], rows[-4:]):
+        assert a["path"][0][2:] == b["path"][0][2:]
+        src = np.asarray(a["path"][0][2:]) / 10000
+        dest = .8 * src + [.2, 0.]
+        pts.append(dict(usb_xy=src, phone_xy=dest, max_identity_error=float(np.linalg.norm(dest-src))))
+    report = summarize(pts)
+    np.testing.assert_allclose(report["affine_output_rows"], [[.8, 0., .2], [0., .8, 0.]], atol=1e-9)
+    assert not report["identity_within_receiver_tolerance"]

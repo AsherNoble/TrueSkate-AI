@@ -8,9 +8,12 @@ from trueskate_ai.control.pico_timed_path import compile_path
 PAIRS = "xr2-moving-pairs-qualification"
 TRIPLES = "xr2-moving-triples-qualification"
 JOIN = "xr2-three-contact-join-qualification"
+ZOOM = "xr2-zoom-double-tap-qualification"
 
 
 def build(phase=PAIRS):
+    if phase == ZOOM:
+        return build_zoom()
     if phase == JOIN:
         return build_join()
     if phase not in (PAIRS, TRIPLES):
@@ -90,10 +93,37 @@ def build_join():
                 seconds=seconds, board_phase_us=942, reset=False, gestures=gestures)
 
 
+def build_zoom():
+    """Four solo position checks either side of a single three-finger Zoom double-tap."""
+    gestures = []
+
+    def tap(finger, start, duration, point, condition):
+        gesture = dict(gesture_id=len(gestures) + 1, finger=finger, onset_ms=start,
+                       times_ms=[0, duration], xs=[point[0]] * 2, ys=[point[1]] * 2,
+                       phase_ms=0, condition=condition, family="tap")
+        # This helper-only settings test deliberately synchronizes three downs;
+        # independent coordinate checks retain the exact stock protected regions.
+        check_geometry([gesture])
+        gestures.append(gesture)
+
+    points = ((.26, .35), (.71, .37), (.31, .73), (.68, .62))
+    for offset, point in enumerate(points):
+        tap(offset % 2, 750 + 430 * offset, 90, point, "before")
+    for start in (3000, 3132):
+        for finger, point in enumerate(((.32, .43), (.22, .49), SPIN_POINT)):
+            tap(finger, start, 66, point, "zoom-double-tap")
+    for offset, point in enumerate(points):
+        tap(offset % 2, 4500 + 430 * offset, 90, point, "after")
+    seconds = 7
+    compile_path(gestures, 100942).preflight(100942, seconds * 60 + 7)
+    return dict(version=2, phase=ZOOM, target="standalone-touch-receiver",
+                seconds=seconds, board_phase_us=942, reset=False, gestures=gestures)
+
+
 if __name__ == "__main__":
     import argparse
     import json
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=(PAIRS, TRIPLES, JOIN))
+    parser.add_argument("phase", choices=(PAIRS, TRIPLES, JOIN, ZOOM))
     print(json.dumps(build(parser.parse_args().phase)))
