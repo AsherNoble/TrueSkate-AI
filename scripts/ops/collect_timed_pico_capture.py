@@ -78,11 +78,18 @@ def verify_plan(plan):
         if sequence['origin'] == 'human-derived' and sequence['split'] != plan['split']:
             raise ValueError('human source split leakage')
         for gid in sequence['gesture_ids']:
+            gesture = training[gid]
+            if sequence['origin'] == 'human-derived' and plan.get('reviewed_only'):
+                if (not sched.reviewed_role(gesture['role'], gesture['role_source'],
+                                            gesture['source_geometry_status'])
+                        or gesture['finger'] != ('index', 'middle').index(gesture['role'])):
+                    raise ValueError('reviewed-only schedule includes an unverified finger or path')
             if training[gid]['sequence_id'] != sequence['sequence_id']:
                 raise ValueError('inconsistent gesture-to-sequence assignment')
             used.append(gid)
     if Counter(used) != Counter(training.keys()):
         raise ValueError('unaccounted for training contacts')
+    sched.check_contact_profile(paths, plan.get('contact_profile', 'all'))
     sched.preflight(paths, plan['duration_ms'])
     return sched.forecast_windows(paths)
 

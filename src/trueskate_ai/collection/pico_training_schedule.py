@@ -14,6 +14,12 @@ DURATION_MS = 52_000
 TRAINING_INTERVALS = ((6_700, 22_650), (29_050, 45_000))
 # All start differences across concurrently active contacts exceed the XR 120 ms stagger.
 CONTACT_MIX = {'single': 0.40, 'dual': 0.30, 'finger-spin': 0.15, 'dual-spin': 0.15}
+CONTACT_PROFILES = {
+    'all': CONTACT_MIX,
+    'solo-board': {'single': 1.},
+    'board-pair': {'single': 4/7, 'dual': 3/7},
+}
+REVIEWED_ROLE_SOURCES = ('manual', 'manual_pattern', 'operator_rule')
 VARIANT_MIX = {'exact': .20, 'mild': .60, 'broad': .20}
 
 
@@ -53,6 +59,57 @@ def preflight(gestures, duration_ms):
     origin = 1_000_000 + BOARD_PHASE_US
     plan = timed.bind_gestures(check_geometry(gestures), origin)
     plan.preflight(origin, math.ceil(duration_ms * .06) + 7)
+
+
+def check_contact_profile(gestures, profile):
+    """Apply the physical contact constraints to both sampled and human paths."""
+    if profile not in CONTACT_PROFILES:
+        raise ValueError('unknown contact profile')
+    if profile == 'all':
+        return
+    if any(g['finger'] not in (0, 1) for g in gestures):
+        raise ValueError('board-finger schedule includes a spin contact')
+    if profile == 'solo-board':
+        ordered = sorted(gestures, key=lambda g: g['onset_ms'])
+        if any(end_ms(a) > b['onset_ms'] for a, b in zip(ordered, ordered[1:])):
+            raise ValueError('solo-board schedule includes overlapping contacts')
+
+
+def reviewed_role(role, provenance, geometry):
+    return (role in ('index', 'middle') and provenance in REVIEWED_ROLE_SOURCES
+            and geometry in ('original', 'as_proposed'))
+
+
+def reviewed_parents(parents):
+    """Select complete reviewed routines and original, contiguous reviewed excerpts."""
+    selected = []
+    for parent in parents:
+        if parent.get('seed_geometry_status') == 'needs_geometry_review':
+            continue
+        unplayable = set(parent.get('unplayable_indices', []))
+        eligible = {i for i, (role, detail) in enumerate(zip(parent['roles'], parent['role_details'], strict=True))
+                    if i not in unplayable and reviewed_role(role, detail.get('role_source'),
+                                                             detail.get('geometry_status'))}
+        if parent['source_class'] != 'varied_play':
+            if eligible and len(eligible) == len(parent['gestures']):
+                selected.append(parent)
+            continue
+        groups = []
+        for group in parent['source_groups']:
+            if group['verdict'] not in ('usable', 'unchecked'):
+                continue
+            indices = []
+            for i in group['indices']:
+                if i not in eligible:
+                    indices = []
+                    continue
+                if not indices or indices[-1] != i - 1:
+                    indices = []
+                    groups.append(dict(group, indices=indices))
+                indices.append(i)
+        if groups:
+            selected.append(dict(parent, source_groups=groups))
+    return selected
 
 
 def _random_sequence(rng, layout):
@@ -189,7 +246,7 @@ def forecast_windows(gestures):
     return selected
 
 
-def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections):
+def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections, contact_profile):
     variant = choose(rng, VARIANT_MIX) if kind == 'human-derived' else None
     if kind == 'human-derived':
         candidates = [p for p in parents if ('varied' if p.get('source_class')=='varied_play'
@@ -206,6 +263,7 @@ def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections):
                 contacts, metadata = _human_sequence(rng, parent, variant, budget_ms=limit_ms)
             if max(map(end_ms, contacts)) > limit_ms:
                 raise ValueError('does not fit bounded sequence interval')
+            check_contact_profile(contacts, contact_profile)
             placed = shifted(contacts, start_ms)
             preflight(placed, max(map(end_ms, placed)))
         except ValueError as exc:
@@ -217,18 +275,23 @@ def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections):
     raise ValueError(f'unable to construct {kind}/{config} after preflight: {dict(rejections)}')
 
 
-def make_schedule(seed, split, parents, *, human_percent=20):
+def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False, contact_profile='all'):
     if split not in ('train','validation','test') or any(p['split'] != split for p in parents):
         raise ValueError('parent split mismatch')
     if human_percent not in (20, 50):
         raise ValueError('human-derived share must be 20 or 50 percent')
+    if contact_profile not in CONTACT_PROFILES:
+        raise ValueError('unknown contact profile')
+    if reviewed_only:
+        parents = reviewed_parents(parents)
+    weights = CONTACT_PROFILES[contact_profile]
     rng = random.Random(f'pico-training-v2/{split}/{seed}')
     traces = calibration()
     sequences = []
     rejections = Counter()
     human_count = human_percent // 10
-    layouts = ['single','dual','finger-spin','dual-spin']
-    layouts.extend(choose(rng, CONTACT_MIX) for _ in range(10-human_count-len(layouts)))
+    layouts = list(weights)
+    layouts.extend(choose(rng, weights) for _ in range(10-human_count-len(layouts)))
     rng.shuffle(layouts)
     if human_percent == 20:
         # Retain the earlier pilot's RNG order, source identities and complete paths.
@@ -254,7 +317,7 @@ def make_schedule(seed, split, parents, *, human_percent=20):
         margin = (right-left-sum(width for _,_,width in recipes))/6
         onset = left+margin
         for kind, config, width in recipes:
-            contacts, metadata = _sequence(rng, kind, config, parents, width, onset, rejections)
+            contacts, metadata = _sequence(rng, kind, config, parents, width, onset, rejections, contact_profile)
             sid = f'seq-{len(sequences):02d}'
             ids = []
             for i, g in enumerate(contacts):
@@ -265,10 +328,13 @@ def make_schedule(seed, split, parents, *, human_percent=20):
             onset += width+margin
     traces.sort(key=lambda g:(g['onset_ms'],g['finger']))
     preflight(traces, DURATION_MS)
+    check_contact_profile(traces, contact_profile)
     return dict(schema=SCHEMA, trajectory_version=timed.VERSION, seed=seed, split=split,
         board_phase_us=BOARD_PHASE_US, duration_ms=DURATION_MS, gestures=traces, sequences=sequences,
         scheduled_training_intervals_ms=TRAINING_INTERVALS, requested_mix={'procedural':(100-human_percent)/100,'human-derived':human_percent/100},
-        random_family_weights=FAMILIES, random_layout_weights=CONTACT_MIX, human_variant_weights=VARIANT_MIX,
+        random_family_weights=FAMILIES, random_layout_weights=weights, human_variant_weights=VARIANT_MIX,
+        **({'reviewed_only': True} if reviewed_only else {}),
+        **({'contact_profile': contact_profile} if contact_profile != 'all' else {}),
         requested_human_slots=outcomes, five_seed_human_mix={'varied':.60,'failed':.20,'nominal-success':.20},
         realized_human_sources=[dict(source=s['source_id'],source_class=s['source_class'],outcome=s['source_outcome'],
             source_group=s.get('source_episode_id'),original_indices=s['source_gesture_indices'])

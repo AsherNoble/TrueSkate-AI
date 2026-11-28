@@ -166,7 +166,7 @@ def load_parents(evidence_root, split, roles=None):
         raise ValueError('invalid source split')
     reviews = {}
     if roles is not None:
-        sidecar = _read(Path(roles))
+        sidecar = roles if isinstance(roles, dict) else _read(Path(roles))
         if sidecar.get('schema')!='human_gesture_roles_v1':
             raise ValueError('unknown role export version')
         for r in sidecar['recordings']:

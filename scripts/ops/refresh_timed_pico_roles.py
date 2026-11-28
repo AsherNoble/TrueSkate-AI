@@ -99,14 +99,13 @@ def refresh_file(plan_path, roles, evidence_root, out):
     # Autosave can publish a new revision while the original recordings are being hashed.
     snapshot = roles.read_bytes()
     sidecar = json.loads(snapshot)
-    with tempfile.NamedTemporaryFile() as frozen:
-        frozen.write(snapshot)
-        frozen.flush()
-        parents = load_parents(evidence_root, plan['split'], frozen.name)
+    parents = load_parents(evidence_root, plan['split'], sidecar)
     reviewed_sources = {r['source_recording'] for r in sidecar['recordings']}
     result, counts = refresh_roles(plan, parents, reviewed_sources)
+    result['operator_role_review'] = dict(schema=sidecar['schema'], revision=sidecar.get('revision'),
+                                          sha256=hashlib.sha256(snapshot).hexdigest())
     result['role_refresh'] = dict(input_plan_sha256=hashlib.sha256(original).hexdigest(),
-        review_sha256=hashlib.sha256(snapshot).hexdigest(), review_revision=sidecar.get('revision'), **counts)
+        review_sha256=result['operator_role_review']['sha256'], review_revision=sidecar.get('revision'), **counts)
     out.parent.mkdir(parents=True, exist_ok=True)
     # Publish the complete copy only if no other process has claimed this output.
     with tempfile.NamedTemporaryFile('w', dir=out.parent) as staged:

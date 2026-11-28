@@ -112,6 +112,7 @@ def test_snapshot_verification_and_immutable_output(material, tmp_path, monkeypa
     assert audit['review_sha256'] == hashlib.sha256(sidecar.read_bytes()).hexdigest()
     assert audit['review_revision'] == 6 and audit['known'] == 0 and audit['changed_tracks'] == 0
     new = json.loads(output.read_text())
+    assert new['operator_role_review'] == dict(schema=export['schema'], revision=6, sha256=audit['review_sha256'])
     assert all((g['role'], g['role_source'], g['source_review_role_source']) == ('unsure', 'unassigned', 'manual')
                for g in new['gestures'] if 'source_gesture_index' in g)
     with pytest.raises(FileExistsError):

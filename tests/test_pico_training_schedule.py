@@ -143,3 +143,38 @@ def test_half_human_mix_preserves_varied_sources_random_layouts_and_nominal_wind
     assert {row['frame_count'] for row in plan['preflight']['nominal_60hz_windows']} == {120,300,600}
     with pytest.raises(ValueError, match='share'):
         sched.make_schedule(0, 'train', parents(), human_percent=80)
+
+
+def test_reviewed_parent_runs_preserve_original_indices_and_geometry_status():
+    varied = parents()[-1]
+    varied['gestures'] *= 3
+    varied['roles'] = ['middle', 'invalid', 'index', 'middle', 'index', 'middle']
+    varied['role_details'] = [dict(role_source='manual', geometry_status='as_proposed') for _ in range(6)]
+    varied['role_details'][4]['geometry_status'] = 'possible_split'
+    varied['source_groups'][0].update(indices=list(range(6)), verdict='unchecked')
+    # A routine with an unassigned final contact must not become a partial routine.
+    routine = dict(varied, source_class='kickflip_routine')
+    filtered = sched.reviewed_parents([routine, varied])
+    assert len(filtered) == 1
+    assert [g['indices'] for g in filtered[0]['source_groups']] == [[0], [2,3], [5]]
+    assert all(g['verdict'] == 'unchecked' for g in filtered[0]['source_groups'])
+    assert varied['source_groups'][0]['indices'] == list(range(6))
+
+
+@pytest.mark.parametrize('profile,layouts', [('solo-board', {'single'}), ('board-pair', {'single','dual'})])
+def test_board_profiles_constrain_human_and_procedural_training(profile, layouts, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'scripts' / 'ops'))
+    from collect_timed_pico_capture import verify_plan
+    rows = parents()
+    for row in rows:
+        row['roles'] = ['index','middle']
+        row['role_details'] = [dict(role_source='manual', geometry_status='as_proposed') for _ in range(2)]
+    plan = sched.make_schedule(7,'train',rows,human_percent=50,reviewed_only=True,contact_profile=profile)
+    assert plan['reviewed_only'] and plan['contact_profile'] == profile
+    assert {s['layout'] for s in plan['sequences'] if s['origin']=='procedural'} == layouts
+    assert set(g['finger'] for g in plan['gestures']) == {0,1}
+    assert verify_plan(plan) == plan['preflight']['nominal_60hz_windows']
+    human = next(g for g in plan['gestures'] if g['role_source']=='manual')
+    human['finger'] = 1 - human['finger']
+    with pytest.raises(ValueError, match='unverified'):
+        verify_plan(plan)
