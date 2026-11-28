@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-28 — True Skate presents at 60 Hz while the native recording can skip a refresh (XR2-FRAME-GENERATIONS-20261128)
+
+- **Ran** recorded one Workshop push and 18 s of verified game coast with two ReplayKit reads, native video and Apple Instruments display events.
+- **Result** the delayed read removed all 15 marker reversals in 3,538 paired callbacks. The opening offset still missed the closing offset by 16.717 ms. Instruments measured 202 game presentations and a movie gap during uninterrupted game refreshes.
+- **Decision** retain the game’s presentation clock and use a separately observable on-screen event to connect it to each native image. No new training examples qualified. [Study](experiments/XR2-FRAME-GENERATIONS-20261128.md)
+
 ## 2026-11-28 — A surface counter resolves two-refresh staleness but leaves one refresh ambiguous (XR2-FRAME-GENERATIONS-20261128)
 
 - **Ran** recorded the buffer generation on XR2 during two bounded measurements, returned the existing Workshop waypoint and recorded one push. Inspected a separate native PiP diagnostic.
@@ -168,8 +174,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** three requested research agents and parent native-frame/oracle reproductions; offline, no models, training, rig actions or pipeline edits.
 - **Result:** 01 averages timing across a ~17 ms within-record shift; frame 40's label leads the edge by 84 pt. 10 loses 71/38 pt of source starts; 4/11 TRAIN oracle gestures also exceed 2% under the decoder's 40 ms limit.
 - **Decision:** readiness revoked, bundle bytes retained. Fix complete-source targets/decoding and recording-stability admission before rebuilding; physical origin of timing changes remains unlocalized. [Evidence and bounded next proposal](experiments/PICO-LABEL-CAUSE-20261116.md).
-
-## 2026-11-16 — Random corrected Pico review exposes two faults (PICO-CORPUS-CORRECTED-20261116)
-- **Ran:** ten random clips, stratified 4 train / 3 validation / 3 test, in the native-frame reviewer; validated/imported the operator export and confirmed server stopped.
-- **Result:** eight OK, two Fault: 01's ring runs ahead on fast motion; 10 has spatial mismatches at frames 34–36 and 90–96 while timing looks accurate. Causes not independently verified yet.
-- **Decision:** retain bundle unchanged; inspect those exact native frames before training. Format/loader checks do not establish visual approval. [Export and mapping](experiments/PICO-CORPUS-CORRECTED-20261116.md#operator-review-follow-up).
