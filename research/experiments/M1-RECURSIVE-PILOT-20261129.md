@@ -6,7 +6,7 @@
 
 **Decision.** Collect 50 distinct Workshop clips for visual review. Use mixed lengths of 120, 300 and 600 native frames, approximately 2, 5 and 10 seconds. A contact, a replay sequence and a recording each count differently from a clip.
 
-**Next.** Verify moving overlaps and spin in the XR2 receiver, capture Workshop play with the existing independent timing checks, then open the native-frame reviewer.
+**Next.** Moving pairs passed the XR2 receiver check. Restore the Mac-facing Debug Probe connection, capture a cooled Workshop take with independent timing checks, then open the native-frame reviewer when 50 clips qualify.
 
 **Link.** Known inputs on the phone → timed gameplay clips → Model 1 → proposed paths from expert videos → measured replays for the next Model 1.
 
@@ -31,6 +31,14 @@ The first moving helper replay after changing Accessibility Zoom delivered 17 st
 A genuine Pico three-finger double-tap restored 1:1 coordinates while the accessibility feature remained enabled. Four independent stationary points agreed to within 0.000397 in normalized coordinates. Repeating the moving qualification delivered 7,398 successful USB reports, 17 of 17 complete touches and all 467 distinct positions at their requested coordinates. Both board fingers individually, spin alone, both fingers moving together and either finger moving with spin passed. Across those layouts the worst independent input-time residual was 0.116 ms and the largest normalized position error was 0.000554. These are phone input measurements. Each game recording must establish its own display timing. Receiver evidence is in `receiver-zoom-identity-05` and `receiver-moving-identity-06`.
 
 The current grip differs from the one used for the previous recording. The in-game menu identified deck slot 02. After returning to the saved start, fixed Workshop roof beams, arch windows and the closed door aligned with three earlier screenshots at zero pixel offset. A fresh post-menu still is the new park reference. The deck tip overlapped two of the older park-matching regions. Four separate scenery regions above the deck retain the existing texture and correlation thresholds. All 15 confirmed Workshop views passed, including two grip designs and the earlier moving dispatch. All 20 training frames from five other parks and all 11 menu or editor views were rejected. A narrow DIY toolbar required measuring the red controls in the occupied part of the toolbar row.
+
+## First gameplay takes
+
+The first seed stopped during a calibration swipe. A USB completion was still outstanding 2.504 ms after submission, and the Pico disarmed. The next Mac reservation was rejected after the stop. Seed 3202's movie stays in diagnostics. The sender now listens briefly after this failure to preserve the eventual completion and safety lift if they arrive.
+
+On seed 3206, True Skate ran the entire 42-second input schedule. The Pico completed all 20,312 reports and all 6,224 scheduled state changes. The same-boot helper checks completed on both sides of the movie, the recorder stopped and its exact attachment was backed up and removed. The movie contained 2,831 frames in 52.078 seconds, or 54.36 fps. The display trace independently counted 2,290 newly displayed game frames in 45.046 seconds, or 50.84 fps. The longest uninterrupted stretch of native video lasted 155 frames. Four possible frame alignments prevented a unique whole-recording match. Neither take qualifies for the reviewer.
+
+After the second take, the rig restored and verified the original Pico firmware and confirmed eight clock replies. The Mac subsequently lost communication through both interfaces on the USB Debug Probe. XR2 returned to its idle Home Screen. Retry with a responding probe and recheck gameplay frame rate on the next independently recorded seed. A separate attempt to test all three contacts together stopped before installing firmware. The private evidence folder contains the native movies, traces and `diagnostics/stock-3206-frame-support.json`.
 
 ## Recent trained models
 
