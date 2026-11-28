@@ -1,13 +1,16 @@
 """Coordinate the independently timed source without extending the native recorder budget."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 
 from record_pico_kickflips import GAME, http
+from xr2_touch_timeline.capture_utils import wait_for_foreground
 
 
 def wait_for_broadcast(folder, receiver, pause, deadline):
@@ -25,7 +28,21 @@ def wait_for_broadcast(folder, receiver, pause, deadline):
 
 
 @contextmanager
-def stock_broadcast(args, phone, marks, event):
+def picker_session(folder, session_id, helper):
+    """Expose the capture-owned WDA session only while the operator can open the picker."""
+    path = folder/'picker-session.json'
+    with tempfile.NamedTemporaryFile(mode='w', dir=folder, prefix='.picker-session-') as private:
+        json.dump(dict(schema='xr2-broadcast-picker-session-v1',session_id=session_id,helper=helper),private)
+        private.flush()
+        os.link(private.name,path)
+        try:
+            yield path
+        finally:
+            path.unlink(missing_ok=True)
+
+
+@contextmanager
+def stock_broadcast(args, phone, marks, event, session_id):
     folder = args.out/'broadcast'
     wait_seconds = getattr(args,'operator_wait',90)
     picker = getattr(args,'in_app_picker',False)
@@ -38,11 +55,11 @@ def stock_broadcast(args, phone, marks, event):
             http(marks.base+'/wda/apps/terminate', {'bundleId':marks.helper})
             http(marks.base+'/wda/apps/launch', {'bundleId':marks.helper, 'arguments':[],
                                                 'shouldWaitForQuiescence':False})
-            if marks.foreground() != marks.helper:
-                raise RuntimeError('broadcast picker helper did not reach foreground')
-        event('waiting-for-operator-broadcast')
-        start = wait_for_broadcast(folder, receiver, args.pause_file, time.monotonic()+wait_seconds)
-        if picker:
+            wait_for_foreground(marks.foreground,marks.helper,timeout=4)
+        with picker_session(args.out,session_id,marks.helper) if picker else nullcontext():
+            event('waiting-for-operator-broadcast')
+            start = wait_for_broadcast(folder, receiver, args.pause_file, time.monotonic()+wait_seconds)
+        if picker and marks.foreground() != GAME:
             marks.activate(GAME)
         deadline = time.monotonic()+8
         while http(phone+'/wda/activeAppInfo', timeout=2)['value']['bundleId'] != GAME:

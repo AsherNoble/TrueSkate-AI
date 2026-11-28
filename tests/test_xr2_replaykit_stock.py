@@ -206,13 +206,15 @@ def test_export_and_pack_recompute_every_same_recording_source_pixel(tmp_path,mo
 
 
 @pytest.mark.parametrize('exit_code',[0,1])
-def test_stock_picker_uses_only_bounded_receiver_then_returns_to_game(tmp_path,monkeypatch,exit_code):
+@pytest.mark.parametrize('operator_switched',[True,False])
+def test_stock_picker_uses_only_bounded_receiver_then_returns_to_game(tmp_path,monkeypatch,exit_code,operator_switched):
     from types import SimpleNamespace
     args = SimpleNamespace(out=tmp_path,replaykit_config='private-config',phone_ip='registered',
                            in_app_picker=True,operator_wait=120,pause_file=tmp_path/'PAUSE')
     fg=[live.GAME]
     steps=[]
     def http(url, *body, **kwargs):
+        assert not url.endswith('/session'), 'picker must reuse the stock capture session'
         if url.endswith('launch'):
             fg[0]=body[0]['bundleId']
             steps.append('picker foreground')
@@ -220,7 +222,7 @@ def test_stock_picker_uses_only_bounded_receiver_then_returns_to_game(tmp_path,m
     def activate(app):
         fg[0]=app
         steps.append('game foreground')
-    marks=SimpleNamespace(base='session',helper='helper',foreground=lambda:fg[0],activate=activate)
+    marks=SimpleNamespace(base='phone/session/owner',helper='helper',foreground=lambda:fg[0],activate=activate)
     monkeypatch.setattr(live,'http',http)
     class Receiver:
         finished=False
@@ -236,15 +238,29 @@ def test_stock_picker_uses_only_bounded_receiver_then_returns_to_game(tmp_path,m
     monkeypatch.setattr(live.subprocess,'Popen',popen)
     def consent(folder,process,pause,deadline):
         assert fg[0]=='helper' and process is receiver and deadline-live.time.monotonic()>119
+        manifest=tmp_path/'picker-session.json'
+        assert json.loads(manifest.read_text())==dict(schema='xr2-broadcast-picker-session-v1',session_id='owner',helper='helper')
+        assert manifest.stat().st_mode & 0o077 == 0
         steps.append('consent')
+        if operator_switched: fg[0]=live.GAME
         return {'kind':'start'}
     monkeypatch.setattr(live,'wait_for_broadcast',consent)
     def run():
-        with live.stock_broadcast(args,'phone',marks,lambda *args:None) as (process,start):
+        with live.stock_broadcast(args,'phone',marks,lambda *args:None,'owner') as (process,start):
+            assert not (tmp_path/'picker-session.json').exists()
             assert process is receiver and start['kind']=='start' and fg[0]==live.GAME
     if exit_code:
         with pytest.raises(RuntimeError,match='complete source stream'):
             run()
     else:
         run()
-    assert steps==['picker foreground','consent','game foreground']
+    assert steps==['picker foreground','consent']+([] if operator_switched else ['game foreground'])
+
+
+def test_failed_picker_removes_private_manifest(tmp_path):
+    path=tmp_path/'picker-session.json'
+    with pytest.raises(TimeoutError):
+        with live.picker_session(tmp_path,'owner','helper'):
+            assert path.is_file()
+            raise TimeoutError('operator window elapsed')
+    assert not path.exists() and not list(tmp_path.iterdir())

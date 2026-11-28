@@ -34,6 +34,7 @@ def test_anchor_dispatch_retains_verified_pairing_and_refuses_existing_run(tmp_p
         assert '--phase-anchors' in command and '--qualification' not in command
         assert command[command.index('--expected-boot')+1]==str(boot)
         assert command[command.index('--path-mode')+1]=='timed'
+        assert command[command.index('--wda-session')+1]=='owner'
         folder=Path(command[command.index('--out')+1])
         folder.mkdir()
         (folder/'player.json').write_text(json.dumps(dict(board_boot_challenge=boot)))
@@ -43,14 +44,14 @@ def test_anchor_dispatch_retains_verified_pairing_and_refuses_existing_run(tmp_p
     monkeypatch.setattr(analyze,'analyze_trace',lambda _:checked)
     clocks=[]
     monkeypatch.setattr(touch_anchors,'usb_exchanges',lambda files,expected_boot:clocks.append((files,expected_boot)))
-    assert touch_anchors.capture(args,('target','port'),'after',expected_boot=boot)==boot
+    assert touch_anchors.capture(args,('target','port'),'after',expected_boot=boot,session_id='owner')==boot
     assert clocks[0][1]==boot and len(clocks[0][0])==2
     assert (tmp_path/'anchors-after/anchor-check.json').exists()
     with pytest.raises(FileExistsError):
-        touch_anchors.capture(args,('target','port'),'after',expected_boot=boot)
+        touch_anchors.capture(args,('target','port'),'after',expected_boot=boot,session_id='owner')
     checked['raw_lifts_match']=False
     with pytest.raises(ValueError,match='verification'):
-        touch_anchors.capture(args,('target','port'),'before',expected_boot=boot)
+        touch_anchors.capture(args,('target','port'),'before',expected_boot=boot,session_id='owner')
     assert not (tmp_path/'anchors-before/anchor-check.json').exists()
 
 
@@ -84,8 +85,12 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         args.replaykit_qualification = tmp_path/'diagnostic'
     recording=[False]
     steps=[]
+    sessions=[]
     def http(url,*a,**kwargs):
         path=url.removeprefix('http://phone:8100')
+        if path=='/session':
+            assert not sessions, 'stock operations must reuse their owning WDA session'
+            sessions.append('test')
         values={'/wda/locked':False,'/session':{'sessionId':'test'},'/wda/activeAppInfo':{'bundleId':cap.GAME},
                 '/screenshot':'c2hvdA==','/wda/video':{} if recording[0] else None}
         return {'value':values[path]}
@@ -130,7 +135,8 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         try: yield 'worker'
         finally: observed.append('end-game')
     monkeypatch.setattr(distributed,'during_playback',game)
-    def anchor(args,rsd,stage,expected_boot=None):
+    def anchor(args,rsd,stage,expected_boot=None,session_id=None):
+        assert session_id=='test'
         assert not recording[0] and expected_boot==(391 if stage=='after' else None)
         steps.append(stage)
         return 391
@@ -205,3 +211,14 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         if broadcast:
             assert result['frame_witness_source']==stock.SOURCE
             assert cap.load(out/stock.MANIFEST)['moving_diagnostic']==prior
+
+
+def test_helper_anchor_reuses_owner_session_and_standalone_can_start_one():
+    from xr2_touch_timeline.capture_utils import wda_session_id
+    calls=[]
+    def request(url,body):
+        calls.append(url)
+        return {'value':{'sessionId':'owner'}}
+    assert wda_session_id('wda',request) == 'owner'
+    assert wda_session_id('wda',request,'owner') == 'owner'
+    assert calls == ['wda/session']

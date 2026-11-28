@@ -23,7 +23,7 @@ def build():
                 board_phase_us=942, reset=False, gestures=taps)
 
 
-def capture(args, rsd, stage, expected_boot=None):
+def capture(args, rsd, stage, expected_boot=None, *, session_id=None):
     from xr2_timed_paths.analyze import analyze_trace
     if stage not in ('before','after') or not args.marker_helper or args.pause_file.exists():
         raise ValueError('touch anchors need a signed helper, a valid stage and an unpaused rig')
@@ -36,6 +36,8 @@ def capture(args, rsd, stage, expected_boot=None):
            '--plan',str(plan),'--run',run,'--helper',args.marker_helper,'--phase-anchors',
            '--path-mode','timed','--port',args.port,'--phone-ip',args.phone_ip,'--rsd',*map(str,rsd),
            '--tunnel-python',args.tunnel_python,'--scene-ops',str(OPS),'--pause-file',str(args.pause_file)]
+    if session_id is not None:
+        cmd.extend(('--wda-session',session_id))
     if expected_boot is not None:
         cmd.extend(('--expected-boot',str(expected_boot)))
     subprocess.run(cmd,check=True,timeout=110)

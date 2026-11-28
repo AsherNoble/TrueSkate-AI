@@ -25,7 +25,7 @@ from record_pico_kickflips import GAME, RUNNER, http
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.workshop_bookends import Bookends
-from xr2_touch_timeline.capture_utils import ForegroundPort, event_logger
+from xr2_touch_timeline.capture_utils import ForegroundPort, event_logger, wda_session_id
 from trueskate_ai.collection import pico_training_schedule as sched
 
 OPS = Path(__file__).resolve().parent
@@ -404,7 +404,7 @@ def _run_capture(args, rsd, event, resources):
         check_route(phone)
     if http(phone+'/wda/locked')['value']:
         raise ValueError('phone is locked')
-    session = http(phone+'/session',{'capabilities':{'alwaysMatch':{}}})['value']['sessionId']
+    session = wda_session_id(phone,http)
     base = phone+'/session/'+session
     if http(phone+'/wda/activeAppInfo')['value']['bundleId'] != GAME:
         http(base+'/wda/apps/activate',{'bundleId':GAME})
@@ -436,7 +436,7 @@ def _run_capture(args, rsd, event, resources):
     if args.touch_anchors:
         from xr2_timed_paths import touch_anchors
         from xr2_timed_paths.clock_envelope import usb_exchanges
-        boot = touch_anchors.capture(args,rsd,'before')
+        boot = touch_anchors.capture(args,rsd,'before',session_id=session)
     board_probe(args,'preflight')
     if boot is not None:
         usb_exchanges([out/'clock-preflight.json'],expected_boot=boot)
@@ -445,7 +445,7 @@ def _run_capture(args, rsd, event, resources):
     if replaykit:
         if marks.foreground() != GAME:
             marks.activate(GAME)
-        broadcast_receiver, broadcast_start = resources.enter_context(stock_broadcast(args,phone,marks,event))
+        broadcast_receiver, broadcast_start = resources.enter_context(stock_broadcast(args,phone,marks,event,session))
     recording = None
     try:
         if marks:
@@ -541,7 +541,7 @@ def _run_capture(args, rsd, event, resources):
                 if recording and boot is not None and sys.exc_info()[1] is None:
                     if http(phone+'/wda/video',timeout=3)['value'] is not None:
                         raise RuntimeError('stock recorder still active before closing touch anchors')
-                    touch_anchors.capture(args,rsd,'after',expected_boot=boot)
+                    touch_anchors.capture(args,rsd,'after',expected_boot=boot,session_id=session)
                     clocks = [folder/f'clock-{stage}.json' for folder in (out/'anchors-before',out,out/'anchors-after')
                               for stage in ('preflight','postflight')]
                     usb_exchanges(clocks,expected_boot=boot)

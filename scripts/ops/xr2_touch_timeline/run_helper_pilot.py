@@ -18,7 +18,7 @@ import time
 
 from build_schedule import build
 from capture_utils import (ForegroundPort, accept_helper_log, event_logger, is_timeline_helper,
-                           validate_pts, wait_for_foreground)
+                           validate_pts, wait_for_foreground, wda_session_id)
 from clock_probe import sample
 from bench_pico_disarmed_link import run as check_board
 from collect_pico_gestures import start_recording
@@ -34,6 +34,7 @@ def main():
     ap.add_argument("--run", required=True)
     ap.add_argument("--path-mode", choices=("legacy", "timed"),
                     help="bounded paired UIKit/USB comparison, with no XCTest video")
+    ap.add_argument("--wda-session",help="reuse the parent stock collector's WDA session")
     ap.add_argument("--phase-anchors",action="store_true",help="four isolated helper contacts; never start a recording")
     ap.add_argument("--expected-boot",type=int,help="require this board boot challenge before arming")
     ap.add_argument("--pause-file",type=Path)
@@ -115,7 +116,7 @@ def main():
     if args.phase_anchors and (original != GAME or http(phone+"/wda/locked",timeout=3)["value"]
                                or args.pause_file and args.pause_file.exists()):
         raise ValueError("stock touch anchors require unlocked, unpaused foreground gameplay")
-    session=http(phone+"/session",{"capabilities":{"alwaysMatch":{}}})["value"]["sessionId"]
+    session=wda_session_id(phone,http,args.wda_session)
     base=phone+"/session/"+session
     def foreground():
         return http(phone+"/wda/activeAppInfo",timeout=3)["value"]["bundleId"]

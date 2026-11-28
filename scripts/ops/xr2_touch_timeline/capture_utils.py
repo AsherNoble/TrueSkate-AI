@@ -9,6 +9,12 @@ def is_timeline_helper(bundle):
             or bundle.lower().endswith(".touchlogger.physical20261013"))
 
 
+def wda_session_id(phone, request, existing=None):
+    if existing is not None:
+        return existing
+    return request(phone+"/session", {"capabilities":{"alwaysMatch":{}}})["value"]["sessionId"]
+
+
 def wait_for_foreground(current, expected, timeout=8):
     deadline = time.monotonic() + timeout
     while current() != expected:
