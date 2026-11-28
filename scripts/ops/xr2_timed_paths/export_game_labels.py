@@ -2,6 +2,7 @@
 
 Run with the project environment: python -m xr2_timed_paths.export_game_labels
 CAPTURE --receiver CALIBRATED_HELPER_DIR (PYTHONPATH=src:scripts/ops).
+Repeat --receiver to include other qualifications of the same receiver setup.
 The receiver reference is used to test which concurrent contact layouts the
 phone has reproduced and to bound USB-to-sample timing. It cannot date a movie.
 """
@@ -235,12 +236,28 @@ def project(actual,witness,board,phone,profiles,pts,max_time_us,max_xy,training_
     return intervals,merge(calibration),labels,refused
 
 
-def compute(folder,receiver,max_time_us=5000,max_xy=.02):
+def combine_profiles(captures):
+    combined={}
+    for capture in captures:
+        for layout,observed in capture.items():
+            profile=combined.setdefault(layout,dict(ok=True,time_us=[0,0],position_error=0.,max_speed={}))
+            profile['ok'] &= observed['ok']
+            profile['time_us'][0]=min(profile['time_us'][0],observed['time_us'][0])
+            profile['time_us'][1]=max(profile['time_us'][1],observed['time_us'][1])
+            profile['position_error']=max(profile['position_error'],observed['position_error'])
+            for track,speed in observed['max_speed'].items():
+                profile['max_speed'][track]=max(profile['max_speed'].get(track,0),speed)
+    return combined
+
+
+def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=()):
     if not 0<max_time_us<=5000 or not 0<max_xy<=.02:
         raise ValueError('clock or spatial error budget exceeds admission limits')
     proof=dict(schema='pico-independent-video-clock-v1',status='withheld',
                receiver=os.path.relpath(receiver,folder),max_time_us=max_time_us,max_position_error=max_xy,
                video_sha256=digest(folder/'native.mp4'),receipts_sha256=digest(folder/'receipts.json'))
+    if additional_receivers:
+        proof['additional_receivers']=[os.path.relpath(path,folder) for path in additional_receivers]
     plan=load(folder/'plan.json')
     if plan.get('schema')!=SCHEDULE or plan.get('target')=='standalone-touch-receiver':
         return proof|dict(reason='receiver or non-training recording'),None
@@ -256,7 +273,7 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02):
         phone=fit(phone_exchanges(folder/'phone-clock.jsonl'))
         if any(c.metrics['heldout_centerline_max_violation_ms']>.01 for c in (board,phone)):
             raise ValueError('independent clock exchange holdouts failed')
-        capabilities=receiver_capabilities(receiver)
+        capabilities=combine_profiles(receiver_capabilities(path) for path in (receiver,*additional_receivers))
         ledger=load(folder/'receipts.json')
         actual=source_contacts(ledger,plan)
         summary=ledger['summary']
@@ -270,7 +287,11 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02):
                                             max_time_us,max_xy,spans)
         clock_files=('phone-clock.jsonl','clock-preflight.json','clock-preflight.bin','clock-postflight.json','clock-postflight.bin')
         proof['raw_clock_sha256']={name:digest(folder/name) for name in (*clock_files,'plan.json','marker-bookends.json','native_pts.json')}
-        proof['receiver_raw_sha256']={name:digest(receiver/name) for name in (*clock_files,'plan.json','player.json','receipts.json','phone.jsonl')}
+        receiver_files=(*clock_files,'plan.json','player.json','receipts.json','phone.jsonl')
+        proof['receiver_raw_sha256']={name:digest(receiver/name) for name in receiver_files}
+        if additional_receivers:
+            proof['additional_receiver_raw_sha256']=[
+                {name:digest(path/name) for name in receiver_files} for path in additional_receivers]
         proof.update(witness=witness,board_clock=board.metrics,phone_clock=phone.metrics,
                      receiver_profile={','.join(map(str,k)):v for k,v in capabilities.items()},refused=refused)
         if not rows:
@@ -294,15 +315,16 @@ def serialize(obj):
 def verify_export(folder):
     folder=Path(folder).resolve()
     saved=load(folder/'clock-evidence.json')
-    proof,labels=compute(folder,(folder/saved['receiver']).resolve(),saved['max_time_us'],saved['max_position_error'])
+    additional=[(folder/path).resolve() for path in saved.get('additional_receivers',[])]
+    proof,labels=compute(folder,(folder/saved['receiver']).resolve(),saved['max_time_us'],saved['max_position_error'],additional)
     if (not labels or (folder/'clock-evidence.json').read_bytes()!=serialize(proof) or
             (folder/'labels.json').read_bytes()!=serialize(labels)):
         raise ValueError('export does not reproduce independently verified game evidence')
     return labels
 
 
-def publish(folder,receiver,max_time_us,max_xy):
-    proof,labels=compute(folder,receiver,max_time_us,max_xy)
+def publish(folder,receiver,max_time_us,max_xy,additional_receivers=()):
+    proof,labels=compute(folder,receiver,max_time_us,max_xy,additional_receivers)
     names=[('clock-evidence.json',proof)]+([('labels.json',labels)] if labels else [])
     with (folder/'.clock-export.lock').open('a') as lock, tempfile.TemporaryDirectory(dir=folder) as work:
         fcntl.flock(lock,fcntl.LOCK_EX)
@@ -326,10 +348,12 @@ def publish(folder,receiver,max_time_us,max_xy):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('folder',type=Path)
-    p.add_argument('--receiver',type=Path,required=True)
+    p.add_argument('--receiver',type=Path,required=True,action='append',
+                   help='signed helper capture; repeat for additional runs on the same setup')
     p.add_argument('--max-time-us',type=int,default=5000)
     p.add_argument('--max-position-error',type=float,default=.02)
     a=p.parse_args()
-    result=publish(a.folder.resolve(),a.receiver.resolve(),a.max_time_us,a.max_position_error)
+    receiver,*additional=[path.resolve() for path in a.receiver]
+    result=publish(a.folder.resolve(),receiver,a.max_time_us,a.max_position_error,additional)
     print(json.dumps({k:result.get(k) for k in ('status','reason')}))
     raise SystemExit(0 if result['status']=='passed' else 2)

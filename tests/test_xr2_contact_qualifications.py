@@ -66,3 +66,14 @@ def test_classify_cancelled_missing_and_complete_in_one_capture():
     assert not a['complete_ordered_overlap'] and a['usb_overlap_ms'] == 400
     assert b['complete_ordered_overlap'] and b['phone_overlap_ms'] == pytest.approx(399)
     assert score['unassigned_phone_ids'] == []
+
+
+def test_all_receiver_measurements_constrain_each_tested_layout():
+    from xr2_timed_paths.export_game_labels import combine_profiles
+
+    fast = dict(ok=True, position_error=.0005, time_us=[-30, 70], max_speed={'0':10.})
+    wider = dict(ok=True, position_error=.0007, time_us=[-40, 60], max_speed={'0':4.})
+    missing_sample = dict(wider, ok=False)
+    merged = combine_profiles([{(0,):fast, (0,1):wider}, {(0,):wider, (0,1):missing_sample}])
+    assert merged[(0,)] == dict(ok=True, position_error=.0007, time_us=[-40, 70], max_speed={'0':10.})
+    assert not merged[(0,1)]['ok']

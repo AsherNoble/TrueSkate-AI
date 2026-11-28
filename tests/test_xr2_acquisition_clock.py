@@ -163,7 +163,8 @@ def test_helper_or_missing_game_evidence_never_publishes_training_labels(tmp_pat
     with pytest.raises(ValueError): export.verify_export(p)
 
 
-def test_export_binding_retry_and_recompute(tmp_path,monkeypatch):
+@pytest.mark.parametrize('with_extra_receiver',[False,True])
+def test_export_binding_retry_and_recompute(tmp_path,monkeypatch,with_extra_receiver):
     game=tmp_path/'game'
     game.mkdir()
     receiver=tmp_path/'receiver'
@@ -198,12 +199,18 @@ def test_export_binding_retry_and_recompute(tmp_path,monkeypatch):
     monkeypatch.setattr(export,'fit',lambda *a: Clock())
     monkeypatch.setattr(export,'receiver_capabilities',lambda *a:{
         (0,):dict(ok=True,max_speed={'0':20},time_us=[-10,10],position_error=.0002)})
-    passed=export.publish(game,receiver,5000,.02)
+    additional=[]
+    if with_extra_receiver:
+        import shutil
+        additional=[tmp_path/'second-receiver']
+        shutil.copytree(receiver,additional[0])
+    passed=export.publish(game,receiver,5000,.02,additional)
     assert passed['status']=='passed'
     verified=export.verify_export(game)
     assert verified['contacts'][0]['lift_xy']==[.41,.51]
     assert verified['source']['clock_evidence_sha256']==ac.digest(game/'clock-evidence.json')
-    assert export.publish(game,receiver,5000,.02)==passed
-    (receiver/'phone.jsonl').write_bytes(b'changed helper observations')
+    assert export.publish(game,receiver,5000,.02,additional)==passed
+    changed=additional[0] if additional else receiver
+    (changed/'phone.jsonl').write_bytes(b'changed helper observations')
     with pytest.raises(ValueError,match='reproduce'):
         export.verify_export(game)
