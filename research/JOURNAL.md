@@ -5,11 +5,11 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
-## 2026-11-28 — Varied human replay sources recovered and three-contact XR2 tested (XR2-INVERSE-CORPUS-20261128)
+## 2026-11-28 — Reviewed human paths reach XR2; three-contact orders cancel (XR2-INVERSE-CORPUS-20261128)
 
-- **Ran** recovered the October varied-play archive, preflighted 20% and 50% human-derived schedules and measured two nine-contact sequences during native XR2 helper recording.
-- **Result** 68 human originals held 1,402 path proposals. Five 50:50 schedules used 15 varied excerpts and ten routine excerpts alongside 25 random sequences. All 8,292 USB reports completed and 1,250 UIKit samples matched a recorded helper frame. Adding spin to two moving fingers cancelled both in both runs.
-- **Decision** use the original varied footage for finger review and replay. Qualify in-game frame time and three-contact delivery before bulk capture or training. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
+- **Ran** applied 20 operator decisions to five 50:50 schedules. Measured the fastest reviewed paths on both fingers, six ordered pairs and all six triples using native XR2 touch logs and video.
+- **Result** the plans include all 18 accepted varied gestures. XR2 reproduced 571/571 receiver position changes. Every triple cancelled. In two pairs a held index briefly jumped to the origin when the other finger lifted.
+- **Decision** replay sequential contacts in Workshop and measure native game-frame time before admitting labels. Keep two- and three-contact evidence distinct. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
 
 ## 2026-11-27 — Timed paths reach XR2 and change the Workshop trick (TIMED-PICO-PATHS-20261127)
 

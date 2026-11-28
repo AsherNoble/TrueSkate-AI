@@ -2,11 +2,11 @@
 
 **Question.** Can varied human play supply replay paths for a three-track Model 1, and how closely do the recorded frames and touch samples agree on XR2?
 
-**Result.** Recovered 68 varied-play originals with their previous labels. Two phone experiments measured single and overlapping touches against a visible timestamped marker. Both lost the active touches when a third finger landed.
+**Result.** Recovered 68 varied-play originals with their previous labels. The first reviewed solo-finger replay paths reached XR2 with all 571 position changes across nine receiver probes. All six three-finger orders cancelled.
 
 **Decision.** Include previously reviewed, usable excerpts of varied play in the sampler. Keep a separate record of which finger performed a gesture. Require evidence from inside a stock-game recording before admitting a timed training clip.
 
-**Next.** Review the five selected varied-play sources, then use the resulting roles when generating replay plans. Independently measure game-frame time and resolve the XR2 three-contact cancellation before using three-contact examples.
+**Next.** Use the reviewed solo-finger replay schedules in Workshop. Measure stock-game frame time independently and investigate the two-finger release defect and three-finger cancellations.
 
 **Link.** Expert video → timed human replay → recorded game frames and input targets → inverse Model 1 → Model 2.
 
@@ -31,6 +31,14 @@ A visible marker identified the actual presented Metal frame. Across both native
 The offline training path preserves independently timed moves and press/lift edges on two moving finger tracks and a fixed spin. A 2 ms target grid preserves subframe edges and can export the three tracks to the rolling policy. Forty recorded control gestures round-tripped through this target representation. Learned performance on stock gameplay is unmeasured. No new bulk collection or paid training ran.
 
 An offline check on two archived 25 fps Workshop review movies searched the entire recording for each frame during the two seconds before its first trick score. The existing image matcher uniquely recovered all 102 queried frames and all 100 adjacent pairs. These were exact copies of decoded frames. The next timing experiment needs independently acquired, phone-timestamped images of moving gameplay in the same native recording.
+
+## Reviewed replay and contact-order measurements
+
+The operator assigned 13 varied-play gestures to middle and five to index. Two detections in clip 0068 (gestures 3 and 7, one-based) were invalid. All 18 confirmed originals appear in five training plans, alongside routine excerpts using the operator’s three-push kickflip rule. Each plan has five human-derived sequences and five random sequences. Together they contain 105 human-derived and 27 random training contacts. Eight scheduled varied contacts come from groups whose original segmentation is still marked unchecked. The first plan, seed 44, uses nine distinct manually assigned gestures. The plans preserve the original split.
+
+A nine-second signed-helper test sent each finger’s fastest reviewed path from seed 44, slower strokes, faster probes, a moving pair and a solo spin. XR2 matched all 571 completed position changes, including 50/50 on the actual index path and 60/60 on middle. Both solo fingers also reproduced probe speeds above 19 normalized units/s. Measured UIKit sample time minus USB completion lay within −2.59 to +3.38 ms across the solo probes. The largest spatial deviations were 0.00063 and 0.00065 in normalized coordinates for index and middle. These are receiver results. Stock gameplay has a separate video clock.
+
+All six ordered pairs ended normally in a separate 25-second run. In the two pairs with index held first, UIKit reported the held finger at (0,0) for one 2 ms report just after the other finger lifted. In all six three-finger orders the third down cancelled the first two. UIKit delivered the third finger’s begin callback 512–515 ms after its sample timestamp, then also cancelled that contact. The Pico completed all 12,068 HID reports and all 60 specified edges. This rules out arrival order as a fix and leaves the cause of the triple cancellation open. Use sequential contacts for the first stock-game run.
 
 ## Evidence
 
