@@ -319,6 +319,19 @@ independence and finite errors. Without evidence, output is inspection-only: no
 clips pass admission. Keep the native measurements and their extraction method in
 the run evidence folder. Empirical errors are not a guarantee for unseen motion.
 
+## Time a Workshop Pico recording from the phone’s display trace
+
+The camera-free route runs the ordinary signed marker helper, native recording and a bounded Apple Instruments display trace. In two WDA controls it connected 675 and 918 actual game presentations to the original movie. The second recording contained 752 consecutive timing-verified Workshop frames. Keep the complete positive control on the collection Mac. [Physical measurements](../research/experiments/XR2-FRAME-GENERATIONS-20261128.md)
+
+For one bounded smoke, add these arguments to the existing timed campaign command.
+
+```bash
+--max-captures 1 --touch-anchors --marker-helper "$HELPER_BUNDLE" \
+--display-cadence-qualification "$ROLLING_WORKSHOP_DIAGNOSTIC"
+```
+
+The collector records a single WDA push in the prelude. When the rolling game resumes, distinctive pauses in its display refreshes can identify exactly which native images were on screen. The 42-second plan preserves the five human-derived sequences, five random sequences and their finger assignments. Only Pico reports from the planned training intervals supply labels. The export checks each recording's own game images, display events, same-boot UIKit anchors and USB receipts. Campaign registration requires separate 120-, 300- and 600-frame episodes from the first admitted recording.
+
 ## Time a stock Pico recording with ReplayKit
 
 First run the separate moving Workshop diagnostic with the same signed extension and a simultaneous native recording. Keep the diagnostic folder on the collection Mac with its raw packets, original movie, marker log and acknowledged push. The normal collector replays those original observations before starting. Each new stock recording then supplies its own evidence. [Diagnostic setup](../scripts/ops/xr2_timed_paths/replaykit/README.md)
@@ -331,7 +344,7 @@ For a single timed capture or bounded campaign, add the following options to the
 --replaykit-qualification "$MOVING_DIAGNOSTIC" --in-app-picker
 ```
 
-After the opening touch anchors and disarmed Pico clock check, the collector opens the system picker. Tap **Start Broadcast** on XR2 when the collector logs `waiting-for-operator-broadcast`. The default consent wait is 90 seconds. Omit `--in-app-picker` to use Control Center. The one-minute source limit starts at actual broadcast launch. The 52-second gesture plan and closing marker must fit within both recording budgets. Late consent or a delayed native start can leave too little time to dispatch. On the board’s confirmed disarm, the collector captures the closing marker and requests the native stop before serializing USB receipts.
+After the opening touch anchors and disarmed Pico clock check, the collector opens the system picker. With the verified XR2 sheet saved locally, pass `--start-broadcast "$VERIFIED_SHEET_PNG"` to tap **Start Broadcast** and verify the extension’s reply. Manual start is available at `waiting-for-operator-broadcast`. The default consent wait is 90 seconds. Omit `--in-app-picker` to use Control Center. The one-minute source limit starts at actual broadcast launch. The 52-second gesture plan and closing marker must fit within both recording budgets. On the board’s confirmed disarm, the collector captures the closing marker and requests the native stop before serializing USB receipts.
 
 If the recording clocks leave too little time for the default 52-second plan, prepare an optional 42-second copy offline. The input must be an existing 50:50 plan with five complete sequences in each training block.
 
