@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-28 — On-device screenshots miss the game clock budget (XR2-INVERSE-CORPUS-20261128)
+
+- **Ran** timed eight XCTest screenshots inside stock True Skate, tried CoreDevice streaming, applied validation finger review revision 40 and passed one UIKit control through the rolling Model 2 minibatch.
+- **Result** The fastest screenshot pair spanned 205 ms. CoreDevice returned zero frames. All 571 subframe position samples survived in the receiver control. Validation seed 18 has zero unassigned human contacts.
+- **Decision** qualify ReplayKit on XR2. First admit 120-, 300- and 600-frame Workshop examples before training. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
+
 ## 2026-11-28 — Reviewed 50:50 replay reached stock True Skate (XR2-INVERSE-CORPUS-20261128)
 
 - **Ran** applied 20 finger decisions, tested both moving fingers and six triple orders, then replayed a reviewed 52-second schedule in Workshop. Measured screenshot timing and direct USB-to-UIKit clock transfer separately.
@@ -162,9 +168,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** `label_pico_recordings.py` over the 300 passing recordings of soaks 1–5 on the rig (bright single-finger onsets fit one offset per recording; one pooled clock drift).
 - **Result:** 297 labelled, 22,949 gestures; drift −23 ppm; onset scatter about the fit 7.7 ms median, 10.8 ms p90 (under one 16.7 ms frame). Labels sit next to each video as `.labels.npz`.
 - **Decision:** cut single-finger Model 1 training clips from them next; retrain once the new gesture mix adds data.
-
-## 2026-11-13 — Operator decisions for the Model 1 retrain (PICO-WIFI-RECORDING-20261112)
-
-- **Ran:** decision round, no experiment. `label_pico_recordings.py` labels every passing recording from the Pico's report times (running on the rig).
-- **Result:** operator chose: leave two-finger gestures out of Model 1 for now; make the gesture mix as diverse as possible, as several random families (straight, many waypoints with uneven segment times, curves, taps, holds, mid-gesture pauses, 20–1500 ms); Modal cap US$15 for the retrain.
-- **Decision:** the collector plays the new mix from the next run (second finger one in ten). Retrain once the probe is replugged and new data is labelled.

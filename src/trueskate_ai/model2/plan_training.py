@@ -18,7 +18,7 @@ import torch
 import torch.nn.functional as F
 
 from .chunk_policy import DOWN, XY, decode
-from .chunk_training import STILL_FRAMES, load_clips, lr_factor, still_start, strong_jitter
+from .chunk_training import PolicyBatch, STILL_FRAMES, load_clips, lr_factor, still_start, strong_jitter
 from .plan_policy import OUTCOMES, PlanConfig, PlanPolicy, decode_plan, flow_targets, plan_loss, plan_targets, save
 
 INPUT_JITTER = .01      # position noise on the planner's given states (fraction of the screen)
@@ -33,7 +33,7 @@ def batch(clips, model_cfg, device, augment=False, *, still=False, strong=False,
     rows = []
     for c in clips:
         frames, states = c['raw_frames'], c['raw_states']
-        if augment and still and rng.random() >= 1/3:
+        if augment and still and c.get("timeline") is None and rng.random() >= 1/3:
             frames, states = still_start(frames, states, rng)
         k = len(states)//chunk
         if model_cfg.flow:
@@ -67,7 +67,7 @@ def batch(clips, model_cfg, device, augment=False, *, still=False, strong=False,
         for d, (cx, cy) in zip(DOWN[:2], XY):
             on = given[..., d:d+1]
             given[..., [cx, cy]] = (given[..., [cx, cy]]+torch.randn_like(given[..., [cx, cy]])*INPUT_JITTER*on).clamp(0, 1)
-    return [x.to(device) for x in (frames, states, given, target, mask, end, valid, padding, outcome)]
+    return PolicyBatch([x.to(device) for x in (frames, states, given, target, mask, end, valid, padding, outcome)],clips)
 
 
 def batch_loss(model, frames, states, given, target, mask, end, valid, padding, outcome):

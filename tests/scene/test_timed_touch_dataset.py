@@ -6,6 +6,8 @@ import pytest
 
 from trueskate_ai.model1.timed_contacts import SCHEMA, SPIN_XY, query_targets, validate_labels
 from trueskate_ai.model2.chunk_training import batch, load_clips
+from trueskate_ai.model2.plan_policy import PlanConfig
+from trueskate_ai.model2.plan_training import batch as rolling_batch
 from trueskate_ai.model2.touch_dataset import build, clip_states
 
 
@@ -50,6 +52,39 @@ def test_model2_import_reaches_real_minibatch(tmp_path):
     build(records, raw, outputs, lag=0)
     manifest, clips = load_clips(outputs, "train")
     assert json.loads((outputs / manifest["recordings"][0]["timed_contacts"]).read_text()) == labels
-    _, states, targets, valid, _ = batch(clips, "cpu")
+    minibatch = batch(clips, "cpu")
+    _, states, targets, valid, _ = minibatch
     assert states.shape[-1] == targets.shape[-1] == 7 and valid.any()
     assert states[0,0,1, [0,3,6]].tolist() == [1.,1.,1.]
+    rolling = rolling_batch(clips, PlanConfig(chunk=3, flow=6), "cpu")
+    assert minibatch.timelines[0]["contacts"] == rolling.timelines[0]["contacts"] == labels["contacts"]
+    pts = rolling.timelines[0]["frame_us"]
+    # An extra pulse entirely between native frames must survive the real policy minibatch.
+    labels["contacts"].append(contact(2, 352_000, 355_000, SPIN_XY))
+    lp.write_text(json.dumps(labels))
+    build(records, raw, tmp_path/"pulse", lag=0)
+    _, pulse_clips = load_clips(tmp_path/"pulse", "train")
+    pulse = rolling_batch(pulse_clips,PlanConfig(chunk=3,flow=6),"cpu",augment=True,still=True,
+                          rng=np.random.default_rng(42))
+    assert not np.any((pts>=352_000)&(pts<355_000))
+    assert pulse.timelines[0]["contacts"][-1] == labels["contacts"][-1]
+    assert np.array_equal(pulse.timelines[0]["frame_us"],pts)
+    # A valid subframe edit with identical sampled states still changes the data identity.
+    stored = tmp_path/"pulse"/"a.timed-contacts.json"
+    labels["contacts"][-1]["up_us"] -= 500
+    stored.write_text(json.dumps(labels))
+    with pytest.raises(ValueError,match="sidecar changed"):
+        load_clips(stored.parent,"train")
+
+
+def test_minibatch_support_gap_between_frames_splits_clips(tmp_path):
+    from trueskate_ai.model2.chunk_training import _timed_spans
+    labels=labelled()
+    labels["valid_intervals_us"]=[[0,50_000],[55_000,1_000_000]]
+    path=tmp_path/"a.json"
+    path.write_text(json.dumps(labels))
+    times=np.arange(20)/60
+    d=dict(times=times,roles_known=labels["roles_known"],known_tracks=np.ones((20,3),bool),
+           states=clip_states(labels,times))
+    spans=list(_timed_spans(tmp_path,dict(timed_contacts="a.json",source=labels["source"]),d))
+    assert [(a,b) for a,b,_ in spans]==[(0,4),(4,20)]

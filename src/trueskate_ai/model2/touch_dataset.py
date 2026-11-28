@@ -108,7 +108,8 @@ def build(recordings_path, raw_path, out, *, lag=DEFAULT_LAG, video_times=None):
             supported = support_mask(np.rint(times * 1e6).astype(np.int64), gestures)
             extra["known_tracks"] = supported[:, None] & np.array(gestures["tracks_known"], bool)
             extra["roles_known"] = np.array(gestures["roles_known"], bool)
-            provenance = dict(timed_contacts=sidecar, label_schema=TIMED_SCHEMA, source=gestures["source"])
+            provenance = dict(timed_contacts=sidecar, timed_contacts_sha256=file_hash(out/sidecar),
+                              label_schema=TIMED_SCHEMA, source=gestures["source"])
         np.savez_compressed(out/f'{rid}.npz', frames=frames, times=times, states=states, **extra)
         rows.append(dict(id=rid, split=rec['split'], frames=len(frames), chunks=len(mask), target_chunks=int(mask.sum()),
                          touch_frames=int((states[:, 0] > 0).sum()+(states[:, 3] > 0).sum()),

@@ -22,6 +22,38 @@ from .chunk_policy import DOWN, XY, ChunkPolicy, Config, decode, loss, save
 from .touch_dataset import CHUNK, chunk_targets
 
 
+class PolicyBatch(list):
+    """Usual model tensors, plus the exact native timeline for each timed recording."""
+    def __init__(self, tensors, clips):
+        super().__init__(tensors)
+        self.timelines = tuple(c.get("timeline") for c in clips)
+
+
+def _timed_spans(directory, row, d):
+    from trueskate_ai.model1.timed_contacts import sample_states, validate_labels
+    from trueskate_ai.model1.timed_dataset import file_hash
+    sidecar = (directory/row["timed_contacts"]).resolve()
+    if not sidecar.is_relative_to(directory.resolve()):
+        raise ValueError("timed contact file is outside the dataset")
+    if row.get("timed_contacts_sha256") and row["timed_contacts_sha256"] != file_hash(sidecar):
+        raise ValueError("timed contact sidecar changed after import")
+    labels = validate_labels(json.loads(sidecar.read_text()))
+    pts = np.rint(d["times"]*1e6).astype(np.int64)
+    if (labels["source"] != row["source"] or not np.array_equal(labels["roles_known"], d["roles_known"])
+            or np.any(np.diff(pts) <= 0) or not np.array_equal(sample_states(labels,pts), d["states"])):
+        raise ValueError("timed timeline and cached frame-state targets disagree")
+    known = d["known_tracks"].all(axis=1)
+    for lo,hi in labels["valid_intervals_us"]:
+        left,right = np.searchsorted(pts,lo), np.searchsorted(pts,hi,side="right")
+        edges = np.diff(np.r_[False, known[left:right], False].astype(int))
+        for a,b in zip(left+np.flatnonzero(edges==1), left+np.flatnonzero(edges==-1)):
+            start,end = int(pts[a]), int(pts[b-1])
+            contacts = [c for c in labels["contacts"] if c["down_us"] <= end and c["up_us"] >= start]
+            yield a,b,dict(source=labels["source"], frame_us=pts[a:b], contacts=contacts,
+                           roles_known=labels["roles_known"], tracks_known=labels["tracks_known"],
+                           supported_us=(lo,hi))
+
+
 def load_clips(directory, split, chunk=CHUNK):
     directory = Path(directory)
     manifest = json.loads((directory/'manifest.json').read_text())
@@ -31,13 +63,10 @@ def load_clips(directory, split, chunk=CHUNK):
             continue
         d = np.load(directory/f"{row['id']}.npz")
         raw_frames,raw_states=d['frames'],d['states']
-        spans=[(0,len(raw_states))]
+        spans=[(0,len(raw_states),None)]
         if row.get("timed_contacts"):
-            # Current flow/chunk losses require all tracks known. Keep independent
-            # supported intervals apart, so a missing observation never becomes up.
-            edges=np.diff(np.r_[False,d["known_tracks"].all(axis=1),False].astype(int))
-            spans=list(zip(np.flatnonzero(edges==1),np.flatnonzero(edges==-1)))
-        for a,b in spans:
+            spans=_timed_spans(directory,row,d)
+        for a,b,timeline in spans:
             inputs,targets,valid=chunk_targets(raw_states[a:b],manifest['lag'],chunk)
             if row.get("timed_contacts") and not valid.any():
                 continue
@@ -46,7 +75,9 @@ def load_clips(directory, split, chunk=CHUNK):
             name=row["id"] if a==0 and b==len(raw_frames) else f"{row['id']}@{a}-{b}"
             clips.append(dict(id=name,frames=frames,inputs=inputs,targets=targets,valid=valid,
                               raw_frames=raw_frames[a:b],raw_states=raw_states[a:b],lag=manifest['lag'],chunk=chunk,
-                              outcome=row.get('outcome',None if row.get("timed_contacts") else 'landed')))
+                              outcome=row.get('outcome',None if row.get("timed_contacts") else 'landed'),
+                              timeline=timeline))
+        d.close()
     return manifest, clips
 
 
@@ -79,7 +110,9 @@ def strong_jitter(f, rng):
 
 
 def augmented(clip, rng, still):
-    if not still or rng.random() < 1/3:
+    # A synthetic still has no native timestamps. Keep the original timeline
+    # available for every timed minibatch; historical clips retain their augmentation.
+    if not still or clip.get("timeline") is not None or rng.random() < 1/3:
         return clip
     frames, states = still_start(clip['raw_frames'], clip['raw_states'], rng)
     chunk = clip['chunk']
@@ -108,7 +141,7 @@ def batch(clips, device, augment=False, *, still=False, strong=False, rng=None):
         targets[i, :n] = torch.from_numpy(c['targets'])
         valid[i, :n] = torch.from_numpy(c['valid'])
         padding[i, :n] = False
-    return [t.to(device) for t in (frames, states, targets, valid, padding)]
+    return PolicyBatch([t.to(device) for t in (frames, states, targets, valid, padding)],clips)
 
 
 @torch.no_grad()
