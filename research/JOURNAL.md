@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-28 — First Pico recording forecast from measured motion and video (XR2-FRAME-GENERATIONS-20261128)
+
+- **Ran** moved seed 44’s actual USB contacts onto the compact schedule and replayed the exporter and episode selector with original frame times, measured receiver motion and run 19’s display error.
+- **Result** at 0.402 ms assumed touch-anchor error, all 26 contacts and all three disjoint window lengths fit at four grid offsets. At 1.00 ms, 22 contacts survived and no set fit. One missing central frame in each training block also broke the 600-frame window.
+- **Decision** keep the 42-second plan. Measure its own touch error and uninterrupted display spans in the physical run. [Forecast](experiments/XR2-FRAME-GENERATIONS-20261128.md#forecast-for-the-first-pico-recording)
+
 ## 2026-11-28 — Actual XR2 game timing recovered without a camera (XR2-FRAME-GENERATIONS-20261128)
 
 - **Ran** two single-push rolling re-entries, comparing the original Workshop movie and actual drawable and physical refresh timestamps through each switch.
@@ -170,8 +176,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** imported nine OK/one Fault; three requested research agents plus parent exact-state, native-edge and clock-detector reproductions; server stopped.
 - **Result:** 01 retains the original 84 pt lead. The new midpoint detector misses its known 17 ms jump; broad gates reject eight reviewed-OK clips and admit only a stationary reset.
 - **Decision:** training/rebuild held; regress real contradictory tracks and validate robust stability admission before recovery. Capture versus input/render origin remains unresolved. [Investigation](experiments/PICO-LINGERING-ERROR-20261116.md).
-
-## 2026-11-16 — Complete Pico source recovery and timing refusals (PICO-COMPLETE-SOURCE-FIX-20261116)
-- **Ran:** local implementation, synthetic/CPU checks and cached-evidence recheck of the same ten clips; no corpus training, test scoring or rig actions.
-- **Result:** complete-source targets and Pico endpoint decoding recover all 11 TRAIN gestures within 2%; nine of ten clips now refused by clock/position gates, one review candidate.
-- **Decision:** training held; inspect the same ten with explicit rejection reasons before rebuilding. Old corpus and checkpoints retained. [Fix and review](experiments/PICO-COMPLETE-SOURCE-FIX-20261116.md).
