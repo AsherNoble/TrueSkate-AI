@@ -321,6 +321,8 @@ the run evidence folder. Empirical errors are not a guarantee for unseen motion.
 
 ## Time a Workshop Pico recording from the phone’s display trace
 
+XR2 hosts the Pico through the USB port on its Lightning adapter. Charger power enters the adapter’s Lightning socket. The training Mac connects by USB to the Raspberry Pi Debug Probe. Its UART leads carry commands and clock replies between the Mac and the Pico, and its SWD leads provide board diagnostics. The Pico sends touch reports to XR2 over the adapter. The Mac records XR2 over paired Wi-Fi. Seeing the Debug Probe on the Mac confirms only the first USB link. A disarmed clock reply confirms that the Pico itself is answering.
+
 The camera-free route runs the ordinary signed marker helper, native recording and a bounded Apple Instruments display trace. In two WDA controls it connected 675 and 918 actual game presentations to the original movie. The second recording contained 752 consecutive timing-verified Workshop frames. Keep the complete positive control on the collection Mac. [Physical measurements](../research/experiments/XR2-FRAME-GENERATIONS-20261128.md)
 
 For one bounded smoke, add these arguments to the existing timed campaign command.
