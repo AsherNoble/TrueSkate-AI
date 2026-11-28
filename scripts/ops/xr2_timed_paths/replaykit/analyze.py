@@ -115,7 +115,22 @@ def native_grids(movie):
         sums=gray[xy].reshape(32,4,20,4).sum(axis=(1,3))
         frames.append(((sums+8)//16).astype(np.uint8).ravel())
         pts.append(timestamp)
-    return np.array(pts), np.asarray(frames,dtype=np.int16)
+    return np.array(pts), np.asarray(frames,dtype=np.uint8)
+
+
+def distinct_native_frames(queries, grids):
+    """Return the unique pixel match for each query, or -1 for an uncertain match."""
+    import cv2
+    if len(grids)<2 or not len(queries):
+        return np.full(len(queries),-1,dtype=int)
+    # Only the two nearest original frames are needed. OpenCV computes exact L1
+    # distances without materializing a source-by-native-by-pixel difference array.
+    queries=np.ascontiguousarray(queries,dtype=np.uint8)
+    native=np.ascontiguousarray(grids,dtype=np.uint8)
+    distance,nearest=cv2.batchDistance(queries,native,cv2.CV_32S,normType=cv2.NORM_L1,K=2)
+    best,second=distance.T / native.shape[1]
+    unique=(best<=4)&(second-best>=np.maximum(1.,best/2))
+    return np.where(unique,nearest[:,0],-1)
 
 
 def match_game(samples,source,windows,pts,grids,native_model):
@@ -123,20 +138,13 @@ def match_game(samples,source,windows,pts,grids,native_model):
     indices=[i for i in range(1,len(samples)) if samples[i-1]['seq']+1==samples[i]['seq']
              and windows[0]['end_uptime_s']<source_time(samples[i-1])<source_time(samples[i])<
              windows[1]['start_uptime_s']]
-    picked=set()
-    if indices:
-        for index in np.linspace(0,len(indices)-1,min(len(indices),96)).astype(int):
-            i=indices[index]
-            picked.update((i-1,i))
-    matched={}
-    for i in sorted(picked):
-        err=np.abs(grids-samples[i]['grid']).mean(axis=1)
-        best,other=np.argsort(err,kind='stable')[:2]
-        if err[best]<=4 and err[other]-err[best]>=max(1.,err[best]/2):
-            matched[i]=int(best)
+    picked=sorted(set(indices).union(i-1 for i in indices))
+    results=distinct_native_frames([samples[i]['grid'] for i in picked],grids)
+    matched={i:int(j) for i,j in zip(picked,results) if j>=0}
     rows=[]
-    for i,j in matched.items():
-        if (i-1 not in matched or samples[i-1]['seq']+1!=samples[i]['seq'] or matched[i-1]+1!=j
+    for i in indices:
+        j=matched.get(i)
+        if (j is None or i-1 not in matched or matched[i-1]+1!=j
                 or pts[j]-pts[j-1]>.025 or samples[i]['pts_s']-samples[i-1]['pts_s']>.025):
             continue
         native_time=(native_model['phone_origin_s']+(pts[j]-native_model['native_origin_s'])*
