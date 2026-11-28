@@ -100,7 +100,9 @@ def native_timeline(movie, ffprobe):
     result = subprocess.run([ffprobe, '-v','error','-err_detect','explode','-select_streams','v:0',
         '-show_frames','-show_streams','-show_entries',
         'frame=pts,best_effort_timestamp,width,height:stream=time_base,nb_frames,width,height',
-        '-of','json',str(movie)], check=True, capture_output=True, text=True, timeout=120)
+        # This runs after the owned recorder stops. The rig needs several minutes
+        # to decode a one-minute 1656x3584 movie before exact-attachment cleanup.
+        '-of','json',str(movie)], check=True, capture_output=True, text=True, timeout=600)
     if result.stderr.strip():
         raise ValueError('native decoder reported a damaged frame')
     meta = json.loads(result.stdout)
