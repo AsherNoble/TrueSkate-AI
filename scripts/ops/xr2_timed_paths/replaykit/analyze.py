@@ -13,6 +13,19 @@ from xr2_timed_paths.game_witness import fit_bookends
 from xr2_timed_paths.workshop_bookends import lifecycle_windows
 
 
+def decode_cells(encoded):
+    data=np.frombuffer(base64.b64decode(encoded,validate=True),np.uint8)
+    if data.size!=658:
+        raise ValueError('incorrect sampled pixel dimensions')
+    contrast=float(data[0])-float(data[17])
+    code=None
+    if contrast>=100:
+        bits=(data[1:17].astype(float)-float(data[17]))/contrast
+        if not np.any((bits>.25)&(bits<.75)):
+            code=sum(int(bit>.5)<<j for j,bit in enumerate(bits))
+    return code,data[18:]
+
+
 def read_samples(path):
     records=[json.loads(line) for line in path.read_text().splitlines()]
     if not records or len(records)>5000 or len({str(uuid.UUID(r['stream'])) for r in records})!=1:
@@ -36,16 +49,8 @@ def read_samples(path):
                 previous_epoch!=row['epoch'] or pts<=samples[-1]['pts_s'] or callback<samples[-1]['callback']):
             raise ValueError('source clock stepped or ReplayKit callback order changed')
         previous_epoch=row['epoch']
-        data=np.frombuffer(base64.b64decode(row['cells'],validate=True),np.uint8)
-        if data.size!=658:
-            raise ValueError('incorrect sampled pixel dimensions')
-        contrast=float(data[0])-float(data[17])
-        code=None
-        if contrast>=100:
-            bits=(data[1:17].astype(float)-float(data[17]))/contrast
-            if not np.any((bits>.25)&(bits<.75)):
-                code=sum(int(bit>.5)<<j for j,bit in enumerate(bits))
-        samples.append(dict(seq=row['sequence'],pts_s=pts,callback=callback,code=code,grid=data[18:]))
+        code,grid=decode_cells(row['cells'])
+        samples.append(dict(seq=row['sequence'],pts_s=pts,callback=callback,code=code,grid=grid))
     if len(samples)<24:
         raise ValueError('too few source frames')
     return samples,dict(stream=ordered[0]['stream'],observed_video=len(samples),missing_packets=seq[-1]+1-len(seq),
