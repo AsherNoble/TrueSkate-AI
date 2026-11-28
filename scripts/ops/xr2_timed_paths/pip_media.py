@@ -3,11 +3,12 @@ from pathlib import Path
 import math
 import uuid
 
+import cv2
 import numpy as np
 
 from .acquisition_clock import digest, load, phone_log
 from .game_witness import fit_bookends
-from .pip_clock import (_anchor_images, _button_proof, _read_scenes, _scan_movie, _validated_timeline,
+from .pip_clock import (_anchor_images, _button_proof, _read_scenes, _scan_movie, _scene_crop, _validated_timeline,
                         decode_marker, game_scope, visual_game_scope)
 
 
@@ -37,12 +38,18 @@ def seconds(raw):
 
 def schedules(rows):
     valid=[]
+    previous=0.
     for r in rows:
-        if r.get('kind')!='pip_media_anchor' or r.get('status')!=0 or r.get('time_control')!=2:
+        if r.get('kind')!='pip_media_anchor':
             continue
         lo,hi=r['uptime_bracket_s']
         rate=r['rate']
-        if (not math.isfinite(lo+hi) or not 0<lo<=hi or type(rate) not in (int,float)
+        if not math.isfinite(lo+hi) or not 0<lo<=hi or lo<previous:
+            raise ValueError('media anchor uptime brackets invalid or out of order')
+        previous=hi
+        if not valid and r['item_status']==0 and rate==0:
+            continue  # AVPlayer may report .playing before its item is ready.
+        if (r['item_status']!=1 or r['time_control']!=2 or r['status']!=0 or type(rate) not in (int,float)
                 or not np.isfinite(rate) or not .999<=rate<=1.001):
             raise ValueError('invalid unpaused media timing anchor')
         now=seconds(r['host_now'])
@@ -53,6 +60,17 @@ def schedules(rows):
     if len(valid)<2:
         raise ValueError('fewer than two running AVPlayer timebase observations')
     return np.asarray(valid)
+
+
+def bookend_offsets(opening,closing):
+    def offsets(frames):
+        first={}
+        for _,pts,code,presented,_ in frames:
+            first.setdefault(code,1000*(presented-pts))
+        return np.asarray(list(first.values()))
+    a,b=offsets(opening),offsets(closing)
+    return dict(closing_minus_opening_ms=float(np.median(b)-np.median(a)),
+                worst_opposite_bookend_ms=float(max(np.max(np.abs(b-np.median(a))),np.max(np.abs(a-np.median(b))))))
 
 
 def measure(found, pts, model, opening, closing, scope, anchors):
@@ -67,6 +85,7 @@ def measure(found, pts, model, opening, closing, scope, anchors):
         frames=[r for r in found if first<=r['frame']<=last]
         edges=[]
         backwards=0
+        moving_advances=0
         changed=set()
         longest_hold=0.
         hold=None
@@ -81,6 +100,7 @@ def measure(found, pts, model, opening, closing, scope, anchors):
             backwards+=int(code<old['frame_id'])
             if (r['frame']!=old['frame']+1 or code<=old['frame_id'] or r['pts_s']-old['pts_s']>.025):
                 continue
+            moving_advances+=bool(r.get('moving'))
             item=(code-1)/60.
             earliest=float(min(anchors[:,2]+item*anchors[:,4]))
             latest=float(max(anchors[:,3]+item*anchors[:,4]))
@@ -92,6 +112,8 @@ def measure(found, pts, model, opening, closing, scope, anchors):
             changed.add(min(2,3*(r['frame']-first)//max(1,last-first+1)))
         errors=[r['native_minus_nominal_ms'] for r in edges]
         result[role]=dict(first_frame=first,last_frame=last,visible_frames=len(frames),unique_codes=len({r['frame_id'] for r in frames}),
+                          first_visible_frame=frames[0]['frame'] if frames else None,last_visible_frame=frames[-1]['frame'] if frames else None,
+                          invisible_frames=last-first+1-len(frames),moving_advances=moving_advances,
                           adjacent_advances=len(edges),reversed_ids=backwards,longest_visible_hold_s=longest_hold,
                           advancing_thirds=sorted(changed),max_anchor_spread_ms=max((r['anchor_spread_ms'] for r in edges),default=None),
                           median_native_minus_schedule_ms=float(np.median(errors)) if errors else None,
@@ -130,24 +152,54 @@ def analyze(folder):
             raise ValueError('independent Metal strip geometry differs from the staged media calibration')
         scenes=_read_scenes(folder,uid,run)
         out['screenshots']=scenes
-        if not all(scenes.get(k) for k in ('game','game-end')):
-            raise ValueError('missing one or both foreground media marker observations')
-        found,_=_scan_movie(folder,pts,_anchor_images(folder,scenes))
+        roles=('game','game-end')
+        if not all(k in scenes for k in roles) or not any(scenes[k] for k in roles):
+            raise ValueError('both game screenshots and one independently decoded foreground media ID required')
+        obscured=None
+        scores={}
+        if not all(scenes[k] for k in roles):
+            clear=next(k for k in roles if scenes[k])
+            role=next(k for k in roles if not scenes[k])
+            clean=cv2.imread(str(folder/('pip-'+clear+'.png')))
+            if scenes[clear]['window_box'][3]>=.45*clean.shape[0]:
+                raise ValueError('unobscured reference cannot establish a separate lower game crop')
+            crop=_scene_crop(cv2.imread(str(folder/('pip-'+role+'.png'))))
+            if np.ptp(np.percentile(cv2.cvtColor(crop,cv2.COLOR_BGR2GRAY),[10,90]))<12:
+                raise ValueError('obscured foreground screenshot lacks distinct lower game pixels')
+            scores[role]={}
+            obscured=(crop,scores[role])
+        found,_=_scan_movie(folder,pts,_anchor_images(folder,scenes),obscured_scene=obscured)
         out['decoded_frames']=len(found)
-        out['visually_bracketed_game']=visual_game_scope(folder,uid,run,pts,found)
+        if obscured is None:
+            out['visually_bracketed_game']=visual_game_scope(folder,uid,run,pts,found)
         native,(saved,_,opening,closing,_)=fit_bookends(folder,5000,top_fraction=.72)
         if uuid.UUID(native['recording_uuid'])!=uid or not np.array_equal(saved,pts):
             raise ValueError('main Metal movie identity differs')
         model=native['marker_fit']
         out['main_marker_clock']=model
-        scope=game_scope(folder,uid,run,pts,model,found)
+        out['main_marker_fixed_offset_check']=bookend_offsets(opening,closing)
+        # A joint affine fit can conceal a one-refresh offset change between the
+        # two physical bookends. Include their measured disagreement in scene bounds.
+        pad=out['main_marker_fixed_offset_check']['worst_opposite_bookend_ms']
+        scope=game_scope(folder,uid,run,pts,model,found,background_matches=scores,additional_time_pad_ms=pad)
         out['verified_game_interval']=scope
         anchors=schedules(rows)
         out['running_timebase_observations']=len(anchors)
+        out['startup_item_not_ready_observations']=sum(r.get('kind')=='pip_media_anchor' and r.get('item_status')==0 for r in rows)
         phases=measure(found,pts,model,opening,closing,scope,anchors)
         out['phases']=phases
         game=phases['game']
         if all(phases[k]['transitions'] for k in ('opening','game','closing')):
+            # Compare two file timelines directly. This measures neither physical display time
+            # nor the offset between the player and the independent main Metal presentation.
+            file_offsets={k:np.asarray([1000*(r['original_native_pts_s']-(r['item_code']-1)/60)
+                                        for r in v['transitions']]) for k,v in phases.items()}
+            file_medians={k:float(np.median(v)) for k,v in file_offsets.items()}
+            def file_error(source,target):
+                return float(max(np.abs(file_offsets[target]-file_medians[source])))
+            out['native_and_item_pts_check']=dict(medians_ms=file_medians,
+                worst_opposite_bookend_ms=max(file_error('opening','closing'),file_error('closing','opening')),
+                worst_game_using_either_bookend_ms=max(file_error('opening','game'),file_error('closing','game')))
             def discrepancies(role,offset):
                 return max(abs(r['native_minus_nominal_ms']-offset)+r['anchor_spread_ms']/2+
                            model['heldout_max_absolute_ms'] for r in phases[role]['transitions'])

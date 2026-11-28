@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 import sys
 
+import cv2
 import numpy as np
 import pytest
 
@@ -58,6 +59,7 @@ def test_signed_finite_playback_media_clock_on_observed_game_interior(movie):
     assert game['max_abs_native_minus_schedule_ms']<.001 and game['max_anchor_spread_ms']<.03
     assert result['main_marker_clock']['heldout_max_absolute_ms']<.001
     assert result['fixed_schedule_offset_check']['within_5ms']
+    assert result['native_and_item_pts_check']['worst_game_using_either_bookend_ms']<.001
 
 
 def test_asset_identity_and_no_write_mode_are_required(movie,tmp_path):
@@ -77,6 +79,46 @@ def test_movie_can_show_real_gameplay_when_native_bookend_timing_fails(movie,mon
     assert report['visually_bracketed_game']['adjacent_advances']>80
     assert report['status']=='unqualified' and not report['training_admission']
     assert report['reasons']==['independent bookend clock failed']
+
+
+def test_banner_hides_code_without_losing_clock_bracketed_scene_identity(movie,tmp_path):
+    folder=tmp_path/'capture'
+    shutil.copytree(movie,folder)
+    manifest=media.load(folder/'pip-scenes.json')
+    path=folder/'pip-game.png'
+    shot=cv2.imread(str(path))
+    shot[110:174]=40
+    assert media.decode_marker(shot) is None
+
+    def analyze_shot():
+        assert cv2.imwrite(str(path),shot)
+        manifest[1]['sha256']=media.digest(path)
+        save(folder/'pip-scenes.json',manifest)
+        return media.analyze(folder)
+
+    report=analyze_shot()
+    assert report['status']=='coded video advanced over verified gameplay',report['reasons']
+    assert report['screenshots']['game'] is None and 'visually_bracketed_game' not in report
+    obs=report['verified_game_interval']['observations']
+    assert obs['game']['mode']=='scene pixels below obscured marker'
+    assert obs['game-end']['mode']=='scene and visible marker ID'
+    shot[190:390]=255-shot[190:390]//2
+    rejected=analyze_shot()
+    assert rejected['status']=='unqualified' and 'screenshot missing' in str(rejected['reasons'])
+
+
+def test_player_startup_is_identified_and_interior_pause_refused():
+    def row(t,status,rate):
+        stamp=[t,1,1,0]
+        return dict(kind='pip_media_anchor',uptime_bracket_s=[t,t],time_control=2,
+                    host_anchor=stamp,item_anchor=stamp,host_now=stamp,
+                    item_status=status,rate=rate,status=0)
+    data=[row(1,0,0),row(2,1,1.),row(3,1,1.)]
+    assert len(media.schedules(data))==2
+    with pytest.raises(ValueError,match='invalid unpaused'):
+        media.schedules(data+[row(4,0,0)])
+    with pytest.raises(ValueError,match='out of order'):
+        media.schedules(data+[row(2,1,1.)])
 
 
 def test_media_holds_and_frame_reversals_are_measured_inside_given_game_scope():

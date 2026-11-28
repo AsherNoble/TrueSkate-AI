@@ -133,7 +133,20 @@ def _anchor_score(image, box, reference, reference_box):
     return float(cv2.absdiff(small,reference)[mask].mean())
 
 
-def _scan_movie(folder, pts, anchors=None):
+def _scene_crop(image):
+    # Four tiles of Workshop below the upper PiP window and any Game Mode banner.
+    small=cv2.resize(image,(48,80),interpolation=cv2.INTER_AREA)
+    return small[36:68,4:44]
+
+
+def _background_score(crop, reference):
+    diff=cv2.absdiff(crop,reference)
+    if any(tile.mean()>6 for half in np.split(diff,2) for tile in np.split(half,2,axis=1)):
+        return math.inf
+    return float(diff.mean())
+
+
+def _scan_movie(folder, pts, anchors=None, *, obscured_scene=None):
     from trueskate_ai.collection.native_video import native_frames
 
     found, last, previous, dims = [], None, None, None
@@ -148,6 +161,12 @@ def _scan_movie(folder, pts, anchors=None):
         height = round(frame.height*width/frame.width)
         bgr = frame.reformat(width=width,height=height,format='bgr24',interpolation='AREA').to_ndarray()
         hit = decode_marker(bgr)
+        if obscured_scene is not None:
+            reference,matches=obscured_scene
+            if not hit or hit['window_box'][3] < .45*height:
+                score=_background_score(_scene_crop(bgr),reference)
+                if score<=4:
+                    matches[i]=score
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
         if hit:
             moving = bool(last and last['frame_id'] != hit['frame_id'] and
@@ -226,7 +245,7 @@ def visual_game_scope(folder, uid, run, pts, found):
                 longest_continuous_hold=_longest_visible_hold(inside))
 
 
-def game_scope(folder, uid, run, pts, model, found):
+def game_scope(folder, uid, run, pts, model, found, *, background_matches=None, additional_time_pad_ms=0.):
     """Also require agreement with both screenshot request times on the independent native/phone clock."""
     from .clock_envelope import fit, phone_exchanges
     scenes,times,count=_foreground_interval(folder,uid,run)
@@ -239,20 +258,28 @@ def game_scope(folder, uid, run, pts, model, found):
     if clock.metrics['heldout_centerline_max_violation_ms']>.01:
         raise ValueError('foreground clock held-out exchange failed')
     phone=model['phone_origin_s']+(pts-model['native_origin_s'])*model['phone_seconds_per_video_second']
-    pad=model['heldout_max_absolute_ms']/1000.
+    pad=max(model['heldout_max_absolute_ms'],additional_time_pad_ms)/1000.
     host=np.asarray([(clock.bounds(t-pad)[0],clock.bounds(t+pad)[1]) for t in phone])
     anchors={}
+    observations={}
     for role in ('game','game-end'):
         shot=scenes[role]
-        matches=[r for r in found if r['anchor_mae'].get(role,math.inf)<=4 and
-                 host[r['frame'],1]>=shot['host_begin_s']-.020 and host[r['frame'],0]<=shot['host_end_s']]
+        scores={r['frame']:r['anchor_mae'][role] for r in found if r['anchor_mae'].get(role,math.inf)<=4}
+        mode='scene and visible marker ID'
+        if role in (background_matches or {}):
+            scores=background_matches[role]
+            mode='scene pixels below obscured marker'
+        matches=[i for i in scores if host[i,1]>=shot['host_begin_s']-.020 and host[i,0]<=shot['host_end_s']]
         if not matches: raise ValueError('game screenshot missing from original native pixels and clock at '+role)
-        anchors[role]=max(r['frame'] for r in matches) if role=='game' else min(r['frame'] for r in matches)
+        anchors[role]=max(matches) if role=='game' else min(matches)
+        observations[role]=dict(mode=mode,first_frame=min(matches),last_frame=max(matches),
+                                matches=len(matches),selected_mae=scores[anchors[role]])
     frames=np.flatnonzero((host[:,0]>=times[0])&(host[:,1]<=times[-1])&
                           (phone-pad>=clock.support[0])&(phone+pad<=clock.support[1])&
                           (np.arange(len(pts))>anchors['game'])&(np.arange(len(pts))<anchors['game-end']))
     if len(frames)<3: raise ValueError('no verified foreground game interval')
     return dict(first_frame=int(frames[0]),last_frame=int(frames[-1]),anchors=anchors,foreground_checks=count,
+                observations=observations,scene_clock_padding_ms=1000*pad,
                 duration_s=float(pts[frames[-1]]-pts[frames[0]]))
 
 
