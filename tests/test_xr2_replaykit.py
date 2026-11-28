@@ -126,6 +126,10 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
     from types import SimpleNamespace
     import probe_xr2_replaykit as live
     steps=[]
+    def coast(*args):
+        assert foreground == live.GAME and steps[-1]=='opening'
+        steps.append('coast')
+    monkeypatch.setattr(live,'record_coast',coast)
     args=SimpleNamespace(out=tmp_path,phone_ip='registered',marker_helper='helper',native=native,
                          config='private.plist',pause_file=tmp_path/'PAUSE',one_workshop_push=None,
                          attachment_directory='tmp/Attachments',ffprobe='ffprobe',in_app_picker=picker)
@@ -220,7 +224,7 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
     live.capture(args,(),lambda *a,**kw:None)
     expected=['terminate','launch','operator-start','prepare'] if picker else ['operator-start','prepare']
     if native:expected.append('native-start')
-    expected+=['opening','closing']
+    expected+=['opening','coast','closing']
     if native:expected.append('native-stop')
     expected.append('export-markers')
     if native:expected.append('native-verified')
@@ -251,6 +255,7 @@ def test_fresh_control_joins_existing_broadcast_and_uses_phone_time(tmp_path,mon
         return dict(value={'locked':False,'activeAppInfo':{'bundleId':active[0]},
                            'session':{'sessionId':'new-control'},'video':None}[url.split('/')[-1]])
     bookends=Mock(return_value=marks)
+    monkeypatch.setattr(live,'record_coast',Mock())
     monkeypatch.setattr(live,'http',http)
     monkeypatch.setattr(live,'Bookends',bookends)
     checks=[]
