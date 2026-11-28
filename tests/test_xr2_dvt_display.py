@@ -133,3 +133,27 @@ def test_hid_latency_uses_payloads_from_same_physical_swap():
     other = ev.decode(header() + record(2000000, hid, 7, 2, 500000) + record(3000000, ON_GLASS, 4, 0, 2, 1500000),
                       stamps, BEFORE, AFTER)
     assert 'hid_to_on_glass_ms' not in other['on_glass'][0]
+
+
+def test_input_to_driver_stages_require_ordered_events_and_independent_clock_offset():
+    hid, queue, program = 0x3180031c, 0x31800300, 0x31800314
+    codes = {**CODES, hid:'IOMFB_V2_SWAP_PROGRAM_EXT2', queue:'IOMFB_V2_SWAP_QUEUE', program:'IOMFB_V2_SWAP_PROGRAM'}
+    raw = header()
+    for i in range(6):
+        stamp = 100000000 + 16666666*i
+        physical = (1 << 33) + stamp
+        raw += record(stamp, ON_GLASS, i, 0, physical >> 32, physical & 0xffffffff)
+        raw += record(stamp+1000000, HANDLER, 1+i, 2, seconds(stamp/1e9), thread=100)
+        h = physical - 5000000
+        raw += record(stamp-2000000, hid, i, h >> 32, h & 0xffffffff)
+        raw += record(stamp-2000000, queue, i, 0) + record(stamp-1000000, program, i, 0)
+    r = ev.decode(raw, codes, BEFORE, AFTER)['on_glass'][2]
+    assert [r[k] for k in ['hid_to_queue_ms','queue_to_program_ms','program_to_on_glass_ms']] == pytest.approx([3,1,1])
+
+
+def test_stock_observer_reserves_one_second_for_stop():
+    from xr2_timed_paths.frame_witness.dvt_transition import capture_duration
+    assert [capture_duration(n) for n in [4,33,52,59]] == [4,33,52,59]
+    for bad in [True,3,60,52.5]:
+        with pytest.raises(ValueError, match='stop allowance'):
+            capture_duration(bad)
