@@ -11,13 +11,15 @@ import shutil
 import subprocess
 
 
-def stage(out, bundle, receiver, port, build_version=None):
+def stage(out, bundle, receiver, port, build_version=None, delayed_read_ms=None, paced_markers=False):
     if not re.fullmatch(r'[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+', bundle):
         raise ValueError('invalid helper bundle identifier')
     ip = ipaddress.IPv4Address(receiver)
     ranges = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8')
     if not any(ip in ipaddress.IPv4Network(r) for r in ranges) or not 1024 <= port <= 65535:
         raise ValueError('supply the local rig IPv4 address and an unprivileged port')
+    if delayed_read_ms is not None and (type(delayed_read_ms) is not int or not 1 <= delayed_read_ms <= 10):
+        raise ValueError('delayed read target must be 1 to 10 milliseconds')
     here = Path(__file__).resolve().parent
     original = here.parents[1] / 'xr2_touch_timeline'
     out.mkdir(parents=True, exist_ok=False)
@@ -47,6 +49,8 @@ def stage(out, bundle, receiver, port, build_version=None):
     # The existing host plist hardcodes its executable as TouchTimeline.
     (extension/'Info.plist').write_bytes(plistlib.dumps(info))
     config = dict(key=secrets.token_hex(16), receiver=str(ip), port=port)
+    if delayed_read_ms is not None:
+        config['delayed_read_ms']=delayed_read_ms
     (extension/'WitnessConfig.plist').write_bytes(plistlib.dumps(config))
     base = dict(CODE_SIGN_STYLE='Automatic', TARGETED_DEVICE_FAMILY='1',
                 IPHONEOS_DEPLOYMENT_TARGET='18.0', CLANG_ENABLE_OBJC_ARC='YES')
@@ -55,9 +59,12 @@ def stage(out, bundle, receiver, port, build_version=None):
                     settings=dict(base={**base,**settings,'INFOPLIST_FILE':source+'/Info.plist'}),
                     dependencies=dependencies)
     frameworks = lambda *names: [dict(sdk=name+'.framework') for name in names]
+    marker_flags='$(inherited) TIMELINE_BROADCAST_PICKER=1'
+    if paced_markers:
+        marker_flags+=' TIMELINE_PACED_MARKERS=1'
     spec = dict(name='TouchTimeline', targets={
         'TouchTimeline':target('application','Marker',dict(PRODUCT_BUNDLE_IDENTIFIER=bundle,
-                               GCC_PREPROCESSOR_DEFINITIONS='$(inherited) TIMELINE_BROADCAST_PICKER=1'),
+                               GCC_PREPROCESSOR_DEFINITIONS=marker_flags),
                                [dict(target='FrameWitness',embed=True),*frameworks('UIKit','QuartzCore','Metal','ReplayKit')]),
         'FrameWitness':target('app-extension','Witness',dict(PRODUCT_BUNDLE_IDENTIFIER=bundle+'.FrameWitness',
                                APPLICATION_EXTENSION_API_ONLY='YES',SKIP_INSTALL='YES'),
@@ -74,6 +81,9 @@ if __name__=='__main__':
     p.add_argument('--receiver',required=True)
     p.add_argument('--port',type=int,default=39831)
     p.add_argument('--build-version',help='set the same CFBundleVersion on the staged host and extension')
+    p.add_argument('--delayed-read-ms',type=int,choices=range(1,11),
+                   help='opt in to a second pixel read inside each callback (target milliseconds after callback entry)')
+    p.add_argument('--paced-markers',action='store_true',help='enable explicit presentation pacing on the helper marker')
     a=p.parse_args()
     os.umask(0o077)
-    print(stage(a.out.resolve(),a.helper_bundle,a.receiver,a.port,a.build_version))
+    print(stage(a.out.resolve(),a.helper_bundle,a.receiver,a.port,a.build_version,a.delayed_read_ms,a.paced_markers))

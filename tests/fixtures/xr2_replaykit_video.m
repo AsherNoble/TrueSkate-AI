@@ -21,9 +21,9 @@ static CVPixelBufferRef whiteBuffer(BOOL backed) {
     return buffer;
 }
 
-static NSDictionary *makeFields(BOOL backed, NSNumber *orientation) {
+static CMSampleBufferRef makeSample(BOOL backed) {
     CVPixelBufferRef image=whiteBuffer(backed);
-    if (!image) return nil;
+    if (!image) return NULL;
     CMVideoFormatDescriptionRef format=NULL;
     NSCAssert(CMVideoFormatDescriptionCreateForImageBuffer(NULL,image,&format)==0, @"format");
     CMSampleBufferRef sample=NULL;
@@ -31,10 +31,16 @@ static NSDictionary *makeFields(BOOL backed, NSNumber *orientation) {
                                CMTimeMakeWithEpoch(123456789,1000000,19),kCMTimeInvalid};
     NSCAssert(CMSampleBufferCreateReadyWithImageBuffer(NULL,image,format,&timing,&sample)==0, @"sample");
     NSCAssert(CMSampleBufferSetOutputPresentationTimeStamp(sample,CMTimeMake(234567,48000))==0, @"output PTS");
-    NSDictionary *fields=XR2VideoSample(sample,orientation,123456.125);
-    CFRelease(sample);
     CFRelease(format);
     CVPixelBufferRelease(image);
+    return sample;
+}
+
+static NSDictionary *makeFields(BOOL backed, NSNumber *orientation) {
+    CMSampleBufferRef sample=makeSample(backed);
+    if (!sample) return nil;
+    NSDictionary *fields=XR2VideoSample(sample,orientation,123456.125);
+    CFRelease(sample);
     return fields;
 }
 
@@ -46,6 +52,32 @@ static void writePacket(NSDictionary *fields, NSUInteger seq) {
 }
 
 int main(int argc, char **argv) { @autoreleasepool {
+    if (argc==2 && !strcmp(argv[1],"delayed")) {
+        CMSampleBufferRef sample=makeSample(NO);
+        // Warm the framework before measuring the one callback.
+        XR2VideoSample(sample,@1,100.);
+        double begin=NSProcessInfo.processInfo.systemUptime;
+        NSDictionary *early=XR2VideoSample(sample,@1,begin);
+        double end=NSProcessInfo.processInfo.systemUptime;
+        CVPixelBufferRef buffer=CMSampleBufferGetImageBuffer(sample);
+        CVPixelBufferLockBaseAddress(buffer,0);
+        memset(CVPixelBufferGetBaseAddress(buffer),32,CVPixelBufferGetBytesPerRow(buffer)*height);
+        CVPixelBufferUnlockBaseAddress(buffer,0);
+        NSDictionary *late=XR2DelayedRead(sample,@1,begin,begin,end,2,begin+60.);
+        writePacket(early,5);
+        writePacket(late,5);
+        writePacket(XR2DelayedRead(sample,@1,begin-.1,begin-.1,begin-.09,10,begin+60.),6);
+        writePacket(XR2DelayedRead(sample,@1,begin,begin,end,10,begin+.001),7);
+        NSMutableDictionary *largest=[late mutableCopy];
+        NSArray *time=@[@(INT64_MIN),@(INT32_MIN),@(UINT32_MAX),@(INT64_MIN)];
+        NSNumber *wide=@(1.234567890123456e+123);
+        [largest addEntriesFromDictionary:@{@"status":@"overran",@"source_pts":time,
+            @"read_uptimes_s":@[wide,wide,wide,wide],@"cells":early[@"cells"],
+            @"surface":@[@(UINT32_MAX),@(UINT32_MAX),@(UINT32_MAX)]}];
+        writePacket(largest,NSUIntegerMax);
+        CFRelease(sample);
+        return 0;
+    }
     if (argc==2 && !strcmp(argv[1],"surface")) {
         NSDictionary *backed=makeFields(YES,nil);
         if (!backed) return 77; // A sandboxed Mac may have no IOSurface allocation service.

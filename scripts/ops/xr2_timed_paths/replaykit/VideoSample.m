@@ -92,3 +92,27 @@ NSData *XR2PacketData(NSDictionary *data, NSString *key, NSString *stream, NSUIn
     return [NSJSONSerialization dataWithJSONObject:fields options:NSJSONWritingWithoutEscapingSlashes error:nil];
 }
 
+NSDictionary *XR2DelayedRead(CMSampleBufferRef sample, NSNumber *orientation, double callbackUptime,
+                             double earlyBegin, double earlyEnd, NSUInteger delayMs, double broadcastEnd) {
+    // The caller remains inside processSampleBuffer:withType: throughout. Never
+    // retain the buffer for later, hold a pixel lock while sleeping, or busy-wait.
+    double target=callbackUptime+delayMs/1000.;
+    double cutoff=MIN(callbackUptime+.012,broadcastEnd);
+    double now=NSProcessInfo.processInfo.systemUptime;
+    if (delayMs>=1 && delayMs<=10 && target<cutoff && now<target)
+        [NSThread sleepForTimeInterval:target-now];
+    double begin=NSProcessInfo.processInfo.systemUptime;
+    NSDictionary *late=nil;
+    NSString *status=@"missed";
+    if (delayMs>=1 && delayMs<=10 && target<cutoff && begin>=target && begin<=cutoff)
+        late=XR2VideoSample(sample,orientation,callbackUptime);
+    double end=NSProcessInfo.processInfo.systemUptime;
+    if (late) status=end>cutoff ? @"overran" : (late[@"cells"] ? @"read" : @"unsupported");
+    NSMutableDictionary *row=[@{@"kind":@"delayed_read", @"status":status,
+        @"source_pts":timeFields(CMSampleBufferGetPresentationTimeStamp(sample)),
+        @"read_uptimes_s":@[@(earlyBegin),@(earlyEnd),@(begin),@(end)]} mutableCopy];
+    if (late) row[@"surface"]=late[@"surface"];
+    if (late[@"cells"]) row[@"cells"]=late[@"cells"];
+    return row;
+}
+

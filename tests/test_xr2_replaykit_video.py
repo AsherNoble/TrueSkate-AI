@@ -53,3 +53,17 @@ def test_surface_id_and_seeds_across_actual_read(executable):
     sid, before, after = packet['surface']
     assert sid > 0 and before == after
     assert base64.b64decode(packet['cells'], validate=True) == bytes([255]) * 658
+
+
+def test_delayed_read_same_sample_raw_pts_distinct_pixels_and_bounded_wait(executable):
+    wire = subprocess.check_output([str(executable), 'delayed'], timeout=10).splitlines()
+    early,late,missed,expired,worst = map(json.loads, wire)
+    assert early['sequence']==late['sequence']==5
+    assert late['source_pts']==[early[k] for k in ('pts','scale','flags','epoch')]
+    assert late['status']=='read'
+    assert base64.b64decode(late['cells']) == bytes([32])*658
+    assert base64.b64decode(early['cells']) == bytes([255])*658
+    a,b,c,d=late['read_uptimes_s']
+    assert a<=b<=c<=d and early['callback_uptime_s']+.002<=c<=d<=early['callback_uptime_s']+.012
+    assert all(x['status']=='missed' and 'cells' not in x for x in (missed,expired))
+    assert worst['status']=='overran' and max(map(len,wire))<1472

@@ -14,6 +14,7 @@
     NSUInteger _seq;
     NSUInteger _packetEncodingFailures;
     NSUInteger _sendFailures;
+    NSUInteger _delayMs, _delayedAttempts, _delayedSent, _delayedEncodeFailures, _delayedSendFailures;
     double _started;
     double _lastAnnouncement;
     NSData *_startPacket;
@@ -38,8 +39,12 @@
         _finished=YES;
         if (_limit) dispatch_source_cancel(_limit);
         if (_socket>=0) {
-            [self emit:@{@"kind":@"end", @"reason":reason,
-                         @"packet_encoding_failures":@(_packetEncodingFailures), @"send_failures":@(_sendFailures)}];
+            NSMutableDictionary *end=[@{@"kind":@"end", @"reason":reason,
+                @"packet_encoding_failures":@(_packetEncodingFailures), @"send_failures":@(_sendFailures)} mutableCopy];
+            if (_delayMs) end[@"delayed_totals"]=@{@"attempted":@(_delayedAttempts), @"sent":@(_delayedSent),
+                @"encoding_failures":@(_delayedEncodeFailures), @"send_failures":@(_delayedSendFailures),
+                @"expired_or_finished":@(_delayedAttempts-_delayedSent-_delayedEncodeFailures-_delayedSendFailures)};
+            [self emit:end];
             close(_socket);
             _socket=-1;
         }
@@ -60,8 +65,15 @@
         return;
     }
     _started=NSProcessInfo.processInfo.systemUptime;
-    [self emit:@{@"kind":@"start", @"schema":@"xr2-replaykit-pts-v1", @"uptime":@(_started),
-                 @"buffer_metadata":@"surface-clock-v1"}];
+    NSMutableDictionary *start=[@{@"kind":@"start", @"schema":@"xr2-replaykit-pts-v1", @"uptime":@(_started),
+                                   @"buffer_metadata":@"surface-clock-v1"} mutableCopy];
+    NSInteger delay=[_config[@"delayed_read_ms"] integerValue];
+    if (delay>=1 && delay<=10) {
+        _delayMs=delay;
+        start[@"delayed_read_schema"]=@"xr2-paired-buffer-read-v1";
+        start[@"delayed_read_ms"]=@(_delayMs);
+    }
+    [self emit:start];
     _limit=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_global_queue(QOS_CLASS_DEFAULT,0));
     dispatch_source_set_timer(_limit,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_SEC),DISPATCH_TIME_FOREVER,0);
     __weak SampleHandler *weakSelf=self;
@@ -81,6 +93,9 @@
 - (void)processSampleBuffer:(CMSampleBufferRef)sample withType:(RPSampleBufferType)type {
     if (type!=RPSampleBufferTypeVideo) return;
     double received=NSProcessInfo.processInfo.systemUptime;
+    double earlyBegin, earlyEnd;
+    NSUInteger sourceSeq;
+    NSNumber *rotation=(__bridge NSNumber *)CMGetAttachment(sample,(__bridge CFStringRef)RPVideoSampleOrientationKey,NULL);
     @synchronized(self) {
         if (_finished || received-_started>=60 || _socket<0) return;
         // iOS Local Network consent may delay the first packet. Reuse exactly the
@@ -89,8 +104,26 @@
             if (send(_socket,_startPacket.bytes,_startPacket.length,MSG_DONTWAIT)<0) _sendFailures++;
             _lastAnnouncement=received;
         }
-        NSNumber *rotation=(__bridge NSNumber *)CMGetAttachment(sample,(__bridge CFStringRef)RPVideoSampleOrientationKey,NULL);
-        [self emit:XR2VideoSample(sample,rotation,received)];
+        if (!_delayMs) {
+            [self emit:XR2VideoSample(sample,rotation,received)];
+            return;
+        }
+        sourceSeq=_seq;
+        earlyBegin=NSProcessInfo.processInfo.systemUptime;
+        NSDictionary *early=XR2VideoSample(sample,rotation,received);
+        earlyEnd=NSProcessInfo.processInfo.systemUptime;
+        [self emit:early];
+        _delayedAttempts++;
+    }
+    // The finish timer can run while this callback sleeps. The early datagram
+    // has already left; the second observation never consumes a main sequence.
+    NSDictionary *side=XR2DelayedRead(sample,rotation,received,earlyBegin,earlyEnd,_delayMs,_started+60.);
+    @synchronized(self) {
+        if (_finished || _socket<0 || NSProcessInfo.processInfo.systemUptime>=_started+60.) return;
+        NSData *packet=XR2PacketData(side,_config[@"key"],_stream,sourceSeq);
+        if (!packet.length || packet.length>=1472) _delayedEncodeFailures++;
+        else if (send(_socket,packet.bytes,packet.length,MSG_DONTWAIT)<0) _delayedSendFailures++;
+        else _delayedSent++;
     }
 }
 @end

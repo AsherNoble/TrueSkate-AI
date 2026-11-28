@@ -27,6 +27,17 @@ Use `--build-version 8` for the surface timing diagnostic. Its authenticated sta
 
 An IOSurface ID identifies a backing allocation. The seed can reveal a change to that allocation. Establishing when its image was displayed still requires the logged presentation markers. The end packet counts local encoding/size failures and socket send errors observed before ending. Receiver sequence gaps also include transit loss. Older streams omit the added fields. [Apple IOSurface reference](https://developer.apple.com/documentation/iosurface/iosurfaceref) · [Apple output PTS](https://developer.apple.com/documentation/coremedia/cmsamplebuffergetoutputpresentationtimestamp(_:))
 
+For the build-10 comparison, stage with `--build-version 10 --delayed-read-ms 10 --paced-markers`. Use the new signed config with the matching receiver. The build sends the original fingerprint first. It releases the pixel lock, sleeps until the target measured from callback entry, then reads the same sample buffer again. Its second read must begin at or after the target and finish within 12 ms of callback entry and before broadcast expiry. A late wakeup is recorded as missed. A read that started on time and finished late retains its pixels with an overrun status. ReplayKit delivers buffers sequentially, so the extra wait may change the callback cadence. Inspect the source PTS gaps for this run. [Apple sample buffer lifetime and delivery](https://developer.apple.com/documentation/replaykit/rpbroadcastsamplehandler/processsamplebuffer(_:with:))
+
+The authenticated start advertises the delayed-read target. Extra datagrams reuse the original UUID, callback sequence and raw source PTS. The receiver saves them in `broadcast/read-pairs.jsonl`, alongside the ordinary `samples.jsonl`. Each side record carries the actual beginning and end of both reads in phone uptime. Completed reads include the delayed surface ID, seeds and the complete grayscale fingerprint. The end record counts attempted, sent, failed and expired paired datagrams. Compare retained pairs with:
+
+```sh
+PYTHONPATH=src:scripts/ops "$PROJECT_PYTHON" -m xr2_timed_paths.replaykit.compare_reads \
+  --broadcast "$NEW_RUN/broadcast" --phone-log "$NEW_RUN/phone.jsonl"
+```
+
+The report binds the helper log to the stream, scores opening and closing using the logged Metal presentation time, and compares all original frames with the subset having on-time pairs. It exposes repeated, reversed and skipped marker IDs, unadjusted presentation-to-PTS differences, clock holdouts, source gaps and sender/receiver losses. Omit `--phone-log` to inspect transport and read timing when helper bookends are unavailable. This experiment produces timing diagnostics only.
+
 ## Run one measurement
 
 In a free booked slot, start unlocked in the saved Workshop scene. Use the private config from the installed build. The command opens the signed **Touch Timeline** app on XR2. Once the rig reports `waiting-for-operator-broadcast`, tap the circle below **Tap the circle, then Start Broadcast.** Confirm **Start Broadcast** on the iOS sheet. After an authenticated start, the rig opens the marker page inside the running picker app, then returns to Workshop for the game interval. The extension ignores audio and sends 18 marker intensities, a 20×32 grayscale grid and timing metadata to the registered local rig for at most 60 seconds. The UDP receiver checks the phone address, private token and broadcast UUID. It reports missing packets.

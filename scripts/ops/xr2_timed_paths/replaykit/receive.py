@@ -1,5 +1,6 @@
 """Receive a single bounded ReplayKit session from the registered phone on the rig LAN."""
 import argparse
+from contextlib import ExitStack
 import hmac
 import json
 import os
@@ -21,8 +22,13 @@ def receive(config, phone_ip, out, *, wait_seconds=90):
     stream = None
     deadline = time.monotonic() + wait_seconds
     count = 0
+    side_count = 0
+    side = None
+    delay = config.get('delayed_read_ms')
+    if delay is not None and (type(delay) is not int or not 1 <= delay <= 10):
+        raise ValueError('invalid configured delayed-read target')
     out.mkdir(parents=True,exist_ok=False)
-    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock, (out/'samples.jsonl').open('x') as log:
+    with ExitStack() as files, socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock, (out/'samples.jsonl').open('x') as log:
         sock.bind((config['receiver'],config['port']))
         while (remaining:=deadline-time.monotonic())>0 and count<5000:
             sock.settimeout(remaining)
@@ -45,18 +51,28 @@ def receive(config, phone_ip, out, *, wait_seconds=90):
                 if (msg.get('kind')!='start' or msg.get('sequence')!=0
                         or msg.get('schema')!='xr2-replaykit-pts-v1'):
                     continue
+                if delay is not None:
+                    if msg.get('delayed_read_ms')!=delay or msg.get('delayed_read_schema')!='xr2-paired-buffer-read-v1':
+                        continue
+                    side=files.enter_context((out/'read-pairs.jsonl').open('x'))
                 stream=uid
                 deadline=time.monotonic()+65
             elif msg.get('kind')=='start':
                 continue
             if uid!=stream:
                 continue
+            if msg.get('kind')=='delayed_read':
+                if side is not None and side_count<5000:
+                    side.write(json.dumps(msg,allow_nan=False)+'\n')
+                    side.flush()
+                    side_count+=1
+                continue
             log.write(json.dumps(msg,allow_nan=False)+'\n')
             log.flush()
             count+=1
             if msg.get('kind')=='end':
-                return dict(complete=True,packets=count)
-    return dict(complete=False,packets=count)
+                return dict(complete=True,packets=count,**({'read_pair_packets':side_count} if delay else {}))
+    return dict(complete=False,packets=count,**({'read_pair_packets':side_count} if delay else {}))
 
 
 if __name__=='__main__':
