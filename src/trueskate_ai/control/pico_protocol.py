@@ -138,12 +138,19 @@ def _uint(value, maximum, name):
         raise ProtocolError(f"invalid {name}")
 
 
+def _crc32c_byte(value):
+    for _ in range(8):
+        value = (value >> 1) ^ (0x82f63b78 if value & 1 else 0)
+    return value
+
+
+_CRC32C_TABLE = tuple(_crc32c_byte(value) for value in range(256))
+
+
 def crc32c(data: bytes) -> int:
     crc = 0xffffffff
     for byte in data:
-        crc ^= byte
-        for _ in range(8):
-            crc = (crc >> 1) ^ (0x82f63b78 if crc & 1 else 0)
+        crc = (crc >> 8) ^ _CRC32C_TABLE[(crc ^ byte) & 0xff]
     return crc ^ 0xffffffff
 
 

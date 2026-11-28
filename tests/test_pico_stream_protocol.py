@@ -74,10 +74,20 @@ def test_timed_motion_keeps_v1_control_envelope(cpp):
 
 
 def test_crc_table_matches_independent_bitwise_python_across_prefixes(cpp):
+    def bitwise_crc32c(raw):
+        crc = 0xffffffff
+        for byte in raw:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ (0x82f63b78 if crc & 1 else 0)
+        return crc ^ 0xffffffff
+
     data=bytes((i*37+(i>>8)*17)&255 for i in range(4096))
     lengths=[*range(257),511,1024,4096]
     native=subprocess.check_output([str(cpp),'crc-prefixes'],text=True).splitlines()
-    assert [int(value,16) for value in native]==[p.crc32c(data[:n]) for n in lengths]
+    expected = [bitwise_crc32c(data[:n]) for n in lengths]
+    assert [int(value,16) for value in native] == expected
+    assert [p.crc32c(data[:n]) for n in lengths] == expected
 
 
 def test_every_fragmentation_and_budget(cpp):
