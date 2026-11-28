@@ -23,7 +23,7 @@ def save_ready(path, value):
     os.replace(temp, path)
 
 
-async def observe(run, device_id_file, rules):
+async def observe(run, device_id_file, rules, *, game_first=False):
     from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService
     from pymobiledevice3.services.dvt.instruments.core_profile_session_tap import CoreProfileSessionTap
     from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
@@ -69,8 +69,8 @@ async def observe(run, device_id_file, rules):
                     tap._config['ur'] = 100
                     started = time.monotonic()
                     def ready(trace):
-                        if closed() or not trace.game_threads or not trace.helper_threads:
-                            raise RuntimeError('game and signed helper must already have live mapped threads')
+                        if closed() or not trace.game_threads or (not trace.helper_threads and not game_first):
+                            raise RuntimeError('expected foreground and background process mappings are missing')
                         save_ready(path.parent/'observer-ready.json',
                                    dict(recording_uuid=recording, trace_started_host_s=started))
                     async def stop():
@@ -97,6 +97,7 @@ async def observe(run, device_id_file, rules):
                             base.save(out, 'status.json', dict(recording_uuid=recording, host_start_monotonic_s=started,
                                 host_end_monotonic_s=time.monotonic(), host_wall_start_ns=wall,
                                 host_wall_end_ns=time.time_ns(), events=trace.kept, omitted_other_events=trace.omitted,
+                                game_first=game_first,
                                 kernel_loss_notices=trace.lost_records, game_threads=len(trace.game_threads),
                                 helper_threads=len(trace.helper_threads), bytes=raw.tell()))
                     after = await clock()
@@ -113,6 +114,7 @@ if __name__ == '__main__':
     parser.add_argument('run', type=Path)
     parser.add_argument('--device-id-file', type=Path, default=Path('/usr/local/libexec/trueskate/xr2.udid'))
     parser.add_argument('--rules', type=Path, default=base.RULES)
+    parser.add_argument('--game-first', action='store_true', help='start during game foreground; verify any unmapped helper from its own signed log')
     args = parser.parse_args()
     os.umask(0o077)
-    asyncio.run(observe(args.run, args.device_id_file, args.rules))
+    asyncio.run(observe(args.run, args.device_id_file, args.rules, game_first=args.game_first))

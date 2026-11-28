@@ -141,6 +141,7 @@ def decode(raw, codes, before, after):
     tick = before['numer'] / before['denom'] / 1e9
     counts = Counter()
     glass, presented, helper_presented, surfaces, composited, requests = [], [], [], {}, [], []
+    hid_payloads = {}
     layer_events = {'IOMFB_V2_SWAP_PROGRAM_RGBLAYER0': 'rgb0', 'IOMFB_V2_SWAP_PROGRAM_RGBLAYER1': 'rgb1',
                     'IOMFB_V2_SWAP_PROGRAM_YUVLAYER': 'yuv'}
     for stamp, a, b, c, d, thread, raw_id, _, _ in EVENT.iter_unpack(raw[start:]):
@@ -159,6 +160,10 @@ def decode(raw, codes, before, after):
         if name in ('IOMFB_V2_SWAP_ON_GLASS', 'IOMFB_V2_SWAP_REPEAT'):
             glass.append(dict(trace_ticks=stamp, payload_ticks=(c & 0xffffffff) << 32 | (d & 0xffffffff),
                               swap_id=a, repeat=name.endswith('_REPEAT')))
+        elif name == 'IOMFB_V2_SWAP_PROGRAM_EXT2':
+            hid = (b & 0xffffffff) << 32 | (c & 0xffffffff)
+            if hid:
+                hid_payloads.setdefault(a, set()).add(hid)
         elif name in layer_events:
             surfaces.setdefault(a, {}).setdefault(layer_events[name], set()).add(b)
         elif name == 'CA_METAL_PRESENT_REQUEST':
@@ -177,6 +182,10 @@ def decode(raw, codes, before, after):
         actual = surfaces.get(row['swap_id'], {})
         row['layers'] = {k: next(iter(ids)) for k, ids in actual.items() if len(ids) == 1}
         row['layer0_surface_id'] = row['layers'].get('rgb0')
+        hid = hid_payloads.get(row['swap_id'], set())
+        if len(hid) == 1:
+            row['hid_payload_ticks'] = next(iter(hid))
+            row['hid_to_on_glass_ms'] = (row['payload_ticks'] - row['hid_payload_ticks']) * tick * 1000
 
     # Pair reported drawable presentation to the independently timed kernel event. Reject
     # duplicated or ambiguous pairing. The payload can use a different (continuous) clock.

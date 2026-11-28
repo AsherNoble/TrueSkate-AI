@@ -121,3 +121,15 @@ def test_switch_handshake_atomic_and_uuid_bound(tmp_path):
     assert not path.with_suffix('.pending').exists()
     with pytest.raises(FileExistsError):
         save_ready(path, {'recording_uuid':'different'})
+
+
+def test_hid_latency_uses_payloads_from_same_physical_swap():
+    hid = 0x3180031c
+    stamps = dict(CODES)
+    stamps[hid] = 'IOMFB_V2_SWAP_PROGRAM_EXT2'
+    full = header() + record(2000000, hid, 4, 2, 500000) + record(3000000, ON_GLASS, 4, 0, 2, 1500000)
+    report = ev.decode(full, stamps, BEFORE, AFTER)
+    assert report['on_glass'][0]['hid_to_on_glass_ms'] == pytest.approx(1)
+    other = ev.decode(header() + record(2000000, hid, 7, 2, 500000) + record(3000000, ON_GLASS, 4, 0, 2, 1500000),
+                      stamps, BEFORE, AFTER)
+    assert 'hid_to_on_glass_ms' not in other['on_glass'][0]
