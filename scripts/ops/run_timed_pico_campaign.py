@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-from collect_timed_pico_capture import file_hash, load, save, verify_plan
+from collect_timed_pico_capture import cadence_options, capture_plan, file_hash, load, save, verify_plan
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 
 HERE = Path(__file__).resolve().parent
@@ -64,7 +64,13 @@ def register(out, entry, *, smoke):
     capture = load(out/'capture.json')
     if capture.get('status') != 'captured':
         raise ValueError('acquisition did not finish successfully')
-    if load(out/'plan.json') != load(Path(entry['plan'])):
+    cadence=capture.get('frame_witness_source')=='game-display-cadence'
+    original=Path(entry['plan'])
+    expected_plan=capture_plan(original,cadence=True) if cadence else load(original)
+    if cadence and expected_plan.get('timing_parent_sha256')==file_hash(original):
+        if file_hash(out/'source-plan.json')!=file_hash(original):
+            raise ValueError('cadence compact timing source differs from the campaign')
+    if load(out/'plan.json') != expected_plan:
         raise ValueError('saved plan differs from campaign source')
     scene = load(out/'scene.json')
     if scene['park']['park'] != entry['park'] or scene['deck']['id'] != (entry.get('deck') or 'unidentified'):
@@ -173,6 +179,11 @@ def run(args):
             raise RuntimeError(f'{rid} has partial capture evidence; recover exact UUID before continuing')
         if args.admission_only or count>=args.max_captures or time.monotonic()+65>deadline:
             return
+        prior=cadence_options(args)
+        if prior:
+            if entry['park']!='Workshop':
+                raise ValueError('display cadence requires a Workshop reference')
+            capture_plan(Path(entry['plan']),cadence=True)
         command=[sys.executable,str(HERE/'collect_timed_pico_capture.py'),'--plan',entry['plan'],
                  '--out',str(folder),'--park',entry['park'],'--park-reference',entry['park_reference'],
                  '--phone-ip',args.phone_ip,'--port',args.port,'--tunnel-python',args.tunnel_python,
@@ -182,6 +193,7 @@ def run(args):
         if args.rsd: command.extend(('--rsd',*args.rsd))
         if args.touch_anchors: command.append('--touch-anchors')
         if args.frame_witnesses: command.append('--frame-witnesses')
+        if prior: command.extend(('--display-cadence-qualification',str(prior.resolve())))
         if getattr(args,'replaykit_config',None):
             command.extend(('--replaykit-config',str(args.replaykit_config),
                             '--replaykit-qualification',str(args.replaykit_qualification),
@@ -221,10 +233,16 @@ def main():
                    help='tap Start Broadcast once on the verified selected XR2 Frame Witness sheet')
     p.add_argument('--operator-wait',default=90,type=operator_wait_seconds,help='seconds to wait for broadcast consent (1–1800)')
     p.add_argument('--replaykit-qualification',type=Path,help='raw prior moving ReplayKit diagnostic')
+    p.add_argument('--display-cadence-qualification',type=Path,
+                   help='verified rolling-reentry recording and compact stock native display timing')
     p.add_argument('--cleanup-python')
     p.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
     p.add_argument('--rsd',nargs=2)
     args=p.parse_args()
+    try:
+        cadence_options(args)
+    except ValueError as exc:
+        p.error(str(exc))
     if not args.admission_only and not all((args.phone_ip,args.port,args.tunnel_python)):
         p.error('physical capture requires a phone IP, Pico UART and tunnel Python')
     if (args.touch_anchors or args.frame_witnesses) and not args.marker_helper:

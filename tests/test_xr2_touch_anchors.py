@@ -56,7 +56,7 @@ def test_anchor_dispatch_retains_verified_pairing_and_refuses_existing_run(tmp_p
 
 
 @pytest.mark.parametrize('interrupted',[False,True])
-@pytest.mark.parametrize('mode',['none','screenshots','replaykit','short-broadcast','late-markers',
+@pytest.mark.parametrize('mode',['none','screenshots','cadence','replaykit','short-broadcast','late-markers',
                                  'missing-markers','missing-native-markers'])
 def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_outside_movie(
         tmp_path,monkeypatch,interrupted,mode):
@@ -67,7 +67,8 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
     from xr2_timed_paths.replaykit import live, marker_liveness, stock
     import uuid
     witnesses = mode=='screenshots'
-    broadcast = mode not in ('none','screenshots')
+    cadence_mode = mode=='cadence'
+    broadcast = mode not in ('none','screenshots','cadence')
     recording_id = str(uuid.uuid4())
     from xr2_timed_paths.frame_witness import capture as images, distributed
     out=tmp_path/'capture'
@@ -75,7 +76,7 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
     park=tmp_path/'park.png'
     park.write_bytes(b'park')
     plan=tmp_path/'plan.json'
-    plan.write_text(json.dumps(dict(duration_ms=52000,split='train',trajectory_version='test',
+    plan.write_text(json.dumps(dict(duration_ms=42000 if cadence_mode else 52000,split='train',trajectory_version='test',
                                     scheduled_training_intervals_ms=[[6700,22650],[29050,45000]])))
     args=SimpleNamespace(out=out,recover=False,plan=plan,pause_file=tmp_path/'PAUSE',phone_ip='phone',
                          park_reference=park,park='Workshop',deck_reference=None,deck=None,touch_anchors=True,
@@ -104,6 +105,24 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
     monkeypatch.setattr(cap,'board_probe',lambda args,stage:observed.append('board-'+stage) if broadcast else None)
     source_process = SimpleNamespace(poll=lambda:None)
     marker_proof = dict(run='bookends',marker_samples=[1,2,3,4])
+    if cadence_mode:
+        from xr2_timed_paths.frame_witness import cadence,stock_capture
+        args.display_cadence_qualification=tmp_path/'independent-rolling-diagnostic'
+        prior=dict(recording_uuid=str(uuid.uuid4()),hitches=2,matched_frames=675,display_sha256='a'*64)
+        monkeypatch.setattr(cadence,'qualify_diagnostic',lambda path:prior)
+        @contextmanager
+        def observe(args,rsd,event):
+            assert not recording[0] and steps==['before']
+            observed.append('trace')
+            try: yield source_process
+            finally: observed.append('end-trace')
+        monkeypatch.setattr(stock_capture,'observer',observe)
+        def prelude(args,phone,marks,rec,proc,latest,stop,expired,event):
+            assert recording[0] and steps==['before','record'] and proc is source_process
+            assert stop-latest==46.0
+            observed.append('unlabelled-push')
+            marks.prepare()
+        monkeypatch.setattr(stock_capture,'prepare_reentry',prelude)
     if broadcast:
         prior = dict(recording_uuid=str(uuid.uuid4()),stream=str(uuid.uuid4()),moving_transitions=10,supported_spans=9)
         monkeypatch.setattr(stock,'qualify_diagnostic',lambda path:prior)
@@ -178,13 +197,13 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
             steps.append('stop')
     monkeypatch.setattr(cap,'recorder_deadline',stop)
     def player(*a,expected_boot,witness_worker=None,after_disarm=None,broadcast_receiver=None):
-        assert broadcast_receiver is (source_process if broadcast else None)
+        assert broadcast_receiver is (source_process if broadcast or cadence_mode else None)
         assert recording[0] and expected_boot==391
         assert witness_worker==('worker' if witnesses else None)
         steps.append('stock')
         if interrupted:
             raise RuntimeError('stock guard stopped')
-        if witnesses or broadcast:
+        if witnesses or broadcast or cadence_mode:
             after_disarm()
             assert not recording[0]
             observed.append('serializing-ledger')
@@ -195,7 +214,7 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         launched=True
         def __init__(self,*a):pass
         def foreground(self):return cap.GAME
-        def prepare(self):assert not broadcast and not recording[0]
+        def prepare(self):assert not broadcast and recording[0] is cadence_mode
         def prepare_broadcast(self):
             assert broadcast and not recording[0]
             observed.append('prepare-broadcast')
@@ -239,20 +258,24 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
             cap.run_capture(args,('target','port'),lambda *a,**k:None)
         assert steps==['before','record','stock','stop','export']
         assert not (out/'touch-anchors.json').exists()
-        assert observed==(['route','opening','game','end-game'] if witnesses else
+        assert observed==(['trace','unlabelled-push','end-trace'] if cadence_mode else ['route','opening','game','end-game'] if witnesses else
                           after_start+['board-postflight','end-source'] if broadcast else [])
     else:
         result=cap.run_capture(args,('target','port'),lambda *a,**k:None)
         assert result['status']=='captured' and result['touch_anchors']
         assert result['frame_witnesses'] is witnesses
         assert steps==['before','record','stock','stop','after','export']
-        assert observed==(['route','opening','game','end-game','closing','serializing-ledger']
+        assert observed==(['trace','unlabelled-push','serializing-ledger','end-trace'] if cadence_mode else ['route','opening','game','end-game','closing','serializing-ledger']
                           if witnesses else after_start+['serializing-ledger','board-postflight','end-source']
                           if broadcast else [])
         assert cap.load(out/'touch-anchors.json')['recording_uuid']==recording_id
         if broadcast:
             assert result['frame_witness_source']==stock.SOURCE
             assert cap.load(out/stock.MANIFEST)['moving_diagnostic']==prior
+        if cadence_mode:
+            assert result['frame_witness_source']==cadence.SOURCE
+            assert cap.load(out/cadence.MANIFEST)==dict(schema=cadence.SCHEMA,run='bookends',
+                recording_uuid=recording_id,moving_diagnostic=prior,prelude='cadence-prelude')
 
 
 def test_helper_anchor_reuses_owner_session_and_standalone_can_start_one():

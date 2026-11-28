@@ -50,6 +50,25 @@ def file_hash(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def capture_plan(path, *, cadence=False):
+    plan=load(path)
+    verify_plan(plan)
+    if cadence and plan['duration_ms']==sched.DURATION_MS:
+        from compact_timed_pico_plan import compact_plan
+        plan=compact_plan(plan)
+        plan['timing_parent_sha256']=file_hash(path)
+        plan['scheduled_training_intervals_ms']=[list(span) for span in plan['scheduled_training_intervals_ms']]
+    return plan
+
+
+def cadence_options(args):
+    prior=getattr(args,'display_cadence_qualification',None)
+    if prior and (getattr(args,'recover',False) or getattr(args,'replaykit_config',None)
+                  or getattr(args,'frame_witnesses',False) or not args.touch_anchors or not args.marker_helper):
+        raise ValueError('stock display cadence requires its own raw qualification, touch anchors and marker helper')
+    return prior
+
+
 def verify_plan(plan):
     profile = plan.get('timing_profile')
     duration_ms = sched.COMPACT_DURATION_MS if profile == sched.COMPACT_PROFILE else sched.DURATION_MS
@@ -322,7 +341,7 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
         while not done.wait(.5):
             try:
                 if broadcast_receiver is not None and broadcast_receiver.poll() is not None:
-                    raise RuntimeError('ReplayKit source stopped during motion')
+                    raise RuntimeError('live frame witness stopped during motion')
                 if witness_worker and witness_worker[0].exitcode not in (None, 0):
                     raise RuntimeError('game screenshot process failed')
                 if not args.pause_file.exists() and http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] == GAME:
@@ -386,8 +405,15 @@ def _run_capture(args, rsd, event, resources):
                 raise ValueError('cannot identify a unique attachment from the interrupted start')
             save(out/'recording.json',dict(uuid=expected,reconciled=True))
         return finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
-    plan = load(args.plan)
-    verify_plan(plan)
+    prior_cadence=cadence_options(args)
+    plan=capture_plan(args.plan,cadence=bool(prior_cadence))
+    if prior_cadence:
+        from xr2_timed_paths.frame_witness import cadence, stock_capture
+        if args.park!='Workshop' or not args.park_reference.is_file():
+            raise ValueError('stock display cadence needs the verified Workshop prelude reference')
+        qualification=cadence.qualify_diagnostic(prior_cadence)
+        if plan.get('timing_parent_sha256')==file_hash(args.plan):
+            shutil.copyfile(args.plan,out/'source-plan.json')
     if args.pause_file.exists():
         raise RuntimeError('pause file is set')
     want_witnesses = getattr(args, 'frame_witnesses', False)
@@ -450,6 +476,12 @@ def _run_capture(args, rsd, event, resources):
         if marks.foreground() != GAME:
             marks.activate(GAME)
         broadcast_receiver, broadcast_start = resources.enter_context(stock_broadcast(args,phone,marks,event,session))
+    display_process=None
+    if prior_cadence:
+        if marks.foreground()!=GAME:
+            marks.activate(GAME)
+        display_stack=resources.enter_context(ExitStack())
+        display_process=display_stack.enter_context(stock_capture.observer(args,rsd,event))
     recording = None
     try:
         if marks:
@@ -463,7 +495,7 @@ def _run_capture(args, rsd, event, resources):
                 raise RuntimeError('insufficient time left in the one-minute ReplayKit stream before marker check')
             proof = wait_for_live_markers(out,marks.run,broadcast_receiver,args.pause_file,min(now+3,source_limit))
             save(out/'live-source-markers.json',proof)
-        elif marks:
+        elif marks and not prior_cadence:
             marks.prepare()
         start = time.monotonic()
         if replaykit and start > latest_start:
@@ -480,6 +512,11 @@ def _run_capture(args, rsd, event, resources):
             expired = recorder.enter_context(recorder_deadline(out,phone,stop_deadline,event))
             if recording.get('recovered_start') or args.pause_file.exists():
                 raise RuntimeError('reconciled start or operator pause; no dispatch')
+            if prior_cadence:
+                if uuid.UUID(qualification['recording_uuid'])==uuid.UUID(recording['uuid']):
+                    raise ValueError('stock cadence qualification reused its recording identity')
+                stock_capture.prepare_reentry(args,phone,marks,recording,display_process,
+                                              latest_dispatch,stop_deadline,expired,event)
             if replaykit:
                 proof = wait_for_live_markers(out,marks.run,broadcast_receiver,args.pause_file,
                                               min(latest_dispatch,time.monotonic()+3))
@@ -487,6 +524,8 @@ def _run_capture(args, rsd, event, resources):
             shots = Witnesses(out,recording['uuid'],marks.run) if want_witnesses else None
             if marks:
                 event('opening-marker-started')
+                if prior_cadence:
+                    event('game-reentry-begin',recording_uuid=recording['uuid'])
                 if shots:
                     def opening_shots():
                         remaining = latest_dispatch - time.monotonic()
@@ -497,6 +536,8 @@ def _run_capture(args, rsd, event, resources):
                 else:
                     marks.opening()
                 event('game-activation-settled')
+                if prior_cadence:
+                    event('game-reentry-foreground',recording_uuid=recording['uuid'])
                 verified['before_dispatch'] = verify_dispatched_scene(args,phone,latest_dispatch,event)
                 save(out/'scene.json',verified)
             if http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME:
@@ -506,8 +547,10 @@ def _run_capture(args, rsd, event, resources):
                 raise RuntimeError('insufficient native-recording budget for this complete plan')
             if args.pause_file.exists() or (replaykit and broadcast_receiver.poll() is not None):
                 raise RuntimeError('operator pause or broadcast ended before dispatch')
+            if display_process is not None and display_process.poll() is not None:
+                raise RuntimeError('display observer retired before Pico dispatch')
             event('player-started',remaining_s=stop_deadline-time.monotonic(),reserved_s=reserved_seconds)
-            if shots or replaykit:
+            if shots or replaykit or prior_cadence:
                 with ExitStack() as gameplay:
                     worker = (gameplay.enter_context(during_playback(
                         shots,phone,plan['scheduled_training_intervals_ms'],args.pause_file)) if shots else None)
@@ -518,6 +561,8 @@ def _run_capture(args, rsd, event, resources):
                         gameplay.close()
                         if expired.is_set() or args.pause_file.exists():
                             raise RuntimeError('recording stopped or paused before closing witness')
+                        if display_process is not None and display_process.poll() is not None:
+                            raise RuntimeError('display observer retired before board disarm')
                         marks.closing()
                         remaining = stop_deadline - time.monotonic()
                         if remaining <= 0 or expired.is_set() or args.pause_file.exists():
@@ -533,7 +578,7 @@ def _run_capture(args, rsd, event, resources):
                             save(out/'screenshot-call-widths.json',shots.timing(5000))
                     run_player(args,plan,phone,expired,expected_boot=boot,
                                witness_worker=worker,after_disarm=close_after_disarm,
-                               broadcast_receiver=broadcast_receiver)
+                               broadcast_receiver=broadcast_receiver or display_process)
             else:
                 run_player(args,plan,phone,expired,expected_boot=boot)
                 if marks:
@@ -542,6 +587,8 @@ def _run_capture(args, rsd, event, resources):
             event('player-finished',remaining_s=stop_deadline-time.monotonic())
             if expired.is_set():
                 raise RuntimeError('recording budget reached before completion')
+        if display_process is not None:
+            display_stack.close()
     finally:
         try:
             if recording:
@@ -574,6 +621,10 @@ def _run_capture(args, rsd, event, resources):
     shot.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
     verify_gameplay(shot)
     metadata = {}
+    if prior_cadence:
+        save(out/cadence.MANIFEST,dict(schema='xr2-stock-display-cadence-v1',run=marks.run,
+             recording_uuid=recording['uuid'],moving_diagnostic=qualification,prelude='cadence-prelude'))
+        metadata['frame_witness_source']=cadence.SOURCE
     if replaykit:
         # The operator can safely open Control Center only after the touch-anchor runs.
         event('bookends-complete-stop-broadcast')
@@ -611,6 +662,8 @@ def main():
                         help='tap Start Broadcast once on the verified selected XR2 Frame Witness sheet')
     parser.add_argument('--operator-wait',type=operator_wait_seconds,default=90,help='seconds to wait for broadcast consent (1–1800)')
     parser.add_argument('--replaykit-qualification',type=Path,help='raw completed separate same-device moving ReplayKit diagnostic')
+    parser.add_argument('--display-cadence-qualification',type=Path,
+                        help='independently verified rolling-reentry recording for stock native display timing')
     parser.add_argument('--marker-helper',help='signed Metal timeline helper for same-recording bookends')
     parser.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
     parser.add_argument('--park',default='Workshop')
@@ -620,6 +673,10 @@ def main():
     parser.add_argument('--pause-file',type=Path)
     parser.add_argument('--ffprobe',default=shutil.which('ffprobe') or '/usr/local/bin/ffprobe')
     args = parser.parse_args()
+    try:
+        cadence_options(args)
+    except ValueError as exc:
+        parser.error(str(exc))
     os.umask(0o077)
     if args.recover and not args.out.is_dir():
         parser.error('--recover needs an existing run')
