@@ -163,8 +163,8 @@ def test_helper_or_missing_game_evidence_never_publishes_training_labels(tmp_pat
     with pytest.raises(ValueError): export.verify_export(p)
 
 
-@pytest.mark.parametrize('with_extra_receiver',[False,True])
-def test_export_binding_retry_and_recompute(tmp_path,monkeypatch,with_extra_receiver):
+@pytest.mark.parametrize(('with_extra_receiver','anchors'),[(False,False),(True,False),(True,True)])
+def test_export_binding_retry_and_recompute(tmp_path,monkeypatch,with_extra_receiver,anchors):
     game=tmp_path/'game'
     game.mkdir()
     receiver=tmp_path/'receiver'
@@ -197,8 +197,26 @@ def test_export_binding_retry_and_recompute(tmp_path,monkeypatch,with_extra_rece
     monkeypatch.setattr(export,'usb_exchanges',lambda *a:[])
     monkeypatch.setattr(export,'phone_exchanges',lambda *a:[])
     monkeypatch.setattr(export,'fit',lambda *a: Clock())
-    monkeypatch.setattr(export,'receiver_capabilities',lambda *a:{
-        (0,):dict(ok=True,max_speed={'0':20},time_us=[-10,10],position_error=.0002)})
+    motion={'0':dict(max_speed=20.,worst_residual_us=90)}
+    def capabilities(*args,direct=False):
+        profile=dict(ok=True,max_speed={'0':20},time_us=[-300,300],position_error=.0002)
+        if direct:
+            profile['direct_motion']=motion
+        return {(0,):profile}
+    monkeypatch.setattr(export,'receiver_capabilities',capabilities)
+    if anchors:
+        from xr2_timed_paths import direct_touch_clock
+        write('capture.json',dict(status='captured',touch_anchors=True))
+        missing=export.publish(game,receiver,5000,.02)
+        assert missing['status']=='withheld' and 'touch-anchors.json' in missing['reason']
+        write('touch-anchors.json',{})
+        write('recording.json',{'uuid':'same-capture'})
+        clock=dict(board_origin_s=1.,phone_sample_origin_s=1.0002,slope=1.,supported_board_s=[.8,1.3],
+                   worst_absolute_ms=.021,anchor_residuals_ms=[0.,0.,.03,-.01])
+        monkeypatch.setattr(direct_touch_clock,'score_stock_brackets',lambda folder:clock)
+        for part in ('anchors-before','anchors-after'):
+            import shutil
+            shutil.copytree(receiver,game/part)
     additional=[]
     if with_extra_receiver:
         import shutil
@@ -210,6 +228,26 @@ def test_export_binding_retry_and_recompute(tmp_path,monkeypatch,with_extra_rece
     assert verified['contacts'][0]['lift_xy']==[.41,.51]
     assert verified['source']['clock_evidence_sha256']==ac.digest(game/'clock-evidence.json')
     assert export.publish(game,receiver,5000,.02,additional)==passed
+    if anchors:
+        row=verified['contacts'][0]
+        expected=export.source_contacts(ledger,plan)[0]['path'][0][1]+200
+        # Stock tap residual (30 us) + held-out receiver movement (90 us) + frame (20 us).
+        assert row['down_us']==expected
+        assert expected-141 <= row['down_interval_us'][0] <= expected-140
+        assert expected+140 <= row['down_interval_us'][1] <= expected+141
+        assert 'same-boot' in verified['source']['sample_clock']
+        clock['phone_sample_origin_s']+=.1
+        with pytest.raises(ValueError,match='reproduce'):
+            export.verify_export(game)
+        clock['phone_sample_origin_s']=1.0002
+        motion['0']['max_speed']=0
+        report,refused=export.compute(game,receiver,additional_receivers=additional)
+        assert refused is None and 'at this speed' in report['refused'][0]['reason']
+        motion['0']['max_speed']=20.
+        (game/'anchors-after/clock-postflight.bin').write_bytes(b'changed anchor bytes')
+        with pytest.raises(ValueError,match='reproduce'):
+            export.verify_export(game)
+        return
     changed=additional[0] if additional else receiver
     (changed/'phone.jsonl').write_bytes(b'changed helper observations')
     with pytest.raises(ValueError,match='reproduce'):

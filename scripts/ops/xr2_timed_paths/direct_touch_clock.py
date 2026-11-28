@@ -16,7 +16,7 @@ from .clock_envelope import read_lines, usb_exchanges
 from .export_game_labels import source_contacts
 
 
-def match_contacts(folder):
+def match_contacts(folder, *, require_complete=False):
     plan = load(folder / 'plan.json')
     if plan.get('target') != 'standalone-touch-receiver':
         raise ValueError('expected a signed-helper timed capture')
@@ -24,6 +24,9 @@ def match_contacts(folder):
     checked = analyze_trace(folder)
     if not checked['usb_matches_schedule']:
         raise ValueError('scheduled path differs from USB reports')
+    if require_complete and not (checked['raw_lifts_match'] and checked['phone_endpoints_within_tolerance']
+                                 and checked['all_usb_positions_resolved']):
+        raise ValueError('signed-helper anchor endpoints, USB lifts or received samples failed')
     observations = {r['id']: r for r in checked['observations']}
     if plan.get('version') == 1 and 'scheduled_knots' in plan and 'trajectory_version' not in ledger['summary']:
         # This archived 60 Hz schedule predates raw lift reporting. The analysis
@@ -66,9 +69,18 @@ def match_contacts(folder):
     return matched, dict(excluded)
 
 
-def score(contacts):
+def score(contacts, *, allow_insufficient=False):
+    ids = set()
+    for gid, _, pairs in contacts:
+        if (gid in ids or pairs.ndim != 2 or pairs.shape[1] != 2 or len(pairs) < 2
+                or not np.isfinite(pairs).all() or (np.diff(pairs[:, 0]) <= 0).any()
+                or pairs[0, 1] >= pairs[-1, 1]):
+            raise ValueError('invalid matched contact identity or timestamps')
+        ids.add(gid)
     solos = sorted(((p[0, 0], gid, p) for gid, solo, p in contacts if solo), key=lambda row: row[0])
     if len(solos) < 2:
+        if allow_insufficient:
+            return None
         raise ValueError('need two distinct isolated bracketing contacts')
     _, first_id, first = solos[0]
     _, last_id, last = solos[-1]
@@ -92,6 +104,8 @@ def score(contacts):
         rows.append(dict(gesture=gid, solo=solo, samples=len(error), down_ms=error[0], lift_ms=error[-1],
                          worst_absolute_ms=float(np.max(abs(error)))))
     if not rows:
+        if allow_insufficient:
+            return None
         raise ValueError('no complete matched gesture between the held-out boundaries')
     absolute = np.abs(residuals)
     return dict(anchors=[first_id, last_id], anchor_span_s=float(x[-1]),
@@ -122,9 +136,10 @@ def score_stock_brackets(folder):
     usb_exchanges(paths, expected_boot=boot)
     groups = []
     for part in (before, after):
-        if load(part / 'plan.json') != build() or load(part / 'player.json')['board_boot_challenge'] != boot:
+        if (load(part / 'plan.json') != build() or load(part / 'player.json')['board_boot_challenge'] != boot
+                or load(part / 'receipts.json')['summary'].get('board_boot_challenge') != boot):
             raise ValueError('helper schedule or board identity differs')
-        matched, excluded = match_contacts(part)
+        matched, excluded = match_contacts(part, require_complete=True)
         if excluded or len(matched) != 4 or any(not solo for _, solo, _ in matched):
             raise ValueError('anchors did not deliver four isolated contacts')
         groups.append({gid: pairs for gid, _, pairs in matched})
@@ -135,14 +150,21 @@ def score_stock_brackets(folder):
     start = min(c['path'][0][1] for c in actual) / 1e6
     end = max(c['lift'][1] for c in actual) / 1e6
     old, new = groups
-    if not (old[4][-1, 0] < start < end < new[1][0, 0] and old[4][-1, 1] < new[1][0, 1]):
+    if any(set(group) != {1, 2, 3, 4} for group in groups):
+        raise ValueError('unexpected helper tap identity')
+    lo, hi = old[4][-1, 0], new[1][0, 0]
+    if not (lo < start < end < hi and old[4][-1, 1] < new[1][0, 1]):
         raise ValueError('stock contacts fall outside the bracketing clock measurements')
     # The two outer contacts (one per side) are the only fitted press/lifts.
     # The other six taps, including both moving-finger tracks, stay independent.
     contacts = [(f'{stage}-{gid}', True, pairs) for stage, group in zip(('before', 'after'), groups)
                 for gid, pairs in group.items()]
+    fitted = score(contacts)
+    if fitted['anchors'] != ['before-1', 'after-4'] or fitted['withheld_gestures'] != 6:
+        raise ValueError('six independent bracketing helper taps were not verified')
     return dict(schema='xr2-stock-touch-clock-diagnostic-v1', recording_uuid=link['recording_uuid'],
-                board_start_s=start, board_end_s=end, target='estimated UIKit sample time', **score(contacts))
+                supported_board_s=[lo, hi], board_start_s=start, board_end_s=end,
+                target='estimated UIKit sample time', **fitted)
 
 
 if __name__ == '__main__':

@@ -3,8 +3,9 @@
 Run with the project environment: python -m xr2_timed_paths.export_game_labels
 CAPTURE --receiver CALIBRATED_HELPER_DIR (PYTHONPATH=src:scripts/ops).
 Repeat --receiver to include other qualifications of the same receiver setup.
-The receiver reference is used to test which concurrent contact layouts the
-phone has reproduced and to bound USB-to-sample timing. It cannot date a movie.
+The receiver reference measures qualified motion and USB-to-sample residuals.
+When present, same-boot helper taps supply the stock run's sample-time estimate.
+Both routes require independent in-game frame timing.
 """
 import argparse
 import fcntl
@@ -38,7 +39,7 @@ def connected(rows):
     return sets
 
 
-def receiver_capabilities(folder):
+def receiver_capabilities(folder, *, direct=False):
     plan=load(folder/'plan.json')
     if plan.get('target')!='standalone-touch-receiver':
         raise ValueError('receiver qualification must come from the signed native helper')
@@ -53,6 +54,8 @@ def receiver_capabilities(folder):
     bclock=fit(usb_exchanges([folder/'clock-preflight.json',folder/'clock-postflight.json']))
     groups=connected([(g['finger'],g['onset_ms'],g['onset_ms']+g['times_ms'][-1]) for g in gestures])
     profiles={}
+    matched=[]
+    measurements={}
     for group in groups:
         layout=tuple(sorted({gestures[i]['finger'] for i in group}))
         rows=[by_id[gestures[i]['gesture_id']] for i in group]
@@ -80,9 +83,27 @@ def receiver_capabilities(folder):
                 bounds.append(delta_ms(pclock,bclock,stamp,t))
             f=str(c['finger'])
             target['max_speed'][f]=max(target['max_speed'].get(f,0),path_speed(c['path']))
+            if direct:
+                pairs=[(s[1]/1e6, stamp) for s,(stamp,_) in zip(c['path'],observed,strict=True)]
+                pairs.append((c['lift'][1]/1e6,phone[row['phone_id']][-1]['sample_uptime_s']))
+                solo=all(other is c or other['lift'][1]<c['path'][0][1] or other['path'][0][1]>c['lift'][1]
+                         for other in actual.values())
+                matched.append((row['id'],solo,np.asarray(pairs)))
+                measurements[row['id']]=(layout,f,path_speed(c['path']))
         target['time_us'][0]=min(target['time_us'][0],math.floor(min(b[0] for b in bounds)*1000))
         target['time_us'][1]=max(target['time_us'][1],math.ceil(max(b[1] for b in bounds)*1000))
         target['position_error']=max(target['position_error'],max(r['max_phone_to_nearest_usb_xy'] for r in rows))
+    if direct:
+        from .direct_touch_clock import score
+        checked=score(matched,allow_insufficient=True)
+        # Only trajectories withheld from the receiver clock fit qualify the
+        # timing of moving samples. Two tap anchors alone cannot qualify a flick.
+        for row in checked['gestures'] if checked else ():
+            layout,track,speed=measurements[row['gesture']]
+            measured=profiles[layout].setdefault('direct_motion',{})
+            bound=measured.setdefault(track,dict(max_speed=0.,worst_residual_us=0))
+            bound['max_speed']=max(bound['max_speed'],speed)
+            bound['worst_residual_us']=max(bound['worst_residual_us'],math.ceil(row['worst_absolute_ms']*1000))
     return profiles
 
 
@@ -142,6 +163,17 @@ def map_usb(us,board,phone,model):
                        for t in (a,b)])*1e6
 
 
+def sample_bounds(us,clock,model,residual_us):
+    board_s=us/1e6
+    lo,hi=clock['supported_board_s']
+    if not lo<=board_s<=hi:
+        raise ValueError('USB sample outside same-boot touch anchors')
+    sample_s=clock['phone_sample_origin_s']+(board_s-clock['board_origin_s'])*clock['slope']
+    rate=model['phone_seconds_per_video_second']
+    centre=1e6*(model['native_origin_s']+(sample_s-model['phone_origin_s'])/rate)
+    return centre+np.array([-residual_us,residual_us])/rate
+
+
 def subtract(intervals,holes):
     for lo,hi in sorted(holes):
         remaining=[]
@@ -166,7 +198,7 @@ def merge(intervals):
     return result
 
 
-def project(actual,witness,board,phone,profiles,pts,max_time_us,max_xy,training_board_intervals):
+def project(actual,witness,board,phone,profiles,pts,max_time_us,max_xy,training_board_intervals,touch_clock=None):
     model=witness['marker_fit']
     pts=np.rint(np.asarray(pts)*1e6).astype(np.int64)
     regions=[(math.ceil(r['native_start_s']*1e6),math.floor(r['native_end_s']*1e6),r['presentation_bound_s']*1e6)
@@ -175,6 +207,17 @@ def project(actual,witness,board,phone,profiles,pts,max_time_us,max_xy,training_
     # that every possible input was recorded there, even if the picture is static.
     windows=[(math.ceil(map_usb(lo,board,phone,model)[1]),math.floor(map_usb(hi,board,phone,model)[0]))
              for lo,hi in training_board_intervals]
+    if touch_clock is not None:
+        # Restrict both ends of advertised input coverage. The transfer error
+        # is empirical and includes both stock taps and independent moving paths.
+        stock_error=math.ceil(1000*max(touch_clock['worst_absolute_ms'],
+                                       *map(abs,touch_clock['anchor_residuals_ms'])))
+        movement_error=max((m['worst_residual_us'] for p in profiles.values()
+                            for m in p.get('direct_motion',{}).values()),default=0)
+        margin=stock_error+movement_error+max(e for _,_,e in regions)
+        windows=[(max(a,math.ceil(sample_bounds(lo,touch_clock,model,margin)[1])),
+                  min(b,math.floor(sample_bounds(hi,touch_clock,model,margin)[0])))
+                 for (a,b),(lo,hi) in zip(windows,training_board_intervals,strict=True)]
     supported=merge([[max(a,lo),min(b,hi)] for a,b,_ in regions for lo,hi in windows])
     groups=connected([(a['finger'],a['path'][0][1],a['lift'][1]) for a in actual])
     holes,calibration,labels,refused=[],[],[],[]
@@ -184,14 +227,29 @@ def project(actual,witness,board,phone,profiles,pts,max_time_us,max_xy,training_
         for i in group:
             c=actual[i]
             samples=c['path']
-            bounds=np.asarray([map_usb(s[1],board,phone,model) for s in samples+[c['lift']]])
-            centre=np.rint(bounds.mean(axis=1)).astype(np.int64)
-            flag=c['gesture']['purpose']
-            relevant=[(a,b,e) for a,b,e in regions if a<=bounds[-1,1] and b>=bounds[0,0]]
-            margin=max([e for _,_,e in relevant]+[model['all_unique_max_absolute_ms']*1000])
+            stamps=[s[1] for s in samples+[c['lift']]]
+            bounds=np.asarray([map_usb(t,board,phone,model) for t in stamps])
             delay=profile['time_us'] if profile and profile['ok'] else [-max_time_us,max_time_us]
-            lower=np.floor(bounds[:,0]+delay[0]/model['phone_seconds_per_video_second']-margin).astype(np.int64)
-            upper=np.ceil(bounds[:,1]+delay[1]/model['phone_seconds_per_video_second']+margin).astype(np.int64)
+            rate=model['phone_seconds_per_video_second']
+            envelope=bounds+np.asarray(delay)/rate
+            centre=np.rint(bounds.mean(axis=1)).astype(np.int64)
+            direct_motion=(profile or {}).get('direct_motion',{}).get(str(c['finger']))
+            direct_supported=direct_motion is not None and path_speed(samples)<=direct_motion['max_speed']*1.001
+            if touch_clock is not None and direct_supported and profile['ok']:
+                error=stock_error+direct_motion['worst_residual_us']
+                estimated=np.asarray([sample_bounds(t,touch_clock,model,error) for t in stamps])
+                if np.any((estimated[:,0]>envelope[:,1]) | (estimated[:,1]<envelope[:,0])):
+                    raise ValueError('same-boot sample estimate contradicts independent clock exchanges and receiver bounds')
+                envelope=estimated
+                centre=np.rint(estimated.mean(axis=1)).astype(np.int64)
+            flag=c['gesture']['purpose']
+            region_bounds=bounds if touch_clock is None else envelope
+            relevant=[(a,b,e) for a,b,e in regions if a<=region_bounds[-1,1] and b>=region_bounds[0,0]]
+            margin=max([e for _,_,e in relevant]+[model['all_unique_max_absolute_ms']*1000])
+            if touch_clock is not None:
+                margin/=rate
+            lower=np.floor(envelope[:,0]-margin).astype(np.int64)
+            upper=np.ceil(envelope[:,1]+margin).astype(np.int64)
             window=[int(lower[0]),int(upper[-1])]
             reason=None
             if flag!='training':
@@ -201,6 +259,8 @@ def project(actual,witness,board,phone,profiles,pts,max_time_us,max_xy,training_
                 reason='unqualified contact combination'
             elif path_speed(samples)>profile['max_speed'].get(str(c['finger']),0)*1.001:
                 reason='motion exceeds speed qualified on this track'
+            elif touch_clock is not None and not direct_supported:
+                reason='no independently checked sample clock at this speed and contact layout'
             elif not any(a<=window[0] and b>=window[1] for a,b in supported):
                 reason='contact exceeds witnessed game region'
             elif np.max(np.maximum(centre-lower,upper-centre))>max_time_us:
@@ -247,6 +307,13 @@ def combine_profiles(captures):
             profile['position_error']=max(profile['position_error'],observed['position_error'])
             for track,speed in observed['max_speed'].items():
                 profile['max_speed'][track]=max(profile['max_speed'].get(track,0),speed)
+            for track,values in observed.get('direct_motion',{}).items():
+                by_track=profile.setdefault('direct_motion',{})
+                if track in by_track:
+                    previous=by_track[track]
+                    by_track[track]={key:max(v,previous[key]) for key,v in values.items()}
+                else:
+                    by_track[track]=dict(values)
     return combined
 
 
@@ -262,7 +329,8 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=())
     if plan.get('schema')!=SCHEDULE or plan.get('target')=='standalone-touch-receiver':
         return proof|dict(reason='receiver or non-training recording'),None
     try:
-        if load(folder/'capture.json').get('status')!='captured':
+        capture=load(folder/'capture.json')
+        if capture.get('status')!='captured':
             raise ValueError('game capture is incomplete')
         scene=load(folder/'scene.json')
         if not (folder/'frame-witnesses.json').exists():
@@ -273,7 +341,18 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=())
         phone=fit(phone_exchanges(folder/'phone-clock.jsonl'))
         if any(c.metrics['heldout_centerline_max_violation_ms']>.01 for c in (board,phone)):
             raise ValueError('independent clock exchange holdouts failed')
-        capabilities=combine_profiles(receiver_capabilities(path) for path in (receiver,*additional_receivers))
+        clock_files=('phone-clock.jsonl','clock-preflight.json','clock-preflight.bin','clock-postflight.json','clock-postflight.bin')
+        receiver_files=(*clock_files,'plan.json','player.json','receipts.json','phone.jsonl')
+        touch_clock=None
+        if capture.get('touch_anchors') or any((folder/p).exists() for p in ('touch-anchors.json','anchors-before','anchors-after')):
+            from .direct_touch_clock import score_stock_brackets
+            touch_clock=score_stock_brackets(folder)
+            proof['touch_clock']=touch_clock
+            files=['touch-anchors.json','recording.json','capture.json']
+            files.extend(f'{part}/{name}' for part in ('anchors-before','anchors-after') for name in receiver_files)
+            proof['touch_anchor_raw_sha256']={name:digest(folder/name) for name in files}
+        capabilities=combine_profiles(receiver_capabilities(path,direct=True) if touch_clock is not None else
+                                      receiver_capabilities(path) for path in (receiver,*additional_receivers))
         ledger=load(folder/'receipts.json')
         actual=source_contacts(ledger,plan)
         summary=ledger['summary']
@@ -284,10 +363,8 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=())
         if not spans or any(lo>=hi for lo,hi in spans):
             raise ValueError('no supported training span inside successful USB delivery')
         intervals,cal,rows,refused=project(actual,witness,board,phone,capabilities,load(folder/'native_pts.json'),
-                                            max_time_us,max_xy,spans)
-        clock_files=('phone-clock.jsonl','clock-preflight.json','clock-preflight.bin','clock-postflight.json','clock-postflight.bin')
+                                            max_time_us,max_xy,spans,touch_clock)
         proof['raw_clock_sha256']={name:digest(folder/name) for name in (*clock_files,'plan.json','marker-bookends.json','native_pts.json')}
-        receiver_files=(*clock_files,'plan.json','player.json','receipts.json','phone.jsonl')
         proof['receiver_raw_sha256']={name:digest(receiver/name) for name in receiver_files}
         if additional_receivers:
             proof['additional_receiver_raw_sha256']=[
@@ -300,6 +377,8 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=())
         source=dict(kind='pico-usb-completion',admission='passed',park=scene['park']['park'],deck=scene['deck']['id'],
                     calibration_intervals_us=cal,video_sha256=proof['video_sha256'],receipts_sha256=proof['receipts_sha256'],
                     clock_evidence_sha256=hashlib.sha256(serialize(proof)).hexdigest())
+        if touch_clock is not None:
+            source['sample_clock']='UIKit sample time estimated from same-boot helper taps'
         roles=[{c['role'] for c in rows if c['track']==f}=={r} for f,r in enumerate(('index','middle'))]
         labels=dict(schema=SCHEMA,timebase='native-video-us',source=source,tracks_known=[True]*3,roles_known=roles,
                     contacts=rows,valid_intervals_us=intervals)
