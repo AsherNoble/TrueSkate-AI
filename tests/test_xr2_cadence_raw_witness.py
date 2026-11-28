@@ -1,0 +1,203 @@
+"""A coded helper, rolling scene and same-recording physical trace must agree."""
+import json
+import shutil
+from fractions import Fraction
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+from uuid import uuid4
+
+import cv2
+import numpy as np
+import pytest
+
+from test_xr2_dvt_display import CODES, HANDLER, LAYER, ON_GLASS, REPEAT, header, record, seconds
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+from test_xr2_acquisition_clock import ledger_fixture
+from xr2_timed_paths import direct_touch_clock, export_game_labels as export
+from xr2_timed_paths.frame_witness import cadence, display_events
+from xr2_timed_paths.workshop_bookends import lifecycle_windows
+
+
+RUN = 'synthetic-same-recording-display'
+OPENING, CLOSING, LENGTH = 24, 122, 146
+PHONE, HOST = 100., 101.
+
+
+def save(path, data):
+    path.write_text(json.dumps(data))
+
+
+def log(path, rows):
+    path.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+
+
+def native_movie(folder, ticks):
+    av = pytest.importorskip('av')
+    rng = np.random.default_rng(1647)
+    scenery = rng.integers(20,230,size=(108,50),dtype=np.uint8).repeat(4,axis=0).repeat(4,axis=1)
+    lifecycle = [dict(kind='started'),dict(kind='active',uptime_s=PHONE-.01)]
+    with av.open(str(folder/'native.mp4'),mode='w') as movie:
+        stream = movie.add_stream('libx264',rate=60)
+        stream.width,stream.height,stream.pix_fmt = 200,432,'yuv444p'
+        stream.time_base = stream.codec_context.time_base = Fraction(1,60)
+        stream.options = dict(crf='0',preset='ultrafast',bf='0')
+        for i,tick in enumerate(ticks):
+            phone_s = PHONE+tick/60
+            if i in (OPENING,CLOSING):
+                lifecycle.append(dict(kind='inactive' if i==OPENING else 'active',uptime_s=phone_s-.001))
+            if OPENING<=i<CLOSING:
+                # The top controls and left HUD stay still as the whole scenery rolls.
+                pixels = np.roll(scenery,2*i,axis=1)
+                pixels[:128] = scenery[:128]
+                pixels[50:70] = 80
+                if i==OPENING+2:
+                    assert cv2.imwrite(str(folder/'before-dispatch.png'),pixels)
+            else:
+                pixels = np.full((432,200),80,dtype=np.uint8)
+                cells = [255]+[255 if i & (1<<j) else 0 for j in range(16)]+[0]
+                for k,v in enumerate(cells):
+                    pixels[52:67,10+10*k:20+10*k] = v
+                lifecycle.append(dict(kind='presented',frame_id=i,presented_uptime_s=phone_s))
+            frame = av.VideoFrame.from_ndarray(np.repeat(pixels[:,:,None],3,axis=2),format='rgb24')
+            frame.pts,frame.time_base = int(tick),Fraction(1,60)
+            for packet in stream.encode(frame):
+                movie.mux(packet)
+        for packet in stream.encode():
+            movie.mux(packet)
+    lifecycle.append(dict(kind='inactive',uptime_s=PHONE+ticks[-1]/60+.01))
+    log(folder/'phone.jsonl',[dict(row,run=RUN) for row in lifecycle])
+    save(folder/'native_pts.json',(ticks/60).tolist())
+
+
+def display_trace(folder, uid, ticks):
+    out = folder/'switch-instruments'
+    out.mkdir()
+    raw = bytearray(header())
+    # The device timebase is one ns per tick; display payloads use a separate
+    # epoch. Emit every physical refresh, including repeats not saved in native.
+    by_tick = {t:i for i,t in enumerate(ticks)}
+    for tick in range(int(ticks[-1])+1):
+        phone_s = PHONE+tick/60
+        stamp = round(phone_s*1e9)
+        payload = stamp+(1<<35)
+        fresh = tick in by_tick
+        if fresh:
+            i = by_tick[tick]
+            swap = 5000+i
+            raw.extend(record(stamp-100000,LAYER,swap,140+i%3))
+        if tick==ticks[OPENING+65]:
+            mutated_offset = len(raw)
+        raw.extend(record(stamp+100000,ON_GLASS if fresh else REPEAT,swap,0,payload>>32,payload&0xffffffff))
+        if fresh and OPENING<=i<CLOSING:
+            raw.extend(record(stamp+1000000,HANDLER,i+100,2,seconds(phone_s),thread=100))
+    (out/'display.ktrace').write_bytes(raw)
+    save(out/'graphics-codes.json',CODES)
+    for name,t in [('timebase.json',PHONE-1),('timebase-after.json',PHONE+ticks[-1]/60+1)]:
+        save(out/name,dict(numer=1,denom=1,mach_absolute_time=round(t*1e9)))
+    save(out/'status.json',dict(recording_uuid=uid,bytes=len(raw),kernel_loss_notices=0))
+    return out/'display.ktrace',mutated_offset
+
+
+def recording(folder):
+    uid = str(uuid4())
+    steps = np.ones(LENGTH-1,dtype=int)
+    steps[OPENING+20],steps[OPENING+38] = 3,5
+    ticks = np.r_[0,np.cumsum(steps)]
+    native_movie(folder,ticks)
+    movie = folder/'native.mp4'
+    save(folder/'recording.json',dict(uuid=uid))
+    save(folder/'export.json',dict(uuid=uid,bytes=movie.stat().st_size,sha256=cadence.digest(movie)))
+    save(folder/'marker-bookends.json',dict(schema='timed-helper-marker-bookends-v1',recording_uuid=uid,run=RUN,
+                                           windows=lifecycle_windows(folder/'phone.jsonl',RUN)))
+    t_shot = HOST+ticks[OPENING+2]/60
+    park = dict(park='Workshop',screenshot_sha256=cadence.digest(folder/'before-dispatch.png'))
+    save(folder/'scene.json',dict(before_dispatch=dict(park=park)))
+    log(folder/'events.jsonl',[
+        dict(event='start-confirmed',host_s=HOST,uuid=uid),
+        dict(event='dispatch-scene',verified=True,request_start_host_s=t_shot-.002,reply_end_host_s=t_shot+.002,
+             screenshot='before-dispatch.png'),
+        dict(event='player-started',host_s=t_shot+.005),
+        dict(event='board-disarmed',host_s=HOST+ticks[CLOSING-2]/60+.005)])
+    clock_times = list(np.arange(8)*.01)+list(ticks[-1]/60+np.arange(8)*.01)
+    log(folder/'phone-clock.jsonl',[
+        dict(run=RUN,stage='opening' if i<8 else 'closing',holdout=i%5==2,host_send_s=HOST+t-.0005,
+             phone_receive_s=PHONE+t,phone_send_s=PHONE+t+.00001,host_receive_s=HOST+t+.0005)
+        for i,t in enumerate(clock_times)])
+    save(folder/'capture.json',dict(status='captured',touch_anchors=True,frame_witness_source=cadence.SOURCE))
+    save(folder/cadence.MANIFEST,dict(schema=cadence.SCHEMA,recording_uuid=uid,run=RUN,moving_diagnostic=dict(
+        recording_uuid=str(uuid4()),hitches=2,matched_frames=16,display_sha256='a'*64)))
+    prelude = folder/'cadence-prelude'
+    prelude.mkdir()
+    (prelude/'before-dispatch.png').write_bytes((folder/'before-dispatch.png').read_bytes())
+    save(prelude/'push-intent.json',dict(recording_uuid=uid,scene=dict(park=park),
+                                       gesture=dict(name='push',transport='wda_perform_trick_gestures')))
+    save(prelude/'push-response.json',dict(recording_uuid=uid,acknowledged=True))
+    return display_trace(folder,uid,ticks)
+
+
+def independent_touch_fixture(folder,monkeypatch):
+    """Isolate the frame-clock contract from separate physical touch calibration tests."""
+    plan,ledger = ledger_fixture()
+    save(folder/'plan.json',plan)
+    save(folder/'receipts.json',ledger)
+    save(folder/'scene.json',dict(cadence.load(folder/'scene.json'),park={'park':'Workshop'},deck={'id':'example'}))
+    receiver = folder/'receiver'
+    receiver.mkdir()
+    clock_files = ('phone-clock.jsonl','clock-preflight.json','clock-preflight.bin','clock-postflight.json','clock-postflight.bin')
+    for name in clock_files[1:]:
+        (folder/name).write_bytes(b'synthetic board clock')
+    for name in (*clock_files,'plan.json','player.json','receipts.json','phone.jsonl'):
+        (receiver/name).write_bytes(b'synthetic receiver')
+    for part in ('anchors-before','anchors-after'):
+        shutil.copytree(receiver,folder/part)
+    save(folder/'touch-anchors.json',{})
+    clock = SimpleNamespace(metrics={'heldout_centerline_max_violation_ms':0.}, covers=lambda _:True,
+                            bounds=lambda t:(t,t),inverse=lambda t:(PHONE+t,PHONE+t))
+    monkeypatch.setattr(export,'fit',lambda *args:clock)
+    monkeypatch.setattr(export,'usb_exchanges',lambda *args:[])
+    monkeypatch.setattr(export,'phone_exchanges',lambda *args:[])
+    monkeypatch.setattr(direct_touch_clock,'score_stock_brackets',lambda _:dict(board_origin_s=1.,
+        phone_sample_origin_s=PHONE+1.0002,slope=1.,supported_board_s=[.8,1.3],worst_absolute_ms=.02,
+        anchor_residuals_ms=[0.,.02]))
+    monkeypatch.setattr(export,'receiver_capabilities',lambda *args,direct:{(0,):dict(ok=True,max_speed={'0':20},
+        time_us=[-300,300],position_error=.0002,direct_motion={'0':dict(max_speed=20.,worst_residual_us=50)})})
+    return receiver
+
+
+def test_stock_witness_replays_native_movie_and_every_fresh_physical_swap(tmp_path,monkeypatch):
+    trace,change_at = recording(tmp_path)
+    witness = cadence.verify_stock(tmp_path,5000)
+    assert witness['method']==cadence.SOURCE and witness['matched_frames']==CLOSING-OPENING
+    assert witness['match']['shift']==OPENING
+    assert [a['refreshes'] for a in witness['match']['anchors']]==[3,5]
+    assert witness['game_frames']==[OPENING+3,CLOSING-2]
+    assert [(r['first_frame'],r['last_frame']) for r in witness['regions']]==[
+        (OPENING+3,OPENING+20),(OPENING+21,OPENING+38),(OPENING+39,CLOSING-2)]
+    assert witness['marker_fit']['all_unique_max_absolute_ms']<.001
+    assert witness['display_evidence_sha256']['display.ktrace']==cadence.digest(trace)
+
+    receiver = independent_touch_fixture(tmp_path,monkeypatch)
+    assert export.publish(tmp_path,receiver,5000,.02)['status']=='passed'
+    contact, = export.verify_export(tmp_path)['contacts']
+    assert contact['role']=='index' and contact['lift_xy']==[.41,.51]
+    assert contact['down_interval_us'][0]<contact['down_us']<contact['down_interval_us'][1]
+    # At 1.0026 s, the two missing native refreshes before this frame mean
+    # it is movie frame 58, while the display has physically refreshed 60 times.
+    assert contact['candidate_frame_ranges'][0]==[58,58]
+
+    # Retain every timestamp, drawable callback, byte count, anchor and image.
+    # Change just one ordinary fresh physical swap inside the longest region
+    # to an actual repeat of its predecessor. It no longer shows that drawable.
+    raw = bytearray(trace.read_bytes())
+    event = list(display_events.EVENT.unpack_from(raw,change_at))
+    assert event[6]==ON_GLASS
+    event[1] -= 1
+    event[6] = REPEAT
+    display_events.EVENT.pack_into(raw,change_at,*event)
+    trace.write_bytes(raw)
+    with pytest.raises(ValueError,match='repeated physical display swap'):
+        cadence.verify_stock(tmp_path,5000)
+    with pytest.raises(ValueError,match='does not reproduce'):
+        export.verify_export(tmp_path)
