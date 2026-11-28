@@ -8,7 +8,7 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-11-28 — Reviewed 50:50 replay reached stock True Skate (XR2-INVERSE-CORPUS-20261128)
 
 - **Ran** applied 20 finger decisions, tested both moving fingers and six triple orders, then replayed a reviewed 52-second schedule in Workshop. Measured screenshot timing and direct USB-to-UIKit clock transfer separately.
-- **Result** 571/571 receiver changes and 24,988/24,988 stock USB reports completed. All triple orders cancelled. Video showed 17/18 detected calibration sweeps. Five closing marker codes and zero in-game clock witnesses left zero admitted episodes. Two isolated contacts predicted 967 held-out UIKit sample times within 0.402 ms in four helper recordings.
+- **Result** 571/571 receiver changes and 24,988/24,988 stock USB reports completed. All triple orders cancelled. The motion-aware detector found all 18 calibration sweeps. Five closing marker codes and zero in-game clock witnesses left zero admitted episodes. Two isolated contacts predicted 967 held-out UIKit sample times within 0.402 ms in four helper recordings.
 - **Decision** bracket the next stock replay with same-boot touch anchors, allow time for both markers and measure moving game-frame presentation. Use sequential schedules and the measured two-finger hand recipe. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
 
 ## 2026-11-27 — Timed paths reach XR2 and change the Workshop trick (TIMED-PICO-PATHS-20261127)
