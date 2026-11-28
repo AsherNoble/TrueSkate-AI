@@ -37,3 +37,17 @@ The first game burst contains up to eight screenshots. If any adjacent pair span
 After the moving-game probe qualifies this runner, add `--frame-witnesses --touch-anchors --marker-helper "$HELPER_BUNDLE" --runner "$SIGNED_WITNESS_RUNNER"` to the normal timed collector or bounded timed campaign command. Start from the verified park and deck reference. The collector checks the on-device route before the first gesture. Each native recording acquires two helper screenshots at each end. A separate process requests bursts of four game screenshots across both training blocks, starting 750 ms before each block and ending 750 ms after it. It attempts a burst at least every 1.5 seconds. The host clock schedules those requests. Each screenshot carries its own phone-clock bounds, run identity, recording UUID and original PNG.
 
 Inspect `game-witness-schedule.json` for missed slots and `screenshot-call-widths.json` for the measured widths. The recorder still has its 58.5-second deadline. After the Pico acknowledges disarm and drains its final reports, the collector closes the marker and stops the recorder before serializing the USB ledger. Capture success still requires complete matching receipts. The frame verifier checks the saved pixels and PTS before the label exporter can use a span. A ten-second, 600-frame example needs an uninterrupted chain of supported intervals across its whole duration.
+
+## Check for stock display swaps in Instruments
+
+The training Mac's Xcode 16.2 Metal System Trace template includes display swaps with timestamps, surface IDs and swap IDs. Its command-buffer table also includes the presenting process and surface ID. These fields could tie stock True Skate to display updates. First establish that the phone actually exports both tables.
+
+When Apple CoreDevice reports XR2 connected, use a short exclusive slot with True Skate foreground. The following probe collects six seconds, issues no gesture, and writes raw trace data only under the new private output directory.
+
+```bash
+python scripts/ops/probe_xr2_metal_display.py --record --out "$new_private_dir"
+```
+
+To inspect an existing one-run trace offline, substitute `--trace "$saved_trace"` for `--record`. The result counts swaps and game command buffers with a present. Xcode's device discovery, tracing, and table export are separate stages. The original XR2 Wi-Fi trace timed out during discovery, and a later check still showed an unavailable Apple tunnel. The working RSD service for phone control does not establish an Xcode trace connection.
+
+A positive table count still requires a join from a game present to the display swap, a trace-clock calibration against logged helper presentations, and a correspondence to specific movie frames. The stock movie contains no swap IDs. These traces are diagnostics and cannot generate training labels by themselves. [Apple Metal performance analysis](https://developer.apple.com/documentation/xcode/analyzing-the-performance-of-your-metal-app) · [Apple render and display tracks](https://developer.apple.com/videos/play/tech-talks/10857/)
