@@ -15,6 +15,7 @@ from collect_timed_pico_capture import (cleanup_step, finish_recording, recorder
 from probe_xr2_frame_witness import push_once
 from record_pico_kickflips import GAME, http
 from xr2_timed_paths.replaykit.live import wait_for_broadcast
+from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.workshop_bookends import Bookends
 from xr2_touch_timeline.capture_utils import event_logger, wait_for_foreground
@@ -120,12 +121,10 @@ if __name__=='__main__':
     p.add_argument('--pause-file',type=Path)
     p.add_argument('--native',action='store_true',help='attempt exactly one simultaneous native WDA recording')
     p.add_argument('--in-app-picker',action='store_true',help='show the system broadcast picker scoped to this extension')
-    p.add_argument('--operator-wait',type=int,default=90,help='seconds to wait for consent before acquisition (1–300)')
+    p.add_argument('--operator-wait',type=operator_wait_seconds,default=90,help='seconds to wait for consent before acquisition (1–1800)')
     p.add_argument('--one-workshop-push',type=Path,help='one existing reference-guarded WDA stroke; needs --native')
     p.add_argument('--ffprobe',default=shutil.which('ffprobe') or '/usr/local/bin/ffprobe')
     args=p.parse_args()
-    if not 1<=args.operator_wait<=300:
-        p.error('--operator-wait must be between 1 and 300 seconds')
     if args.one_workshop_push and (not args.native or not args.one_workshop_push.is_file()):
         p.error('guarded motion requires --native and a saved Workshop reference')
     os.umask(0o077)

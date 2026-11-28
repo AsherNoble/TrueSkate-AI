@@ -18,6 +18,7 @@ import sys
 import time
 
 from collect_timed_pico_capture import file_hash, load, save, verify_plan
+from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 
 HERE = Path(__file__).resolve().parent
 
@@ -215,7 +216,7 @@ def main():
     p.add_argument('--frame-witnesses',action='store_true',help='collect independent moving-game screenshots in this movie')
     p.add_argument('--replaykit-config',type=Path,help='private config from the installed ReplayKit extension')
     p.add_argument('--in-app-picker',action='store_true',help='open the authenticated extension picker in its signed helper')
-    p.add_argument('--operator-wait',default=90,type=int,help='seconds to wait for broadcast consent (1–300)')
+    p.add_argument('--operator-wait',default=90,type=operator_wait_seconds,help='seconds to wait for broadcast consent (1–1800)')
     p.add_argument('--replaykit-qualification',type=Path,help='raw prior moving ReplayKit diagnostic')
     p.add_argument('--cleanup-python')
     p.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
@@ -225,8 +226,8 @@ def main():
         p.error('physical capture requires a phone IP, Pico UART and tunnel Python')
     if (args.touch_anchors or args.frame_witnesses) and not args.marker_helper:
         p.error('touch anchors and frame witnesses require a signed --marker-helper')
-    if not 1<=args.operator_wait<=300 or (args.in_app_picker and not args.replaykit_config):
-        p.error('the in-app picker needs ReplayKit, and operator wait is 1 to 300 seconds')
+    if args.in_app_picker and not args.replaykit_config:
+        p.error('the in-app picker needs ReplayKit')
     if bool(args.replaykit_config) != bool(args.replaykit_qualification) or (args.replaykit_config and
             (args.frame_witnesses or not args.touch_anchors or not args.marker_helper)):
         p.error('ReplayKit requires its config, prior moving diagnostic, --touch-anchors and --marker-helper')

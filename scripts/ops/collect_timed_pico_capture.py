@@ -23,6 +23,7 @@ from collect_pico_gestures import start_recording, verify_gameplay, verify_works
 from play_pico_kickflip import run as play
 from record_pico_kickflips import GAME, RUNNER, http
 from xr2_timed_paths.run_comparison import connection
+from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.workshop_bookends import Bookends
 from xr2_touch_timeline.capture_utils import ForegroundPort, event_logger
 from trueskate_ai.collection import pico_training_schedule as sched
@@ -589,7 +590,7 @@ def main():
                         help='capture signed on-device screenshots before, during and after the Pico motion')
     parser.add_argument('--replaykit-config',type=Path,help='use the authenticated ReplayKit receiver instead of screenshots')
     parser.add_argument('--in-app-picker',action='store_true',help='open the system broadcast picker in the signed helper')
-    parser.add_argument('--operator-wait',type=int,default=90,help='seconds to wait for broadcast consent (1–300)')
+    parser.add_argument('--operator-wait',type=operator_wait_seconds,default=90,help='seconds to wait for broadcast consent (1–1800)')
     parser.add_argument('--replaykit-qualification',type=Path,help='raw completed separate same-device moving ReplayKit diagnostic')
     parser.add_argument('--marker-helper',help='signed Metal timeline helper for same-recording bookends')
     parser.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
@@ -608,8 +609,8 @@ def main():
         parser.error('capture requires plan, port, park reference and paired optional deck name/reference')
     if (args.touch_anchors or args.frame_witnesses) and (args.recover or not args.marker_helper):
         parser.error('touch anchors and frame witnesses require a physical stock capture and --marker-helper')
-    if not 1<=args.operator_wait<=300 or (args.in_app_picker and not args.replaykit_config):
-        parser.error('the in-app picker needs ReplayKit, and operator wait is 1 to 300 seconds')
+    if args.in_app_picker and not args.replaykit_config:
+        parser.error('the in-app picker needs ReplayKit')
     if bool(args.replaykit_config) != bool(args.replaykit_qualification) or (args.replaykit_config and
             (args.recover or args.frame_witnesses or not args.touch_anchors or not args.marker_helper)):
         parser.error('ReplayKit requires its config, prior moving diagnostic, --touch-anchors and --marker-helper')

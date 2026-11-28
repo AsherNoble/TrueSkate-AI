@@ -27,7 +27,7 @@ PYTHONPATH=src "$PROJECT_PYTHON" scripts/ops/probe_xr2_replaykit.py \
   --marker-helper "$HELPER_BUNDLE" --runner "$ORDINARY_WDA_RUNNER" \
   --phone-ip "$XR2_WIFI" --rsd "$RSD_HOST" "$RSD_PORT" \
   --tunnel-python "$TUNNEL_PYTHON" --cleanup-python "$CLEANUP_PYTHON" \
-  --in-app-picker --operator-wait 300 --attachment-directory tmp/Attachments \
+  --in-app-picker --operator-wait 1800 --attachment-directory tmp/Attachments \
   --native --one-workshop-push "$VERIFIED_WORKSHOP_REFERENCE"
 ```
 

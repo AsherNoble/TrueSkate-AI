@@ -10,6 +10,13 @@ import time
 import uuid
 
 
+def operator_wait_seconds(value):
+    seconds = int(value)
+    if not 1 <= seconds <= 1800:
+        raise argparse.ArgumentTypeError('wait for broadcast consent must be 1 to 1800 seconds')
+    return seconds
+
+
 def receive(config, phone_ip, out, *, wait_seconds=90):
     stream = None
     deadline = time.monotonic() + wait_seconds
@@ -57,10 +64,8 @@ if __name__=='__main__':
     p.add_argument('--config',type=Path,required=True)
     p.add_argument('--phone-ip',required=True)
     p.add_argument('--out',type=Path,required=True)
-    p.add_argument('--wait-seconds',type=int,default=90,help='wait for the operator to start one broadcast')
+    p.add_argument('--wait-seconds',type=operator_wait_seconds,default=90,help='wait for the operator to start one broadcast')
     a=p.parse_args()
-    if not 1<=a.wait_seconds<=300:
-        p.error('--wait-seconds must be between 1 and 300')
     os.umask(0o077)
     result=receive(plistlib.loads(a.config.read_bytes()),a.phone_ip,a.out,wait_seconds=a.wait_seconds)
     print(json.dumps(result))

@@ -94,17 +94,23 @@ def test_receiver_limits_to_one_authenticated_stream_and_registered_peer(tmp_pat
     end=dict(key=key,sequence=1,stream=uid,kind='end')
     packets=[(dict(start,key='wrong'),sender),(start,'unregistered'),(start,sender),(start,sender),
              (dict(end,stream=str(uuid.uuid4())),sender),(end,sender)]
+    timeouts=[]
     class Socket:
         def __enter__(self): return self
         def __exit__(self,*a): pass
-        def settimeout(self,*a): pass
+        def settimeout(self,seconds): timeouts.append(seconds)
         def bind(self,*a): pass
         def recvfrom(self,*a):
             row,peer=packets.pop(0)
             return json.dumps(row).encode(),(peer,9000)
     monkeypatch.setattr(receive.socket,'socket',lambda *a:Socket())
     out=tmp_path/'received'
-    result=receive.receive(dict(receiver='rig',port=9000,key=key),sender,out)
+    result=receive.receive(dict(receiver='rig',port=9000,key=key),sender,out,
+                           wait_seconds=receive.operator_wait_seconds('1800'))
+    assert all(1700 < value <= 1800 for value in timeouts[:3])
+    assert all(0 < value <= 65 for value in timeouts[3:])
+    with pytest.raises(receive.argparse.ArgumentTypeError):
+        receive.operator_wait_seconds('1801')
     assert result==dict(complete=True,packets=2)
     saved=(out/'samples.jsonl').read_text()
     assert key not in saved and 'unregistered' not in saved
