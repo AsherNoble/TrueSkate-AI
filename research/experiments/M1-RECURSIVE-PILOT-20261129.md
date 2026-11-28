@@ -48,6 +48,22 @@ The authenticated prelude screenshot and recorder start ruled out two of the fou
 
 After the second take, the rig restored and verified the original Pico firmware and confirmed eight clock replies. The Mac subsequently lost communication through both interfaces on the USB Debug Probe. XR2 returned to its idle Home Screen. Retry with a responding probe and recheck gameplay frame rate on the next independently recorded seed. A separate attempt to test all three contacts together stopped before installing firmware. The private evidence folder contains the native movies, traces and `diagnostics/stock-3206-frame-support.json`.
 
+## Recovery of the Mac-facing Debug Probe
+
+XR2's own accessory inventory identified the target Pico twice during the Mac USB failure. Independently, the Mac could no longer read a USB descriptor or the Debug Probe's CMSIS-DAP information, and the Pico returned no serial clock replies.
+
+| Software test on the training Mac | Observed outcome |
+|---|---|
+| Reset the existing probe, suspend and resume it, reset its downstream data port, then disable and re-enable that port | The OS accepted the supported transitions. Real USB control and debug requests continued to time out. |
+| Turn the individual port's logical power off and back on | The stale macOS device and serial entry disappeared. The hub sensed a connected device again, but macOS could not enumerate it. |
+| Cycle the second and first levels of the dedicated external hub, covering USB 2 and USB 3 | The subordinate hub chips returned with new registry identities. The Debug Probe stayed absent. The machine used built-in Wi-Fi and had no mounted external disk. |
+| Switch all ten external user sockets off together, then isolate both cascade levels for six seconds | All ten reported off together. All 24 logical port-power bits were restored across the six hub chips. The probe did not enumerate. The software readings cannot measure voltage at the probe. |
+| Request a driver-coordinated external hub re-enumeration and query the Mac's upstream root ports | macOS refused exclusive access to the external hub. Its two root-hub objects rejected a class request for downstream port status. The physical probe port and both upstream port services returned unsupported to macOS's normal rescan request. |
+
+The phone-side Pico and the Mac-facing Debug Probe are separate devices. Updating the latter requires its own BOOTSEL button on this installed firmware. Its USB descriptors match early official firmware configurations without a remote reset interface. Raspberry Pi's later firmware includes recovery for some USB-controller stalls. Whether that fixes this unit remains open. The manufacturer image for v2.3.1 was staged as a regular file on the rig and its size and SHA-256 matched the GitHub release metadata. The software recovery did not change firmware on either board. The rig's SSH account lacked an unattended host restart grant. The graphical restart route required macOS user consent. [Manufacturer update procedure](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html#updating-the-firmware-on-the-debug-probe) · [USB recovery release notes](https://github.com/raspberrypi/debugprobe/releases/tag/debugprobe-v2.1.0)
+
+Evidence is in `M1-RECURSIVE-PILOT-20261129/software-recovery-3206/` on both machines. The `diagnostics/` folder on the laptop also contains the firmware source comparison and host restart preflight.
+
 ## Recent trained models
 
 All models below learned one moving contact at a time, without spin or finger identity. Counts refer to separate clips in training, validation and test.
