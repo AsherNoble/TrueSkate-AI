@@ -25,14 +25,25 @@ def wait_for_broadcast(folder, receiver, pause, deadline):
 
 
 @contextmanager
-def stock_broadcast(args, phone, event):
+def stock_broadcast(args, phone, marks, event):
     folder = args.out/'broadcast'
+    wait_seconds = getattr(args,'operator_wait',90)
+    picker = getattr(args,'in_app_picker',False)
     command = [sys.executable, str(Path(__file__).with_name('receive.py')),
-               '--config', str(args.replaykit_config), '--phone-ip', args.phone_ip, '--out', str(folder)]
+               '--config', str(args.replaykit_config), '--phone-ip', args.phone_ip, '--out', str(folder),
+               '--wait-seconds', str(wait_seconds)]
     receiver = subprocess.Popen(command)
     try:
+        if picker:
+            http(marks.base+'/wda/apps/terminate', {'bundleId':marks.helper})
+            http(marks.base+'/wda/apps/launch', {'bundleId':marks.helper, 'arguments':[],
+                                                'shouldWaitForQuiescence':False})
+            if marks.foreground() != marks.helper:
+                raise RuntimeError('broadcast picker helper did not reach foreground')
         event('waiting-for-operator-broadcast')
-        start = wait_for_broadcast(folder, receiver, args.pause_file, time.monotonic()+90)
+        start = wait_for_broadcast(folder, receiver, args.pause_file, time.monotonic()+wait_seconds)
+        if picker:
+            marks.activate(GAME)
         deadline = time.monotonic()+8
         while http(phone+'/wda/activeAppInfo', timeout=2)['value']['bundleId'] != GAME:
             if args.pause_file.exists() or receiver.poll() is not None or time.monotonic() >= deadline:
@@ -45,6 +56,8 @@ def stock_broadcast(args, phone, event):
         if receiver.poll() is None:
             receiver.terminate()
             receiver.wait(timeout=5)
+        if picker and marks.foreground() == marks.helper:
+            marks.activate(GAME)
 
 
 def source_deadline(start, opening_log, run):

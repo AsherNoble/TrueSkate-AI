@@ -55,13 +55,18 @@ def test_anchor_dispatch_retains_verified_pairing_and_refuses_existing_run(tmp_p
 
 
 @pytest.mark.parametrize('interrupted',[False,True])
-@pytest.mark.parametrize('witnesses',[False,True])
+@pytest.mark.parametrize('mode',['none','screenshots','replaykit','short-broadcast'])
 def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_outside_movie(
-        tmp_path,monkeypatch,interrupted,witnesses):
+        tmp_path,monkeypatch,interrupted,mode):
     from contextlib import contextmanager
     import threading
     import collect_timed_pico_capture as cap
     from xr2_timed_paths import clock_envelope
+    from xr2_timed_paths.replaykit import live, stock
+    import uuid
+    witnesses = mode=='screenshots'
+    broadcast = mode in ('replaykit','short-broadcast')
+    recording_id = str(uuid.uuid4())
     from xr2_timed_paths.frame_witness import capture as images, distributed
     out=tmp_path/'capture'
     out.mkdir()
@@ -74,6 +79,9 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
                          park_reference=park,park='Workshop',deck_reference=None,deck=None,touch_anchors=True,
                          marker_helper='signed',ffprobe='ffprobe',attachment_directory=None,
                          frame_witnesses=witnesses)
+    if broadcast:
+        args.replaykit_config = tmp_path/'config'
+        args.replaykit_qualification = tmp_path/'diagnostic'
     recording=[False]
     steps=[]
     def http(url,*a,**kwargs):
@@ -87,13 +95,27 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
     monkeypatch.setattr(cap,'verify_dispatched_scene',lambda *a:{'park':{}})
     monkeypatch.setattr(cap,'verify_gameplay',lambda *a:None)
     monkeypatch.setattr(cap,'service_for',lambda *a:lambda _:dict(remaining_uuids=[]))
-    monkeypatch.setattr(cap,'board_probe',lambda *a:None)
+    monkeypatch.setattr(cap,'board_probe',lambda args,stage:observed.append('board-'+stage) if broadcast else None)
+    source_process = SimpleNamespace(poll=lambda:None)
+    if broadcast:
+        prior = dict(recording_uuid=str(uuid.uuid4()),stream=str(uuid.uuid4()),moving_transitions=10,supported_spans=9)
+        monkeypatch.setattr(stock,'qualify_diagnostic',lambda path:prior)
+        def source_deadline(*args):
+            return cap.time.monotonic()+(55 if mode=='short-broadcast' else 59)
+        monkeypatch.setattr(live,'source_deadline',source_deadline)
+        @contextmanager
+        def operator(*args):
+            assert not recording[0] and steps==['before'] and observed==['board-preflight']
+            observed.append('consent')
+            try: yield source_process, dict(stream=str(uuid.uuid4()))
+            finally: observed.append('end-source')
+        monkeypatch.setattr(live,'stock_broadcast',operator)
     monkeypatch.setattr(clock_envelope,'usb_exchanges',lambda *a,expected_boot:None)
     observed=[]
     monkeypatch.setattr(images,'check_route',lambda phone:observed.append('route'))
     class Shots:
         def __init__(self,folder,uid,run):
-            assert uid=='recording-uuid' and run=='bookends'
+            assert uid==recording_id and run=='bookends'
         def collect(self,phone,stage,bundle,count,timeout):
             assert recording[0] and count==2 and timeout>0
             observed.append(stage)
@@ -116,7 +138,7 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
     def start(*a):
         steps.append('record')
         recording[0]=True
-        return {'uuid':'recording-uuid'}
+        return {'uuid':recording_id}
     monkeypatch.setattr(cap,'start_recording',start)
     @contextmanager
     def stop(*a):
@@ -126,13 +148,14 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
             recording[0]=False
             steps.append('stop')
     monkeypatch.setattr(cap,'recorder_deadline',stop)
-    def player(*a,expected_boot,witness_worker=None,after_disarm=None):
+    def player(*a,expected_boot,witness_worker=None,after_disarm=None,broadcast_receiver=None):
+        assert broadcast_receiver is (source_process if broadcast else None)
         assert recording[0] and expected_boot==391
         assert witness_worker==('worker' if witnesses else None)
         steps.append('stock')
         if interrupted:
             raise RuntimeError('stock guard stopped')
-        if witnesses:
+        if witnesses or broadcast:
             after_disarm()
             assert not recording[0]
             observed.append('serializing-ledger')
@@ -142,6 +165,7 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         run='bookends'
         launched=True
         def __init__(self,*a):pass
+        def foreground(self):return cap.GAME
         def prepare(self):assert not recording[0]
         def opening(self,collect_screenshots=None):
             assert recording[0]
@@ -157,17 +181,27 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         cap.save(out/'native_pts.json',[i/60 for i in range(3150)])
         return {}
     monkeypatch.setattr(cap,'finish_recording',finish)
+    if mode=='short-broadcast':
+        with pytest.raises(RuntimeError,match='one-minute ReplayKit'):
+            cap.run_capture(args,('target','port'),lambda *a,**k:None)
+        assert steps==['before'] and observed==['board-preflight','consent','end-source']
+        return
     if interrupted:
         with pytest.raises(RuntimeError,match='stock guard'):
             cap.run_capture(args,('target','port'),lambda *a,**k:None)
         assert steps==['before','record','stock','stop','export']
         assert not (out/'touch-anchors.json').exists()
-        assert observed==(['route','opening','game','end-game'] if witnesses else [])
+        assert observed==(['route','opening','game','end-game'] if witnesses else
+                          ['board-preflight','consent','board-postflight','end-source'] if broadcast else [])
     else:
         result=cap.run_capture(args,('target','port'),lambda *a,**k:None)
         assert result['status']=='captured' and result['touch_anchors']
         assert result['frame_witnesses'] is witnesses
         assert steps==['before','record','stock','stop','after','export']
         assert observed==(['route','opening','game','end-game','closing','serializing-ledger']
-                          if witnesses else [])
-        assert cap.load(out/'touch-anchors.json')['recording_uuid']=='recording-uuid'
+                          if witnesses else ['board-preflight','consent','serializing-ledger','board-postflight','end-source']
+                          if broadcast else [])
+        assert cap.load(out/'touch-anchors.json')['recording_uuid']==recording_id
+        if broadcast:
+            assert result['frame_witness_source']==stock.SOURCE
+            assert cap.load(out/stock.MANIFEST)['moving_diagnostic']==prior

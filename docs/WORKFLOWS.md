@@ -318,3 +318,19 @@ three native measurements per region. The loader checks the source/frame identit
 independence and finite errors. Without evidence, output is inspection-only: no
 clips pass admission. Keep the native measurements and their extraction method in
 the run evidence folder. Empirical errors are not a guarantee for unseen motion.
+
+## Time a stock Pico recording with ReplayKit
+
+First run the separate moving Workshop diagnostic with the same signed extension and a simultaneous native recording. Keep the diagnostic folder on the collection Mac with its raw packets, original movie, marker log and acknowledged push. The normal collector replays those original observations before starting. Each new stock recording then supplies its own evidence. [Diagnostic setup](../scripts/ops/xr2_timed_paths/replaykit/README.md)
+
+For a single timed capture or bounded campaign, add the following options to the existing command.
+
+```bash
+--touch-anchors --marker-helper "$HELPER_BUNDLE" \
+--replaykit-config "$STAGE/Witness/WitnessConfig.plist" \
+--replaykit-qualification "$MOVING_DIAGNOSTIC" --in-app-picker
+```
+
+After the opening touch anchors and disarmed Pico clock check, the collector opens the system picker. Tap **Start Broadcast** on XR2 when the collector logs `waiting-for-operator-broadcast`. The default consent wait is 90 seconds. Omit `--in-app-picker` to use Control Center. The one-minute source limit starts at actual broadcast launch. The 52-second gesture plan and closing marker must fit within both recording budgets. Late consent or a delayed native start can leave too little time to dispatch. On the board’s confirmed disarm, the collector captures the closing marker and requests the native stop before serializing USB receipts.
+
+Run the ordinary `xr2_timed_paths.export_game_labels` command with the calibrated receiver folders. It rechecks the source and native marker fits and matches uniquely identifiable adjacent game frames. It reports each clock difference, observed frame rates and supported native spans. An observed disagreement above the timing limit rejects the recording. A missing packet or missed refresh removes the affected span. Packing repeats the calculations from each stock recording’s original files. The existing contact, timing and path limits still apply. Physical ReplayKit/native coexistence and admission on a complete 52-second XR2 stock run require measurement.

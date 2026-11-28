@@ -181,6 +181,11 @@ def run(args):
         if args.rsd: command.extend(('--rsd',*args.rsd))
         if args.touch_anchors: command.append('--touch-anchors')
         if args.frame_witnesses: command.append('--frame-witnesses')
+        if getattr(args,'replaykit_config',None):
+            command.extend(('--replaykit-config',str(args.replaykit_config),
+                            '--replaykit-qualification',str(args.replaykit_qualification),
+                            '--operator-wait',str(args.operator_wait)))
+            if args.in_app_picker: command.append('--in-app-picker')
         if args.marker_helper: command.extend(('--marker-helper',args.marker_helper))
         if args.runner: command.extend(('--runner',args.runner))
         if args.cleanup_python: command.extend(('--cleanup-python',args.cleanup_python))
@@ -208,6 +213,10 @@ def main():
     p.add_argument('--marker-helper')
     p.add_argument('--touch-anchors',action='store_true',help='collect same-boot UIKit calibration outside the movie')
     p.add_argument('--frame-witnesses',action='store_true',help='collect independent moving-game screenshots in this movie')
+    p.add_argument('--replaykit-config',type=Path,help='private config from the installed ReplayKit extension')
+    p.add_argument('--in-app-picker',action='store_true',help='open the authenticated extension picker in its signed helper')
+    p.add_argument('--operator-wait',default=90,type=int,help='seconds to wait for broadcast consent (1–300)')
+    p.add_argument('--replaykit-qualification',type=Path,help='raw prior moving ReplayKit diagnostic')
     p.add_argument('--cleanup-python')
     p.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
     p.add_argument('--rsd',nargs=2)
@@ -216,6 +225,11 @@ def main():
         p.error('physical capture requires a phone IP, Pico UART and tunnel Python')
     if (args.touch_anchors or args.frame_witnesses) and not args.marker_helper:
         p.error('touch anchors and frame witnesses require a signed --marker-helper')
+    if not 1<=args.operator_wait<=300 or (args.in_app_picker and not args.replaykit_config):
+        p.error('the in-app picker needs ReplayKit, and operator wait is 1 to 300 seconds')
+    if bool(args.replaykit_config) != bool(args.replaykit_qualification) or (args.replaykit_config and
+            (args.frame_witnesses or not args.touch_anchors or not args.marker_helper)):
+        p.error('ReplayKit requires its config, prior moving diagnostic, --touch-anchors and --marker-helper')
     if args.max_captures<1 or not 0<args.minutes<=480:
         p.error('expected a positive capture cap and at most the project eight-hour window')
     args.out=args.out.resolve()

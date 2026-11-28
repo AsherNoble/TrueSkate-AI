@@ -81,9 +81,12 @@ def verify_plan(plan):
         for gid in sequence['gesture_ids']:
             gesture = training[gid]
             if sequence['origin'] == 'human-derived' and plan.get('reviewed_only'):
-                if (not sched.reviewed_role(gesture['role'], gesture['role_source'],
-                                            gesture['source_geometry_status'])
-                        or gesture['finger'] != ('index', 'middle').index(gesture['role'])):
+                verified_finger = (sched.reviewed_role(gesture['role'], gesture['role_source'],
+                    gesture['source_geometry_status']) and gesture['finger'] == ('index','middle').index(gesture['role']))
+                verified_spin = (sequence.get('label_origin') == 'model1-prediction'
+                    and gesture.get('source_track') == gesture['finger'] == 2 and gesture['role'] == 'spin'
+                    and gesture['role_source'] == 'fixed_spin' and gesture['source_geometry_status'] == 'as_proposed')
+                if not (verified_finger or verified_spin):
                     raise ValueError('reviewed-only schedule includes an unverified finger or path')
             if training[gid]['sequence_id'] != sequence['sequence_id']:
                 raise ValueError('inconsistent gesture-to-sequence assignment')
@@ -306,7 +309,7 @@ def board_probe(args, stage):
             raise RuntimeError(f'{stage} disarmed board clock check failed')
 
 
-def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=None, after_disarm=None):
+def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=None, after_disarm=None, broadcast_receiver=None):
     done = threading.Event()
     def confirmed_disarm():
         done.set()
@@ -314,6 +317,8 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
     def guard():
         while not done.wait(.5):
             try:
+                if broadcast_receiver is not None and broadcast_receiver.poll() is not None:
+                    raise RuntimeError('ReplayKit source stopped during motion')
                 if witness_worker and witness_worker[0].exitcode not in (None, 0):
                     raise RuntimeError('game screenshot process failed')
                 if not args.pause_file.exists() and http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] == GAME:
@@ -349,6 +354,11 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
 
 
 def run_capture(args, rsd, event):
+    with ExitStack() as resources:
+        return _run_capture(args, rsd, event, resources)
+
+
+def _run_capture(args, rsd, event, resources):
     out = args.out
     phone = 'http://'+args.phone_ip+':8100'
     service = service_for(args,rsd)
@@ -377,6 +387,14 @@ def run_capture(args, rsd, event):
     if args.pause_file.exists():
         raise RuntimeError('pause file is set')
     want_witnesses = getattr(args, 'frame_witnesses', False)
+    replaykit = getattr(args, 'replaykit_config', None)
+    if replaykit:
+        from xr2_timed_paths.replaykit.live import source_deadline, stock_broadcast
+        from xr2_timed_paths.replaykit.stock import MANIFEST, SCHEMA, SOURCE, qualify_diagnostic
+        if (want_witnesses or not args.marker_helper or not args.touch_anchors
+                or not getattr(args, 'replaykit_qualification', None)):
+            raise ValueError('ReplayKit stock capture requires touch anchors, marker helper and moving diagnostic')
+        qualification = qualify_diagnostic(args.replaykit_qualification)
     if want_witnesses:
         from xr2_timed_paths.frame_witness.capture import Witnesses, check_route
         from xr2_timed_paths.frame_witness.distributed import during_playback
@@ -422,16 +440,24 @@ def run_capture(args, rsd, event):
     if boot is not None:
         usb_exchanges([out/'clock-preflight.json'],expected_boot=boot)
     marks = Bookends(args.phone_ip,base,args.marker_helper,out,service) if args.marker_helper else None
+    broadcast_receiver = None
+    if replaykit:
+        if marks.foreground() != GAME:
+            marks.activate(GAME)
+        broadcast_receiver, broadcast_start = resources.enter_context(stock_broadcast(args,phone,marks,event))
     recording = None
     try:
         if marks:
             save(out/'marker-intent.json',dict(run=marks.run,helper=marks.helper))
             marks.prepare()
+        source_limit = source_deadline(broadcast_start,out/'phone-clock.jsonl',marks.run) if replaykit else None
         start = time.monotonic()
+        if source_limit is not None and source_limit < start+plan['duration_ms']/1000+4.0:
+            raise RuntimeError('insufficient time left in the one-minute ReplayKit stream before native start')
         save(out/'start-intent.json',dict(monotonic_s=start,attachment_directory=args.attachment_directory))
         recording = start_recording(phone,60,event,'timed-native')
         save(out/'recording.json',recording)
-        stop_deadline = start+58.5
+        stop_deadline = min(start+58.5, source_limit) if replaykit else start+58.5
         # At the first stock run the scene passed 3 s after recorder start and the
         # cutoff interrupted the closing marker. Reserve startup and closing time before arming.
         reserved_seconds = 4.0 if marks else 2.5
@@ -460,13 +486,13 @@ def run_capture(args, rsd, event):
             # Include room for the board handshake, closing marker and native stop.
             if expired.is_set() or time.monotonic() > latest_dispatch:
                 raise RuntimeError('insufficient native-recording budget for this complete plan')
-            if args.pause_file.exists():
-                raise RuntimeError('operator pause before dispatch')
+            if args.pause_file.exists() or (replaykit and broadcast_receiver.poll() is not None):
+                raise RuntimeError('operator pause or broadcast ended before dispatch')
             event('player-started',remaining_s=stop_deadline-time.monotonic(),reserved_s=reserved_seconds)
-            if shots:
+            if shots or replaykit:
                 with ExitStack() as gameplay:
-                    worker = gameplay.enter_context(during_playback(
-                        shots,phone,plan['scheduled_training_intervals_ms'],args.pause_file))
+                    worker = (gameplay.enter_context(during_playback(
+                        shots,phone,plan['scheduled_training_intervals_ms'],args.pause_file)) if shots else None)
                     def close_after_disarm():
                         # The board acknowledged cancellation and drained its last reports.
                         # Stop the movie before building and serializing the large USB ledger.
@@ -477,15 +503,19 @@ def run_capture(args, rsd, event):
                         marks.closing()
                         remaining = stop_deadline - time.monotonic()
                         if remaining <= 0 or expired.is_set() or args.pause_file.exists():
-                            raise RuntimeError('closing screenshots missed recording deadline or operator pause')
-                        shots.collect(phone,'closing',marks.helper,count=2,timeout=min(remaining,2))
-                        if expired.is_set() or time.monotonic() >= stop_deadline:
-                            raise RuntimeError('closing screenshots missed recording deadline')
+                            raise RuntimeError('closing witness missed recording deadline or operator pause')
+                        if shots:
+                            shots.collect(phone,'closing',marks.helper,count=2,timeout=min(remaining,2))
+                        if (expired.is_set() or time.monotonic() >= stop_deadline or
+                                (replaykit and broadcast_receiver.poll() is not None)):
+                            raise RuntimeError('closing witness missed recording or broadcast deadline')
                         event('closing-witness-finished',remaining_s=stop_deadline-time.monotonic())
                         recorder.close()
-                        save(out/'screenshot-call-widths.json',shots.timing(5000))
+                        if shots:
+                            save(out/'screenshot-call-widths.json',shots.timing(5000))
                     run_player(args,plan,phone,expired,expected_boot=boot,
-                               witness_worker=worker,after_disarm=close_after_disarm)
+                               witness_worker=worker,after_disarm=close_after_disarm,
+                               broadcast_receiver=broadcast_receiver)
             else:
                 run_player(args,plan,phone,expired,expected_boot=boot)
                 if marks:
@@ -525,7 +555,18 @@ def run_capture(args, rsd, event):
     shot = out/'after.png'
     shot.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
     verify_gameplay(shot)
-    return dict(status='captured',split=plan['split'],video=video,
+    metadata = {}
+    if replaykit:
+        # The operator can safely open Control Center only after the touch-anchor runs.
+        event('bookends-complete-stop-broadcast')
+        # Receiver completion is checked by the outer resource scope before capture.json is written.
+        if (uuid.UUID(qualification['recording_uuid']) == uuid.UUID(recording['uuid'])
+                or qualification['stream'] == broadcast_start['stream']):
+            raise ValueError('separate moving diagnostic and stock run share an identity')
+        save(out/MANIFEST,dict(schema=SCHEMA,run=marks.run,recording_uuid=recording['uuid'],
+                               stream=broadcast_start['stream'],moving_diagnostic=qualification))
+        metadata['frame_witness_source'] = SOURCE
+    return dict(status='captured',split=plan['split'],video=video,**metadata,
                 touch_anchors=args.touch_anchors,frame_witnesses=want_witnesses,
                 trajectory_version=plan['trajectory_version'],training_admission='pending-independent-clock')
 
@@ -546,6 +587,10 @@ def main():
     parser.add_argument('--touch-anchors',action='store_true',help='capture signed-helper tap edges before/after the stock movie')
     parser.add_argument('--frame-witnesses',action='store_true',
                         help='capture signed on-device screenshots before, during and after the Pico motion')
+    parser.add_argument('--replaykit-config',type=Path,help='use the authenticated ReplayKit receiver instead of screenshots')
+    parser.add_argument('--in-app-picker',action='store_true',help='open the system broadcast picker in the signed helper')
+    parser.add_argument('--operator-wait',type=int,default=90,help='seconds to wait for broadcast consent (1–300)')
+    parser.add_argument('--replaykit-qualification',type=Path,help='raw completed separate same-device moving ReplayKit diagnostic')
     parser.add_argument('--marker-helper',help='signed Metal timeline helper for same-recording bookends')
     parser.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
     parser.add_argument('--park',default='Workshop')
@@ -563,6 +608,11 @@ def main():
         parser.error('capture requires plan, port, park reference and paired optional deck name/reference')
     if (args.touch_anchors or args.frame_witnesses) and (args.recover or not args.marker_helper):
         parser.error('touch anchors and frame witnesses require a physical stock capture and --marker-helper')
+    if not 1<=args.operator_wait<=300 or (args.in_app_picker and not args.replaykit_config):
+        parser.error('the in-app picker needs ReplayKit, and operator wait is 1 to 300 seconds')
+    if bool(args.replaykit_config) != bool(args.replaykit_qualification) or (args.replaykit_config and
+            (args.recover or args.frame_witnesses or not args.touch_anchors or not args.marker_helper)):
+        parser.error('ReplayKit requires its config, prior moving diagnostic, --touch-anchors and --marker-helper')
     args.out = args.out.resolve()
     args.pause_file = args.pause_file or args.out.parent/'PAUSE'
     if not args.recover:

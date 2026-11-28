@@ -320,6 +320,10 @@ def combine_profiles(captures):
 def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=()):
     if not 0<max_time_us<=5000 or not 0<max_xy<=.02:
         raise ValueError('clock or spatial error budget exceeds admission limits')
+    if (folder/'broadcast').is_dir() and not all((folder/name).is_file() for name in
+            ('native.mp4','capture.json','plan.json','receipts.json')):
+        return dict(schema='pico-independent-video-clock-v1',status='withheld',
+                    reason='broadcast diagnostic or incomplete stock recording'),None
     proof=dict(schema='pico-independent-video-clock-v1',status='withheld',
                receiver=os.path.relpath(receiver,folder),max_time_us=max_time_us,max_position_error=max_xy,
                video_sha256=digest(folder/'native.mp4'),receipts_sha256=digest(folder/'receipts.json'))
@@ -333,10 +337,17 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=())
         if capture.get('status')!='captured':
             raise ValueError('game capture is incomplete')
         scene=load(folder/'scene.json')
-        if not (folder/'frame-witnesses.json').exists():
+        from .replaykit.stock import MANIFEST, SOURCE, verify_stock
+        source_mode = capture.get('frame_witness_source')
+        if source_mode == SOURCE:
+            witness = verify_stock(folder,max_time_us)
+        elif source_mode or (folder/MANIFEST).exists() or (folder/'broadcast').exists():
+            raise ValueError('missing or conflicting stock frame witness source')
+        elif (folder/'frame-witnesses.json').exists():
+            witness = verify_game(folder,max_time_us)
+        else:
             bookends,_=fit_bookends(folder,max_time_us)
             return proof|dict(bookends=bookends,reason='no independent stock gameplay frame witnesses'),None
-        witness=verify_game(folder,max_time_us)
         board=fit(usb_exchanges([folder/'clock-preflight.json',folder/'clock-postflight.json']))
         phone=fit(phone_exchanges(folder/'phone-clock.jsonl'))
         if any(c.metrics['heldout_centerline_max_violation_ms']>.01 for c in (board,phone)):
@@ -394,6 +405,8 @@ def serialize(obj):
 def verify_export(folder):
     folder=Path(folder).resolve()
     saved=load(folder/'clock-evidence.json')
+    if saved.get('status') != 'passed':
+        raise ValueError('cannot reproduce admission from withheld clock evidence')
     additional=[(folder/path).resolve() for path in saved.get('additional_receivers',[])]
     proof,labels=compute(folder,(folder/saved['receiver']).resolve(),saved['max_time_us'],saved['max_position_error'],additional)
     if (not labels or (folder/'clock-evidence.json').read_bytes()!=serialize(proof) or
