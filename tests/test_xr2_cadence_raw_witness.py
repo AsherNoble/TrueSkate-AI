@@ -141,13 +141,21 @@ def recording(folder, *, dispatch=OPENING+2):
     return display_trace(folder,uid,ticks)
 
 
-def test_rolling_hitches_and_later_dispatch_have_separate_verified_hud_images(tmp_path):
+def test_rolling_hitches_and_later_dispatch_have_separate_verified_hud_images(tmp_path,monkeypatch):
     dispatch=OPENING+45
     recording(tmp_path,dispatch=dispatch)
     prelude=tmp_path/'cadence-prelude'/'before-dispatch.png'
     training=tmp_path/'before-dispatch.png'
     assert cadence.digest(prelude)!=cadence.digest(training)
+    from trueskate_ai.collection import native_video
+    original_frames=native_video.native_frames
+    decoded=[]
+    def track_decode(path):
+        decoded.append(path)
+        return original_frames(path)
+    monkeypatch.setattr(native_video,'native_frames',track_decode)
     witness=cadence.verify_stock(tmp_path,5000)
+    assert decoded==[tmp_path/'native.mp4']
     assert witness['game_frames']==[dispatch+1,CLOSING-2]
     assert [a['refreshes'] for a in witness['match']['anchors']]==[3,5]
 

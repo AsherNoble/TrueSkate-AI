@@ -82,24 +82,24 @@ def physical_recording(folder,uid,windows,budget):
     return phys,holds,trace_error,checks,hashes
 
 
-def original_pixels(folder,pts):
-    from trueskate_ai.collection.native_video import native_frames
+def read_cadence_movie(folder,max_time_us):
+    """Extract layout images and screenshot grids from the verified marker decode."""
+    from av.video.reformatter import VideoReformatter
     small,grids=[],[]
+    layout,full_gray=VideoReformatter(),VideoReformatter()
     xy=None
-    for j,(stamp,frame) in enumerate(native_frames(folder/'native.mp4')):
-        if j>=len(pts) or abs(stamp-pts[j])>.51e-6:
-            raise ValueError('original movie differs from the checked native timestamps')
-        small.append(frame.reformat(width=207,height=448,format='gray',interpolation='AREA').to_ndarray())
-        gray=frame.to_ndarray(format='gray')
+    def observe(frame):
+        nonlocal xy
+        small.append(layout.reformat(frame,width=207,height=448,format='gray',interpolation='AREA').to_ndarray())
+        gray=full_gray.reformat(frame,format='gray').to_ndarray()
         if xy is None:
             h,w=gray.shape
             xy=np.ix_((h*(.18+.70*(np.arange(128)+.5)/128)).astype(int),
                       (w*(.08+.84*(np.arange(80)+.5)/80)).astype(int))
         sums=gray[xy].reshape(32,4,20,4).sum(axis=(1,3))
         grids.append(((sums+8)//16).astype(np.uint8).ravel())
-    if len(small)!=len(pts):
-        raise ValueError('original movie differs from native frame count')
-    return np.stack(small),np.stack(grids)
+    native,(pts,_,_,_,_)=fit_bookends(folder,max_time_us,observe_frame=observe)
+    return native,pts,np.stack(small),np.stack(grids)
 
 
 def measure(folder,max_time_us=5000,*,stock=False):
@@ -117,10 +117,9 @@ def measure(folder,max_time_us=5000,*,stock=False):
         shot=check_prelude(folder/'cadence-prelude',uid)
     else:
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
-    native,(pts,_,_,_,_)=fit_bookends(folder,max_time_us)
+    native,pts,small,grids=read_cadence_movie(folder,max_time_us)
     windows=load(folder/'marker-bookends.json')['windows']
     phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
-    small,grids=original_pixels(folder,pts)
     reference=cv2.imread(str(shot),cv2.IMREAD_GRAYSCALE)
     if reference is None:
         raise ValueError('missing authenticated game layout reference')

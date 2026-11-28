@@ -47,7 +47,8 @@ def phone_log(folder):
     return path, rows
 
 
-def read_movie(folder, top_fraction=.12):
+def read_movie(folder, top_fraction=.12, *, observe_frame=None):
+    """Check every decoded PTS and read marker cells. An observer receives the same frames."""
     from trueskate_ai.collection.native_video import native_frames
     saved = np.asarray(load(folder/'native_pts.json'), dtype=float)
     if saved.ndim != 1 or not np.isfinite(saved).all() or len(saved)<2 or np.any(np.diff(saved)<=0):
@@ -58,6 +59,8 @@ def read_movie(folder, top_fraction=.12):
             raise ValueError('original decoded PTS differs from saved clock')
         small = frame.reformat(width=200,height=432,format='gray',interpolation='AREA').to_ndarray()
         codes.append(marker_id(small,top_fraction))
+        if observe_frame is not None:
+            observe_frame(frame)
     if len(codes) != len(saved):
         raise ValueError('native PTS and frame count disagree')
     return saved, codes

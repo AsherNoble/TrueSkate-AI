@@ -46,7 +46,7 @@ def clock_regions(pts, captures, model, max_time_us):
     return boundaries,regions
 
 
-def fit_bookends(folder,max_time_us,*,top_fraction=.12):
+def fit_bookends(folder,max_time_us,*,top_fraction=.12,observe_frame=None):
     from .workshop_bookends import lifecycle_windows
     manifest=load(folder/'marker-bookends.json')
     log_path,logs=phone_log(folder)
@@ -57,7 +57,7 @@ def fit_bookends(folder,max_time_us,*,top_fraction=.12):
     windows=lifecycle_windows(log_path,manifest['run'])
     if windows!=manifest.get('windows'):
         raise ValueError('helper bookends disagree with the phone lifecycle log')
-    pts,codes=read_movie(folder,top_fraction=top_fraction) if top_fraction!=.12 else read_movie(folder)
+    pts,codes=read_movie(folder,top_fraction=top_fraction,observe_frame=observe_frame)
     frames,counts=matched_presentations(pts,codes,logs)
     # Numeric code equality in the game can arise by accident. Qualify only runs of
     # changing codes, in their presentation order, separated by at most two refreshes.
