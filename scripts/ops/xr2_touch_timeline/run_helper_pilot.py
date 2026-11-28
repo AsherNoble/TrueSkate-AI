@@ -92,7 +92,7 @@ def main():
             raise ValueError("three-contact qualification requires the signed helper and timed mode")
         plans = {contact_order.PHASE: contact_order.build, reviewed_motion.PHASE: reviewed_motion.build}
         phase = plan.get("phase")
-        expected_plan = (overlap_motion.build(phase) if phase in (overlap_motion.PAIRS, overlap_motion.TRIPLES)
+        expected_plan = (overlap_motion.build(phase) if phase in (overlap_motion.PAIRS, overlap_motion.TRIPLES, overlap_motion.JOIN)
                          else plans.get(phase, qualification)())
     elif args.path_mode:
         from xr2_timed_paths.schedule import build as build_comparison

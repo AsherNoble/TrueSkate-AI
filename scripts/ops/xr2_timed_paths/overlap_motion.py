@@ -7,9 +7,12 @@ from trueskate_ai.control.pico_timed_path import compile_path
 
 PAIRS = "xr2-moving-pairs-qualification"
 TRIPLES = "xr2-moving-triples-qualification"
+JOIN = "xr2-three-contact-join-qualification"
 
 
 def build(phase=PAIRS):
+    if phase == JOIN:
+        return build_join()
     if phase not in (PAIRS, TRIPLES):
         raise ValueError("unknown moving contact qualification")
     orders = list(permutations(range(3), 2 if phase == PAIRS else 3))
@@ -54,10 +57,43 @@ def build(phase=PAIRS):
                 seconds=seconds, board_phase_us=942, reset=False, gestures=gestures)
 
 
+def build_join():
+    """Cross the third contact's arrival time with prior motion on both board fingers."""
+    gestures = []
+
+    def stroke(f, start, times, xs, ys, name):
+        gestures.append(dict(gesture_id=len(gestures) + 1, finger=f, onset_ms=start,
+                             times_ms=times, xs=xs, ys=ys, phase_ms=0, condition=name, family=name))
+
+    stroke(0, 500, [0, 120], [.48] * 2, [.58] * 2, "opening-clock-anchor")
+    for i, (delay, moving) in enumerate(((320, False), (320, True), (1260, False), (1260, True))):
+        start = 1200 + 2700 * i
+        condition = f"third-at-{delay}ms-{'moving' if moving else 'stationary'}"
+        for f, onset in enumerate((0, 160)):
+            duration = delay + 650 - 100 * f - onset
+            xa = (.34, .66)[f]
+            initial_y, final_y = ((.48, .66), (.68, .50))[f]
+            if moving:
+                # Each board finger has travelled by 90 ms after its own press.
+                # For the short condition the third arrives 70 ms after both motions end.
+                ts = [0, 90, duration]
+                ys = [initial_y, final_y, final_y]
+            else:
+                ts, ys = [0, duration], [initial_y, initial_y]
+            stroke(f, start + onset, ts, [xa] * len(ts), ys, condition)
+        stroke(2, start + delay, [0, 400], [SPIN_POINT[0]] * 2, [SPIN_POINT[1]] * 2, condition)
+    stroke(0, 12200, [0, 120], [.48] * 2, [.58] * 2, "closing-clock-anchor")
+    seconds = 13
+    check_geometry(gestures)
+    compile_path(gestures, 100942).preflight(100942, seconds * 60 + 7)
+    return dict(version=2, phase=JOIN, target="standalone-touch-receiver",
+                seconds=seconds, board_phase_us=942, reset=False, gestures=gestures)
+
+
 if __name__ == "__main__":
     import argparse
     import json
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=(PAIRS, TRIPLES))
+    parser.add_argument("phase", choices=(PAIRS, TRIPLES, JOIN))
     print(json.dumps(build(parser.parse_args().phase)))

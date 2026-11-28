@@ -184,3 +184,24 @@ def test_moving_qualification_brackets_ordered_contacts_and_moves_during_overlap
             else:
                 inside = [row for row in c["path"] if common_start < row[0] < common_end]
                 assert path_speed(inside) >= 69.
+
+
+def test_three_contact_join_varies_only_prior_motion_and_third_arrival():
+    from xr2_timed_paths import overlap_motion
+    from xr2_timed_paths.analyze import expected
+    from xr2_timed_paths.export_game_labels import connected
+
+    rows = expected(overlap_motion.build(overlap_motion.JOIN),
+                    dict(path_mode="timed", gesture_origin_board_us=100942))
+    groups = connected([(c["finger"], c["path"][0][0], c["lift"][0]) for c in rows])
+    assert [len(g) for g in groups] == [1, 3, 3, 3, 3, 1]
+    conditions = []
+    for indices in groups[1:-1]:
+        a, b, spin = (rows[i] for i in indices)
+        arrival = spin["path"][0][0]
+        assert b["path"][-1][0] < arrival and a["path"][-1][0] < arrival
+        assert a["lift"][0] > b["lift"][0] > spin["lift"][0]
+        assert spin["lift"][0] - arrival == 400000
+        assert (len(a["path"]) > 1) == (len(b["path"]) > 1)
+        conditions.append(((arrival - a["path"][0][0]) // 1000, len(a["path"]) > 1))
+    assert conditions == [(320, False), (320, True), (1260, False), (1260, True)]
