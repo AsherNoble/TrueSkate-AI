@@ -1,0 +1,67 @@
+"""Create an isolated Xcode project with the existing marker app and a ReplayKit extension."""
+import argparse
+import ipaddress
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import secrets
+import shutil
+import subprocess
+
+
+def stage(out, bundle, receiver, port):
+    if not re.fullmatch(r'[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+', bundle):
+        raise ValueError('invalid helper bundle identifier')
+    ip = ipaddress.IPv4Address(receiver)
+    ranges = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8')
+    if not any(ip in ipaddress.IPv4Network(r) for r in ranges) or not 1024 <= port <= 65535:
+        raise ValueError('supply the local rig IPv4 address and an unprivileged port')
+    here = Path(__file__).resolve().parent
+    original = here.parents[1] / 'xr2_touch_timeline'
+    out.mkdir(parents=True, exist_ok=False)
+    host, extension = out/'Marker', out/'Witness'
+    host.mkdir()
+    extension.mkdir()
+    for name in ('main.m','TimelineClock.h','TimelineClock.m','Info.plist','PrivacyInfo.xcprivacy'):
+        shutil.copy2(original/name, host/name)
+    shutil.copy2(here/'SampleHandler.m', extension/'SampleHandler.m')
+    info = dict(CFBundleExecutable='$(EXECUTABLE_NAME)', CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)',
+                CFBundleName='XR2 Frame Witness', CFBundleDisplayName='XR2 Frame Witness',
+                CFBundlePackageType='XPC!', CFBundleVersion='2', CFBundleShortVersionString='2.0',
+                NSLocalNetworkUsageDescription='Send timing and low-resolution frame samples to the local gesture rig.',
+                NSExtension=dict(NSExtensionPointIdentifier='com.apple.broadcast-services-upload',
+                                 NSExtensionPrincipalClass='SampleHandler',
+                                 RPBroadcastProcessMode='RPBroadcastProcessModeSampleBuffer'))
+    # The existing host plist hardcodes its executable as TouchTimeline.
+    (extension/'Info.plist').write_bytes(plistlib.dumps(info))
+    config = dict(key=secrets.token_hex(16), receiver=str(ip), port=port)
+    (extension/'WitnessConfig.plist').write_bytes(plistlib.dumps(config))
+    base = dict(CODE_SIGN_STYLE='Automatic', TARGETED_DEVICE_FAMILY='1',
+                IPHONEOS_DEPLOYMENT_TARGET='18.0', CLANG_ENABLE_OBJC_ARC='YES')
+    def target(kind, source, settings, dependencies):
+        return dict(type=kind, platform='iOS', sources=[dict(path=source, excludes=['Info.plist'])],
+                    settings=dict(base={**base,**settings,'INFOPLIST_FILE':source+'/Info.plist'}),
+                    dependencies=dependencies)
+    frameworks = lambda *names: [dict(sdk=name+'.framework') for name in names]
+    spec = dict(name='TouchTimeline', targets={
+        'TouchTimeline':target('application','Marker',dict(PRODUCT_BUNDLE_IDENTIFIER=bundle),
+                               [dict(target='FrameWitness',embed=True),*frameworks('UIKit','QuartzCore','Metal')]),
+        'FrameWitness':target('app-extension','Witness',dict(PRODUCT_BUNDLE_IDENTIFIER=bundle+'.FrameWitness',
+                               APPLICATION_EXTENSION_API_ONLY='YES',SKIP_INSTALL='YES'),
+                               frameworks('ReplayKit','CoreVideo','CoreMedia','Foundation'))})
+    (out/'project.yml').write_text(json.dumps(spec,indent=2))
+    subprocess.run(['xcodegen','generate','--spec',str(out/'project.yml')],cwd=out,check=True)
+    return out/'TouchTimeline.xcodeproj'
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--helper-bundle',required=True)
+    p.add_argument('--receiver',required=True)
+    p.add_argument('--port',type=int,default=39831)
+    a=p.parse_args()
+    os.umask(0o077)
+    print(stage(a.out.resolve(),a.helper_bundle,a.receiver,a.port))
