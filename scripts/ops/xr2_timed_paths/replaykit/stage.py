@@ -53,8 +53,9 @@ def stage(out, bundle, receiver, port, build_version=None):
                     dependencies=dependencies)
     frameworks = lambda *names: [dict(sdk=name+'.framework') for name in names]
     spec = dict(name='TouchTimeline', targets={
-        'TouchTimeline':target('application','Marker',dict(PRODUCT_BUNDLE_IDENTIFIER=bundle),
-                               [dict(target='FrameWitness',embed=True),*frameworks('UIKit','QuartzCore','Metal')]),
+        'TouchTimeline':target('application','Marker',dict(PRODUCT_BUNDLE_IDENTIFIER=bundle,
+                               GCC_PREPROCESSOR_DEFINITIONS='$(inherited) TIMELINE_BROADCAST_PICKER=1'),
+                               [dict(target='FrameWitness',embed=True),*frameworks('UIKit','QuartzCore','Metal','ReplayKit')]),
         'FrameWitness':target('app-extension','Witness',dict(PRODUCT_BUNDLE_IDENTIFIER=bundle+'.FrameWitness',
                                APPLICATION_EXTENSION_API_ONLY='YES',SKIP_INSTALL='YES'),
                                frameworks('ReplayKit','CoreVideo','CoreMedia','Foundation'))})

@@ -4,6 +4,9 @@
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
 #import "TimelineClock.h"
+#if TIMELINE_BROADCAST_PICKER
+#import <ReplayKit/ReplayKit.h>
+#endif
 #include <fcntl.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -235,6 +238,35 @@ static NSString *phaseName(UITouchPhase p) {
         token.length>=32 && token.length<=128 && [token rangeOfCharacterFromSet:hex.invertedSet].location==NSNotFound;
     self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     TimelineController *vc=[TimelineController new];
+#if TIMELINE_BROADCAST_PICKER
+    if (!run) {
+        vc.view.backgroundColor=UIColor.systemBackgroundColor;
+        UILabel *instruction=[UILabel new];
+        instruction.text=@"Tap the circle, then Start Broadcast.";
+        instruction.textAlignment=NSTextAlignmentCenter;
+        instruction.numberOfLines=0;
+        instruction.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+        RPSystemBroadcastPickerView *picker=[[RPSystemBroadcastPickerView alloc] initWithFrame:CGRectMake(0,0,64,64)];
+        picker.preferredExtension=[NSBundle.mainBundle.bundleIdentifier stringByAppendingString:@".FrameWitness"];
+        picker.showsMicrophoneButton=NO;
+        UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[instruction,picker]];
+        stack.axis=UILayoutConstraintAxisVertical;
+        stack.alignment=UIStackViewAlignmentCenter;
+        stack.spacing=16;
+        stack.translatesAutoresizingMaskIntoConstraints=NO;
+        [vc.view addSubview:stack];
+        [NSLayoutConstraint activateConstraints:@[
+            [stack.leadingAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.leadingAnchor constant:20],
+            [stack.trailingAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.trailingAnchor constant:-20],
+            [stack.centerYAnchor constraintEqualToAnchor:vc.view.centerYAnchor],
+            [picker.widthAnchor constraintEqualToConstant:64],
+            [picker.heightAnchor constraintEqualToConstant:64]
+        ]];
+        self.window.rootViewController=vc;
+        [self.window makeKeyAndVisible];
+        return YES;
+    }
+#endif
     self.receiver=[[TimelineView alloc] initWithFrame:self.window.bounds];
     if (valid) self.receiver.log=[[TimelineLog alloc] initWithRun:run error:&error];
     else error=@"Supply a run ID and clock token at launch.";
