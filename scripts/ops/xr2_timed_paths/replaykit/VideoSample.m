@@ -1,6 +1,8 @@
 #import "VideoSample.h"
 #import <CoreVideo/CoreVideo.h>
 #import <IOSurface/IOSurfaceRef.h>
+#import <mach/mach_time.h>
+#import <math.h>
 
 // The rig matches the 20x32 grayscale cells to original game frames. Preserve the
 // marker-band cells separately; shrinking to the game grid would mix their bits.
@@ -99,8 +101,15 @@ NSDictionary *XR2DelayedRead(CMSampleBufferRef sample, NSNumber *orientation, do
     double target=callbackUptime+delayMs/1000.;
     double cutoff=MIN(callbackUptime+.012,broadcastEnd);
     double now=NSProcessInfo.processInfo.systemUptime;
-    if (delayMs>=1 && delayMs<=10 && target<cutoff && now<target)
-        [NSThread sleepForTimeInterval:target-now];
+    if (delayMs>=1 && delayMs<=10 && target<cutoff && now<target) {
+        // A relative Foundation sleep overshot by about 2 ms on the actual XR2.
+        // Wait against an absolute Mach deadline, then measure the real wake time below.
+        mach_timebase_info_data_t timebase;
+        if (mach_timebase_info(&timebase) == KERN_SUCCESS && timebase.numer && timebase.denom) {
+            double ticks=(target-now)*1e9*(double)timebase.denom/(double)timebase.numer;
+            mach_wait_until(mach_absolute_time()+(uint64_t)ceil(ticks));
+        }
+    }
     double begin=NSProcessInfo.processInfo.systemUptime;
     NSDictionary *late=nil;
     NSString *status=@"missed";

@@ -69,6 +69,9 @@ def stage(out, bundle, receiver, port, build_version=None, delayed_read_ms=None,
         'FrameWitness':target('app-extension','Witness',dict(PRODUCT_BUNDLE_IDENTIFIER=bundle+'.FrameWitness',
                                APPLICATION_EXTENSION_API_ONLY='YES',SKIP_INSTALL='YES'),
                                frameworks('ReplayKit','CoreVideo','CoreMedia','Foundation','IOSurface'))})
+    if delayed_read_ms is not None:
+        # The two pixel fingerprints must finish inside the measured 12 ms callback budget.
+        spec['targets']['FrameWitness']['settings']['base']['GCC_OPTIMIZATION_LEVEL']='2'
     (out/'project.yml').write_text(json.dumps(spec,indent=2))
     subprocess.run(['xcodegen','generate','--spec',str(out/'project.yml')],cwd=out,check=True)
     return out/'TouchTimeline.xcodeproj'
