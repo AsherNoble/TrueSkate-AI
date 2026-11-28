@@ -12,7 +12,7 @@ import numpy as np
 
 from .acquisition_clock import load
 from .analyze import analyze_trace, completed, contacts, phone_contacts, PHONE_XY_TOLERANCE
-from .clock_envelope import read_lines
+from .clock_envelope import read_lines, usb_exchanges
 from .export_game_labels import source_contacts
 
 
@@ -107,8 +107,48 @@ def analyze(folder):
     return dict(schema='xr2-direct-touch-clock-diagnostic-v1', excluded=excluded, **score(contacts))
 
 
+def score_stock_brackets(folder):
+    """Check a proposed cross-app clock using six unused helper taps across the two ends."""
+    from .touch_anchors import build
+    link = load(folder / 'touch-anchors.json')
+    if (link.get('schema') != 'xr2-same-boot-touch-anchors-v1'
+            or link.get('recording_uuid') != load(folder / 'recording.json')['uuid']
+            or (link.get('before'), link.get('after')) != ('anchors-before', 'anchors-after')):
+        raise ValueError('touch anchors are not bound to this stock recording')
+    boot = link['board_boot_challenge']
+    before, after = folder / 'anchors-before', folder / 'anchors-after'
+    paths = [part / f'clock-{stage}.json' for part in (before, folder, after)
+             for stage in ('preflight', 'postflight')]
+    usb_exchanges(paths, expected_boot=boot)
+    groups = []
+    for part in (before, after):
+        if load(part / 'plan.json') != build() or load(part / 'player.json')['board_boot_challenge'] != boot:
+            raise ValueError('helper schedule or board identity differs')
+        matched, excluded = match_contacts(part)
+        if excluded or len(matched) != 4 or any(not solo for _, solo, _ in matched):
+            raise ValueError('anchors did not deliver four isolated contacts')
+        groups.append({gid: pairs for gid, _, pairs in matched})
+    ledger = load(folder / 'receipts.json')
+    if ledger['summary'].get('board_boot_challenge') != boot:
+        raise ValueError('stock playback used a different board boot')
+    actual = source_contacts(ledger, load(folder / 'plan.json'))
+    start = min(c['path'][0][1] for c in actual) / 1e6
+    end = max(c['lift'][1] for c in actual) / 1e6
+    old, new = groups
+    if not (old[4][-1, 0] < start < end < new[1][0, 0] and old[4][-1, 1] < new[1][0, 1]):
+        raise ValueError('stock contacts fall outside the bracketing clock measurements')
+    # The two outer contacts (one per side) are the only fitted press/lifts.
+    # The other six taps, including both moving-finger tracks, stay independent.
+    contacts = [(f'{stage}-{gid}', True, pairs) for stage, group in zip(('before', 'after'), groups)
+                for gid, pairs in group.items()]
+    return dict(schema='xr2-stock-touch-clock-diagnostic-v1', recording_uuid=link['recording_uuid'],
+                board_start_s=start, board_end_s=end, target='estimated UIKit sample time', **score(contacts))
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
+    parser.add_argument('--stock', action='store_true', help='check same-boot before/after helper runs around stock play')
     args = parser.parse_args()
-    print(json.dumps(analyze(args.folder), indent=2, allow_nan=False))
+    report = score_stock_brackets(args.folder) if args.stock else analyze(args.folder)
+    print(json.dumps(report, indent=2, allow_nan=False))
