@@ -380,14 +380,14 @@ static NSString *phaseName(UITouchPhase p) {
 
 - (void)applicationDidEnterBackground:(UIApplication *)app {
 #if TIMELINE_PIP_CLOCK
+    // Keep the clock visible when the helper returns for the closing marker.
+    // Export switches back to the game only after both marker periods finish.
+    if (self.pipWasBackgrounded) [self.pipClock stop];
     if (self.pipClock) self.pipWasBackgrounded=YES;
 #endif
     if (self.presentsBroadcastPicker) app.idleTimerDisabled=NO;
 }
 - (void)applicationDidBecomeActive:(UIApplication *)app {
-#if TIMELINE_PIP_CLOCK
-    if (self.pipWasBackgrounded) [self.pipClock stop];
-#endif
     [self configureForeground:app];
 }
 
