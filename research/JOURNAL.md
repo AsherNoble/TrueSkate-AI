@@ -8,7 +8,7 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-11-29 — First complete multi-contact Workshop playback (M1-RECURSIVE-PILOT-20261129)
 
 - **Ran** two bounded Workshop takes. Seed 3202 stopped on a late USB completion. Seed 3206 played all 42 seconds and the Pico completed 20,312 reports, including every one of the 6,224 scheduled changes.
-- **Result** the second movie had 2,831 frames over 52.078 seconds. The display independently counted 2,290 new game frames in 45.046 seconds. Its movie had four candidate alignments and no independently verified clip.
+- **Result** the second movie had 2,831 frames over 52.078 seconds. Across the 18 identical single-finger calibration swipes, the game displayed 32.67 fresh frames/s against 59.87 in the prior take, with the same 200 USB reports and positions per swipe. The longest independently matched continuous portion had 50 frames.
 - **Decision** retain both original takes as diagnostics. Repeat on cooled XR2 once its Mac-facing Debug Probe responds. The firmware was restored and recording stopped. [Workshop pilot](experiments/M1-RECURSIVE-PILOT-20261129.md)
 
 ## 2026-11-29 — Moving board contacts and spin verified on XR2 (M1-RECURSIVE-PILOT-20261129)
