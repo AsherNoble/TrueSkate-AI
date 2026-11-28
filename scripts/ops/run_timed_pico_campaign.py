@@ -187,6 +187,7 @@ def run(args):
                             '--replaykit-qualification',str(args.replaykit_qualification),
                             '--operator-wait',str(args.operator_wait)))
             if args.in_app_picker: command.append('--in-app-picker')
+            if getattr(args,'start_broadcast',None): command.extend(('--start-broadcast',str(args.start_broadcast)))
         if args.marker_helper: command.extend(('--marker-helper',args.marker_helper))
         if args.runner: command.extend(('--runner',args.runner))
         if args.cleanup_python: command.extend(('--cleanup-python',args.cleanup_python))
@@ -216,6 +217,8 @@ def main():
     p.add_argument('--frame-witnesses',action='store_true',help='collect independent moving-game screenshots in this movie')
     p.add_argument('--replaykit-config',type=Path,help='private config from the installed ReplayKit extension')
     p.add_argument('--in-app-picker',action='store_true',help='open the authenticated extension picker in its signed helper')
+    p.add_argument('--start-broadcast',type=Path,metavar='VERIFIED_SHEET_PNG',
+                   help='tap Start Broadcast once on the verified selected XR2 Frame Witness sheet')
     p.add_argument('--operator-wait',default=90,type=operator_wait_seconds,help='seconds to wait for broadcast consent (1–1800)')
     p.add_argument('--replaykit-qualification',type=Path,help='raw prior moving ReplayKit diagnostic')
     p.add_argument('--cleanup-python')
@@ -228,6 +231,8 @@ def main():
         p.error('touch anchors and frame witnesses require a signed --marker-helper')
     if args.in_app_picker and not args.replaykit_config:
         p.error('the in-app picker needs ReplayKit')
+    if args.start_broadcast and not args.in_app_picker:
+        p.error('--start-broadcast requires --in-app-picker')
     if bool(args.replaykit_config) != bool(args.replaykit_qualification) or (args.replaykit_config and
             (args.frame_witnesses or not args.touch_anchors or not args.marker_helper)):
         p.error('ReplayKit requires its config, prior moving diagnostic, --touch-anchors and --marker-helper')

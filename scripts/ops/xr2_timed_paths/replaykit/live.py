@@ -12,6 +12,7 @@ import time
 
 from record_pico_kickflips import GAME, http
 from xr2_touch_timeline.capture_utils import wait_for_foreground
+from .start_broadcast import start_on_verified_sheet
 
 
 def wait_for_broadcast(folder, receiver, pause, deadline):
@@ -65,8 +66,13 @@ def stock_broadcast(args, phone, marks, event, session_id):
             marks.picker_nonce=launch_marker_picker(marks.base,marks.helper,http)
             wait_for_foreground(marks.foreground,marks.helper,timeout=4)
         with picker_session(args.out,session_id,marks.helper) if picker else nullcontext():
+            deadline=time.monotonic()+wait_seconds
             event('waiting-for-operator-broadcast')
-            start = wait_for_broadcast(folder, receiver, args.pause_file, time.monotonic()+wait_seconds)
+            if picker:
+                start_on_verified_sheet(args,session_id,http,event,deadline)
+            start = wait_for_broadcast(folder, receiver, args.pause_file, deadline)
+            if getattr(args,'start_broadcast',None):
+                event('broadcast-start-received',stream=start['stream'])
         if picker and marks.foreground() != GAME:
             marks.activate(GAME)
         deadline = time.monotonic()+8

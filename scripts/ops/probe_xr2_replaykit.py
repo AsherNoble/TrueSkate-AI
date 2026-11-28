@@ -17,6 +17,7 @@ from record_pico_kickflips import GAME, http
 from xr2_timed_paths.replaykit.live import launch_marker_picker, picker_session, source_deadline, wait_for_broadcast
 from xr2_timed_paths.replaykit.marker_liveness import wait_for_live_markers
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
+from xr2_timed_paths.replaykit.start_broadcast import start_on_verified_sheet
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.workshop_bookends import Bookends
 from xr2_touch_timeline.capture_utils import event_logger, wait_for_foreground
@@ -37,8 +38,11 @@ def inline_broadcast(args,marks,session,event):
             marks.picker_nonce=launch_marker_picker(marks.base,args.marker_helper,http)
             wait_for_foreground(marks.foreground,args.marker_helper,timeout=4)
         with picker_session(folder,session,args.marker_helper) if picker else nullcontext():
+            deadline=time.monotonic()+wait_seconds
             event('waiting-for-operator-broadcast')
-            first=wait_for_broadcast(folder/'broadcast',receiver,args.pause_file,time.monotonic()+wait_seconds)
+            if picker:
+                start_on_verified_sheet(args,session,http,event,deadline)
+            first=wait_for_broadcast(folder/'broadcast',receiver,args.pause_file,deadline)
             receive_until=time.monotonic()+65
             event('broadcast-start-received')
         yield receiver,first,receive_until
@@ -174,11 +178,15 @@ if __name__=='__main__':
     p.add_argument('--pause-file',type=Path)
     p.add_argument('--native',action='store_true',help='attempt exactly one simultaneous native WDA recording')
     p.add_argument('--in-app-picker',action='store_true',help='show the system broadcast picker scoped to this extension')
+    p.add_argument('--start-broadcast',type=Path,metavar='VERIFIED_SHEET_PNG',
+                   help='tap Start Broadcast once on the verified selected XR2 Frame Witness sheet')
     p.add_argument('--defer-control',action='store_true',help='open a fresh control connection after broadcast consent')
     p.add_argument('--operator-wait',type=operator_wait_seconds,default=90,help='seconds to wait for consent before acquisition (1–1800)')
     p.add_argument('--one-workshop-push',type=Path,help='one existing reference-guarded WDA stroke; needs --native')
     p.add_argument('--ffprobe',default=shutil.which('ffprobe') or '/usr/local/bin/ffprobe')
     args=p.parse_args()
+    if args.start_broadcast and not args.in_app_picker:
+        p.error('--start-broadcast requires --in-app-picker')
     if args.defer_control and (not args.in_app_picker or args.rsd):
         p.error('--defer-control requires --in-app-picker and manages its own control connections')
     if args.one_workshop_push and (not args.native or not args.one_workshop_push.is_file()):

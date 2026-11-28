@@ -11,6 +11,7 @@ from record_pico_kickflips import GAME, http
 from xr2_timed_paths.run_comparison import connection
 from xr2_touch_timeline.capture_utils import is_timeline_helper, wait_for_foreground, wda_session_id
 from .live import launch_marker_picker, picker_session, wait_for_broadcast
+from .start_broadcast import start_on_verified_sheet
 
 
 def authenticated_start(folder, receiver, pause, deadline):
@@ -55,6 +56,7 @@ def show_picker(args, start_task, wait_deadline, event):
     wait_for_foreground(foreground,args.marker_helper,timeout=4)
     with picker_session(args.out,session,args.marker_helper):
         event('waiting-for-operator-broadcast',consent_deadline_host_s=wait_deadline)
+        start_on_verified_sheet(args,session,http,event,wait_deadline)
         if not wait_for_sheet(args.out,session,start_task,args.pause_file,min(wait_deadline,time.monotonic()+45)):
             if time.monotonic() >= wait_deadline:
                 raise TimeoutError('no operator-started broadcast within the consent window')
