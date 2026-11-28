@@ -93,6 +93,11 @@ class HostSession:
 
     def receive(self, packet, *, received_at_host_us):
         """One delimiter-free packet. Return optional response wire bytes (PING)."""
+        response, _ = self.receive_decoded(packet, received_at_host_us=received_at_host_us)
+        return response
+
+    def receive_decoded(self, packet, *, received_at_host_us):
+        """Return (response wire bytes or None, validated link message or command reply)."""
         at = received_at_host_us
         if type(at) is not int or at < self._last_received_us:
             raise ValueError('host receipt clock regressed')
@@ -121,18 +126,21 @@ class HostSession:
                 # An already-issued command may be answered after DISARMED.
                 # Drain that exact reply, but never regain credit/context or
                 # overwrite the first device fault with a host protocol error.
-                return None
+                return None, reply
             if self.phase in ('cancelling', 'cancelled'):
                 # CANCEL uses its reserved wire credit without overwriting an
                 # already-issued motion command. Both exact replies may drain
                 # in either order, but only CANCEL's reply completes the stop.
                 if cancel_reply:
                     self.phase = 'cancelled'
-                return None
+                return None, reply
             self.revision = max(self.revision, reply.queue_revision)
             if reply.flags & 2 or not reply.credit:
                 return self._fault(at, 'executor disarmed or admission credit lost')
-            return None
+            return None, reply
+        return self._receive_link(message, at), message
+
+    def _receive_link(self, message, at):
         if message.kind == link.Type.EVENT:
             return self._event(message, at)
         if message.host_nonce != self.nonce:

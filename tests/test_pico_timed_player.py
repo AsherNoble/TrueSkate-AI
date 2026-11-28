@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 
 from test_pico_policy_loop import policy_loop_binary
+from trueskate_ai.control import pico_protocol as motion
 
 
 class SimulatedPort:
@@ -99,5 +100,62 @@ def test_reboot_between_anchor_and_stock_refuses_to_arm(policy_loop_binary, monk
         assert saved['summary']['board_boot_challenge'] != 0
         assert saved['command_diagnostics']['armed_board_us'] is None
         assert not saved['scheduled_windows'] and not saved['raw_lifts']
+    finally:
+        port.close()
+
+
+def test_telemetry_delay_before_reserve_preserves_watchdog_and_timed_contacts(
+        policy_loop_binary, monkeypatch, tmp_path):
+    # Reproduce the two host delays from the failed neutral lead-in. Keep servicing
+    # the native board every 500 us, even when the host is occupied or the wire lags.
+    class DelayedPort(SimulatedPort):
+        def __init__(self, runtime):
+            super().__init__(runtime)
+            self.read_stall_at = None
+            self.resume_write_at = None
+            self.sources = {}
+
+        def advance_to(self, deadline):
+            while self.us < deadline:
+                self.us = min(self.us + 500, deadline)
+                self.operation('service')
+
+        def read(self, fd, size):
+            if self.read_stall_at is not None and self.us >= self.read_stall_at:
+                self.advance_to(self.us + 9_000)
+                self.read_stall_at = None
+            return super().read(fd, size)
+
+        def write(self, fd, data):
+            try:
+                command = motion.decode(data[:-1])
+            except ValueError:  # Link handshake or emergency cancel delimiter.
+                return super().write(fd, data)
+            if command.seq == 7 and command.kind == motion.Type.RESERVE:
+                # Serial writes follow the decision by one 500 us main-loop sleep.
+                self.read_stall_at = self.us - 500 + 33_000
+                self.resume_write_at = self.read_stall_at + 101_000
+            if command.kind == motion.Type.TIMED_REPLACE:
+                self.sources[command.seq] = command.source_us
+                if command.seq == 12:
+                    self.advance_to(self.resume_write_at)
+            return super().write(fd, data)
+
+    script = Path(__file__).resolve().parents[1] / 'scripts/ops/play_pico_kickflip.py'
+    spec = importlib.util.spec_from_file_location('pico_watchdog_timed_player_test', script)
+    player = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(player)
+    port = DelayedPort(policy_loop_binary)
+    try:
+        monkeypatch.setattr(player, 'time', port)
+        monkeypatch.setattr(player, 'os', port)
+        path = tmp_path / 'receipts.json'
+        played = player.run(port, trajectory='timed', evidence_path=path)
+        assert played['status'] == 'passed'
+        assert played['timed_receipt_check']['matched']
+        assert played['submitted'] == played['completed']
+        assert len(json.loads(path.read_text())['raw_lifts']) == 6
+        # The prior accepted source remains inside the firmware's 100 ms lease.
+        assert 90_000 <= port.resume_write_at - port.sources[10] < 100_000
     finally:
         port.close()

@@ -189,7 +189,6 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
         return packet
     try:
         while time.monotonic() < deadline:
-            now = time.monotonic_ns() // 1000
             if outgoing:
                 try:
                     n = os.write(port.fileno(), outgoing[0][offset:offset + link.MAX_WIRE])
@@ -214,15 +213,15 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                 packet = bytes(incoming)
                 incoming.clear()
                 try:
-                    response = host.receive(packet, received_at_host_us=time.monotonic_ns() // 1000)
+                    response, message = host.receive_decoded(
+                        packet, received_at_host_us=time.monotonic_ns() // 1000)
                 except ValueError:
                     result['failed_packet_hex'] = packet.hex()
                     result['failed_packet_bytes'] = len(packet)
                     raise
                 if response is not None:
                     outgoing.append(response)
-                try:
-                    message = link.decode(packet)
+                if isinstance(message, link.Message):
                     if message.kind == link.Type.EVENT:
                         events.append(message.event)
                         if use_timed and message.event.kind == link.EventKind.SUBMITTED:
@@ -236,8 +235,8 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                                     raw_lifts.append(dict(board_us=message.event.timestamp_us,
                                         report_id=message.event.token, finger=finger, x=c.x, y=c.y))
                             down_mask = mask
-                except ValueError:
-                    reply = motion.decode(packet)
+                else:
+                    reply = message
                     replies.append((time.monotonic_ns() // 1000, reply))
                     if not cancelled and (reply.kind != motion.Type.ACK or reply.flags & 1):
                         rejected += 1
@@ -267,6 +266,9 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                     continue
                 armed_at = now
             if armed_at is not None and not cancelled and not outgoing and pending is None:
+                # A receipt burst can take milliseconds to drain. Freeze the source
+                # here, when choosing the reservation, and keep it for its replacement.
+                now = time.monotonic_ns() // 1000
                 if not host.armed:
                     faults = [link.Fault(int(row.receipt.reason)).name for row in host.ledger.events
                               if isinstance(row.receipt, Fault)]
@@ -321,6 +323,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                     next_decision = now + (33_000 if use_timed else 50_000)
             if cancelled and host.phase == 'cancelled' and not outgoing:
                 # Keep reading for the trailing lift receipts before closing.
+                now = time.monotonic_ns() // 1000
                 drained_at = drained_at or now
                 if now - drained_at > 60_000:
                     if after_disarm is not None:
