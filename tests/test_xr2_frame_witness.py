@@ -120,3 +120,14 @@ def test_changed_foreground_after_instrument_burst_remains_unqualified(tmp_path,
     with pytest.raises(RuntimeError,match='foreground'):
         observer.collect('phone','game',capture.GAME)
     assert not (tmp_path/'instruments-frame-witnesses.json').exists()
+
+
+def test_offline_reanalysis_needs_only_run_and_decoder(tmp_path,monkeypatch):
+    (tmp_path/'screenshot-call-widths.json').write_text('{"game":{"count":4}}')
+    monkeypatch.setattr(probe,'compare',lambda path:{'unique_game_images':0})
+    monkeypatch.setattr(probe,'connection',lambda *a:pytest.fail('offline analysis touched rig'))
+    monkeypatch.setattr(sys,'argv',['probe','--analyze-only','--out',str(tmp_path)])
+    probe.main()
+    report=json.loads((tmp_path/'witness-probe.json').read_text())
+    assert report['status']=='diagnostic only'
+    assert report['device_call_timing_ms']['game']['count']==4
