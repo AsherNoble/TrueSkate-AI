@@ -40,6 +40,12 @@ A nine-second signed-helper test sent each finger’s fastest reviewed path from
 
 All six ordered pairs ended normally in a separate 25-second run. In the two pairs with index held first, UIKit reported the held finger at (0,0) for one 2 ms report just after the other finger lifted. In all six three-finger orders the third down cancelled the first two. UIKit delivered the third finger’s begin callback 512–515 ms after its sample timestamp, then also cancelled that contact. The Pico completed all 12,068 HID reports and all 60 specified edges. This rules out arrival order as a fix and leaves the cause of the triple cancellation open. Use sequential contacts for the first stock-game run.
 
+## First robot-hand reference
+
+The signed XR2 helper registered the reviewed index path over 99.909 ms and the middle path over 120.015 ms. The index traversed 166.5 × 38 logical points and the middle traversed 54 × 357.5 points. At the XR display’s nominal pixel pitch, their sampled paths cover about 26.8 and 56.4 mm. The qualification combined excerpts from two different source movies with 898.011 ms between index lift and middle press. [Apple XR display specifications](https://support.apple.com/en-au/111868)
+
+`hand-calibration-044/reference.json` in the evidence folder retains all 112 UIKit samples, the issued waypoints, completed USB positions and source identities. Its two-gesture recipe loads in the hand repository. The uniform waypoint timing in that API approximates the received timestamps to within 0.107 ms. To compare a physical replay, record the same two contacts in the signed helper and run `python -m xr2_timed_paths.hand_reference compare` with their known finger IDs. The report measures duration, inter-contact timing, endpoint and path discrepancies. An independent contact sensor or optical clock reference is needed to measure actuator-to-glass latency.
+
 ## Evidence
 
 Laptop evidence folder `XR2-INVERSE-CORPUS-20261128` contains both native movies, input logs, USB receipts, clock exchanges, the analyses and prepared plans. `HUMAN-FINGER-ROLES-20261128` contains operator review progress, role assignments and original source identities. See each folder's `INDEX.md`.
