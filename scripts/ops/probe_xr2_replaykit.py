@@ -14,7 +14,8 @@ from collect_timed_pico_capture import (cleanup_step, finish_recording, recorder
                                         service_for, start_recording)
 from probe_xr2_frame_witness import push_once
 from record_pico_kickflips import GAME, http
-from xr2_timed_paths.replaykit.live import picker_session, source_deadline, wait_for_broadcast
+from xr2_timed_paths.replaykit.live import launch_marker_picker, picker_session, source_deadline, wait_for_broadcast
+from xr2_timed_paths.replaykit.marker_liveness import wait_for_live_markers
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.workshop_bookends import Bookends
@@ -33,9 +34,7 @@ def inline_broadcast(args,marks,session,event):
     receiver=subprocess.Popen(cmd)
     try:
         if picker:
-            http(marks.base+'/wda/apps/terminate',{'bundleId':args.marker_helper})
-            http(marks.base+'/wda/apps/launch',{'bundleId':args.marker_helper,'arguments':[],
-                                                'shouldWaitForQuiescence':False})
+            marks.picker_nonce=launch_marker_picker(marks.base,args.marker_helper,http)
             wait_for_foreground(marks.foreground,args.marker_helper,timeout=4)
         with picker_session(folder,session,args.marker_helper) if picker else nullcontext():
             event('waiting-for-operator-broadcast')
@@ -61,7 +60,7 @@ def inline_broadcast(args,marks,session,event):
                     marks.activate(GAME)
 
 
-def capture(args,rsd,event,*,active_broadcast=None):
+def capture(args,rsd,event,*,active_broadcast=None,picker_nonce=None):
     folder=args.out
     phone='http://'+args.phone_ip+':8100'
     allowed={GAME}
@@ -84,28 +83,36 @@ def capture(args,rsd,event,*,active_broadcast=None):
             raise RuntimeError('existing native recording attachment requires reconciliation')
     session=http(phone+'/session',{'capabilities':{'alwaysMatch':{}}})['value']['sessionId']
     marks=Bookends(args.phone_ip,phone+'/session/'+session,args.marker_helper,folder,service)
+    marks.picker_nonce=picker_nonce
     save(folder/'marker-intent.json',dict(run=marks.run,helper=marks.helper))
     picker=getattr(args,'in_app_picker',False)
     recording=None
     source=nullcontext(active_broadcast) if active_broadcast is not None else inline_broadcast(args,marks,session,event)
     with source as (receiver,first,receive_until):
-        if picker and marks.foreground()!=GAME:
+        at_picker=bool(marks.picker_nonce) and marks.foreground()==args.marker_helper
+        if picker and not at_picker and marks.foreground()!=GAME:
             marks.activate(GAME)
-        # Let the operator dismiss the system sheet before starting this helper run.
+        # An armed foreground picker opens its marker page in place. The normal
+        # opening bookend then switches to the game and verifies foreground.
         limit=time.monotonic()+8
-        while http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId']!=GAME:
+        while not at_picker and http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId']!=GAME:
             if args.pause_file.exists() or time.monotonic()>limit:
                 raise RuntimeError('stock game did not resume after system broadcast consent')
             time.sleep(.2)
         try:
-            marks.prepare()
+            marks.prepare_broadcast()
+            source_limit=receive_until
+            if active_broadcast is not None:
+                source_limit=min(source_limit,source_deadline(first,folder/'phone-clock.jsonl',marks.run))
+            proof=wait_for_live_markers(folder,marks.run,receiver,args.pause_file,min(time.monotonic()+3,source_limit))
+            save(folder/'live-source-markers.json',proof)
             with ExitStack() as stack:
                 start=time.monotonic()
                 capture_until=start+35
                 if active_broadcast is not None:
                     # The extension's clock started before this fresh control lease.
                     # Only opening phone exchanges can attest its remaining runtime.
-                    capture_until=min(capture_until,receive_until,source_deadline(first,folder/'phone-clock.jsonl',marks.run))
+                    capture_until=min(capture_until,source_limit)
                     # Scheduled marker/game waits take 7.55 s. A guarded push
                     # also requires 10 s left after the opening game transition.
                     if capture_until-start < (12 if args.one_workshop_push else 8):
@@ -119,6 +126,9 @@ def capture(args,rsd,event,*,active_broadcast=None):
                     expired=stack.enter_context(recorder_deadline(folder,phone,capture_until,event))
                     if recording.get('recovered_start'):
                         raise RuntimeError('ambiguous native start; no motion')
+                    paired=wait_for_live_markers(folder,marks.run,receiver,args.pause_file,
+                                                 min(time.monotonic()+3,capture_until))
+                    save(folder/'live-source-markers-native.json',dict(recording_uuid=recording['uuid'],**paired))
                 if args.pause_file.exists() or receiver.poll() is not None:
                     raise RuntimeError('broadcast ended or operator paused')
                 time.sleep(1)

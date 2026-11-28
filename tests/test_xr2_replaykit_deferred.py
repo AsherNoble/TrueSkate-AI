@@ -126,7 +126,8 @@ class Rig:
             return {'value':{'sessionId':'first-session'}}
         assert '/session/first-session/' in url and body['bundleId']==self.args.marker_helper
         if url.endswith('/launch'):
-            assert body['arguments']==[]
+            flag,self.nonce,metal=body['arguments']
+            assert flag=='--picker-nonce' and metal=='--timeline-metal' and len(bytes.fromhex(self.nonce))==24
             self.foreground=body['bundleId']
         else:
             assert url.endswith('/terminate')
@@ -147,11 +148,12 @@ class Rig:
                 tmp.write_text(json.dumps(receipt))
                 tmp.replace(self.args.out/'picker-shown.json')
 
-    def paired(self,args,rsd,event,*,active_broadcast):
+    def paired(self,args,rsd,event,*,active_broadcast,picker_nonce):
         assert self.active=='capture-control' and rsd==('separate-address-capture-control',222)
         receiver,start,deadline=active_broadcast
         assert receiver is self and start==self.source and deadline==self.received_at+65
         assert not (args.out/'picker-session.json').exists()
+        assert picker_nonce==self.nonce
         self.trace.append('paired capture')
         self.action_time=self.now
         return 'paired result'

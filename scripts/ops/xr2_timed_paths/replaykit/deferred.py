@@ -10,7 +10,7 @@ from collect_timed_pico_capture import cleanup_step
 from record_pico_kickflips import GAME, http
 from xr2_timed_paths.run_comparison import connection
 from xr2_touch_timeline.capture_utils import is_timeline_helper, wait_for_foreground, wda_session_id
-from .live import picker_session, wait_for_broadcast
+from .live import launch_marker_picker, picker_session, wait_for_broadcast
 
 
 def authenticated_start(folder, receiver, pause, deadline):
@@ -51,9 +51,7 @@ def show_picker(args, start_task, wait_deadline, event):
         raise RuntimeError('picker setup needs unlocked foreground True Skate and an idle recorder')
     session = wda_session_id(phone,http)
     base = phone+'/session/'+session
-    http(base+'/wda/apps/terminate',{'bundleId':args.marker_helper},timeout=4)
-    http(base+'/wda/apps/launch',{'bundleId':args.marker_helper,'arguments':[],
-                                  'shouldWaitForQuiescence':False},timeout=5)
+    nonce=launch_marker_picker(base,args.marker_helper,http)
     wait_for_foreground(foreground,args.marker_helper,timeout=4)
     with picker_session(args.out,session,args.marker_helper):
         event('waiting-for-operator-broadcast',consent_deadline_host_s=wait_deadline)
@@ -63,7 +61,7 @@ def show_picker(args, start_task, wait_deadline, event):
             if http(phone+'/wda/locked',timeout=2)['value'] or foreground()!=args.marker_helper:
                 raise RuntimeError('unconfirmed picker is no longer visible on the unlocked phone')
             event('waiting-on-visible-helper-picker')
-    return session
+    return session,nonce
 
 
 def flush_receiver(receiver, deadline, pause):
@@ -93,11 +91,12 @@ def deferred_capture(args, event, paired_capture):
         start_task = executor.submit(authenticated_start,folder/'broadcast',receiver,args.pause_file,wait_deadline)
         try:
             picker_owner = None
+            nonce = None
             with connection(args,picker_dir):
                 if args.pause_file.exists():
                     raise RuntimeError('operator paused during picker setup')
                 if not start_task.done():
-                    picker_owner = show_picker(args,start_task,wait_deadline,event)
+                    picker_owner,nonce = show_picker(args,start_task,wait_deadline,event)
                 else:
                     # A real start can arrive through Control Center before WDA is ready.
                     start_task.result()
@@ -112,7 +111,7 @@ def deferred_capture(args, event, paired_capture):
             with connection(args,capture_dir) as rsd:
                 if args.pause_file.exists() or receiver.poll() is not None or time.monotonic()>=source_deadline:
                     raise RuntimeError('source ended or operator paused while establishing fresh capture control')
-                return paired_capture(args,rsd,event,active_broadcast=(receiver,start,source_deadline))
+                return paired_capture(args,rsd,event,active_broadcast=(receiver,start,source_deadline),picker_nonce=nonce)
         finally:
             try:
                 # The authenticated receiver may have flushed START just before a

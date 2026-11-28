@@ -140,7 +140,8 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
         if path in ('terminate','launch'):
             assert a[0]['bundleId']=='helper'
             if path=='launch':
-                assert a[0]['arguments']==[]
+                flag,nonce,metal=a[0]['arguments']
+                assert (flag,metal)==('--picker-nonce','--timeline-metal') and len(bytes.fromhex(nonce))==24
                 foreground='helper'
             steps.append(path)
             return {'value':None}
@@ -162,6 +163,8 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
             raise TimeoutError('no consent')
         if returned:
             foreground=live.GAME
+        if switch_error:
+            foreground='com.apple.springboard'
         steps.append('operator-start')
     monkeypatch.setattr(live,'wait_for_broadcast',wait_for_broadcast)
     monkeypatch.setattr(live.time,'sleep',lambda *a:None)
@@ -176,17 +179,22 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
             nonlocal foreground
             assert app==live.GAME
             if switch_error:
+                foreground=app
                 raise RuntimeError('lost controller')
             foreground=app
             steps.append('game')
-        def prepare(self):steps.append('prepare')
-        def opening(self):steps.append('opening')
+        def prepare_broadcast(self):steps.append('prepare')
+        def opening(self):
+            nonlocal foreground
+            foreground=live.GAME
+            steps.append('opening')
         def closing(self):steps.append('closing')
         def export(self,recording):
             assert bool(recording)==native
             steps.append('export-markers')
             return {}
     monkeypatch.setattr(live,'Bookends',Markers)
+    monkeypatch.setattr(live,'wait_for_live_markers',lambda *a:{'fresh':True})
     def start(*a):steps.append('native-start');return {'uuid':'native'}
     @contextmanager
     def deadline(*a):
@@ -210,8 +218,7 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
         assert not (tmp_path/'picker-session.json').exists()
         return
     live.capture(args,(),lambda *a,**kw:None)
-    expected=['terminate','launch','operator-start','game','prepare'] if picker else ['operator-start','prepare']
-    if returned:expected.remove('game')
+    expected=['terminate','launch','operator-start','prepare'] if picker else ['operator-start','prepare']
     if native:expected.append('native-start')
     expected+=['opening','closing']
     if native:expected.append('native-stop')
@@ -222,8 +229,8 @@ def test_operator_probe_controls_native_lifecycle_only_when_requested(tmp_path,m
     assert not (tmp_path/'picker-session.json').exists()
 
 
-@pytest.mark.parametrize('remaining',[4.,25.])
-def test_fresh_control_joins_existing_broadcast_and_uses_phone_time(tmp_path,monkeypatch,remaining):
+@pytest.mark.parametrize('remaining,source_drops_at',[(4.,None),(25.,None),(25.,1),(25.,2)])
+def test_fresh_control_joins_existing_broadcast_and_uses_phone_time(tmp_path,monkeypatch,remaining,source_drops_at):
     from contextlib import nullcontext
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -246,12 +253,20 @@ def test_fresh_control_joins_existing_broadcast_and_uses_phone_time(tmp_path,mon
     bookends=Mock(return_value=marks)
     monkeypatch.setattr(live,'http',http)
     monkeypatch.setattr(live,'Bookends',bookends)
+    checks=[]
+    def live_markers(*args):
+        checks.append(args)
+        if len(checks)==source_drops_at:
+            raise TimeoutError('source stopped')
+        return {'fresh':True}
+    monkeypatch.setattr(live,'wait_for_live_markers',live_markers)
     monkeypatch.setattr(live,'service_for',lambda *a:lambda *b:dict(remaining_uuids=[]))
     monkeypatch.setattr(live,'inline_broadcast',lambda *a:pytest.fail('second receiver or picker'))
     monkeypatch.setattr(live.time,'sleep',lambda *a:None)
     start_recording=Mock(return_value={'uuid':'native'})
     monkeypatch.setattr(live,'start_recording',start_recording)
-    monkeypatch.setattr(live,'finish_recording',lambda *a:None)
+    finish=Mock()
+    monkeypatch.setattr(live,'finish_recording',finish)
     deadline=Mock(return_value=nullcontext(SimpleNamespace(is_set=lambda:False)))
     monkeypatch.setattr(live,'recorder_deadline',deadline)
     mono=live.time.monotonic()
@@ -262,7 +277,13 @@ def test_fresh_control_joins_existing_broadcast_and_uses_phone_time(tmp_path,mon
     receiver.wait.return_value=0
     first={'kind':'start','uptime':7003.}
     active_broadcast=(receiver,first,mono+64)
-    if remaining<8:
+    if source_drops_at:
+        with pytest.raises(TimeoutError,match='source stopped'):
+            live.capture(args,('lease2','port'),lambda *a,**kw:None,active_broadcast=active_broadcast)
+        assert start_recording.call_count==finish.call_count==source_drops_at-1
+        marks.opening.assert_not_called()
+        assert not (tmp_path/'live-source-markers-native.json').exists()
+    elif remaining<8:
         with pytest.raises(RuntimeError,match='insufficient time'):
             live.capture(args,('lease2','port'),lambda *a,**kw:None,active_broadcast=active_broadcast)
         start_recording.assert_not_called()
@@ -270,6 +291,7 @@ def test_fresh_control_joins_existing_broadcast_and_uses_phone_time(tmp_path,mon
         live.capture(args,('lease2','port'),lambda *a,**kw:None,active_broadcast=active_broadcast)
         start_recording.assert_called_once()
         assert deadline.call_args.args[2]==mono+remaining
+        assert len(checks)==2 and (tmp_path/'live-source-markers-native.json').is_file()
         receiver.wait.assert_not_called()  # The owner drains the original source after control is released.
     assert bookends.call_args.args[1].endswith('/session/new-control')
     marks.activate.assert_called_once_with(live.GAME)

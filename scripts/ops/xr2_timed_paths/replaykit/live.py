@@ -4,6 +4,7 @@ import json
 import math
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,15 @@ def picker_session(folder, session_id, helper):
             path.unlink(missing_ok=True)
 
 
+def launch_marker_picker(base, helper, request):
+    """Arm only this picker process for a later in-place marker start."""
+    nonce=secrets.token_hex(24)
+    request(base+'/wda/apps/terminate',{'bundleId':helper},timeout=4)
+    request(base+'/wda/apps/launch',{'bundleId':helper,'shouldWaitForQuiescence':False,
+            'arguments':['--picker-nonce',nonce,'--timeline-metal']},timeout=5)
+    return nonce
+
+
 @contextmanager
 def stock_broadcast(args, phone, marks, event, session_id):
     folder = args.out/'broadcast'
@@ -52,9 +62,7 @@ def stock_broadcast(args, phone, marks, event, session_id):
     receiver = subprocess.Popen(command)
     try:
         if picker:
-            http(marks.base+'/wda/apps/terminate', {'bundleId':marks.helper})
-            http(marks.base+'/wda/apps/launch', {'bundleId':marks.helper, 'arguments':[],
-                                                'shouldWaitForQuiescence':False})
+            marks.picker_nonce=launch_marker_picker(marks.base,marks.helper,http)
             wait_for_foreground(marks.foreground,marks.helper,timeout=4)
         with picker_session(args.out,session_id,marks.helper) if picker else nullcontext():
             event('waiting-for-operator-broadcast')

@@ -49,6 +49,7 @@ class Bookends:
         self.token = secrets.token_hex(24)
         self.sequence = 0
         self.launched = False
+        self.picker_nonce = None
 
     def foreground(self):
         return http(self.phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId']
@@ -73,9 +74,29 @@ class Bookends:
 
     def prepare(self):
         http(self.base+'/wda/apps/terminate',{'bundleId':self.helper})
+        self._launch_marker()
+
+    def _launch_marker(self):
         self.launched = True
         http(self.base+'/wda/apps/launch',{'bundleId':self.helper,'shouldWaitForQuiescence':False,
              'arguments':['--timeline-run',self.run,'--timeline-token',self.token,'--timeline-metal']})
+        wait_for_foreground(self.foreground,self.helper)
+        self.probes('opening')
+
+    def prepare_broadcast(self):
+        """Enter marker mode without terminating a running broadcast's host."""
+        if self.picker_nonce is None:
+            # A Control Center broadcast can start while the host app is stopped.
+            # WDA ignores new launch arguments when an app is already running.
+            state=http(self.base+'/wda/apps/state',{'bundleId':self.helper},timeout=3)['value']
+            if state!=1:
+                raise RuntimeError('running broadcast host has no armed picker; use the in-app picker')
+            self._launch_marker()
+            return
+        url='trueskate-timeline://marker/start?nonce='+self.picker_nonce+'&run='+self.run+'&token='+self.token
+        self.picker_nonce=None
+        self.launched=True
+        http(self.base+'/url',{'url':url,'bundleId':self.helper},timeout=5)
         wait_for_foreground(self.foreground,self.helper)
         self.probes('opening')
 

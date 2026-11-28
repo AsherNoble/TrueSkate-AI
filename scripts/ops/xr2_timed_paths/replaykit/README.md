@@ -19,7 +19,7 @@ Before installing, retain the original signed marker helper, its profile and a s
 
 ## Run one measurement
 
-In a free booked slot, start unlocked in the saved Workshop scene. Use the private config from the installed build. The command opens the signed **Touch Timeline** app on XR2. Once the rig reports `waiting-for-operator-broadcast`, tap the circle below **Tap the circle, then Start Broadcast.** Confirm **Start Broadcast** on the iOS sheet. The rig returns to Workshop automatically after receiving an authenticated start packet. The extension ignores audio and sends 18 marker intensities, a 20×32 grayscale grid and timing metadata to the registered local rig for at most 60 seconds. The UDP receiver checks the phone address, private token and broadcast UUID. It reports missing packets.
+In a free booked slot, start unlocked in the saved Workshop scene. Use the private config from the installed build. The command opens the signed **Touch Timeline** app on XR2. Once the rig reports `waiting-for-operator-broadcast`, tap the circle below **Tap the circle, then Start Broadcast.** Confirm **Start Broadcast** on the iOS sheet. After an authenticated start, the rig opens the marker page inside the running picker app, then returns to Workshop for the game interval. The extension ignores audio and sends 18 marker intensities, a 20×32 grayscale grid and timing metadata to the registered local rig for at most 60 seconds. The UDP receiver checks the phone address, private token and broadcast UUID. It reports missing packets.
 
 ```sh
 PYTHONPATH=src "$PROJECT_PYTHON" scripts/ops/probe_xr2_replaykit.py \
@@ -27,13 +27,12 @@ PYTHONPATH=src "$PROJECT_PYTHON" scripts/ops/probe_xr2_replaykit.py \
   --marker-helper "$HELPER_BUNDLE" --runner "$ORDINARY_WDA_RUNNER" \
   --phone-ip "$XR2_WIFI" --defer-control \
   --tunnel-python "$TUNNEL_PYTHON" --cleanup-python "$CLEANUP_PYTHON" \
-  --in-app-picker --operator-wait 1800 --attachment-directory tmp/Attachments \
-  --native --one-workshop-push "$VERIFIED_WORKSHOP_REFERENCE"
+  --in-app-picker --operator-wait 1800 --attachment-directory tmp/Attachments
 ```
 
 The rig's Wi-Fi control connection lasts at most 15 minutes. In deferred mode the UDP receiver listens through the operator's wait. The probe uses one short control connection to show the picker and a fresh one after the authenticated start to acquire the movie. A supervisor opening the picker can use the session in `picker-session.json` and acknowledge the checked sheet in `picker-shown.json` with schema `xr2-picker-shown-v1` and the same `session_id`. The opening phone-clock exchanges determine how much of the one-minute broadcast remains for the native recording and guarded push.
 
-This performs one guarded WDA push, one native recorder start and one opening/closing pair from the Metal helper when the timing and scene checks pass. On `bookends-complete-stop-broadcast`, stop the broadcast in Control Center if it has not already reached its one-minute cutoff. Preserve the raw `broadcast/samples.jsonl`, native movie, UUID, original PTS and `phone.jsonl`. If simultaneous capture fails, reconcile the original WDA start or UUID before another attempt. An additional, explicitly started run without `--native` or `--one-workshop-push` records only the ReplayKit stream and the helper log. That mode measures source-clock transfer alone. Apple documents capture availability constraints when another recorder is active. [Apple recorder availability](https://developer.apple.com/documentation/replaykit/rpscreenrecorder/isavailable)
+Run this source-only measurement first on the rebuilt helper. The rig switches the running picker into Metal marker mode through a one-use request bound to that process. A cold helper, old build or ended broadcast cannot pass the changing-marker check. Inspect the opening and closing source transitions and held-out phone-clock residuals. When that measurement passes, add `--native --one-workshop-push "$VERIFIED_WORKSHOP_REFERENCE"` in a fresh run directory. The paired measurement requires four fresh, advancing marker codes before native recording and four more after the recorder starts. The guarded push follows a separate Workshop scene check. Preserve the raw `broadcast/samples.jsonl`, helper log, native movie, UUID and original timestamps. If native capture fails, reconcile that recording before another attempt. Apple documents capture availability constraints when another recorder is active. [Apple recorder availability](https://developer.apple.com/documentation/replaykit/rpscreenrecorder/isavailable)
 
 ## Evaluate the evidence
 
