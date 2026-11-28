@@ -406,24 +406,33 @@ def run_capture(args, rsd, event):
         save(out/'start-intent.json',dict(monotonic_s=start,attachment_directory=args.attachment_directory))
         recording = start_recording(phone,60,event,'timed-native')
         save(out/'recording.json',recording)
-        with recorder_deadline(out,phone,start+58.5,event) as expired:
+        stop_deadline = start+58.5
+        # At the first stock run the scene passed 3 s after recorder start and the
+        # cutoff interrupted the closing marker. Reserve startup and closing time before arming.
+        reserved_seconds = 4.0 if marks else 2.5
+        latest_dispatch = stop_deadline-plan['duration_ms']/1000-reserved_seconds
+        with recorder_deadline(out,phone,stop_deadline,event) as expired:
             if recording.get('recovered_start') or args.pause_file.exists():
                 raise RuntimeError('reconciled start or operator pause; no dispatch')
             if marks:
+                event('opening-marker-started')
                 marks.opening()
-                latest_dispatch = start+58.5-plan['duration_ms']/1000-2.5
+                event('game-activation-settled')
                 verified['before_dispatch'] = verify_dispatched_scene(args,phone,latest_dispatch,event)
                 save(out/'scene.json',verified)
             if http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME:
                 raise RuntimeError('game lost foreground before motion')
             # Include room for the board handshake, closing marker and native stop.
-            if expired.is_set() or time.monotonic()+plan['duration_ms']/1000+2.5 > start+58.5:
+            if expired.is_set() or time.monotonic() > latest_dispatch:
                 raise RuntimeError('insufficient native-recording budget for this complete plan')
             if args.pause_file.exists():
                 raise RuntimeError('operator pause before dispatch')
+            event('player-started',remaining_s=stop_deadline-time.monotonic(),reserved_s=reserved_seconds)
             run_player(args,plan,phone,expired)
+            event('player-finished',remaining_s=stop_deadline-time.monotonic())
             if marks:
                 marks.closing()
+                event('closing-marker-finished',remaining_s=stop_deadline-time.monotonic())
             if expired.is_set():
                 raise RuntimeError('recording budget reached before completion')
     finally:

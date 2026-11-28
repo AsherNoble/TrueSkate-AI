@@ -82,12 +82,16 @@ class Bookends:
     def opening(self):
         if self.foreground() != self.helper:
             raise RuntimeError('opening marker lost foreground')
-        time.sleep(.45)
+        # Recording starts on an already visible helper (42 opening codes in the first stock run).
+        time.sleep(.25)
         self.activate(GAME)
+        # App activation completes before iOS finishes its screen transition.
+        time.sleep(.50)
 
     def closing(self):
         self.activate(self.helper)
-        time.sleep(.45)
+        # Allow the incoming view to settle and retain multiple full-screen marker refreshes.
+        time.sleep(.80)
 
     def export(self, recording):
         if self.foreground()==self.helper:

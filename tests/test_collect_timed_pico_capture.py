@@ -230,3 +230,16 @@ def test_cleanup_reports_additional_fault_without_masking_dispatch_error():
     with pytest.raises(RuntimeError,match='unresolved cleanup'):
         with capture.cleanup_step('postflight board clock',event):
             raise RuntimeError('unresolved cleanup')
+
+
+def test_bookends_allow_the_real_switch_to_settle_on_both_sides(monkeypatch):
+    from xr2_timed_paths import workshop_bookends as wb
+    times=[]
+    helper=object.__new__(wb.Bookends)
+    helper.helper='test-helper'
+    helper.foreground=lambda:'test-helper'
+    helper.activate=lambda app:times.append(app)
+    monkeypatch.setattr(wb.time,'sleep',lambda t:times.append(t))
+    helper.opening()
+    helper.closing()
+    assert times==[.25,wb.GAME,.50,helper.helper,.80]
