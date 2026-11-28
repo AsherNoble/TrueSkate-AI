@@ -130,3 +130,18 @@ def test_delay_is_separately_opt_in_and_range_checked_before_staging(tmp_path,mo
         with pytest.raises(ValueError,match='1 to 10'):
             stage.stage(tmp_path/'never','org.example.marker','127.0.0.1',39831,delayed_read_ms=bad)
     assert not (tmp_path/'never').exists()
+
+
+def test_fixed_offset_prediction_transfers_neither_bookend_into_the_other():
+    groups=[dict(role='opening',start_uptime_s=99.,end_uptime_s=101.),
+            dict(role='closing',start_uptime_s=109.,end_uptime_s=111.)]
+    rows=[]
+    presentations={}
+    for i in range(20):
+        t=100.+(10. if i>=10 else 0.)+i/60.
+        rows.append(dict(seq=i,code=i,callback=t,pts_s=t))
+        presentations[i]=t+(1/60 if i<10 else 0)
+    check=compare_reads._outcomes(rows,presentations,groups)['fixed_offset_crosscheck']
+    assert check['opening_median_ms']==pytest.approx(1000/60)
+    assert check['closing_median_ms']==0
+    assert check['worst_opposite_phase_ms']==pytest.approx(1000/60)

@@ -31,22 +31,32 @@ def _ranges(values):
 
 def _outcomes(samples, present, windows):
     by_phase = {}
+    adjacent_offsets={}
     for window in windows:
         lo, hi = window['start_uptime_s'], window['end_uptime_s']
         group = [r for r in samples if lo<=r['callback']<=hi]
         valid = [r for r in group if r['code'] in present and lo<=present[r['code']]<=hi]
         edges = Counter()
+        offsets=[]
         for old,new in zip(valid,valid[1:]):
             change = new['code']-old['code']
             if new['seq']!=old['seq']+1 or new['pts_s']-old['pts_s']>.025:
                 edges['gapped_pairs']+=1
                 if change<0: edges['reversals_across_gaps']+=1
-            elif change<0: edges['reversals']+=1
-            elif change==0: edges['repeats']+=1
-            elif change==1: edges['single_advances']+=1
-            else: edges['jumps_over_presentations']+=1
+            else:
+                if change>0:
+                    offsets.append(1000*(present[new['code']]-new['pts_s']))
+                if change<0: edges['reversals']+=1
+                elif change==0: edges['repeats']+=1
+                elif change==1: edges['single_advances']+=1
+                else: edges['jumps_over_presentations']+=1
         by_phase[window['role']] = dict(frames=len(group), logged_marker_ids=len(valid),edges=dict(edges),
             presented_minus_original_pts_ms=_ranges([1000*(present[r['code']]-r['pts_s']) for r in valid]))
+        adjacent_offsets[window['role']]=offsets
+    if all(adjacent_offsets.get(k) for k in ('opening','closing')):
+        a,b=(np.asarray(adjacent_offsets[k]) for k in ('opening','closing'))
+        by_phase['fixed_offset_crosscheck']=dict(opening_median_ms=float(np.median(a)),closing_median_ms=float(np.median(b)),
+            worst_opposite_phase_ms=float(max(np.max(np.abs(b-np.median(a))),np.max(np.abs(a-np.median(b))))))
     return by_phase
 
 
