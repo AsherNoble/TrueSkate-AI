@@ -131,3 +131,48 @@ def test_offline_reanalysis_needs_only_run_and_decoder(tmp_path,monkeypatch):
     report=json.loads((tmp_path/'witness-probe.json').read_text())
     assert report['status']=='diagnostic only'
     assert report['device_call_timing_ms']['game']['count']==4
+
+
+@pytest.mark.parametrize('failure',[None,'foreground','foreign UUID','pause','ambiguous','unverified scene'])
+def test_guarded_moving_probe_attempts_at_most_one_push(tmp_path,monkeypatch,failure):
+    import threading
+    import time
+    from types import SimpleNamespace
+    uid=str(uuid.uuid4())
+    args=SimpleNamespace(out=tmp_path,one_workshop_push=tmp_path/'park.png',pause_file=tmp_path/'PAUSE')
+    calls=[]
+    def scene(guard,phone,deadline,event):
+        assert guard.park_reference==args.one_workshop_push and guard.park=='Workshop'
+        if failure=='unverified scene':
+            raise ValueError('unverified scene')
+        return {'park':'matched'}
+    def http(url,payload=None,timeout=None):
+        if url.endswith('/video'):
+            return {'value':{'uuid':str(uuid.uuid4()) if failure=='foreign UUID' else uid}}
+        if url.endswith('/activeAppInfo'):
+            return {'value':{'bundleId':HELPER if failure=='foreground' else capture.GAME}}
+        assert url.endswith('/wda/perform_trick_gestures')
+        assert (tmp_path/'push-intent.json').exists()
+        assert payload=={'gestures':[{'waypoints':[{'x':336,'y':241},{'x':306,'y':467,'duration_ms':130}]}]}
+        calls.append(payload)
+        if failure=='ambiguous':
+            raise TimeoutError('ambiguous')
+        return {'value':None}
+    monkeypatch.setattr(probe,'http',http)
+    monkeypatch.setattr(probe,'verify_dispatched_scene',scene)
+    if failure=='pause':
+        args.pause_file.touch()
+    def fire():
+        return probe.push_once(args,'phone',dict(uuid=uid),time.monotonic()+45,threading.Event(),lambda *a:None)
+    if failure:
+        with pytest.raises((TimeoutError,RuntimeError,ValueError)):
+            fire()
+    else:
+        fire()
+    if failure in (None,'ambiguous'):
+        with pytest.raises(FileExistsError):
+            fire()
+        assert len(calls)==1
+        assert probe.motion_evidence(tmp_path)['acknowledged']==(failure is None)
+    else:
+        assert calls==[] and probe.motion_evidence(tmp_path)=={'contacts':0}

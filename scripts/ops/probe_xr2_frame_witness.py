@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One native helper/game/helper recording measuring screenshot acquisition on XR2. Zero contacts."""
+"""Measure XR2 screenshot acquisition in one recording, optionally after one Workshop push."""
 import argparse
 import fcntl
 import json
@@ -8,9 +8,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import time
+import uuid
+from types import SimpleNamespace
 
 from collect_timed_pico_capture import (finish_recording, load, recorder_deadline, save, service_for,
-                                        start_recording)
+                                        start_recording, verify_dispatched_scene)
 from record_pico_kickflips import GAME, http
 from xr2_timed_paths.frame_witness.capture import Witnesses, check_route
 from xr2_timed_paths.frame_witness.instruments import InstrumentsWitnesses, compare
@@ -18,6 +20,33 @@ from xr2_timed_paths.game_witness import verify_game
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.workshop_bookends import Bookends
 from xr2_touch_timeline.capture_utils import event_logger
+
+
+def push_once(args,phone,recording,expires,expired,event):
+    from trueskate_ai.research.kickflip_repeatability import KICKFLIP,direct_gesture
+    gesture = direct_gesture('push',[KICKFLIP['push_start'],KICKFLIP['push_end']],[KICKFLIP['push_s']])
+    scene_args = SimpleNamespace(out=args.out,park='Workshop',park_reference=args.one_workshop_push,
+                                 deck=None,deck_reference=None)
+    proof = verify_dispatched_scene(scene_args,phone,min(time.monotonic()+4,expires-10),event)
+    active = http(phone+'/wda/video',timeout=2)['value']
+    if (not active or uuid.UUID(active['uuid']) != uuid.UUID(recording['uuid'])
+            or http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME
+            or expired.is_set() or args.pause_file.exists() or time.monotonic() >= expires-10):
+        raise RuntimeError('single push lost recording, foreground, pause or time precondition')
+    # Record the attempt before posting. An ambiguous response can never trigger a retry.
+    intent = dict(gesture=gesture,scene=proof,recording_uuid=recording['uuid'])
+    with (args.out/'push-intent.json').open('x') as f:
+        json.dump(intent,f,allow_nan=False)
+    response = http(phone+'/wda/perform_trick_gestures',gesture['payload'],timeout=3)
+    if response['value'] is not None:
+        raise RuntimeError('unexpected WDA push response; inspect evidence before any further motion')
+    save(args.out/'push-response.json',dict(acknowledged=True,recording_uuid=recording['uuid']))
+
+
+def motion_evidence(folder):
+    if (folder/'push-intent.json').exists():
+        return dict(contacts_commanded=1,transport='WDA',acknowledged=(folder/'push-response.json').exists())
+    return dict(contacts=0)
 
 
 def probe(args, rsd, event):
@@ -45,7 +74,8 @@ def probe(args, rsd, event):
         save(out/'start-intent.json',dict(monotonic_s=start,attachment_directory=args.attachment_directory))
         recording = start_recording(phone,60,event,'screenshot-width-probe')
         save(out/'recording.json',recording)
-        with recorder_deadline(out,phone,start+45,event) as expired:
+        expires = start+45
+        with recorder_deadline(out,phone,expires,event) as expired:
             shots = (InstrumentsWitnesses(args,rsd,recording['uuid'],marks.run) if instruments
                      else Witnesses(out,recording['uuid'],marks.run))
             for phase,bundle in (('opening',marks.helper),('game',GAME),('closing',marks.helper)):
@@ -53,10 +83,21 @@ def probe(args, rsd, event):
                     raise RuntimeError('recording stopped or operator pause')
                 if phase == 'game':
                     marks.opening()
+                    if args.one_workshop_push:
+                        push_once(args,phone,recording,expires,expired,event)
                 elif phase == 'closing':
                     marks.closing()
                 shots.collect(phone,phase,bundle)
-                save(out/'screenshot-call-widths.json',shots.timing(5000))
+                timing = shots.timing(5000)
+                save(out/'screenshot-call-widths.json',timing)
+                # Exceptionally short calls can complete a whole burst between two native
+                # refreshes. Sample two more bursts during this same coast only if useful.
+                if phase=='game' and args.one_workshop_push and timing['game']['pairs_within_twice_budget']:
+                    for _ in range(2):
+                        if expired.is_set() or args.pause_file.exists() or time.monotonic() >= expires-20:
+                            break
+                        shots.collect(phone,phase,bundle)
+                        save(out/'screenshot-call-widths.json',shots.timing(5000))
             if expired.is_set():
                 raise RuntimeError('screenshot feasibility recording expired')
     finally:
@@ -75,7 +116,7 @@ def probe(args, rsd, event):
         if exc.name not in ('av','cv2'):
             raise
         return dict(status='captured; offline decoder required',method=args.method,
-                    missing_module=exc.name,device_call_timing_ms=shots.timing(5000),contacts=0)
+                    missing_module=exc.name,device_call_timing_ms=shots.timing(5000),**motion_evidence(out))
 
 
 def analyze(out,method):
@@ -86,7 +127,7 @@ def analyze(out,method):
         verification = dict(reason=str(exc))
         status = 'unqualified'
     return dict(status=status,method=method,verification=verification,
-                device_call_timing_ms=load(out/'screenshot-call-widths.json'),budget_us=5000,contacts=0)
+                device_call_timing_ms=load(out/'screenshot-call-widths.json'),budget_us=5000,**motion_evidence(out))
 
 
 def main():
@@ -103,6 +144,8 @@ def main():
     p.add_argument('--runner',help='installed staged runner bundle to start only if WDA is idle')
     p.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
     p.add_argument('--marker-helper')
+    p.add_argument('--one-workshop-push',type=Path,metavar='VERIFIED_PARK_REFERENCE',
+                   help='XCTest only: one reference-guarded 130 ms WDA push before the game screenshots')
     p.add_argument('--pause-file',type=Path)
     p.add_argument('--ffprobe',default=shutil.which('ffprobe') or '/usr/local/bin/ffprobe')
     args = p.parse_args()
@@ -115,6 +158,8 @@ def main():
         return
     if not args.phone_ip or not args.tunnel_python or not args.marker_helper:
         p.error('capture requires --phone-ip, --tunnel-python and --marker-helper')
+    if args.one_workshop_push and (args.method!='xctest' or not args.one_workshop_push.is_file()):
+        p.error('single push needs --method xctest and an existing verified Workshop reference')
     args.pause_file = args.pause_file or args.out.parent/'PAUSE'
     state = subprocess.check_output(['launchctl','print','system/com.trueskate.remotexpc-tunnel'],text=True)
     if 'state = running' not in state or args.pause_file.exists():

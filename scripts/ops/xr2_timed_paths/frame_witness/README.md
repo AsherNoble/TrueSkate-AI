@@ -25,3 +25,9 @@ xcodebuild -project "$NEW_WDA_STAGE/WebDriverAgent.xcodeproj" \
 ```
 
 For a dedicated signed build, stage with `--runner-id "$REGISTERED_BASE_ID"` and use the matching development team and profile. A healthy ordinary WDA will reject the additional route before any recorder start or app foreground change. The separate diagnostic endpoint is needed only for the in-process measurement. It does not read the game's input callbacks.
+
+## One moving-game measurement
+
+To measure signed in-process acquisition with a moving board, add `--method xctest --one-workshop-push "$VERIFIED_WORKSHOP_REFERENCE"` to the capture command. Start at the same saved Workshop camera position as the existing reference. Once the opening helper screenshots are saved, the probe activates the game, verifies the settled scene, foreground, recording UUID and pause state, and issues one 130 ms push from the filmed kickflip recipe. The push uses WDA for scene motion. The diagnostic records the exact command and acknowledgment and samples the board's coast. No Pico firmware change is needed.
+
+The first game burst contains up to eight screenshots. If any adjacent pair spans at most 10 ms, up to two more short bursts can sample other refresh phases during the same coast. A ±5 ms transition requires two uniquely matched consecutive movie frames and an entire screenshot-pair interval inside the budget around the predicted transition. The existing verifier also checks both helper bookends, at least three transitions and a supported interval between two transitions. Inspect `screenshot-call-widths.json` even if pixel matching fails. The 531–654 ms intervals from the previous Instruments run measured a different API and included transport. XCTest documents neither an acquisition latency limit nor a timestamp for the image itself.
