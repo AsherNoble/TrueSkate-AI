@@ -9,7 +9,7 @@ from record_pico_kickflips import GAME, http
 
 
 def guard_game(args, phone, receiver, deadline):
-    if (args.pause_file.exists() or receiver.poll() is not None or time.monotonic() >= deadline
+    if (args.pause_file.exists() or (receiver is not None and receiver.poll() is not None) or time.monotonic() >= deadline
             or http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME):
         raise RuntimeError('game lost foreground, operator paused or diagnostic ended')
 
