@@ -102,18 +102,25 @@ def original_pixels(folder,pts):
     return np.stack(small),np.stack(grids)
 
 
-def measure(folder,max_time_us=5000):
+def measure(folder,max_time_us=5000,*,stock=False):
     folder=Path(folder)
     uid=UUID(load(folder/'recording.json')['uuid'])
     exp=load(folder/'export.json')
     movie=folder/'native.mp4'
     if UUID(exp['uuid'])!=uid or movie.stat().st_size!=exp['bytes'] or digest(movie)!=exp['sha256']:
         raise ValueError('display-clock native movie identity or bytes changed')
+    if stock:
+        if (folder/'game-coast.json').exists():
+            raise ValueError('stock recording has conflicting diagnostic foreground evidence')
+        # The rolling warm-up and later training dispatch can show different HUD states.
+        # game_frame_bounds separately verifies the later screenshot at its request time.
+        shot=check_prelude(folder/'cadence-prelude',uid)
+    else:
+        shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
     native,(pts,_,_,_,_)=fit_bookends(folder,max_time_us)
     windows=load(folder/'marker-bookends.json')['windows']
     phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
     small,grids=original_pixels(folder,pts)
-    shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
     reference=cv2.imread(str(shot),cv2.IMREAD_GRAYSCALE)
     if reference is None:
         raise ValueError('missing authenticated game layout reference')
@@ -156,6 +163,7 @@ def check_prelude(folder,uid):
             or intent['gesture'].get('transport')!='wda_perform_trick_gestures' or park.get('park')!='Workshop'
             or park.get('screenshot_sha256')!=digest(shot)):
         raise ValueError('missing same-recording guarded Workshop warm-up')
+    return shot
 
 
 def qualify_diagnostic(folder):
@@ -176,8 +184,7 @@ def verify_stock(folder,max_time_us):
     if (UUID(manifest['recording_uuid'])!=uid or UUID(prior['recording_uuid'])==uid or prior['hitches']<2
             or prior['matched_frames']<4 or len(prior['display_sha256'])!=64):
         raise ValueError('expected a separate positive display-clock diagnostic')
-    check_prelude(folder/'cadence-prelude',uid)
-    result=measure(folder,max_time_us)
+    result=measure(folder,max_time_us,stock=True)
     if result['run']!=manifest['run'] or result['display_evidence_sha256']['display.ktrace']==prior['display_sha256']:
         raise ValueError('stock display witness identity mismatch')
     return dict(result,witness_sha256=digest(folder/MANIFEST))

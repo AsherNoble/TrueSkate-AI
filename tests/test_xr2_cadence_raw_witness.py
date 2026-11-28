@@ -33,7 +33,7 @@ def log(path, rows):
     path.write_text(''.join(json.dumps(r)+'\n' for r in rows))
 
 
-def native_movie(folder, ticks):
+def native_movie(folder, ticks, dispatch):
     av = pytest.importorskip('av')
     rng = np.random.default_rng(1647)
     scenery = rng.integers(20,230,size=(108,50),dtype=np.uint8).repeat(4,axis=0).repeat(4,axis=1)
@@ -53,6 +53,10 @@ def native_movie(folder, ticks):
                 pixels[:128] = scenery[:128]
                 pixels[50:70] = 80
                 if i==OPENING+2:
+                    assert cv2.imwrite(str(folder/'cadence-prelude'/'before-dispatch.png'),pixels)
+                if dispatch>OPENING+2 and i>=dispatch:
+                    pixels[:128] = 255-pixels[:128]
+                if i==dispatch:
                     assert cv2.imwrite(str(folder/'before-dispatch.png'),pixels)
             else:
                 pixels = np.full((432,200),80,dtype=np.uint8)
@@ -100,18 +104,20 @@ def display_trace(folder, uid, ticks):
     return out/'display.ktrace',mutated_offset
 
 
-def recording(folder):
+def recording(folder, *, dispatch=OPENING+2):
     uid = str(uuid4())
     steps = np.ones(LENGTH-1,dtype=int)
     steps[OPENING+20],steps[OPENING+38] = 3,5
     ticks = np.r_[0,np.cumsum(steps)]
-    native_movie(folder,ticks)
+    prelude = folder/'cadence-prelude'
+    prelude.mkdir()
+    native_movie(folder,ticks,dispatch)
     movie = folder/'native.mp4'
     save(folder/'recording.json',dict(uuid=uid))
     save(folder/'export.json',dict(uuid=uid,bytes=movie.stat().st_size,sha256=cadence.digest(movie)))
     save(folder/'marker-bookends.json',dict(schema='timed-helper-marker-bookends-v1',recording_uuid=uid,run=RUN,
                                            windows=lifecycle_windows(folder/'phone.jsonl',RUN)))
-    t_shot = HOST+ticks[OPENING+2]/60
+    t_shot = HOST+ticks[dispatch]/60
     park = dict(park='Workshop',screenshot_sha256=cadence.digest(folder/'before-dispatch.png'))
     save(folder/'scene.json',dict(before_dispatch=dict(park=park)))
     log(folder/'events.jsonl',[
@@ -128,13 +134,31 @@ def recording(folder):
     save(folder/'capture.json',dict(status='captured',touch_anchors=True,frame_witness_source=cadence.SOURCE))
     save(folder/cadence.MANIFEST,dict(schema=cadence.SCHEMA,recording_uuid=uid,run=RUN,moving_diagnostic=dict(
         recording_uuid=str(uuid4()),hitches=2,matched_frames=16,display_sha256='a'*64)))
-    prelude = folder/'cadence-prelude'
-    prelude.mkdir()
-    (prelude/'before-dispatch.png').write_bytes((folder/'before-dispatch.png').read_bytes())
-    save(prelude/'push-intent.json',dict(recording_uuid=uid,scene=dict(park=park),
+    prelude_park=dict(park='Workshop',screenshot_sha256=cadence.digest(prelude/'before-dispatch.png'))
+    save(prelude/'push-intent.json',dict(recording_uuid=uid,scene=dict(park=prelude_park),
                                        gesture=dict(name='push',transport='wda_perform_trick_gestures')))
     save(prelude/'push-response.json',dict(recording_uuid=uid,acknowledged=True))
     return display_trace(folder,uid,ticks)
+
+
+def test_rolling_hitches_and_later_dispatch_have_separate_verified_hud_images(tmp_path):
+    dispatch=OPENING+45
+    recording(tmp_path,dispatch=dispatch)
+    prelude=tmp_path/'cadence-prelude'/'before-dispatch.png'
+    training=tmp_path/'before-dispatch.png'
+    assert cadence.digest(prelude)!=cadence.digest(training)
+    witness=cadence.verify_stock(tmp_path,5000)
+    assert witness['game_frames']==[dispatch+1,CLOSING-2]
+    assert [a['refreshes'] for a in witness['match']['anchors']]==[3,5]
+
+    original=prelude.read_bytes()
+    prelude.write_bytes(training.read_bytes())
+    with pytest.raises(ValueError,match='guarded Workshop warm-up'):
+        cadence.verify_stock(tmp_path,5000)
+    prelude.write_bytes(original)
+    training.write_bytes(original)
+    with pytest.raises(ValueError,match='game screenshot content'):
+        cadence.verify_stock(tmp_path,5000)
 
 
 def independent_touch_fixture(folder,monkeypatch):
