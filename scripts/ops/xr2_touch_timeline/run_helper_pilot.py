@@ -77,10 +77,12 @@ def main():
         event("board-"+stage)
     plan=json.loads(args.plan.read_text())
     if args.qualification:
+        from xr2_timed_paths import contact_order, reviewed_motion
         from xr2_timed_paths.schedule import qualification
         if args.path_mode != "timed" or not args.helper:
             raise ValueError("three-contact qualification requires the signed helper and timed mode")
-        expected_plan = qualification()
+        plans = {contact_order.PHASE: contact_order.build, reviewed_motion.PHASE: reviewed_motion.build}
+        expected_plan = plans.get(plan.get("phase"), qualification)()
     elif args.path_mode:
         from xr2_timed_paths.schedule import build as build_comparison
         if not args.helper or plan.get("phase_pair") not in ("first", "second"):
