@@ -34,7 +34,8 @@ def stage(out, bundle, receiver, port, build_version=None):
     host_info.setdefault('CFBundleURLTypes',[]).append(dict(CFBundleURLName=bundle+'.marker',
         CFBundleTypeRole='Editor',CFBundleURLSchemes=['trueskate-timeline']))
     (host/'Info.plist').write_bytes(plistlib.dumps(host_info))
-    shutil.copy2(here/'SampleHandler.m', extension/'SampleHandler.m')
+    for name in ('SampleHandler.m', 'VideoSample.h', 'VideoSample.m'):
+        shutil.copy2(here/name, extension/name)
     info = dict(CFBundleExecutable='$(EXECUTABLE_NAME)', CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)',
                 CFBundleName='XR2 Frame Witness', CFBundleDisplayName='XR2 Frame Witness',
                 CFBundlePackageType='XPC!', CFBundleVersion=host_info['CFBundleVersion'],
@@ -60,7 +61,7 @@ def stage(out, bundle, receiver, port, build_version=None):
                                [dict(target='FrameWitness',embed=True),*frameworks('UIKit','QuartzCore','Metal','ReplayKit')]),
         'FrameWitness':target('app-extension','Witness',dict(PRODUCT_BUNDLE_IDENTIFIER=bundle+'.FrameWitness',
                                APPLICATION_EXTENSION_API_ONLY='YES',SKIP_INSTALL='YES'),
-                               frameworks('ReplayKit','CoreVideo','CoreMedia','Foundation'))})
+                               frameworks('ReplayKit','CoreVideo','CoreMedia','Foundation','IOSurface'))})
     (out/'project.yml').write_text(json.dumps(spec,indent=2))
     subprocess.run(['xcodegen','generate','--spec',str(out/'project.yml')],cwd=out,check=True)
     return out/'TouchTimeline.xcodeproj'

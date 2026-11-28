@@ -17,6 +17,16 @@ xcodebuild -project "$STAGE/TouchTimeline.xcodeproj" -scheme TouchTimeline \
 
 Before installing, retain the original signed marker helper, its profile and a successful device-identity/signature check for rollback. The generated Xcode project embeds `$HELPER_BUNDLE.FrameWitness` in that same marker app. Both targets require matching development profiles for XR2, with the same Team ID. Use the rig's usual Xcode GUI Personal Team signing. The nested extension needs its own bundle ID and profile. The previous three valid profiles covered the helper, its UI tests and WDA. Installation replaces the helper host in its existing slot and may still reach Apple's free provisioning limits. Preserve other apps and profiles. This probe uses the local network and requests no App Groups entitlement. Inspect the signed extension, its embedded profile and the containing app's sealed signature before installation. After the run, reinstall the original signed helper and check its normal signed clock reply.
 
+Use `--build-version 8` for the surface timing diagnostic. Its authenticated start announces `buffer_metadata=surface-clock-v1`. Each video packet retains the original PTS fields, callback uptime, orientation, pixel format, marker samples and image grid. It also carries these raw observations.
+
+| Field | Meaning |
+| --- | --- |
+| `output_pts`, `duration` | Core Media output presentation timestamp and original sample duration, each stored as `[value, timescale, flags, epoch]`, including invalid times. |
+| `size` | Raw pixel buffer width and height before orientation, or `null` if the sample has no image buffer. |
+| `surface` | `[IOSurfaceID, seed_before, seed_after]`. The seed reads bracket the grayscale sampling and its read-only lock. A buffer without IOSurface backing yields `null`. |
+
+An IOSurface ID identifies a backing allocation. The seed can reveal a change to that allocation. Establishing when its image was displayed still requires the logged presentation markers. The end packet counts local encoding/size failures and socket send errors observed before ending. Receiver sequence gaps also include transit loss. Older streams omit the added fields. [Apple IOSurface reference](https://developer.apple.com/documentation/iosurface/iosurfaceref) · [Apple output PTS](https://developer.apple.com/documentation/coremedia/cmsamplebuffergetoutputpresentationtimestamp(_:))
+
 ## Run one measurement
 
 In a free booked slot, start unlocked in the saved Workshop scene. Use the private config from the installed build. The command opens the signed **Touch Timeline** app on XR2. Once the rig reports `waiting-for-operator-broadcast`, tap the circle below **Tap the circle, then Start Broadcast.** Confirm **Start Broadcast** on the iOS sheet. After an authenticated start, the rig opens the marker page inside the running picker app, then returns to Workshop for the game interval. The extension ignores audio and sends 18 marker intensities, a 20×32 grayscale grid and timing metadata to the registered local rig for at most 60 seconds. The UDP receiver checks the phone address, private token and broadcast UUID. It reports missing packets.
