@@ -67,14 +67,20 @@ def _track_loss(pred, target, index, swap):
     outside=F.relu(target["edge_lower"][index][:,order]-position_in_cell)+F.relu(position_in_cell-target["edge_upper"][index][:,order])
     loss += masked(outside,known[...,None] & edges.bool())
     board = order[:2]
-    pos_err = F.smooth_l1_loss(pred["xy"][index]/.03,target["xy"][index][:,board]/.03,reduction="none")
+    xy=pred["xy"][index]
+    outside_xy=F.relu(target["xy_lower"][index][:,board]-xy)+F.relu(xy-target["xy_upper"][index][:,board])
+    pos_err = F.smooth_l1_loss(outside_xy/.03,torch.zeros_like(xy),reduction="none")
     loss += masked(pos_err,(occupancy_known[:,:2] & levels[:,:2].bool())[...,None])
     end_err = F.smooth_l1_loss(pred["edge_xy"][index]/.03,target["edge_xy"][index][:,board]/.03,reduction="none")
     loss += masked(end_err,(known[:,:2,None] & edges[:,:2].bool())[...,None])
     moves=target["moves"][index][:,board]
-    move_mask=known[:,:2,None] & moves.bool()
-    loss+=masked(F.binary_cross_entropy_with_logits(pred["moves"][index],moves,reduction="none"),known[:,:2,None])
-    loss+=masked((pred["move_offsets"][index]-target["move_offsets"][index][:,board]).abs(),move_mask)
+    move_known=known[:,:2,None] & target["move_known"][index][:,board]
+    move_mask=known[:,:2,None] & target["move_identified"][index][:,board]
+    loss+=masked(F.binary_cross_entropy_with_logits(pred["moves"][index],moves,reduction="none"),move_known)
+    move_position=pred["move_offsets"][index]
+    outside_move=(F.relu(target["move_lower"][index][:,board]-move_position)
+                  +F.relu(move_position-target["move_upper"][index][:,board]))
+    loss+=masked(outside_move,move_mask)
     move_error=F.smooth_l1_loss(pred["move_xy"][index]/.03,target["move_xy"][index][:,board]/.03,reduction="none")
     return loss+masked(move_error,move_mask[...,None])
 

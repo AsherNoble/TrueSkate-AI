@@ -63,6 +63,54 @@ def test_uncertain_visual_edge_spreads_evidence_and_masks_boundary_state():
     assert truth["level_known"][:,1].tolist()==[True,False,False,True,True,True]
 
 
+def test_movement_order_only_supervised_where_measured():
+    lab=labels()
+    c=lab["contacts"][1]
+    c["samples"]=[[5501,.25,.50],[7100,.3,.51],[8061,.35,.55],[9100,.40,.56],[12907,.27,.52]]
+    c["sample_intervals_us"]=[[5501,5501],[7000,7200],[7920,8180],[9000,9200],[12807,13007]]
+    q=np.arange(0,18000,2000)
+    truth=query_targets(validate_labels(lab),q)
+    # The 8061 us move may land on either side of 8000. Each bin definitely
+    # has one other move; its second lane is uncertain. The later 9100 us
+    # move has no fixed lane. The earlier 7100 us move stays in lane zero.
+    assert truth["move_known"][3:5,0].tolist()==[[True,False],[True,False]]
+    assert truth["move_identified"][3:5,0].tolist()==[[True,False],[False,False]]
+    assert truth["move_lower"][3,0,0]==pytest.approx(.5)
+    assert truth["move_upper"][3,0,0]==pytest.approx(.6)
+    uncertain=(truth["xy_lower"]!=truth["xy_upper"]).any(axis=2)
+    assert np.flatnonzero(uncertain[:,0]).tolist()==[4]
+    assert truth["xy_lower"][4,0]==pytest.approx([.30,.51])
+    assert truth["xy_upper"][4,0]==pytest.approx([.35,.55])
+    assert not uncertain[:,1].any() and truth["move_known"][5:,0].all()
+    target={k:torch.tensor(v)[None] for k,v in truth.items()}
+    pred={k:torch.zeros_like(target[k],requires_grad=True)
+          for k in ("level","edges","offsets","xy","edge_xy","moves","move_offsets","move_xy")}
+    pred["move_offsets"]=torch.full_like(pred["move_offsets"],.55,requires_grad=True)
+    with torch.no_grad():
+        pred["xy"][0,4,0]=torch.tensor([.35,.55])  # new position is a permissible ordering
+    loss_function(pred,target).backward()
+    assert pred["moves"].grad[0,3,0,0]!=0 and pred["moves"].grad[0,3,0,1]==0
+    assert pred["move_offsets"].grad[0,3,0,0]==0  # inside this measured interval
+    assert np.all(pred["xy"].grad[0,4,0].numpy()==0)
+    assert np.any(pred["xy"].grad[0,5,0].numpy()!=0)
+    assert np.any(pred["move_xy"].grad[0,3,0,0].numpy()!=0)
+    assert np.all(pred["move_xy"].grad[0,4,0].numpy()==0)
+
+
+def test_uncertainty_crosses_query_window_and_rejects_inconsistent_samples():
+    lab=labels()
+    c=lab["contacts"][0]
+    c["down_interval_us"]=[1500,5500]
+    truth=query_targets(validate_labels(lab),np.arange(4000,10000,2000))
+    assert truth["soft_edges"][0,1,0]>0 and not truth["level_known"][0,1]
+    c["sample_intervals_us"]=[[2000,5500]]
+    with pytest.raises(ValueError,match="intervals disagree"):
+        validate_labels(lab)
+    c["sample_intervals_us"]=[]
+    with pytest.raises(ValueError,match="every completed"):
+        validate_labels(lab)
+
+
 def test_bundle_episodes_preserve_all_query_bins_across_window_boundaries(tmp_path):
     lab=labels()
     np.save(tmp_path/"frames.npy",np.zeros((300,288,128,3),dtype=np.uint8))

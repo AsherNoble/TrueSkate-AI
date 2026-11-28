@@ -32,9 +32,18 @@ def validate_labels(labels):
         if not samples or samples[0][0] != down:
             raise ValueError("first position must coincide with contact down")
         previous = down - 1
-        for stamp, x, y in samples:
+        intervals = c.get("sample_intervals_us")
+        if intervals is not None and len(intervals) != len(samples):
+            raise ValueError("expected a clock interval for every completed sample")
+        for i, (stamp, x, y) in enumerate(samples):
             if type(stamp) is not int or not previous < stamp < up:
                 raise ValueError("invalid completed sample time")
+            if intervals is not None:
+                lo, hi = intervals[i]
+                if type(lo) is not int or type(hi) is not int or not lo <= stamp <= hi:
+                    raise ValueError("completed sample outside its clock uncertainty interval")
+                if i == 0 and [lo, hi] != list(c.get("down_interval_us", (down, down))):
+                    raise ValueError("first sample and press clock intervals disagree")
             previous = stamp
         pts = np.array([s[1:] for s in samples] + [c["lift_xy"]], dtype=float)
         if pts.shape != (len(samples) + 1, 2) or not np.isfinite(pts).all() or np.any((pts < 0) | (pts > 1)):
@@ -95,16 +104,45 @@ def query_targets(labels, query_us):
     moves = np.zeros((n,2,2),np.float32)
     move_offsets = np.zeros_like(moves)
     move_xy = np.zeros((n,2,2,2),np.float32)
+    move_lo = np.zeros_like(moves)
+    move_hi = np.zeros_like(moves)
+    move_identified = np.zeros_like(moves, dtype=bool)
+    certain_moves = np.zeros((n, 2), dtype=np.int32)
+    possible_moves = np.zeros_like(certain_moves)
+    held_xy = states[:, [1, 2, 4, 5]].reshape(n, 2, 2)
+    xy_lo, xy_hi = held_xy.copy(), held_xy.copy()
     for c in labels["contacts"]:
-        if c["up_us"]<q[0] or c["down_us"]>=q[-1]+STEP_US:
+        if (c.get("up_interval_us", (c["up_us"],)*2)[1] < q[0] or
+                c.get("down_interval_us", (c["down_us"],)*2)[0] >= q[-1]+STEP_US):
             continue
         k = c["track"]
         if k < 2:
             previous=c["samples"][0][1:]
-            for stamp,x,y in c["samples"][1:]:
+            intervals = c.get("sample_intervals_us")
+            for ordinal, (stamp,x,y) in enumerate(c["samples"][1:], start=1):
                 if x==previous[0] and y==previous[1]:
                     continue
+                lo, hi = intervals[ordinal] if intervals is not None else (stamp, stamp)
+                # At a boundary, penalize positions outside the measured path's
+                # coordinate range while leaving the unresolved ordering free.
+                a, b = np.searchsorted(q, [lo, hi])
+                if a < b:
+                    xy_lo[a:b,k]=np.minimum(xy_lo[a:b,k],np.minimum(previous,(x,y)))
+                    xy_hi[a:b,k]=np.maximum(xy_hi[a:b,k],np.maximum(previous,(x,y)))
                 previous=(x,y)
+                first, last = (lo-int(q[0]))//STEP_US, (hi-int(q[0]))//STEP_US
+                if first >= n or last < 0:
+                    continue
+                if first == last:
+                    # A prior sample which might enter this bin can change this
+                    # sample's lane even when this sample is definitely in the bin.
+                    lane = certain_moves[first, k]
+                    if lane == possible_moves[first, k] and lane < 2:
+                        move_identified[first,k,lane] = True
+                        move_lo[first,k,lane] = (lo-q[first])/STEP_US
+                        move_hi[first,k,lane] = (hi-q[first])/STEP_US
+                    certain_moves[first, k] += 1
+                possible_moves[max(0,first):min(n,last+1),k] += 1
                 index=(stamp-int(q[0]))//STEP_US
                 if not 0<=index<n:
                     continue
@@ -116,28 +154,31 @@ def query_targets(labels, query_us):
                 move_xy[index,k,lane]=x,y
         for kind, timestamp, xy in ((0, c["down_us"], c["samples"][0][1:]), (1, c["up_us"], c["lift_xy"])):
             index = (timestamp - int(q[0])) // STEP_US
+            field=("down_interval_us","up_interval_us")[kind]
+            lo,hi=c.get(field,(timestamp,timestamp))
+            if lo!=hi:
+                # An interval can overlap this window even when its centre falls outside.
+                overlap=np.maximum(0,np.minimum(q+STEP_US,hi+1)-np.maximum(q,lo))
+                soft_edges[:,k,kind]=np.maximum(soft_edges[:,k,kind],overlap/(hi-lo+1))
+                level_known[(q>=lo)&(q<hi),k]=False
             if 0 <= index < n:
                 if edges[index, k, kind]:
                     raise ValueError("two same-kind edges in one track's 2 ms bin")
                 edges[index, k, kind] = 1
                 offsets[index, k, kind] = (timestamp - q[index]) / STEP_US
-                field=("down_interval_us","up_interval_us")[kind]
-                lo,hi=c.get(field,(timestamp,timestamp))
                 edge_lo[index,k,kind]=(lo-q[index])/STEP_US
                 edge_hi[index,k,kind]=(hi-q[index])/STEP_US
                 if lo==hi:
                     soft_edges[index,k,kind]=1
-                else:
-                    # Allocate equal likelihood per microsecond inside a clock bound.
-                    # Boundary occupancy and fine point offsets are unresolved there.
-                    overlap=np.maximum(0,np.minimum(q+STEP_US,hi+1)-np.maximum(q,lo))
-                    soft_edges[:,k,kind]=np.maximum(soft_edges[:,k,kind],overlap/(hi-lo+1))
-                    level_known[(q>=lo)&(q<hi),k]=False
                 if k < 2:
                     edge_xy[index, k, kind] = xy
     valid = support_mask(q, labels) & support_mask(q + STEP_US - 1, labels)
-    return dict(level=states[:, [0, 3, 6]], xy=states[:, [1, 2, 4, 5]].reshape(n, 2, 2),
+    lanes = np.arange(2)
+    move_known = (lanes < certain_moves[...,None]) | (lanes >= possible_moves[...,None])
+    return dict(level=states[:, [0, 3, 6]], xy=held_xy, xy_lower=xy_lo, xy_upper=xy_hi,
                 edges=edges, offsets=offsets, edge_xy=edge_xy, moves=moves,move_offsets=move_offsets,move_xy=move_xy,
+                move_known=move_known, move_identified=move_identified,
+                move_lower=move_lo, move_upper=move_hi,
                 soft_edges=soft_edges,edge_lower=edge_lo,edge_upper=edge_hi,level_known=level_known,
                 known=valid[:, None] & np.array(labels["tracks_known"], dtype=bool),
                 roles=np.array(labels["roles_known"], dtype=bool))
