@@ -228,6 +228,7 @@ static NSString *phaseName(UITouchPhase p) {
 @property(nonatomic,strong) UIWindow *window;
 @property(nonatomic,strong) TimelineClock *clock;
 @property(nonatomic,strong) TimelineView *receiver;
+@property(nonatomic) BOOL presentsBroadcastPicker;
 @end
 @implementation App
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -240,6 +241,7 @@ static NSString *phaseName(UITouchPhase p) {
     TimelineController *vc=[TimelineController new];
 #if TIMELINE_BROADCAST_PICKER
     if (!run) {
+        self.presentsBroadcastPicker=YES;
         vc.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;
         vc.view.backgroundColor=UIColor.systemBackgroundColor;
         UILabel *instruction=[UILabel new];
@@ -296,7 +298,15 @@ static NSString *phaseName(UITouchPhase p) {
     vc.view=self.receiver; self.window.rootViewController=vc; [self.window makeKeyAndVisible];
     return YES;
 }
+- (void)applicationDidEnterBackground:(UIApplication *)app {
+    if (self.presentsBroadcastPicker) app.idleTimerDisabled=NO;
+}
 - (void)applicationDidBecomeActive:(UIApplication *)app {
+    if (self.presentsBroadcastPicker) {
+        // The iOS consent sheet can make the app inactive while it remains visible.
+        app.idleTimerDisabled=YES;
+        return;
+    }
     if (!self.receiver.log) return;
     [self.receiver becomeFirstResponder];
     [self.receiver.log row:@{@"kind":@"active",@"uptime_s":@(NSProcessInfo.processInfo.systemUptime)}];
