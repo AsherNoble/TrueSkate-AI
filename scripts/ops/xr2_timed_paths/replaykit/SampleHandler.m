@@ -51,6 +51,15 @@
     }
 }
 
+- (void)inspect:(CMSampleBufferRef)sample sequence:(NSUInteger)sequence {
+    if (![_config[@"inspect_attachments"] boolValue] || sequence%30!=1) return;
+    for (NSDictionary *row in XR2TimingAttachments(sample)) {
+        NSData *packet=XR2PacketData(row,_config[@"key"],_stream,sequence);
+        if (packet.length && packet.length<1472)
+            send(_socket,packet.bytes,packet.length,MSG_DONTWAIT);
+    }
+}
+
 - (void)broadcastStartedWithSetupInfo:(NSDictionary *)setupInfo {
     _socket=-1;
     NSURL *url=[NSBundle.mainBundle URLForResource:@"WitnessConfig" withExtension:@"plist"];
@@ -68,6 +77,7 @@
     NSMutableDictionary *start=[@{@"kind":@"start", @"schema":@"xr2-replaykit-pts-v1", @"uptime":@(_started),
                                    @"buffer_metadata":@"surface-clock-v1"} mutableCopy];
     NSInteger delay=[_config[@"delayed_read_ms"] integerValue];
+    if ([_config[@"inspect_attachments"] boolValue]) start[@"timing_attachments"]=@1;
     if (delay>=1 && delay<=10) {
         _delayMs=delay;
         start[@"delayed_read_schema"]=@"xr2-paired-buffer-read-v1";
@@ -105,7 +115,9 @@
             _lastAnnouncement=received;
         }
         if (!_delayMs) {
+            sourceSeq=_seq;
             [self emit:XR2VideoSample(sample,rotation,received)];
+            [self inspect:sample sequence:sourceSeq];
             return;
         }
         sourceSeq=_seq;
@@ -124,6 +136,7 @@
         if (!packet.length || packet.length>=1472) _delayedEncodeFailures++;
         else if (send(_socket,packet.bytes,packet.length,MSG_DONTWAIT)<0) _delayedSendFailures++;
         else _delayedSent++;
+        [self inspect:sample sequence:sourceSeq];
     }
 }
 @end

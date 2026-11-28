@@ -24,6 +24,8 @@ def receive(config, phone_ip, out, *, wait_seconds=90):
     count = 0
     side_count = 0
     side = None
+    attachments = None
+    attachment_count = 0
     delay = config.get('delayed_read_ms')
     if delay is not None and (type(delay) is not int or not 1 <= delay <= 10):
         raise ValueError('invalid configured delayed-read target')
@@ -51,15 +53,25 @@ def receive(config, phone_ip, out, *, wait_seconds=90):
                 if (msg.get('kind')!='start' or msg.get('sequence')!=0
                         or msg.get('schema')!='xr2-replaykit-pts-v1'):
                     continue
+                if config.get('inspect_attachments') and msg.get('timing_attachments')!=1:
+                    continue
                 if delay is not None:
                     if msg.get('delayed_read_ms')!=delay or msg.get('delayed_read_schema')!='xr2-paired-buffer-read-v1':
                         continue
                     side=files.enter_context((out/'read-pairs.jsonl').open('x'))
+                if config.get('inspect_attachments'):
+                    attachments=files.enter_context((out/'timing-attachments.jsonl').open('x'))
                 stream=uid
                 deadline=time.monotonic()+65
             elif msg.get('kind')=='start':
                 continue
             if uid!=stream:
+                continue
+            if msg.get('kind')=='timing_attachments':
+                if attachments is not None and attachment_count<4000:
+                    attachments.write(json.dumps(msg,allow_nan=False)+'\n')
+                    attachments.flush()
+                    attachment_count+=1
                 continue
             if msg.get('kind')=='delayed_read':
                 if side is not None and side_count<5000:

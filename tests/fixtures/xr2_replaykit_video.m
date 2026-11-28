@@ -52,6 +52,14 @@ static void writePacket(NSDictionary *fields, NSUInteger seq) {
 }
 
 int main(int argc, char **argv) { @autoreleasepool {
+    if (argc==2 && !strcmp(argv[1],"attachments")) {
+        CMSampleBufferRef sample=makeSample(NO);
+        CMSetAttachment(sample,CFSTR("FrameDisplayTime"),(__bridge CFNumberRef)@123,kCMAttachmentMode_ShouldPropagate);
+        CMSetAttachment(sample,CFSTR("Note"),CFSTR("not exported"),kCMAttachmentMode_ShouldPropagate);
+        for (NSDictionary *packet in XR2TimingAttachments(sample)) writePacket(packet,31);
+        CFRelease(sample);
+        return 0;
+    }
     if (argc==2 && !strcmp(argv[1],"delayed")) {
         CMSampleBufferRef sample=makeSample(NO);
         // Warm the framework before measuring the one callback.

@@ -19,10 +19,19 @@ def executable(tmp_path_factory):
     executable = tmp_path_factory.mktemp('replaykit-video') / 'video-sample'
     frameworks = ['Foundation', 'CoreVideo', 'CoreMedia', 'IOSurface']
     subprocess.run(['xcrun', '--sdk', 'macosx', 'clang', '-fobjc-arc', '-I', str(source),
-                    str(source/'VideoSample.m'), str(root/'tests/fixtures/xr2_replaykit_video.m'),
+                    str(source/'VideoSample.m'),str(source/'TimingAttachments.m'),str(root/'tests/fixtures/xr2_replaykit_video.m'),
                     *(arg for name in frameworks for arg in ('-framework', name)),
                     '-o', str(executable)], check=True, capture_output=True)
     return executable
+
+
+def test_attachment_diagnostic_preserves_numeric_timing_and_excludes_text(executable):
+    wire=subprocess.check_output([str(executable),'attachments'],timeout=10).splitlines()
+    assert all(len(packet)<1472 and b'not exported' not in packet for packet in wire)
+    rows=[json.loads(packet) for packet in wire]
+    assert all(r['sequence']==31 and r['kind']=='timing_attachments' for r in rows)
+    observed={key:value for r in rows if r['scope']=='bufferPropagated' for key,value in r['values'].items()}
+    assert observed['FrameDisplayTime']==123 and observed['Note'] is None
 
 
 def test_raw_buffers_clocks_and_maximum_datagram(executable):

@@ -11,7 +11,7 @@ import shutil
 import subprocess
 
 
-def stage(out, bundle, receiver, port, build_version=None, delayed_read_ms=None, paced_markers=False):
+def stage(out, bundle, receiver, port, build_version=None, delayed_read_ms=None, paced_markers=False, inspect_attachments=False):
     if not re.fullmatch(r'[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+', bundle):
         raise ValueError('invalid helper bundle identifier')
     ip = ipaddress.IPv4Address(receiver)
@@ -36,7 +36,7 @@ def stage(out, bundle, receiver, port, build_version=None, delayed_read_ms=None,
     host_info.setdefault('CFBundleURLTypes',[]).append(dict(CFBundleURLName=bundle+'.marker',
         CFBundleTypeRole='Editor',CFBundleURLSchemes=['trueskate-timeline']))
     (host/'Info.plist').write_bytes(plistlib.dumps(host_info))
-    for name in ('SampleHandler.m', 'VideoSample.h', 'VideoSample.m'):
+    for name in ('SampleHandler.m', 'VideoSample.h', 'VideoSample.m', 'TimingAttachments.m'):
         shutil.copy2(here/name, extension/name)
     info = dict(CFBundleExecutable='$(EXECUTABLE_NAME)', CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)',
                 CFBundleName='XR2 Frame Witness', CFBundleDisplayName='XR2 Frame Witness',
@@ -49,6 +49,8 @@ def stage(out, bundle, receiver, port, build_version=None, delayed_read_ms=None,
     # The existing host plist hardcodes its executable as TouchTimeline.
     (extension/'Info.plist').write_bytes(plistlib.dumps(info))
     config = dict(key=secrets.token_hex(16), receiver=str(ip), port=port)
+    if inspect_attachments:
+        config['inspect_attachments']=True
     if delayed_read_ms is not None:
         config['delayed_read_ms']=delayed_read_ms
     (extension/'WitnessConfig.plist').write_bytes(plistlib.dumps(config))
@@ -87,6 +89,7 @@ if __name__=='__main__':
     p.add_argument('--delayed-read-ms',type=int,choices=range(1,11),
                    help='opt in to a second pixel read inside each callback (target milliseconds after callback entry)')
     p.add_argument('--paced-markers',action='store_true',help='enable explicit presentation pacing on the helper marker')
+    p.add_argument('--inspect-attachments',action='store_true',help='sample buffer attachment keys and numeric timing fields twice per second')
     a=p.parse_args()
     os.umask(0o077)
-    print(stage(a.out.resolve(),a.helper_bundle,a.receiver,a.port,a.build_version,a.delayed_read_ms,a.paced_markers))
+    print(stage(a.out.resolve(),a.helper_bundle,a.receiver,a.port,a.build_version,a.delayed_read_ms,a.paced_markers,a.inspect_attachments))
