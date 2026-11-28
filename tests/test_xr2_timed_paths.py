@@ -157,3 +157,30 @@ def test_three_contact_qualification_has_distinct_staggered_third_contact_and_co
     assert path.state_at(((origin + 6_400_000) // 2000) * 2000).mask == 4
     assert all(pair == SPIN_POINT for g in plan['gestures'] if g['finger'] == 2
                for pair in zip(g['xs'], g['ys']))
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_moving_qualification_brackets_ordered_contacts_and_moves_during_overlap(count):
+    from itertools import permutations
+    from xr2_timed_paths import overlap_motion
+    from xr2_timed_paths.analyze import expected
+    from xr2_timed_paths.export_game_labels import connected, path_speed
+
+    phase = overlap_motion.PAIRS if count == 2 else overlap_motion.TRIPLES
+    plan = overlap_motion.build(phase)
+    raw = expected(plan, dict(path_mode="timed", gesture_origin_board_us=100942))
+    groups = connected([(c["finger"], c["path"][0][0], c["lift"][0]) for c in raw])
+    assert len(groups[0]) == len(groups[-1]) == 1
+    assert len(raw[groups[0][0]]["path"]) == len(raw[groups[-1][0]]["path"]) == 1
+    active_groups = [[raw[i] for i in g] for g in groups if len(g) == count]
+    assert [tuple(c["finger"] for c in group) for group in active_groups] == list(permutations(range(3), count))
+    for group in active_groups:
+        common_start = max(c["path"][0][0] for c in group)
+        common_end = min(c["lift"][0] for c in group)
+        assert all(c["lift"][0] > later["lift"][0] for c, later in zip(group, group[1:]))
+        for c in group:
+            if c["finger"] == 2:
+                assert len(c["path"]) == 1
+            else:
+                inside = [row for row in c["path"] if common_start < row[0] < common_end]
+                assert path_speed(inside) >= 69.
