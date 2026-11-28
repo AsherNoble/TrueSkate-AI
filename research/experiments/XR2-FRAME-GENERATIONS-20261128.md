@@ -2,11 +2,11 @@
 
 **Question.** Can the native Workshop movie be placed on the phone clock accurately enough to label timed Pico gestures?
 
-**Result.** XR2 now exposes True Skate’s actual drawable presentation times. Delaying the ReplayKit pixel read removed reversals. An independently measured one-refresh ambiguity still prevents a precise link between each game image and its presentation.
+**Result.** Two rolling Workshop recordings linked 675 and 918 actual game presentations to native frames. The second contained 752 uninterrupted, verified gameplay frames with a 1.101 ms maximum timing discrepancy.
 
-**Decision.** Keep native video as the reference. Use game-owned drawable timestamps and physical display swaps to check the native video. Retain the delayed read for source images. Test a coded media layer while the game is in the foreground.
+**Decision.** Use the native movie and Apple Instruments display trace for the first Pico smoke. The two WDA runs established the frame clock.
 
-**Next.** Require agreement on moving stock frames before the first timed-Pico admission.
+**Next.** Verify the same frame correspondence, before/after UIKit touch anchors and approved 120-, 300- and 600-frame labels from one bounded real Pico run.
 
 **Link.** Known gesture → timed gameplay pixels → Model 1 labels → Model 2 control.
 
@@ -39,5 +39,23 @@ A short Apple Instruments trace linked 203 positive game drawable timestamps to 
 During the separately recorded run 15 coast, the same trace recovered 202 game presentations and 202 display swaps. All 201 intervals were 16.652–16.680 ms. The native movie had a 31.65 ms gap while the game continued refreshing. Of the 200 overlapping movie frames, 133 had no measured game presentation within 5 ms of the native clock predicted from the helper markers. The nearly regular cadence allowed different whole-refresh assignments to fit after shifting the intercept. The archive records the game, display and ReplayKit buffers as three separate surface pools.
 
 The next camera-free test uses an ordinary pre-encoded PiP video, whose playback can continue in the media service when the helper is suspended. A native screenshot at each end bounds the genuine game interval. The accompanying Instruments observation covers the app switches and gameplay. A playback schedule is evidence about the player. Training still requires a unique association with the actual presented game image.
+
+## A camera-free clock for the moving game
+
+Run 16 verified that a finite coded video keeps playing in ordinary PiP while True Skate is foreground. It decoded 625 sequential codes in the conservatively bracketed game interval. The player schedule could miss the other bookend by 15.303 ms. The actual board sat still, so internal game hitches could not identify the displayed game picture. Run 17 checked the attachment keys on the extension’s own video buffers in both helper and game. The 17 exposed fields were constant and provided no advancing frame identity.
+
+Runs 18 and 19 started native video on the Workshop game and sent one guarded 130 ms WDA push before briefly activating the ordinary marker helper. When the game returned, the board was still rolling. The phone’s display driver reported instances when it repeated exactly the same physical swap. The original video encoded each hold as a longer frame duration. Matching the lengths and spacing of two different holds gave a unique answer while the floor moved in four widely separated image regions. Fixed-position controls matched the authenticated game screenshot at both ends of each hold. Competing alignments, a static game and app-switch snapshots are rejected.
+
+| Measurement | Run 18 | Run 19 |
+| --- | ---: | ---: |
+| Distinctive native holds, 18 decoded images apart | 50.000 and 66.667 ms | 50.000 and 100.000 ms |
+| Consecutive native images assigned to game presentations | 675 | 918 |
+| Longest uninterrupted span inside verified foreground screenshots | 500 frames | 752 frames |
+| Maximum discrepancy including physical clock check | 1.5793 ms | 1.1008 ms |
+| Continuous window lengths available | 120, 300 | 120, 300, 600 |
+
+The first recording had two and three consecutive repeat refreshes at the respective holds. The second had two and five. Each assignment predicted the opposite hold within 0.035 ms before checking every other image against the game clock. The software breaks support at mismatched refresh counts, cuts gaps out of training windows and independently verifies the original movie, display trace, screenshots and timestamps.
+
+Nine driver records during each push also carried an input-event timestamp on the same display swap. Input-event to on-screen presentation was 41.044–41.444 ms in run 18 and 57.238–67.234 ms in run 19. Median input-to-driver-queue time changed from 26.10 to 44.30 ms. The trace has no contact identity or touch phase. Use the Pico’s own completed reports and UIKit anchors for those labels. Both recordings were WDA diagnostics and produced zero Pico training examples.
 
 Bulk recordings and signed material are in `XR2-INVERSE-CORPUS-20261128` on the laptop and training Mac. The per-run folders retain source packets, native exports, phone logs and restoration evidence. None of these diagnostics admitted Model 1 examples.
