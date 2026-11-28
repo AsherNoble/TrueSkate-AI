@@ -6,7 +6,7 @@ import numpy as np
 
 from ..acquisition_clock import digest, load
 from ..game_witness import fit_bookends
-from .analyze import fit_source, match_game, native_grids, read_samples
+from .analyze import fit_source, match_game, native_grids, read_samples, source_clock_failure
 
 SOURCE = 'replaykit-source-pts'
 MANIFEST = 'replaykit-witness.json'
@@ -74,9 +74,11 @@ def measured_game(folder, max_time_us):
     samples, stream = read_samples(raw)
     source, windows = fit_source(samples, folder/'phone.jsonl')
     model = native['marker_fit']
-    if (source['helper_run'] != native['run'] or source['helper_sha256'] != native['marker_sha256']
-            or source['heldout_max_ms']*1000 > max_time_us):
-        raise ValueError('source marker clock or same-recording helper identity failed')
+    if source['helper_run'] != native['run'] or source['helper_sha256'] != native['marker_sha256']:
+        raise ValueError('same-recording helper identity failed')
+    reason = source_clock_failure(source, max_time_us)
+    if reason:
+        raise ValueError(reason)
     pts, grids = native_grids(folder/'native.mp4')
     if len(pts) != len(saved_pts) or not np.allclose(pts, saved_pts, rtol=0, atol=.51e-6):
         raise ValueError('source image comparison decoded a different native timeline')

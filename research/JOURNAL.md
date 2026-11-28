@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-28 — ReplayKit revisits earlier frames during a Workshop push (XR2-INVERSE-CORPUS-20261128)
+
+- **Ran** recorded one acknowledged 130 ms Workshop push using both capture paths and rechecked every adjacent marker pair in the earlier source-only recording.
+- **Result** native marker error reached 0.483 ms on 98 held-out changes. ReplayKit marker IDs went backwards 23 times during paired capture and twice in the earlier source-only run. None of 52 consecutive matched moving-frame pairs agreed within 5 ms.
+- **Decision** reject both recordings for label timing, retain native video as the reference and require ordered marker evidence before qualifying another witness. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
+
 ## 2026-11-28 — XR2 ReplayKit passes the phone marker clock check (XR2-INVERSE-CORPUS-20261128)
 
 - **Ran** recorded the opening and closing marker periods from the running picker on XR2, using ReplayKit alone.
@@ -165,8 +171,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** four independent offline code/synthetic attacks, scoped to alignment and adjacent code; parent reproduced all main failures.
 - **Result:** valid hold smears by 101.4 points; contradictory observations can report zero scatter; static background passes; normal builder still selects old labels and its identity ignores changed contents; a short second-finger event can evade clip admission.
 - **Decision:** no corpus promotion/training yet. Fix shared path reconstruction, fitter admission and versioned training integration; retain three real clip approvals. All prior training being affected is unproven. [Audit](experiments/PICO-ALIGN-REDTEAM-20261116.md).
-
-## 2026-11-16 — Operator approves continuous-path labels (PICO-MOVING-ALIGN-20261116)
-- **Ran:** read v3 export for the same three clips; confirmed temporary reviewer stopped. No fresh fitting, collection or training.
-- **Result:** all three marked OK, each with “Zero perceptible lag”. Offsets were fitted automatically; continuous sampling interpolates reported positions within contacts, with no manual timestamp or position edits.
-- **Decision:** retain v3; recommend applying the same fitter/sampler to a separate corpus candidate, keeping refusals and original labels. Three reviewed clips do not establish whole-corpus quality. [Record](experiments/PICO-MOVING-ALIGN-20261116.md).

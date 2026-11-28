@@ -79,6 +79,22 @@ def synthetic_capture(folder):
     return packets
 
 
+def test_revisited_marker_pixels_reject_an_apparently_precise_clock(tmp_path):
+    from xr2_timed_paths.replaykit.analyze import analyze
+
+    packets = synthetic_capture(tmp_path)
+    # PTS and packet sequence keep advancing while one closing frame replays older pixels.
+    packets[108]['cells'] = packets[106]['cells']
+    path = tmp_path/'broadcast/samples.jsonl'
+    write_log(path, packets)
+    report = analyze(path, tmp_path/'phone.jsonl')
+    assert report['source_clock']['heldout_max_ms'] < .001
+    assert report['source_clock']['marker_reversals'] == {'opening': 0, 'closing': 1}
+    assert 'older marker pixels' in report['status']
+    with pytest.raises(ValueError, match='older marker pixels'):
+        stock.verify_stock(tmp_path, 5000)
+
+
 def test_original_movie_and_source_packets_required_and_missing_intervals_removed(tmp_path):
     packets = synthetic_capture(tmp_path)
     reference = stock.verify_stock(tmp_path,5000)

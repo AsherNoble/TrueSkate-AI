@@ -69,19 +69,26 @@ def fit_source(samples,phone_log):
     if len(events)!=len(present):
         raise ValueError('reused helper frame code')
     fit,held=[],[]
+    reversals = {}
     for window in windows:
+        reversals[window['role']] = 0
         block=[]
         for old,new in zip(samples,samples[1:]):
             # Require an observed adjacent transition without a lost datagram, code or movie frame.
             code=new['code']
-            if (old['code'] is None or code!=old['code']+1 or new['seq']!=old['seq']+1
-                    or code not in present or old['code'] not in present or new['pts_s']-old['pts_s']>.025):
+            previous = old['code']
+            if (code not in present or previous not in present or new['seq']!=old['seq']+1
+                    or new['pts_s']-old['pts_s']>.025):
                 continue
-            t=present[code]
-            # Callback uptime guards against matching another helper session. A captured
-            # compositor surface can precede the visible presentation as well as follow it.
-            if (window['start_uptime_s']<=present[old['code']]<t<=window['end_uptime_s']
-                    and abs(new['callback']-t)<=1 and (not block or block[-1][2]<code)):
+            t, previous_t = present[code], present[previous]
+            start, end = window['start_uptime_s'], window['end_uptime_s']
+            if (not start <= t <= end or not start <= previous_t <= end
+                    or abs(new['callback']-t)>1 or abs(old['callback']-previous_t)>1):
+                continue
+            # The packet sequence and PTS can advance while its pixels show an older presentation.
+            if code < previous:
+                reversals[window['role']] += 1
+            elif code == previous+1 and previous_t < t and (not block or block[-1][2] < code):
                 block.append((new['pts_s'],t,code))
         if len(block)<8:
             raise ValueError('insufficient observed adjacent source marker transitions in '+window['role'])
@@ -99,7 +106,15 @@ def fit_source(samples,phone_log):
     return dict(helper_run=run,fit_transitions=len(fit),heldout_transitions=len(held),
                 pts_origin_s=origin,phone_origin_s=base,rate=float(rate),
                 heldout_max_ms=float(errors.max()*1000),heldout_median_ms=float(np.median(errors)*1000),
-                helper_sha256=digest(phone_log)),windows
+                marker_reversals=reversals,helper_sha256=digest(phone_log)),windows
+
+
+def source_clock_failure(source, max_time_us):
+    if any(source['marker_reversals'].values()):
+        return 'source clock failed because successive samples showed older marker pixels'
+    if source['heldout_max_ms']*1000 > max_time_us:
+        return 'source clock failed held-out marker tolerance'
+    return None
 
 
 def native_grids(movie):
@@ -167,8 +182,9 @@ def analyze(path,phone_log,native_run=None):
     samples,report=read_samples(path)
     source,windows=fit_source(samples,phone_log)
     report.update(source_clock=source,status='helper clock only',training_admission=False)
-    if source['heldout_max_ms']>5:
-        report['status']='source clock failed held-out marker tolerance'
+    reason = source_clock_failure(source, 5000)
+    if reason:
+        report['status'] = reason
         return report
     if native_run is None:
         return report
