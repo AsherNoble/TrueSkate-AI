@@ -129,7 +129,7 @@ def _check_timed_receipts(path, submitted, raw_lifts):
 
 def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, neutral_seconds=0.,
         knots=None, receipt_sink=None, trajectory='legacy', timed_gestures=None, timed_duration_ms=None,
-        board_phase_us=None):
+        board_phase_us=None, expected_boot=None):
     """Play one finite plan. Legacy knots follow first_tick on the 60 Hz grid.
 
     timed_gestures use onset_ms relative to the returned gesture_origin_board_us;
@@ -244,6 +244,9 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                         raise ValueError(f'{pending} was not admitted (flags {reply.flags})')
                     pending = None
             if host.phase == 'neutral':
+                result['board_boot_challenge'] = host.boot
+                if expected_boot is not None and expected_boot != host.boot:
+                    raise ValueError('Pico rebooted since the signed-helper touch anchors')
                 now = time.monotonic_ns() // 1000
                 origin = now + host.clock.minimum_offset_us - 50_000
                 if use_timed:

@@ -23,7 +23,7 @@ from clock_probe import sample
 from bench_pico_disarmed_link import run as check_board
 from collect_pico_gestures import start_recording
 from play_pico_kickflip import run as play
-from record_pico_kickflips import http
+from record_pico_kickflips import GAME, http
 from trueskate_ai.control.pico_protocol import Knot
 
 
@@ -34,6 +34,9 @@ def main():
     ap.add_argument("--run", required=True)
     ap.add_argument("--path-mode", choices=("legacy", "timed"),
                     help="bounded paired UIKit/USB comparison, with no XCTest video")
+    ap.add_argument("--phase-anchors",action="store_true",help="four isolated helper contacts; never start a recording")
+    ap.add_argument("--expected-boot",type=int,help="require this board boot challenge before arming")
+    ap.add_argument("--pause-file",type=Path)
     ap.add_argument("--qualification", action="store_true",
                     help="record the fixed three-contact helper test with native video and timed receipts")
     ap.add_argument("--metal-marker", action="store_true",
@@ -76,7 +79,12 @@ def main():
                         require_clock_progress=True)
         event("board-"+stage)
     plan=json.loads(args.plan.read_text())
-    if args.qualification:
+    if args.phase_anchors:
+        from xr2_timed_paths.touch_anchors import build as anchors
+        if args.qualification or args.path_mode!="timed" or not args.helper:
+            raise ValueError("clock anchors require timed signed-helper playback without a recorder")
+        expected_plan=anchors()
+    elif args.qualification:
         from xr2_timed_paths import contact_order, reviewed_motion
         from xr2_timed_paths.schedule import qualification
         if args.path_mode != "timed" or not args.helper:
@@ -101,7 +109,12 @@ def main():
     phone="http://"+args.phone_ip+":8100"
     if http(phone+"/status",timeout=4)["value"]["ready"] is not True:
         raise RuntimeError("WDA not ready")
+    if args.phase_anchors and http(phone+"/wda/video",timeout=3)["value"] is not None:
+        raise ValueError("touch anchors must run outside the stock movie")
     original=http(phone+"/wda/activeAppInfo")["value"]["bundleId"]
+    if args.phase_anchors and (original != GAME or http(phone+"/wda/locked",timeout=3)["value"]
+                               or args.pause_file and args.pause_file.exists()):
+        raise ValueError("stock touch anchors require unlocked, unpaused foreground gameplay")
     session=http(phone+"/session",{"capabilities":{"alwaysMatch":{}}})["value"]["sessionId"]
     base=phone+"/session/"+session
     def foreground():
@@ -126,7 +139,7 @@ def main():
                 and geometry["surface_height"] >= .65 * geometry["screen_height"])
 
     def expected_foreground():
-        return foreground() == bundle and web_ready()
+        return not (args.pause_file and args.pause_file.exists()) and foreground() == bundle and web_ready()
 
     launched=False
     clock_stop=threading.Event()
@@ -197,6 +210,8 @@ def main():
                 raise RuntimeError("helper clock did not return five authenticated exchanges")
         if not expected_foreground():
             raise RuntimeError("measurement receiver left foreground")
+        if args.phase_anchors and http(phone+"/wda/video",timeout=3)["value"] is not None:
+            raise ValueError("refusing helper anchors while a recorder is active")
         recording = start_recording(phone,60,event,"helper") if native_video else None
         if recording is not None:
             save("recording.json",recording)
@@ -227,11 +242,11 @@ def main():
                     event("playback-start")
                     if args.path_mode == "timed":
                         program = dict(timed_gestures=plan["gestures"], timed_duration_ms=plan["seconds"] * 1000)
-                        if args.qualification:
+                        if args.qualification or args.phase_anchors:
                             program["board_phase_us"] = plan["board_phase_us"]
                     else:
                         program = dict(knots=knots)
-                    played=play(ForegroundPort(raw,unsafe), **program, evidence_path=args.out/"receipts.json")
+                    played=play(ForegroundPort(raw,unsafe), expected_boot=args.expected_boot, **program, evidence_path=args.out/"receipts.json")
                     if args.path_mode:
                         played["path_mode"] = args.path_mode
                     save("player.json",played)

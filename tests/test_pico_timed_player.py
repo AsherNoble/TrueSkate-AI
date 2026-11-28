@@ -74,3 +74,24 @@ def test_known_six_contact_routine_through_entire_timed_player(policy_loop_binar
         assert len(saved['raw_lifts']) == 6
     finally:
         port.close()
+
+
+def test_reboot_between_anchor_and_stock_refuses_to_arm(policy_loop_binary, monkeypatch, tmp_path):
+    import pytest
+    script = Path(__file__).resolve().parents[1] / 'scripts/ops/play_pico_kickflip.py'
+    spec = importlib.util.spec_from_file_location('pico_boot_guard_test', script)
+    player = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(player)
+    port = SimulatedPort(policy_loop_binary)
+    try:
+        monkeypatch.setattr(player,'time',port)
+        monkeypatch.setattr(player,'os',port)
+        output = tmp_path/'receipts.json'
+        with pytest.raises(ValueError,match='rebooted'):
+            player.run(port,trajectory='timed',expected_boot=0,evidence_path=output)
+        saved = json.loads(output.read_text())
+        assert saved['summary']['board_boot_challenge'] != 0
+        assert saved['command_diagnostics']['armed_board_us'] is None
+        assert not saved['scheduled_windows'] and not saved['raw_lifts']
+    finally:
+        port.close()

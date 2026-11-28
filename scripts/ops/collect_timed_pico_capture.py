@@ -304,7 +304,7 @@ def board_probe(args, stage):
             raise RuntimeError(f'{stage} disarmed board clock check failed')
 
 
-def run_player(args, plan, phone, unsafe):
+def run_player(args, plan, phone, unsafe, *, expected_boot=None):
     done = threading.Event()
     def guard():
         while not done.wait(.5):
@@ -325,7 +325,7 @@ def run_player(args, plan, phone, unsafe):
         gc.disable()
         try:
             result = play(ForegroundPort(port,unsafe),trajectory='timed',timed_gestures=plan['gestures'],
-                timed_duration_ms=plan['duration_ms'],board_phase_us=plan['board_phase_us'],
+                timed_duration_ms=plan['duration_ms'],board_phase_us=plan['board_phase_us'],expected_boot=expected_boot,
                 evidence_path=args.out/'receipts.json')
         finally:
             if was_enabled:
@@ -395,7 +395,14 @@ def run_capture(args, rsd, event):
         raise RuntimeError('existing capture attachments require reconciliation before starting')
     if http(phone+'/wda/video')['value'] is not None:
         raise RuntimeError('another recorder is active')
+    boot = None
+    if args.touch_anchors:
+        from xr2_timed_paths import touch_anchors
+        from xr2_timed_paths.clock_envelope import usb_exchanges
+        boot = touch_anchors.capture(args,rsd,'before')
     board_probe(args,'preflight')
+    if boot is not None:
+        usb_exchanges([out/'clock-preflight.json'],expected_boot=boot)
     marks = Bookends(args.phone_ip,base,args.marker_helper,out,service) if args.marker_helper else None
     recording = None
     try:
@@ -428,7 +435,7 @@ def run_capture(args, rsd, event):
             if args.pause_file.exists():
                 raise RuntimeError('operator pause before dispatch')
             event('player-started',remaining_s=stop_deadline-time.monotonic(),reserved_s=reserved_seconds)
-            run_player(args,plan,phone,expired)
+            run_player(args,plan,phone,expired,expected_boot=boot)
             event('player-finished',remaining_s=stop_deadline-time.monotonic())
             if marks:
                 marks.closing()
@@ -448,6 +455,16 @@ def run_capture(args, rsd, event):
                             save(out/'marker-bookends.json',marks.export(recording))
                         elif marks.foreground() == marks.helper:
                             marks.activate(GAME)
+                if recording and boot is not None and sys.exc_info()[1] is None:
+                    if http(phone+'/wda/video',timeout=3)['value'] is not None:
+                        raise RuntimeError('stock recorder still active before closing touch anchors')
+                    touch_anchors.capture(args,rsd,'after',expected_boot=boot)
+                    clocks = [folder/f'clock-{stage}.json' for folder in (out/'anchors-before',out,out/'anchors-after')
+                              for stage in ('preflight','postflight')]
+                    usb_exchanges(clocks,expected_boot=boot)
+                    save(out/'touch-anchors.json',dict(schema='xr2-same-boot-touch-anchors-v1',
+                        board_boot_challenge=boot,recording_uuid=recording['uuid'],before='anchors-before',
+                        after='anchors-after',status='acquired; independent scoring required'))
             finally:
                 if recording:
                     with cleanup_step('native export and validation',event):
@@ -473,6 +490,7 @@ def main():
     parser.add_argument('--cleanup-python')
     parser.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
     parser.add_argument('--runner',default=RUNNER)
+    parser.add_argument('--touch-anchors',action='store_true',help='capture signed-helper tap edges before/after the stock movie')
     parser.add_argument('--marker-helper',help='signed Metal timeline helper for same-recording bookends')
     parser.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
     parser.add_argument('--park',default='Workshop')
@@ -488,6 +506,8 @@ def main():
     if not args.recover and (not args.plan or not args.port or not args.park_reference
                              or bool(args.deck_reference)!=bool(args.deck)):
         parser.error('capture requires plan, port, park reference and paired optional deck name/reference')
+    if args.touch_anchors and (args.recover or not args.marker_helper):
+        parser.error('--touch-anchors requires a physical stock capture and --marker-helper')
     args.out = args.out.resolve()
     args.pause_file = args.pause_file or args.out.parent/'PAUSE'
     if not args.recover:

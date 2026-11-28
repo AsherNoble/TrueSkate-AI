@@ -10,7 +10,7 @@ def read_lines(path):
         return [json.loads(line) for line in f if line.strip()]
 
 
-def usb_exchanges(paths):
+def usb_exchanges(paths, *, expected_boot=None):
     from trueskate_ai.control import pico_link_protocol as link
     rows = []
     boots = set()
@@ -35,7 +35,7 @@ def usb_exchanges(paths):
             rows.append((h1, d2, d3, h4, (m.seq-2) % 5 == 2))
         if received:
             raise ValueError("missing raw serial exchanges")
-    if len(boots)!=1:
+    if len(boots)!=1 or (expected_boot is not None and boots!={expected_boot}):
         raise ValueError("disarmed clock probes span multiple board boot generations")
     return rows
 
