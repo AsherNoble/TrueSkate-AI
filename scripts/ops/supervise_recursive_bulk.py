@@ -430,7 +430,16 @@ class Supervisor:
 
     def run(self):
         if self.state['status']=='blocked':
-            raise RuntimeError('supervisor blocked: '+self.state.get('reason','inspect callback receipts'))
+            # Older observer builds could terminally block on precisely this
+            # live counter mismatch, before authorizing any physical callback.
+            # Re-enter only the passive pilot observation; a restored pilot
+            # still must pass the new strict receipt and quota check.
+            if (self.state.get('reason')=='campaign quota ledger disagrees with actual admitted receipts'
+                    and not any(self.state.get('diagnostics',{}).values())
+                    and not self.state.get('invocations') and 'pilot_restore' not in self.state):
+                self.store(status='reconciling-pilot',previous_observer_block=self.state['reason'])
+            else:
+                raise RuntimeError('supervisor blocked: '+self.state.get('reason','inspect callback receipts'))
         if not self.wait_pilot(): return self.stop('PAUSE or deadline while awaiting restored pilot')
         inputs=self.park_inputs()
         if inputs is None: return self.stop('PAUSE or deadline between park diagnostics')

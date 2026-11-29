@@ -224,3 +224,15 @@ def test_after_restore_any_quota_reconciliation_is_a_strict_failure(setup,monkey
     monkeypatch.setattr(supervisor.time,'sleep',lambda *a:pytest.fail('terminal mismatch should not be polled'))
     with pytest.raises(supervisor.CampaignQuotaReconciliation):
         supervisor.Supervisor(config,path).wait_pilot()
+
+
+def test_only_old_passive_quota_observer_block_may_reenter_wait(setup,monkeypatch):
+    config,_,path=setup
+    manager=supervisor.Supervisor(config,path)
+    manager.stop('campaign quota ledger disagrees with actual admitted receipts',blocked=True)
+    monkeypatch.setattr(manager,'wait_pilot',lambda:False)
+    assert manager.run()['status']=='stopped'
+    assert manager.state['previous_observer_block']=='campaign quota ledger disagrees with actual admitted receipts'
+    manager.stop('campaign quota ledger disagrees with actual admitted receipts',blocked=True)
+    manager.state['invocations']=[{'status':'returned'}];manager.store()
+    with pytest.raises(RuntimeError,match='supervisor blocked'):manager.run()
