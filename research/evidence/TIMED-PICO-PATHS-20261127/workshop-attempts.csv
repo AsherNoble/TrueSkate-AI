@@ -1,0 +1,11 @@
+attempt,pair,phase_ms,mode,catch_orientation,landing,visible_hud,score,reviewed_catch_frame,reviewed_tail_frame,reviewed_hud_frame,submitted,completed,flick_positions,flick_duration_us,flick_span_fraction,catch_from_xy,catch_to_xy,catch_duration_us,flick_down_to_catch_down_us
+1,1,0,legacy,underside/trucks facing viewer,upside-down landing,OLLIE,44,226,259,234,3968,3968,4,67999,0.6409935546512557,"[0.5158, 0.4949]","[0.6765, 0.534]",849982,499990
+2,1,0,timed,"grip facing viewer, yawed",upright roll-away,HARD FLIP,84,226,274,249,4296,4296,39,78003,1.0,"[0.5158, 0.4945]","[0.6766, 0.5341]",837978,511998
+3,2,4,timed,"grip facing viewer, yawed",upright roll-away,HARD FLIP,89,229,283,258,4293,4293,39,77979,1.0,"[0.5158, 0.4945]","[0.6766, 0.5341]",837984,513970
+4,2,4,legacy,grip facing viewer,upright roll-away,KICKFLIP,95,231,283,258,3969,3969,4,65999,0.6409935546512557,"[0.5158, 0.4962]","[0.6762, 0.5336]",833993,515990
+5,3,8,legacy,"grip facing viewer, yawed",upright roll-away,HARD FLIP,98,229,280,255,3969,3969,5,82002,0.8547950830552551,"[0.5158, 0.4958]","[0.676, 0.5333]",834989,515990
+6,3,8,timed,"grip facing viewer, yawed",upright roll-away,HARD FLIP,78,227,277,252,4298,4298,39,77998,1.0,"[0.5158, 0.4945]","[0.6766, 0.5341]",838001,513988
+7,4,12,timed,"grip facing viewer, yawed",upright roll-away,HARD FLIP,104,228,277,252,4299,4299,39,78004,1.0,"[0.5158, 0.4945]","[0.6766, 0.5341]",837981,513992
+8,4,12,legacy,"grip facing viewer, yawed",upright roll-away,HARD FLIP,98,229,283,258,3969,3969,5,83996,0.8547950830552551,"[0.5158, 0.4954]","[0.6757, 0.5329]",832003,517988
+9,5,0,legacy,grip facing viewer,upright roll-away,KICKFLIP,93,225,277,252,3970,3970,4,65998,0.6409935546512557,"[0.5158, 0.4949]","[0.6765, 0.534]",849985,499989
+10,5,0,timed,"grip facing viewer, yawed",upright roll-away,HARD FLIP,84,227,280,255,4296,4296,39,77997,1.0,"[0.5158, 0.4945]","[0.6766, 0.5341]",837981,513990

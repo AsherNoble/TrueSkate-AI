@@ -1,0 +1,81 @@
+"""Train, validate or apply the versioned three-contact Pico inverse model."""
+import argparse
+import json
+from pathlib import Path
+
+from trueskate_ai.model1.timed_dataset import load_bundle,pack
+from trueskate_ai.model1.timed_training import evaluate, export_video, file_hash, load_model, train
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__)
+    sub=p.add_subparsers(dest="action",required=True)
+    check=sub.add_parser("check")
+    check.add_argument("manifest",type=Path)
+    package=sub.add_parser("pack")
+    package.add_argument("--sources",required=True,type=Path)
+    package.add_argument("--out",required=True,type=Path)
+    fit=sub.add_parser("train")
+    fit.add_argument("manifest",type=Path)
+    fit.add_argument("--out",type=Path,required=True)
+    fit.add_argument("--width",type=int,default=24)
+    fit.add_argument("--epochs",type=int,required=True)
+    fit.add_argument("--device",default="cpu")
+    fit.add_argument("--resume",action="store_true")
+    val=sub.add_parser("validate")
+    val.add_argument("manifest",type=Path)
+    val.add_argument("--checkpoint",required=True,type=Path)
+    val.add_argument("--device",default="cpu")
+    test=sub.add_parser("test-once",help="score the validation-selected checkpoint on this bundle's fresh test split")
+    test.add_argument("manifest",type=Path)
+    test.add_argument("--checkpoint",required=True,type=Path)
+    test.add_argument("--device",default="cpu")
+    export=sub.add_parser("export")
+    export.add_argument("--recordings",required=True,type=Path,help="Model 2 recording manifest")
+    export.add_argument("--checkpoint",required=True,type=Path)
+    export.add_argument("--out",required=True,type=Path)
+    export.add_argument("--device",default="cpu")
+    args=p.parse_args(argv)
+    if args.action=="pack":
+        print(json.dumps({"bundle":pack(args.sources,args.out)}))
+    elif args.action=="train":
+        train(args.manifest,args.out,epochs=args.epochs,width=args.width,device=args.device,resume=args.resume)
+    elif args.action in ("check","validate","test-once"):
+        identity,records=load_bundle(args.manifest)
+        if args.action=="check":
+            result={"bundle":identity,"recordings":len(records),"episodes":sum(len(r[0]["episodes"]) for r in records)}
+        else:
+            model,config=load_model(args.checkpoint,args.device)
+            split="test" if args.action=="test-once" else "validation"
+            if split=="test":
+                if args.checkpoint.name!="best.pt" or config["config"]["bundle"]!=identity:
+                    raise ValueError("test requires this bundle's validation-selected best.pt")
+                with (args.manifest.parent/"timed-test-exposure.json").open("x") as handle:
+                    json.dump(dict(bundle=identity,checkpoint=file_hash(args.checkpoint)),handle)
+            result=evaluate(model,records,split,args.device)
+            if split=="test":
+                (args.manifest.parent/"timed-test-results.json").write_text(json.dumps(result,indent=2))
+        print(json.dumps(result,indent=2))
+    else:
+        data=json.loads(args.recordings.read_text())
+        args.out.mkdir(parents=True,exist_ok=False)
+        excluded={r["id"] for r in data.get("excluded",[])}
+        paths={}
+        for record in data["recordings"]:
+            name=record["id"]
+            if name in excluded:
+                continue
+            if Path(name).name!=name or name in paths:
+                raise ValueError("invalid or duplicate source recording ID")
+            result=export_video(args.checkpoint,record["video"],args.device)
+            dest=args.out/f"{name}.timed-contacts.json"
+            dest.write_text(json.dumps(result,allow_nan=False))
+            paths[name]=str(dest.resolve())
+        raw=args.out/"raw.json"
+        raw.write_text(json.dumps(dict(schema="pico-timed-expert-export-v1",checkpoint=file_hash(args.checkpoint),
+                                       gesture_files=paths),indent=2))
+        print(raw)
+
+
+if __name__=="__main__":
+    main()

@@ -1,0 +1,147 @@
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts/ops"))
+import assemble_timed_pico_corpus as corpus
+from trueskate_ai.model1.timed_contacts import SCHEMA
+from trueskate_ai.model1.timed_dataset import BUNDLE_SCHEMA, TimedWindows, file_hash, load_bundle
+
+
+def write(path, value):
+    path.write_text(json.dumps(value))
+
+
+def campaign(root, split, lengths):
+    name = "unit-"+split
+    folder = root/name
+    saved = folder/"admitted-bundle"
+    saved.mkdir(parents=True)
+    pts = np.arange(sum(lengths))/60
+    episodes, contacts = [], []
+    start = 0
+    for i,n in enumerate(lengths):
+        episodes.append([start,n])
+        down = round(pts[start+4]*1e6)
+        contacts.append(dict(track=0, gesture_id=f"g{i}", down_us=down, up_us=down+30_000,
+                             samples=[[down,.4,.5]], lift_xy=[.4,.5]))
+        start += n
+    sequences = [
+        dict(sequence_id="human", origin="human-derived", source_split=split, seed_family=split,
+             video_sha256=split, gesture_ids=["g0","not-in-admitted-window"]),
+        dict(sequence_id="random", origin="procedural",gesture_ids=[c["gesture_id"] for c in contacts[1:]])]
+    plan = dict(split=split,sequences=sequences)
+    write(folder/"plan.json",plan)
+    raw = dict(kind="pico-usb-completion", admission="passed", park="Workshop", deck="deck",
+               video_sha256=("1" if split=="train" else "2")*64, receipts_sha256="3"*64, clock_evidence_sha256="4"*64)
+    labels = dict(schema=SCHEMA,timebase="native-video-us",source=raw,tracks_known=[True]*3,roles_known=[True,False],
+                  contacts=contacts,valid_intervals_us=[[0,int(pts[-1]*1e6)+2000]])
+    write(saved/"labels.json",labels)
+    write(folder/"labels.json",labels)
+    write(folder/"native_pts.json",pts.tolist())
+    np.save(saved/"pts.npy",pts)
+    images = np.lib.format.open_memmap(saved/"frames.npy",mode="w+",dtype=np.uint8,shape=(len(pts),288,128,3))
+    images[0,0,0,0]=1 if split=="train" else 2
+    del images
+    row = dict(id=name,group=name,split=split,park="Workshop",deck="deck",episodes=episodes,
+               frames="frames.npy",pts="pts.npy",labels="labels.json")
+    write(saved/"bundle.json",dict(schema=BUNDLE_SCHEMA,recordings=[row]))
+    identity,_ = load_bundle(saved/"bundle.json")
+    write(folder/"admission.json",dict(schema="pico-timed-capture-admission-v1",status="admitted",id=name,
+          episodes=episodes,labels_sha256=file_hash(folder/"labels.json"),bundle_digest=identity,
+          **{k:raw[k] for k in ("video_sha256","receipts_sha256","clock_evidence_sha256")}))
+    manifest = root/"manifest.json"
+    write(manifest,dict(recordings=[dict(id=name,plan=str(folder/"plan.json"),park="Workshop",deck="deck")]))
+    write(root/"campaign.json",dict(manifest_sha256=file_hash(manifest),recordings={name:"admitted"}))
+    return manifest, root
+
+
+def test_assembly_replays_evidence_and_loads_both_trainer_splits(tmp_path, monkeypatch):
+    train=campaign(tmp_path/"a","train",[120,300,600])
+    val=campaign(tmp_path/"b","validation",[120])
+    # Synthetic source stand-ins at the physical validation boundary.
+    monkeypatch.setattr(corpus,"read_campaign",lambda manifest:corpus.read(manifest)["recordings"])
+    checked=[]
+    def verify(folder):
+        checked.append(folder.name)
+        return corpus.read(folder/"labels.json")
+    monkeypatch.setattr(corpus,"verify_export",verify)
+    out=tmp_path/"combined"
+    report=corpus.assemble([train,val],out)
+    assert checked==["unit-train","unit-validation"]
+    assert report["episodes"]=={120:2,300:1,600:1}
+    assert report["sequences_with_admitted_contacts"]=={"human-derived":2,"procedural":1}
+    assert report["fully_admitted_sequences"]=={"procedural":1}
+    assert report["human_derived_fraction"]==pytest.approx(2/3)
+    assert report["human_derived_fraction_by_split"]=={"train":.5,"validation":1.}
+    assert report["contacts_by_observed_layout"]=={"track-0":4}
+    identity,records=load_bundle(out/"bundle.json")
+    assert identity==report["bundle_sha256"] and len(TimedWindows(records,"validation"))==1
+    assert TimedWindows(records,"train")[0]["video"].shape[0]>=120
+    with pytest.raises(ValueError,match="full corpus"):
+        corpus.assemble([train,val],tmp_path/"full",full=True)
+    # The final trainer checks the admitted bytes even when they share disk blocks.
+    path=out/"unit-train"/"labels.json"
+    path.write_text(path.read_text()+"\n")
+    with pytest.raises(ValueError,match="member changed"):
+        load_bundle(out/"bundle.json")
+
+
+def test_all_campaign_families_checked_across_splits_even_if_pending(tmp_path,monkeypatch):
+    monkeypatch.setattr(corpus,"read_campaign",lambda manifest:corpus.read(manifest)["recordings"])
+    pairs=[]
+    for split in ("train","validation"):
+        root=tmp_path/split
+        root.mkdir()
+        write(root/"plan",dict(split=split,sequences=[dict(origin="human-derived",source_split=split,
+                                                           seed_family=split,video_sha256="same original")]))
+        manifest=root/"manifest"
+        write(manifest,dict(recordings=[dict(id=split,plan=str(root/"plan"))]))
+        write(root/"campaign.json",dict(manifest_sha256=file_hash(manifest),recordings={}))
+        pairs.append((manifest,root))
+    with pytest.raises(ValueError,match="family leaks"):
+        corpus.collect(pairs)
+
+
+def test_register_does_not_replace_changed_frame_receipt(tmp_path,monkeypatch):
+    import run_timed_pico_campaign as runner
+    from xr2_timed_paths import export_game_labels
+    manifest,root=campaign(tmp_path/"cap","train",[120])
+    entry,=corpus.read(manifest)["recordings"]
+    folder = root/entry["id"]
+    raw=corpus.read(folder/"labels.json")["source"]
+    entry["park_reference"]=str(folder/"before.png")
+    (folder/"before.png").write_bytes(b"fixture")
+    ref=file_hash(folder/"before.png")
+    write(folder/"scene.json",dict(park=dict(park="Workshop",screenshot_sha256=ref,reference_sha256=ref),
+                                   deck=dict(id="deck")))
+    write(folder/"capture.json",dict(status="captured",split="train"))
+    write(folder/"export.json",dict(sha256=raw["video_sha256"]))
+    write(folder/"cleanup.json",dict(remaining_uuids=[]))
+    for k in ("preflight","postflight"):
+        write(folder/f"clock-{k}.json",dict(summary=dict(status="passed")))
+    write(folder/"clock-evidence.json",dict(schema="pico-independent-video-clock-v1",status="passed",
+          receipts_sha256=raw["receipts_sha256"],video_sha256=raw["video_sha256"]))
+    standins={"native.mp4":raw["video_sha256"],"receipts.json":raw["receipts_sha256"],
+              "clock-evidence.json":raw["clock_evidence_sha256"]}
+    monkeypatch.setattr(runner,"file_hash",lambda p:standins[p.name] if p.name in standins else file_hash(p))
+    monkeypatch.setattr(export_game_labels,"verify_export",lambda folder:corpus.read(folder/"labels.json"))
+    receipt=(folder/"admission.json").read_bytes()
+    assert runner.register(folder,entry,smoke=False)["status"]=="admitted"
+    # A single changed image still has valid shape and PTS but a different identity.
+    frames=np.load(folder/"admitted-bundle"/"frames.npy",mmap_mode="r+")
+    frames[0,0,0,0]+=1
+    frames.flush()
+    with pytest.raises(ValueError,match="original registered"):
+        runner.register(folder,entry,smoke=False)
+    assert (folder/"admission.json").read_bytes()==receipt
+
+
+def test_exact_length_quotas_include_all_available_conditions(monkeypatch):
+    monkeypatch.setattr(corpus,"TARGET",{120:3})
+    runs={s:dict(row=dict(split=s,park="Workshop",deck="1",episodes=[[120*i,120] for i in range(5)]))
+          for s in ("train","validation","test")}
+    assert corpus.choose(runs)=={s:[[0,120]] for s in runs}

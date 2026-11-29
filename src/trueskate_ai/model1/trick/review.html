@@ -159,7 +159,7 @@ details.keys summary{cursor:pointer;color:var(--muted)}
    <button id="forward" title="Next frame (→, Shift → for 10)">Frame ▶</button>
    <button id="replay" title="Replay from the start (R)">↺ Replay</button>
    <select id="speed" aria-label="Playback speed"><option value=".1">0.1×</option><option value=".25">0.25×</option><option value=".5" selected>0.5×</option><option value="1">1×</option></select>
-   <div class="stamp"><span>Frame <b id="frameNo">0</b> / 119</span><span>PTS <b id="pts">–</b> s</span><span id="dt"></span></div>
+   <div class="stamp"><span>Frame <b id="frameNo">0</b> / <span id="lastFrame">119</span></span><span>PTS <b id="pts">–</b> s</span><span id="dt"></span></div>
   </div>
  </section>
 
@@ -173,7 +173,7 @@ details.keys summary{cursor:pointer;color:var(--muted)}
   <section class="block">
    <h3>Gestures, in order</h3>
    <div class="touches" id="touches"></div>
-   <p class="hint">Click a gesture, or press T, to jump to its commanded touch-down.</p>
+   <p class="hint">Click a gesture, or press T, to jump to its touch-down.</p>
   </section>
 
   <section class="block">
@@ -183,7 +183,7 @@ details.keys summary{cursor:pointer;color:var(--muted)}
     <button data-verdict="F" role="radio" aria-checked="false">Fault<kbd>2</kbd></button>
     <button data-verdict="U" role="radio" aria-checked="false">Unsure<kbd>3</kbd></button>
    </div>
-   <p class="hint">OK: every gesture leaves its trail along its ring, and nothing else touches the screen. Fault: a missing or extra gesture, a trail far from its ring, or a menu. Can't tell? Unsure.</p>
+   <p class="hint" id="verdictHint">OK: every gesture leaves its trail along its ring, and nothing else touches the screen. Fault: a missing or extra gesture, a trail far from its ring, or a menu. Can't tell? Unsure.</p>
    <label class="field-label" for="reason">What you saw <span class="req" id="reasonReq" hidden>required</span></label>
    <textarea id="reason" placeholder="Required for Fault or Unsure. Esc leaves the box."></textarea>
   </section>
@@ -194,8 +194,8 @@ details.keys summary{cursor:pointer;color:var(--muted)}
 
   <section class="block">
    <h3>View</h3>
-   <label class="switch"><input type="checkbox" id="showRings" checked>Rings at commanded positions<kbd>O</kbd></label>
-   <label class="switch"><input type="checkbox" id="showPaths" checked>Full commanded paths<kbd>P</kbd></label>
+   <label class="switch"><input type="checkbox" id="showRings" checked>Finger positions<kbd>O</kbd></label>
+   <label class="switch"><input type="checkbox" id="showPaths" checked>Full finger paths<kbd>P</kbd></label>
    <label class="switch"><input type="checkbox" id="showGrid">Translucent logical grid<kbd>G</kbd></label>
    <label class="inline">Grid spacing <select id="spacing"><option>1</option><option>5</option><option selected>10</option><option>25</option></select> logical points</label>
    <label class="switch"><input type="checkbox" id="autoplay" checked>Play once when a clip opens</label>
@@ -224,11 +224,15 @@ details.keys summary{cursor:pointer;color:var(--muted)}
 'use strict';
 const $=id=>document.getElementById(id);
 const SVG='http://www.w3.org/2000/svg';
-const FRAMES=120,KEEP_BEHIND=1,KEEP_AHEAD=2,W=414,H=896;
+const W=414,H=896;
+const TRACK_COLORS=['#6fffd1','#f2ad64','#b6a0ff'];
 const NAMES={K:'OK',F:'Fault',U:'Unsure'};
 let manifest,rows={},key,uiKey='trick-speed-review-ui',readOnly=false;
 let current=0,frame=0,playing=false,playToken=0,clipToken=0;
-const clips=new Map();  // sample index -> {images, loaded, ready}
+const chunks=new Map();
+let displayedImage, seekFrame=0;
+const chunkSize=()=>manifest.batch_size||12;
+const frameCount=()=>sample().frame_times_s.length;
 
 function storeGet(k,fallback){try{return JSON.parse(localStorage.getItem(k)||'null')??fallback}catch{return fallback}}
 function storeSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
@@ -256,91 +260,148 @@ function point(s,t,rate){
  const span=ms[k]-ms[k-1],u=span>0?Math.max(0,Math.min(1,(elapsed-ms[k-1])/span)):1;
  return s.command_points[k-1].map((x,a)=>x+u*(s.command_points[k][a]-x));
 }
-const frameAt=t=>{const times=sample().frame_times_s;let n=0;while(n<FRAMES-1&&times[n]<t)n++;return n};
+const frameAt=t=>{const times=sample().frame_times_s;let n=0;while(n<times.length-1&&times[n]<t)n++;return n};
 
 // ---------- frames ----------
-function loadClip(i){
- if(clips.has(i))return clips.get(i);
- const s=sample(i),entry={images:new Array(FRAMES),loaded:0};
- entry.ready=new Promise((resolve,reject)=>{
-  for(let n=0;n<FRAMES;n++){
-   const im=new Image();im.decoding='async';
-   im.onload=()=>{entry.loaded++;if(i===current)loadingProgress(entry);if(entry.loaded===FRAMES)resolve(entry)};
-   im.onerror=()=>reject(new Error('Native frame '+n+' of clip '+s.code+' failed to load'));
-   im.src=`/frame/${s.id}/${n}?m=${manifest.sha256.slice(0,16)}`;
-   entry.images[n]=im;
-  }
- });
- entry.ready.catch(()=>{});
- clips.set(i,entry);return entry;
+async function decodeChunk(s,start,count){
+ if(!manifest.batch_size){
+  return Promise.all(Array.from({length:count},async(_,offset)=>{
+   const image=new Image();
+   image.src=`/frame/${s.id}/${start+offset}?m=${manifest.sha256}`;
+   await image.decode();return image;
+  }));
+ }
+ const response=await fetch(`/frames/${s.id}/${start}?m=${manifest.sha256}`);
+ if(!response.ok)throw Error('Native frames unavailable');
+ const bytes=await response.arrayBuffer(),lengths=new DataView(bytes),images=[];
+ for(let offset=0;offset<bytes.byteLength;){
+  const length=lengths.getUint32(offset);offset+=4;
+  if(!length||offset+length>bytes.byteLength)throw Error('Incomplete native frame batch');
+  const blob=new Blob([new Uint8Array(bytes,offset,length)],{type:'image/jpeg'});
+  images.push(blob);offset+=length;
+ }
+ if(images.length!==count)throw Error('Native frame count mismatch');
+ return Promise.all(images.map(async(blob)=>{
+  const url=URL.createObjectURL(blob),image=new Image();
+  try{image.src=url;await image.decode();return image}finally{URL.revokeObjectURL(url)}
+ }));
 }
-function evict(){for(const i of [...clips.keys()])if(i<current-KEEP_BEHIND||i>current+KEEP_AHEAD){for(const im of clips.get(i).images)if(im)im.src='';clips.delete(i)}}
-function loadingProgress(entry){$('loadText').textContent=`Loading native frames… ${entry.loaded} / ${FRAMES}`;$('fill').style.width=(100*entry.loaded/FRAMES)+'%'}
+function chunk(s,n){
+ const start=n-n%chunkSize(),key=s.id+'/'+start;
+ if(!chunks.has(key)){
+  const ready=decodeChunk(s,start,Math.min(chunkSize(),s.frame_times_s.length-start));
+  chunks.set(key,ready);
+  ready.catch(()=>{if(chunks.get(key)===ready)chunks.delete(key)});
+  if(chunks.size>3)chunks.delete(chunks.keys().next().value);
+ }
+ return chunks.get(key);
+}
+async function paint(n,ticket,exact=false){
+ const s=sample();
+ try{
+  let image;
+  if(exact&&manifest.batch_size){
+   image=new Image();image.src=`/frame/${s.id}/${n}?m=${manifest.sha256}`;
+   await image.decode();
+  }else{
+   image=(await chunk(s,n))[n%chunkSize()];
+  }
+  if(ticket!==playToken||s!==sample())return false;
+  displayedImage=image;frame=n;seekFrame=n;
+  $('loading').hidden=true;draw();
+  const next=n-n%chunkSize()+chunkSize();
+  if(next<s.frame_times_s.length&&next-n<=8)chunk(s,next).catch(()=>{});
+  return true;
+ }catch(error){
+  if(ticket===playToken){
+   stop();$('loading').hidden=false;$('loadText').textContent='Frame unavailable. Press Play to retry.';
+   toast(error.message);
+  }
+  return false;
+ }
+}
 
 // ---------- drawing ----------
 function buildOverlay(){
  const s=sample(),rings=[],paths=[],bands=[];
+ const count=frameCount();
  s.strokes.forEach((st,k)=>{
   const ring=document.createElementNS(SVG,'circle');ring.setAttribute('r',manifest.ring_pt);ring.setAttribute('visibility','hidden');rings.push(ring);
   const path=document.createElementNS(SVG,'polyline');path.setAttribute('vector-effect','non-scaling-stroke');
   path.setAttribute('points',st.command_points.map(p=>`${p[0]*W},${p[1]*H}`).join(' '));paths.push(path);
   const band=document.createElement('div');band.className='band';band.dataset.label=String(k+1);
   const a=frameAt(st.onset_s),b=Math.max(a,frameAt(st.release_s));
-  band.style.left=(100*a/FRAMES)+'%';band.style.width=(100*(b-a+1)/FRAMES)+'%';
+  band.style.left=(100*a/count)+'%';band.style.width=(100*(b-a+1)/count)+'%';
+  if(st.track!=null){
+   const color=TRACK_COLORS[st.track];
+   ring.setAttribute('stroke',color);ring.dataset.track=st.track;path.setAttribute('stroke',color);
+   band.style.borderColor=color;band.style.top=(10+st.track*7)+'px';band.style.height='7px';
+   band.dataset.label='';band.setAttribute('aria-label',st.family);
+  }
   band.title=`Gesture ${k+1}: ${st.family}, ${st.times_ms[st.times_ms.length-1]} ms`;bands.push(band);
  });
  $('rings').replaceChildren(...rings);$('paths').replaceChildren(...paths);$('bands').replaceChildren(...bands);
 }
 function draw(){
- const entry=clips.get(current),im=entry?.images[frame];
+ const im=displayedImage;
  const canvas=$('canvas');
  if(im&&im.complete&&im.naturalWidth){
   if(canvas.width!==im.naturalWidth||canvas.height!==im.naturalHeight){canvas.width=im.naturalWidth;canvas.height=im.naturalHeight}
   canvas.getContext('2d').drawImage(im,0,0);
  }
  const s=sample(),t=s.frame_times_s[frame],rings=$('rings').children;
- let active=-1;
+ const active=new Set();
  s.strokes.forEach((st,k)=>{
   const supported=s.frame_valid?.[frame]!==false;
   const state=supported?s.frame_states?.[frame]:[0,0,0];
-  const p=state?(state[0]&&t>=st.onset_s&&t<st.release_s?state.slice(1):null):point(st,t,s.clock_rate),ring=rings[k];if(!ring)return;
-  if(p){active=k;ring.setAttribute('cx',p[0]*W);ring.setAttribute('cy',p[1]*H)}
+  let p=null;
+  if(st.track!=null && state){
+   const offset=st.track*3;
+   if(state[offset] && t>=st.onset_s && t<st.release_s)
+    p=st.track===2?st.command_points[0]:state.slice(offset+1,offset+3);
+  }else{
+   p=state?(state[0]&&t>=st.onset_s&&t<st.release_s?state.slice(1):null):point(st,t,s.clock_rate);
+  }
+  const ring=rings[k];if(!ring)return;
+  if(p){active.add(k);ring.setAttribute('cx',p[0]*W);ring.setAttribute('cy',p[1]*H)}
   ring.setAttribute('visibility',p&&ui.rings?'visible':'hidden');
  });
  $('paths').style.display=ui.paths&&s.frame_valid?.[frame]!==false?'':'none';
- for(const [k,b] of [...document.querySelectorAll('.touch')].entries())b.classList.toggle('here',k===active);
+ for(const [k,b] of [...document.querySelectorAll('.touch')].entries())b.classList.toggle('here',active.has(k));
  $('frameNo').textContent=frame;$('pts').textContent=t.toFixed(6);
  $('dt').textContent=s.frame_valid?.[frame]===false?'UNSUPPORTED TIMING':frame?`Δ ${((t-s.frame_times_s[frame-1])*1000).toFixed(2)} ms`:'';
- $('playhead').style.left=(100*(frame+.5)/FRAMES)+'%';$('timeline').setAttribute('aria-valuenow',frame);
+ $('playhead').style.left=(100*(frame+.5)/frameCount())+'%';$('timeline').setAttribute('aria-valuenow',frame);
 }
 function drawGrid(){
  const step=Number(ui.spacing);let d='';
  if(ui.grid){for(let x=step;x<W;x+=step)d+=`M${x} 0V${H}`;for(let y=step;y<H;y+=step)d+=`M0 ${y}H${W}`}
  $('grid').setAttribute('d',d);
 }
-function setFrame(n){frame=Math.max(0,Math.min(FRAMES-1,n));draw()}
+function setFrame(n){seekFrame=Math.max(0,Math.min(frameCount()-1,n));paint(seekFrame,++playToken,true)}
 function nextTouch(){
  const starts=sample().strokes.map(st=>frameAt(st.onset_s));
- const next=starts.find(n=>n>frame);stop();setFrame(next??starts[0]);
+ const next=starts.find(n=>n>frame);if(starts.length){stop();setFrame(next??starts[0])}
 }
 
 // ---------- playback (native PTS, scaled) ----------
 function stop(){playing=false;playToken++;$('play').textContent='Play'}
-function play(from){
- const entry=clips.get(current);if(!entry||entry.loaded!==FRAMES)return;
- if(playing){stop();return}
- if(from!=null)frame=from;else if(frame===FRAMES-1)frame=0;
+async function play(from){
+ if(playing){stop();paint(frame,playToken,true);return}
+ const times=sample().frame_times_s,last=times.length-1;
+ const first=from??(frame===last?0:frame);
  playing=true;$('play').textContent='Pause';
- const token=++playToken,times=sample().frame_times_s,start=performance.now(),base=times[frame],speed=Number(ui.speed);
- draw();
- (function tick(now){
+ const token=++playToken;
+ if(!await paint(first,token))return;
+ let elapsed=times[first],previous=performance.now();
+ while(playing&&token===playToken){
+  const now=await new Promise(requestAnimationFrame);
   if(token!==playToken)return;
-  const t=base+(now-start)/1000*speed;
-  while(frame<FRAMES-1&&times[frame+1]<=t)frame++;
-  draw();
-  if(frame===FRAMES-1){stop();return}
-  requestAnimationFrame(tick);
- })(start);
+  elapsed+=Math.min(100,now-previous)/1000*Number(ui.speed);previous=now;
+  let next=frame;
+  while(next<last&&times[next+1]<=elapsed)next++;
+  if(next!==frame&&!await paint(next,token))return;
+  if(next===last){stop();paint(frame,playToken,true);return}
+ }
 }
 
 // ---------- clip panel ----------
@@ -351,11 +412,14 @@ function renderPanel(){
  $('title').textContent=`${s.recording} · run ${s.run}`;
  const n=s.strokes.length;
  $('chips').replaceChildren(...[s.run_kind==='kickflip_shaped'?'Kickflip-shaped':s.run_kind==='mixed'?'Mixed':s.run_kind,
-  `${n} gesture${n===1?'':'s'}`,s.park,s.device,s.quality_status].filter(Boolean).map(text=>{const c=document.createElement('span');c.className='chip';c.textContent=text;return c}));
+  `${n} gesture${n===1?'':'s'}`,s.board_overlap?'Board fingers overlap':null,s.spin?'Spin':null,
+  s.park,s.deck&&s.deck!=='unidentified'?s.deck:null,s.device,s.quality_status].filter(Boolean).map(text=>{const c=document.createElement('span');c.className='chip';c.textContent=text;return c}));
  $('touches').replaceChildren(...s.strokes.map((st,k)=>{
   const b=document.createElement('button');b.className='touch';
   const name=document.createElement('span');const dot=document.createElement('span');dot.className='dot';
-  name.append(dot,`${k+1} · ${st.family}`);
+  if(st.track!=null)dot.style.background=TRACK_COLORS[st.track];
+  const origin=st.origin==='procedural'?'random':st.origin;
+  name.append(dot,[k+1,st.family,origin].filter(Boolean).join(' · '));
   const detail=document.createElement('small');detail.textContent=`${st.times_ms[st.times_ms.length-1]} ms · frame ${frameAt(st.onset_s)}`;
   b.append(name,detail);b.onclick=()=>{stop();setFrame(frameAt(st.onset_s))};return b}));
  for(const b of document.querySelectorAll('.seg button'))b.setAttribute('aria-checked',String(b.dataset.verdict===r.verdict));
@@ -401,15 +465,17 @@ async function openClip(i){
  stop();current=(i+manifest.samples.length)%manifest.samples.length;frame=0;
  const token=++clipToken;
  storeSet(uiKey,Object.assign(ui,{last:current}));
- const entry=loadClip(current);evict();
+ displayedImage=null;seekFrame=0;
  buildOverlay();renderPanel();renderProgress();
+ const last=frameCount()-1;
+ $('lastFrame').textContent=last;$('timeline').setAttribute('aria-valuemax',last);
  $('canvas').getContext('2d').clearRect(0,0,$('canvas').width,$('canvas').height);
- $('loading').hidden=entry.loaded===FRAMES;loadingProgress(entry);draw();
- try{await entry.ready}catch(e){if(token===clipToken){$('loadText').textContent=e.message+'. Reload the page to retry.';}return}
+ $('loading').hidden=false;$('loadText').textContent='Loading native frames…';
+ const ticket=playToken;
+ const loaded=await paint(0,ticket,!ui.autoplay);
  if(token!==clipToken)return;
- $('loading').hidden=true;$('fill').style.width='100%';draw();
- for(let k=1;k<=KEEP_AHEAD;k++)if(current+k<manifest.samples.length)loadClip(current+k);
- if(ui.autoplay)play(0);
+ if(loaded&&ui.autoplay)play(0);
+ else if(!loaded&&!displayedImage&&!playing&&ticket!==playToken)paint(0,playToken);
 }
 function nextIncomplete(from){
  const n=manifest.samples.length;
@@ -470,12 +536,12 @@ function toast(text,ms=4500){const t=$('toast');t.textContent=text;t.classList.a
 // ---------- wiring ----------
 function bind(){
  $('first').onclick=()=>{stop();setFrame(0)};
- $('back').onclick=()=>{stop();setFrame(frame-1)};
- $('forward').onclick=()=>{stop();setFrame(frame+1)};
+ $('back').onclick=()=>{stop();setFrame(seekFrame-1)};
+ $('forward').onclick=()=>{stop();setFrame(seekFrame+1)};
  $('play').onclick=()=>play();
  $('replay').onclick=()=>{stop();play(0)};
  $('speed').value=ui.speed;$('speed').onchange=()=>{ui.speed=$('speed').value;storeSet(uiKey,ui);if(playing){stop();play()}};
- const scrub=e=>{const box=$('timeline').getBoundingClientRect();stop();setFrame(Math.floor((e.clientX-box.left)/box.width*FRAMES))};
+ const scrub=e=>{const box=$('timeline').getBoundingClientRect();stop();setFrame(Math.floor((e.clientX-box.left)/box.width*frameCount()))};
  $('timeline').onpointerdown=e=>{$('timeline').setPointerCapture(e.pointerId);scrub(e);$('timeline').onpointermove=scrub};
  $('timeline').onpointerup=()=>{$('timeline').onpointermove=null};
  for(const b of document.querySelectorAll('.seg button'))b.onclick=()=>setVerdict(b.dataset.verdict);
@@ -494,11 +560,11 @@ function bind(){
   if(typing){if(e.target.id==='reason'&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();$('reason').blur();saveAndNext()}return}
   if(e.metaKey||e.ctrlKey||e.altKey)return;
   const k=e.key,step=e.shiftKey?10:1;
-  if(k===' ')play();
-  else if(k==='ArrowLeft'){stop();setFrame(frame-step)}
-  else if(k==='ArrowRight'){stop();setFrame(frame+step)}
+  if(k===' '){if(!e.repeat)play()}
+  else if(k==='ArrowLeft'){stop();setFrame(seekFrame-step)}
+  else if(k==='ArrowRight'){stop();setFrame(seekFrame+step)}
   else if(k==='Home'){stop();setFrame(0)}
-  else if(k==='End'){stop();setFrame(FRAMES-1)}
+  else if(k==='End'){stop();setFrame(frameCount()-1)}
   else if(k==='r'||k==='R'){stop();play(0)}
   else if(k==='t'||k==='T')nextTouch();
   else if(k==='1')setVerdict('K');
@@ -523,7 +589,11 @@ async function start(){
  try{rows=JSON.parse(localStorage.getItem(key)||'{}')}
  catch(e){readOnly=true;rows={};toast('Saved review could not be read; edits will not be saved. Reload or tell Claude.',60000)}
  $('hash').textContent='pick '+manifest.sha256.slice(0,12);
- document.title=`Trick-speed spot check · ${manifest.samples.length} clips`;
+ if(manifest.title){
+  document.querySelector('h1').textContent=manifest.title;
+  $('verdictHint').textContent='Check the recorded action and each finger path. Rings show the estimated input at the displayed frame time. The game trail can appear later.';
+ }
+ document.title=`${manifest.title||'Trick-speed spot check'} · ${manifest.samples.length} clips`;
  buildClipList();drawGrid();bind();
  const first=nextIncomplete(manifest.samples.length-1);
  openClip(first<0?(ui.last??0):first);

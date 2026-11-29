@@ -14,6 +14,8 @@ def reconstruct(meta):
             or not all(k in meta['player'] for k in ('origin_board_us','first_tick','status','submitted','completed'))):
         raise ValueError('missing reconstruction evidence')
     player = meta['player']
+    if meta.get('trajectory_version', VERSION) != VERSION or player.get('trajectory_version', VERSION) != VERSION:
+        raise ValueError('unsupported trajectory version for 60 Hz reconstruction')
     origin, first = player['origin_board_us'], player['first_tick']
     count, lead = meta['knot_count'], meta['first_gesture_tick']
     if (lead not in (0, pg.RESET_TICKS + pg.SETTLE_TICKS) or count <= lead
@@ -42,7 +44,7 @@ def reconstruct(meta):
             raise ValueError('planned gestures have no distinct executed lift')
     times = np.array([receiver_slot_us(origin, first+i) for i in range(count)], dtype=np.int64)
     if 'trajectory_version' in meta:
-        if meta['trajectory_version'] != VERSION or meta.get('scheduled_knots') != [[k.mask, *k.coords] for k in knots]:
+        if meta.get('scheduled_knots') != [[k.mask, *k.coords] for k in knots]:
             raise ValueError('scheduled trajectory metadata disagrees')
     rows = np.asarray(meta['transitions'], float)
     if (rows.ndim != 2 or rows.shape[1] != 7 or not len(rows) or not np.isfinite(rows).all()

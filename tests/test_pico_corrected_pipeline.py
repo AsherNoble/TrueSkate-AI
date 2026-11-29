@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from trueskate_ai.collection import pico_gestures as pg, pico_motion_alignment as ma
 from trueskate_ai.collection.pico_trajectory import reconstruct, VERSION, SAMPLER, METHOD
+from trueskate_ai.control.pico_timed_path import VERSION as TIMED_VERSION
 from trueskate_ai.model2.execution_trace import Submission, receiver_slot_us
 from trueskate_ai.model1 import pico_clips as pc
 
@@ -24,6 +25,25 @@ def production_meta(gestures, seconds=2.5, reset=False):
 
 def hold():
     return dict(finger=0,family='hold',onset_ms=100.,times_ms=[0.,800.,840.],xs=[.2,.2,.8],ys=[.4,.4,.4])
+
+
+@pytest.mark.parametrize('record_version,player_version', [
+    (None, None), (VERSION, None), (None, VERSION), (VERSION, VERSION),
+    (TIMED_VERSION, None), (None, TIMED_VERSION), (VERSION, TIMED_VERSION),
+    (TIMED_VERSION, VERSION), (TIMED_VERSION, TIMED_VERSION),
+])
+def test_legacy_reconstruction_checks_both_version_fields(record_version, player_version):
+    meta = production_meta([hold()])
+    if record_version is not None:
+        knots, _ = pg.knots(meta['gestures'], 2.5, reset=False)
+        meta.update(trajectory_version=record_version, scheduled_knots=[[k.mask, *k.coords] for k in knots])
+    if player_version is not None:
+        meta['player']['trajectory_version'] = player_version
+    if all(version in (None, VERSION) for version in (record_version, player_version)):
+        assert reconstruct(meta)[3]['version'] == VERSION
+    else:
+        with pytest.raises(ValueError, match='unsupported trajectory version'):
+            reconstruct(meta)
 
 
 def test_compressed_hold_reconstructs_without_smearing_through_training_targets():

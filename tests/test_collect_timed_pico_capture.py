@@ -1,0 +1,260 @@
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import uuid
+
+import pytest
+
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+import collect_timed_pico_capture as capture
+
+
+@pytest.fixture
+def recorded(tmp_path):
+    uid=str(uuid.uuid4())
+    capture.save(tmp_path/'recording.json',dict(uuid=uid))
+    return tmp_path,uid
+
+
+def silence(*args,**kwargs):
+    pass
+
+
+def test_timeout_after_owned_stop_recovers_full_movie_and_exact_cleanup(recorded,monkeypatch):
+    out,uid=recorded
+    replies=iter([{'value':{'uuid':uid}},TimeoutError(),{'value':None}])
+    def http(*args,**kwargs):
+        value=next(replies)
+        if isinstance(value,Exception):
+            raise value
+        return value
+    monkeypatch.setattr(capture,'http',http)
+    called=[]
+    def service(script,*args):
+        called.append((script,args))
+        if script=='pull_phone_file.py':
+            assert args[1] == 'Attachments/'+uid
+            Path(args[-1]).write_bytes(b'complete movie')
+            return dict(bytes=14)
+        assert args==('--uuid',uid.upper(),'--saved-file')
+        return dict(remaining_uuids=[])
+    pts=[i/60 for i in range(61)]
+    monkeypatch.setattr(capture,'native_timeline',lambda *a: ({'pts':list(range(61))},pts))
+    result=capture.finish_recording(out,'phone',service,'ffprobe',0,silence)
+    assert result['frames']==61 and capture.load(out/'stop.json')['confirmed'] is False
+    assert capture.load(out/'export.json')['sha256'] == hashlib.sha256(b'complete movie').hexdigest()
+    assert (out/'cleanup.json').exists()
+    # A retry can complete idempotently once the attachment and recorder are gone.
+    monkeypatch.setattr(capture,'http',lambda *a,**kw: {'value':None})
+    capture.finish_recording(out,'phone',service,'ffprobe',0,silence)
+    assert [name for name,_ in called].count('pull_phone_file.py')==1
+
+
+def test_foreign_active_recording_never_stopped(recorded,monkeypatch):
+    out,_=recorded
+    monkeypatch.setattr(capture,'http',lambda url: {'value':{'uuid':str(uuid.uuid4())}})
+    with pytest.raises(ValueError,match='different recording'):
+        capture.finish_recording(out,'phone',lambda *a:pytest.fail('no device side effects'),'',0,silence)
+
+
+@pytest.mark.parametrize('failure',['short pull','bad frames'])
+def test_unverified_export_retains_attachment(recorded,monkeypatch,failure):
+    out,_=recorded
+    monkeypatch.setattr(capture,'http',lambda url: {'value':None})
+    def service(name,*args):
+        assert name=='pull_phone_file.py'
+        Path(args[-1]).write_bytes(b'bytes')
+        return {'bytes':10 if failure=='short pull' else 5}
+    def bad(*a):
+        raise ValueError('bad native frames')
+    monkeypatch.setattr(capture,'native_timeline',bad)
+    with pytest.raises(ValueError):
+        capture.finish_recording(out,'phone',service,'',0,silence)
+    assert not (out/'cleanup.json').exists()
+
+
+def test_native_capture_requires_length_and_frame_density():
+    with pytest.raises(ValueError,match='frame count'):
+        capture.validate_duration([0,52],52)
+    with pytest.raises(ValueError,match='duration'):
+        capture.validate_duration([i/60 for i in range(15)],52)
+    pts=[i/60 for i in range(3170)]
+    assert capture.validate_duration(pts,52)['frames']==3170
+
+
+def test_campaign_cannot_dispatch_past_smoke_without_independent_evidence(tmp_path,monkeypatch):
+    import run_timed_pico_campaign as campaign
+    root=tmp_path/'runs'
+    root.mkdir()
+    smoke=root/'one'
+    smoke.mkdir()
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,{'recordings':[]})
+    capture.save(smoke/'capture.json',{'status':'captured'})
+    monkeypatch.setattr(campaign,'read_campaign',lambda p:[{'id':'one'},{'id':'two'}])
+    monkeypatch.setattr(campaign.subprocess,'run',lambda *a,**kw:pytest.fail('a new recording was dispatched'))
+    args=SimpleNamespace(manifest=manifest,out=root,minutes=10,max_captures=2,admission_only=False)
+    campaign.run(args)
+    assert capture.load(root/'campaign.json')['recordings']['one'].startswith('awaiting independent')
+
+
+def test_capture_manifest_requires_foreground_safe_sweep_membership(monkeypatch):
+    from trueskate_ai.collection import pico_training_schedule as s
+    p=dict(schema=s.SCHEMA,trajectory_version=s.timed.VERSION,board_phase_us=s.BOARD_PHASE_US,
+           duration_ms=s.DURATION_MS,split='train',requested_mix={'procedural':.8,'human-derived':.2},gestures=s.calibration(),
+           sequences=[dict(origin='procedural')]*8 + [dict(origin='human-derived')]*2)
+    p['gestures'][0]['purpose']='training'
+    with pytest.raises(ValueError,match='holdouts'):
+        capture.verify_plan(p)
+
+
+def test_scoped_uuid_cleanup_requires_observed_target_and_supports_verified_retry(recorded,monkeypatch):
+    out,uid=recorded
+    uid=uid.upper()
+    monkeypatch.setattr(capture,'http',lambda url:{'value':None})
+    pts=[i/60 for i in range(62)]
+    monkeypatch.setattr(capture,'native_timeline',lambda *a:({},pts))
+    targets=[]
+    removals=[]
+    def service(script,*args):
+        if script=='pull_phone_file.py':
+            assert args[1].lower()=='tmp/attachments/'+uid.lower()
+            Path(args[-1]).write_bytes(b'abc')
+            return dict(bytes=3)
+        if args:
+            assert args==('--uuid',uid,'--saved-file')
+            assert targets.pop()==uid
+            removals.append(uid)
+            return dict(remaining_uuids=[],asked=1)
+        return dict(remaining_uuids=list(targets),asked=0)
+    with pytest.raises(ValueError,match='never seen'):
+        capture.finish_recording(out,'url',service,'ffprobe',0,silence,'tmp/Attachments')
+    targets.append(uid)
+    for _ in range(2):
+        capture.finish_recording(out,'url',service,'ffprobe',0,silence,'tmp/Attachments')
+    assert removals==[uid] and capture.load(out/'cleanup.json')['already_absent_after_exact_request']
+
+
+def test_marker_bookends_require_two_phone_foregrounds_and_independent_presentations(tmp_path):
+    from xr2_timed_paths.workshop_bookends import lifecycle_windows
+    rows = [dict(kind='started',uptime_s=.1)]
+    for block, start in enumerate((1.,58.)):
+        rows.append(dict(kind='active',uptime_s=start))
+        rows.extend(dict(kind='presented',frame_id=10*block+i,presented_uptime_s=start+i*.017)
+                    for i in range(1,7))
+        rows.append(dict(kind='inactive',uptime_s=start+.5))
+    path=tmp_path/'phone.jsonl'
+    def write(events):
+        path.write_text(''.join(json.dumps(dict(row,run='pilot'))+'\n' for row in events))
+    write(rows)
+    windows=lifecycle_windows(path,'pilot')
+    assert [w['role'] for w in windows]==['opening','closing']
+    assert windows[1]['start_uptime_s']==58 and windows[0]['max_presented_id']==6
+    for changed in (rows[:-1], rows+[dict(kind='touch')],rows+[rows[0]],
+                    [r for r in rows if r['kind']!='presented' or r['frame_id']<10]):
+        write(changed)
+        with pytest.raises(ValueError):
+            lifecycle_windows(path,'pilot')
+
+
+def test_recording_deadline_submits_owned_stop_without_waiting_for_motion(tmp_path,monkeypatch):
+    import time
+    import threading
+    stopped=threading.Event()
+    monkeypatch.setattr(capture,'stop_owned_recording',lambda *a:stopped.set())
+    with capture.recorder_deadline(tmp_path,'phone',time.monotonic()-.1,silence) as expired:
+        assert stopped.wait(1)
+        assert expired.is_set()
+
+@pytest.mark.parametrize('human',[2,5])
+def test_capture_accepts_exact_configured_human_share(human):
+    from trueskate_ai.collection import pico_training_schedule as s
+    plan=dict(schema=s.SCHEMA,trajectory_version=s.timed.VERSION,board_phase_us=s.BOARD_PHASE_US,
+              duration_ms=s.DURATION_MS,split='train',requested_mix={'procedural':(10-human)/10,'human-derived':human/10},
+              gestures=s.calibration(),sequences=[dict(origin='procedural')]*(10-human)+[dict(origin='human-derived')]*human)
+    plan['gestures'][0]['purpose']='training'
+    with pytest.raises(ValueError,match='holdouts'):
+        capture.verify_plan(plan)
+    plan['sequences'].pop()
+    with pytest.raises(ValueError,match='sequence mix'):
+        capture.verify_plan(plan)
+
+
+def test_capture_refuses_corrupt_training_intervals_even_with_identical_gestures(monkeypatch):
+    from trueskate_ai.collection import pico_training_schedule as s
+    plan=dict(schema=s.SCHEMA,trajectory_version=s.timed.VERSION,board_phase_us=s.BOARD_PHASE_US,
+              duration_ms=s.DURATION_MS,split='train',requested_mix={'procedural':.8,'human-derived':.2},
+              gestures=s.calibration(),sequences=[dict(origin='procedural')]*8+[dict(origin='human-derived')]*2,
+              scheduled_training_intervals_ms=[[0,s.DURATION_MS]])
+    with pytest.raises(ValueError,match='calibration boundaries'):
+        capture.verify_plan(plan)
+
+
+def test_app_switch_retry_requires_an_actual_matched_frame_and_records_intervals(tmp_path,monkeypatch):
+    import base64
+    frames = iter([b'switch',b'settled'])
+    args = SimpleNamespace(out=tmp_path,park_reference='reference',park='Workshop',deck_reference=None,deck=None)
+    monkeypatch.setattr(capture,'http',lambda *a,**k:dict(value=base64.b64encode(next(frames)).decode()))
+    def match(image,*args):
+        if image.read_bytes()!=b'settled':
+            raise ValueError('Workshop scenery unverified')
+        return {'matched':True}
+    monkeypatch.setattr(capture,'validate_scene',match)
+    events=[]
+    report=capture.verify_dispatched_scene(args,'phone',capture.time.monotonic()+1,
+        lambda name,**data:events.append(data))
+    assert report=={'matched':True} and [e['verified'] for e in events]==[False,True]
+    assert [e['attempt'] for e in events]==[1,2]
+    assert events[0]['reply_end_host_s'] <= events[1]['request_start_host_s']
+    assert (tmp_path/events[0]['screenshot']).read_bytes()==b'switch'
+    assert (tmp_path/events[1]['screenshot']).read_bytes()==b'settled'
+    with pytest.raises(ValueError,match='deadline'):
+        capture.verify_dispatched_scene(args,'phone',capture.time.monotonic()-1,silence)
+
+
+def test_cleanup_reports_additional_fault_without_masking_dispatch_error():
+    events=[]
+    def event(name,**data): events.append((name,data))
+    with pytest.raises(ValueError,match='screen did not match') as failed:
+        try:
+            raise ValueError('screen did not match')
+        finally:
+            with capture.cleanup_step('marker bookends',event):
+                raise RuntimeError('only opening marker')
+            with capture.cleanup_step('native export and validation',event):
+                raise ValueError('short aborted movie')
+    assert len(failed.value.__notes__)==2
+    assert [data['stage'] for _,data in events]==['marker bookends','native export and validation']
+    with pytest.raises(RuntimeError,match='unresolved cleanup'):
+        with capture.cleanup_step('postflight board clock',event):
+            raise RuntimeError('unresolved cleanup')
+
+
+def test_bookends_allow_the_real_switch_to_settle_on_both_sides(monkeypatch):
+    from xr2_timed_paths import workshop_bookends as wb
+    times=[]
+    helper=object.__new__(wb.Bookends)
+    helper.helper='test-helper'
+    helper.foreground=lambda:'test-helper'
+    helper.activate=lambda app:times.append(app)
+    monkeypatch.setattr(wb.time,'sleep',lambda t:times.append(t))
+    helper.opening()
+    helper.closing()
+    assert times==[.25,wb.GAME,.50,helper.helper,.80]
+
+
+def test_witness_capture_refuses_an_ordinary_runner_before_recorder_or_motion(tmp_path,monkeypatch):
+    from xr2_timed_paths.frame_witness import capture as images
+    plan=tmp_path/'plan.json'
+    capture.save(plan,{})
+    args=SimpleNamespace(out=tmp_path,phone_ip='phone',recover=False,plan=plan,
+                         pause_file=tmp_path/'PAUSE',marker_helper='signed',frame_witnesses=True)
+    monkeypatch.setattr(capture,'service_for',lambda *a:lambda *b:pytest.fail('attachment operation'))
+    monkeypatch.setattr(capture,'verify_plan',lambda plan:None)
+    monkeypatch.setattr(capture,'http',lambda *a,**kw:pytest.fail('unexpected phone operation'))
+    monkeypatch.setattr(images,'http',lambda *a,**kw:{'value':{'schema':'ordinary-runner'}})
+    with pytest.raises(RuntimeError,match='route is unavailable'):
+        capture.run_capture(args,('device','port'),silence)
+    assert not (tmp_path/'start-intent.json').exists()

@@ -2,8 +2,8 @@
 """Stream the known-good kickflip routine to a phone-attached Pico, once.
 
 The routine is tests/fixtures/pico_replay_reference.ino (20/20 upright on XR2 as
-a fixed 2 ms replay). Here it is sampled on the 60 Hz policy grid and sent as
-ordinary RESERVE/REPLACE plans, the way Model 2 output would arrive. One fresh
+a fixed 2 ms replay). Legacy mode samples it on the 60 Hz policy grid. Timed
+mode sends the original vertices to the Pico's 2 ms report clock. One fresh
 session per attempt. With --reset it first taps the reset icon once and lets the
 skater settle; the firmware allows exactly that one control.
 On the rig, launch through scripts/ops/gui_run.
@@ -12,12 +12,14 @@ import argparse
 from collections import deque
 from dataclasses import asdict
 import json
+import math
 import os
 from pathlib import Path
 import time
 
 from trueskate_ai.control import pico_link_protocol as link
 from trueskate_ai.control import pico_protocol as motion
+from trueskate_ai.control import pico_timed_path as timed
 from trueskate_ai.control.pico_transport import HostSession
 from trueskate_ai.model2.execution_trace import NEUTRAL, Completion, Fault, Submission
 from trueskate_ai.model2.pico_adapter import policy_knots
@@ -73,32 +75,123 @@ def plan_knots(*, phase_ms=0., reset=False, neutral_seconds=0.):
     return (RESET_KNOTS if reset else ()) + routine_knots(phase_ms)
 
 
+def routine_gestures(phase_ms=0., reset=False):
+    """Authored command with the same optional reset and phase as routine_knots."""
+    delay = (len(RESET_KNOTS) * 1000 // 60 if reset else 0) + phase_ms
+    gestures = [dict(finger=0, onset_ms=delay + onset, times_ms=times, xs=xs, ys=ys)
+                for onset, times, xs, ys in ROUTINE]
+    if reset:
+        gestures.insert(0, dict(finger=0, onset_ms=0, times_ms=[0, 100],
+                                xs=[.5, .5], ys=[.0692, .0692]))
+    return gestures
+
+
+def _check_timed_receipts(path, submitted, raw_lifts):
+    """Verify all contact transitions against the 2 ms schedule including neutral lifts."""
+    def active(state):
+        return tuple((i, x, y) for i, (down, x, y) in enumerate(state) if down)
+
+    expected = []
+    expected_lifts = []
+    previous = ()
+    for slot in range(path.first_slot_us, path.lift_slot_us + 1, timed.STEP_US):
+        knot = path.state_at(slot)
+        current = tuple((i, *knot.coords[i*2:i*2+2]) for i in range(3) if knot.mask & (1 << i))
+        if current != previous:
+            expected.append((slot, current))
+            expected_lifts.extend((slot, i, x, y) for i, x, y in previous if not knot.mask & (1 << i))
+        previous = current
+    actual = []
+    previous = ()
+    for row in submitted.values():
+        current = active(row.state)
+        if current != previous:
+            actual.append((row.board_us, current))
+        previous = current
+    worst = 0
+    if len(actual) != len(expected):
+        return dict(matched=False, expected=len(expected), observed=len(actual))
+    if len(raw_lifts) != len(expected_lifts):
+        return dict(matched=False, reason='missing or extra raw lift')
+    for (slot, finger, x, y), raw in zip(expected_lifts, raw_lifts):
+        if ((raw['finger'], raw['x'], raw['y']) != (finger, x, y) or
+                not 0 <= raw['board_us'] - slot <= 500):
+            return dict(matched=False, first_mismatch_slot_us=slot,
+                        reason='raw lift differs from final point or lift time')
+    for (at, state), (slot, target) in zip(actual, expected):
+        delta = at - slot
+        if state != target or delta < 0 or delta > 500:
+            return dict(matched=False, expected=len(expected), observed=len(actual),
+                        first_mismatch_slot_us=slot, timing_error_us=delta)
+        worst = max(worst, delta)
+    return dict(matched=True, expected=len(expected), observed=len(actual), max_lateness_us=worst)
+
+
 def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, neutral_seconds=0.,
-        knots=None, receipt_sink=None):
-    """Stream the routine, or the given knots. Knot i plays at board time
-    origin_board_us + (first_tick + i) / 60 s, both returned in the result."""
-    if knots is None:
-        knots = plan_knots(phase_ms=phase_ms, reset=reset, neutral_seconds=neutral_seconds)
-    host = HostSession(capacity=max(16_384, len(knots) * 24))
+        knots=None, receipt_sink=None, trajectory='legacy', timed_gestures=None, timed_duration_ms=None,
+        board_phase_us=None, expected_boot=None, on_timed_origin=None, after_disarm=None):
+    """Play one finite plan. Legacy knots follow first_tick on the 60 Hz grid.
+
+    timed_gestures use onset_ms relative to the returned gesture_origin_board_us;
+    timed_duration_ms covers the whole schedule including its silent tail.
+    """
+    if trajectory not in ('legacy', 'timed') or not 0 <= phase_ms < 1000 / 60:
+        raise ValueError('invalid trajectory mode or phase')
+    use_timed = timed_gestures is not None or trajectory == 'timed'
+    if board_phase_us is not None and (not use_timed or type(board_phase_us) is not int
+                                       or not 0 <= board_phase_us < timed.STEP_US):
+        raise ValueError('board phase requires a timed path and an integer within one report period')
+    path = stored_until = None
+    if use_timed:
+        if knots is not None:
+            raise ValueError('timed playback requires the original vertices')
+        if neutral_seconds:
+            if timed_gestures is not None or reset or not 0 < neutral_seconds <= 10:
+                raise ValueError('neutral diagnostic requires only an all-up duration of at most 10 s')
+            timed_gestures, timed_duration_ms = [], neutral_seconds * 1000
+        if timed_gestures is None:
+            timed_gestures = routine_gestures(phase_ms, reset)
+        timed_gestures = tuple(timed_gestures)
+        source = timed.prepare_gestures(timed_gestures, allow_reset=reset)
+        last_us = max((g.times[-1] for g in source), default=0)
+        duration_ms = last_us / 1000 + 20 if timed_duration_ms is None else timed_duration_ms
+        if not math.isfinite(duration_ms) or not 0 < duration_ms <= 60000 or duration_ms * 1000 < last_us:
+            raise ValueError('timed playback requires all vertices within one bounded minute')
+        ticks = math.ceil(duration_ms * 60 / 1000)
+    else:
+        if timed_duration_ms is not None:
+            raise ValueError('timed duration requires a timed path')
+        if knots is None:
+            knots = plan_knots(phase_ms=phase_ms, reset=reset, neutral_seconds=neutral_seconds)
+        ticks = len(knots)
+    host = HostSession(capacity=max(16_384, ticks * 24))
     outgoing = deque([host.hello()])
     offset = 0
     incoming = bytearray()
-    deadline = time.monotonic() + len(knots) / 60 + 5
+    deadline = time.monotonic() + ticks / 60 + 5
     armed_at = origin = first_tick = boundary = None
     pending = None
     cancelled = False
+    stop_error = None
+    draining_stop = False
     drained_at = 0
     command_seq = decision_source = next_decision = rejected = 0
     commands, replies, events = deque(maxlen=16), deque(maxlen=16), deque(maxlen=16)
+    timed_windows = []
+    raw_lifts, down_mask = [], 0
     result = {'status': 'failed', 'phase_ms': phase_ms, 'reset': reset, 'neutral_seconds': neutral_seconds}
+    if use_timed:
+        result['trajectory_version'] = timed.VERSION
 
     def command_wire(command):
         commands.append((time.monotonic_ns() // 1000, command))
-        return host.command(command)
+        packet = host.command(command)
+        if evidence_path is not None and command.kind == motion.Type.TIMED_REPLACE:
+            timed_windows.append(command)
+        return packet
     try:
         while time.monotonic() < deadline:
-            now = time.monotonic_ns() // 1000
-            if outgoing:
+            if outgoing and not draining_stop:
                 try:
                     n = os.write(port.fileno(), outgoing[0][offset:offset + link.MAX_WIRE])
                 except BlockingIOError:
@@ -122,27 +215,66 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                 packet = bytes(incoming)
                 incoming.clear()
                 try:
-                    response = host.receive(packet, received_at_host_us=time.monotonic_ns() // 1000)
+                    response, message = host.receive_decoded(
+                        packet, received_at_host_us=time.monotonic_ns() // 1000)
                 except ValueError:
                     result['failed_packet_hex'] = packet.hex()
                     result['failed_packet_bytes'] = len(packet)
                     raise
                 if response is not None:
                     outgoing.append(response)
-                try:
-                    message = link.decode(packet)
+                if isinstance(message, link.Message):
                     if message.kind == link.Type.EVENT:
                         events.append(message.event)
-                except ValueError:
-                    reply = motion.decode(packet)
+                        if use_timed and message.event.kind == link.EventKind.SUBMITTED:
+                            # The policy receipt ledger canonicalizes inactive XY to zero.
+                            # Keep the wire evidence for the actual lift report separately.
+                            mask = 0
+                            for finger, c in enumerate(message.event.contacts):
+                                if c.down:
+                                    mask |= 1 << finger
+                                elif down_mask & (1 << finger):
+                                    raw_lifts.append(dict(board_us=message.event.timestamp_us,
+                                        report_id=message.event.token, finger=finger, x=c.x, y=c.y))
+                            down_mask = mask
+                else:
+                    reply = message
                     replies.append((time.monotonic_ns() // 1000, reply))
                     if not cancelled and (reply.kind != motion.Type.ACK or reply.flags & 1):
                         rejected += 1
-                        raise ValueError(f'{pending} was not admitted (flags {reply.flags})')
+                        error = f'{pending} was not admitted (flags {reply.flags})'
+                        if host.phase != 'stopped':
+                            raise ValueError(error)
+                        stop_error = error
                     pending = None
+            if host.phase == 'stopped':
+                if not draining_stop:
+                    # DISARMED can precede a matched STATUS, then the outstanding
+                    # USB completion and the board's safety lift. Receive these
+                    # through the normal sequence/CRC checks without writing.
+                    draining_stop = True
+                    deadline = time.monotonic() + .060
+                    if stop_error is None:
+                        faults = [link.Fault(int(row.receipt.reason)).name for row in host.ledger.events
+                                  if isinstance(row.receipt, Fault)]
+                        stop_error = f'executor disarmed during the routine: device fault {faults}'
+                time.sleep(.0005)
+                continue
             if host.phase == 'neutral':
+                result['board_boot_challenge'] = host.boot
+                if expected_boot is not None and expected_boot != host.boot:
+                    raise ValueError('Pico rebooted since the signed-helper touch anchors')
                 now = time.monotonic_ns() // 1000
                 origin = now + host.clock.minimum_offset_us - 50_000
+                if use_timed:
+                    if board_phase_us is not None:
+                        origin -= (origin - board_phase_us) % timed.STEP_US
+                        result['board_phase_us'] = board_phase_us
+                    # First tick is a multiple of three (50 ms). All those choices
+                    # preserve the same phase against both the 60 Hz and 2 ms clocks.
+                    check = timed.bind_gestures(source, origin + 100_000)
+                    check.preflight(origin, ticks + 7)
+                    now = time.monotonic_ns() // 1000
                 outgoing.append(host.arm(origin_board_us=origin, now_host_us=now))
                 result['clock_interval_width_us'] = host.clock.width_us
             if host.phase == 'armed' and armed_at is None:
@@ -152,6 +284,9 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                     continue
                 armed_at = now
             if armed_at is not None and not cancelled and not outgoing and pending is None:
+                # A receipt burst can take milliseconds to drain. Freeze the source
+                # here, when choosing the reservation, and keep it for its replacement.
+                now = time.monotonic_ns() // 1000
                 if not host.armed:
                     faults = [link.Fault(int(row.receipt.reason)).name for row in host.ledger.events
                               if isinstance(row.receipt, Fault)]
@@ -159,7 +294,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                                      f'{(now - armed_at) / 1e6:.2f} s after arming, {command_seq} commands')
                 done = first_tick is not None and boundary is None and \
                     ((now + host.clock.minimum_offset_us - origin) * 60 // 1_000_000
-                     > first_tick + len(knots) + 12)
+                     > first_tick + ticks + 12)
                 if done:
                     command_seq += 1
                     outgoing.append(command_wire(
@@ -168,44 +303,74 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                 elif boundary is not None:
                     if first_tick is None:
                         first_tick = boundary + lead_ticks
-                    plan = tuple(knots[t - first_tick] if 0 <= t - first_tick < len(knots)
-                                 else NEUTRAL_KNOT for t in range(boundary, boundary + 12))
+                        if use_timed:
+                            first_tick = (first_tick + 2) // 3 * 3
+                            gesture_origin = origin + first_tick * 1_000_000 // 60
+                            result['gesture_origin_board_us'] = gesture_origin
+                            path = timed.bind_gestures(source, gesture_origin)
+                            if on_timed_origin is not None:
+                                # Only a wake-up estimate for the screenshot process. Frame labels
+                                # use its independent on-device timestamps and the actual USB receipts.
+                                on_timed_origin((gesture_origin - host.clock.minimum_offset_us) / 1e6)
                     command_seq += 1
-                    outgoing.append(command_wire(motion.Command(
-                        motion.Type.REPLACE, host.session, command_seq,
-                        source_us=decision_source & 0xffffffff, start_tick=boundary,
-                        expected_revision=host.revision, knots=plan)))
-                    pending = 'REPLACE'
+                    common = dict(source_us=decision_source & 0xffffffff, start_tick=boundary,
+                                  expected_revision=host.revision)
+                    if use_timed:
+                        span, segments = path.packet_window(origin, boundary)
+                        command = motion.Command(motion.Type.TIMED_REPLACE, host.session, command_seq,
+                                                 span_ticks=span, segments=segments, **common)
+                        stored_until = boundary + span
+                    else:
+                        plan = tuple(knots[t - first_tick] if 0 <= t - first_tick < len(knots)
+                                     else NEUTRAL_KNOT for t in range(boundary, boundary + 12))
+                        command = motion.Command(motion.Type.REPLACE, host.session, command_seq,
+                                                 knots=plan, **common)
+                    outgoing.append(command_wire(command))
+                    pending = command.kind.name
                     boundary = None
                 elif now >= next_decision:
                     decision_source = now + host.clock.minimum_offset_us
                     boundary = ((decision_source - origin + 100_000) * 60 + 999_999) // 1_000_000
+                    if use_timed and stored_until is not None and boundary > stored_until:
+                        raise ValueError('timed stream missed coverage before reserving next window')
                     command_seq += 1
                     outgoing.append(command_wire(motion.Command(
                         motion.Type.RESERVE, host.session, command_seq,
                         expected_revision=host.revision, frozen_tick=boundary)))
                     pending = 'RESERVE'
-                    next_decision = now + 50_000
+                    next_decision = now + (33_000 if use_timed else 50_000)
             if cancelled and host.phase == 'cancelled' and not outgoing:
                 # Keep reading for the trailing lift receipts before closing.
+                now = time.monotonic_ns() // 1000
                 drained_at = drained_at or now
                 if now - drained_at > 60_000:
+                    if after_disarm is not None:
+                        after_disarm()
                     break
             time.sleep(.0005)
         else:
+            if draining_stop:
+                raise ValueError(stop_error)
             raise TimeoutError('routine deadline expired')
         receipts = [row.receipt for row in host.ledger.events]
         submitted = {r.report_id: r for r in receipts if isinstance(r, Submission)}
         completed = {r.report_id for r in receipts if isinstance(r, Completion) and r.success}
         faults = [r.reason for r in receipts if isinstance(r, Fault)]
         down = [r for r in submitted.values() if r.state[0][0]]
-        planned = sum(k.mask & 1 for k in knots)
+        if use_timed:
+            result['timed_receipt_check'] = _check_timed_receipts(path, submitted, raw_lifts)
+            geometry_ok = result['timed_receipt_check']['matched']
+        else:
+            result['planned_down_ticks'] = sum(k.mask & 1 for k in knots)
+            geometry_ok = True
         result.update(
             origin_board_us=origin, first_tick=first_tick,
             submitted=len(submitted), completed=len(completed),
-            down_reports=len(down), planned_down_ticks=planned, faults=faults,
-            status='passed' if (not host.failed and faults and set(faults) == {'1'} and
-                                submitted.keys() == completed and (not down if neutral_seconds else bool(down))) else 'failed')
+            down_reports=len(down), faults=faults,
+            status='passed' if (geometry_ok and not host.failed and faults and set(faults) == {'1'} and
+                                submitted.keys() == completed and
+                                (bool(submitted) if use_timed else
+                                 (not down if neutral_seconds else bool(down)))) else 'failed')
         return result
     except Exception as exc:
         result.update(error_type=type(exc).__name__, error=str(exc))
@@ -226,6 +391,14 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                 {'kind': type(r.receipt).__name__, **asdict(r.receipt),
                  'received_at_host_ns': r.received_at_host_ns} for r in host.ledger.events]
             output.write_text(json.dumps({'phase': host.phase, 'failed': host.failed,
+                **({'raw_lifts': raw_lifts, 'authored_gestures': [
+                    dict(finger=g['finger'], onset_ms=float(g['onset_ms']),
+                         times_ms=list(map(float, g['times_ms'])), xs=list(map(float, g['xs'])),
+                         ys=list(map(float, g['ys']))) for g in timed_gestures],
+                    'scheduled_windows': [dict(seq=c.seq, start_tick=c.start_tick,
+                                               span_ticks=c.span_ticks,
+                                               segments=[asdict(s) for s in c.segments])
+                                          for c in timed_windows]} if use_timed else {}),
                 'summary': result, 'execution_receipts': rows,
                 'command_diagnostics': {
                     'clock': asdict(host.clock) if host.clock else None,
@@ -239,7 +412,8 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', required=True, help='Debug Probe UART serial device')
-    parser.add_argument('--baud', type=int, choices=(1000000, 2000000), default=2000000)
+    parser.add_argument('--baud', type=int, choices=(1000000, 2000000))
+    parser.add_argument('--trajectory', choices=('legacy', 'timed'), default='legacy')
     parser.add_argument('--phase-ms', type=float, default=0.,
                         help='shift the routine against the 60 Hz grid, 0 to 16.6 ms')
     parser.add_argument('--reset', action='store_true', help='tap reset once and settle first')
@@ -249,12 +423,13 @@ def main():
     import serial  # staged beside the rig's environment; not needed by the offline tests
     if not 0 <= args.phase_ms < 1000 / 60:
         parser.error('phase must be within one 60 Hz tick')
-    with serial.Serial(args.port, baudrate=args.baud, timeout=0, write_timeout=0,
+    baud = args.baud or (1000000 if args.trajectory == 'timed' else 2000000)
+    with serial.Serial(args.port, baudrate=baud, timeout=0, write_timeout=0,
                        rtscts=False, dsrdtr=False) as port:
         time.sleep(.1)
         port.reset_input_buffer()
         try:
-            print(json.dumps(run(port, phase_ms=args.phase_ms, reset=args.reset,
+            print(json.dumps(run(port, phase_ms=args.phase_ms, reset=args.reset, trajectory=args.trajectory,
                                  evidence_path=args.evidence_output, neutral_seconds=args.neutral_seconds), sort_keys=True))
         except Exception as exc:
             print(json.dumps({'status': 'failed', 'error': f'{type(exc).__name__}: {exc}'}))

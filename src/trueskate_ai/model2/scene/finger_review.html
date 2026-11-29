@@ -1,0 +1,1108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Finger assignments · True Skate</title>
+    <link rel="stylesheet" href="/style.css" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #eff4f4;
+        --sub: #a4b1b8;
+        --line: #39474c;
+        --bg: #13191c;
+        --card: #1b2327;
+        --mint: #85f7cc;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.45 system-ui,
+          sans-serif;
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        padding: 12px 22px;
+        border-bottom: 1px solid var(--line);
+      }
+      h1 {
+        font-size: 19px;
+        margin: 0;
+      }
+      h2 {
+        font-size: 20px;
+        margin: 4px 0;
+      }
+      h3 {
+        font-size: 14px;
+        margin: 4px 0;
+      }
+      #progress {
+        margin-left: auto;
+        color: var(--sub);
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(300px, 1.3fr) minmax(330px, 0.8fr);
+        flex: 1;
+        min-height: 0;
+      }
+      #studio {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 12px;
+        gap: 8px;
+        min-height: 0;
+      }
+      #stage {
+        flex: 1;
+        min-height: 100px;
+        width: 100%;
+        background: #0c1012;
+        position: relative;
+        overflow: hidden;
+        border-radius: 6px;
+      }
+      #picture {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        aspect-ratio: 414/896;
+      }
+      #screen,
+      svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+        position: absolute;
+        inset: 0;
+      }
+      svg {
+        pointer-events: none;
+      }
+      #screen.backdrop { filter: grayscale(1) brightness(.65); }
+      #targetCue {
+        color: var(--mint);
+        margin: 0;
+        text-align: center;
+        font-weight: 650;
+      }
+      #screen[hidden] {
+        display: none;
+      }
+      #studio input[type='range'] {
+        width: min(100%, 640px);
+      }
+      .transport,
+      .roles,
+      .nav,
+      .options {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      button,
+      select {
+        background: var(--card);
+        color: var(--ink);
+        border: 1px solid var(--line);
+        padding: 7px 10px;
+        border-radius: 5px;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      button:hover:enabled,
+      button:focus-visible,
+      select:focus-visible {
+        border-color: var(--mint);
+      }
+      aside {
+        overflow: auto;
+        border-left: 1px solid var(--line);
+        padding: 16px 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      p {
+        margin: 0;
+      }
+      #meta,
+      .sub,
+      #stamp {
+        font-size: 13px;
+        color: var(--sub);
+      }
+      #stamp {
+        font-variant-numeric: tabular-nums;
+      }
+      .roles button {
+        min-width: 86px;
+        font-weight: 650;
+      }
+      #roleIndex,
+      #roleMiddle {
+        background: #233c34;
+        border-color: #497e68;
+      }
+      #message {
+        min-height: 1.5em;
+        color: var(--mint);
+      }
+      #message.warn {
+        color: #ffc596;
+      }
+      #gestures {
+        display: grid;
+        gap: 3px;
+      }
+      .gesture {
+        display: grid;
+        grid-template-columns: 32px 1fr auto;
+        text-align: left;
+        align-items: center;
+      }
+      .gesture.selected {
+        border-color: var(--mint);
+        background: #23362f;
+      }
+      .duration {
+        color: var(--sub);
+        font-size: 12px;
+      }
+      #source {
+        width: 100%;
+        margin-top: 3px;
+      }
+      .timeinfo {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: min(100%, 640px);
+      }
+      #recipe {
+        width: fit-content;
+      }
+      button[aria-pressed='true'] {
+        border-color: var(--mint);
+      }
+      @media (max-width: 720px) {
+        body {
+          height: auto;
+          min-height: 100dvh;
+        }
+        main {
+          display: flex;
+          flex-direction: column;
+        }
+        #studio {
+          height: 55dvh;
+        }
+        aside {
+          border-left: 0;
+          border-top: 1px solid var(--line);
+        }
+        header {
+          padding: 8px;
+          gap: 8px;
+        }
+        h1 {
+          font-size: 16px;
+        }
+      }
+      html,
+      body {
+        height: auto;
+        min-height: 100%;
+        overflow: auto;
+      }
+      main {
+        align-items: start;
+        grid-template-columns: minmax(300px, 1.2fr) minmax(310px, 0.9fr);
+      }
+      #studio {
+        height: auto;
+        width: 100%;
+        min-height: 0;
+      }
+      #stage {
+        height: clamp(620px, 76vh, 950px);
+        min-height: 0;
+        flex: none;
+      }
+      aside {
+        max-height: calc(100dvh - 65px);
+        position: sticky;
+        top: 0;
+        overflow-y: auto;
+      }
+      #queue {
+        width: 100%;
+      }
+      .videoActions {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: center;
+        flex-wrap: wrap;
+      }
+      .videoActions a {
+        color: var(--mint);
+        text-underline-offset: 3px;
+      }
+      #mediaStatus {
+        min-height: 20px;
+        color: var(--sub);
+        font-size: 13px;
+      }
+      #stage:fullscreen {
+        width: 100vw;
+        height: 100vh;
+        background: #000;
+      }
+      @media (max-height: 640px) and (min-width: 721px) {
+        #stage {
+          height: 650px;
+        }
+        aside {
+          max-height: none;
+          position: static;
+        }
+        header {
+          padding-block: 6px;
+        }
+      }
+      @media (max-width: 720px) {
+        #studio {
+          height: auto;
+        }
+        #stage {
+          height: clamp(530px, 74vh, 780px);
+        }
+        aside {
+          max-height: none;
+          position: static;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Finger assignments</h1>
+      <span id="progress"></span><button id="export">Export &amp; close</button>
+    </header>
+    <main>
+      <section id="studio">
+        <div class="videoActions">
+          <button id="play" aria-keyshortcuts="Space">Play</button>
+          <button id="fullPlay">Play full trick</button
+          ><button id="loopPlay">Loop selected gesture</button>
+          <button id="pathOnly">Show path only</button>
+          <button id="fullscreen">Fullscreen</button
+          ><a id="original" target="_blank" rel="noopener">Open original video ↗</a>
+        </div>
+        <p id="targetCue"></p>
+        <div id="mediaStatus" role="status" aria-live="polite">Loading recording…</div>
+        <div id="stage">
+          <div id="picture">
+            <img id="screen" alt="Original gameplay frame" hidden /><svg
+              id="overlay"
+              viewBox="0 0 1000 1000"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            ></svg>
+          </div>
+        </div>
+        <div class="timeinfo">
+          <span id="stamp"></span><label><input type="checkbox" checked id="show" /> Show paths</label>
+        </div>
+        <input type="range" id="time" aria-label="Native video frame" min="0" max="0" value="0" />
+        <div class="transport">
+          <button id="back">← Frame</button><button id="forward">Frame →</button>
+          <select id="speed" aria-label="Playback speed">
+            <option value=".25" selected>¼ speed</option>
+            <option value=".5">½ speed</option>
+            <option value="1">Normal speed</option>
+          </select>
+          <select id="scope" aria-label="Playback range" hidden>
+            <option value="gesture" selected>Loop gesture</option>
+            <option value="path">Path only</option>
+            <option value="all">Whole trick</option>
+          </select>
+        </div>
+      </section>
+      <aside>
+        <label
+          >Review queue<select id="queue">
+            <option value="pilot">Pilot capture excerpts</option>
+            <option value="varied_play">Varied play · full library</option>
+            <option value="kickflip_routine">Three-push kickflips</option>
+            <option value="historical_trick">Historical tricks</option>
+          </select></label
+        >
+        <label id="filterControl" hidden
+          ><input id="pendingOnly" type="checkbox" /> Unresolved gestures only</label
+        >
+        <div>
+          <label for="source">Original recording</label
+          ><select id="source"></select>
+          <p id="meta"></p>
+        </div>
+        <div>
+          <h2 id="heading">Loading…</h2>
+          <p id="explain">
+            Which finger made the highlighted movement?
+          </p>
+        </div>
+        <div class="roles">
+          <button id="roleIndex">Index · I</button><button id="roleMiddle">Middle · M</button
+          ><button id="roleUnsure">Unsure · ?</button
+          ><button id="roleInvalid" title="Duplicate, wrongly split or otherwise unreliable gesture">
+            Bad detection · X
+          </button>
+        </div>
+        <p id="message" role="status" aria-live="polite"></p>
+        <div class="nav">
+          <button id="previous">Previous [</button><button id="next">Next ]</button
+          ><button id="undo">Undo · Z</button>
+        </div>
+        <div>
+          <h3>Gestures in this trick</h3>
+          <div id="gestures"></div>
+        </div>
+        <button id="recipe" disabled>Use previous finger pattern…</button>
+        <p class="sub">
+          Each choice saves immediately and advances. Space plays or pauses. Use ← and → to step through
+          original frames.
+        </p>
+      </aside>
+    </main>
+    <script>
+      'use strict';
+      const $ = (id) => document.getElementById(id),
+        svg = $('overlay');
+      const names = { index: 'Index', middle: 'Middle', unsure: 'Unsure', invalid: 'Bad detection' };
+      let data,
+        state,
+        s = 0,
+        g = 0,
+        times = [],
+        fi = 0,
+        version = 0,
+        busy = false,
+        closed = false,
+        lastT = 0,
+        width = 414,
+        height = 896,
+        playbackRequest = 0,
+        wantsPlayback = false,
+        mediaSelection = -1,
+        displayedVersion = -1,
+        overlapsAnotherContact = false,
+        requestedFrame = 0;
+      const batchSize = 24;
+      const batches = new Map();
+      const current = () => data.sources[s],
+        assigned = () => state.roles[current().id] || {},
+        gesture = () => current().gestures[g];
+      function msg(text, warn = false) {
+        $('message').textContent = text;
+        $('message').className = warn ? 'warn' : '';
+      }
+      function size() {
+        let st = $('stage'),
+          scale = Math.min(st.clientWidth / width, st.clientHeight / height);
+        $('picture').style.width = width * scale + 'px';
+        $('picture').style.height = height * scale + 'px';
+      }
+      new ResizeObserver(size).observe($('stage'));
+      function timeAt(t) {
+        let lo = 0,
+          hi = times.length;
+        while (lo < hi) {
+          let mid = (lo + hi) >> 1;
+          if (times[mid] <= t) lo = mid + 1;
+          else hi = mid;
+        }
+        return Math.max(0, lo - 1);
+      }
+      function mark(tag, attrs) {
+        let e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        for (const [k, val] of Object.entries(attrs)) e.setAttribute(k, val);
+        svg.append(e);
+        return e;
+      }
+      function draw(t) {
+        lastT = t;
+        svg.replaceChildren();
+        const x = gesture(), visible = x.review_visible;
+        const isolated = $('scope').value !== 'all';
+        if (!x.points?.length || !x.times_ms?.length) return;
+        const interval = visible || x;
+        if (!isolated && (!$('show').checked || t < interval.onset_s || t > interval.release_s)) return;
+        const p = x.points, ts = x.times_ms;
+        const fraction = (t - interval.onset_s) / (interval.release_s - interval.onset_s);
+        const dt = Math.max(0, Math.min(1, fraction || 0)) * ts[ts.length - 1];
+        const c = '#8bffcc';
+        mark('polyline', {
+          points: p.map(a => a.map(u => u * 1000).join(',')).join(' '),
+          fill: 'none', stroke: c, 'stroke-width': 3, 'vector-effect': 'non-scaling-stroke',
+        });
+        let pos = p[0];
+        if (p.length > 1) {
+          let k = 1;
+          while (k < ts.length - 1 && ts[k] < dt) k++;
+          const f = ts[k] > ts[k - 1] ? Math.max(0, Math.min(1, (dt - ts[k - 1]) / (ts[k] - ts[k - 1]))) : 0;
+          pos = p[k - 1].map((a, j) => a + f * (p[k][j] - a));
+        }
+        mark('ellipse', {
+          cx: pos[0] * 1000, cy: pos[1] * 1000, rx: 14, ry: 14 * width / height,
+          fill: c, stroke: '#173b30', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke',
+        });
+      }
+      function hasBackdrop() {
+        const mode = $('scope').value;
+        if (mode === 'path') return true;
+        if (mode === 'all' || gesture().review_visible) return false;
+        if (overlapsAnotherContact) return true;
+        if (!times.length) return false;
+        const [first, last] = bounds();
+        return times[first] > gesture().release_s || times[last] < gesture().onset_s;
+      }
+      function stamp(t = times[fi]) {
+        if (!times.length) return;
+        $('time').value = fi;
+        if (hasBackdrop()) {
+          const dt = Math.max(0, Math.min(gesture().release_s, t) - gesture().onset_s);
+          $('stamp').textContent = 'Path preview · ' + Math.round(dt * 1000) + ' ms';
+        } else {
+          $('stamp').textContent = 'Frame ' + (fi + 1) + ' / ' + times.length + ' · ' + times[fi].toFixed(3) + ' s';
+        }
+      }
+      function bounds() {
+        if ($('scope').value === 'all') return [0, times.length - 1];
+        const target = gesture().review_visible || gesture();
+        if (Number.isInteger(target.first_frame) && Number.isInteger(target.last_frame))
+          return [target.first_frame, target.last_frame];
+        let first = timeAt(target.onset_s);
+        if (times[first] < target.onset_s) first++;
+        const last = timeAt(target.release_s);
+        if (first <= last && times[last] <= target.release_s) return [first, last];
+        const next = Math.min(first, times.length - 1), previous = Math.max(0, next - 1);
+        const nearest = target.onset_s - times[previous] <= times[next] - target.release_s ? previous : next;
+        return [nearest, nearest];
+      }
+      function status(playing) {
+        if ($('scope').value === 'all') return playing ? 'Playing full recording' : 'Paused';
+        const interval = gesture().review_visible || gesture();
+        const [first, last] = bounds();
+        if (times[first] > interval.release_s || times[last] < interval.onset_s)
+          return 'Gesture falls between recorded frames · nearest still';
+        return playing ? 'Looping gesture ' + (g + 1) : 'Paused · press Space to play';
+      }
+      function stop() {
+        wantsPlayback = false;
+        ++playbackRequest;
+        $('play').textContent = 'Play';
+      }
+      function discard(batch) {
+        batch.controller.abort();
+        batch.urls.forEach(url => URL.revokeObjectURL(url));
+      }
+      function clearBatches() {
+        for (const batch of batches.values()) discard(batch);
+        batches.clear();
+      }
+      function frameBatch(index) {
+        const start = index - index % batchSize;
+        let batch = batches.get(start);
+        if (batch) return batch.ready;
+        if (batches.size >= 6) {
+          const [oldest, expired] = batches.entries().next().value;
+          batches.delete(oldest);
+          discard(expired);
+        }
+        batch = {controller: new AbortController(), urls: []};
+        batches.set(start, batch);
+        const expected = Math.min(batchSize, times.length - start);
+        batch.ready = (async () => {
+          const response = await fetch('/frames/' + s + '/' + start, {signal: batch.controller.signal});
+          if (!response.ok) throw Error('Frame batch unavailable');
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          const lengths = new DataView(bytes.buffer);
+          for (let offset = 0; offset < bytes.length;) {
+            const length = lengths.getUint32(offset);
+            offset += 4;
+            if (!length || offset + length > bytes.length) throw Error('Incomplete frame batch');
+            batch.urls.push(URL.createObjectURL(new Blob([bytes.subarray(offset, offset + length)], {type:'image/jpeg'})));
+            offset += length;
+          }
+          if (batch.urls.length !== expected) throw Error('Frame count mismatch');
+          return batch.urls;
+        })().catch(error => {
+          if (batches.get(start) === batch) batches.delete(start);
+          discard(batch);
+          throw error;
+        });
+        return batch.ready;
+      }
+      async function paint(index, ticket, exact = false) {
+        const backdrop = hasBackdrop();
+        const source = s, imageIndex = backdrop ? bounds()[0] : index;
+        const key = source + '/' + imageIndex;
+        const originalFrame = '/frame/' + key;
+        if (!backdrop || $('screen').dataset.backdropKey !== key) {
+          let url = originalFrame;
+          if (!exact && !backdrop) {
+            try { url = (await frameBatch(index))[index % batchSize]; }
+            catch { if (ticket !== playbackRequest) return; }
+          }
+          if (ticket !== playbackRequest) return;
+          const image = new Image();
+          image.id = 'screen';
+          image.alt = 'Original gameplay frame';
+          image.src = url;
+          try { await image.decode(); }
+          catch (error) {
+            if (ticket !== playbackRequest) return;
+            if (url === originalFrame) throw error;
+            image.src = originalFrame;
+            await image.decode();
+          }
+          if (ticket !== playbackRequest) return;
+          image.dataset.backdropKey = backdrop ? key : '';
+          image.classList.toggle('backdrop', backdrop);
+          $('screen').replaceWith(image);
+          if (width * image.naturalHeight !== height * image.naturalWidth) {
+            width = image.naturalWidth;
+            height = image.naturalHeight;
+            size();
+          }
+        }
+        displayedVersion = version;
+        fi = requestedFrame = index;
+        stamp();
+        draw(times[index]);
+      }
+      function reportFrameError(error, ticket) {
+        if (ticket !== playbackRequest) return;
+        stop();
+        $('mediaStatus').textContent = 'Frame unavailable. Retry Play or open the original video.';
+        msg(error.message, true);
+      }
+      async function native(index) {
+        if (!times.length) return;
+        stop();
+        const [first, last] = bounds();
+        requestedFrame = Math.max(first, Math.min(last, index));
+        const ticket = playbackRequest;
+        try {
+          await paint(requestedFrame, ticket, true);
+          if (ticket === playbackRequest) $('mediaStatus').textContent = status(false);
+        } catch (error) { reportFrameError(error, ticket); }
+      }
+      async function runFrames(index, ticket) {
+        const [first, last] = bounds();
+        const frameDuration = last > first ? times[last] - times[last - 1] : 1 / 60;
+        const path = hasBackdrop();
+        const interval = gesture().review_visible || gesture();
+        const start = path ? interval.onset_s : times[first];
+        const end = path ? interval.release_s : times[last] + frameDuration;
+        const length = end - start;
+        try {
+          await paint(index, ticket);
+          if (ticket !== playbackRequest) return;
+          if (!(length > 0)) {
+            stop();
+            $('mediaStatus').textContent = status(false);
+            return;
+          }
+          let clock = performance.now(), t = Math.max(start, Math.min(end, times[index]));
+          $('mediaStatus').textContent = status(true);
+          while (ticket === playbackRequest) {
+            const now = await new Promise(requestAnimationFrame);
+            if (ticket !== playbackRequest) return;
+            // Keep the last painted frame visible while a new chunk decodes.
+            t += Math.min(100, now - clock) * Number($('speed').value) / 1000;
+            clock = now;
+            if (t >= end) t = start + (t - start) % length;
+            const next = Math.max(first, Math.min(last, timeAt(t)));
+            if (next !== fi) await paint(next, ticket);
+            if (ticket !== playbackRequest) return;
+            if (path) { stamp(t); draw(t); }
+            const following = (Math.floor(next / batchSize) + 1) * batchSize;
+            if (!hasBackdrop() && following < times.length && following <= last && following - next <= 12) {
+              frameBatch(following).catch(() => {});
+            }
+          }
+        } catch (error) { reportFrameError(error, ticket); }
+      }
+      function play(restart = false) {
+        if (closed || !data) return;
+        if (wantsPlayback && !restart) {
+          stop();
+          $('mediaStatus').textContent = times.length ? status(false) : 'Paused';
+          return;
+        }
+        wantsPlayback = true;
+        const ticket = ++playbackRequest;
+        $('play').textContent = 'Pause';
+        $('mediaStatus').textContent = 'Loading frames…';
+        if (times.length) {
+          const [first, last] = bounds();
+          runFrames(restart || fi < first || fi > last ? first : fi, ticket);
+        }
+      }
+      function previousPattern() {
+        for (let i = s - 1; i >= 0; i--) {
+          let x = data.sources[i],
+            r = state.roles[x.id] || {};
+          if (
+            x.gestures.length === current().gestures.length &&
+            x.gestures.every((_, j) => ['index', 'middle'].includes(r[j]))
+          )
+            return x;
+        }
+        return null;
+      }
+      function pilotSelection(src) {
+        const pick = (data.pilot_targets || {})[src.id];
+        return pick && pick.hash === src.gesture_sha256 ? pick.indices : [];
+      }
+      function inQueue(src) {
+        if ($('queue').value === 'pilot') return pilotSelection(src).length > 0;
+        return (src.source_class || 'kickflip_routine') === $('queue').value;
+      }
+      function groupFor(src, index) {
+        return (src.source_groups || []).find((group) => group.indices.includes(index));
+      }
+      function orderedGestures(src) {
+        if ($('queue').value === 'pilot') return pilotSelection(src);
+        return src.gestures
+          .map((_, i) => i)
+          .sort((a, b) => {
+            const priority = (i) => {
+              let group = groupFor(src, i);
+              return group?.verdict === 'usable' && group.boundaries_checked
+                ? 0
+                : group?.verdict === 'unchecked'
+                  ? 1
+                  : 2;
+            };
+            return priority(a) - priority(b) || a - b;
+          });
+      }
+      function pendingRows() {
+        const result = [];
+        data.sources.forEach((src, i) => {
+          if (!inQueue(src)) return;
+          const known = state.roles[src.id] || {};
+          orderedGestures(src).forEach((j) => {
+            if (!(j in known)) result.push([i, j]);
+          });
+        });
+        if ($('queue').value === 'pilot') {
+          const ids = Object.keys(data.pilot_targets || {});
+          result.sort(([a], [b]) => ids.indexOf(data.sources[a].id) - ids.indexOf(data.sources[b].id));
+        }
+        return result;
+      }
+      function panel() {
+        const src = current(),
+          roles = assigned(),
+          all = data.sources.filter(inQueue).reduce((n, x) => n + orderedGestures(x).length, 0),
+          done = data.sources
+            .filter(inQueue)
+            .reduce(
+              (n, x) => n + orderedGestures(x).filter((j) => j in (state.roles[x.id] || {})).length,
+              0,
+            );
+        const filtered = $('pendingOnly').checked;
+        const pending = pendingRows();
+        const ids = new Set(pending.map(([i]) => i));
+        const how = {
+          manual: 'your label',
+          manual_pattern: 'your confirmed pattern',
+          operator_rule: 'your kickflip rule',
+          review_exclusion: 'outside usable geometry',
+        };
+        const r = src.decisions?.[g];
+        const target = gesture();
+        const mode = $('scope').value === 'all' ? 'Full recording' : hasBackdrop() ? 'Reconstructed path on a still' : 'Original footage';
+        $('targetCue').textContent = 'Label gesture ' + (g + 1) + ' · ' + mode;
+        $('source').replaceChildren();
+        data.sources.forEach((x, i) => {
+          if (inQueue(x) && (!filtered || ids.has(i))) $('source').add(new Option(x.id, i));
+        });
+        $('source').value = s;
+        $('explain').textContent =
+          target.review_visible?.description || r?.reason || 'Which finger made the highlighted movement?';
+        const group = groupFor(src, g);
+        $('meta').textContent = [
+          src.source_filename,
+          src.split,
+          src.park,
+          src.deck,
+          src.outcome,
+          group ? 'Previous review: ' + group.verdict : null,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        $('heading').textContent = 'Gesture ' + (g + 1) + ' of ' + src.gestures.length;
+        $('progress').textContent = filtered
+          ? pending.length + ' unresolved · ' + all + ' total'
+          : done + ' / ' + all + ' assigned or flagged';
+        if (filtered && !pending.length) {
+          $('heading').textContent = 'All finger roles reviewed';
+          $('explain').textContent =
+            'Export the report, or uncheck the filter to inspect the full archive.';
+        }
+        $('undo').disabled = busy || !state.undo_available;
+        $('gestures').replaceChildren();
+        orderedGestures(src).forEach((i) => {
+          const x = src.gestures[i];
+          if (filtered && i in roles) return;
+          let b = document.createElement('button');
+          b.className = 'gesture' + (i === g ? ' selected' : '');
+          b.setAttribute('aria-pressed', i === g);
+          let n = document.createElement('strong'),
+            duration = document.createElement('span'),
+            role = document.createElement('span');
+          n.textContent = i + 1;
+          duration.className = 'duration';
+          const interval = x.review_visible || x;
+          duration.textContent = interval.onset_s.toFixed(2) + ' – ' + interval.release_s.toFixed(2) + (x.review_visible ? ' s · visible' : ' s · estimate');
+          role.textContent = roles[i]
+            ? names[roles[i]] + ' · ' + (how[state.role_sources[src.id]?.[i]] || '')
+            : 'Unassigned';
+          b.append(n, duration, role);
+          b.onclick = () => choose(s, i);
+          $('gestures').append(b);
+        });
+        $('recipe').hidden = filtered;
+        $('recipe').disabled = busy || !previousPattern();
+        for (const id of ['roleIndex', 'roleMiddle', 'roleUnsure', 'roleInvalid', 'previous', 'next'])
+          $(id).disabled = filtered && !pending.length;
+        for (const [key, id] of [
+          ['index', 'roleIndex'],
+          ['middle', 'roleMiddle'],
+          ['unsure', 'roleUnsure'],
+          ['invalid', 'roleInvalid'],
+        ])
+          $(id).setAttribute('aria-pressed', roles[g] === key);
+      }
+      async function choose(nextS, nextG) {
+        if (busy || closed) return;
+        const resume = wantsPlayback;
+        stop();
+        const changed = mediaSelection !== nextS || !times.length;
+        const my = ++version;
+        s = nextS;
+        g = nextG;
+        const target = gesture();
+        overlapsAnotherContact = current().gestures.some((x, i) =>
+          i !== g && x.release_s > target.onset_s && x.onset_s < target.release_s);
+        if (changed) times = [];
+        setScope('gesture');
+        panel();
+        if (changed) {
+          fi = requestedFrame = 0;
+          mediaSelection = s;
+          clearBatches();
+          $('screen').hidden = true;
+          svg.replaceChildren();
+          $('stamp').textContent = 'Loading ' + current().id + '…';
+          $('time').value = 0;
+          $('time').disabled = $('back').disabled = $('forward').disabled = true;
+          $('original').href = '/video/' + s;
+        }
+        const page = new URL(location.href);
+        page.searchParams.set('source', current().id);
+        page.searchParams.set('gesture', String(g + 1));
+        history.replaceState(null, '', page);
+        wantsPlayback = resume;
+        $('play').textContent = resume ? 'Pause' : 'Play';
+        $('mediaStatus').textContent = 'Loading frames…';
+        try {
+          if (changed) {
+            const response = await fetch('/times/' + s);
+            const value = await response.json();
+            if (my !== version) return;
+            if (!response.ok || !value.times?.length) throw Error(value.error || 'No frame times');
+            times = value.times;
+            panel();
+            $('time').disabled = $('back').disabled = $('forward').disabled = false;
+          }
+          const [first, last] = bounds();
+          $('time').min = first;
+          $('time').max = last;
+          if (wantsPlayback) play(true);
+          else {
+            await native(first);
+            if (my === version && !wantsPlayback && !hasBackdrop()) frameBatch(first).catch(() => {});
+          }
+        } catch (error) {
+          if (my === version) reportFrameError(error, playbackRequest);
+        }
+      }
+      function move(delta) {
+        if ($('pendingOnly').checked) {
+          const rows = pendingRows(),
+            at = rows.findIndex(([i, j]) => i === s && j === g);
+          if (rows.length) choose(...rows[(at + delta + rows.length) % rows.length]);
+          return;
+        }
+        const rows = [];
+        data.sources.forEach((src, i) => {
+          if (inQueue(src)) orderedGestures(src).forEach((j) => rows.push([i, j]));
+        });
+        const at = rows.findIndex(([i, j]) => i === s && j === g);
+        if (rows.length) choose(...rows[Math.max(0, Math.min(rows.length - 1, at + delta))]);
+      }
+      function nextUnassigned() {
+        const rows = pendingRows(),
+          next =
+            $('queue').value === 'pilot'
+              ? rows[0]
+              : rows.find(([i, j]) => i > s || (i === s && j > g)) || rows[0];
+        if (next) choose(...next);
+        else {
+          panel();
+          msg('Queue complete. Export or switch queues.');
+        }
+      }
+      async function post(action, body) {
+        if (busy || closed) return null;
+        busy = true;
+        try {
+          let r = await fetch('/' + action, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...body, revision: state.revision }),
+          });
+          let value = await r.json();
+          if (!r.ok) throw Error(value.error || 'Save failed.');
+          if (value.state) state = value.state;
+          return value;
+        } catch (e) {
+          msg(e.message, true);
+          return null;
+        } finally {
+          busy = false;
+          if (!closed) panel();
+        }
+      }
+      async function assign(role) {
+        if (displayedVersion !== version) {
+          msg('Wait for the selected gesture to appear before assigning a finger.');
+          return;
+        }
+        if ($('pendingOnly').checked && !pendingRows().length) return;
+        let from = g + 1;
+        if (await post('edit', { source: current().id, index: g, role })) {
+          msg('Saved gesture ' + from + ' · ' + names[role]);
+          nextUnassigned();
+        }
+      }
+      for (const [id, role] of Object.entries({
+        roleIndex: 'index',
+        roleMiddle: 'middle',
+        roleUnsure: 'unsure',
+        roleInvalid: 'invalid',
+      }))
+        $(id).onclick = () => assign(role);
+      $('undo').onclick = async () => {
+        const value = await post('undo', {});
+        if (value) {
+          let i = data.sources.findIndex((a) => a.id === value.changed_source);
+          if (!inQueue(data.sources[i]))
+            $('queue').value = data.sources[i].source_class || 'kickflip_routine';
+          choose(i, value.changed_index ?? 0);
+          msg('Undid the last assignment.');
+        }
+      };
+      $('recipe').onclick = async () => {
+        let p = previousPattern();
+        if (!p) return;
+        let roles = state.roles[p.id];
+        let pattern = p.gestures.map((_, i) => names[roles[i]]).join(' · ');
+        if (!confirm('Apply the pattern from ' + p.id + ' to ' + current().id + '?\n\n' + pattern))
+          return;
+        if (await post('pattern', { source: current().id, prior: p.id })) {
+          msg('Saved the confirmed pattern.');
+          nextUnassigned();
+        }
+      };
+      $('export').onclick = async () => {
+        if (busy || closed) return;
+        if (
+          !confirm(
+            'Export your saved decisions and close this review server? You can resume the remaining recordings later.',
+          )
+        )
+          return;
+        let res = await post('export', {});
+        if (res) {
+          closed = true;
+          stop();
+          document.querySelectorAll('button,select,input').forEach((x) => (x.disabled = true));
+          msg('Export saved · ' + res.path);
+        }
+      };
+      $('source').onchange = () => {
+        let i = Number($('source').value),
+          roles = state.roles[data.sources[i].id] || {};
+        let j = orderedGestures(data.sources[i]).find((j) => !(j in roles)) ?? 0;
+        choose(i, Math.max(j, 0));
+      };
+      $('back').onclick = () => native(requestedFrame - 1);
+      $('forward').onclick = () => native(requestedFrame + 1);
+      $('previous').onclick = () => move(-1);
+      $('next').onclick = () => move(1);
+      $('play').onclick = () => play();
+      $('picture').onclick = () => play();
+      $('time').oninput = () => native(Number($('time').value));
+      const speeds = {gesture: '.25', path: '.25', all: '1'};
+      function setScope(mode) {
+        speeds[$('scope').value] = $('speed').value;
+        $('scope').value = mode;
+        $('speed').value = speeds[mode];
+        $('show').disabled = mode !== 'all';
+        if (mode !== 'all') $('show').checked = true;
+        $('fullPlay').setAttribute('aria-pressed', mode === 'all');
+        $('loopPlay').setAttribute('aria-pressed', mode === 'gesture');
+        $('pathOnly').setAttribute('aria-pressed', mode === 'path');
+      }
+      function chooseRange(mode) {
+        setScope(mode);
+        panel();
+        if (times.length) {
+          const [first, last] = bounds();
+          $('time').min = first;
+          $('time').max = last;
+        }
+        play(true);
+      }
+      $('pathOnly').onclick = () => chooseRange('path');
+      $('fullPlay').onclick = () => chooseRange('all');
+      $('loopPlay').onclick = () => chooseRange('gesture');
+      $('fullscreen').onclick = () =>
+        document.fullscreenElement
+          ? document.exitFullscreen()
+          : $('stage')
+              .requestFullscreen()
+              .catch(() => msg('Use Open original video for the browser fullscreen control.', true));
+      $('show').onchange = () => draw(lastT);
+      document.addEventListener('keydown', (e) => {
+        if (
+          !data ||
+          busy ||
+          closed ||
+          e.ctrlKey ||
+          e.metaKey ||
+          e.altKey ||
+          e.target.isContentEditable ||
+          e.target.matches?.('textarea, input:not([type="range"]):not([type="checkbox"])')
+        ) return;
+        if (e.code === 'Space' || e.key === ' ') {
+          e.preventDefault();
+          if (!e.repeat) play();
+          return;
+        }
+        if (e.repeat || ['INPUT', 'SELECT'].includes(e.target.tagName)) return;
+        let key = e.key.toLowerCase();
+        const keys = {
+          i: () => assign('index'),
+          m: () => assign('middle'),
+          '?': () => assign('unsure'),
+          x: () => assign('invalid'),
+          z: () => $('undo').click(),
+          '[': () => move(-1),
+          ']': () => move(1),
+          arrowleft: () => native(requestedFrame - (e.shiftKey ? 10 : 1)),
+          arrowright: () => native(requestedFrame + (e.shiftKey ? 10 : 1)),
+        };
+        if (keys[key]) {
+          e.preventDefault();
+          keys[key]();
+        }
+      });
+      (async () => {
+        try {
+          data = await (await fetch('/manifest')).json();
+          state = data.state;
+          const params = new URLSearchParams(location.search),
+            hasVaried = data.sources.some((x) => x.source_class === 'varied_play');
+          const hasPilot = data.sources.some((x) => pilotSelection(x).length);
+          const queues = { varied: 'varied_play', kickflip: 'kickflip_routine', pilot: 'pilot', historical: 'historical_trick' };
+          $('queue').value =
+            queues[params.get('queue')] ||
+            (params.has('view')
+              ? 'kickflip_routine'
+              : hasPilot
+                ? 'pilot'
+                : hasVaried
+                  ? 'varied_play'
+                  : 'kickflip_routine');
+          $('queue').querySelector('[value=varied_play]').disabled = !hasVaried;
+          $('queue').querySelector('[value=historical_trick]').disabled = !data.sources.some(x => x.source_class === 'historical_trick');
+          $('queue').querySelector('[value=pilot]').disabled = !hasPilot;
+          if ($('queue').value === 'pilot' && !hasPilot)
+            $('queue').value = hasVaried ? 'varied_play' : 'kickflip_routine';
+          if (data.pilot_error) msg('Pilot queue unavailable: ' + data.pilot_error, true);
+          $('filterControl').hidden = false;
+          $('pendingOnly').checked = true;
+          function openQueue() {
+            const first = $('pendingOnly').checked ? pendingRows()[0] : null;
+            const i = data.sources.findIndex(inQueue);
+            if (first) choose(...first);
+            else if (i >= 0) choose(i, orderedGestures(data.sources[i])[0] ?? 0);
+          }
+          $('pendingOnly').onchange = openQueue;
+          $('queue').onchange = () => {
+            const u = new URL(location.href);
+            u.search = '';
+            u.searchParams.set(
+              'queue',
+              Object.keys(queues).find((k) => queues[k] === $('queue').value),
+            );
+            history.replaceState(null, '', u);
+            openQueue();
+          };
+          const id = params.get('source'),
+            which = Number(params.get('gesture')) - 1,
+            direct = data.sources.findIndex((x) => x.id === id && inQueue(x));
+          if (
+            direct >= 0 &&
+            Number.isInteger(which) &&
+            orderedGestures(data.sources[direct]).includes(which)
+          ) {
+            if (which in (state.roles[id] || {})) $('pendingOnly').checked = false;
+            choose(direct, which);
+          } else openQueue();
+        } catch (e) {
+          msg(e.message, true);
+        }
+      })();
+    </script>
+  </body>
+</html>

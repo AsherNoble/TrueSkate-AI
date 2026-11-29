@@ -1,5 +1,5 @@
 #pragma once
-// Experimental unreleased wire v1 only. No live execution authority.
+// Motion wire v1 and timed segment replacement v2. No live execution authority.
 // REPLACE189 + reserved CANCEL20 =209 wire bytes <256 usable RX bytes.
 // ACK/STATUS38; RESERVE28. Revision admission belongs to the executor.
 #include <array>
@@ -9,7 +9,15 @@
 namespace pico_stream {
 constexpr uint8_t kVersion = 1;
 constexpr size_t kMaxKnots = 12, kMaxRaw = 187, kMaxEncoded = 188, kMaxWire = 189;
-enum class Type : uint8_t { Replace = 1, Cancel = 2, Ack = 3, Status = 4, Reserve = 5 };
+constexpr uint8_t kTimedVersion = 2, kMaxTimedSegments = 9, kMaxTimedTicks = 6;
+enum class Type : uint8_t { Replace = 1, Cancel = 2, Ack = 3, Status = 4, Reserve = 5, TimedReplace = 6 };
+struct TimedSegment {
+    uint8_t flags = 0;  // finger in bits 0..1, first segment bit 2, last bit 3
+    int32_t t0_us = 0, t1_us = 0;  // relative to the window's first board slot
+    uint16_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+constexpr int32_t kMaxVertexOffsetUs = 1800000000;
+static_assert(28 + 17 * kMaxTimedSegments + 4 <= kMaxRaw);
 struct Knot { uint8_t mask = 0; std::array<uint16_t, 6> coords{}; };
 // Value objects: callbacks receive const references; retain a copy across feed calls.
 struct Command {
@@ -18,6 +26,8 @@ struct Command {
     uint32_t seq = 0, source_us = 0, start_tick = 0;
     uint8_t count = 0;
     std::array<Knot, kMaxKnots> knots{};
+    uint8_t span_ticks = 0;
+    std::array<TimedSegment,kMaxTimedSegments> segments{};
     uint32_t device_us = 0, committed_until = 0, stored_until = 0;
     uint8_t credit = 0, flags = 0;
     uint32_t expected_revision = 0, queue_revision = 0, frozen_tick = 0;
@@ -61,10 +71,20 @@ inline void writeLE(uint8_t* p, uint64_t value, size_t n) {
 inline Error validate(const Command& c) {
     if (!c.session) return Error::Session;
     if (c.credit > 1 || (c.flags & ~uint8_t(15))) return Error::Fields;
-    if (c.kind != Type::Replace && c.kind != Type::Reserve && c.expected_revision) return Error::Fields;
+    if (c.kind != Type::Replace && c.kind != Type::TimedReplace && c.kind != Type::Reserve && c.expected_revision) return Error::Fields;
     if (c.kind != Type::Reserve && c.frozen_tick) return Error::Fields;
     if (c.kind != Type::Ack && c.kind != Type::Status && c.queue_revision) return Error::Fields;
-    if (c.kind == Type::Replace) {
+    if (c.kind != Type::TimedReplace && c.span_ticks) return Error::Fields;
+    if (c.kind == Type::TimedReplace) {
+        if (!c.span_ticks || c.span_ticks > kMaxTimedTicks || c.count > kMaxTimedSegments ||
+            c.device_us || c.committed_until || c.stored_until || c.credit || c.flags) return Error::Fields;
+        for (size_t i = 0; i < c.count; ++i) {
+            const auto& s = c.segments[i];
+            if ((s.flags & ~15u) || (s.flags & 3u) == 3 || s.t0_us >= s.t1_us ||
+                s.t0_us < -kMaxVertexOffsetUs || s.t1_us > kMaxVertexOffsetUs ||
+                s.x0 > 10000 || s.y0 > 10000 || s.x1 > 10000 || s.y1 > 10000) return Error::Fields;
+        }
+    } else if (c.kind == Type::Replace) {
         if (!c.count || c.count > kMaxKnots || c.device_us || c.committed_until || c.stored_until || c.credit || c.flags) return Error::Fields;
         for (size_t i = 0; i < c.count; ++i) {
             if (c.knots[i].mask & ~uint8_t(7)) return Error::Fields;
@@ -82,15 +102,24 @@ inline Error validate(const Command& c) {
 inline size_t encode(const Command& c, uint8_t* output, size_t capacity) {
     if (validate(c) != Error::None) return 0;
     std::array<uint8_t, kMaxRaw> raw{};
-    raw[0] = kVersion; raw[1] = uint8_t(c.kind);
+    raw[0] = c.kind == Type::TimedReplace ? kTimedVersion : kVersion; raw[1] = uint8_t(c.kind);
     writeLE(raw.data() + 2, c.session, 8); writeLE(raw.data() + 10, c.seq, 4);
     size_t size = 14;
-    if (c.kind == Type::Replace) {
+    if (c.kind == Type::Replace || c.kind == Type::TimedReplace) {
         writeLE(raw.data() + size, c.source_us, 4); size += 4;
         writeLE(raw.data() + size, c.start_tick, 4); size += 4;
         writeLE(raw.data() + size, c.expected_revision, 4); size += 4;
+        if (c.kind == Type::TimedReplace) raw[size++] = c.span_ticks;
         raw[size++] = c.count;
         for (size_t i = 0; i < c.count; ++i) {
+            if (c.kind == Type::TimedReplace) {
+                const auto& s = c.segments[i];
+                raw[size++] = s.flags;
+                writeLE(raw.data()+size, uint32_t(s.t0_us), 4); size += 4;
+                writeLE(raw.data()+size, uint32_t(s.t1_us), 4); size += 4;
+                for (auto v : {s.x0, s.y0, s.x1, s.y1}) { writeLE(raw.data()+size,v,2); size += 2; }
+                continue;
+            }
             raw[size++] = c.knots[i].mask;
             for (auto coordinate : c.knots[i].coords) { writeLE(raw.data() + size, coordinate, 2); size += 2; }
         }
@@ -135,10 +164,28 @@ inline Error decode(const uint8_t* encoded, size_t size, Command& result) {
     }
     if (used < 18) return Error::Length;
     if (crc32c(raw.data(), used - 4) != readLE(raw.data() + used - 4, 4)) return Error::Crc;
-    if (raw[0] != kVersion) return Error::Version;
+    if (raw[0] != (raw[1] == uint8_t(Type::TimedReplace) ? kTimedVersion : kVersion)) return Error::Version;
     Command c{};
     c.kind = Type(raw[1]); c.session = readLE(raw.data() + 2, 8); c.seq = uint32_t(readLE(raw.data() + 10, 4));
-    if (c.kind == Type::Replace) {
+    if (c.kind == Type::TimedReplace) {
+        if (used < 32) return Error::Length;
+        c.source_us = uint32_t(readLE(raw.data()+14,4));
+        c.start_tick = uint32_t(readLE(raw.data()+18,4));
+        c.expected_revision = uint32_t(readLE(raw.data()+22,4));
+        c.span_ticks = raw[26]; c.count = raw[27];
+        if (c.count > kMaxTimedSegments || used != 32 + 17 * size_t(c.count)) return Error::Length;
+        size_t at = 28;
+        auto read_i32 = [](const uint8_t* p) {
+            const auto v = readLE(p,4);
+            return int32_t(v < (uint64_t(1)<<31) ? int64_t(v) : int64_t(v)-(int64_t(1)<<32));
+        };
+        for (size_t i=0; i<c.count; ++i) {
+            auto& s=c.segments[i]; s.flags=raw[at++];
+            s.t0_us=read_i32(raw.data()+at); at+=4; s.t1_us=read_i32(raw.data()+at); at+=4;
+            s.x0=uint16_t(readLE(raw.data()+at,2)); at+=2; s.y0=uint16_t(readLE(raw.data()+at,2)); at+=2;
+            s.x1=uint16_t(readLE(raw.data()+at,2)); at+=2; s.y1=uint16_t(readLE(raw.data()+at,2)); at+=2;
+        }
+    } else if (c.kind == Type::Replace) {
         if (used < 31) return Error::Length;
         c.source_us = uint32_t(readLE(raw.data() + 14, 4)); c.start_tick = uint32_t(readLE(raw.data() + 18, 4)); c.expected_revision = uint32_t(readLE(raw.data() + 22, 4)); c.count = raw[26];
         if (!c.count || c.count > kMaxKnots || used != 31 + 13 * size_t(c.count)) return Error::Length;

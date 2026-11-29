@@ -25,6 +25,45 @@ to test a refactor. `--help` on each entrypoint describes its existing flags.
 | Corpus preview/progress | Supported | `scripts/train_dashboard.py` |
 | Pi/Pico UART inventory | Read-only preparation; no port opens/settings changes | `scripts/ops/pico_pi_preflight.py` ([bench guide](PI_PICO_BENCH.md)) |
 
+## Replay a timed Model 1 prediction from human footage
+
+Export the validation-selected timed checkpoint over the human recording manifest.
+Use that same manifest and its original source split for the replay. Source times
+are integer microseconds on the original video's native presentation clock.
+
+```bash
+python scripts/model1/timed_teacher.py export --recordings "$recordings" --checkpoint "$best" --out "$predictions"
+jq -r '.sequences[] | select(.source_class=="varied_play") | .sequence_id' "$plan"
+jq '.contacts | to_entries[] | [.key,.value.track,.value.down_us,.value.up_us]' "$predictions/$recording.timed-contacts.json"
+args=(--plan "$plan" --recordings "$recordings" --export "$predictions/raw.json"
+      --sequence "$slot" --source "$recording" --from-us "$first_us" --to-us "$end_us")
+python scripts/ops/plan_timed_teacher_replay.py "${args[@]}" --write-review "$review"
+```
+
+Watch the selected contacts in the original video. Enter `index` or `middle` in
+each board contact's `role` if known. Spin has its own fixed coordinate and
+track. Set `geometry_status` to `as_proposed` only for contacts whose paths and
+boundaries you accept. A reviewed-only plan requires these checks and known
+board finger assignments. For an exploratory plan, omitting `--review` keeps
+the two predicted board slots distinct and their anatomy unknown.
+
+```bash
+python scripts/ops/plan_timed_teacher_replay.py "${args[@]}" --review "$review" --variation exact --out "$new_plan"
+```
+
+The command replaces one varied human sequence. The other human and procedural
+sequences, calibration bands and collection duration retain their original
+schedule. `--variation mild` and `--variation broad` use the existing human
+perturbations. The planner checks the compacted path against the held prediction
+at every 2 ms USB report time and records the maximum normalized Euclidean error
+and press/lift rounding per contact. The default position bound is 0.002 and can
+be tightened with `--max-xy-error`. Inputs outside the protected geometry,
+contact-profile, packet-capacity or fidelity limits fail planning.
+
+Point the appropriate finite campaign row at the new plan. Predicted contacts
+provide the proposed motion. Training labels come from successful USB completions
+with the usual independent native-video alignment and admission checks.
+
 ## Offline verification
 
 ```bash
@@ -279,3 +318,66 @@ three native measurements per region. The loader checks the source/frame identit
 independence and finite errors. Without evidence, output is inspection-only: no
 clips pass admission. Keep the native measurements and their extraction method in
 the run evidence folder. Empirical errors are not a guarantee for unseen motion.
+
+## Time a Workshop Pico recording from the phone’s display timing log
+
+XR2 hosts the Pico through the USB port on its Lightning adapter. Charger power enters the adapter’s Lightning socket. The training Mac connects by USB to the Raspberry Pi Debug Probe. Its UART leads carry commands and clock replies between the Mac and the Pico, and its SWD leads provide board diagnostics. The Pico sends touch reports to XR2 over the adapter. The Mac records XR2 over paired Wi-Fi. Seeing the Debug Probe on the Mac confirms only the first USB link. A disarmed clock reply confirms that the Pico itself is answering.
+
+The camera-free route runs the ordinary signed marker helper, native recording and a bounded Apple Instruments recording of display events. In the first admitted Pico run it connected 2,694 actual game presentations to the native movie and qualified three disjoint training episodes. Keep a complete rolling WDA control on the collection Mac for the preflight. Each Pico recording supplies its own display timing and touch anchors. [Physical measurements](../research/experiments/XR2-FRAME-GENERATIONS-20261128.md)
+
+For one bounded smoke, add these arguments to the existing timed campaign command.
+
+```bash
+--max-captures 1 --touch-anchors --marker-helper "$HELPER_BUNDLE" \
+--display-cadence-qualification "$ROLLING_WORKSHOP_DIAGNOSTIC"
+```
+
+To reproduce a rolling control's measured frame range and error from its original files, run the diagnostic offline.
+
+```bash
+PYTHONPATH=src:scripts/ops python scripts/ops/probe_xr2_frame_witness.py \
+  --analyze-only --method rolling-reentry --out "$ROLLING_WORKSHOP_DIAGNOSTIC"
+```
+
+The collector records a single WDA push in the prelude. When the rolling game resumes, distinctive pauses in its display refreshes can identify exactly which native images were on screen. The 42-second plan preserves the five human-derived sequences, five random sequences and their finger assignments. Only Pico reports from the planned training intervals supply labels. The export checks each recording's own game images, display events, same-boot UIKit anchors and USB receipts. Campaign registration requires separate 120-, 300- and 600-frame episodes from the first admitted recording.
+
+Start the bounded transaction with a fresh instance of the GUI launcher in the training Mac’s existing desktop session. This gave the sender enough time to replenish the Pico queue before its 100 ms watchdog expired. [Rig launcher](../scripts/ops/gui_run/README.md)
+
+The timed player needs the tested Pico firmware. After installing it, wait for XR2 to identify the Pico USB accessory and check eight advancing board-clock replies on the same boot before the neutral-report test. Finish the booking by restoring and verifying the saved firmware. The campaign command itself operates the recorder and player.
+
+After capture, set `CAMPAIGN_OUT` to the original campaign directory, `CAMPAIGN_MANIFEST` to its input manifest and `EVIDENCE_ROOT` to the directory containing the four signed-helper receiver runs. Rebuild the timed labels from the first recording and register its episodes offline.
+
+```bash
+export PYTHONPATH=src:scripts/ops
+python -m xr2_timed_paths.export_game_labels "$CAMPAIGN_OUT/reviewed-train-044" \
+  --receiver "$EVIDENCE_ROOT/receiver-01" --receiver "$EVIDENCE_ROOT/receiver-02" \
+  --receiver "$EVIDENCE_ROOT/receiver-order-01" --receiver "$EVIDENCE_ROOT/receiver-reviewed-motion-02" &&
+python scripts/ops/run_timed_pico_campaign.py --manifest "$CAMPAIGN_MANIFEST" \
+  --out "$CAMPAIGN_OUT" --admission-only
+```
+
+A successful registration writes `reviewed-train-044/admission.json` with the three episode ranges. Its Model 1 loader input is `reviewed-train-044/admitted-bundle/bundle.json`. Copy the complete admitted bundle to use the same bytes on another machine. To reproduce admission from raw evidence on that machine, run both commands there. On the first Pico recording, the laptop and training Mac recovered identical training targets, frame times and episodes. Rounding in the clock fit and differences in the decoded RGB arrays gave the two bundles different digests.
+
+## Time a stock Pico recording with ReplayKit
+
+First run the separate moving Workshop diagnostic with the same signed extension and a simultaneous native recording. Keep the diagnostic folder on the collection Mac with its raw packets, original movie, marker log and acknowledged push. The normal collector replays those original observations before starting. Each new stock recording then supplies its own evidence. [Diagnostic setup](../scripts/ops/xr2_timed_paths/replaykit/README.md)
+
+For a single timed capture or bounded campaign, add the following options to the existing command.
+
+```bash
+--touch-anchors --marker-helper "$HELPER_BUNDLE" \
+--replaykit-config "$STAGE/Witness/WitnessConfig.plist" \
+--replaykit-qualification "$MOVING_DIAGNOSTIC" --in-app-picker
+```
+
+After the opening touch anchors and disarmed Pico clock check, the collector opens the system picker. With the verified XR2 sheet saved locally, pass `--start-broadcast "$VERIFIED_SHEET_PNG"` to tap **Start Broadcast** and verify the extension’s reply. Manual start is available at `waiting-for-operator-broadcast`. The default consent wait is 90 seconds. Omit `--in-app-picker` to use Control Center. The one-minute source limit starts at actual broadcast launch. The 52-second gesture plan and closing marker must fit within both recording budgets. On the board’s confirmed disarm, the collector captures the closing marker and requests the native stop before serializing USB receipts.
+
+If the recording clocks leave too little time for the default 52-second plan, prepare an optional 42-second copy offline. The input must be an existing 50:50 plan with five complete sequences in each training block.
+
+```bash
+PYTHONPATH=src python scripts/ops/compact_timed_pico_plan.py --plan "$original_plan" --out "$new_plan"
+```
+
+Use the new plan path in a separate finite campaign row. The converter moves whole sequences on the 2 ms Pico report grid, keeps the 18 calibration sweeps and checks for disjoint nominal windows of 600, 300 and 120 frames. Physical admission still depends on the recorded clocks, frames and receipts.
+
+Run the ordinary `xr2_timed_paths.export_game_labels` command with the calibrated receiver folders. It rechecks the source and native marker fits and matches uniquely identifiable adjacent game frames. It reports each clock difference, observed frame rates and supported native spans. An observed disagreement above the timing limit rejects the recording. A missing packet or missed refresh removes the affected span. Packing repeats the calculations from each stock recording’s original files. The existing contact, timing and path limits still apply. Physical ReplayKit/native coexistence and admission on a complete 52-second XR2 stock run require measurement.

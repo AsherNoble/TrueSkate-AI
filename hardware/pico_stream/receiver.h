@@ -3,6 +3,7 @@
 #pragma once
 #include "executor.h"
 #include "protocol.h"
+#include "timed_path.h"
 
 namespace pico_stream {
 struct ReceiverConfig {
@@ -23,7 +24,7 @@ class StreamReceiver {
         !executor_.arm(session,now)) return false;
     parser_ = Receiver{}; origin_ = timeline_origin_us; began_ = now;
     have_last_ = false; replies_ = {}; reply_head_=reply_count_=0;
-    stored_tick_ = 0;
+    stored_tick_ = 0; have_motion_ = false;
     return true;
   }
 
@@ -129,7 +130,7 @@ class StreamReceiver {
   void accept(const Command& c,std::uint64_t now) {
     if (c.session!=executor_.session()) return; // old session cannot cancel/rearm
     if (c.kind==Type::Cancel) { executor_.cancel(c.session,now); status(c.seq,now,true); return; }
-    if (c.kind!=Type::Replace && c.kind!=Type::Reserve) {
+    if (c.kind!=Type::Replace && c.kind!=Type::TimedReplace && c.kind!=Type::Reserve) {
       executor_.cancel(c.session,now); status(c.seq,now,false); return;
     }
     if (!executor_.armed()) { status(c.seq,now,false); return; }
@@ -147,29 +148,46 @@ class StreamReceiver {
     bool ok=false;
     if (c.kind==Type::Reserve) {
       std::uint64_t F=0;
-      Reservation reservation;
       if (slot_us(c.frozen_tick,F) && F>=now && F-now<=config_.max_horizon_us)
-        ok=executor_.freeze_before(c.session,c.expected_revision,F,now,reservation);
+        ok=executor_.freeze_before(c.session,c.expected_revision,F,now);
     } else {
       // Session age restriction makes source32 unambiguous across one wrap.
       const auto age=std::uint32_t(std::uint32_t(now)-c.source_us);
       if (std::uint64_t(age)>now) { status(c.seq,now,false); return; }
       const auto source=now-age;
-      std::array<Action,kMaxKnots> actions{};
-      bool valid=std::uint64_t(c.start_tick)+c.count<=std::numeric_limits<std::uint32_t>::max();
-      for (std::size_t i=0;i<c.count;++i) {
-        auto& a=actions[i];
-        if (!slot_us(std::uint64_t(c.start_tick)+i,a.timestamp_us) ||
-            a.timestamp_us<now || a.timestamp_us-now>config_.max_horizon_us) { valid=false; break; }
-        for (std::size_t finger=0;finger<kContacts;++finger)
-          a.contacts[finger]=Contact{bool(c.knots[i].mask&(1<<finger)),
-                                     c.knots[i].coords[2*finger],c.knots[i].coords[2*finger+1]};
+      if (have_motion_ && c.kind!=motion_kind_) {
+        // Each session has one interpretation of stored coverage and continuity.
+        last_=c; have_last_=true; last_reply_=status(c.seq,now,false); return;
       }
-      if (valid && c.count) {
-        ok=executor_.replace_suffix(c.session,c.expected_revision,actions[0].timestamp_us,
-                                    actions.data(),c.count,now,source);
-        if (ok) stored_tick_=c.start_tick+c.count; // exclusive, no wrap inside session
+      if (c.kind == Type::TimedReplace) {
+        const uint64_t final_tick = uint64_t(c.start_tick) + c.span_ticks;
+        uint64_t begin=0, end=0;
+        std::size_t count=0;
+        State predecessor{};
+        if ((!have_motion_ || c.start_tick<=stored_tick_) && final_tick <= UINT32_MAX && slot_us(c.start_tick,begin) && slot_us(final_tick,end) &&
+            begin >= now && end-now <= config_.max_horizon_us &&
+            render_window(c,begin,end,timed_actions_,count,&predecessor)) {
+          ok = executor_.replace_suffix(c.session,c.expected_revision,begin,timed_actions_.data(),count,now,source,&predecessor);
+          if (ok) stored_tick_=uint32_t(final_tick);
+        }
+      } else {
+        std::array<Action,kMaxKnots> actions{};
+        bool valid=std::uint64_t(c.start_tick)+c.count<=std::numeric_limits<std::uint32_t>::max();
+        for (std::size_t i=0;i<c.count;++i) {
+          auto& a=actions[i];
+          if (!slot_us(std::uint64_t(c.start_tick)+i,a.timestamp_us) ||
+              a.timestamp_us<now || a.timestamp_us-now>config_.max_horizon_us) { valid=false; break; }
+          for (std::size_t finger=0;finger<kContacts;++finger)
+            a.contacts[finger]=Contact{bool(c.knots[i].mask&(1<<finger)),
+                                       c.knots[i].coords[2*finger],c.knots[i].coords[2*finger+1]};
+        }
+        if (valid && c.count) {
+          ok=executor_.replace_suffix(c.session,c.expected_revision,actions[0].timestamp_us,
+                                      actions.data(),c.count,now,source);
+          if (ok) stored_tick_=c.start_tick+c.count; // exclusive, no wrap inside session
+        }
       }
+      if (ok) { have_motion_=true; motion_kind_=c.kind; }
     }
     last_=c; have_last_=true; last_reply_=status(c.seq,now,ok);
   }
@@ -177,10 +195,13 @@ class StreamReceiver {
   Executor& executor_;
   ReceiverConfig config_;
   Receiver parser_{};
+  std::array<Action,kMaxWindowSlots> timed_actions_{}; // keep the bound off the board stack
   std::uint64_t origin_=0,began_=0;
   Command last_{},last_reply_{};
   bool have_last_=false;
   std::uint32_t stored_tick_=0;
+  bool have_motion_=false;
+  Type motion_kind_=Type::Replace;
   std::array<Command,4> replies_{};
   std::size_t reply_head_=0,reply_count_=0;
 };
