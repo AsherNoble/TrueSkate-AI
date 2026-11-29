@@ -5,6 +5,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -181,6 +182,25 @@ def _verify_capture(folder):
     return verify_export(folder)
 
 
+def _saved_native_clock(folder):
+    """Use the strict export decoder's integer timeline to size a later RGB decode."""
+    path=folder/"native-clock.json"
+    if not path.exists():
+        return None  # Legacy exports still require the historical count pass.
+    clock=json.loads(path.read_text())
+    ticks=clock["pts"]
+    scale=Fraction(clock["time_base"])
+    size=tuple(clock[k] for k in ("width","height"))
+    if (scale<=0 or len(ticks)<2 or any(type(t) is not int for t in ticks)
+            or any(a>=b for a,b in zip(ticks,ticks[1:]))
+            or any(type(n) is not int or n<=0 for n in size)):
+        raise ValueError("invalid saved strict native timeline")
+    times=[float(t*scale) for t in ticks]
+    if json.loads((folder/"native_pts.json").read_text())!=times:
+        raise ValueError("saved native PTS disagree with strict decoder clock")
+    return ticks,scale,size
+
+
 def pack(sources_manifest,out):
     """Decode each native frame with its own PTS, validate and atomically publish."""
     import cv2
@@ -218,19 +238,34 @@ def pack(sources_manifest,out):
                 raise ValueError("capture folder does not own the clock evidence and labels")
             _verify_capture(clock.parent)
             folder=dest/name;folder.mkdir()
-            # Bounded one-minute captures can be streamed into a fixed-size array
-            # after counting original PTS. A second decode verifies every one.
-            times=np.array([t for t,_ in native_frames(video)])
+            # Current export already performed a full strict native decode. In
+            # the RGB pass independently match *every* frame's rational timestamp
+            # and size to it, and retain the PyAV PTS as before. Legacy exports
+            # without that timeline keep the original two-decoder-pass check.
+            native_clock=_saved_native_clock(clock.parent)
+            if native_clock is None:
+                times=np.array([t for t,_ in native_frames(video)])
+            else:
+                ticks,scale,size=native_clock
+                times=np.empty(len(ticks),dtype=float)
             frames=np.lib.format.open_memmap(folder/"frames.npy",mode="w+",dtype=np.uint8,
                                             shape=(len(times),*FRAME_SHAPE))
             count=0
             for i,(t,f) in enumerate(native_frames(video)):
-                if i>=len(times) or t!=times[i]:
-                    raise ValueError("native decoder PTS changed on second pass")
+                if i>=len(times):
+                    raise ValueError("native decode exceeds expected frame count")
+                if native_clock is None:
+                    if t!=times[i]:
+                        raise ValueError("native decoder PTS changed on second pass")
+                else:
+                    if (f.pts is None or f.time_base is None or f.pts*f.time_base!=ticks[i]*scale
+                            or (f.width,f.height)!=size):
+                        raise ValueError("native decoder PTS or size disagrees with strict export clock")
+                    times[i]=t
                 frames[i]=cv2.resize(f.to_ndarray(format="rgb24"),FRAME_SHAPE[1::-1],interpolation=cv2.INTER_AREA)
                 count+=1
             if count!=len(frames):
-                raise ValueError("incomplete second native decode")
+                raise ValueError("incomplete native decode")
             frames.flush();del frames
             np.save(folder/"pts.npy",times)
             (folder/"labels.json").write_bytes(labels.read_bytes())

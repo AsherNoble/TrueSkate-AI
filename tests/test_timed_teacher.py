@@ -151,6 +151,40 @@ def test_native_pack_binds_three_inputs_and_rejects_failed_clock(tmp_path,monkey
     monkeypatch.setattr("trueskate_ai.model1.timed_dataset._verify_capture",verified.append)
     assert pack(sm,dest)==load_bundle(dest/"bundle.json")[0]
     assert verified==[tmp_path]
+    # The current recorder already fully decodes a strict rational clock.
+    # Packing must consume every RGB frame once and compare it to that clock.
+    from trueskate_ai.collection import native_video
+    native=native_video.native_frames
+    frames=list(native(video))
+    first=frames[0][1]
+    native_clock=dict(width=first.width,height=first.height,time_base=str(first.time_base),
+                      pts=[f.pts for _,f in frames])
+    del frames
+    native_path=tmp_path/"native-clock.json"
+    native_path.write_text(json.dumps(native_clock))
+    from fractions import Fraction
+    def write_pts():
+        (tmp_path/"native_pts.json").write_text(json.dumps([
+            float(t*Fraction(native_clock["time_base"])) for t in native_clock["pts"]]))
+    write_pts()
+    passes=[]
+    def counted(path):
+        passes.append(path)
+        yield from native(path)
+    monkeypatch.setattr(native_video,"native_frames",counted)
+    second=tmp_path/"strict"
+    assert pack(sm,second)==load_bundle(second/"bundle.json")[0]
+    assert passes==[video]
+    for name in ("frames.npy","pts.npy","labels.json"):
+        assert (second/"unit"/name).read_bytes()==(dest/"unit"/name).read_bytes()
+    native_clock["pts"][50]+=1
+    native_path.write_text(json.dumps(native_clock))
+    with pytest.raises(ValueError,match="saved native PTS disagree"):
+        pack(sm,tmp_path/"mismatch-pts")
+    write_pts()  # Even internally consistent sidecars must match the actual decoded video.
+    with pytest.raises(ValueError,match="strict export clock"):
+        pack(sm,tmp_path/"mismatch-video")
+    assert not (tmp_path/"mismatch-video").exists()
     proof["status"]="failed";cp.write_text(json.dumps(proof))
     lab["source"]["clock_evidence_sha256"]=sha(cp)
     lp.write_text(json.dumps(lab))
