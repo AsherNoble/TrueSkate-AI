@@ -522,3 +522,40 @@ def test_repeated_short_ties_favor_mixed_lengths(monkeypatch):
     monkeypatch.setattr(timed_dataset,'oracle_episode',lambda t,lab,a,n:(a,n) in valid)
     chosen=timed_dataset.select_episode_options(np.arange(700)/60,labels(),repeat_short_options(2))
     assert {n for _,n in chosen}=={120,300} and len(chosen)==2
+
+
+def test_continuous_dense_selection_counts_only_oracle_valid_nonoverlapping_clips(monkeypatch):
+    from trueskate_ai.model1 import timed_dataset
+    import sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+    from run_timed_pico_campaign import choose_episodes
+    valid={(0,600),(600,300),*((900+i*120,120) for i in range(10))}
+    calls=[]
+    def admissible(t,lab,a,n):
+        calls.append((a,n));return (a,n) in valid
+    monkeypatch.setattr(timed_dataset,'oracle_episode',admissible)
+    pts=np.arange(2400)/60
+    chosen=choose_episodes(pts,labels(),smoke=False,remaining=20,clips_per_recording=12,repeat_short_windows=True)
+    assert len(chosen)==12 and {n for _,n in chosen}=={120,300,600}
+    assert all(a+n<=b for (a,n),(b,_) in zip(chosen,chosen[1:]))
+    assert len(calls)==len(set(calls))
+    chosen=choose_episodes(pts,labels(),smoke=False,remaining=3,clips_per_recording=12,repeat_short_windows=True)
+    assert len(chosen)==3 and {n for _,n in chosen}=={120,300,600}
+    # In a different movie the high count takes precedence over one long.
+    valid={(i*120,120) for i in range(12)}|{(0,600)}
+    chosen=choose_episodes(pts,labels(),smoke=False,clips_per_recording=12,repeat_short_windows=True)
+    assert len(chosen)==12 and {n for _,n in chosen}=={120}
+
+
+def test_continuous_high_cap_is_bound_to_new_source_profile(tmp_path):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+    from run_timed_pico_campaign import recording_clip_cap,CONTINUOUS_PROFILE
+    state=dict(clips_per_recording=4,continuous_clips_per_recording=12)
+    old=tmp_path/'old.json';old.write_text('{}')
+    new=tmp_path/'new.json';new.write_text(json.dumps(dict(timing_profile=CONTINUOUS_PROFILE)))
+    assert recording_clip_cap(state,dict(plan=str(old)))==4
+    assert recording_clip_cap(state,dict(plan=str(new)))==12
+    assert recording_clip_cap(dict(clips_per_recording=4),dict(plan=str(new)))==4

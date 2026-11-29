@@ -80,7 +80,9 @@ def campaign_progress(manifest,root,expected):
         if clock['status']!='passed' or clock['video_sha256']!=receipt['video_sha256']:
             raise ValueError('campaign admission has no positive independent clock: '+rid)
         episodes=receipt['episodes']
-        if (not 1<=len(episodes)<=4 or any(type(a) is not int or a<0 or n not in (120,300,600) for a,n in episodes)
+        from run_timed_pico_campaign import recording_clip_cap
+        cap=recording_clip_cap(state,row) if state.get('continuous_clips_per_recording') is not None else 4
+        if (not 1<=len(episodes)<=cap or any(type(a) is not int or a<0 or n not in (120,300,600) for a,n in episodes)
                 or any(a+n>b for (a,n),(b,_) in zip(episodes,episodes[1:]))):
             raise ValueError('campaign admission has invalid native episode spans: '+rid)
         if not bulk:smoke|=len(episodes)==3 and {n for _,n in episodes}=={120,300,600}

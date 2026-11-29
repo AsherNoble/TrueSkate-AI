@@ -91,11 +91,45 @@ def repeat_short_options(limit):
     return options
 
 
+CONTINUOUS_PROFILE='compact-42s-continuous-stock-v1'
+CONTINUOUS_CLIP_CAPS=tuple(range(8,13))
+
+
+def dense_episode_options(limit, native_frames):
+    """Maximize genuine disjoint count, then prefer mixed native lengths.
+
+    The oracle still checks every candidate window; this orders quota
+    multisets only and never changes episode labels or time bounds.
+    """
+    for count in range(limit,0,-1):
+        possibilities=[]
+        # At most one long lesson per movie is sufficient for diversity,
+        # and prevents a few recordings from using up all long clips.
+        for long in (0,1):
+            for medium in range(count-long+1):
+                short=count-long-medium
+                if short<0:continue
+                quota={n:k for n,k in ((600,long),(300,medium),(120,short)) if k}
+                if sum(n*k for n,k in quota.items())<=native_frames:
+                    possibilities.append(quota)
+        possibilities.sort(key=lambda q:(-len(q),-int(600 in q),-sum(n*k for n,k in q.items())))
+        yield from possibilities
+
+
+def recording_clip_cap(state,entry):
+    base=state.get('clips_per_recording',3)
+    continuous=state.get('continuous_clips_per_recording')
+    if continuous is None:return base
+    if continuous not in CONTINUOUS_CLIP_CAPS:raise ValueError('invalid explicit continuous clip cap')
+    source=load(Path(entry['plan']))
+    return continuous if source.get('timing_profile')==CONTINUOUS_PROFILE else base
+
+
 def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repeat_short_windows=False):
     from itertools import combinations
     from trueskate_ai.model1.timed_dataset import select_episodes
-    if clips_per_recording not in (3,4):
-        raise ValueError('expected three or four clips per recording')
+    if clips_per_recording not in (3,4,*CONTINUOUS_CLIP_CAPS):
+        raise ValueError('expected explicit historical or continuous clip cap')
     if smoke:
         try:
             return select_episodes(pts,labels,{600:1,300:1,120:1})
@@ -104,6 +138,10 @@ def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repe
                 raise InsufficientSmokeCoverage(str(exc)) from exc
             raise
     limit=min(clips_per_recording,remaining if remaining is not None else clips_per_recording)
+    if clips_per_recording in CONTINUOUS_CLIP_CAPS:
+        if not repeat_short_windows:raise ValueError('continuous clip cap requires dense nonoverlapping selection')
+        from trueskate_ai.model1.timed_dataset import select_episode_options
+        return select_episode_options(pts,labels,dense_episode_options(limit,len(pts)))
     if repeat_short_windows:
         if clips_per_recording!=4:raise ValueError('repeated short windows require explicit four-clip cap')
         from trueskate_ai.model1.timed_dataset import select_episode_options
@@ -136,6 +174,8 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
             raise ValueError('cadence compact timing source differs from the campaign')
     if load(out/'plan.json') != expected_plan:
         raise ValueError('saved plan differs from campaign source')
+    if clips_per_recording in CONTINUOUS_CLIP_CAPS and (not cadence or expected_plan.get('timing_profile')!=CONTINUOUS_PROFILE):
+        raise ValueError('higher clip cap is only for explicit continuous stock source')
     scene = load(out/'scene.json')
     board_key = 'skateboard' if 'skateboard' in entry else 'deck'
     expected_board = condition(entry)[board_key]
@@ -357,6 +397,16 @@ def run(args):
     if requested_clips is not None and requested_clips!=clips_per_recording:
         raise ValueError('cannot alter an established per-recording cap on resume')
     state['clips_per_recording']=clips_per_recording
+    requested_continuous=getattr(args,'continuous_clips_per_recording',None)
+    continuous=state.get('continuous_clips_per_recording',requested_continuous)
+    if requested_continuous is not None and requested_continuous!=continuous:
+        raise ValueError('cannot alter established prospective continuous clip cap')
+    if continuous is not None:
+        if continuous not in CONTINUOUS_CLIP_CAPS or not smoke_passed or not quota_targets:
+            raise ValueError('continuous clip cap needs already established exact smoke and explicit quotas')
+        if not any(load(Path(r['plan'])).get('timing_profile')==CONTINUOUS_PROFILE for r in rows):
+            raise ValueError('continuous clip cap needs explicit new continuous source plans')
+        state['continuous_clips_per_recording']=continuous
     selected_only=bool(state.get('selected_only_pack') or getattr(args,'selected_only_pack',False))
     if selected_only:state['selected_only_pack']=True
     frame_transform=getattr(args,'frame_transform',None) or state.get('frame_transform')
@@ -385,6 +435,7 @@ def run(args):
         smoke=not smoke_passed
         key = (entry['park'], entry['skateboard']) if 'skateboard' in entry else None
         remaining = quota_targets[key] - progress[key] if key else None
+        entry_cap=recording_clip_cap(state,entry)
         post_saved=post_reanalyses.get(rid)
         if post_saved:
             from reanalyze_withheld_pico_capture import validate_post_reanalysis
@@ -408,7 +459,7 @@ def run(args):
         def reserve_pending():
             # The first smoke never reaches this branch. Reserve all possible
             # later clips, not just the three historically distinct lengths.
-            row_cap=post_saved['max_eligible_clips'] if post_saved else clips_per_recording
+            row_cap=post_saved['max_eligible_clips'] if post_saved else entry_cap
             reserved=min(row_cap,remaining-sum(row['reserved_clips'] for row in pending))
             if reserved<=0:
                 raise RuntimeError('existing captures exceed the unadmitted quota reservation')
@@ -506,8 +557,8 @@ def run(args):
                 if pending_limit and ready is None and not smoke:
                     return reserve_pending()
                 return bool(ready is False and (receivers or pending_limit) and not smoke)
-            options={'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}
-            if repeat_short and not smoke:options['repeat_short_windows']=True
+            options={'clips_per_recording':entry_cap} if entry_cap!=3 else {}
+            if (repeat_short or entry_cap in CONTINUOUS_CLIP_CAPS) and not smoke:options['repeat_short_windows']=True
             if selected_only:options['selected_only_pack']=True
             if frame_transform:options['frame_transform']=frame_transform
             if key:
@@ -682,6 +733,8 @@ def main():
                    help='bounded fresh IDs for complete but inadequate initial recordings; never admit before a three-length smoke')
     p.add_argument('--clips-per-recording',type=int,choices=(3,4),
                    help='opt in to fourth 120-frame episode if independent coverage permits; smoke stays exactly three')
+    p.add_argument('--continuous-clips-per-recording',type=int,choices=CONTINUOUS_CLIP_CAPS,
+                   help='prospective explicit continuous-stock profile only; retains all historical four-clip admissions')
     p.add_argument('--frame-transform',choices=('full-rgb24-cv2-area-128x288-v1','pyav-area-rgb24-128x288-v1'),
                    help='explicit RGB packing transform for new immutable bundles')
     p.add_argument('--selected-only-pack','--selected-only',dest='selected_only_pack',action='store_true',help='store exact RGB only at admitted native episode indices; retain full original PTS')
