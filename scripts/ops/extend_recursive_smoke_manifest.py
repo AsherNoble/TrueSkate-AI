@@ -71,8 +71,9 @@ def source_identities(rows):
                     or not sequence.get('seed_family') or not sequence.get('video_sha256')):
                 raise ValueError('human source provenance or recursive split assignment is missing')
             keys=[('family',sequence['seed_family']),('video',sequence['video_sha256'])]
-            if sequence.get('source_collection') and sequence.get('source_recording'):
-                keys.append(('recording',sequence['source_collection'],sequence['source_recording']))
+            if not sequence.get('source_collection') or not sequence.get('source_recording'):
+                raise ValueError('recursive human collection/recording identity is missing')
+            keys.append(('recording',sequence['source_collection'],sequence['source_recording']))
             for key in keys:
                 if families.setdefault(key,split)!=split:
                     raise ValueError('human source leaks across campaign splits')
@@ -144,7 +145,7 @@ def first_attempted(root,manifest,rows,state):
     return max(attempt)+1
 
 
-def requested_rows(plans,rows_path,first):
+def requested_rows(plans,rows_path,first,*,minimum=2):
     if plans:
         proposals=[dict(id=path.stem,plan=str(path.resolve())) for path in plans]
         base=Path.cwd()
@@ -152,8 +153,8 @@ def requested_rows(plans,rows_path,first):
         payload=load(rows_path)
         proposals=payload['recordings'] if isinstance(payload,dict) else payload
         base=rows_path.resolve().parent
-    if not isinstance(proposals,list) or len(proposals)<2:
-        raise ValueError('at least two fresh asymmetric plan IDs are required')
+    if not isinstance(proposals,list) or len(proposals)<minimum:
+        raise ValueError(f'at least {minimum} fresh asymmetric plan IDs are required')
     out=[]
     for proposed in proposals:
         path=(base/proposed['plan']).resolve()
