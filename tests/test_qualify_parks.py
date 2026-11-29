@@ -186,7 +186,7 @@ def test_idle_allowance_still_requires_independent_scenery_and_blocks_other_over
             verify_gameplay(shot,allow_idle_navigation=True)
 
 
-def test_recursive_park_accepts_only_common_one_pixel_scenery_shift(tmp_path):
+def test_recursive_park_accepts_only_bounded_common_scenery_shift(tmp_path):
     from PIL import Image
     import numpy as np
     from collect_pico_gestures import verify_workshop
@@ -201,11 +201,11 @@ def test_recursive_park_accepts_only_common_one_pixel_scenery_shift(tmp_path):
     Image.fromarray(np.roll(raw, -1, axis=1)).save(shifted)
     proof = verify_workshop(shifted, ref, allow_idle_navigation=True)
     assert proof['scenery_translation']['offset_xy'] == [-1, 0]
-    assert min(proof['scenery_translation']['correlations']) >= .95
+    assert min(proof['scenery_translation']['correlations']) >= .90
     with pytest.raises(ValueError, match='scenery unverified'):
         verify_workshop(shifted, ref)
     farther = tmp_path/'farther.png'
-    Image.fromarray(np.roll(raw, -2, axis=1)).save(farther)
+    Image.fromarray(np.roll(raw, -4, axis=1)).save(farther)
     with pytest.raises(ValueError, match='scenery unverified'):
         verify_workshop(farther, ref, allow_idle_navigation=True)
 

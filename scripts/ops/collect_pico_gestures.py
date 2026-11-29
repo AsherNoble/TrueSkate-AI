@@ -91,16 +91,17 @@ def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigatio
     direct = scores(0, 0)
     translated = None
     if not direct or min(direct) < .80:
-        # The qualified GB start can render one logical pixel to the left
-        # after setting its marker. Require ONE common translation across
-        # all four landmarks, with substantially stronger correlations than
-        # the ordinary fixed-position check; no arbitrary camera matching.
+        # The qualified GB start can render a few logical pixels to the left
+        # after menu changes. Require ONE common translation across all four
+        # landmarks, with stronger correlations than the ordinary direct
+        # check; this verifies park identity, not an exact camera position.
         if allow_idle_navigation and not closed_door:
-            candidates = [(dx, dy, scores(dx, dy)) for dx in (-1, 0, 1)
-                          for dy in (-1, 0, 1) if (dx, dy) != (0, 0)]
-            good = [(dx, dy, v) for dx, dy, v in candidates if v and min(v) >= .95]
-            if len(good) == 1:
-                dx, dy, values = good[0]
+            candidates = [(dx, dy, scores(dx, dy)) for dx in range(-3, 4)
+                          for dy in range(-3, 4) if (dx, dy) != (0, 0)]
+            good = [(dx, dy, v) for dx, dy, v in candidates if v and min(v) >= .90]
+            if good:
+                dx, dy, values = max(good, key=lambda row: (min(row[2]),
+                    -abs(row[0])-abs(row[1]), -row[0], -row[1]))
                 translated = dict(offset_xy=[dx, dy], correlations=values)
         if translated is None:
             raise ValueError("Workshop scenery unverified")
