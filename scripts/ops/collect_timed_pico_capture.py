@@ -277,6 +277,40 @@ def reuse_receipt(selector, previous, proof, kind):
                 previous_selection_sha256=file_hash(previous/'scene-selection.json'))
 
 
+def settled_gameplay_receipt(selector, label, receipt, *, allow_hub_dismissal, verify=None):
+    """Dismiss a positively identified idle hub once, outside any recorder.
+
+    The fixed selector checks foreground, idle recorder and reservation before
+    its tap. A fresh strict gameplay frame is mandatory afterward; hub frames
+    themselves remain excluded, and other overlays never trigger a tap.
+    """
+    from trueskate_ai.collection import gameplay_filter as menu
+    verify=verify or verify_gameplay
+    shot=selector.out.parent/receipt['path']
+    try:
+        verify(shot)
+        return receipt,False
+    except ValueError:
+        if not allow_hub_dismissal or not shot.is_file():
+            raise
+        red,teal=menu.menu_bar_score(shot)
+        if (menu.hub_nav_score(shot)[0]<4 or
+                (red>menu.RED_THRESH and teal>menu.TEAL_THRESH) or
+                menu.is_editor_frame(shot) or menu.is_bolt_modal_frame(shot)):
+            raise
+    # Fixed XR point outside the bottom navigation and protected controls.
+    selector.execute([['tap',350,750]])
+    for _ in range(6):
+        selector.sleep(.5)
+        receipt=selector.shot(label+'-after-hub-dismissal')
+        try:
+            verify(selector.out.parent/receipt['path'])
+        except ValueError:
+            continue
+        return receipt,True
+    raise ValueError('hub dismissal did not produce strict gameplay after one tap')
+
+
 def prepare_scene_selection(args, selector, qualification_sha256):
     """Reuse only the independently checked park/board within exclusive state.
 
@@ -285,13 +319,16 @@ def prepare_scene_selection(args, selector, qualification_sha256):
     the original independent scenery reference before taking a new grip image.
     A failed reset never changes the reference or its matching thresholds.
     """
-    reset_used=False
+    reset_used=hub_dismissed=False
     def checked_park(label,receipt=None):
-        nonlocal reset_used
+        nonlocal reset_used,hub_dismissed
         if selector.current()['park']!=args.park:
             raise ValueError('qualified park state differs before reset')
         if receipt is None:
             receipt=selector.shot(label)
+        receipt,dismissed=settled_gameplay_receipt(selector,label,receipt,
+            allow_hub_dismissal=not hub_dismissed)
+        hub_dismissed=hub_dismissed or dismissed
         def check(candidate,*,guard=False):
             shot=selector.out.parent/candidate['path']
             # Never tap reset from an unknown overlay. Post-reset transient

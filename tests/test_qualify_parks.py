@@ -66,3 +66,47 @@ def test_observer_failure_does_not_retry_recorder(tmp_path,monkeypatch):
     with pytest.raises(RuntimeError,match='observer failed'):
         q.observe_and_probe(args,None,None)
     assert len(attempts)==1
+
+
+def test_known_idle_hub_dismissed_once_before_scene_check(tmp_path,monkeypatch):
+    from PIL import Image
+    from trueskate_ai.collection.gameplay_filter import hub_nav_score
+    park=q.PARKS_TO_QUALIFY[0]
+    selector,actions=mock_selector(tmp_path,park)
+    selector.out.mkdir()
+    hub=Image.new('RGB',(414,896),(100,100,100))
+    hub.paste((15,15,15),(0,806,414,896))
+    for x in range(0,400,83):
+        hub.paste((180,180,180),(x+20,830,x+60,860))
+    hub.save(selector.out/'diagnostic-start.png')
+    assert hub_nav_score(selector.out/'diagnostic-start.png')[0]==5
+    Image.new('RGB',(414,896),(100,100,100)).save(selector.out/'diagnostic-start-after-hub-dismissal.png')
+    scenes=[]
+    def scene(path,reference,*,closed_door):
+        q.verify_gameplay(path)
+        scenes.append(path.name)
+        return {}
+    monkeypatch.setattr(q,'verify_workshop',scene)
+    q.select_start(selector,park,Path('ref'))
+    assert actions==[[['tap',350,750]]]
+    assert scenes==['diagnostic-start-after-hub-dismissal.png']
+
+
+@pytest.mark.parametrize('hazard',['replay','editor','bolt','persistent'])
+def test_only_hub_and_only_one_dismissal(tmp_path,monkeypatch,hazard):
+    from collect_timed_pico_capture import settled_gameplay_receipt
+    from trueskate_ai.collection import gameplay_filter as gf
+    park=q.PARKS_TO_QUALIFY[0]
+    selector,actions=mock_selector(tmp_path,park)
+    selector.out.mkdir()
+    (selector.out/'overlay.png').touch()
+    monkeypatch.setattr(gf,'hub_nav_score',lambda _: (4,()))
+    monkeypatch.setattr(gf,'menu_bar_score',lambda _: (.2,.2) if hazard=='replay' else (0.,0.))
+    monkeypatch.setattr(gf,'is_editor_frame',lambda _: hazard=='editor')
+    monkeypatch.setattr(gf,'is_bolt_modal_frame',lambda _: hazard=='bolt')
+    def reject(_):
+        raise ValueError('menu')
+    with pytest.raises(ValueError):
+        settled_gameplay_receipt(selector,'overlay',dict(path='selector/overlay.png'),
+                                 allow_hub_dismissal=True,verify=reject)
+    assert actions==([[['tap',350,750]]] if hazard=='persistent' else [])

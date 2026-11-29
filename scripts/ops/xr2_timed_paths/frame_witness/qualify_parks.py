@@ -16,7 +16,7 @@ import time
 
 import probe_xr2_frame_witness as motion_probe
 from collect_pico_gestures import verify_gameplay, verify_workshop
-from collect_timed_pico_capture import board_probe, file_hash, save
+from collect_timed_pico_capture import board_probe, file_hash, save, settled_gameplay_receipt
 from fixed_scene_selector import LEASE, Selector, qualified_profile
 from trueskate_ai.collection.skateboards import PARKS
 from xr2_timed_paths.run_comparison import connection
@@ -50,9 +50,10 @@ def select_start(selector, park, reference):
         selected=selector.verify_game('park',park)
     def checked(label, *, guard=False):
         receipt=selector.shot(label)
-        path=selector.out.parent/receipt['path']
         if guard:
-            verify_gameplay(path)
+            receipt,_=settled_gameplay_receipt(selector,label,receipt,
+                allow_hub_dismissal=True,verify=verify_gameplay)
+        path=selector.out.parent/receipt['path']
         try:
             proof=verify_workshop(path,reference,closed_door=False)
         except ValueError:
