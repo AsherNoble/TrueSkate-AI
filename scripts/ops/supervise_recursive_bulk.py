@@ -107,6 +107,9 @@ def campaign_progress(manifest,root,expected):
         from physical_profile_epoch import validate_epoch
         epoch=validate_epoch(manifest,root,state)
         epoch_failures=set(epoch['descriptor']['prior_failure_sha256'])
+    if state.get('software_predispatch_failures'):
+        from reclassify_idle_navigation_predispatch import validated_software_faults
+        epoch_failures.update(validated_software_faults(root,state))
     # Campaign may return zero after a deliberate hardware or smoke cap.
     # An outer wrapper must not start it repeatedly and bypass that decision.
     consecutive=0

@@ -439,6 +439,9 @@ def run(args):
         if quota_targets in (quotas(pilot_quotas()),quotas(targets('bulk'))) and any(
                 timed.physical_step(load(Path(row['plan'])),require_version=True)!=timed.STEP_US for row in rows):
             raise ValueError('5ms production collection requires explicit positive physical epoch migration')
+    if state.get('software_predispatch_failures'):
+        from reclassify_idle_navigation_predispatch import validated_software_faults
+        prior_epoch_failures.update(validated_software_faults(args.out,state))
     count=0
     consecutive_faults=0
     requested_retry_limit=getattr(args,'retry_clean_faults',0)

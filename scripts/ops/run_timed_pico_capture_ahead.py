@@ -194,6 +194,9 @@ def consecutive_fault_cap(root,rows,state):
     cap=state.get('retry_clean_faults')
     if not cap:return False
     old=set(state.get('physical_epoch',{}).get('descriptor',{}).get('prior_failure_sha256',{}))
+    if state.get('software_predispatch_failures'):
+        from reclassify_idle_navigation_predispatch import validated_software_faults
+        old.update(validated_software_faults(root,state))
     count=0
     for row in rows:
         rid=row['id']
