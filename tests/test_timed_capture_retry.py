@@ -130,3 +130,54 @@ def test_retry_recovery_fresh_idle_and_exact_scene_before_state_restore(tmp_path
     assert capture.load(state)==before
     assert recovery.prove_and_restore(args,folder,service,{})['status']=='clean-failed-capture'
     assert capture.load(state)==dict(before,ready=True)
+
+
+def test_optional_four_episodes_preserve_smoke_quota_and_fallback(monkeypatch):
+    from trueskate_ai.model1 import timed_dataset
+    called=[]
+    def select(pts,labels,quota):
+        called.append(quota)
+        if sum(quota.values())==4:
+            raise ValueError('cannot supply all requested lengths')
+        return [(0,l) for l in quota]
+    monkeypatch.setattr(timed_dataset,'select_episodes',select)
+    assert len(campaign.choose_episodes([],{},smoke=True,clips_per_recording=4))==3
+    assert called==[{600:1,300:1,120:1}]
+    called.clear()
+    assert len(campaign.choose_episodes([],{},smoke=False,remaining=5,clips_per_recording=4))==3
+    assert called==[{600:1,300:1,120:2},{600:1,300:1,120:1}]
+    called.clear()
+    assert len(campaign.choose_episodes([],{},smoke=False,remaining=2,clips_per_recording=4))==2
+    assert called==[{600:1,300:1}]
+
+
+def test_four_clip_pending_reserves_only_remaining_after_three_clip_smoke(tmp_path,monkeypatch):
+    out=tmp_path/'campaign'; (out/'r0').mkdir(parents=True)
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=0,clips=8)]))
+    rows=[dict(id=f'r{i}',park=PARK,skateboard=0,plan=f'{i}.json',park_reference='park.png') for i in range(4)]
+    capture.save(out/'r0'/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:None)
+    monkeypatch.setattr(campaign,'export_pending',lambda folder,*a:True if folder.name=='r0' else None)
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    attempted=[]
+    def execute(cmd,check):
+        folder=Path(cmd[cmd.index('--out')+1]); folder.mkdir()
+        attempted.append(folder.name)
+        capture.save(folder/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(campaign.subprocess,'run',execute)
+    def register(folder,entry,*,smoke,remaining,clips_per_recording):
+        assert smoke and remaining==8 and clips_per_recording==4
+        return dict(status='admitted',episodes=[1,2,3])
+    monkeypatch.setattr(campaign,'register',register)
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=10,admission_only=False,
+        clips_per_recording=4,pending_exports=4,phone_ip='phone',port='serial',tunnel_python='device-python',
+        selector_profile='profile',selector_qualification='report',selector_state='state',rig_owner='owner',
+        rsd=None,touch_anchors=False,frame_witnesses=False,marker_helper=None,
+        runner=None,cleanup_python=None,attachment_directory=None)
+    campaign.run(args)
+    state=capture.load(out/'campaign.json')
+    assert state['quota_progress'][0]['clips']==3
+    assert attempted==['r1','r2']
+    assert [r['reserved_clips'] for r in state['pending_exports']]==[4,1]

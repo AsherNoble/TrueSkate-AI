@@ -70,9 +70,31 @@ def read_campaign(manifest):
     return out
 
 
-def register(out, entry, *, smoke, remaining=None):
+def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3):
+    from itertools import combinations
+    from trueskate_ai.model1.timed_dataset import select_episodes
+    if clips_per_recording not in (3,4):
+        raise ValueError('expected three or four clips per recording')
+    if smoke:
+        return select_episodes(pts,labels,{600:1,300:1,120:1})
+    limit=min(clips_per_recording,remaining if remaining is not None else clips_per_recording)
+    options=[]
+    if limit==4:
+        options.append({600:1,300:1,120:2})
+    for size in range(min(3,limit),0,-1):
+        options.extend(dict.fromkeys(lengths,1) for lengths in combinations((600,300,120),size))
+    for option in options:
+        try:
+            return select_episodes(pts,labels,option)
+        except ValueError as exc:
+            if 'cannot supply all requested' not in str(exc) and 'too few native frames' not in str(exc):
+                raise
+    return []
+
+
+def register(out, entry, *, smoke, remaining=None, clips_per_recording=3):
     """Rebuild/check a one-recording actual bundle from its physical evidence."""
-    from trueskate_ai.model1.timed_dataset import load_bundle, pack, select_episodes
+    from trueskate_ai.model1.timed_dataset import load_bundle, pack
     capture = load(out/'capture.json')
     if capture.get('status') != 'captured':
         raise ValueError('acquisition did not finish successfully')
@@ -126,26 +148,11 @@ def register(out, entry, *, smoke, remaining=None):
         episodes=records[0][0]['episodes']
     else:
         pts = load(out/'native_pts.json')
-        if smoke:
-            episodes = select_episodes(pts,labels,{600:1,300:1,120:1})
-        else:
-            # A partial yield counts for subsequent recordings; sparse evidence for
-            # an individual session never relaxes the clip's admission checks.
-            from itertools import combinations
-            episodes = []
-            for size in range(min(3, remaining if remaining is not None else 3), 0, -1):
-                for lengths in combinations((600,300,120),size):
-                    try:
-                        episodes=select_episodes(pts,labels,dict.fromkeys(lengths,1))
-                    except ValueError as exc:
-                        if 'cannot supply all requested' not in str(exc) and 'too few native frames' not in str(exc):
-                            raise
-                        continue
-                    break
-                if episodes:
-                    break
-            if not episodes:
-                return dict(status='no admitted episodes',id=entry['id'])
+        # Every selected clip must pass the unchanged independent admission.
+        episodes=choose_episodes(pts,labels,smoke=smoke,remaining=remaining,
+                                 clips_per_recording=clips_per_recording)
+        if not episodes:
+            return dict(status='no admitted episodes',id=entry['id'])
         row=dict(id=entry['id'],group=entry['id'],split=capture['split'],park=entry['park'],
                  **{board_key: expected_board},video='native.mp4',receipts='receipts.json',
                  clock_evidence='clock-evidence.json',labels='labels.json',episodes=episodes)
@@ -153,7 +160,9 @@ def register(out, entry, *, smoke, remaining=None):
         digest = pack(out/'sources.json',bundle)
     if remaining is not None and len(episodes)>remaining:
         raise ValueError('admitted episodes exceed the remaining cell quota')
-    if smoke and {n for _,n in episodes}!={120,300,600}:
+    if len(episodes)>clips_per_recording:
+        raise ValueError('admitted episodes exceed the configured per-recording cap')
+    if smoke and (len(episodes)!=3 or {n for _,n in episodes}!={120,300,600}):
         raise ValueError('smoke must admit real native 120-, 300- and 600-frame episodes')
     result=dict(schema='pico-timed-capture-admission-v1',status='admitted',id=entry['id'],
                 video_sha256=proof['sha256'],receipts_sha256=receipts_hash,clock_evidence_sha256=clock_hash,
@@ -220,6 +229,12 @@ def run(args):
         save(ledger,state)
     failures=state.setdefault('capture_failures',{}) if retry_limit or 'capture_failures' in state else {}
     smoke_passed=False
+    requested_clips=getattr(args,'clips_per_recording',None)
+    clips_per_recording=state.get('clips_per_recording',requested_clips or 3)
+    if requested_clips is not None and requested_clips!=clips_per_recording:
+        raise ValueError('cannot alter an established per-recording cap on resume')
+    state['clips_per_recording']=clips_per_recording
+    save(ledger,state)
     last_capture=None
     receivers=getattr(args,'receiver',None)
     pending_limit=getattr(args,'pending_exports',0)
@@ -244,8 +259,9 @@ def run(args):
             return
 
         def reserve_pending():
-            # The ordinary register() can admit at most three disjoint lengths.
-            reserved=min(3,remaining-sum(row['reserved_clips'] for row in pending))
+            # The first smoke never reaches this branch. Reserve all possible
+            # later clips, not just the three historically distinct lengths.
+            reserved=min(clips_per_recording,remaining-sum(row['reserved_clips'] for row in pending))
             if reserved<=0:
                 raise RuntimeError('existing captures exceed the unadmitted quota reservation')
             result=dict(id=rid,park=key[0],skateboard=key[1],reserved_clips=reserved)
@@ -292,7 +308,10 @@ def run(args):
                 if pending_limit and ready is None and not smoke:
                     return reserve_pending()
                 return bool(ready is False and (receivers or pending_limit) and not smoke)
-            admission=register(folder,entry,smoke=smoke,remaining=remaining) if key else register(folder,entry,smoke=smoke)
+            options={'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}
+            if key:
+                options['remaining']=remaining
+            admission=register(folder,entry,smoke=smoke,**options)
             state['recordings'][rid]=admission['status']
             if smoke:
                 smoke_passed=(admission['status']=='admitted')
@@ -416,6 +435,8 @@ def main():
     p.add_argument('--receiver', action='append', type=Path, help='auto-export independent labels from this calibrated receiver (repeatable)')
     p.add_argument('--pending-exports',type=int,choices=range(1,5),default=0,metavar='1..4',
                    help='after admitted smoke, reserve bounded same-condition captures for an external CPU worker; never count pending clips')
+    p.add_argument('--clips-per-recording',type=int,choices=(3,4),
+                   help='opt in to fourth 120-frame episode if independent coverage permits; smoke stays exactly three')
     p.add_argument('--retry-clean-faults',type=int,choices=(2,3),default=0,
                    help='stop after this many consecutive failed acquisitions; retry only with fresh clean recorder/board/scene proof')
     p.add_argument('--admission-only',action='store_true',help='offline; never opens a connection')
