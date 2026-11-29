@@ -439,35 +439,28 @@ an attempted recording) advances the count. A completed block skips its unused
 plans. The first 50 have nine clips each for slots 0 and 1 and eight each for slots 2, 3, 4, and 6.
 The full campaign must explicitly supply its approved quotas.
 
-The menu-only selector uses the Mac's native Vision OCR and the observed XR2
-layout. Compile `scripts/ops/selector_ocr.swift` with `swiftc` on the rig. A
-private `xr2-selector-v1` profile includes `ocr_binary`, `nav_reference`,
-`play_reference`, `me_reference`, `customize_reference`,
-`current_location_reference`, `board_selected_reference`, `board_number_refs`
-(measured number-glyph crops), and a `parks` mapping of the five exact names
-to independently identified settled screenshots. `filter_refs` maps the
-installed and uninstalled filter states to their screenshots. Optional `park_cards` entries
-carry a measured title-image crop (`image`, `rect`) for faster visual search.
-All references are relative to
-the profile folder. The route first homes scrolling, then verifies the visible
-numbered card with measured black numeral and SELECT/EDIT/SELECTED
-control templates (OCR disambiguates similar numerals), or the named park
-with its PLAY triangle.
-If the camera view has moved, the park selector can independently re-open
-the homed list and match its explicit Current Location marker.
-Run `scripts/ops/timed_scene_selector.py --phone ... --profile ... --out ...
---owner ... --port ...` exclusively on the reserved rig; the output report
-requires every ordered pair and four combined checks. The operator approved
-`qualification: {"mode": "random-half-two-rest-one", "seed": 20261129}`
-for 91 required cases across 61 pairs; earlier additional passes are retained. Use
-`--report` to resume a prior successful report beside a new screenshot folder.
-The 15-minute RemotePairing tunnel lifetime requires short sessions (at most
-five cases by default); each session verifies its starting state again. The
-campaign accepts `--selector-profile`, `--selector-qualification`, and
-`--rig-owner` for new skateboard records. Selection artifacts are bound to
-capture receipts and labels. Historical `deck` records retain their old meaning.
-The bundle carries the catalogue snapshot for the reviewer and provenance;
-no skateboard metadata is included in the training tensors.
+The fixed-coordinate selector uses the calibrated XR2 portrait layout
+in `config/xr2_fixed_selector.json`. The board route homes ME vertically,
+swipes right six times to slot 00, then performs the recorded number of
+leftward swipes and taps the fixed SELECT position. The park route uses
+Show: All and ten downward swipes before its calibrated upward sequence.
+Neither route interprets screenshots. The profile is tied to the current
+menu order and viewport; do not assume it applies to another device.
+Before starting, manually verify the game, Show: All filter, selected
+skateboard and park, and ensure the list is within the calibrated range.
+Seed the exclusive state with `scripts/ops/fixed_scene_selector.py
+--profile ... --state ... --seed-park ... --seed-skateboard ...`.
+A known same-slot transition skips SELECT (which would open EDIT);
+interrupted input invalidates state. Re-seed after external manipulation.
+The bounded rig-local `scripts/ops/qualify_fixed_scene_selector.py` saves
+raw evidence for the 91 agreed directed cases and four combined checks.
+Only manually checked results count as passes; the earlier OCR selector's
+reports do not qualify the new routes. A partial park profile cannot
+authorize collection. The campaign accepts `--selector-profile`,
+`--selector-qualification`, `--selector-state`, and `--rig-owner`.
+Selection artifacts are bound to capture receipts and labels. Historical
+`deck` records retain their meaning. Skateboard metadata is not an input
+to the model.
 
 Menu qualification is distinct from gameplay/timing qualification. Collection
 stays paused until explicitly authorized; all existing recording and timing

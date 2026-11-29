@@ -452,21 +452,21 @@ def _run_capture(args, rsd, event, resources):
         http(base+'/wda/apps/activate',{'bundleId':GAME})
     selection = None
     if getattr(args, 'skateboard', None) is not None:
-        from timed_scene_selector import Selector, LEASE, qualified_profile, profile_digest
+        from fixed_scene_selector import Selector, LEASE, qualified_profile, profile_digest
         qualified_profile(args.selector_profile, args.selector_qualification)
         def selection_guard():
             if LEASE.read_text().strip() != args.rig_owner or args.pause_file.exists():
                 raise RuntimeError('collection reservation lost or paused')
         selection_guard()
         board_probe(args, 'menu-preflight')
-        selector = Selector(phone, args.selector_profile, out/'scene-selection', selection_guard, session=session)
+        selector = Selector(phone, args.selector_profile, out/'scene-selection', selection_guard, session=session, state=args.selector_state)
         selection = dict(profile_sha256=profile_digest(args.selector_profile),
                          qualification_sha256=file_hash(args.selector_qualification),
                          park=selector.select('park', args.park),
                          skateboard=selector.select('skateboard', args.skateboard))
         selection['park_retained'] = selector.verify_game('park', args.park)
         selection['skateboard_retained'] = selector.verify_game('skateboard', args.skateboard)
-        # A fresh, menu-verified grip reference follows natural wear and lighting.
+        # A fresh grip reference follows natural wear; the qualified fixed route supplies identity.
         args.skateboard_reference = out / selection['skateboard_retained']['path']
         save(out/'scene-selection.json', selection)
     verified = None
@@ -707,6 +707,7 @@ def main():
     parser.add_argument('--park-reference',type=Path)
     parser.add_argument('--selector-profile', type=Path)
     parser.add_argument('--selector-qualification', type=Path)
+    parser.add_argument('--selector-state', type=Path, help='operator-seeded exclusive fixed-selector state')
     parser.add_argument('--rig-owner')
     parser.add_argument('--skateboard', type=int, choices=SLOTS)
     parser.add_argument('--deck')
@@ -727,8 +728,8 @@ def main():
         parser.error('capture requires plan, port, park reference and paired optional deck name/reference')
     if (args.touch_anchors or args.frame_witnesses) and (args.recover or not args.marker_helper):
         parser.error('touch anchors and frame witnesses require a physical stock capture and --marker-helper')
-    if not args.recover and args.skateboard is not None and not all((args.selector_profile, args.selector_qualification, args.rig_owner)):
-        parser.error('skateboard capture requires a qualified selector and exclusive rig owner')
+    if not args.recover and args.skateboard is not None and not all((args.selector_profile, args.selector_qualification, args.selector_state, args.rig_owner)):
+        parser.error('skateboard capture requires a qualified fixed selector, seeded state and exclusive rig owner')
     if args.in_app_picker and not args.replaykit_config:
         parser.error('the in-app picker needs ReplayKit')
     if args.start_broadcast and not args.in_app_picker:

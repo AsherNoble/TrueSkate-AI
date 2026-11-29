@@ -222,11 +222,11 @@ def run(args):
                  '--phone-ip',args.phone_ip,'--port',args.port,'--tunnel-python',args.tunnel_python,
                  '--pause-file',str(args.out/'PAUSE')]
         if 'skateboard' in entry:
-            if not args.selector_profile or not args.selector_qualification or not args.rig_owner:
-                raise ValueError('new collection requires the qualified scene selector and rig owner')
-            from timed_scene_selector import qualified_profile
+            if not args.selector_profile or not args.selector_qualification or not args.selector_state or not args.rig_owner:
+                raise ValueError('new collection requires the qualified fixed selector, seeded state and rig owner')
+            from fixed_scene_selector import qualified_profile
             qualified_profile(args.selector_profile, args.selector_qualification)
-            command.extend(('--selector-profile',str(args.selector_profile),'--selector-qualification',str(args.selector_qualification),'--rig-owner',args.rig_owner))
+            command.extend(('--selector-profile',str(args.selector_profile),'--selector-qualification',str(args.selector_qualification),'--selector-state',str(args.selector_state),'--rig-owner',args.rig_owner))
             command.extend(('--skateboard',str(entry['skateboard'])))
         elif entry.get('deck'):
             command.extend(('--deck',entry['deck'],'--deck-reference',entry['deck_reference']))
@@ -258,6 +258,7 @@ def main():
     p.add_argument('--manifest',required=True,type=Path)
     p.add_argument('--selector-profile',type=Path)
     p.add_argument('--selector-qualification',type=Path)
+    p.add_argument('--selector-state',type=Path)
     p.add_argument('--rig-owner')
     p.add_argument('--out',required=True,type=Path)
     p.add_argument('--max-captures',default=1,type=int)
