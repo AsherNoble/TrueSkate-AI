@@ -116,6 +116,44 @@ Point the appropriate finite campaign row at the new plan. Predicted contacts
 provide the proposed motion. Training labels come from successful USB completions
 with the usual independent native-video alignment and admission checks.
 
+
+### Batch recursive round on additional original human movies
+
+First extract the used-source identities from the *admitted* v1 corpus, not
+from all planned captures. If training used the compact copy, supply its
+actual training bundle so predictions bind to that checkpoint's data identity.
+This portable report can be moved from the rig to the laptop.
+
+```bash
+python scripts/ops/recursive_teacher_replay.py used \
+    --coverage "$v1/coverage.json" --training-bundle "$compact/bundle.json" --out "$used"
+python scripts/ops/recursive_teacher_replay.py prepare \
+    --evidence-root "$evidence" --used "$used" --out "$human" --train 18 --validation 6
+python scripts/model1/timed_teacher.py export \
+    --recordings "$human" --checkpoint "$best" --out "$predictions"
+python scripts/ops/build_recursive_pico_plans.py --evidence-root "$evidence" --roles "$roles" \
+    --out "$fresh" --start-seed 10000 --pilot-counts 12 3 0 --bulk-counts 0 0 0
+python scripts/ops/recursive_teacher_replay.py propose \
+    --recordings "$human" --export "$predictions/raw.json" \
+    --templates "$fresh/index.json" --out "$v2plans"
+```
+
+Choose the starting seed outside all previous physical attempts. The additional
+movie manifest excludes previously admitted human source families and video
+digests, preserves original splits, prefers varied footage, and never uses
+test footage for adaptation. The batch proposer retains the 50:50 origin mix
+and replaces up to three varied human sequences per template with complete
+native-video prediction excerpts. It rejects infeasible geometry, overlapping
+third contacts, unsupported intervals, capacity or compact-plan failures. A
+prediction's board tracks are execution channels, not verified anatomical
+roles. Accordingly the proposal does not assert `reviewed_only` for the new
+contacts; untouched original sequences retain their verified role provenance.
+The output index and summary describe successful *proposals*, not admitted
+clips. A candidate still needs the ordinary fresh physical capture, independent
+clock evidence and measured USB labels. If all proposals fail, keep the report
+and improve the teacher or select more originals; do not substitute predictions
+as training labels.
+
 ## Offline verification
 
 ```bash
