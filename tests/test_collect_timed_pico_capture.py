@@ -304,6 +304,7 @@ def test_reuses_only_verified_same_condition_receipts_after_one_reset(tmp_path, 
     def park_check(shot,reference,**kw):
         if Path(shot).name.endswith('-start.png'):
             raise ValueError('moved camera')
+    monkeypatch.setattr(capture,'short_reset_press',lambda s:s.execute([['press',207,50,.05]]))
     monkeypatch.setattr(capture,'verify_gameplay',lambda *a:None)
     monkeypatch.setattr(capture,'verify_workshop',park_check)
     def check(shot,reference,park,deck_reference,deck,*,skateboard,skateboard_reference):
@@ -476,6 +477,7 @@ def test_full_fixed_route_permits_only_one_verified_reset_before_fresh_grip(tmp_
         def verify_game(self,kind,target):
             events.append('retained-'+kind)
             return self.shot('retained-'+kind)
+    monkeypatch.setattr(capture,'short_reset_press',lambda s:s.execute([['press',207,50,.05]]))
     monkeypatch.setattr(capture,'verify_gameplay',lambda *a:events.append('gameplay'))
     def park_check(shot,reference,**kw):
         assert reference==tmp_path/'park.png'
@@ -738,6 +740,7 @@ def test_failed_same_park_reset_reloads_via_one_qualified_alternate(tmp_path,mon
             events.append((kind,target))
             if kind=='park':self.current_park=target
             return dict(kind=kind,target=target,gameplay=self.shot('gameplay'))
+    monkeypatch.setattr(capture,'short_reset_press',lambda s:s.execute([['press',207,50,.05]]))
     monkeypatch.setattr(capture,'verify_gameplay',lambda *a,**kw:None)
     def park_scene(*a,**kw):
         if not reload_works or ('park',other) not in events:
@@ -759,3 +762,13 @@ def test_failed_same_park_reset_reloads_via_one_qualified_alternate(tmp_path,mon
     assert events.count(('park',other))==1
     assert events.count(('park',park))==2
     assert events.count([['press',207,50,.05]])==(1 if reload_works else 5)
+
+
+def test_explicit_short_reset_uses_owned_selector_idle_guard():
+    actions=[]
+    subject=SimpleNamespace(base='phone/session/owned',profile={'tap_wait':.5},
+        check_idle=lambda:actions.append('idle'),
+        request=lambda url,payload,timeout:actions.append((url,payload,timeout)),
+        sleep=lambda duration:actions.append(duration))
+    capture.short_reset_press(subject)
+    assert actions==['idle',('phone/session/owned/wda/touchAndHold',{'x':207,'y':50,'duration':.05},8),.5]

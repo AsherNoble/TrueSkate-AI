@@ -16,7 +16,7 @@ import time
 
 import probe_xr2_frame_witness as motion_probe
 from collect_pico_gestures import verify_gameplay, verify_workshop
-from collect_timed_pico_capture import board_probe, file_hash, save, settled_gameplay_receipt
+from collect_timed_pico_capture import board_probe, file_hash, save, settled_gameplay_receipt, short_reset_press
 from fixed_scene_selector import LEASE, Selector, qualified_profile
 from trueskate_ai.collection.skateboards import PARKS
 from xr2_timed_paths.run_comparison import connection
@@ -68,7 +68,7 @@ def select_start(selector, park, reference):
         # A fresh known game screenshot is mandatory before each press.
         guard=selector.shot(label+'-before-reset')
         verify_gameplay(selector.out.parent/guard['path'],**idle)
-        selector.execute([['press',207,50,.05]])
+        short_reset_press(selector)
         for _ in range(6):
             selector.sleep(.5)
             proof=checked(label+'-after-reset',guard=strict)

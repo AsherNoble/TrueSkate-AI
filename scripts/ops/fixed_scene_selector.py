@@ -146,9 +146,6 @@ class Selector:
             if a[0] == 'tap':
                 self.request(self.base+'/wda/tap', dict(x=a[1],y=a[2]), timeout=8)
                 self.sleep(self.profile['tap_wait'])
-            elif a[0] == 'press':
-                self.request(self.base+'/wda/touchAndHold',dict(x=a[1],y=a[2],duration=a[3]),timeout=8)
-                self.sleep(self.profile['tap_wait'])
             elif a[0] == 'drag':
                 self.request(self.base+'/wda/dragfromtoforduration',
                              dict(fromX=a[1],fromY=a[2],toX=a[3],toY=a[4],duration=a[5]), timeout=8)

@@ -27,7 +27,9 @@ def mock_selector(tmp_path,park):
     actions=[]
     selector=SimpleNamespace(out=tmp_path/'selector',current=lambda:dict(park=park),
         verify_game=lambda *a:dict(verified=True),select=lambda *a:pytest.fail('unexpected selection'),
-        shot=lambda label:dict(path='selector/'+label+'.png'),execute=actions.append,sleep=lambda _,**kw:None)
+        shot=lambda label:dict(path='selector/'+label+'.png'),execute=actions.append,sleep=lambda _,**kw:None,
+        base='phone/session/owned',profile={'tap_wait':.5},check_idle=lambda:None,
+        request=lambda url,payload,timeout:actions.append([['press',payload['x'],payload['y'],payload['duration']]]))
     return selector,actions
 
 

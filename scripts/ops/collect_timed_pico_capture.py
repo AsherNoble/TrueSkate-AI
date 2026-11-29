@@ -329,6 +329,13 @@ def settled_gameplay_receipt(selector, label, receipt, *, allow_hub_dismissal, v
 
 
 
+def short_reset_press(selector):
+    """50 ms utility reset without changing the qualified menu-selector code."""
+    selector.check_idle()
+    selector.request(selector.base+'/wda/touchAndHold',dict(x=207,y=50,duration=.05),timeout=8)
+    selector.sleep(selector.profile['tap_wait'])
+
+
 def set_session_marker(args,selector,before):
     """One bounded marker set, on an independently checked current park and board.
 
@@ -421,7 +428,7 @@ def prepare_scene_selection(args, selector, qualification_sha256):
             # No repeated short resets are sent in a native recorder.
             guard_scene(selector.out.parent/receipt['path'])
             reset_count+=1
-            selector.execute([['press',207,50,.05]])
+            short_reset_press(selector)
             for _ in range(6):
                 receipt=selector.shot(label+'-after-reset')
                 settled,dismissed=settled_gameplay_receipt(selector,label+'-after-reset',receipt,
