@@ -184,4 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** isolated XR2 campaign with 120/300/600-frame quotas, dense waypoints, and a quota-gated Model 1 launch.
 - **Result:** first recording returned 3,320 frames with all 23,680 Pico reports delivered. The exact-UUID deletion returned success but left all four attachments listed. Supervisor stopped capture. No training launched.
 - **Decision:** preserve the recording and run offline admission. Confirm the documented XR2 attachment recovery before restarting the campaign.
-
