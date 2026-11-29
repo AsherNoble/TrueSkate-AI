@@ -7,6 +7,11 @@ import av
 def native_frames(path):
     with av.open(str(path)) as movie:
         stream = movie.streams.video[0]
+        # H.264 native recordings are frame-parallel. Keep a bounded CPU
+        # count on the training Mac; ordering, PTS and corruption checks
+        # remain exactly the same while FFmpeg decodes ahead internally.
+        stream.thread_type = 'AUTO'
+        stream.codec_context.thread_count = 4
         previous = -math.inf
         count = 0
         for frame in movie.decode(stream):
