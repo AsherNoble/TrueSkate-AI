@@ -252,3 +252,15 @@ def test_export_binding_retry_and_recompute(tmp_path,monkeypatch,with_extra_rece
     (changed/'phone.jsonl').write_bytes(b'changed helper observations')
     with pytest.raises(ValueError,match='reproduce'):
         export.verify_export(game)
+
+
+def test_continuous_stock_profile_never_accepts_alternative_or_missing_touch_clock(tmp_path):
+    from trueskate_ai.collection.pico_training_schedule import CONTINUOUS_PROFILE
+    p=tmp_path
+    for name in ('native.mp4','receipts.json'): (p/name).write_bytes(b'dummy')
+    (p/'plan.json').write_text(json.dumps(dict(schema=export.SCHEDULE,timing_profile=CONTINUOUS_PROFILE)))
+    (p/'scene.json').write_text('{}')
+    for capture in (dict(status='captured'),dict(status='captured',frame_witness_source='game-display-cadence',touch_anchors=False)):
+        (p/'capture.json').write_text(json.dumps(capture))
+        report,labels=export.compute(p,p)
+        assert report['status']=='withheld' and 'continuous stock plan requires independent' in report['reason'] and labels is None

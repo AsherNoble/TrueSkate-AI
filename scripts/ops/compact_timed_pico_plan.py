@@ -42,12 +42,13 @@ def compact_plan(original, *, profile=sched.COMPACT_PROFILE):
     # profile retains its historic 5/5 partition byte for byte. The smoke
     # profile places more sequences in the wider first band, trying a finite
     # deterministic set of partitions rather than clipping or shortening paths.
-    partitions=(5,) if profile==sched.COMPACT_PROFILE else (6,7,5,8,4,9,3,2,1)
+    partitions=(10,) if profile==sched.CONTINUOUS_PROFILE else ((5,) if profile==sched.COMPACT_PROFILE else (6,7,5,8,4,9,3,2,1))
     errors=[]
     for count in partitions:
         training=[]
         try:
-            for bank,compact in zip((complete[:count],complete[count:]),intervals,strict=True):
+            placed_banks=(complete,) if profile==sched.CONTINUOUS_PROFILE else (complete[:count],complete[count:])
+            for bank,compact in zip(placed_banks,intervals,strict=True):
                 slack=compact[1]-compact[0]-sum(last-first for first,last,_ in bank)
                 gap=slack/(len(bank)+1)
                 if .8*gap<2:
@@ -57,12 +58,15 @@ def compact_plan(original, *, profile=sched.COMPACT_PROFILE):
                 for first,last,group in bank:
                     shift=2*round((cursor-first)/2)
                     training.extend(sched.shifted(group,shift))
-                    cursor+=last-first+.8*gap
+                    cursor+=last-first+(gap if profile==sched.CONTINUOUS_PROFILE else .8*gap)
             candidate=dict(plan,timing_profile=profile,duration_ms=sched.COMPACT_DURATION_MS,
                 scheduled_training_intervals_ms=intervals,
                 gestures=sorted(sched.calibration(sched.COMPACT_DURATION_MS,profile)+training,
                                 key=lambda g:(g['onset_ms'],g['finger'])))
-            candidate['preflight']=dict(plan['preflight'],nominal_60hz_windows=verify_plan(candidate))
+            candidate['preflight']=dict(plan['preflight'])
+            if profile==sched.CONTINUOUS_PROFILE:
+                candidate['preflight'].update(calibration_fit_gestures=0,calibration_check_gestures=0)
+            candidate['preflight']['nominal_60hz_windows']=verify_plan(candidate)
             return candidate
         except ValueError as exc:
             errors.append(f'{count}/{10-count}: {exc}')

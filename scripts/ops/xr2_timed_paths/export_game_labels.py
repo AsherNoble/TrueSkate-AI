@@ -343,6 +343,15 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),
         from .replaykit.stock import MANIFEST, SOURCE, verify_stock
         from .frame_witness import cadence
         source_mode = capture.get('frame_witness_source')
+        from trueskate_ai.collection.pico_training_schedule import CONTINUOUS_PROFILE
+        if plan.get('timing_profile')==CONTINUOUS_PROFILE:
+            # Only the current independent stock route can omit the historical
+            # in-game optical calibration sweeps. The signed helper, board and
+            # native/display evidence remain mandatory and are checked below.
+            if source_mode!=cadence.SOURCE or capture.get('touch_anchors') is not True:
+                raise ValueError('continuous stock plan requires independent display cadence and same-run touch anchors')
+            from collect_timed_pico_capture import verify_plan
+            verify_plan(plan)
         if source_mode==cadence.SOURCE:
             if any((folder/p).exists() for p in (MANIFEST,'broadcast','frame-witnesses.json')):
                 raise ValueError('conflicting stock frame witness sources')

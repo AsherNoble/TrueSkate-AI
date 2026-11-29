@@ -17,7 +17,10 @@ COMPACT_DURATION_MS = 42_000
 COMPACT_INTERVALS = ((6_700, 17_650), (24_050, 35_000))
 ASYMMETRIC_PROFILE = 'compact-42s-asymmetric-smoke'
 ASYMMETRIC_INTERVALS = ((6_700, 20_700), (27_100, 35_000))
-COMPACT_PROFILES = {COMPACT_PROFILE: COMPACT_INTERVALS, ASYMMETRIC_PROFILE: ASYMMETRIC_INTERVALS}
+CONTINUOUS_PROFILE = 'compact-42s-continuous-stock-v1'
+CONTINUOUS_INTERVALS = ((700,41_300),)
+COMPACT_PROFILES = {COMPACT_PROFILE: COMPACT_INTERVALS, ASYMMETRIC_PROFILE: ASYMMETRIC_INTERVALS,
+                    CONTINUOUS_PROFILE: CONTINUOUS_INTERVALS}
 
 # All start differences across concurrently active contacts exceed the XR 120 ms stagger.
 CONTACT_MIX = {'single': 0.40, 'dual': 0.30, 'finger-spin': 0.15, 'dual-spin': 0.15}
@@ -248,8 +251,14 @@ def training_intervals(duration_ms, timing_profile=None):
 
 
 def calibration(duration_ms=DURATION_MS, timing_profile=None):
+    # The independent stock proof uses same-run outside-game helper taps,
+    # board/phone exchanges and actual native/display evidence, not these old
+    # in-game straight sweeps. Only the explicit continuous profile omits them.
+    intervals=training_intervals(duration_ms,timing_profile)
+    if timing_profile==CONTINUOUS_PROFILE:
+        return []
     # Keep the original 350 and 450 ms clearances after the two training blocks.
-    first, second = training_intervals(duration_ms,timing_profile)
+    first, second = intervals
     gestures = []
     for band, start in enumerate((550, first[1]+350, second[1]+450)):
         for i in range(6):

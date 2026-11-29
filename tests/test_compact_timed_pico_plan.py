@@ -120,3 +120,44 @@ def test_asymmetric_opt_in_preserves_complete_contacts_calibration_and_mixed_win
     with pytest.raises(ValueError,match='calibration boundaries'):
         verify_plan(dict(plan,scheduled_training_intervals_ms=sched.COMPACT_INTERVALS))
     assert compact_plan(original,profile=sched.ASYMMETRIC_PROFILE)['gestures']==plan['gestures']
+
+
+def test_continuous_stock_profile_preserves_every_training_path_and_requires_independent_route(tmp_path,monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+    from compact_timed_pico_plan import compact_file
+    from collect_timed_pico_capture import verify_plan,capture_plan
+    rows=parents()
+    for row in rows:
+        row['roles']=['index','middle']
+        row['role_details']=[dict(role_source='manual',geometry_status='as_proposed') for _ in range(2)]
+    original=sched.make_schedule(15,'train',rows,human_percent=50,reviewed_only=True,contact_profile='two-active')
+    source=tmp_path/'original.json';source.write_text(json.dumps(original))
+    out=tmp_path/'continuous.json'
+    compact_file(source,out,profile=sched.CONTINUOUS_PROFILE)
+    plan=json.loads(out.read_text())
+    assert plan['duration_ms']==42000 and plan['scheduled_training_intervals_ms']==[[700,41300]]
+    assert plan['sequences']==original['sequences']
+    assert Counter(s['origin'] for s in plan['sequences'])=={'human-derived':5,'procedural':5}
+    original_training={g['gesture_id']:g for g in original['gestures'] if g['purpose']=='training'}
+    assert set(original_training)=={g['gesture_id'] for g in plan['gestures']}
+    assert all(g['purpose']=='training' for g in plan['gestures'])
+    assert plan['preflight']['calibration_fit_gestures']==plan['preflight']['calibration_check_gestures']==0
+    shifts=defaultdict(set)
+    for g in plan['gestures']:
+        old=original_training[g['gesture_id']]
+        assert dict(old,onset_ms=g['onset_ms'])==g
+        delta=round((g['onset_ms']-old['onset_ms'])*1000)
+        assert delta%sched.timed.STEP_US==0
+        shifts[g['sequence_id']].add(delta)
+    assert all(len(values)==1 for values in shifts.values())
+    assert [w['frame_count'] for w in verify_plan(plan)]==[600,300,120]
+    assert verify_plan(sched.timed.retime_plan(plan,5000))==verify_plan(plan)
+    assert capture_plan(out,cadence=True)==plan
+    with pytest.raises(ValueError,match='requires independent'):
+        capture_plan(out,cadence=False)
+    wrong=deepcopy(plan); wrong['preflight']['calibration_fit_gestures']=12
+    with pytest.raises(ValueError,match='no in-game calibration'):
+        verify_plan(wrong)
+    wrong=deepcopy(plan);wrong['gestures'].append(next(g for g in original['gestures'] if g['purpose']!='training'))
+    with pytest.raises(ValueError,match='sweep identities'):
+        verify_plan(wrong)

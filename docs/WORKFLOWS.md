@@ -625,7 +625,23 @@ Select the new path only for a new, unattempted campaign row. Never replace an
 attempted row's original plan or identity; if authorized to make a 5 ms plan,
 compact the original 2 ms plan first and use the separate retiming command
 above on the compact output. A larger nominal window is not a guarantee of
-physical admission and changes no timing, contact, frame or episode gate.
+physical admission and changes no timing, contact, frame or episode gate. An explicit continuous stock
+profile instead uses one 40.6-second training interval in the same 42-second
+capture. It omits the 18 old in-game optical calibration sweeps only because
+the stock exporter now independently proves the display clock and phone touch
+time from each recording’s own marker bookends, signed helper taps, board/phone
+exchanges and actual USB receipts. It requires that exact stock route and
+same-run touch anchors; legacy or missing evidence is refused.
+
+```bash
+PYTHONPATH=src:scripts/ops python scripts/ops/compact_timed_pico_plan.py \
+  --plan "$original_plan" --out "$continuous_plan" --profile compact-42s-continuous-stock-v1
+```
+
+The converter preserves every complete reviewed/procedural training sequence,
+all within-sequence timing and geometry, and the 50:50 mix. Retiming for the
+qualified 5 ms physical receiver is a separate explicit step. Use only new
+unattempted recording IDs; existing campaign receipts and labels stay intact.
 
 Run the ordinary `xr2_timed_paths.export_game_labels` command with the calibrated receiver folders. It rechecks the source and native marker fits and matches uniquely identifiable adjacent game frames. It reports each clock difference, observed frame rates and supported native spans. An observed disagreement above the timing limit rejects the recording. A missing packet or missed refresh removes the affected span. Packing repeats the calculations from each stock recording’s original files. The existing contact, timing and path limits still apply. Physical ReplayKit/native coexistence and admission on a complete 52-second XR2 stock run require measurement.
 

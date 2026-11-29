@@ -55,6 +55,8 @@ def file_hash(path):
 def capture_plan(path, *, cadence=False):
     plan=load(path)
     verify_plan(plan)
+    if plan.get('timing_profile')==sched.CONTINUOUS_PROFILE and not cadence:
+        raise ValueError('continuous stock plan requires independent display cadence and same-run touch anchors')
     if cadence and plan['duration_ms']==sched.DURATION_MS:
         from compact_timed_pico_plan import compact_plan
         plan=compact_plan(plan)
@@ -94,6 +96,8 @@ def verify_plan(plan):
     clock = sorted((g for g in paths if g['purpose'] != 'training'), key=lambda g:g['onset_ms'])
     if clock != sched.calibration(duration_ms,profile):
         raise ValueError('wrong sweep identities or holdouts')
+    if profile==sched.CONTINUOUS_PROFILE and any(plan.get('preflight',{}).get(k)!=0 for k in ('calibration_fit_gestures','calibration_check_gestures')):
+        raise ValueError('continuous stock profile must explicitly declare no in-game calibration sweeps')
     training = {g['gesture_id']:g for g in paths if g['purpose'] == 'training'}
     intervals = tuple(tuple(span) for span in plan.get('scheduled_training_intervals_ms',[]))
     if intervals != sched.training_intervals(duration_ms,profile) or any(
