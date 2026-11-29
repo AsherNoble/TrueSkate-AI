@@ -13,7 +13,7 @@ import numpy as np
 
 from ..acquisition_clock import digest,load,phone_log
 from ..game_witness import fit_bookends
-from ..replaykit.game_scope import game_frame_bounds
+from ..replaykit.game_scope import CandidateScopeCache,game_frame_bounds
 from .cadence_pixels import (absolute_phase_match,associate,extend_anchored_match,extend_anchored_match_bidirectional,
                              layout_matches,scenery_differences)
 from .display_events import decode
@@ -190,6 +190,7 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
         if (clock.covers(a) and clock.covers(b) and
                 clock.bounds(a)[0]>=start and clock.bounds(b)[1]<=end):
             eligible.add(j)
+    cache=CandidateScopeCache(folder,native['run'],str(uid),grids)
     def scope(lo,hi):
         # The whole component plus the allowed presentation residual must be
         # considered when excluding an offset using the authenticated screenshot.
@@ -198,7 +199,7 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
         model=dict(native_origin_s=0.,phone_origin_s=centre,
                    phone_seconds_per_video_second=1.,heldout_max_absolute_ms=pad*1000)
         try:
-            return game_frame_bounds(folder,native['run'],str(uid),pts,grids,model)
+            return game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,candidate_cache=cache)
         except ValueError as exc:
             if str(exc)=='authenticated game screenshot was not seen in the same native recording':
                 return None
@@ -208,6 +209,7 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
             raise
     result=absolute_phase_match(pts,phys,hold_bounds,scenery_differences(small),scope,
                                budget-trace_error,trace_error,eligible_holds=eligible)
+    cache.verify_unchanged()
     return dict(result,layout_evidence='authenticated-stock-reentry-anchor-bracket' if stock else
                 'authenticated-coast-anchor-bracket')
 

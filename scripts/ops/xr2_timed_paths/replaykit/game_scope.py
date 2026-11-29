@@ -10,7 +10,7 @@ from ..acquisition_clock import digest, load
 from ..clock_envelope import fit, phone_exchanges
 
 
-def _shot_seen(path, expected_sha, host_times, grids, begin, end):
+def _shot_cells(path, expected_sha, begin, end):
     if digest(path) != expected_sha or not (math.isfinite(begin+end) and begin < end):
         raise ValueError('game screenshot content or request interval differs')
     gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
@@ -19,7 +19,11 @@ def _shot_seen(path, expected_sha, host_times, grids, begin, end):
     h,w = gray.shape
     xs = (w*(.08+.84*(np.arange(80)+.5)/80)).astype(int)
     ys = (h*(.18+.70*(np.arange(128)+.5)/128)).astype(int)
-    cells = ((gray[np.ix_(ys,xs)].reshape(32,4,20,4).sum(axis=(1,3))+8)//16).ravel()
+    return ((gray[np.ix_(ys,xs)].reshape(32,4,20,4).sum(axis=(1,3))+8)//16).ravel()
+
+
+def _shot_seen(path, expected_sha, host_times, grids, begin, end):
+    cells=_shot_cells(path,expected_sha,begin,end)
     # At request entry, the previously presented image can still be on screen.
     # This extra refresh is only for identifying the scene, never for timing a label.
     selected = grids[(host_times[:,1]>=begin-.020)&(host_times[:,0]<=end)]
@@ -27,29 +31,83 @@ def _shot_seen(path, expected_sha, host_times, grids, begin, end):
         raise ValueError('authenticated game screenshot was not seen in the same native recording')
 
 
-def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_anchors=None, stock_anchors=None, anchor_profile=None):
+class CandidateScopeCache:
+    """Per-proof reuse only: unchanged inputs and exactly the same pixel distances."""
+    def __init__(self, folder,run,uid,grids):
+        self.identity=(folder,run,uid)
+        self.grids=grids
+        self.files={}
+        self.distances={}
+        self.clock=None
+        self.coast_verified=False
+
+    def watch(self,path):
+        if path not in self.files:
+            self.files[path]=digest(path)
+
+    def verify_unchanged(self):
+        if any(digest(path)!=expected for path,expected in self.files.items()):
+            raise ValueError('foreground scope evidence changed during phase search')
+
+    def shot_seen(self,path,expected_sha,host_times,begin,end):
+        self.watch(path)
+        key=(path,expected_sha,begin,end)
+        if key not in self.distances:
+            cells=_shot_cells(path,expected_sha,begin,end)
+            # Each row uses the same subtraction, abs and mean as _shot_seen.
+            # The original selected-row reduction is a subset of these rows.
+            self.distances[key]=np.abs(self.grids.astype(float)-cells).mean(axis=1)
+        selected=self.distances[key][(host_times[:,1]>=begin-.020)&(host_times[:,0]<=end)]
+        if not len(selected) or np.min(selected)>4:
+            raise ValueError('authenticated game screenshot was not seen in the same native recording')
+
+
+def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_anchors=None, stock_anchors=None, anchor_profile=None, candidate_cache=None):
     from record_pico_kickflips import GAME
     exchanges = folder/'phone-clock.jsonl'
-    replies = list(map(json.loads,exchanges.read_text().splitlines()))
-    if (not replies or any(r.get('run')!=run for r in replies)
-            or {r['stage'] for r in replies if not r.get('timeout')}!={'opening','closing'}):
-        raise ValueError('game scene scope requires both same-run phone clock exchanges')
-    clock = fit(phone_exchanges(exchanges))
-    if clock.metrics['heldout_centerline_max_violation_ms']>.01:
-        raise ValueError('game scene clock failed held-out exchanges')
+    if candidate_cache is not None:
+        if candidate_cache.identity!=(folder,run,uid) or candidate_cache.grids is not grids:
+            raise ValueError('candidate scope cache belongs to another recording')
+        candidate_cache.watch(exchanges)
+    clock=candidate_cache.clock if candidate_cache is not None else None
+    if clock is None:
+        replies = list(map(json.loads,exchanges.read_text().splitlines()))
+        if (not replies or any(r.get('run')!=run for r in replies)
+                or {r['stage'] for r in replies if not r.get('timeout')}!={'opening','closing'}):
+            raise ValueError('game scene scope requires both same-run phone clock exchanges')
+        clock = fit(phone_exchanges(exchanges))
+        if clock.metrics['heldout_centerline_max_violation_ms']>.01:
+            raise ValueError('game scene clock failed held-out exchanges')
+        if candidate_cache is not None:
+            candidate_cache.clock=clock
     phone_times = native_model['phone_origin_s']+(pts-native_model['native_origin_s'])*native_model['phone_seconds_per_video_second']
     pad = native_model['heldout_max_absolute_ms']/1000
-    host_times = np.array([(clock.bounds(t-pad)[0],clock.bounds(t+pad)[1]) for t in phone_times])
+    if candidate_cache is not None and hasattr(clock,'bounds_many'):
+        host_times=np.column_stack((clock.bounds_many(phone_times-pad)[:,0],
+                                    clock.bounds_many(phone_times+pad)[:,1]))
+    else:
+        host_times = np.array([(clock.bounds(t-pad)[0],clock.bounds(t+pad)[1]) for t in phone_times])
     coast = folder/'game-coast.json'
     if coast.is_file():
         if stock_anchors is not None:
             raise ValueError('raw stock fallback cannot use diagnostic coast evidence')
+        if candidate_cache is not None:
+            candidate_cache.watch(coast)
         evidence = load(coast)
         if (evidence['run']!=run or uuid.UUID(evidence['recording_uuid'])!=uuid.UUID(uid)
                 or evidence['game']!=GAME):
             raise ValueError('game coast belongs to a different recording, helper or app')
         from .game_coast import verify_diagnostic_pushes
-        verify_diagnostic_pushes(folder,evidence)
+        if candidate_cache is None or not candidate_cache.coast_verified:
+            if candidate_cache is not None and 'diagnostic_pushes' in evidence:
+                for i in (1,2):
+                    for name in ('push-intent.json','push-response.json','before-push.png'):
+                        candidate_cache.watch(folder/f'coast-push-{i:02d}'/name)
+                for name in ('push-intent.json','push-response.json','before-dispatch.png'):
+                    candidate_cache.watch(folder/name)
+            verify_diagnostic_pushes(folder,evidence)
+            if candidate_cache is not None:
+                candidate_cache.coast_verified=True
         shots = []
         for phase in ('opening','closing'):
             row=evidence[phase]
@@ -64,6 +122,9 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
     else:
         if coast_anchors is not None:
             raise ValueError('raw layout fallback requires authenticated diagnostic game coast')
+        if candidate_cache is not None:
+            candidate_cache.watch(folder/'events.jsonl')
+            candidate_cache.watch(folder/'scene.json')
         events = list(map(json.loads,(folder/'events.jsonl').read_text().splitlines()))
         def one(kind):
             rows=[r for r in events if r['event']==kind and (kind!='dispatch-scene' or r.get('verified') is True)]
@@ -113,7 +174,10 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
     if not math.isfinite(start+end) or not start < end:
         raise ValueError('invalid foreground game interval')
     for path,sha,begin,finish in shots:
-        _shot_seen(path,sha,host_times,grids,begin,finish)
+        if candidate_cache is None:
+            _shot_seen(path,sha,host_times,grids,begin,finish)
+        else:
+            candidate_cache.shot_seen(path,sha,host_times,begin,finish)
     if coast_anchors is not None or stock_anchors is not None:
         # Raw moving anchors must have both complete uncertainty intervals
         # within the acknowledged gameplay bracket. The diagnostic opening

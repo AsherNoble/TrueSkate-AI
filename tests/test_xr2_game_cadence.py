@@ -513,3 +513,36 @@ def test_diagnostic_absolute_profile_is_explicit_bound_and_never_rewrites_prior(
     (tmp_path/'qualification.json').write_text('{}')
     with pytest.raises(ValueError,match='already-qualified'):
         cadence.opt_in_diagnostic_profile(tmp_path)
+
+
+def test_candidate_scope_reuses_screenshots_without_changing_any_phase_decision(tmp_path,authenticated_scope,monkeypatch):
+    module,run,uid,pts,grids,model=authenticated_scope
+    from xr2_timed_paths.clock_envelope import Clock
+    clock=Clock(0.,0.,np.array([[-.0005,0.],[.0005,0.]]),(0,12),
+                {'heldout_centerline_max_violation_ms':0})
+    monkeypatch.setattr(module,'fit',lambda _:clock)
+    cache=module.CandidateScopeCache(tmp_path,run,uid,grids)
+    def outcome(m,cache=None):
+        try:
+            return module.game_frame_bounds(tmp_path,run,uid,pts,grids,m,candidate_cache=cache)
+        except ValueError as exc:
+            return str(exc)
+    for offset in (-20.,-1.,-.016,0.,.016,1.,20.):
+        for pad in (.1,1.,4.,10.):
+            candidate=dict(model,phone_origin_s=offset,heldout_max_absolute_ms=pad)
+            assert outcome(candidate,cache)==outcome(candidate)
+    assert len(cache.distances)==2
+    cache.verify_unchanged()
+    (tmp_path/'game-coast-opening.png').write_bytes(b'changed after candidate proof')
+    with pytest.raises(ValueError,match='evidence changed'):
+        cache.verify_unchanged()
+
+
+def test_vector_affine_clock_bounds_identical_to_scalar():
+    from xr2_timed_paths.clock_envelope import Clock
+    rng=np.random.default_rng(612)
+    clock=Clock(170312.5,66743.2,rng.normal(size=(12,2))*np.array([1e-3,1e-5]),
+                (170312.,170500.),{},event_pad=.0001)
+    times=170312.5+rng.uniform(-100,100,2048)
+    scalar=np.array([clock.bounds(t) for t in times])
+    assert np.array_equal(clock.bounds_many(times),scalar)
