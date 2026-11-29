@@ -71,6 +71,8 @@ def test_failed_campaign_smoke_and_cap_survive_resume(tmp_path,monkeypatch):
             return
         folder=Path(cmd[cmd.index('--out')+1]); folder.mkdir(); attempted.append(folder.name)
         if folder.name!='r1':
+            for name in ('scene.json','scene-selection.json'):
+                capture.save(folder/name,{})
             raise subprocess.CalledProcessError(1,cmd)
         capture.save(folder/'capture.json',dict(status='captured'))
     monkeypatch.setattr(campaign.subprocess,'run',execute)
@@ -256,3 +258,21 @@ def test_incomplete_smoke_attempt_cap_survives_resume(tmp_path,monkeypatch):
     campaign.run(args); campaign.run(args)
     assert attempted==['r0','r1']
     assert len(capture.load(out/'campaign.json')['incomplete_smoke'])==2
+
+
+def test_incomplete_preflight_is_preserved_and_never_calls_retry_tool(tmp_path,monkeypatch):
+    out=tmp_path/'campaign'; folder=out/'r0'; folder.mkdir(parents=True)
+    (folder/'unknown-menu.png').write_bytes(b'preserve this raw evidence')
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=0,clips=9)]))
+    rows=[dict(id=f'r{i}',park=PARK,skateboard=0,plan=f'{i}.json',park_reference='park.png') for i in range(2)]
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign.subprocess,'run',lambda *a,**k:pytest.fail('incomplete selection cannot start recovery or next acquisition'))
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,retry_clean_faults=2,admission_only=False)
+    with pytest.raises(RuntimeError,match='incomplete preflight; preserve evidence'):
+        campaign.run(args)
+    assert (folder/'unknown-menu.png').read_bytes()==b'preserve this raw evidence'
+    assert not (out/'r1').exists()
+    state=capture.load(out/'campaign.json')
+    assert state['recordings']['r0'].startswith('incomplete preflight')
+    assert state['capture_failures']=={}

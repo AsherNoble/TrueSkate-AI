@@ -425,6 +425,18 @@ def run(args):
             continue
         def recover_clean_fault():
             nonlocal consecutive_faults,last_capture
+            if not all((folder/name).is_file() for name in ('scene.json','scene-selection.json')):
+                # No independent completed selection exists. The retry tool
+                # cannot prove or restore it; preserve every screenshot/log.
+                # Only an operator-verified fresh state and an archived failed
+                # preflight can permit a fresh attempt at this manifest row.
+                if any((folder/name).exists() for name in ('start-intent.json','recording.json','receipts.json')):
+                    reason='incomplete selection with recorder evidence; reconcile exact UUID'
+                else:
+                    reason='incomplete preflight; preserve evidence and verify fresh selector state before retry'
+                state['recordings'][rid]=reason
+                save(ledger,state)
+                raise RuntimeError(f'{rid}: {reason}')
             if (not retry_limit or not key or args.admission_only or (args.out/'PAUSE').exists()
                     or time.monotonic()+65>deadline):
                 return False
