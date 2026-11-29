@@ -188,7 +188,10 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
         # option can widen the normal label/game interval below.
         anchors=coast_anchors if coast_anchors is not None else stock_anchors
         kind='diagnostic' if coast_anchors is not None else 'stock'
-        if anchor_profile=='equal-elapsed-pair':
+        if anchor_profile=='single-hold-bookends':
+            if stock_anchors is None or len(anchors)!=1:
+                raise ValueError('single held swap with independent bookends requires stock scope')
+        elif anchor_profile=='equal-elapsed-pair':
             if (len(anchors)!=2 or len({a['refreshes'] for a in anchors})!=1
                     or len({a['game_index'] for a in anchors})!=2
                     or len({a['native_frame'] for a in anchors})!=2):

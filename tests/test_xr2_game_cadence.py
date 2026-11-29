@@ -617,3 +617,76 @@ def test_equal_pair_diagnostic_scope_still_checks_both_endpoint_intervals(tmp_pa
     bad=[anchors[0],dict(anchors[1],native_frame=9)]
     with pytest.raises(ValueError,match='anchor endpoints exceed'):
         module.game_frame_bounds(tmp_path,*args,coast_anchors=bad,anchor_profile='equal-elapsed-pair')
+
+
+def test_single_hold_phase_requires_unique_scoped_candidate_not_best_score():
+    from xr2_timed_paths.frame_witness.cadence_pixels import absolute_phase_match
+    period=1/60
+    steps=np.ones(140,dtype=int);steps[70]=2
+    physical=1000+np.r_[0,np.cumsum(steps)]*period
+    bounds={70:(physical[70]-period,physical[71])}
+    pts=np.delete(physical,25)-999
+    delta=np.ones((len(pts)-1,4))
+    with pytest.raises(ValueError,match='observed 0'):
+        absolute_phase_match(pts,physical,bounds,delta,lambda a,b:(0,len(pts)-1),.0049,.0001)
+    with pytest.raises(ValueError,match='observed 2'):
+        absolute_phase_match(pts,physical,bounds,delta,lambda a,b:(0,len(pts)-1),.0049,.0001,
+                             allow_single_hold=True)
+    # Independent screenshot evidence excludes the entire alternative offset.
+    def scope(a,b):
+        return (0,len(pts)-1) if a<=999<=b else None
+    match=absolute_phase_match(pts,physical,bounds,delta,scope,.0049,.0001,allow_single_hold=True)
+    assert match['single_hold_phase']['eligible_native_gaps']==[24,69]
+    assert match['single_hold_phase']['native_gap_index']==69
+    assert match['phase_components']==dict(assessed=2,contradicted=0,out_of_scope=1,survived=1)
+    assert match['heldout_game_indices']==[]  # game hold alone is provisional
+    assert match['offset_s']==pytest.approx(999)
+
+
+def test_single_hold_independent_bookends_and_all_visible_marker_checks():
+    from xr2_timed_paths.frame_witness.cadence import check_single_hold_bookends
+    period=1/60
+    off=1000.
+    def block(base,phase=0.):
+        result=[]
+        for i in range(15):
+            pts=base+i*period
+            shown=pts+off+phase
+            # A code already on screen when native movie begins: valid
+            # first observation one refresh late, inside its actual span.
+            if i==0:
+                shown-=period
+            following=pts+off+phase+period
+            result.append((i,pts,i,shown,following))
+        return result
+    checks=[dict(count=15,max_ms=.02)]*2
+    result=check_single_hold_bookends((block(1),block(50,.0003)),off,checks,.15,5000,.0001)
+    assert [r['heldout_codes'] for r in result['bookends']]==[5,5]
+    assert result['bound_before_game_trace_ms']<1
+    # A one-refresh change confined to a separate bookend cannot be hidden
+    # by fitting a smooth affine clock between the two.
+    with pytest.raises(ValueError,match='bookends disagree'):
+        check_single_hold_bookends((block(1),block(50,period)),off,checks,.15,5000,.0001)
+    bad=block(1)
+    i,pts,code,shown,following=bad[0]
+    bad[0]=(i,pts+2*period,code,shown,following)
+    with pytest.raises(ValueError,match='bookends disagree'):
+        check_single_hold_bookends((bad,block(50,.0003)),off,checks,.15,5000,.0001)
+    # Also check repeated appearances of the same code, not just its first sight.
+    bad=block(1)
+    i,pts,code,shown,following=bad[0]
+    bad.insert(1,(i+1,pts+.05,code,shown,following))
+    with pytest.raises(ValueError,match='bookends disagree'):
+        check_single_hold_bookends((bad,block(50,.0003)),off,checks,.15,5000,.0001)
+
+
+def test_single_hold_final_stock_scope_requires_proven_endpoints(tmp_path,authenticated_stock_scope):
+    module,args,events,write_events=authenticated_stock_scope
+    anchor=dict(native_frame=2,game_index=10,refreshes=2)
+    with pytest.raises(ValueError,match='distinct refresh-duration'):
+        module.game_frame_bounds(tmp_path,*args,stock_anchors=[anchor])
+    assert module.game_frame_bounds(tmp_path,*args,stock_anchors=[anchor],
+                                    anchor_profile='single-hold-bookends')==(5,8)
+    with pytest.raises(ValueError,match='anchor endpoints exceed'):
+        module.game_frame_bounds(tmp_path,*args,stock_anchors=[dict(anchor,native_frame=0)],
+                                anchor_profile='single-hold-bookends')

@@ -24,6 +24,7 @@ SCHEMA='xr2-stock-display-cadence-v1'
 BIDIRECTIONAL_PROFILE='stock-anchored-bidirectional-v1'
 ABSOLUTE_PROFILE='stock-absolute-held-swap-phase-v1'
 ABSOLUTE_EQUAL_PAIR_PROFILE='stock-absolute-held-swap-phase-v2'
+ABSOLUTE_BOOKENDS_PROFILE='stock-absolute-held-swap-phase-v3'
 DIAGNOSTIC_ABSOLUTE_PROFILE='diagnostic-absolute-held-swap-phase-v1'
 DIAGNOSTIC_EQUAL_PAIR_PROFILE='diagnostic-absolute-held-swap-phase-v2'
 DIAGNOSTIC_PROFILE_FILE='diagnostic-alignment-profile.json'
@@ -99,7 +100,7 @@ def physical_recording(folder,uid,windows,budget,*,include_bounds=False):
     return (*result,hold_bounds) if include_bounds else result
 
 
-def read_cadence_movie(folder,max_time_us):
+def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
     """Extract layout images and screenshot grids from the verified marker decode."""
     from av.video.reformatter import VideoReformatter
     small,grids=[],[]
@@ -115,8 +116,9 @@ def read_cadence_movie(folder,max_time_us):
                       (w*(.08+.84*(np.arange(80)+.5)/80)).astype(int))
         sums=gray[xy].reshape(32,4,20,4).sum(axis=(1,3))
         grids.append(((sums+8)//16).astype(np.uint8).ravel())
-    native,(pts,_,_,_,_)=fit_bookends(folder,max_time_us,observe_frame=observe)
-    return native,pts,np.stack(small),np.stack(grids)
+    native,(pts,_,opening,closing,_)=fit_bookends(folder,max_time_us,observe_frame=observe)
+    result=native,pts,np.stack(small),np.stack(grids)
+    return (*result,(opening,closing)) if include_bookends else result
 
 
 def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
@@ -165,7 +167,7 @@ def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
 
 
 
-def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,small,grids,max_time_us,*,stock=True,allow_equal_pair=False):
+def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,small,grids,max_time_us,*,stock=True,allow_equal_pair=False,allow_single_hold=False):
     """Scope every feasible clock phase against independent foreground evidence."""
     from ..clock_envelope import fit,phone_exchanges,read_lines
     clock=fit(phone_exchanges(folder/'phone-clock.jsonl'))
@@ -210,15 +212,64 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
                 return 0,-1
             raise
     result=absolute_phase_match(pts,phys,hold_bounds,scenery_differences(small),scope,
-                               budget-trace_error,trace_error,eligible_holds=eligible,allow_equal_pair=allow_equal_pair)
+                               budget-trace_error,trace_error,eligible_holds=eligible,allow_equal_pair=allow_equal_pair,
+                               allow_single_hold=allow_single_hold)
     cache.verify_unchanged()
     return dict(result,layout_evidence='authenticated-stock-reentry-anchor-bracket' if stock else
                 'authenticated-coast-anchor-bracket')
 
 
+def check_single_hold_bookends(blocks,offset,physical_checks,native_marker_error_ms,max_time_us,trace_error):
+    """Withhold both helper phases from game fitting; independently check unit-rate transfer."""
+    if len(blocks)!=2 or len(physical_checks)!=2:
+        raise ValueError('single hold requires both independent physical marker blocks')
+    rows=[]
+    for label,block,physical in zip(('opening','closing'),blocks,physical_checks,strict=True):
+        first={}
+        visible_error=0.
+        # A marker may legitimately remain visible two refreshes: check
+        # EVERY decoded observation against its actual presentation span,
+        # not only the first decoded appearance or the nominal frame index.
+        for i,pts,code,shown,following in block:
+            if not np.isfinite([pts,shown,following]).all() or shown>=following:
+                raise ValueError('invalid observed marker visible interval')
+            predicted=pts+offset
+            visible_error=max(visible_error,1000*max(0.,shown-predicted,predicted-following))
+            first.setdefault(code,shown-pts)
+        vals=np.asarray(list(first.values()),float)
+        m,n=len(vals)//3,2*len(vals)//3
+        held=vals[m:n]
+        fitted=np.r_[vals[:m],vals[n:]]
+        if len(fitted)<8 or len(held)<4 or physical['count']<8:
+            raise ValueError('single hold requires separate marker fit and withheld codes in each bookend')
+        anchor=float(np.median(fitted))
+        rows.append(dict(phase=label,fit_codes=len(fitted),heldout_codes=len(held),
+                         all_observed_frames=len(block),unit_rate_offset_s=anchor,
+                         median_minus_game_ms=1000*(anchor-offset),
+                         heldout_game_max_ms=1000*float(max(abs(held-offset))),
+                         heldout_same_bookend_max_ms=1000*float(max(abs(held-anchor))),
+                         visible_interval_max_violation_ms=visible_error,
+                         physical_marker_max_ms=physical['max_ms'],_held=held))
+    for i,row in enumerate(rows):
+        row['opposite_bookend_max_ms']=1000*float(max(abs(row['_held']-rows[1-i]['unit_rate_offset_s'])))
+    for row in rows:
+        del row['_held']
+    measured=max(max(abs(row['median_minus_game_ms']),row['heldout_game_max_ms'],
+                     row['heldout_same_bookend_max_ms'],row['visible_interval_max_violation_ms'],
+                     row['opposite_bookend_max_ms'])+row['physical_marker_max_ms'] for row in rows)
+    # Conservatively add the independently measured marker-model error and
+    # game display trace uncertainty rather than spending the same budget twice.
+    bound=measured+native_marker_error_ms
+    if (not np.isfinite(bound) or native_marker_error_ms<0 or
+            (bound+trace_error*1000)*1000>max_time_us):
+        raise ValueError('single hold marker bookends disagree with the game clock budget')
+    return dict(bookends=rows,measured_max_ms=measured,native_marker_model_error_ms=native_marker_error_ms,
+                bound_before_game_trace_ms=bound)
+
+
 def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     folder=Path(folder)
-    profiles=(BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE) if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
+    profiles=(BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE) if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
     if alignment_profile is not None and alignment_profile not in profiles:
         raise ValueError('unsupported stock display alignment profile')
     uid=UUID(load(folder/'recording.json')['uuid'])
@@ -236,14 +287,23 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
                            reference_sha256=scene['reference_sha256'])
     else:
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
-    native,pts,small,grids=read_cadence_movie(folder,max_time_us)
+    if alignment_profile==ABSOLUTE_BOOKENDS_PROFILE:
+        native,pts,small,grids,marker_blocks=read_cadence_movie(folder,max_time_us,include_bookends=True)
+    else:
+        native,pts,small,grids=read_cadence_movie(folder,max_time_us)
     windows=load(folder/'marker-bookends.json')['windows']
-    absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
+    absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
     if absolute:
         phys,holds,trace_error,checks,hashes,bounds=physical_recording(folder,uid,windows,max_time_us/1e6,include_bounds=True)
         match=absolute_stock_match(folder,uid,native,pts,phys,bounds,trace_error,small,grids,max_time_us,stock=stock,
-                                  allow_equal_pair=(alignment_profile in (ABSOLUTE_EQUAL_PAIR_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
-                                                    and len(holds)==2))
+                                  allow_equal_pair=(alignment_profile in (ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,
+                                                    DIAGNOSTIC_EQUAL_PAIR_PROFILE) and len(holds)==2),
+                                  allow_single_hold=alignment_profile==ABSOLUTE_BOOKENDS_PROFILE and len(holds)==1)
+        if 'single_hold_phase' in match:
+            independent=check_single_hold_bookends(marker_blocks,match['offset_s'],checks,
+                        native['marker_fit']['heldout_max_absolute_ms'],max_time_us,trace_error)
+            match=dict(match,single_hold_bookend_check=independent,
+                       opposite_anchor_ms=independent['bound_before_game_trace_ms'])
     else:
         phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
         match=associate_layout(folder,uid,shot,pts,phys,holds,small,stock=stock)
@@ -274,8 +334,9 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,**options)
     elif raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE:
         options={'stock_anchors':match['anchors']}
-        if alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE):
-            options['anchor_profile']=('equal-elapsed-pair' if 'equal_duration_elapsed_pair' in match
+        if alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE):
+            options['anchor_profile']=('single-hold-bookends' if 'single_hold_bookend_check' in match
+                                       else 'equal-elapsed-pair' if 'equal_duration_elapsed_pair' in match
                                        else 'irregular-spacing')
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,**options)
     else:

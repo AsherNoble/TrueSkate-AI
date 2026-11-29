@@ -184,7 +184,7 @@ def irregular_anchor_pattern(anchors):
             len(times)>=3 and len(set(np.diff(times)))>=2)
 
 
-def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,trace_error,*,eligible_holds=None,allow_equal_pair=False):
+def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,trace_error,*,eligible_holds=None,allow_equal_pair=False,allow_single_hold=False):
     """Find a unique absolute clock phase even when the movie skips fresh frames.
 
     Each exact moving hold supplies a closed interval of feasible clock offsets.
@@ -228,6 +228,7 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
     # pair of moving native gaps. Enumerate every candidate, not a best score.
     equal_pair=None
     eligible = set(hold_bounds) if eligible_holds is None else set(eligible_holds)
+    single_hold=allow_single_hold and len(hold_bounds)==1 and eligible==set(hold_bounds)
     if allow_equal_pair and len(hold_bounds)==2 and eligible==set(hold_bounds):
         first,second=sorted(hold_bounds)
         if gs[first]==gs[second]:
@@ -262,7 +263,7 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
     survivors=[]
     assessed=contradicted=out_of_scope=0
     for lo,hi,group in groups:
-        if equal_pair is None and not irregular_anchor_pattern(rows(group)):
+        if equal_pair is None and not single_hold and not irregular_anchor_pattern(rows(group)):
             continue
         assessed+=1
         # scope must account for the ENTIRE feasible component, not a chosen
@@ -303,7 +304,7 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
     withheld=group[1::2]
     offset=float(np.median([v for p in fitted for v in p[4:]]))
     fit_error=max(abs(v-offset) for p in fitted for v in p[4:])
-    holdout_error=max(abs(v-offset) for p in withheld for v in p[4:])
+    holdout_error=max((abs(v-offset) for p in withheld for v in p[4:]),default=0.)
     if max(fit_error,holdout_error)>max_residual_s:
         raise ValueError('independent absolute holdout exceeded presentation clock budget')
     # Use only fresh physical matches. Missing native or physical frames split
@@ -328,4 +329,11 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
                 extension='absolute-offset-injective-fresh-physical-presentations')
     if equal_pair is not None:
         result['equal_duration_elapsed_pair']=equal_pair
+    if single_hold:
+        # This is explicitly provisional; cadence.measure independently
+        # validates both raw marker blocks before it may return a witness.
+        if len(group)!=1:
+            raise ValueError('single physical hold retains ambiguous native correspondence')
+        result['single_hold_phase']=dict(physical_hold_index=group[0][3],
+            eligible_native_gaps=sorted({p[2] for p in pairs}),native_gap_index=group[0][2])
     return result

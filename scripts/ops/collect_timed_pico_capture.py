@@ -1102,7 +1102,7 @@ def _run_capture(args, rsd, event, resources):
     if prior_cadence:
         save(out/cadence.MANIFEST,dict(schema='xr2-stock-display-cadence-v1',run=marks.run,
              recording_uuid=recording['uuid'],moving_diagnostic=qualification,prelude='cadence-prelude',
-             alignment_profile=cadence.ABSOLUTE_EQUAL_PAIR_PROFILE))
+             alignment_profile=cadence.ABSOLUTE_BOOKENDS_PROFILE))
         metadata['frame_witness_source']=cadence.SOURCE
     if replaykit:
         # The operator can safely open Control Center only after the touch-anchor runs.
