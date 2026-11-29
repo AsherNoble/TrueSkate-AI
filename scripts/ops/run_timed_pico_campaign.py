@@ -330,9 +330,25 @@ def run(args):
             saved=smoke_records[rid]
             if smoke_source_binding(folder)!=saved['source_sha256']:
                 raise RuntimeError('previous incomplete smoke source differs')
-            deferred.append((entry,folder,saved))
             last_capture=folder
             consecutive_faults=0
+            if smoke_passed:
+                # An explicit same-raw reanalysis can establish the first
+                # three-length smoke earlier than a previously evaluated
+                # incomplete row. Those later raw rows remain non-replayed
+                # and can now be independently admitted within the quota.
+                if not key or not remaining or not saved['eligible_episodes']:
+                    state['recordings'][rid]='incomplete smoke; quality evidence only'
+                else:
+                    promoted=register(folder,entry,smoke=False,remaining=remaining,
+                        **({'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}))
+                    state['recordings'][rid]=promoted['status']
+                    if promoted['status']=='admitted':
+                        progress[key]+=len(promoted['episodes'])
+                        state['quota_progress']=[dict(park=p,skateboard=b,clips=n) for (p,b),n in progress.items()]
+                save(ledger,state)
+                continue
+            deferred.append((entry,folder,saved))
             if len(deferred)>=smoke_cap:
                 return
             continue

@@ -276,3 +276,31 @@ def test_incomplete_preflight_is_preserved_and_never_calls_retry_tool(tmp_path,m
     state=capture.load(out/'campaign.json')
     assert state['recordings']['r0'].startswith('incomplete preflight')
     assert state['capture_failures']=={}
+
+
+def test_reconsidered_same_raw_smoke_promotes_later_already_evaluated_rows(tmp_path,monkeypatch):
+    out=tmp_path/'campaign';out.mkdir();manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=0,clips=5)]))
+    rows=[dict(id=f'r{i}',park=PARK,skateboard=0) for i in range(3)]
+    for row in rows[:2]:
+        folder=out/row['id'];folder.mkdir();capture.save(folder/'capture.json',dict(status='captured'))
+    state=dict(manifest_sha256=capture.file_hash(manifest),recordings={'r0':'same-raw independent three-length smoke eligible',
+         'r1':'independently evaluated; awaiting three-length smoke'},smoke_attempts_cap=6,
+         incomplete_smoke={'r1':dict(source_sha256={'clock':'r1'},eligible_episodes=[[0,120],[120,300]])})
+    capture.save(out/'campaign.json',state)
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'export_pending',lambda *a:True)
+    monkeypatch.setattr(campaign,'smoke_source_binding',lambda folder:{'clock':folder.name})
+    monkeypatch.setattr(campaign.subprocess,'run',lambda *a,**kw:pytest.fail('previous evidence was actuated again'))
+    admitted=[]
+    def register(folder,entry,*,smoke,remaining):
+        admitted.append((entry['id'],smoke,remaining))
+        return dict(status='admitted',episodes=[1,2,3] if smoke else [1,2])
+    monkeypatch.setattr(campaign,'register',register)
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=10,admission_only=True)
+    campaign.run(args)
+    assert admitted==[('r0',True,5),('r1',False,2)]
+    state=capture.load(out/'campaign.json')
+    assert state['quota_progress'][0]['clips']==5 and state['recordings']['r1']=='admitted'
+    campaign.run(args)
+    assert admitted==[('r0',True,5),('r1',False,2),('r0',True,5),('r1',False,2)]
