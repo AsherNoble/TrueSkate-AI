@@ -349,3 +349,9 @@ def test_lazy_scope_rejects_changed_decoded_timestamp(tmp_path,monkeypatch):
     monkeypatch.setattr(native_video,'native_frames',mismatched)
     with pytest.raises(ValueError,match='decoded PTS differs'):
         deferred.prefetch([8])
+    def resized(path):
+        for i,(t,f) in enumerate(original(path)):
+            yield t,SimpleNamespace(height=f.height,width=f.width+1) if i==4 else f
+    monkeypatch.setattr(native_video,'native_frames',resized)
+    with pytest.raises(ValueError,match='native frame size changed'):
+        deferred.prefetch([8])

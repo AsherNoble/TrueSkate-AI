@@ -106,14 +106,17 @@ def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
     small,grids=[],[]
     layout,full_gray=make_swscale_reformatter(),make_swscale_reformatter()
     lazy=os.environ.get('TRUESKATE_LAZY_SCOPE_GRIDS')=='1'
-    xy=None
+    xy=None;source_shape=None
     def observe(frame):
-        nonlocal xy
+        nonlocal xy,source_shape
         small.append(layout(frame,width=207,height=448,format='gray',interpolation='AREA').to_ndarray())
         if lazy:
             # Screenshot grids are only needed for the exact authenticated
             # screenshot-request windows of actual possible phases. The
             # primary decoder still checks every frame/PTS and marker/layout.
+            shape=(frame.height,frame.width)
+            if source_shape is None:source_shape=shape
+            elif source_shape!=shape:raise ValueError('native frame size changed during phase verification')
             return
         gray=full_gray(frame,format='gray').to_ndarray()
         if xy is None:
@@ -123,7 +126,7 @@ def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
         sums=gray[xy].reshape(32,4,20,4).sum(axis=(1,3))
         grids.append(((sums+8)//16).astype(np.uint8).ravel())
     native,(pts,_,opening,closing,_)=fit_bookends(folder,max_time_us,observe_frame=observe)
-    result=native,pts,np.stack(small),DeferredScopeGrids(folder,pts) if lazy else np.stack(grids)
+    result=native,pts,np.stack(small),DeferredScopeGrids(folder,pts,source_shape) if lazy else np.stack(grids)
     return (*result,(opening,closing)) if include_bookends else result
 
 
@@ -136,10 +139,11 @@ class DeferredScopeGrids:
     A newly requested index is decoded from the beginning if absent. No weaker
     pixel conversion, interpolation, guessed PTS or distributed-frame choice.
     """
-    def __init__(self,folder,pts):
+    def __init__(self,folder,pts,source_shape):
         self.folder=Path(folder)
         self.pts=np.asarray(pts,float).copy()
         self.cache={}
+        self.source_shape=source_shape
         self.video_hash=load(self.folder/'export.json')['sha256']
         self.pts_hash=digest(self.folder/'native_pts.json')
 
@@ -156,6 +160,8 @@ class DeferredScopeGrids:
             for i,(t,frame) in enumerate(frames):
                 if i>=len(self.pts) or abs(t-self.pts[i])>.51e-6:
                     raise ValueError('original decoded PTS differs from saved clock')
+                if (frame.height,frame.width)!=self.source_shape:
+                    raise ValueError('native frame size changed during phase verification')
                 if i in missing:
                     image=gray(frame,format='gray').to_ndarray()
                     if xy is None:
