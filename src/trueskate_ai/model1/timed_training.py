@@ -1,0 +1,214 @@
+"""Train on qualified Pico recordings and export the selected teacher on human video."""
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.utils.data import DataLoader
+
+from .timed_contacts import SCHEMA, STEP_US, sample_states, validate_labels
+from .timed_dataset import FRAME_SHAPE, WINDOW, TimedWindows, file_hash, load_bundle, query_grid
+from .timed_teacher import TimedTeacher, decode, loss_function
+
+CHECKPOINT = "pico-timed-teacher-v1"
+
+
+@torch.inference_mode()
+def infer_arrays(model, frames, pts_us, device):
+    """Join every query cell exactly once across overlapping native-frame contexts."""
+    q = query_grid(pts_us[0],pts_us[-1])
+    parts = {}
+    model.eval()
+    for a in range(0,len(frames)-1,WINDOW):
+        b = min(a+WINDOW,len(frames)-1)
+        lo, hi = max(0,a-7), min(b+8,len(frames))
+        qi = q[(q>=pts_us[a]) & (q<pts_us[b])]
+        if not len(qi):
+            continue
+        x = torch.from_numpy(np.array(frames[lo:hi])).permute(0,3,1,2)[None].to(device)
+        def relative(t):
+            return torch.as_tensor((t-pts_us[lo])/1e6,dtype=torch.float32,device=device)[None]
+        pred = model(x,relative(pts_us[lo:hi]),relative(qi))
+        for key,value in pred.items():
+            parts.setdefault(key,[]).append(value[0].cpu().numpy())
+    if not parts:
+        raise ValueError("video has no complete 2 ms intervals")
+    contacts = decode({key:np.concatenate(vals) for key,vals in parts.items()},q)
+    return q,contacts
+
+
+def score_episode(true, guesses, first, last, *, contact_results=None):
+    actual = [c for c in true["contacts"] if first<=c["down_us"]<c["up_us"]<=last]
+    def on_track(k,pred_slot):
+        refs = [c for c in actual if c["track"]==k]
+        preds = [c for c in guesses if c["track"]==pred_slot and first<=c["down_us"]<c["up_us"]<=last]
+        if not true["tracks_known"][k]:
+            return np.zeros(5,np.int64),[],{}
+        candidates = sorted((abs(c["down_us"]-p["down_us"]),i,j) for i,c in enumerate(refs)
+                            for j,p in enumerate(preds) if abs(c["down_us"]-p["down_us"])<=33000)
+        match, used, err = set(),set(),[]
+        passed=0
+        matched_refs={}
+        for _,i,j in candidates:
+            if i in match or j in used:
+                continue
+            ref,p = refs[i],preds[j]
+            match.add(i); used.add(j)
+            onset,lift = abs(ref["down_us"]-p["down_us"]), abs(ref["up_us"]-p["up_us"])
+            lo,hi = max(ref["down_us"],p["down_us"]),min(ref["up_us"],p["up_us"])
+            if hi<=lo:
+                err.append((onset,lift,1.5))
+                matched_refs[(k,ref["down_us"])]=(False,err[-1])
+                continue
+            ticks=np.unique([lo]+[s[0] for c in (ref,p) for s in c["samples"] if lo<=s[0]<hi])
+            rstate=sample_states({"contacts":[ref]},ticks)
+            pstate=sample_states({"contacts":[p]},ticks)
+            max_xy=0. if k==2 else float(np.linalg.norm(rstate[:,3*k+1:3*k+3]-
+                pstate[:,3*pred_slot+1:3*pred_slot+3],axis=1).max())
+            if k<2:
+                max_xy=max(max_xy,float(np.linalg.norm(np.subtract(ref["samples"][0][1:],p["samples"][0][1:]))),
+                           float(np.linalg.norm(np.subtract(ref["lift_xy"],p["lift_xy"]))))
+            strict=onset<=8000 and lift<=8000 and max_xy<=.02
+            passed+=strict
+            err.append((onset,lift,max_xy))
+            matched_refs[(k,ref["down_us"])]=(strict,err[-1])
+        return np.array([len(refs),len(preds),len(match),passed,len(preds)-len(used)],dtype=np.int64),err,matched_refs
+    def pairing(order):
+        rows=[on_track(k,p) for k,p in enumerate(order)]
+        return sum((r[0] for r in rows)),[e for _,errors,_ in rows for e in errors],rows
+    direct=pairing([0,1,2])
+    chosen=direct
+    if not any(true["roles_known"]):
+        alt=pairing([1,0,2])
+        chosen=max((direct,alt),key=lambda r:(r[0][3],r[0][2],-sum(x[2] for x in r[1])))
+    counts,errors,rows=chosen
+    if contact_results is not None:
+        for _,_,matched_refs in rows:
+            contact_results.update(matched_refs)
+    return counts,errors,[(c,e) for c,e,_ in rows]
+
+
+@torch.inference_mode()
+def evaluate(model, records, split, device):
+    from .timed_metrics import ContactBreakdown
+    totals=np.zeros(5,np.int64)
+    errors=[]
+    groups={}
+    detail=ContactBreakdown()
+    for row,frames,t,labels in records:
+        if row["split"]!=split:
+            continue
+        for a,n in row["episodes"]:
+            q,pred=infer_arrays(model,frames[a:a+n],t[a:a+n],device)
+            matched={}
+            counts,err,tracks=score_episode(labels,pred,int(q[0]),int(q[-1])+STEP_US,contact_results=matched)
+            detail.add(row,labels,pred,q,matched,t[a:a+n])
+            totals+=counts
+            errors+=err
+            for group,value in [(f"{row['park']}/{row['deck']}",counts)]+[(f"track-{k}",v[0]) for k,v in enumerate(tracks)]:
+                groups.setdefault(group,np.zeros(5,np.int64))[:] += value
+    if not totals[0]:
+        raise ValueError(f"no known reference contacts in {split}")
+    def fmt(c):
+        r,p,m,ok,fp=map(int,c)
+        return dict(reference=r,predicted=p,matched=m,strict_pass=ok,extra=fp,missed=r-m,
+                    strict_f1=2*ok/max(1,r+p),event_f1=2*m/max(1,r+p))
+    metrics=fmt(totals)
+    metrics["by_condition_and_track"]={g:fmt(c) for g,c in groups.items()}
+    metrics["matched_p90_down_us_lift_us_xy"]=np.quantile(errors,.9,axis=0).tolist() if errors else None
+    metrics.update(detail.report())
+    return metrics
+
+
+def atomic_save(payload,path):
+    temp = path.with_suffix(path.suffix+".tmp")
+    torch.save(payload,temp)
+    os.replace(temp,path)
+
+
+def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None):
+    identity,records=load_bundle(manifest)
+    if expected_bundle is not None and identity!=expected_bundle:
+        raise ValueError("timed bundle contents changed after upload")
+    dataset=TimedWindows(records,"train")
+    if not len(dataset) or not any(r[0]["split"]=="validation" for r in records):
+        raise ValueError("qualified train and validation episodes required")
+    out=Path(out)
+    out.mkdir(parents=True,exist_ok=True)
+    latest=out/"latest.pt"
+    if latest.exists()!=resume or epochs<1 or width<1:
+        raise ValueError("invalid resume state, epoch count or model width")
+    config=dict(width=width,seed=seed,bundle=identity,step_us=STEP_US)
+    torch.manual_seed(seed)
+    model=TimedTeacher(width).to(device)
+    opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.01)
+    first,best,history=1,(-1.,-1.),[]
+    if resume:
+        ck=torch.load(latest,map_location=device,weights_only=False)
+        if ck["schema"]!=CHECKPOINT or ck["config"]!=config:
+            raise ValueError("resume bundle or teacher configuration changed")
+        model.load_state_dict(ck["model"])
+        opt.load_state_dict(ck["optimizer"])
+        first,best,history=ck["epoch"]+1,tuple(ck["best"]),ck["history"]
+    for epoch in range(first,epochs+1):
+        began=time.monotonic()
+        model.train()
+        batches=DataLoader(dataset,batch_size=1,shuffle=True,generator=torch.Generator().manual_seed(seed+epoch))
+        for item in batches:
+            item={k:v.to(device) for k,v in item.items()}
+            opt.zero_grad(set_to_none=True)
+            loss=loss_function(model(item["video"],item["frame_s"],item["query_s"]),item)
+            if not torch.isfinite(loss):
+                raise ValueError("nonfinite timed teacher loss")
+            loss.backward()
+            opt.step()
+        val=evaluate(model,records,"validation",device)
+        key=(val["strict_f1"],val["event_f1"])
+        metrics=dict(epoch=epoch,validation=val,seconds=time.monotonic()-began)
+        history.append(metrics)
+        payload=dict(schema=CHECKPOINT,config=config,model=model.state_dict(),epoch=epoch)
+        if key>best:
+            best=key
+            atomic_save(payload,out/"best.pt")
+        atomic_save(dict(**payload,best=best,history=history,optimizer=opt.state_dict()),latest)
+        (out/"validation.json").write_text(json.dumps(history,indent=2))
+        commit()
+        print(json.dumps(metrics),flush=True)
+    return history
+
+
+def load_model(checkpoint,device):
+    data=torch.load(checkpoint,map_location=device,weights_only=False)
+    if data.get("schema")!=CHECKPOINT or data["config"]["step_us"]!=STEP_US:
+        raise ValueError("not a supported timed Pico teacher")
+    model=TimedTeacher(data["config"]["width"]).to(device)
+    model.load_state_dict(data["model"])
+    return model.eval(),data
+
+
+def export_video(checkpoint,video,device):
+    from trueskate_ai.collection.native_video import native_frames
+    model,info=load_model(checkpoint,device)
+    import cv2
+    times,frames=[],[]
+    for t,f in native_frames(video):
+        times.append(round(t*1e6))
+        frames.append(cv2.resize(f.to_ndarray(format="rgb24"),FRAME_SHAPE[1::-1],interpolation=cv2.INTER_AREA))
+    pts=np.array(times,np.int64)
+    images=np.array(frames)
+    cuts=np.r_[0,np.flatnonzero(np.diff(pts)>50000)+1,len(pts)]
+    intervals,contacts=[],[]
+    for a,b in zip(cuts[:-1],cuts[1:]):
+        if b-a<2 or pts[b-1]-pts[a]<2*STEP_US:
+            continue
+        q,events=infer_arrays(model,images[a:b],pts[a:b],device)
+        intervals.append([int(q[0]),int(q[-1])+STEP_US-1])
+        contacts.extend(events)
+    return validate_labels(dict(schema=SCHEMA,timebase="native-video-us",tracks_known=[True]*3,roles_known=[False]*2,
+        source=dict(kind="model1-prediction",checkpoint=file_hash(checkpoint),epoch=info["epoch"],
+                    training_bundle=info["config"]["bundle"],video_sha256=file_hash(video)),
+        contacts=contacts,valid_intervals_us=intervals))

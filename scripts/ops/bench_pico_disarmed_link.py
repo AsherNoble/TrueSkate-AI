@@ -168,7 +168,7 @@ def run(port, *, mode, count, output, receive_port=None, require_clock_progress=
             raise ValueError('response byte count mismatch')
         if require_clock_progress:
             summary['clock_progress'] = validate_clock_progress(probe.replies)
-        summary.update(status='passed',received=len(probe.replies),
+        summary.update(status='passed',received=len(probe.replies),boot_challenge=probe.boot,
             response_bytes=len(probe.raw),expected_bytes=expected_bytes,
             elapsed_s=round(time.monotonic()-began,4))
         return summary

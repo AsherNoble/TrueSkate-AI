@@ -1,0 +1,222 @@
+"""Assemble registered recordings from one or more finite XR2 capture campaigns.
+
+PYTHONPATH=src:scripts/ops python scripts/ops/assemble_timed_pico_corpus.py \
+    --campaign MANIFEST RUN_DIRECTORY [--campaign ...] --out NEW_BUNDLE [--full]
+"""
+import argparse
+from collections import Counter, defaultdict, deque
+import errno
+from itertools import combinations
+import json
+import os
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+from run_timed_pico_campaign import read_campaign
+from trueskate_ai.model1.timed_dataset import BUNDLE_SCHEMA, file_hash, load_bundle, query_grid
+from trueskate_ai.model1.timed_contacts import STEP_US
+from trueskate_ai.model1.timed_metrics import layouts, speed_band
+from xr2_timed_paths.export_game_labels import verify_export
+
+TARGET = {120: 333, 300: 334, 600: 333}
+MEMBERS = ("frames", "pts", "labels")
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def registered(folder, entry, plan):
+    admission = read(folder / "admission.json")
+    if (admission.get("schema") != "pico-timed-capture-admission-v1"
+            or admission.get("status") != "admitted" or admission.get("id") != entry["id"]
+            or read(folder / "plan.json") != plan):
+        raise ValueError(f"registration or source plan differs for {entry['id']}")
+    labels = verify_export(folder)
+    saved = folder / "admitted-bundle"
+    hashes = {}
+    identity, records = load_bundle(saved / "bundle.json", member_hashes=hashes)
+    if len(records) != 1 or identity != admission["bundle_digest"]:
+        raise ValueError(f"registered bundle bytes changed for {entry['id']}")
+    row, _, times, packed_labels = records[0]
+    ids = ("id", "group", "split", "park", "deck", "episodes")
+    expected = (entry["id"], entry["id"], plan["split"], entry["park"],
+                entry.get("deck") or "unidentified", admission["episodes"])
+    src = labels["source"]
+    if (tuple(row[k] for k in ids) != expected or packed_labels != labels
+            or file_hash(folder / "labels.json") != admission["labels_sha256"]
+            or any(admission[k] != src[k] for k in ("video_sha256", "receipts_sha256", "clock_evidence_sha256"))
+            or not np.array_equal(times, np.rint(np.asarray(read(folder / "native_pts.json"))*1e6))):
+        raise ValueError(f"registered recording differs from its raw capture: {entry['id']}")
+    return dict(row=row, times=times, labels=labels, saved=saved, sequences=plan["sequences"],
+                bundle_digest=identity, hashes=hashes[entry["id"]])
+
+
+def collect(campaigns):
+    families, videos, recordings, pending = {}, set(), {}, {}
+    for manifest, root in campaigns:
+        state = read(root / "campaign.json")
+        if file_hash(manifest) != state["manifest_sha256"]:
+            raise ValueError("campaign ledger belongs to another manifest")
+        for entry in read_campaign(manifest):
+            name = entry["id"]
+            if name in recordings or name in pending:
+                raise ValueError(f"duplicate recording ID across campaigns: {name}")
+            plan = read(Path(entry["plan"]))
+            for seq in plan["sequences"]:
+                if seq["origin"] == "human-derived":
+                    if seq.get("source_split") != plan["split"]:
+                        raise ValueError("original human recording belongs to another split")
+                    if not seq["seed_family"] or not seq["video_sha256"]:
+                        raise ValueError("missing human source identity")
+                    keys = [("family",seq["seed_family"]), ("video",seq["video_sha256"])]
+                    if seq.get("source_collection") and seq.get("source_recording"):
+                        keys.append((seq["source_collection"],seq["source_recording"]))
+                    for group in keys:
+                        if families.setdefault(group, plan["split"]) != plan["split"]:
+                            raise ValueError("human source family leaks across campaign splits")
+            status = state["recordings"].get(name, "pending capture")
+            if status != "admitted":
+                pending[name] = status
+                continue
+            capture = registered(root / name, entry, plan)
+            video = capture["labels"]["source"]["video_sha256"]
+            if video in videos:
+                raise ValueError("duplicate physical recording across campaigns")
+            videos.add(video)
+            recordings[name] = capture
+    return recordings, pending
+
+
+def choose(recordings):
+    # Interleave capture conditions for each length so a long train batch
+    # cannot consume an entire quota before later validation recordings.
+    available = {length: defaultdict(deque) for length in TARGET}
+    for name, capture in recordings.items():
+        row = capture["row"]
+        condition = (row["split"], row["park"], row["deck"])
+        for start, length in row["episodes"]:
+            available[length][condition].append((name, start))
+    selected = defaultdict(list)
+    for length, groups in available.items():
+        active = deque(groups[k] for k in sorted(groups))
+        for _ in range(TARGET[length]):
+            if not active:
+                break
+            group = active.popleft()
+            name, start = group.popleft()
+            selected[name].append([start, length])
+            if group:
+                active.append(group)
+    return {name: sorted(episodes) for name, episodes in selected.items()}
+
+
+def coverage(recordings, selected):
+    totals, split_counts, parks = Counter(), defaultdict(Counter), defaultdict(Counter)
+    origin, complete, speed, layout, contact_counts = (Counter() for _ in range(5))
+    split_origins = defaultdict(Counter)
+    seconds = 0.
+    admitted_sequences = {}
+    for name, episodes in selected.items():
+        cap = recordings[name]
+        row, times, labels = cap["row"], cap["times"], cap["labels"]
+        by_gesture = {gid: seq for seq in cap["sequences"] for gid in seq["gesture_ids"]}
+        included = defaultdict(set)
+        for start, n in episodes:
+            totals[n] += 1
+            split_counts[row["split"]][n] += 1
+            parks[row["park"]][row["deck"]] += 1
+            first, last = times[start], times[start+n-1]
+            seconds += (last-first)/1e6
+            q = query_grid(first, last)
+            events = [c for c in labels["contacts"] if q[0]<=c["down_us"]<c["up_us"]<q[-1]+STEP_US]
+            for c in events:
+                seq = by_gesture[c["gesture_id"]]
+                included[seq["sequence_id"]].add(c["gesture_id"])
+                contact_counts[seq["origin"]] += 1
+                speed[speed_band(c)] += 1
+                for combination in layouts(c, events):
+                    # Geometry always identifies physical track slots; an unlabelled
+                    # source gesture has no confirmed anatomical finger identity.
+                    layout[combination.replace("index","track-0").replace("middle","track-1")] += 1
+        for seq in cap["sequences"]:
+            seen = included[seq["sequence_id"]]
+            if seen:
+                origin[seq["origin"]] += 1
+                split_origins[row["split"]][seq["origin"]] += 1
+                if seen == set(seq["gesture_ids"]):
+                    complete[seq["origin"]] += 1
+        admitted_sequences[name] = {key: sorted(gids) for key,gids in included.items() if gids}
+    return dict(episodes=dict(totals), target=TARGET, split_episodes=dict(split_counts),
+                park_deck_episodes=dict(parks), summed_first_to_last_frame_seconds=seconds,
+                sequences_with_admitted_contacts=origin, fully_admitted_sequences=complete,
+                admitted_contacts_by_origin=contact_counts,
+                human_derived_fraction=origin["human-derived"]/max(1,sum(origin.values())),
+                admitted_sequence_origins_by_split=dict(split_origins),
+                human_derived_fraction_by_split={split: v["human-derived"]/sum(v.values())
+                                                 for split,v in split_origins.items()},
+                contacts_by_peak_speed=speed, contacts_by_observed_layout=layout,
+                admitted_sequence_gestures=admitted_sequences)
+
+
+def assemble(campaigns, out, *, full=False):
+    out = Path(out).resolve()
+    if out.exists():
+        raise FileExistsError(out)
+    recordings, pending = collect(campaigns)
+    selected = choose(recordings)
+    report = coverage(recordings, selected)
+    if not {"train", "validation"} <= set(report["split_episodes"]):
+        raise ValueError("training bundle needs admitted train and validation recordings")
+    if not any({n for _,n in c["row"]["episodes"]} == set(TARGET) for c in recordings.values()):
+        raise ValueError("one registered recording must have passed the three-length smoke")
+    if full:
+        parks = {park: set(decks)-{"unidentified"} for park,decks in report["park_deck_episodes"].items()}
+        if (report["episodes"] != TARGET or "test" not in report["split_episodes"] or len(parks)<3
+                or not any(len(a & b)>=2 for a,b in combinations(parks.values(),2))):
+            raise ValueError(f"full corpus lacks required quotas, splits or park/deck coverage: {report}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=out.parent) as staging:
+        folder = Path(staging)/"bundle"
+        folder.mkdir()
+        rows = []
+        for name, episodes in sorted(selected.items()):
+            cap = recordings[name]
+            row = dict(cap["row"], episodes=episodes, registered_bundle_sha256=cap["bundle_digest"])
+            (folder/name).mkdir()
+            for key in MEMBERS:
+                src = cap["saved"]/row[key]
+                dst = folder/name/(key+src.suffix)
+                try:
+                    os.link(src, dst)
+                except OSError as exc:
+                    if exc.errno not in (errno.EXDEV, errno.EPERM, errno.ENOTSUP):
+                        raise
+                    shutil.copyfile(src, dst)
+                row[key] = str(dst.relative_to(folder))
+            # These are the exact bytes that yielded admission.bundle_digest at
+            # verification. The trainer rejects edits to any shared hardlink.
+            row["member_sha256"] = cap["hashes"]
+            rows.append(row)
+        index = folder/"bundle.json"
+        index.write_text(json.dumps(dict(schema=BUNDLE_SCHEMA, recordings=rows),indent=2))
+        identity, _ = load_bundle(index)
+        report.update(bundle_sha256=identity, mode="full" if full else "initial", pending_recordings=pending)
+        report["source_plans"] = {name: os.path.relpath(recordings[name]["saved"].parent/"plan.json",out)
+                                  for name in selected}
+        (folder/"coverage.json").write_text(json.dumps(report,indent=2)+"\n")
+        folder.rename(out)
+    return report
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--campaign", type=Path, nargs=2, action="append", required=True,
+                        metavar=("MANIFEST","RUN_DIRECTORY"))
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--full", action="store_true", help="require all 1,000 episodes and the planned scene coverage")
+    args = parser.parse_args()
+    print(json.dumps(assemble(args.campaign,args.out,full=args.full),indent=2))

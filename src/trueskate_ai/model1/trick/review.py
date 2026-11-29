@@ -124,18 +124,24 @@ def save_report(root, exported, *, partial=False) -> Path:
 
 
 def serve(root, *, count: int = DEFAULT_COUNT, reselect: bool = False, port: int = 8766,
-          open_browser=False) -> Path | None:
+          open_browser=False, prepared=None) -> Path | None:
     """Serve the spot check until it is exported (returns the saved report), imported, or SIGINT/SIGTERM."""
     root = Path(root).resolve()
     done = root/"review"/"verdicts.json"
     if done.exists():
         raise ValueError("verdicts already recorded for this pick; the summary shows them")
-    manifest, folders = review_manifest(root, count=count, reselect=reselect)
+    if prepared is None:
+        manifest, folders = review_manifest(root, count=count, reselect=reselect)
+    else:
+        manifest, batch_cache = prepared
     page = Path(__file__).with_name("review.html").read_bytes()
     body = json.dumps(manifest).encode()
     saved = []
     with tempfile.TemporaryDirectory(prefix="spot-check-", dir=root) as temporary:
-        cache = FrameCache(Path(temporary), folders)
+        if prepared is None:
+            cache = FrameCache(Path(temporary), folders)
+        else:
+            cache = batch_cache
 
         class Handler(BaseHTTPRequestHandler):
             def reply(self, status: int, value: dict):
@@ -169,6 +175,10 @@ def serve(root, *, count: int = DEFAULT_COUNT, reselect: bool = False, port: int
                         data, mime, caching = page, "text/html; charset=utf-8", "no-store"
                     elif route == "/manifest":
                         data, mime, caching = body, "application/json", "no-store"
+                    elif prepared is not None and route.startswith("/frames/"):
+                        _, _, identity, index = route.split("/")
+                        data = batch_cache.batch(int(identity), int(index))
+                        mime, caching = "application/octet-stream", "private, max-age=86400, immutable"
                     elif route.startswith("/frame/"):
                         _, _, identity, index = route.split("/")
                         # URLs carry the pick's hash as a query, so frames are immutable.

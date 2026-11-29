@@ -54,6 +54,38 @@ actual completed neutral USB report, plus no in-flight transfer/lift obligation.
 Clock exchange yields an offset interval, without assuming symmetric delays.
 This does not calibrate phone/video effect or bound long-term oscillator drift.
 
+## Timed source paths
+
+A version 2 `TimedReplace` uses the same session, 60 Hz reservation boundaries
+and credits as the original player. Its window spans one to six ticks.
+The bounded board queue accepts 128 timed actions. Original 60 Hz replacements
+retain their 32-action limit. Replies, cancel, watchdog and completion events
+keep their existing wire representation.
+
+After the common header, the payload is source time (u32), first tick (u32),
+expected revision (u32), tick span (u8), segment count (u8), and up to nine
+17-byte segments. Each segment carries flags (finger in bits 0–1, first and
+last in bits 2 and 3), two signed i32 microsecond timestamps relative to the
+first 2 ms board slot, then x0, y0, x1 and y1 (u16 HID units). The motion
+header is version 2/type 6. CRC32C, COBS and the existing 189-byte frame cap
+apply. Supply each finger's intersecting segments in source order, including
+bracketing vertices when a contact spans two windows. Timed replacements must
+overlap or abut the previously covered interval. For a finger that crosses a
+replacement boundary, the candidate's preceding slot must match the retained
+path. Each armed session uses one motion format.
+
+The board rounds press/lift to the nearest report slot, with ties rounded up.
+It reports source XY at press, each interior vertex's containing slot and the
+last down slot. Other reports use the source position halfway through the
+slot, rounded to the nearest HID unit with ties to even. Distinct contacts on
+one finger require a separating up report. A stationary single-slot tap is
+representable. Geometry, freshness and deadlines are checked before execution.
+Delivery keeps 2 ms minimum spacing from an actual submission. A bounded
+32 µs timer check before the next timed action reduces cumulative scheduling
+error. A missed action still faults at the configured lateness cap. Actual
+sustained performance depends on board service, USB completions and UART load.
+
+
 ## Core contract
 
 Caller supplies monotonic64-bit board microseconds and a pure protected-region
@@ -152,3 +184,22 @@ TX readback matches all1973B, but Mac gets1129B at2M/1829B at1M;115200 is exact.
 This isolates the current fault to the CH340/AppleUSBCHCOM USB host path, not
 Pico response encoding.115200 cannot carry80KB/s full receipts without exact
 batching. No driver change installed. See [boundary result](../../research/experiments/PICO-BOUNDARY-COUNTS-20261105.md).
+
+## XR2 inactive contact IDs
+
+The default HID payload leaves unused six-byte finger collections zero-filled.
+In the stationary pair receiver test, lifting slot 1 or 2 while slot 0 remained
+down produced one UIKit sample for slot 0 at the screen origin. The next sample
+returned to the held location. Both reverse orders preserved the held position.
+An unused collection carries contact ID 0 and coordinates (0,0), which could
+explain that extra sample. The USB receipts show the held index position was
+constant.
+
+The opt-in C++ build flag `-DPICO_STREAM_DISTINCT_INACTIVE_IDS=1` writes each
+unused collection's slot number into its ID byte. All coordinates, flags, active
+IDs, lift reports and the reported count follow the same encoding rules. The
+host regression checks the full report before, at and after peer lift in both
+builds. The phone comparison uses the fixed `xr2_timed_paths.contact_order`
+plan and its `score_contact_order` report. Compare the off-path samples in
+orders 01 and 02 with the two recorded in the original candidate, and check
+all other pairs and the triple outcomes separately.

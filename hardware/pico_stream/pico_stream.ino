@@ -9,6 +9,7 @@
 #include <pico/time.h>
 #include <pico/rand.h>
 #include "runtime.h"
+#include "xr_profile.h"
 #include "usb_backend.h"
 
 // Mac-only diagnostic: commands still arrive on UART, receipts bypass the
@@ -46,34 +47,7 @@ constexpr std::size_t kRxBudget=32,kTxBudget=32;
 // Stop starting RX work750us before an action. This is NOT a lateness cap or
 // proven WCET; queued action times and500us fault gate remain unchanged.
 constexpr std::uint64_t kRxWorkGuardUs=750;
-bool usable_point(const pico_stream::Contact& c) {
-  return !c.down || ((c.x>=1200 && c.y>=1200 && c.y<=9000) ||
-                     (c.x<=1200 && c.y>=4650 && c.y<=9000));
-}
-bool xr_profile(const pico_stream::State& previous,const pico_stream::Action& action,void*) {
-  // Mirrors data/usable_region.py RECTANGLE+LEFT_EDGE on XR414x896, including
-  // exact missing-corner segment rejection. One control is reachable: a
-  // stationary first-finger tap on the reset icon's centre (207/414, 62/896),
-  // with nothing else down, so the host can reset between attempts.
-  const auto& tap=action.contacts[0];
-  if(tap.down && tap.x==5000 && tap.y==692)
-    return !action.contacts[1].down && !action.contacts[2].down && !previous[1].down &&
-           !previous[2].down && (!previous[0].down || (previous[0].x==5000 && previous[0].y==692));
-  for(std::size_t i=0;i<2;++i) {
-    const auto& a=previous[i];const auto& b=action.contacts[i];
-    if(!usable_point(b)) return false;
-    if(a.down && b.down && (a.x<1200)!=(b.x<1200)) {
-      const auto& left=a.x<1200?a:b;const auto& right=a.x<1200?b:a;
-      const std::int64_t width=std::int64_t(right.x)-left.x;
-      const auto crossing_y=std::int64_t(left.y)*width+
-          (std::int64_t(right.y)-left.y)*(1200-left.x);
-      if(crossing_y<4650*width) return false;
-    }
-  }
-  // round(SPIN_POINT*10000), control_hitboxes.xr-414x896-20260914-v1.
-  const auto& spin=action.contacts[2];
-  return !spin.down || (spin.x==916 && spin.y==4118);
-}
+using pico_stream::xr_profile;
 pico_stream::Config executor_config() {
   pico_stream::Config config;
   config.lateness_us=500; // provisional edge cap, NOT measured outcome tolerance
@@ -107,6 +81,12 @@ int cdc_read_one() {
   restore_interrupts(irq);return value;
 }
 #endif
+// The ordinary loop overshoots successive 2 ms opportunities by several us.
+// In the last 32 us before a timed action, read the hardware timer up to a
+// bounded count. Interrupts stay enabled. No USB/serial call waits here.
+std::uint64_t service_time() {
+  return pico_stream::timed_service_clock(executor.next_timed_attempt_us(), [] {return time_us_64();});
+}
 bool receive_window(std::uint64_t now) {
   const auto due=executor.next_action_us();
   return !executor.armed() || !due || (now<due && due-now>kRxWorkGuardUs);
@@ -170,7 +150,7 @@ void loop() {
   auto service_started=time_us_64();
 #endif
   pico_bench::progress(pico_bench::Progress::Service);
-  link.service(time_us_64(),backend);
+  link.service(service_time(),backend);
   pico_bench::progress(pico_bench::Progress::ServiceDone);
 #if PICO_STREAM_CDC_TELEMETRY
   timing.sample(pico_bench::Stage::Service,service_started,time_us_64());
@@ -204,7 +184,7 @@ void loop() {
   service_started=time_us_64();
 #endif
   pico_bench::progress(pico_bench::Progress::Service);
-  link.service(time_us_64(),backend);
+  link.service(service_time(),backend);
   pico_bench::progress(pico_bench::Progress::ServiceDone);
 #if PICO_STREAM_CDC_TELEMETRY
   timing.sample(pico_bench::Stage::Service,service_started,time_us_64());

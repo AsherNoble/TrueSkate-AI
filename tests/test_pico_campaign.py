@@ -69,6 +69,37 @@ def test_park_guard(tmp_path):
         collector.verify_workshop(image, ref)
 
 
+def test_workshop_closed_door_matches_across_grips_and_rejects_each_wrong_landmark(tmp_path):
+    from PIL import Image
+    rng = np.random.default_rng(18)
+    known = np.full((896, 414, 3), 110, np.uint8)
+    known[90:380] = rng.integers(10, 215, (290, 414, 3), dtype=np.uint8)
+    reference, image = tmp_path/'known.png', tmp_path/'current.png'
+    Image.fromarray(known).save(reference)
+    current = known.copy()
+    current[392:630, 157:258] = 36
+    Image.fromarray(current).save(image)
+    assert collector.verify_workshop(image, reference, closed_door=True)['park'] == 'Workshop'
+    for x0,y0,x1,y1 in ((58,113,144,257),(270,113,380,257),(144,189,207,355),(207,189,270,355)):
+        changed = current.copy()
+        changed[y0:y1, x0:x1] = 240 - changed[y0:y1, x0:x1]
+        Image.fromarray(changed).save(image)
+        with pytest.raises(ValueError, match='Workshop scenery unverified'):
+            collector.verify_workshop(image, reference, closed_door=True)
+
+
+def test_compact_diy_toolbar_on_playable_background_is_still_an_editor():
+    from trueskate_ai.collection.gameplay_filter import is_editor_frame
+    from PIL import Image
+    image = np.full((896, 414, 3), 110, np.uint8)
+    image[759:787, 12:402] = 22
+    image[759:787, 60:99] = (190, 10, 30)
+    image[792:865, 18:396] = 40
+    assert not is_editor_frame(Image.fromarray(image))
+    image[800:818, 22:380] = 242
+    assert is_editor_frame(Image.fromarray(image))
+
+
 class FakeModal:
     def __init__(self):
         self.launched = {}

@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Capture listed timed schedules and register only independently admitted native recordings.
+
+Input JSON is a finite list under "recordings". Each row has id, plan, park,
+park_reference, and optional deck/deck_reference. Relative paths are relative
+to that JSON. The operator supplies the independent clock evidence and canonical
+timed labels as clock-evidence.json and labels.json in each physical run directory.
+The first run must pass all three episode lengths before later captures. Runs
+with existing evidence are never actuated again on resume.
+"""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from collect_timed_pico_capture import cadence_options, capture_plan, file_hash, load, save, verify_plan
+from xr2_timed_paths.replaykit.receive import operator_wait_seconds
+
+HERE = Path(__file__).resolve().parent
+
+
+def read_campaign(manifest):
+    manifest = Path(manifest).resolve()
+    source = load(manifest)
+    rows = source['recordings']
+    if source.get('schema') != 'pico-timed-capture-campaign-v1' or not isinstance(rows,list) or not rows:
+        raise ValueError('expected finite timed recording campaign')
+    ids = set()
+    seed_families = {}
+    proposals = set()
+    out = []
+    for item in rows:
+        rid = item['id']
+        if (not isinstance(rid,str) or len(rid)>80 or not rid
+                or not all(c.isascii() and (c.isalnum() or c in '-_') for c in rid) or rid in ids):
+            raise ValueError('invalid or duplicate recording ID')
+        ids.add(rid)
+        row = dict(item)
+        if not row.get('park') or bool(row.get('deck')) != bool(row.get('deck_reference')):
+            raise ValueError('missing park or unmatched named deck reference')
+        for key in ('plan','park_reference','deck_reference'):
+            if row.get(key):
+                row[key]=str((manifest.parent/row[key]).resolve())
+        plan = load(Path(row['plan']))
+        verify_plan(plan)
+        schedule_id = (plan['split'],plan['seed'])
+        if schedule_id in proposals:
+            raise ValueError('duplicate plan seed in the same split')
+        proposals.add(schedule_id)
+        for s in plan['sequences']:
+            if s['origin'] == 'human-derived' and seed_families.setdefault(s['seed_family'],plan['split']) != plan['split']:
+                raise ValueError('human source family leaks across capture splits')
+        out.append(row)
+    return out
+
+
+def register(out, entry, *, smoke):
+    """Rebuild/check a one-recording actual bundle from its physical evidence."""
+    from trueskate_ai.model1.timed_dataset import load_bundle, pack, select_episodes
+    capture = load(out/'capture.json')
+    if capture.get('status') != 'captured':
+        raise ValueError('acquisition did not finish successfully')
+    cadence=capture.get('frame_witness_source')=='game-display-cadence'
+    original=Path(entry['plan'])
+    expected_plan=capture_plan(original,cadence=True) if cadence else load(original)
+    if cadence and expected_plan.get('timing_parent_sha256')==file_hash(original):
+        if file_hash(out/'source-plan.json')!=file_hash(original):
+            raise ValueError('cadence compact timing source differs from the campaign')
+    if load(out/'plan.json') != expected_plan:
+        raise ValueError('saved plan differs from campaign source')
+    scene = load(out/'scene.json')
+    if scene['park']['park'] != entry['park'] or scene['deck']['id'] != (entry.get('deck') or 'unidentified'):
+        raise ValueError('park or deck does not match campaign configuration')
+    if (scene['park']['screenshot_sha256'] != file_hash(out/'before.png')
+            or scene['park']['reference_sha256'] != file_hash(Path(entry['park_reference']))
+            or (entry.get('deck_reference') and
+                scene['deck'].get('reference_sha256') != file_hash(Path(entry['deck_reference'])))):
+        raise ValueError('scene reference changed since capture')
+    for stage in ('preflight','postflight'):
+        if load(out/f'clock-{stage}.json')['summary']['status']!='passed':
+            raise ValueError('missing successful board clock probe')
+    proof = load(out/'export.json')
+    if proof['sha256'] != file_hash(out/'native.mp4') or load(out/'cleanup.json').get('remaining_uuids'):
+        raise ValueError('native export or exact cleanup is unverified')
+    receipts_hash = file_hash(out/'receipts.json')
+    clock_hash = file_hash(out/'clock-evidence.json')
+    labels = load(out/'labels.json')
+    source = labels['source']
+    if (source.get('admission')!='passed' or source.get('kind')!='pico-usb-completion'
+            or source.get('video_sha256')!=proof['sha256'] or source.get('receipts_sha256')!=receipts_hash
+            or source.get('clock_evidence_sha256')!=clock_hash):
+        raise ValueError('label evidence is unverified or belongs to a different capture')
+    clock = load(out/'clock-evidence.json')
+    if (clock.get('schema') != 'pico-independent-video-clock-v1' or clock.get('status')!='passed'
+            or clock.get('receipts_sha256')!=receipts_hash or clock.get('video_sha256')!=proof['sha256']):
+        raise ValueError('independent timing report is missing or belongs to a different capture')
+    labels_hash = file_hash(out/'labels.json')
+    bundle = out/'admitted-bundle'
+    if bundle.exists():
+        from xr2_timed_paths.export_game_labels import verify_export
+        verify_export(out)
+        digest, records = load_bundle(bundle/'bundle.json')
+        if (len(records)!=1 or records[0][0]['id'] != entry['id'] or
+                file_hash(bundle/records[0][0]['labels'])!=labels_hash):
+            raise ValueError('stored bundle differs from admitted evidence')
+        episodes=records[0][0]['episodes']
+    else:
+        pts = load(out/'native_pts.json')
+        if smoke:
+            episodes = select_episodes(pts,labels,{600:1,300:1,120:1})
+        else:
+            # A partial yield counts for subsequent recordings; sparse evidence for
+            # an individual session never relaxes the clip's admission checks.
+            from itertools import combinations
+            episodes = []
+            for size in (3,2,1):
+                for lengths in combinations((600,300,120),size):
+                    try:
+                        episodes=select_episodes(pts,labels,dict.fromkeys(lengths,1))
+                    except ValueError as exc:
+                        if 'cannot supply all requested' not in str(exc) and 'too few native frames' not in str(exc):
+                            raise
+                        continue
+                    break
+                if episodes:
+                    break
+            if not episodes:
+                return dict(status='no admitted episodes',id=entry['id'])
+        row=dict(id=entry['id'],group=entry['id'],split=capture['split'],park=entry['park'],
+                 deck=scene['deck']['id'],video='native.mp4',receipts='receipts.json',
+                 clock_evidence='clock-evidence.json',labels='labels.json',episodes=episodes)
+        save(out/'sources.json',dict(recordings=[row]))
+        digest = pack(out/'sources.json',bundle)
+    if smoke and {n for _,n in episodes}!={120,300,600}:
+        raise ValueError('smoke must admit real native 120-, 300- and 600-frame episodes')
+    result=dict(schema='pico-timed-capture-admission-v1',status='admitted',id=entry['id'],
+                video_sha256=proof['sha256'],receipts_sha256=receipts_hash,clock_evidence_sha256=clock_hash,
+                labels_sha256=labels_hash,bundle_digest=digest,episodes=episodes)
+    receipt = out/'admission.json'
+    if receipt.exists():
+        if load(receipt) != result:
+            raise ValueError("stored admission differs from the original registered capture or packed bytes")
+    else:
+        save(receipt,result)
+    return result
+
+
+def run(args):
+    rows = read_campaign(args.manifest)
+    args.out.mkdir(parents=True,exist_ok=True)
+    identity = file_hash(args.manifest)
+    ledger = args.out/'campaign.json'
+    state = load(ledger) if ledger.exists() else dict(manifest_sha256=identity,recordings={})
+    if state['manifest_sha256']!=identity:
+        raise ValueError('campaign manifest changed')
+    save(ledger,state)
+    count=0
+    deadline=time.monotonic()+60*args.minutes
+    for index,entry in enumerate(rows):
+        rid=entry['id']
+        folder=args.out/rid
+        smoke=index==0
+        if (folder/'capture.json').is_file():
+            if not all((folder/name).is_file() for name in ('clock-evidence.json','labels.json')):
+                state['recordings'][rid]='awaiting independent timing evidence and execution labels'
+                save(ledger,state)
+                if smoke:
+                    return
+                continue
+            admission=register(folder,entry,smoke=smoke)
+            state['recordings'][rid]=admission['status']
+            save(ledger,state)
+            continue
+        if folder.exists():
+            raise RuntimeError(f'{rid} has partial capture evidence; recover exact UUID before continuing')
+        if args.admission_only or count>=args.max_captures or time.monotonic()+65>deadline:
+            return
+        prior=cadence_options(args)
+        if prior:
+            if entry['park']!='Workshop':
+                raise ValueError('display cadence requires a Workshop reference')
+            capture_plan(Path(entry['plan']),cadence=True)
+        command=[sys.executable,str(HERE/'collect_timed_pico_capture.py'),'--plan',entry['plan'],
+                 '--out',str(folder),'--park',entry['park'],'--park-reference',entry['park_reference'],
+                 '--phone-ip',args.phone_ip,'--port',args.port,'--tunnel-python',args.tunnel_python,
+                 '--pause-file',str(args.out/'PAUSE')]
+        if entry.get('deck'):
+            command.extend(('--deck',entry['deck'],'--deck-reference',entry['deck_reference']))
+        if args.rsd: command.extend(('--rsd',*args.rsd))
+        if args.touch_anchors: command.append('--touch-anchors')
+        if args.frame_witnesses: command.append('--frame-witnesses')
+        if prior: command.extend(('--display-cadence-qualification',str(prior.resolve())))
+        if getattr(args,'replaykit_config',None):
+            command.extend(('--replaykit-config',str(args.replaykit_config),
+                            '--replaykit-qualification',str(args.replaykit_qualification),
+                            '--operator-wait',str(args.operator_wait)))
+            if args.in_app_picker: command.append('--in-app-picker')
+            if getattr(args,'start_broadcast',None): command.extend(('--start-broadcast',str(args.start_broadcast)))
+        if args.marker_helper: command.extend(('--marker-helper',args.marker_helper))
+        if args.runner: command.extend(('--runner',args.runner))
+        if args.cleanup_python: command.extend(('--cleanup-python',args.cleanup_python))
+        if args.attachment_directory: command.extend(('--attachment-directory',args.attachment_directory))
+        subprocess.run(command,check=True)
+        count+=1
+        state['recordings'][rid]='awaiting independent timing evidence and execution labels'
+        save(ledger,state)
+        # The camera/clock and recorder gates are checked again from raw evidence on resume.
+        if smoke:
+            return
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--manifest',required=True,type=Path)
+    p.add_argument('--out',required=True,type=Path)
+    p.add_argument('--max-captures',default=1,type=int)
+    p.add_argument('--minutes',default=4.,type=float)
+    p.add_argument('--admission-only',action='store_true',help='offline; never opens a connection')
+    p.add_argument('--phone-ip')
+    p.add_argument('--port')
+    p.add_argument('--tunnel-python')
+    p.add_argument('--runner')
+    p.add_argument('--marker-helper')
+    p.add_argument('--touch-anchors',action='store_true',help='collect same-boot UIKit calibration outside the movie')
+    p.add_argument('--frame-witnesses',action='store_true',help='collect independent moving-game screenshots in this movie')
+    p.add_argument('--replaykit-config',type=Path,help='private config from the installed ReplayKit extension')
+    p.add_argument('--in-app-picker',action='store_true',help='open the authenticated extension picker in its signed helper')
+    p.add_argument('--start-broadcast',type=Path,metavar='VERIFIED_SHEET_PNG',
+                   help='tap Start Broadcast once on the verified selected XR2 Frame Witness sheet')
+    p.add_argument('--operator-wait',default=90,type=operator_wait_seconds,help='seconds to wait for broadcast consent (1–1800)')
+    p.add_argument('--replaykit-qualification',type=Path,help='raw prior moving ReplayKit diagnostic')
+    p.add_argument('--display-cadence-qualification',type=Path,
+                   help='verified rolling-reentry recording and compact stock native display timing')
+    p.add_argument('--cleanup-python')
+    p.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
+    p.add_argument('--rsd',nargs=2)
+    args=p.parse_args()
+    try:
+        cadence_options(args)
+    except ValueError as exc:
+        p.error(str(exc))
+    if not args.admission_only and not all((args.phone_ip,args.port,args.tunnel_python)):
+        p.error('physical capture requires a phone IP, Pico UART and tunnel Python')
+    if (args.touch_anchors or args.frame_witnesses) and not args.marker_helper:
+        p.error('touch anchors and frame witnesses require a signed --marker-helper')
+    if args.in_app_picker and not args.replaykit_config:
+        p.error('the in-app picker needs ReplayKit')
+    if args.start_broadcast and not args.in_app_picker:
+        p.error('--start-broadcast requires --in-app-picker')
+    if bool(args.replaykit_config) != bool(args.replaykit_qualification) or (args.replaykit_config and
+            (args.frame_witnesses or not args.touch_anchors or not args.marker_helper)):
+        p.error('ReplayKit requires its config, prior moving diagnostic, --touch-anchors and --marker-helper')
+    if args.max_captures<1 or not 0<args.minutes<=480:
+        p.error('expected a positive capture cap and at most the project eight-hour window')
+    args.out=args.out.resolve()
+    args.manifest=args.manifest.resolve()
+    args.out.mkdir(parents=True,exist_ok=True)
+    os.umask(0o077)
+    with (args.out/'campaign.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        run(args)
+
+
+if __name__=='__main__':
+    main()

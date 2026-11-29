@@ -65,7 +65,7 @@ class Mjpeg(threading.Thread):
             self.error = str(exc)
 
 
-def write_clip(frames, path):
+def write_clip(frames, path, *, save_arrivals=False):
     import cv2
     import numpy as np
     if len(frames) < 2:
@@ -75,13 +75,28 @@ def write_clip(frames, path):
     first = cv2.imdecode(np.frombuffer(frames[0][1], np.uint8), cv2.IMREAD_COLOR)
     height, width = first.shape[:2]
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'avc1'), fps, (width, height))
-    for _, jpeg in frames:
+    if not writer.isOpened():
+        raise RuntimeError('could not open Workshop movie writer')
+    arrivals_ns = []
+    for timestamp, jpeg in frames:
         image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
         if image is not None and image.shape[:2] == (height, width):
             writer.write(image)
+            arrivals_ns.append(round(timestamp * 1e9))
     writer.release()
+    if save_arrivals:
+        path.with_suffix('.arrivals.json').write_text(json.dumps(arrivals_ns) + '\n')
+        decoded = cv2.VideoCapture(str(path))
+        try:
+            count = 0
+            while decoded.read()[0]:
+                count += 1
+        finally:
+            decoded.release()
+        if count < 2 or count != len(arrivals_ns):
+            raise ValueError('Workshop movie and frame arrival counts differ')
     gaps = [b[0] - a[0] for a, b in zip(frames, frames[1:])]
-    return {'frames': len(frames), 'seconds': round(seconds, 2), 'fps': round(fps, 1),
+    return {'frames': len(arrivals_ns), 'seconds': round(seconds, 2), 'fps': round(fps, 1),
             'size': [width, height], 'longest_gap_ms': round(max(gaps) * 1000)}
 
 
@@ -167,6 +182,54 @@ def phone_session(out, tunnel_python, phone_ip, event):
                 pass
 
 
+def paired_attempts():
+    """Five matched pairs with identical reset, settle, phase and footage duration."""
+    for pair, phase in enumerate((0, 4, 8, 12, 0), 1):
+        order = ("legacy", "timed") if pair % 2 else ("timed", "legacy")
+        for trajectory in order:
+            yield pair, str(phase), trajectory
+
+
+@contextlib.contextmanager
+def paired_phone_session(args, event):
+    from xr2_timed_paths.run_comparison import connection
+
+    with connection(args, args.out):
+        phone = f"http://{args.phone_ip}:8100"
+        if http(phone + '/wda/locked')['value']:
+            raise RuntimeError('XR2 is locked')
+        session = http(phone + '/session', {'capabilities': {'alwaysMatch': {}}})['value']['sessionId']
+        base = f'{phone}/session/{session}'
+        if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME:
+            http(base + '/wda/apps/activate', {'bundleId': GAME})
+            time.sleep(4)
+        if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME:
+            raise RuntimeError('True Skate did not enter the foreground')
+        (args.out / 'before.png').write_bytes(base64.b64decode(http(phone + '/screenshot')['value']))
+        event('foreground', bundle=GAME)
+        yield {'host': args.phone_ip}, phone, base
+
+
+def settled_frame(frames, receipts):
+    """Find the last settled view before the first push, on the rig monotonic clock."""
+    begins = []
+    was_down = False
+    for row in receipts["execution_receipts"]:
+        if row["kind"] != "Submission":
+            continue
+        down = row["state"][0][0]
+        if down and not was_down:
+            begins.append(row["received_at_host_ns"] / 1e9)
+        was_down = down
+    if len(begins) != 7:
+        raise ValueError(f"expected reset and six contacts, saw {len(begins)} begins")
+    push = begins[1]
+    for timestamp, jpeg in reversed(frames):
+        if push - .60 <= timestamp <= push - .30:
+            return jpeg
+    raise ValueError("missing video in settled interval before first push")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
@@ -180,7 +243,16 @@ def main():
     parser.add_argument('--phone-ip', help="XR2's IPv4 address when its name does not resolve")
     parser.add_argument('--neutral-seconds', type=float, default=0.)
     parser.add_argument('--setup-only', action='store_true', help='tunnel, WDA and a screenshot')
+    parser.add_argument('--paired-timed', action='store_true',
+                        help='play five legacy/timed pairs from the same Workshop reset')
+    parser.add_argument('--workshop-reference', type=Path, help='known Workshop screenshot')
+    parser.add_argument('--rsd', nargs=2, help='reuse the verified XR2 tunnel for paired playback')
+    parser.add_argument('--runner', default=RUNNER, help='installed XR2 WDA runner for paired playback')
+    parser.add_argument('--device-id-file', default='/usr/local/libexec/trueskate/xr2.udid')
     args = parser.parse_args()
+    if args.paired_timed and (not args.phone_ip or not args.workshop_reference or args.baud != 1000000
+                              or args.neutral_seconds or args.phases != '0' or args.setup_only):
+        parser.error('paired comparison requires --phone-ip, --workshop-reference and --baud 1000000')
     args.out.mkdir(parents=True, exist_ok=False)
     log = (args.out / 'events.jsonl').open('a')
 
@@ -191,16 +263,43 @@ def main():
         print(json.dumps(row), flush=True)
 
     try:
-        with phone_session(args.out, args.tunnel_python, args.phone_ip, event) as (ready, phone, base):
+        target = (paired_phone_session(args, event) if args.paired_timed else
+                  phone_session(args.out, args.tunnel_python, args.phone_ip, event))
+        with target as (ready, phone, base):
             if args.setup_only:
                 return 0
+            if args.paired_timed:
+                from collect_pico_gestures import verify_gameplay, verify_workshop
+                # True Skate shows a short Workshop fly-through when cold launched.
+                # Wait for the same scenery check to pass on an actual gameplay frame.
+                shot = args.out / 'before.png'
+                until = time.monotonic() + 16
+                while True:
+                    try:
+                        park = verify_workshop(shot, args.workshop_reference)
+                        break
+                    except ValueError:
+                        if time.monotonic() >= until:
+                            raise
+                    time.sleep(1)
+                    shot.write_bytes(base64.b64decode(http(phone + '/screenshot')['value']))
+                event('park', **park)
             http(base + '/appium/settings', {'settings': {
                 'mjpegServerFramerate': 30, 'mjpegScalingFactor': 50,
                 'mjpegServerScreenshotQuality': 40}})
-            for index, phase in enumerate(args.phases.split(), 1):
+            attempts = (paired_attempts() if args.paired_timed else
+                        ((None, phase, 'legacy') for phase in args.phases.split()))
+            settled_reference = None
+            for index, (pair, phase, trajectory) in enumerate(attempts, 1):
                 if http(phone + '/wda/activeAppInfo')['value']['bundleId'] != GAME:
                     raise RuntimeError('True Skate left the foreground; stopping')
                 name = f'attempt-{index:02d}-phase-{phase}'
+                if args.paired_timed:
+                    name += f'-{trajectory}'
+                    shot = args.out / f'{name}-before.png'
+                    shot.write_bytes(base64.b64decode(http(phone + '/screenshot')['value']))
+                    verify_gameplay(shot)
+                    event('attempt-start', name=name, pair=pair, trajectory=trajectory, phase_ms=phase)
                 video = Mjpeg(ready['host'])
                 video.start()
                 time.sleep(.5)
@@ -210,21 +309,38 @@ def main():
                     raise RuntimeError('no live video; no touches sent')
                 mode_args = (['--neutral-seconds', str(args.neutral_seconds)]
                              if args.neutral_seconds else ['--reset'])
-                player = subprocess.run(
-                    [sys.executable, str(args.player), '--port', args.port, '--baud', str(args.baud), '--phase-ms', phase,
-                     *mode_args, '--evidence-output', str(args.out / f'{name}.receipts.json')],
-                    capture_output=True, text=True, timeout=40)
-                (args.out / f'{name}.player.stdout').write_text(player.stdout)
-                (args.out / f'{name}.player.stderr').write_text(player.stderr)
-                time.sleep(args.judge_seconds)
-                video.stop.set()
-                video.join(timeout=5)
-                clip = write_clip(video.frames, args.out / f'{name}.mp4')
+                if trajectory == 'timed':
+                    mode_args += ['--trajectory', 'timed']
+                receipts = args.out / f'{name}.receipts.json'
+                try:
+                    player = subprocess.run(
+                        [sys.executable, str(args.player), '--port', args.port, '--baud', str(args.baud), '--phase-ms', phase,
+                         *mode_args, '--evidence-output', str(receipts)],
+                        capture_output=True, text=True, timeout=40)
+                    (args.out / f'{name}.player.stdout').write_text(player.stdout)
+                    (args.out / f'{name}.player.stderr').write_text(player.stderr)
+                    time.sleep(args.judge_seconds)
+                finally:
+                    video.stop.set()
+                    video.join(timeout=5)
+                    clip = write_clip(video.frames, args.out / f'{name}.mp4', save_arrivals=args.paired_timed)
+                    if args.paired_timed:
+                        event('attempt-video', name=name, pair=pair, trajectory=trajectory, clip=clip)
                 summary = player.stdout.strip().splitlines()[-1] if player.stdout.strip() else '{}'
                 event('attempt', name=name, player=json.loads(summary), clip=clip,
                       video_error=video.error)
                 if player.returncode:
                     raise RuntimeError('player failed; stopping the batch')
+                if args.paired_timed:
+                    if clip['frames'] < 2 or video.error:
+                        raise RuntimeError('incomplete Workshop video')
+                    still = args.out / f'{name}-settled.jpg'
+                    still.write_bytes(settled_frame(video.frames, json.loads(receipts.read_text())))
+                    if settled_reference is None:
+                        verify_gameplay(still)
+                        settled_reference = still
+                    else:
+                        event('matched-start', name=name, **verify_workshop(still, settled_reference))
             return 0
     except Exception as exc:
         event('stopped', error=f'{type(exc).__name__}: {exc}')
