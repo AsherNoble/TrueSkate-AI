@@ -69,7 +69,10 @@ def verify_workshop(image, reference, *, closed_door=False):
         regions = ((58, 113, 144, 257), (270, 113, 380, 257),
                    (144, 189, 207, 355), (207, 189, 270, 355))
     else:
-        regions = tuple((x, y, x + 155, y + 170) for y in (150, 320) for x in (70, 225))
+        # Four disjoint scenery patches above the board (its nearest tip at
+        # the settled XR view is below y=390). Exclude grip/ground changes.
+        regions = ((70,125,190,235), (225,125,380,235),
+                   (70,235,190,365), (225,235,380,365))
     a, b = scenery(image), scenery(reference)
     for left, top, right, bottom in regions:
         live, known = a[top:bottom, left:right], b[top:bottom, left:right]

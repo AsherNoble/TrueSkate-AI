@@ -570,3 +570,27 @@ def test_nonworkshop_cadence_reset_is_owned_bounded_and_unlabelled(tmp_path,monk
         assert [kind for kind,_ in events]==['cadence-reset-intent','cadence-reset-acknowledged']
         assert selected and events[0][1]['reference_sha256']==capture.file_hash(reference)
         assert not (tmp_path/'labels.json').exists() and not (tmp_path/'before-dispatch.png').exists()
+
+
+def test_nonworkshop_scenery_gate_ignores_rotated_board_but_requires_all_four_upper_patches(tmp_path,monkeypatch):
+    import cv2
+    import numpy as np
+    import collect_pico_gestures as scenery
+    rng=np.random.default_rng(20261129)
+    a=rng.integers(0,256,size=(896,414),dtype=np.uint8)
+    b=a.copy()
+    # Different deck and ground, including the y320:490 overlap of the old
+    # generic regions, must not invalidate otherwise identical park landmarks.
+    b[388:]=255-a[388:]
+    reference=tmp_path/'reference.png'
+    image=tmp_path/'live.png'
+    cv2.imwrite(str(reference),a)
+    cv2.imwrite(str(image),b)
+    monkeypatch.setattr(scenery,'verify_gameplay',lambda p:capture.file_hash(p))
+    scenery.verify_workshop(image,reference)
+    for left,top,right,bottom in ((70,125,190,235),(225,125,380,235),(70,235,190,365),(225,235,380,365)):
+        wrong=b.copy()
+        wrong[top:bottom,left:right]=rng.integers(0,256,size=(bottom-top,right-left),dtype=np.uint8)
+        cv2.imwrite(str(image),wrong)
+        with pytest.raises(ValueError,match='scenery unverified'):
+            scenery.verify_workshop(image,reference)

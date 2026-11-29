@@ -157,8 +157,8 @@ def validate_duration(pts, min_seconds):
 
 
 def validate_scene(image, park_reference, park, deck_reference, deck, *, skateboard=None, skateboard_reference=None):
-    # The timed Workshop route starts at the closed door. Other parks retain
-    # their original reference regions until their own start is qualified.
+    # Workshop has distinct closed-door landmarks; other settled park views
+    # use four independently matched regions above the equipped skateboard.
     park_proof = dict(verify_workshop(image, park_reference, closed_door=park in ('Workshop', 'The Workshop')), park=park)
     if skateboard is not None:
         validate_slot(skateboard)
