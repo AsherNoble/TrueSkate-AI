@@ -55,3 +55,15 @@ def test_bounded_swscale_is_explicit_and_preserves_derived_pixels(monkeypatch):
     monkeypatch.setenv('TRUESKATE_SWSCALE_THREADS','unbounded')
     with pytest.raises(ValueError,match='must be'):
         swscale_threads()
+
+
+def test_explicit_worker_decoder_thread_caps_do_not_change_default(monkeypatch):
+    from trueskate_ai.collection.native_video import native_decode_threads
+    monkeypatch.delenv('TRUESKATE_NATIVE_DECODE_THREADS',raising=False)
+    assert native_decode_threads()==4
+    for n in range(1,5):
+        monkeypatch.setenv('TRUESKATE_NATIVE_DECODE_THREADS',str(n))
+        assert native_decode_threads()==n
+    monkeypatch.setenv('TRUESKATE_NATIVE_DECODE_THREADS','0')
+    with pytest.raises(ValueError,match='must be'):
+        native_decode_threads()

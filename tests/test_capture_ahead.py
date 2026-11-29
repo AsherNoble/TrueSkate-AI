@@ -115,3 +115,25 @@ def test_capture_ahead_refuses_unreconciled_partial_recorder_before_motion(setup
     monkeypatch.setattr(ahead.subprocess,'run',lambda *a,**kw:pytest.fail('ambiguous raw allowed a new physical run'))
     with pytest.raises(RuntimeError,match='unreconciled partial'):
         ahead.supervise(args)
+
+
+def test_background_worker_cap_is_not_inherited_by_physical_callback(setup,monkeypatch):
+    import os
+    args,rows,_=setup;args.worker_threads=1;args.nice=19
+    launches=[];physical=[]
+    class Worker:
+        def __init__(self,cmd,**kwargs):
+            launches.append((cmd,kwargs['env']))
+            token=cmd[cmd.index('--worker-token')+1]
+            save(args.state_dir/'worker-status.json',dict(status='running',worker_token=token))
+        def poll(self):return None
+        def wait(self,timeout):return 0
+    monkeypatch.setattr(ahead.subprocess,'Popen',Worker)
+    monkeypatch.setattr(ahead.subprocess,'run',lambda cmd,**kwargs:physical.append(kwargs) or SimpleNamespace(returncode=0))
+    old=os.environ.get('TRUESKATE_NATIVE_DECODE_THREADS')
+    result=ahead.supervise(args)
+    assert result['status']=='blocked'
+    assert launches[0][0][launches[0][0].index('--nice')+1]=='19'
+    for key in ('TRUESKATE_NATIVE_DECODE_THREADS','TRUESKATE_SWSCALE_THREADS','OMP_NUM_THREADS','OPENBLAS_NUM_THREADS'):
+        assert launches[0][1][key]=='1'
+    assert 'env' not in physical[0] and os.environ.get('TRUESKATE_NATIVE_DECODE_THREADS')==old

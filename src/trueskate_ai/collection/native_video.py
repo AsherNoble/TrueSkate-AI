@@ -5,6 +5,13 @@ import os
 import av
 
 
+def native_decode_threads():
+    raw=os.environ.get('TRUESKATE_NATIVE_DECODE_THREADS','4')
+    if raw not in ('1','2','3','4'):
+        raise ValueError('TRUESKATE_NATIVE_DECODE_THREADS must be 1, 2, 3 or 4')
+    return int(raw)
+
+
 def native_frames(path):
     with av.open(str(path)) as movie:
         stream = movie.streams.video[0]
@@ -12,7 +19,7 @@ def native_frames(path):
         # count on the training Mac; ordering, PTS and corruption checks
         # remain exactly the same while FFmpeg decodes ahead internally.
         stream.thread_type = 'AUTO'
-        stream.codec_context.thread_count = 4
+        stream.codec_context.thread_count = native_decode_threads()
         previous = -math.inf
         count = 0
         for frame in movie.decode(stream):

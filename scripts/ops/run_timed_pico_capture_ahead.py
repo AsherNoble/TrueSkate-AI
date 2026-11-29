@@ -49,6 +49,11 @@ def ready(folder):
 def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,poll=.8):
     from xr2_timed_paths.export_game_labels import publish
     os.nice(nice_level)
+    cap=os.environ.get('TRUESKATE_CAPTURE_AHEAD_WORKER_THREADS')
+    if cap is not None:
+        if cap not in ('1','2','3','4'):raise ValueError('invalid worker CPU thread cap')
+        import cv2
+        cv2.setNumThreads(int(cap))
     state_path=control/'worker-status.json'
     with (control/'offline-worker.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -160,6 +165,8 @@ def supervise(args):
     state_path=control/'supervisor.json'
     config=dict(manifest_sha256=identity,forward=forward,receivers=list(map(str,receivers)),minutes=args.minutes,
                 max_new_captures=args.max_new_captures,max_invocations=args.max_invocations,nice=args.nice)
+    worker_threads=getattr(args,'worker_threads',None)
+    if worker_threads is not None:config['worker_threads']=worker_threads
     state=load(state_path) if state_path.exists() else dict(schema=SCHEMA,config=config,status='running',
                                   deadline_epoch_s=time.time()+args.minutes*60,attempts=0,invocations=[])
     if state['config']!=config:raise ValueError('capture-ahead bounds or command changed; use a distinct supervisor root')
@@ -176,8 +183,16 @@ def supervise(args):
     worker_cmd=[sys.executable,str(Path(__file__).resolve()),'--offline-worker','--manifest',str(manifest),
                 '--out',str(root),'--state-dir',str(control),'--deadline-epoch-s',str(deadline),'--nice',str(args.nice),'--worker-token',token]
     for p in receivers:worker_cmd.extend(('--receiver',str(p)))
+    env=None
+    if worker_threads is not None:
+        env=dict(os.environ)
+        for key in ('TRUESKATE_CAPTURE_AHEAD_WORKER_THREADS','TRUESKATE_NATIVE_DECODE_THREADS','TRUESKATE_SWSCALE_THREADS',
+                    'OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','VECLIB_MAXIMUM_THREADS','NUMEXPR_NUM_THREADS'):
+            env[key]=str(worker_threads)
     with (control/'worker.log').open('ab') as log:
-        worker=subprocess.Popen(worker_cmd,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+        options=dict(stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+        if env is not None:options['env']=env
+        worker=subprocess.Popen(worker_cmd,**options)
         try:
             # Wait for the worker's fresh boot before allowing a physical callback.
             until=time.monotonic()+15
@@ -248,6 +263,7 @@ def main():
     p.add_argument('--max-new-captures',type=int,default=1)
     p.add_argument('--max-invocations',type=int)
     p.add_argument('--nice',type=int,default=15)
+    p.add_argument('--worker-threads',type=int,choices=(1,2,3,4),help='explicit bounded background decoder/BLAS/OpenCV threads; physical runner unchanged')
     p.add_argument('--offline-worker',action='store_true',help=argparse.SUPPRESS)
     p.add_argument('--deadline-epoch-s',type=float,help=argparse.SUPPRESS)
     p.add_argument('--worker-token',help=argparse.SUPPRESS)

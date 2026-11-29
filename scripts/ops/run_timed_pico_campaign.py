@@ -416,6 +416,9 @@ def run(args):
         if clips_per_recording!=4:raise ValueError('repeated short windows require explicit four-clip cap')
         state['repeat_short_windows']=True
     save(ledger,state)
+    fast_resume=bool(getattr(args,'fast_admitted_resume',False))
+    if fast_resume and (not smoke_passed or not quota_targets):
+        raise ValueError('fast admitted resume only after established exact campaign smoke')
     last_capture=None
     receivers=getattr(args,'receiver',None)
     if epoch and receivers and Path(epoch['qualification']['receiver']).resolve() not in {Path(p).resolve() for p in receivers}:
@@ -567,7 +570,15 @@ def run(args):
                 options.pop('repeat_short_windows',None)
                 if post_saved['eligibility_profile']=='repeat-short-v1':options['repeat_short_windows']=True
             try:
-                admission=register(folder,entry,smoke=smoke,**options)
+                admission=None
+                if fast_resume and state['recordings'].get(rid)=='admitted' and not smoke:
+                    from campaign_admitted_resume import read as resume_read
+                    admission=resume_read(args.out,folder,entry,remaining=options.get('remaining'),cap=entry_cap)
+                if admission is None:
+                    admission=register(folder,entry,smoke=smoke,**options)
+                    if fast_resume and admission['status']=='admitted':
+                        from campaign_admitted_resume import write as resume_write
+                        resume_write(args.out,folder,entry,admission)
             except InsufficientSmokeCoverage:
                 if not smoke or not smoke_cap:
                     raise
@@ -742,6 +753,7 @@ def main():
                    help='after exact smoke, permit repeated independently valid 120/300 clips under four-clip cap')
     p.add_argument('--retry-clean-faults',type=int,choices=(2,3),default=0,
                    help='stop after this many consecutive failed acquisitions; retry only with fresh clean recorder/board/scene proof')
+    p.add_argument('--fast-admitted-resume',action='store_true',help='previously fully registered local captures only; final corpus still independently verifies')
     p.add_argument('--admission-only',action='store_true',help='offline; never opens a connection')
     p.add_argument('--phone-ip')
     p.add_argument('--port')
