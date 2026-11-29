@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-30 — Isolated 5 ms physical fallback qualified (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** three neutral trials (323/323 each), six fresh direct moving contact-layout checks and one isolated Inbound slot 03 stock capture at 5 ms physical cadence.
+- **Result** all layouts passed; stock completed 4,035/4,035 USB reports and 2,889/2,889 expected changes, maximum lateness 2 µs. Native movie 3,329 frames/55.628 s (59.8 fps); independent clock and four 120-frame clips passed. Original firmware restored and verified; eight disarmed replies passed.
+- **Decision** migrate only future campaign rows to explicit 5 ms delivery; retain 27 prior 2 ms admissions. The four isolated clips are qualification only, excluded from the 600. Model 1 query remains 2 ms; no training or spend.
+
 ## 2026-11-30 — Pilot reached 27 admissions; physical fallback qualification underway (M1-RECURSIVE-PILOT-20261129)
 
 - **Ran** continued independently registered 2 ms pilot capture, validated the stock clock v3 proof, and demonstrated a 50 ms reset press returning to the exact original Inbound reference.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** applied 20 finger decisions, tested both moving fingers and six triple orders, then replayed a reviewed 52-second schedule in Workshop. Measured screenshot timing and direct USB-to-UIKit clock transfer separately.
 - **Result** 571/571 receiver changes and 24,988/24,988 stock USB reports completed. All triple orders cancelled. The motion-aware detector found all 18 calibration sweeps. Five closing marker codes and zero in-game clock witnesses left zero admitted episodes. Two isolated contacts predicted 967 held-out UIKit sample times within 0.402 ms in four helper recordings.
 - **Decision** bracket the next stock replay with same-boot touch anchors, allow time for both markers and measure moving game-frame presentation. Use sequential schedules and the measured two-finger hand recipe. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
-
-## 2026-11-27 — Timed paths reach XR2 and change the Workshop trick (TIMED-PICO-PATHS-20261127)
-
-- **Ran** compiled a sparse timed-path protocol, compared four UIKit touch-event logs, then recorded five matched Workshop pairs through the regular player.
-- **Result** XR2 matched 1,620/1,620 timed positions. Each 78 ms flick reached the phone as 39 positions over 77.840–77.991 ms. Timed landed 5/5 upright, all HUD HARD FLIP. Legacy landed 4/5 upright, two HUD KICKFLIPs.
-- **Decision** use timed playback for calibrated execution and hand transfer. Preserve landed legacy controls, isolate the flick, and keep training collection paused pending versioned admission. Original rig firmware restored and checked. [Study](experiments/TIMED-PICO-PATHS-20261127.md)
