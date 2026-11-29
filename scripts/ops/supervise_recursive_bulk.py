@@ -58,6 +58,10 @@ def campaign_progress(manifest,root,expected):
             smoke=True
         elif state['recordings']:
             raise ValueError('bulk campaign lacks its verified carried pilot smoke binding')
+    if not bulk and state.get('composite_smoke'):
+        from qualify_composite_pilot_smoke import validate_composite
+        validate_composite(manifest,root,state['composite_smoke'],state=state)
+        smoke=True
     for rid,status in state['recordings'].items():
         if status!='admitted': continue
         folder=root/rid; row=rows[rid]

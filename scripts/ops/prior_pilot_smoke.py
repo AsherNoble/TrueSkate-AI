@@ -129,6 +129,23 @@ def make_binding(bulk_manifest,pilot_manifest,pilot_root,*,smoke_id=None,deep=Tr
     if not progress['complete'] or progress['clips']!=50 or not progress['smoke']:
         raise ValueError('prior pilot has not admitted its exact 50 clips and full smoke')
     ledger=load(pilot_root/'campaign.json')
+    if ledger.get('composite_smoke'):
+        from qualify_composite_pilot_smoke import validate_composite
+        composite=validate_composite(pilot_manifest,pilot_root,ledger['composite_smoke'],state=ledger)
+        entries={r['id']:r for r in rows}
+        if deep:
+            from assemble_timed_pico_corpus import registered
+            for item in composite['recordings']:
+                entry=entries[item['id']];folder=pilot_root/item['id']
+                verified=registered(folder,entry,load(Path(entry['plan'])))
+                if verified['bundle_digest']!=load(folder/'admission.json')['bundle_digest']:
+                    raise ValueError('prior composite smoke did not reproduce an independent registered bundle')
+        return dict(schema=SCHEMA,smoke_kind='composite',pilot_manifest=str(pilot_manifest),pilot_root=str(pilot_root),
+                    pilot_manifest_sha256=file_hash(pilot_manifest),pilot_ledger_sha256=file_hash(pilot_root/'campaign.json'),
+                    bulk_manifest_sha256=file_hash(bulk_manifest),bulk_plan_sha256=bulk_hashes,pilot_clips=50,
+                    smoke_ids=[r['id'] for r in composite['recordings']],episode_lengths=[120,300,600],
+                    composite_smoke=composite,report_step_us=timed.STEP_US,trajectory_version=timed.VERSION,
+                    frame_witness_source='game-display-cadence',touch_anchors=True)
     for entry in rows:
         rid=entry['id'];folder=pilot_root/rid
         if smoke_id is not None and rid!=smoke_id:continue
@@ -154,8 +171,8 @@ def make_binding(bulk_manifest,pilot_manifest,pilot_root,*,smoke_id=None,deep=Tr
 def validate_binding(bulk_manifest,proof):
     if not isinstance(proof,dict) or proof.get('schema')!=SCHEMA:
         raise ValueError('missing valid carried pilot smoke binding')
-    current=make_binding(bulk_manifest,Path(proof['pilot_manifest']),Path(proof['pilot_root']),smoke_id=proof['smoke_id'],deep=False)
-    if 'alignment_profile' not in proof.get('material',{}):
+    current=make_binding(bulk_manifest,Path(proof['pilot_manifest']),Path(proof['pilot_root']),smoke_id=proof.get('smoke_id'),deep=False)
+    if proof.get('smoke_kind')!='composite' and 'alignment_profile' not in proof.get('material',{}):
         # Historical carry receipts already hash both profile metadata and the
         # independent witness. Preserve their exact serialized binding.
         current['material'].pop('alignment_profile',None)

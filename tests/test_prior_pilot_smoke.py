@@ -132,3 +132,26 @@ def test_prior_binding_uses_exact_witness_profile_including_equal_elapsed_pair(t
         prior.bound_alignment_profile(tmp_path,{'witness':{'match':{'alignment_profile':cadence.ABSOLUTE_PROFILE}}})
     save(tmp_path/cadence.MANIFEST,{})
     assert prior.bound_alignment_profile(tmp_path,{'witness':{'match':{}}}) is None
+
+
+def test_completed_composite_pilot_can_carry_to_bulk_without_second_smoke(sources):
+    from qualify_composite_pilot_smoke import SCHEMA as COMPOSITE
+    from extend_recursive_smoke_manifest import sha
+    bulk,pilot,root,first,_=sources
+    second=load(pilot)['recordings'][1]['id']
+    items=[]
+    for rid,episodes in ((first,[[0,600],[600,120],[720,120]]),(second,[[0,300],[300,120],[420,120]])):
+        folder=root/rid;entry=next(r for r in load(pilot)['recordings'] if r['id']==rid)
+        receipt=load(folder/'admission.json');receipt.update(episodes=episodes,bundle_digest='7'*64);save(folder/'admission.json',receipt)
+        items.append(dict(id=rid,episodes=episodes,admission_sha256=file_hash(folder/'admission.json'),
+                          material=prior.smoke_material(folder,entry,receipt)))
+    before=(root/'campaign.json').read_bytes();audit=root/'composite-smoke';audit.mkdir()
+    (audit/'ledger-before.json').write_bytes(before)
+    proof=dict(schema=COMPOSITE,manifest_sha256=file_hash(pilot),condition=dict(park=PARKS[0],skateboard=0),
+        report_step_us=2000,trajectory_version=timed.VERSION,frame_witness_source='game-display-cadence',
+        episode_lengths=[120,300,600],clips=6,recordings=items,audit_dir='composite-smoke',ledger_before_sha256=sha(before))
+    save(audit/'proof.json',proof)
+    state=load(root/'campaign.json');state['composite_smoke']=proof;save(root/'campaign.json',state)
+    carried=prior.make_binding(bulk,pilot,root)
+    assert carried['smoke_kind']=='composite' and carried['smoke_ids']==[first,second]
+    assert carried['composite_smoke']==proof and prior.validate_binding(bulk,carried)==carried

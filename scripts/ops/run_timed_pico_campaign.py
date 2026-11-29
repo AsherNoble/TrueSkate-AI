@@ -305,7 +305,14 @@ def run(args):
         if not args.admission_only and (not getattr(args,'touch_anchors',False) or not getattr(args,'marker_helper',None)
                 or getattr(args,'frame_witnesses',False) or getattr(args,'replaykit_config',None)):
             raise ValueError('carried smoke requires the same stock display and touch-anchor capture route')
-    smoke_passed=bool(carried)
+    composite=state.get('composite_smoke')
+    composite_ids=set()
+    if composite:
+        from qualify_composite_pilot_smoke import validate_composite,CONDITION
+        validate_composite(args.manifest,args.out,composite,state=state)
+        composite_ids={row['id'] for row in composite['recordings']}
+        progress[CONDITION]=composite['clips']
+    smoke_passed=bool(carried or composite)
     requested_smoke_cap=getattr(args,'smoke_attempts',0)
     smoke_cap=state.get('smoke_attempts_cap',requested_smoke_cap)
     if requested_smoke_cap and requested_smoke_cap!=smoke_cap:
@@ -344,6 +351,11 @@ def run(args):
         smoke=not smoke_passed
         key = (entry['park'], entry['skateboard']) if 'skateboard' in entry else None
         remaining = quota_targets[key] - progress[key] if key else None
+        if rid in composite_ids:
+            # Reserve the already registered long-first composite before any
+            # older deferred rows can consume this cell's remaining quota.
+            last_capture=folder;consecutive_faults=0
+            continue
         if pending and key!=(pending[0]['park'],pending[0]['skateboard']):
             # Stop at the cell boundary until actual admitted counts are known.
             if folder.exists():

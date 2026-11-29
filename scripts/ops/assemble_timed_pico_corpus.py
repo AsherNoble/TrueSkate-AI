@@ -223,8 +223,20 @@ def assemble(campaigns, out, *, full=False):
             raise ValueError('admitted corpus exceeds explicit park/skateboard quotas')
     if not {"train", "validation"} <= set(report["split_episodes"]):
         raise ValueError("training bundle needs admitted train and validation recordings")
-    if not any({n for _,n in c["row"]["episodes"]} == set(TARGET) for c in recordings.values()):
-        raise ValueError("one registered recording must have passed the three-length smoke")
+    smoke=any(len(c["row"]["episodes"])==3 and {n for _,n in c["row"]["episodes"]}==set(TARGET)
+              for c in recordings.values())
+    from qualify_composite_pilot_smoke import validate_composite
+    for manifest,root in campaigns:
+        state=read(Path(root)/'campaign.json')
+        proof=state.get('composite_smoke')
+        if proof:
+            validate_composite(manifest,root,proof,state=state)
+            ids={r['id'] for r in proof['recordings']}
+            if not ids<=set(recordings) or {n for rid in ids for _,n in recordings[rid]['row']['episodes']}!=set(TARGET):
+                raise ValueError('composite smoke actual admissions are absent from assembled corpus')
+            smoke=True
+    if not smoke:
+        raise ValueError("registered actual captures must pass the three-length smoke (single or explicit composite)")
     if full and explicit:
         if (set(explicit) != {(p,b) for p in PARKS for b in SLOTS}
                 or actual != explicit or 'test' not in report['split_episodes']):

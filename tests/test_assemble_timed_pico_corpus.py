@@ -204,3 +204,20 @@ def test_registered_compact_capture_binds_exact_original_plan_bytes(tmp_path,mon
     write(folder/'plan.json',tampered)
     with pytest.raises(ValueError,match='registration or source plan differs'):
         corpus.registered(folder,entry,original)
+
+
+def test_assembly_requires_explicit_validated_composite_if_no_single_three_length_capture(tmp_path,monkeypatch):
+    train=campaign(tmp_path/'train','train',[600,120])
+    val=campaign(tmp_path/'val','validation',[300,120])
+    monkeypatch.setattr(corpus,'read_campaign',lambda manifest:corpus.read(manifest)['recordings'])
+    monkeypatch.setattr(corpus,'verify_export',lambda folder:corpus.read(folder/'labels.json'))
+    with pytest.raises(ValueError,match='three-length smoke'):
+        corpus.assemble([train,val],tmp_path/'bad')
+    state=corpus.read(train[1]/'campaign.json')
+    state['composite_smoke']={'recordings':[{'id':'unit-train'},{'id':'unit-validation'}]}
+    write(train[1]/'campaign.json',state)
+    import qualify_composite_pilot_smoke as composite
+    checked=[]
+    monkeypatch.setattr(composite,'validate_composite',lambda manifest,root,proof,**kw:checked.append(proof) or proof)
+    result=corpus.assemble([train,val],tmp_path/'good')
+    assert checked==[state['composite_smoke']] and result['episodes']=={600:1,300:1,120:2}
