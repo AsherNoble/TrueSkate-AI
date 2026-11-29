@@ -48,6 +48,8 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
         if (evidence['run']!=run or uuid.UUID(evidence['recording_uuid'])!=uuid.UUID(uid)
                 or evidence['game']!=GAME):
             raise ValueError('game coast belongs to a different recording, helper or app')
+        from .game_coast import verify_diagnostic_pushes
+        verify_diagnostic_pushes(folder,evidence)
         shots = []
         for phase in ('opening','closing'):
             row=evidence[phase]
@@ -120,7 +122,7 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
         # option can widen the normal label/game interval below.
         anchors=coast_anchors if coast_anchors is not None else stock_anchors
         kind='diagnostic' if coast_anchors is not None else 'stock'
-        if anchor_profile=='irregular-spacing' and stock_anchors is not None:
+        if anchor_profile=='irregular-spacing':
             from ..frame_witness.cadence_pixels import irregular_anchor_pattern
             if not irregular_anchor_pattern(anchors):
                 raise ValueError('raw stock match lacks distinctive irregular anchor pattern')

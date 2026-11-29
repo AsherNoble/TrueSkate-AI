@@ -253,6 +253,7 @@ def test_opt_in_prior_diagnostic_cache_rehashes_raw_scene_code_and_positive_resu
     for name in ('export.json','native.mp4','native_pts.json','phone-clock.jsonl','signed-phone.jsonl',
                  'game-coast.json','game-coast-opening.png','game-coast-closing.png'):
         (folder/name).write_bytes(name.encode())
+    (folder/'game-coast.json').write_text('{}')
     trace=folder/'switch-instruments'
     trace.mkdir()
     for name in ('display.ktrace','status.json','graphics-codes.json','timebase.json','timebase-after.json'):
@@ -486,3 +487,29 @@ def test_absolute_same_duration_irregular_spacing_and_ambiguity():
     repeated.update({j+len(physical):(a+3,b+3) for j,(a,b) in bounds.items()})
     with pytest.raises(ValueError,match='observed 2'):
         absolute_phase_match(pts,full,repeated,delta,lambda lo,hi:(0,len(pts)-1),.0049,.0001)
+
+def test_diagnostic_absolute_profile_is_explicit_bound_and_never_rewrites_prior(tmp_path,monkeypatch):
+    from xr2_timed_paths.frame_witness import cadence
+    uid=uuid4()
+    (tmp_path/'recording.json').write_text(json.dumps({'uuid':str(uid)}))
+    assert cadence.diagnostic_profile(tmp_path,uid) is None
+    calls=[]
+    def fake(folder,**kwargs):
+        calls.append(kwargs)
+        return dict(recording_uuid=str(uid),match=dict(anchors=[{},{}]),matched_frames=12,
+                    display_evidence_sha256={'display.ktrace':'a'*64})
+    monkeypatch.setattr(cadence,'measure',fake)
+    scene={'park':'Skateboard GB 2024','reference_sha256':'b'*64}
+    old=cadence._diagnostic_result(tmp_path,uid,scene)
+    assert 'alignment_profile' not in old and calls==[{}]
+    cadence.opt_in_diagnostic_profile(tmp_path)
+    new=cadence._diagnostic_result(tmp_path,uid,scene)
+    assert new['alignment_profile']==cadence.DIAGNOSTIC_ABSOLUTE_PROFILE
+    assert calls[-1]=={'alignment_profile':cadence.DIAGNOSTIC_ABSOLUTE_PROFILE}
+    with pytest.raises(ValueError,match='mismatched'):
+        cadence.diagnostic_profile(tmp_path,uuid4())
+    with pytest.raises(FileExistsError):
+        cadence.opt_in_diagnostic_profile(tmp_path)
+    (tmp_path/'qualification.json').write_text('{}')
+    with pytest.raises(ValueError,match='already-qualified'):
+        cadence.opt_in_diagnostic_profile(tmp_path)

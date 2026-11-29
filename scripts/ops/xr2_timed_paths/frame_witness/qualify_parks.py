@@ -172,9 +172,13 @@ def main():
     p.add_argument('--pause-file',type=Path)
     p.add_argument('--game-coast-seconds',type=int,choices=range(4,13),default=8)
     p.add_argument('--qualification-cache',type=Path)
+    p.add_argument('--absolute-display-phase',action='store_true',help='explicit new held-swap phase for moving diagnostics')
+    p.add_argument('--coast-pushes',action='store_true',help='two extra protected unlabelled pushes during a 12-second coast')
     p.add_argument('--minutes',type=int,choices=range(5,61),default=30)
     p.add_argument('--check-only',action='store_true',help='verify input paths and selector proof only')
     args=p.parse_args()
+    if args.coast_pushes and (args.game_coast_seconds!=12 or not args.absolute_display_phase):
+        p.error('coast pushes require 12 seconds and absolute display phase')
     os.umask(0o077)
     args.out=args.out.resolve()
     if args.check_only:

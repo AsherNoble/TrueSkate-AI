@@ -62,9 +62,61 @@ def push_once(args,phone,recording,expires,expired,event,*,before_send=None):
     save(args.out/'push-response.json',dict(acknowledged=True,recording_uuid=recording['uuid']))
 
 
+def coast_push(args,phone,recording,expired,ordinal,deadline):
+    """One unlabelled, protected push during an already authenticated diagnostic coast."""
+    from collect_pico_gestures import verify_gameplay
+    from trueskate_ai.data.control_hitboxes import segment_is_safe
+    from PIL import Image
+    import base64
+    if (args.method!='rolling-reentry' or not getattr(args,'coast_pushes',False)
+            or not getattr(args,'absolute_display_phase',False) or args.game_coast_seconds!=12 or ordinal not in (1,2)):
+        raise ValueError('extra coast motion requires the explicit 12-second rolling diagnostic')
+    gesture=workshop_push()
+    if not all(segment_is_safe(a,b) for a,b in zip(gesture['points'],gesture['points'][1:])):
+        raise ValueError('known coast push crosses a protected control')
+    folder=args.out/f'coast-push-{ordinal:02d}'
+    folder.mkdir(mode=0o700)
+    uid=str(uuid.UUID(recording['uuid']))
+    def budget():
+        left=deadline-time.monotonic()
+        if left<=0 or expired.is_set() or args.pause_file.exists():
+            raise RuntimeError('coast push lost recording budget or operator pause')
+        return min(1.,left)
+    def guard():
+        active=http(phone+'/wda/video',timeout=budget())['value']
+        if (not active or uuid.UUID(active['uuid'])!=uuid.UUID(uid) or
+                http(phone+'/wda/activeAppInfo',timeout=budget())['value']['bundleId']!=GAME):
+            raise RuntimeError('coast push lost exact active UUID or game foreground')
+        budget()
+    guard()
+    begin=time.monotonic()
+    shot=folder/'before-push.png'
+    shot.write_bytes(base64.b64decode(http(phone+'/screenshot',timeout=budget())['value'],validate=True))
+    received=time.monotonic()
+    with Image.open(shot) as image:
+        width,height=image.size
+        if abs(width/height-414/896)>.02:
+            raise ValueError('unexpected viewport for coast push')
+    shot_hash=verify_gameplay(shot)
+    guard()
+    intent=dict(recording_uuid=uid,ordinal=ordinal,gesture=gesture,screenshot_sha256=shot_hash,
+                screenshot_begin_host_s=begin,screenshot_end_host_s=received,dispatch_host_s=time.monotonic())
+    with (folder/'push-intent.json').open('x') as f:
+        json.dump(intent,f,allow_nan=False)
+    response=http(phone+'/wda/perform_trick_gestures',gesture['payload'],timeout=budget())
+    if response['value'] is not None:
+        raise RuntimeError('unexpected coast push response; never repeat')
+    save(folder/'push-response.json',dict(recording_uuid=uid,ordinal=ordinal,acknowledged=True,
+                                          host_s=time.monotonic()))
+    budget()
+    return dict(ordinal=ordinal,folder=folder.name)
+
+
 def motion_evidence(folder):
     if (folder/'push-intent.json').exists():
-        return dict(contacts_commanded=1,transport='WDA',acknowledged=(folder/'push-response.json').exists())
+        intents=[folder/'push-intent.json',*folder.glob('coast-push-*/push-intent.json')]
+        return dict(contacts_commanded=len(intents),transport='WDA',
+                    acknowledged=all((p.parent/'push-response.json').exists() for p in intents))
     return dict(contacts=0)
 
 
@@ -146,6 +198,9 @@ def probe(args, rsd, event):
             if recording:
                 finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
     try:
+        if rolling and getattr(args,'absolute_display_phase',False):
+            from xr2_timed_paths.frame_witness.cadence import opt_in_diagnostic_profile
+            opt_in_diagnostic_profile(out)
         return analyze(out,args.method)
     except ModuleNotFoundError as exc:
         if exc.name not in ('av','cv2'):
@@ -154,10 +209,11 @@ def probe(args, rsd, event):
                     missing_module=exc.name,**({} if pip or rolling else dict(device_call_timing_ms=shots.timing(5000))),**motion_evidence(out))
 
 
-def analyze(out,method):
+def analyze(out,method,*,absolute_display_phase=False):
     if method=='rolling-reentry':
-        from xr2_timed_paths.frame_witness.cadence import check_prelude,measure
-        result=measure(out)
+        from xr2_timed_paths.frame_witness.cadence import check_prelude,measure,diagnostic_profile,DIAGNOSTIC_ABSOLUTE_PROFILE
+        profile=DIAGNOSTIC_ABSOLUTE_PROFILE if absolute_display_phase else diagnostic_profile(out,uuid.UUID(load(out/'recording.json')['uuid']))
+        result=measure(out,alignment_profile=profile) if profile else measure(out)
         check_prelude(out,uuid.UUID(result['recording_uuid']))
         return dict(result,status='matched moving game frames to physical display swaps',
                     training_admission=False,**motion_evidence(out))
@@ -183,6 +239,8 @@ def main():
     p.add_argument('--method',choices=('instruments','xctest','pip-metal','pip-media','rolling-reentry'),default='instruments',
                    help='the developer service works with the existing WDA runner')
     p.add_argument('--analyze-only',action='store_true',help='verify saved native frames offline')
+    p.add_argument('--absolute-display-phase',action='store_true',help='opt into absolute held-swap phase for rolling diagnostics')
+    p.add_argument('--coast-pushes',action='store_true',help='two additional protected unlabelled pushes in a 12-second rolling coast')
     p.add_argument('--phone-ip')
     p.add_argument('--rsd',nargs=2)
     p.add_argument('--tunnel-python')
@@ -204,9 +262,14 @@ def main():
     args = p.parse_args()
     os.umask(0o077)
     args.out = args.out.resolve()
+    if args.coast_pushes and (args.method!='rolling-reentry' or args.game_coast_seconds!=12 or not args.absolute_display_phase):
+        p.error('coast pushes require rolling re-entry, 12-second coast and absolute phase')
     if args.analyze_only:
-        report = analyze(args.out,args.method)
-        save(args.out/'witness-probe.json',report)
+        report = analyze(args.out,args.method,absolute_display_phase=args.absolute_display_phase)
+        report_path=args.out/('witness-probe-absolute.json' if args.absolute_display_phase else 'witness-probe.json')
+        if args.absolute_display_phase and report_path.exists():
+            raise FileExistsError(report_path)
+        save(report_path,report)
         print(json.dumps(report))
         return
     if not args.phone_ip or not args.tunnel_python or not args.marker_helper:

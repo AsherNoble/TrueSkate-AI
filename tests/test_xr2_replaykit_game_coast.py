@@ -12,7 +12,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/ops'))
 from xr2_timed_paths.replaykit import game_coast as coast
 
 
-def capture(tmp_path, monkeypatch, *, end_game=True, seconds=4, deadline=40):
+def capture(tmp_path, monkeypatch, *, end_game=True, seconds=4, deadline=40, extra=False):
     uid=str(uuid.uuid4())
     now=[10.0]
     def wda(url, timeout):
@@ -25,7 +25,12 @@ def capture(tmp_path, monkeypatch, *, end_game=True, seconds=4, deadline=40):
     monkeypatch.setattr(coast,'time',SimpleNamespace(monotonic=lambda:now[0], sleep=lambda dt:now.__setitem__(0,now[0]+dt)))
     monkeypatch.setattr(coast,'http',wda)
     args=SimpleNamespace(game_coast_seconds=seconds,out=tmp_path,pause_file=tmp_path/'PAUSE')
-    coast.record_coast(args,'phone',SimpleNamespace(run='test'),{'uuid':uid},SimpleNamespace(poll=lambda:None),deadline)
+    def push(ordinal,deadline):
+        assert now[0]<deadline
+        now[0]+=.4
+        return dict(ordinal=ordinal,folder=f'coast-push-{ordinal:02d}')
+    coast.record_coast(args,'phone',SimpleNamespace(run='test'),{'uuid':uid},SimpleNamespace(poll=lambda:None),
+                       deadline,coast_push=push if extra else None)
     return json.loads((tmp_path/'game-coast.json').read_text())
 
 
@@ -43,3 +48,84 @@ def test_lost_foreground_or_deadline_has_no_complete_evidence(tmp_path,monkeypat
     with pytest.raises(error):
         capture(tmp_path,monkeypatch,**options)
     assert not (tmp_path/'game-coast.json').exists()
+
+def test_two_bounded_coast_pushes_preserve_foreground_cadence(tmp_path,monkeypatch):
+    result=capture(tmp_path,monkeypatch,seconds=12,extra=True)
+    assert [r['ordinal'] for r in result['diagnostic_pushes']]==[1,2]
+    start=result['opening']['host_end_s']
+    for row in result['diagnostic_pushes']:
+        assert row['target_offset_s']<=row['callback_start_host_s']-start<=row['target_offset_s']+1
+        assert row['callback_end_host_s']-row['callback_start_host_s']<2.5
+    all_checks=[start,*result['checks'],result['closing']['host_begin_s']]
+    assert max(b-a for a,b in zip(all_checks,all_checks[1:]))<=2.6
+
+
+def test_coast_push_option_requires_full_diagnostic_duration(tmp_path,monkeypatch):
+    with pytest.raises(ValueError,match='12-second'):
+        capture(tmp_path,monkeypatch,seconds=4,extra=True)
+
+
+@pytest.mark.parametrize('correct_uuid',[True,False])
+def test_coast_push_guard_exact_uuid_and_intent(tmp_path,monkeypatch,correct_uuid):
+    import io,base64
+    from PIL import Image
+    import probe_xr2_frame_witness as probe
+    uid=str(uuid.uuid4()); now=[10.]
+    sent=[]
+    stream=io.BytesIO(); Image.new('RGB',(414,896),(30,60,90)).save(stream,format='PNG')
+    def http(url,*a,timeout):
+        now[0]+=.05
+        if url.endswith('/wda/video'):
+            return {'value':{'uuid':uid if correct_uuid else str(uuid.uuid4())}}
+        if url.endswith('/wda/activeAppInfo'):
+            return {'value':{'bundleId':coast.GAME}}
+        if url.endswith('/screenshot'):
+            return {'value':base64.b64encode(stream.getvalue()).decode()}
+        assert url.endswith('perform_trick_gestures')
+        assert (tmp_path/'coast-push-01'/'push-intent.json').is_file()
+        assert a[0]==probe.workshop_push()['payload']
+        sent.append(url)
+        return {'value':None}
+    monkeypatch.setattr(probe,'http',http)
+    monkeypatch.setattr(probe,'time',SimpleNamespace(monotonic=lambda:now[0]))
+    monkeypatch.setattr('collect_pico_gestures.verify_gameplay',lambda p:hashlib.sha256(p.read_bytes()).hexdigest())
+    args=SimpleNamespace(method='rolling-reentry',coast_pushes=True,absolute_display_phase=True,game_coast_seconds=12,
+                         out=tmp_path,pause_file=tmp_path/'PAUSE')
+    expired=SimpleNamespace(is_set=lambda:False)
+    if correct_uuid:
+        result=probe.coast_push(args,'phone',{'uuid':uid},expired,1,12.)
+        assert result==dict(ordinal=1,folder='coast-push-01')
+        assert len(sent)==1 and (tmp_path/'coast-push-01'/'push-response.json').is_file()
+        with pytest.raises(FileExistsError):
+            probe.coast_push(args,'phone',{'uuid':uid},expired,1,12.)
+        assert len(sent)==1
+    else:
+        with pytest.raises(RuntimeError,match='exact active UUID'):
+            probe.coast_push(args,'phone',{'uuid':uid},expired,1,12.)
+        assert not sent and not (tmp_path/'coast-push-01'/'push-intent.json').exists()
+
+def test_offline_coast_receipt_checks_both_known_pushes_and_screen_bytes(tmp_path,monkeypatch):
+    from PIL import Image
+    from probe_xr2_frame_witness import workshop_push
+    uid=str(uuid.uuid4())
+    rows=[]
+    for ordinal,offset in enumerate((3.,7.),1):
+        folder=tmp_path/f'coast-push-{ordinal:02d}';folder.mkdir()
+        shot=folder/'before-push.png'
+        Image.new('RGB',(414,896)).save(shot)
+        h=hashlib.sha256(shot.read_bytes()).hexdigest()
+        started=10+offset
+        (folder/'push-intent.json').write_text(json.dumps(dict(recording_uuid=uid,ordinal=ordinal,
+            gesture=workshop_push(),screenshot_sha256=h,screenshot_begin_host_s=started+.1,
+            screenshot_end_host_s=started+.2,dispatch_host_s=started+.3)))
+        (folder/'push-response.json').write_text(json.dumps(dict(recording_uuid=uid,ordinal=ordinal,
+            acknowledged=True,host_s=started+.5)))
+        rows.append(dict(ordinal=ordinal,folder=folder.name,target_offset_s=offset,
+                         callback_start_host_s=started,callback_end_host_s=started+.6))
+    evidence=dict(coast_seconds=12,recording_uuid=uid,opening={'host_end_s':10},
+                  closing={'host_begin_s':22.1},diagnostic_pushes=rows)
+    monkeypatch.setattr('collect_pico_gestures.verify_gameplay',lambda p:hashlib.sha256(p.read_bytes()).hexdigest())
+    coast.verify_diagnostic_pushes(tmp_path,evidence)
+    Image.new('RGB',(414,896),(30,30,30)).save(tmp_path/'coast-push-02'/'before-push.png')
+    with pytest.raises(ValueError,match='unverified diagnostic'):
+        coast.verify_diagnostic_pushes(tmp_path,evidence)

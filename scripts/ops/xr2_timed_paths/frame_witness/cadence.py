@@ -23,6 +23,8 @@ MANIFEST='display-cadence-witness.json'
 SCHEMA='xr2-stock-display-cadence-v1'
 BIDIRECTIONAL_PROFILE='stock-anchored-bidirectional-v1'
 ABSOLUTE_PROFILE='stock-absolute-held-swap-phase-v1'
+DIAGNOSTIC_ABSOLUTE_PROFILE='diagnostic-absolute-held-swap-phase-v1'
+DIAGNOSTIC_PROFILE_FILE='diagnostic-alignment-profile.json'
 
 
 def physical_recording(folder,uid,windows,budget,*,include_bounds=False):
@@ -161,20 +163,26 @@ def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
 
 
 
-def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,small,grids,max_time_us):
+def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,small,grids,max_time_us,*,stock=True):
     """Scope every feasible clock phase against independent foreground evidence."""
     from ..clock_envelope import fit,phone_exchanges,read_lines
     clock=fit(phone_exchanges(folder/'phone-clock.jsonl'))
-    events=read_lines(folder/'events.jsonl')
-    def event(kind):
-        rows=[r for r in events if r['event']==kind]
-        if len(rows)!=1:
-            raise ValueError('missing unique same-recording foreground event')
-        return rows[0]
-    foreground=event('game-reentry-foreground')
-    if UUID(foreground['recording_uuid'])!=uid:
-        raise ValueError('absolute phase foreground belongs to another recording')
-    start,end=foreground['host_s'],event('board-disarmed')['host_s']
+    if stock:
+        events=read_lines(folder/'events.jsonl')
+        def event(kind):
+            rows=[r for r in events if r['event']==kind]
+            if len(rows)!=1:
+                raise ValueError('missing unique same-recording foreground event')
+            return rows[0]
+        foreground=event('game-reentry-foreground')
+        if UUID(foreground['recording_uuid'])!=uid:
+            raise ValueError('absolute phase foreground belongs to another recording')
+        start,end=foreground['host_s'],event('board-disarmed')['host_s']
+    else:
+        coast=load(folder/'game-coast.json')
+        if UUID(coast['recording_uuid'])!=uid or coast['run']!=native['run']:
+            raise ValueError('absolute diagnostic belongs to another recording')
+        start,end=coast['opening']['host_begin_s'],coast['closing']['host_begin_s']
     budget=max_time_us/1e6
     eligible=set()
     for j in hold_bounds:
@@ -200,12 +208,14 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
             raise
     result=absolute_phase_match(pts,phys,hold_bounds,scenery_differences(small),scope,
                                budget-trace_error,trace_error,eligible_holds=eligible)
-    return dict(result,layout_evidence='authenticated-stock-reentry-anchor-bracket')
+    return dict(result,layout_evidence='authenticated-stock-reentry-anchor-bracket' if stock else
+                'authenticated-coast-anchor-bracket')
 
 
 def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     folder=Path(folder)
-    if alignment_profile is not None and (not stock or alignment_profile not in (BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE)):
+    profiles=(BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE) if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,)
+    if alignment_profile is not None and alignment_profile not in profiles:
         raise ValueError('unsupported stock display alignment profile')
     uid=UUID(load(folder/'recording.json')['uuid'])
     exp=load(folder/'export.json')
@@ -224,14 +234,15 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
     native,pts,small,grids=read_cadence_movie(folder,max_time_us)
     windows=load(folder/'marker-bookends.json')['windows']
-    if alignment_profile==ABSOLUTE_PROFILE:
+    absolute=alignment_profile in (ABSOLUTE_PROFILE,DIAGNOSTIC_ABSOLUTE_PROFILE)
+    if absolute:
         phys,holds,trace_error,checks,hashes,bounds=physical_recording(folder,uid,windows,max_time_us/1e6,include_bounds=True)
-        match=absolute_stock_match(folder,uid,native,pts,phys,bounds,trace_error,small,grids,max_time_us)
+        match=absolute_stock_match(folder,uid,native,pts,phys,bounds,trace_error,small,grids,max_time_us,stock=stock)
     else:
         phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
         match=associate_layout(folder,uid,shot,pts,phys,holds,small,stock=stock)
     raw_stock=match.get('layout_evidence')=='authenticated-stock-reentry-anchor-bracket'
-    if alignment_profile!=ABSOLUTE_PROFILE and (raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE):
+    if not absolute and (raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE):
         # Historical receipts have no profile and retain forward-only raw
         # extension (or original layout-only matching). Newly captured
         # explicitly profiled stock records prove both prefix and suffix.
@@ -250,7 +261,10 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
                phone_seconds_per_video_second=1.,heldout_max_absolute_ms=error,all_unique_max_absolute_ms=error)
     coast_anchors=(match['anchors'] if match.get('layout_evidence')=='authenticated-coast-anchor-bracket' else None)
     if coast_anchors is not None:
-        lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,coast_anchors=coast_anchors)
+        options={'coast_anchors':coast_anchors}
+        if absolute:
+            options['anchor_profile']='irregular-spacing'
+        lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,**options)
     elif raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE:
         options={'stock_anchors':match['anchors']}
         if alignment_profile==ABSOLUTE_PROFILE:
@@ -322,13 +336,38 @@ def _diagnostic_scene(folder,park,reference):
     return uid,scene
 
 
+def diagnostic_profile(folder,uid):
+    """Explicit new profile; historical positive diagnostics retain old semantics."""
+    path=folder/DIAGNOSTIC_PROFILE_FILE
+    if not path.exists():
+        return None
+    row=load(path)
+    if (row.get('schema')!='xr2-diagnostic-alignment-profile-v1' or
+            UUID(row['recording_uuid'])!=uid or row.get('alignment_profile')!=DIAGNOSTIC_ABSOLUTE_PROFILE):
+        raise ValueError('invalid or mismatched diagnostic alignment profile')
+    return DIAGNOSTIC_ABSOLUTE_PROFILE
+
+
+def opt_in_diagnostic_profile(folder):
+    if (folder/'qualification.json').exists():
+        raise ValueError('already-qualified diagnostic retains its original profile')
+    uid=UUID(load(folder/'recording.json')['uuid'])
+    path=folder/DIAGNOSTIC_PROFILE_FILE
+    with path.open('x') as f:
+        json.dump(dict(schema='xr2-diagnostic-alignment-profile-v1',recording_uuid=str(uid),
+                       alignment_profile=DIAGNOSTIC_ABSOLUTE_PROFILE),f)
+        f.write('\n')
+
+
 def _diagnostic_result(folder,uid,scene):
-    result=measure(folder)
+    profile=diagnostic_profile(folder,uid)
+    result=measure(folder,alignment_profile=profile) if profile else measure(folder)
     if UUID(result['recording_uuid'])!=uid:
         raise ValueError('moving diagnostic recording identity changed')
-    return dict(recording_uuid=result['recording_uuid'],hitches=len(result['match']['anchors']),
+    proof=dict(recording_uuid=result['recording_uuid'],hitches=len(result['match']['anchors']),
                 matched_frames=result['matched_frames'],display_sha256=result['display_evidence_sha256']['display.ktrace'],
                 park=canonical_park(scene['park']),reference_sha256=scene.get('reference_sha256'))
+    return dict(proof,alignment_profile=profile) if profile else proof
 
 
 def _cache_digest(value):
@@ -344,10 +383,10 @@ def _diagnostic_code_identity():
     import record_pico_kickflips
     from . import cadence_pixels,display_events
     from .. import acquisition_clock,clock_envelope,game_witness,workshop_bookends
-    from ..replaykit import game_scope
+    from ..replaykit import game_scope,game_coast
     from trueskate_ai.collection import native_video,gameplay_filter,skateboards
     modules=(sys.modules[__name__],cadence_pixels,display_events,acquisition_clock,clock_envelope,
-             game_witness,workshop_bookends,game_scope,collect_pico_gestures,record_pico_kickflips,
+             game_witness,workshop_bookends,game_scope,game_coast,collect_pico_gestures,record_pico_kickflips,
              native_video,gameplay_filter,skateboards)
     return dict(sources={m.__name__:digest(Path(m.__file__)) for m in modules},
                 python=sys.version,opencv=cv2.__version__,numpy=np.__version__,pillow=PIL.__version__,
@@ -365,8 +404,14 @@ def _diagnostic_material(folder,reference,scene):
            'push-intent.json','push-response.json','before-dispatch.png','phone-clock.jsonl',log_name}
     names.update('switch-instruments/'+name for name in
                  ('display.ktrace','status.json','graphics-codes.json','timebase.json','timebase-after.json'))
+    profile=diagnostic_profile(folder,UUID(load(folder/'recording.json')['uuid']))
+    if profile:
+        names.add(DIAGNOSTIC_PROFILE_FILE)
     if (folder/'game-coast.json').is_file():
         names.update(('game-coast.json','game-coast-opening.png','game-coast-closing.png'))
+        if 'diagnostic_pushes' in load(folder/'game-coast.json'):
+            names.update(f'coast-push-{i:02d}/{name}' for i in (1,2)
+                         for name in ('push-intent.json','push-response.json','before-push.png'))
     else:
         names.update(('events.jsonl','scene.json'))
     raw={}
@@ -377,7 +422,7 @@ def _diagnostic_material(folder,reference,scene):
         raw[name]=digest(path)
     return dict(folder=str(folder.resolve()),park=canonical_park(scene['park']),
                 reference_path=str(reference.resolve()),reference_sha256=digest(reference),
-                raw_sha256=raw,code=_diagnostic_code_identity())
+                raw_sha256=raw,code=_diagnostic_code_identity(),alignment_profile=profile)
 
 
 def _cached_result_valid(row,material,uid):
@@ -387,6 +432,7 @@ def _cached_result_valid(row,material,uid):
         return False
     try:
         return (UUID(result['recording_uuid'])==uid and result['park']==material['park']
+                and result.get('alignment_profile')==material.get('alignment_profile')
                 and result['reference_sha256']==material['reference_sha256']
                 and result['display_sha256']==material['raw_sha256']['switch-instruments/display.ktrace']
                 and type(result['hitches']) is int and result['hitches']>=2
