@@ -433,7 +433,7 @@ plus a settled-view `park_reference`. The selector generates a fresh per-recordi
 skateboard reference immediately after confirming the equipped slot, so natural
 wear does not require another catalogue entry.
 The campaign has a top-level `quotas` list in park order, then ascending slot,
-with entries `{ "park": "The Workshop", "skateboard": 0, "clips": 9 }`.
+with entries `{ "park": "Skatepark: Inbound", "skateboard": 0, "clips": 9 }`.
 Plan enough distinct seeds within each quota block. Admission (rather than
 an attempted recording) advances the count. A completed block skips its unused
 plans. The first 50 have nine clips each for slots 0 and 1 and eight each for slots 2, 3, 4, and 6.
