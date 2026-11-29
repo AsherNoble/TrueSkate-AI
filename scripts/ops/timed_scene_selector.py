@@ -59,7 +59,7 @@ def matrix(parks=PARKS):
     for kind, items in (('skateboard', SLOTS), ('park', parks)):
         # An Euler circuit visits each directed pair once, including self loops.
         # The verified destination becomes the next source without extra switches.
-        edges = {item: list(reversed(items)) for item in items}
+        edges = {item: list(reversed((item, *(other for other in items if other!=item)))) for item in items}
         stack, circuit = [items[0]], []
         while stack:
             if edges[stack[-1]]:
@@ -250,7 +250,8 @@ class Selector:
             region=search[y0:y+pattern.shape[0]+6,x0:x+pattern.shape[1]+8]
             if region.shape[0]>=pattern.shape[0] and region.shape[1]>=pattern.shape[1]:
                 competitors.append(cv2.minMaxLoc(cv2.matchTemplate(region,pattern,cv2.TM_CCOEFF_NORMED))[1])
-        accepted=score>=.83 and score-max(competitors,default=0)>=.055
+        margin=score-max(competitors,default=0)
+        accepted=(score>=.83 and margin>=.055) or (score>=.73 and margin>=.12)
         return ((x,top+y) if accepted else None),score
 
     @staticmethod
@@ -274,17 +275,52 @@ class Selector:
             return dict(selected=False,point=(left+112,y+399))
         return None
 
+    def local_number(self, frame, slot, x, y):
+        pattern=self.number_templates[slot]
+        h,w=pattern.shape
+        left,top=max(0,x-8),max(0,y-6)
+        right,bottom=min(WIDTH,x+w+8),min(HEIGHT,y+h+6)
+        region=self.dark_glyphs(frame[top:bottom,left:right])
+        if region.shape[0]<h or region.shape[1]<w:
+            return None,0.
+        _,score,_,(dx,dy)=cv2.minMaxLoc(cv2.matchTemplate(region,pattern,cv2.TM_CCOEFF_NORMED))
+        return (left+dx,top+dy),score
+
     def number_position(self, path, slot, carousel_y):
         frame=self.frame(path)
         pos,score=self.visual_number(frame,slot,carousel_y)
-        if pos is None and score>.73:
-            # A similar numeral can have a high correlation. Require OCR to
-            # disambiguate it when the visual margin is insufficient.
-            rows=self.read_text(path)
-            found=labels(rows,f'{slot:02d}',y0=160,y1=500)
-            if len(found)==1:
-                x0,y0,_,_=bounds(found[0]);pos=(round(x0)-2,round(y0)-2)
-        return pos,frame
+        if pos is not None or score<.60:
+            return pos,frame
+        # Resolve visually similar or weak numerals with exact visible text.
+        rows=self.read_text(path)
+        found=labels(rows,f'{slot:02d}',y0=160,y1=500)
+        if len(found)==1:
+            x0,y0,_,_=bounds(found[0])
+            candidate,exact_score=self.local_number(frame,slot,round(x0)-2,round(y0)-2)
+            if candidate is not None and exact_score>=.70:
+                return candidate,frame
+        # The homed carousel has an observed 233-point card pitch. If OCR
+        # misses a target numeral, a verified neighbouring number anchors
+        # its position. Confirm the target glyph locally before using it.
+        predictions=[]
+        for other in ALL_SLOTS:
+            if other==slot:
+                continue
+            anchors=labels(rows,f'{other:02d}',y0=160,y1=500)
+            if len(anchors)!=1:
+                continue
+            x0,y0,x1,_=bounds(anchors[0]);x,y=round(x0)-2,round(y0)-2
+            _,anchor_score=self.local_number(frame,other,x,y)
+            if anchor_score>=.75 or x1>WIDTH-8:
+                predictions.append((x+(slot-other)*233,y))
+        if predictions and all(abs(x-predictions[0][0])<=8 and abs(y-predictions[0][1])<=6 for x,y in predictions):
+            x,y=predictions[0]
+            if -8<=x<WIDTH-15:
+                candidate,target_score=self.local_number(frame,slot,x,y)
+                alternatives=[self.local_number(frame,n,x,y)[1] for n in ALL_SLOTS if n!=slot]
+                if candidate is not None and target_score>=.73 and target_score-max(alternatives)>=.10:
+                    return candidate,frame
+        return None,frame
 
     def board_scroll_home(self, perturb):
         for _ in range(4):
@@ -324,7 +360,7 @@ class Selector:
             path=self.shot('board-target')
             pos,frame=self.number_position(path,slot,y)
             if pos is None:
-                self.drag((330,y),(170,y),.55)
+                self.drag((330,y),(250,y),.7)
                 continue
             left=pos[0]-4
             if left+224>WIDTH-2:
