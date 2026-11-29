@@ -80,3 +80,21 @@ def test_selection_receipt_checks_slot_zero_and_original_screenshots(tmp_path):
     shot.write_bytes(b'changed')
     with pytest.raises(ValueError,match='screenshot'):
         verify_selection(tmp_path,scene,'The Workshop',0)
+
+
+def test_qualification_resumes_without_repeating_verified_cases(tmp_path, monkeypatch):
+    from scripts.ops import timed_scene_selector as selector_module
+    from trueskate_ai.collection.skateboards import PARKS
+    monkeypatch.setattr(selector_module,'profile_digest',lambda _: 'profile')
+    class FakeSelector:
+        path=tmp_path/'profile.json'
+        def select(self,kind,item,**kwargs):
+            return {'kind':kind,'target':item}
+        def verify_game(self,kind,item):
+            return {'kind':kind,'target':item}
+    report=tmp_path/'qualification.json'
+    first=selector_module.qualify(FakeSelector(),report,parks=PARKS[1:],max_cases=2)
+    second=selector_module.qualify(FakeSelector(),report,parks=PARKS[1:],max_cases=2)
+    assert len(first['transitions'])==2 and len(second['transitions'])==4
+    assert [tuple(r['case']) for r in second['transitions']]==list(matrix(PARKS[1:]))[:4]
+    assert len(list(matrix(PARKS[1:])))==156

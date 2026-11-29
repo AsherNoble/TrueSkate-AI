@@ -454,7 +454,10 @@ If the camera view has moved, the park selector can independently re-open
 the homed list and match its explicit Current Location marker.
 Run `scripts/ops/timed_scene_selector.py --phone ... --profile ... --out ...
 --owner ... --port ...` exclusively on the reserved rig; the output report
-requires all 183 ordered menu transitions and four combined checks. The
+requires all 183 ordered menu transitions and four combined checks. Use
+`--report` to resume a prior successful report beside a new screenshot folder.
+The 15-minute RemotePairing tunnel lifetime requires short sessions (at most
+five cases by default); each session verifies its starting state again. The
 campaign accepts `--selector-profile`, `--selector-qualification`, and
 `--rig-owner` for new skateboard records. Selection artifacts are bound to
 capture receipts and labels. Historical `deck` records retain their old meaning.

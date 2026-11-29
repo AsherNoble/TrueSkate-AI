@@ -455,18 +455,22 @@ class Selector:
         return self.verify_park(target)
 
 
-def qualify(selector, report_path, *, parks=PARKS):
+def qualify(selector, report_path, *, parks=PARKS, max_cases=None, deadline=None):
     identity=profile_digest(selector.path)
     report = json.loads(report_path.read_text()) if report_path.exists() else dict(profile_sha256=identity,transitions=[],integration=[])
     if report['profile_sha256']!=identity or any(not row['passed'] for row in report['transitions']+report['integration']):
         raise ValueError('qualification changed or failed; start a new run')
     save(report_path,report)
     complete={tuple(row['case']) for row in report['transitions']}
+    completed_this_session=0
     previous_kind=None
     previous_destination=None
     for case in matrix(parks):
         if case in complete:
             continue
+        if (max_cases is not None and completed_this_session>=max_cases
+                or deadline is not None and time.monotonic()>=deadline):
+            return report
         kind,source,target,repeat=case
         other,fixed=('park',PARKS[1]) if kind=='skateboard' else ('skateboard',0)
         if kind!=previous_kind:
@@ -495,9 +499,13 @@ def qualify(selector, report_path, *, parks=PARKS):
             row['seconds']=time.monotonic()-start
             report['transitions'].append(row)
             save(report_path,report)
+        completed_this_session+=1
     for order,park,board in INTEGRATION_CASES:
         if park not in parks or any(tuple(r['order'])==order and r['park']==park and r['skateboard']==board for r in report['integration']):
             continue
+        if (max_cases is not None and completed_this_session>=max_cases
+                or deadline is not None and time.monotonic()>=deadline):
+            return report
         row=dict(order=order,park=park,skateboard=board,passed=False)
         try:
             desired=dict(park=park,skateboard=board)
@@ -510,6 +518,8 @@ def qualify(selector, report_path, *, parks=PARKS):
         finally:
             report['integration'].append(row)
             save(report_path,report)
+        completed_this_session+=1
+    return report
 
 
 def main():
@@ -519,7 +529,12 @@ def main():
     p.add_argument('--out',required=True,type=Path)
     p.add_argument('--owner',required=True)
     p.add_argument('--port',required=True)
+    p.add_argument('--report',type=Path,help='resume verified cases in a report beside the new screenshot folder')
+    p.add_argument('--parks',nargs='+',choices=PARKS,default=PARKS)
+    p.add_argument('--max-cases',type=int,default=5)
     args=p.parse_args()
+    if not 1<=args.max_cases<=6:
+        p.error('each developer connection may test at most six cases')
     def guard():
         if LEASE.read_text().strip()!=args.owner:
             raise RuntimeError('selector rig reservation lost')
@@ -529,7 +544,8 @@ def main():
         proof=check_board(port,mode='paced',count=8,output=args.out/'disarmed.json')
     if proof['status']!='passed':
         raise RuntimeError('Pico is not confirmed disarmed')
-    qualify(selector,args.out/'qualification.json')
+    qualify(selector,args.report or args.out/'qualification.json',parks=tuple(args.parks),
+            max_cases=args.max_cases,deadline=time.monotonic()+600)
 
 
 if __name__=='__main__':
