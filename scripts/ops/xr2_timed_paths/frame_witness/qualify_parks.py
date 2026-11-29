@@ -44,23 +44,23 @@ def read_references(path, parks):
 
 def select_start(selector, park, reference):
     """Qualified fixed route; permit one reset only from known gameplay."""
+    if park not in PARKS_TO_QUALIFY:
+        raise ValueError('unknown park for fixed cadence diagnostic')
     if selector.current()['park']!=park:
         selected=selector.select('park',park)
     else:
         selected=selector.verify_game('park',park)
-    hub_dismissed=False
+    idle={"allow_idle_navigation":True}  # known fixed park; subsequent push preflight protects every segment
     def checked(label, *, guard=False):
-        nonlocal hub_dismissed
         receipt=selector.shot(label)
-        receipt,dismissed=settled_gameplay_receipt(selector,label,receipt,
-            allow_hub_dismissal=not hub_dismissed,verify=verify_gameplay,
+        receipt,_=settled_gameplay_receipt(selector,label,receipt,
+            allow_hub_dismissal=False,verify=lambda p:verify_gameplay(p,**idle),
             allow_transient=not guard)
-        hub_dismissed=hub_dismissed or dismissed
         if receipt is None:
             return None
         path=selector.out.parent/receipt['path']
         try:
-            proof=verify_workshop(path,reference,closed_door=False)
+            proof=verify_workshop(path,reference,closed_door=False,**idle)
         except ValueError:
             return None
         return dict(proof,park=park)

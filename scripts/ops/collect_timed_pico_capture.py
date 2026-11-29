@@ -27,7 +27,7 @@ from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.workshop_bookends import Bookends
 from xr2_touch_timeline.capture_utils import ForegroundPort, event_logger, wda_session_id
 from trueskate_ai.collection import pico_training_schedule as sched
-from trueskate_ai.collection.skateboards import validate_slot, SLOTS
+from trueskate_ai.collection.skateboards import validate_slot, SLOTS, PARKS
 
 OPS = Path(__file__).resolve().parent
 
@@ -200,10 +200,20 @@ def grip_orientation_error(image,reference):
 
 
 
-def validate_scene(image, park_reference, park, deck_reference, deck, *, skateboard=None, skateboard_reference=None):
+def idle_navigation_options(args):
+    """Opt in only for the named recursive parks and explicitly protected paths."""
+    return {'allow_idle_navigation':True} if (getattr(args,'allow_idle_navigation',False)
+                                               and args.park in PARKS) else {}
+
+
+def validate_scene(image, park_reference, park, deck_reference, deck, *, skateboard=None, skateboard_reference=None,
+                   allow_idle_navigation=False):
     # Workshop has distinct closed-door landmarks; other settled park views
     # use four independently matched regions above the equipped skateboard.
-    park_proof = dict(verify_workshop(image, park_reference, closed_door=park in ('Workshop', 'The Workshop')), park=park)
+    if allow_idle_navigation and park not in PARKS:
+        raise ValueError('idle navigation allowance is limited to named recursive parks')
+    idle={'allow_idle_navigation':True} if allow_idle_navigation else {}
+    park_proof = dict(verify_workshop(image, park_reference, closed_door=park in ('Workshop', 'The Workshop'), **idle), park=park)
     if skateboard is not None:
         validate_slot(skateboard)
         if not skateboard_reference or deck is not None or deck_reference is not None:
@@ -324,6 +334,9 @@ def prepare_scene_selection(args, selector, qualification_sha256):
     A failed reset never changes the reference or its matching thresholds.
     """
     reset_used=hub_dismissed=False
+    idle=idle_navigation_options(args)
+    def guard_scene(shot):
+        return verify_gameplay(shot,**idle)
     def checked_park(label,receipt=None):
         nonlocal reset_used,hub_dismissed
         if selector.current()['park']!=args.park:
@@ -331,16 +344,16 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         if receipt is None:
             receipt=selector.shot(label)
         receipt,dismissed=settled_gameplay_receipt(selector,label,receipt,
-            allow_hub_dismissal=not hub_dismissed)
+            allow_hub_dismissal=not hub_dismissed and not idle,verify=guard_scene)
         hub_dismissed=hub_dismissed or dismissed
         def check(candidate,*,guard=False):
             shot=selector.out.parent/candidate['path']
             # Never tap reset from an unknown overlay. The only eligible
             # post-reset action is the same one-use, positive hub dismissal.
             if guard:
-                verify_gameplay(shot)
+                guard_scene(shot)
             try:
-                verify_workshop(shot,args.park_reference,closed_door=args.park in ('Workshop','The Workshop'))
+                verify_workshop(shot,args.park_reference,closed_door=args.park in ('Workshop','The Workshop'),**idle)
             except ValueError:
                 return False
             return True
@@ -353,14 +366,14 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         for _ in range(6):
             receipt=selector.shot(label+'-after-reset')
             settled,dismissed=settled_gameplay_receipt(selector,label+'-after-reset',receipt,
-                allow_hub_dismissal=not hub_dismissed,allow_transient=True)
+                allow_hub_dismissal=not hub_dismissed and not idle,allow_transient=True,verify=guard_scene)
             hub_dismissed=hub_dismissed or dismissed
             if settled is not None:
                 receipt=settled
                 if check(receipt):
                     return receipt
             selector.sleep(.5)
-        verify_gameplay(selector.out.parent/receipt['path'])
+        guard_scene(selector.out.parent/receipt['path'])
         return None
 
     reuse=reusable_selection(args,selector,qualification_sha256)
@@ -379,9 +392,9 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         shot=selector.out.parent/selector.shot('reuse-board-check')['path']
         try:
             validate_scene(shot,args.park_reference,args.park,None,None,
-                           skateboard=args.skateboard,skateboard_reference=previous/'skateboard-reference.png')
+                           skateboard=args.skateboard,skateboard_reference=previous/'skateboard-reference.png',**idle)
         except ValueError:
-            verify_gameplay(shot)  # never navigate a menu from an overlay
+            guard_scene(shot)  # never navigate a menu from an overlay
         else:
             board_receipt=reuse_receipt(selector,previous,proof,'skateboard')
     if board_receipt is None:
@@ -436,9 +449,10 @@ def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,ev
     remaining=guard(2.)
     shot=args.out/'cadence-reset-before.png'
     shot.write_bytes(base64.b64decode(http(phone+'/screenshot',timeout=min(2.,remaining))['value'],validate=True))
-    verify_gameplay(shot)
+    idle=idle_navigation_options(args)
+    verify_gameplay(shot,**idle)
     try:
-        verify_workshop(shot,args.park_reference,closed_door=False)
+        verify_workshop(shot,args.park_reference,closed_door=False,**idle)
     except ValueError:
         pass
     else:
@@ -479,7 +493,7 @@ def verify_dispatched_scene(args, phone, deadline, event):
         image.write_bytes(base64.b64decode(encoded,validate=True))
         timing = dict(attempt=attempt,request_start_host_s=started,reply_end_host_s=received)
         try:
-            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args))
+            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args),**idle_navigation_options(args))
         except ValueError as exc:
             rejected = args.out/f'before-dispatch-rejected-{attempt}.png'
             image.rename(rejected)
@@ -697,6 +711,10 @@ def _run_capture(args, rsd, event, resources):
         return finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
     prior_cadence=cadence_options(args)
     plan=capture_plan(args.plan,cadence=bool(prior_cadence))
+    # capture_plan has checked authored and HID-rounded protected control paths;
+    # fixed selector identity and independent park/grip evidence remain required.
+    args.allow_idle_navigation=bool(prior_cadence and args.park in PARKS and
+                                    getattr(args,'skateboard',None) is not None)
     if prior_cadence:
         from xr2_timed_paths.frame_witness import cadence, stock_capture
         if not args.park_reference.is_file():
@@ -750,7 +768,7 @@ def _run_capture(args, rsd, event, resources):
         image = out/'before.png'
         image.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
         try:
-            verified = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args))
+            verified = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args),**idle_navigation_options(args))
             break
         except ValueError:
             time.sleep(1)
@@ -942,7 +960,7 @@ def _run_capture(args, rsd, event, resources):
     validate_duration(load(out/'native_pts.json'),plan['duration_ms']/1000)
     shot = out/'after.png'
     shot.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
-    verify_gameplay(shot)
+    verify_gameplay(shot,**idle_navigation_options(args))
     metadata = {}
     if prior_cadence:
         save(out/cadence.MANIFEST,dict(schema='xr2-stock-display-cadence-v1',run=marks.run,

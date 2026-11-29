@@ -412,6 +412,13 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),
             from trueskate_ai.collection.skateboards import validate_slot, verify_selection
             source['skateboard'] = validate_slot(scene['skateboard']['id'])
             verify_selection(folder,scene,source['park'],source['skateboard'])
+            if scene['park'].get('idle_navigation_allowed') is True:
+                from trueskate_ai.collection.skateboards import PARKS
+                from collect_timed_pico_capture import verify_plan
+                if source['park'] not in PARKS:
+                    raise ValueError('idle navigation allowance requires a named recursive park')
+                verify_plan(plan)
+                source['idle_navigation_allowed']=True
         else:
             source['deck'] = scene['deck']['id']
         if touch_clock is not None:

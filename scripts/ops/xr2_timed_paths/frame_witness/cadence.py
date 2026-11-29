@@ -240,6 +240,10 @@ def check_prelude(folder,uid,*,park=None,reference_sha256=None):
             or (reference_sha256 is not None and scene.get('reference_sha256')!=reference_sha256)
             or scene.get('screenshot_sha256')!=digest(shot)):
         raise ValueError('missing same-recording guarded park warm-up')
+    if scene.get('idle_navigation_allowed'):
+        from probe_xr2_frame_witness import workshop_push
+        if observed not in PARKS or intent['gesture']!=workshop_push():
+            raise ValueError('idle navigation requires the known protected diagnostic path')
     return shot
 
 
@@ -249,7 +253,8 @@ def _diagnostic_scene(folder,park,reference):
     scene=load(folder/'push-intent.json')['scene']['park']
     if reference is not None:
         from collect_pico_gestures import verify_workshop
-        verify_workshop(folder/'before-dispatch.png',reference,closed_door=canonical_park(scene['park'])=='Workshop')
+        idle={'allow_idle_navigation':True} if scene.get('idle_navigation_allowed') else {}
+        verify_workshop(folder/'before-dispatch.png',reference,closed_door=canonical_park(scene['park'])=='Workshop',**idle)
     return uid,scene
 
 

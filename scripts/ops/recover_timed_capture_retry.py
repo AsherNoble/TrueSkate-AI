@@ -15,7 +15,7 @@ import uuid
 
 from collect_timed_pico_capture import (GAME, RUNNER, board_probe, connection, file_hash,
                                         http, load, save, service_for, validate_scene,
-                                        verify_gameplay, wda_session_id)
+                                        verify_gameplay, wda_session_id, idle_navigation_options, verify_plan)
 from fixed_scene_selector import LEASE, profile_digest, qualified_profile, read_profile
 from trueskate_ai.collection.skateboards import validate_slot, verify_selection
 
@@ -52,13 +52,19 @@ def failed_capture_evidence(folder, park, slot, profile, qualification):
             raise ValueError('recording did not have an isolated attachment baseline')
     elif (folder/'recording.json').exists() or any(e['event']=='player-started' for e in events):
         raise ValueError('missing start intent')
+    idle=scene['park'].get('idle_navigation_allowed') is True
+    if idle:
+        verify_plan(load(folder/'plan.json'))
     return dict(recording_uuid=uid, scene_sha256=file_hash(folder/'scene.json'),
-                events_sha256=file_hash(folder/'events.jsonl'))
+                events_sha256=file_hash(folder/'events.jsonl'),
+                **({'idle_navigation_allowed':True} if idle else {}))
 
 
 def prove_and_restore(args, folder, service, identity):
     """Require fresh idle state, disarm, and the *same* independently checked scene."""
     phone = 'http://'+args.phone_ip+':8100'
+    args.allow_idle_navigation=identity.get('idle_navigation_allowed') is True
+    idle=idle_navigation_options(args)
     def guard():
         if LEASE.read_text().strip()!=args.rig_owner or args.pause_file.exists():
             raise ValueError('collection lease lost or paused')
@@ -80,10 +86,10 @@ def prove_and_restore(args, folder, service, identity):
         guard()
         shot = args.out/f'scene-{i}.png'
         shot.write_bytes(base64.b64decode(http(phone+'/screenshot',timeout=5)['value'],validate=True))
-        verify_gameplay(shot)
+        verify_gameplay(shot,**idle)
         try:
             return validate_scene(shot,folder/'park-reference.png',args.park,None,None,
-                                  skateboard=args.skateboard,skateboard_reference=folder/'skateboard-reference.png')
+                                  skateboard=args.skateboard,skateboard_reference=folder/'skateboard-reference.png',**idle)
         except ValueError:
             return None
     match = observe(0)

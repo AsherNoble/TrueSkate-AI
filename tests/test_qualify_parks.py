@@ -27,7 +27,7 @@ def mock_selector(tmp_path,park):
     actions=[]
     selector=SimpleNamespace(out=tmp_path/'selector',current=lambda:dict(park=park),
         verify_game=lambda *a:dict(verified=True),select=lambda *a:pytest.fail('unexpected selection'),
-        shot=lambda label:dict(path='selector/'+label+'.png'),execute=actions.append,sleep=lambda _:None)
+        shot=lambda label:dict(path='selector/'+label+'.png'),execute=actions.append,sleep=lambda _,**kw:None)
     return selector,actions
 
 
@@ -35,8 +35,8 @@ def test_single_reset_allows_transient_post_reset_frames(tmp_path,monkeypatch):
     park=q.PARKS_TO_QUALIFY[0]
     selector,actions=mock_selector(tmp_path,park)
     attempts=[]
-    monkeypatch.setattr(q,'verify_gameplay',lambda _:None)
-    def scene(path,reference,*,closed_door):
+    monkeypatch.setattr(q,'verify_gameplay',lambda _,**kw:None)
+    def scene(path,reference,*,closed_door,allow_idle_navigation):
         attempts.append(path.name)
         if len(attempts)<3:
             raise ValueError('wrong scenery or transient')
@@ -49,7 +49,7 @@ def test_single_reset_allows_transient_post_reset_frames(tmp_path,monkeypatch):
 def test_never_reset_visible_overlay(tmp_path,monkeypatch):
     park=q.PARKS_TO_QUALIFY[0]
     selector,actions=mock_selector(tmp_path,park)
-    def invalid(_):
+    def invalid(_,**kw):
         raise ValueError('menu')
     monkeypatch.setattr(q,'verify_gameplay',invalid)
     with pytest.raises(ValueError,match='menu'):
@@ -68,7 +68,7 @@ def test_observer_failure_does_not_retry_recorder(tmp_path,monkeypatch):
     assert len(attempts)==1
 
 
-def test_known_idle_hub_dismissed_once_before_scene_check(tmp_path,monkeypatch):
+def test_known_idle_hub_must_match_scene_without_dismissal(tmp_path,monkeypatch):
     from PIL import Image
     from trueskate_ai.collection.gameplay_filter import hub_nav_score
     park=q.PARKS_TO_QUALIFY[0]
@@ -82,14 +82,15 @@ def test_known_idle_hub_dismissed_once_before_scene_check(tmp_path,monkeypatch):
     assert hub_nav_score(selector.out/'diagnostic-start.png')[0]==5
     Image.new('RGB',(414,896),(100,100,100)).save(selector.out/'diagnostic-start-after-hub-dismissal.png')
     scenes=[]
-    def scene(path,reference,*,closed_door):
-        q.verify_gameplay(path)
+    def scene(path,reference,*,closed_door,allow_idle_navigation):
+        q.verify_gameplay(path,allow_idle_navigation=allow_idle_navigation)
+        assert allow_idle_navigation is True
         scenes.append(path.name)
         return {}
     monkeypatch.setattr(q,'verify_workshop',scene)
     q.select_start(selector,park,Path('ref'))
-    assert actions==[[['tap',350,750]]]
-    assert scenes==['diagnostic-start-after-hub-dismissal.png']
+    assert not actions
+    assert scenes==['diagnostic-start.png']
 
 
 @pytest.mark.parametrize('hazard',['replay','editor','bolt','persistent'])
@@ -113,7 +114,7 @@ def test_only_hub_and_only_one_dismissal(tmp_path,monkeypatch,hazard):
 
 
 @pytest.mark.parametrize('initial_hub',[False,True])
-def test_reset_hub_uses_same_single_dismissal_budget(tmp_path,monkeypatch,initial_hub):
+def test_reset_known_idle_hub_does_not_require_dismissal(tmp_path,monkeypatch,initial_hub):
     from PIL import Image
     park=q.PARKS_TO_QUALIFY[0]
     selector,actions=mock_selector(tmp_path,park)
@@ -128,19 +129,55 @@ def test_reset_hub_uses_same_single_dismissal_budget(tmp_path,monkeypatch,initia
     hub.save(selector.out/'diagnostic-start-after-reset.png')
     game.save(selector.out/'diagnostic-start-after-reset-after-hub-dismissal.png')
     scenes=[]
-    def scene(path,reference,*,closed_door):
-        q.verify_gameplay(path)
+    def scene(path,reference,*,closed_door,allow_idle_navigation):
+        q.verify_gameplay(path,allow_idle_navigation=allow_idle_navigation)
+        assert allow_idle_navigation is True
         scenes.append(path.name)
         if 'after-reset' not in path.name:
             raise ValueError('wrong scenery')
         return {}
     monkeypatch.setattr(q,'verify_workshop',scene)
-    if initial_hub:
-        with pytest.raises(ValueError,match='failed independent scenery'):
-            q.select_start(selector,park,Path('ref'))
-        assert actions==[[['tap',350,750]],[['tap',207,50]]]
-        assert scenes==['diagnostic-start-after-hub-dismissal.png']
-    else:
-        q.select_start(selector,park,Path('ref'))
-        assert actions==[[['tap',207,50]],[['tap',350,750]]]
-        assert scenes==['diagnostic-start.png','diagnostic-start-after-reset-after-hub-dismissal.png']
+    q.select_start(selector,park,Path('ref'))
+    assert actions==[[['tap',207,50]]]
+    assert scenes==['diagnostic-start.png','diagnostic-start-after-reset.png']
+
+
+def test_idle_allowance_still_requires_independent_scenery_and_blocks_other_overlays(tmp_path):
+    from PIL import Image
+    import numpy as np
+    from collect_pico_gestures import verify_gameplay,verify_workshop
+    from collect_timed_pico_capture import validate_scene
+    rng=np.random.default_rng(12)
+    a=np.full((896,414,3),100,dtype=np.uint8)
+    a[110:370]=rng.integers(40,200,size=(260,414,1),dtype=np.uint8)
+    ref=tmp_path/'reference.png';Image.fromarray(a).save(ref)
+    a[806:]=15
+    for x in range(0,400,83):
+        a[830:860,x+20:x+60]=180
+    hub=tmp_path/'hub.png';Image.fromarray(a).save(hub)
+    with pytest.raises(ValueError,match='menu'):
+        verify_gameplay(hub)
+    with pytest.raises(ValueError,match='menu'):
+        verify_workshop(hub,ref)
+    assert verify_workshop(hub,ref,allow_idle_navigation=True)['idle_navigation_allowed'] is True
+    with pytest.raises(ValueError,match='named recursive'):
+        validate_scene(hub,ref,'other park',None,None,allow_idle_navigation=True)
+    b=a.copy();b[110:370]=rng.integers(40,200,size=(260,414,1),dtype=np.uint8)
+    wrong=tmp_path/'wrong.png';Image.fromarray(b).save(wrong)
+    with pytest.raises(ValueError,match='scenery unverified'):
+        verify_workshop(wrong,ref,allow_idle_navigation=True)
+    for name in ('replay','bolt','editor'):
+        b=a.copy()
+        if name=='replay':
+            b[810:890,:130]=[240,0,0]
+            b[810:890,140:280]=[0,200,200]
+        elif name=='bolt':
+            b[300:660,80:330]=255
+        else:
+            b[716:780,13:401]=15
+            b[736:765,20:130]=[230,0,0]
+            b[788:860,20:394]=15
+            b[795:815,40:120]=255
+        shot=tmp_path/(name+'.png');Image.fromarray(b).save(shot)
+        with pytest.raises(ValueError,match='menu or editor'):
+            verify_gameplay(shot,allow_idle_navigation=True)

@@ -21,6 +21,7 @@ from xr2_timed_paths.game_witness import verify_game
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.workshop_bookends import Bookends
 from xr2_touch_timeline.capture_utils import event_logger
+from trueskate_ai.collection.skateboards import PARKS
 
 
 @cache
@@ -32,7 +33,8 @@ def workshop_push():
 def push_once(args,phone,recording,expires,expired,event,*,before_send=None):
     gesture=workshop_push()
     scene_args = SimpleNamespace(out=args.out,park=getattr(args, "park", "Workshop"),park_reference=args.one_workshop_push,
-                                 deck=None,deck_reference=None)
+                                 deck=None,deck_reference=None,allow_idle_navigation=(getattr(args,'method',None)=='rolling-reentry' and
+                                     getattr(args,'park','Workshop') in PARKS))
     proof = verify_dispatched_scene(scene_args,phone,min(time.monotonic()+4,expires-10),event)
     if before_send is not None:
         proof_ready=time.monotonic()

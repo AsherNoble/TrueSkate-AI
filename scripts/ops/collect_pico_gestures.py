@@ -43,19 +43,19 @@ def transitions(receipts):
     return rows
 
 
-def verify_gameplay(image):
-    from trueskate_ai.collection.gameplay_filter import is_gameplay_frame, is_editor_frame, is_bolt_modal_frame
+def verify_gameplay(image, *, allow_idle_navigation=False):
+    from trueskate_ai.collection.gameplay_filter import is_menu_frame, is_editor_frame, is_bolt_modal_frame
     from PIL import Image
     with Image.open(image) as shot:
-        if not is_gameplay_frame(shot) or is_editor_frame(shot) or is_bolt_modal_frame(shot):
+        if is_menu_frame(shot,allow_idle_navigation=allow_idle_navigation) or is_editor_frame(shot) or is_bolt_modal_frame(shot):
             raise ValueError("menu or editor visible")
     return hashlib.sha256(image.read_bytes()).hexdigest()
 
 
-def verify_workshop(image, reference, *, closed_door=False):
+def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigation=False):
     """Match four distributed scenery regions in an independently identified reference view."""
     import cv2
-    screenshot_hash = verify_gameplay(image)
+    screenshot_hash = verify_gameplay(image,allow_idle_navigation=True) if allow_idle_navigation else verify_gameplay(image)
 
     def scenery(path):
         gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
@@ -81,7 +81,8 @@ def verify_workshop(image, reference, *, closed_door=False):
             raise ValueError("Workshop scenery unverified")
     return dict(park="Workshop", screenshot=image.name,
                 screenshot_sha256=screenshot_hash,
-                reference_sha256=hashlib.sha256(reference.read_bytes()).hexdigest())
+                reference_sha256=hashlib.sha256(reference.read_bytes()).hexdigest(),
+                **({"idle_navigation_allowed":True} if allow_idle_navigation else {}))
 
 
 def start_recording(phone, fps, event, name):
