@@ -451,3 +451,64 @@ def test_worker_pack_main_waits_for_receipt_and_does_not_reregister(tmp_path,mon
     state=capture.load(out/'campaign.json')
     assert len(consumed)==1 and consumed[0]['remaining']==3 and state['quota_progress'][0]['clips']==3
     assert attempted==['first'] and state['pending_exports']==[]
+
+
+def test_reconciles_only_exact_historical_empty_pending_not_genuine_worker_admission(tmp_path,monkeypatch):
+    import campaign_admitted_resume as memo
+    root=tmp_path/'run';root.mkdir();manifest=tmp_path/'manifest.json';manifest.write_text('{}')
+    plan=tmp_path/'plan.json';plan.write_text('{}')
+    rows=[dict(id=n,plan=str(plan)) for n in ('old-empty','genuine')]
+    for row in rows:
+        folder=root/row['id'];folder.mkdir();capture.save(folder/'clock-evidence.json',dict(status='passed'))
+    capture.save(root/'genuine'/'admission.json',dict(status='admitted'))
+    migration=dict(insertion_mode='continuous-before-unused-v1',audit_dir='manifest-migrations/proven',
+         old_attempts_sha256='a',old_manifest_sha256='b',new_manifest_sha256='c')
+    old=dict(status='no admitted episodes',source_plan_sha256=capture.file_hash(plan),source_sha256={'clock':'exact'})
+    monkeypatch.setattr(memo,'_migration_attempts',lambda *a:(migration,{'old-empty':old},dict(recordings={'old-empty':'no admitted episodes'})))
+    monkeypatch.setattr(campaign,'smoke_source_binding',lambda _: {'clock':'exact'})
+    reservations=[dict(id='old-empty',park=PARK,skateboard=1,reserved_clips=4),
+                  dict(id='genuine',park=PARK,skateboard=2,reserved_clips=12)]
+    state=dict(recordings={r['id']:'awaiting ordered independent admission' for r in reservations},
+        pending_exports=reservations.copy(),manifest_migrations=[migration],quota_progress=[dict(park=PARK,skateboard=0,clips=11)],
+        capture_failures={'old-fault':{'proof_sha256':'retained'}},retry_clean_faults=2)
+    repairs=campaign.reconcile_historical_empty_pending(root,rows,state,manifest)
+    assert len(repairs)==1 and repairs[0]['id']=='old-empty'
+    assert state['recordings']=={'old-empty':'no admitted episodes','genuine':'awaiting ordered independent admission'}
+    assert state['pending_exports']==[reservations[1]] and state['quota_progress'][0]['clips']==11
+    assert state['capture_failures']=={'old-fault':{'proof_sha256':'retained'}}
+    assert campaign.reconcile_historical_empty_pending(root,rows,state,manifest)==[]
+    state['recordings']['old-empty']='awaiting ordered independent admission';state['pending_exports'].insert(0,reservations[0])
+    monkeypatch.setattr(campaign,'smoke_source_binding',lambda _: {'clock':'tampered'})
+    with pytest.raises(ValueError,match='repair evidence differs'):
+        campaign.reconcile_historical_empty_pending(root,rows,state,manifest)
+
+
+def test_worker_pack_does_not_queue_historical_finalized_positive_empty(tmp_path,monkeypatch):
+    import qualify_composite_pilot_smoke as composite
+    import campaign_worker_registration as worker
+    out=tmp_path/'campaign';out.mkdir();manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=0,clips=3)]))
+    rows=[dict(id=rid,park=PARK,skateboard=0,plan='plan.json',park_reference='park.png') for rid in ('old-empty','genuine')]
+    for row in rows:
+        folder=out/row['id'];folder.mkdir();capture.save(folder/'capture.json',dict(status='captured'))
+    capture.save(out/'genuine'/worker.RECEIPT,dict(status='admitted'))
+    capture.save(out/'campaign.json',dict(manifest_sha256=capture.file_hash(manifest),
+        recordings={'old-empty':'no admitted episodes','genuine':'awaiting ordered independent admission'},
+        pending_exports=[dict(id='genuine',park=PARK,skateboard=0,reserved_clips=3)],
+        composite_smoke=dict(clips=0,recordings=[])))
+    monkeypatch.setattr(composite,'validate_composite',lambda *a,**kw:None)
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'export_pending',lambda *a:True)
+    monkeypatch.setattr(campaign.subprocess,'run',lambda *a,**kw:pytest.fail('no physical retry'))
+    checked=[]
+    def register(folder,entry,**kwargs):
+        checked.append(entry['id']);assert entry['id']=='old-empty'
+        return dict(status='no admitted episodes')
+    monkeypatch.setattr(campaign,'register',register)
+    monkeypatch.setattr(worker,'consume',lambda *a,**kw:None if a[3]['id']=='old-empty' else dict(status='admitted',episodes=[[0,120],[120,300],[420,600]]))
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=1,admission_only=True,
+        pending_exports=2,pending_worker_pack=True,pending_cross_cell=True,receiver=None)
+    campaign.run(args)
+    state=capture.load(out/'campaign.json')
+    assert checked==['old-empty'] and state['quota_progress'][0]['clips']==3
+    assert state['recordings']=={'old-empty':'no admitted episodes','genuine':'admitted'} and state['pending_exports']==[]

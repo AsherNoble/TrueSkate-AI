@@ -65,3 +65,18 @@ def test_worker_defers_partially_reserved_later_same_cell(pending,monkeypatch):
     row=worker.pack_reserved(manifest,root,entry,state,reservation)
     assert row['status']=='defer-to-main'
     assert worker.consume(manifest,root,folder,entry,state,remaining=8,cap=20) is None
+
+
+def test_completed_worker_receipt_code_update_falls_back_to_full_ordinary_check(pending,monkeypatch):
+    manifest,root,folder,entry,state,reservation=pending
+    receipt=dict(schema='pico-timed-capture-admission-v1',id='next',status='admitted',episodes=[[0,120]])
+    monkeypatch.setattr(worker,'code_identity',lambda:{'code':'old'})
+    def register(raw,*a,**kw):
+        save(raw/'admission.json',receipt);return receipt
+    monkeypatch.setattr(campaign,'register',register)
+    monkeypatch.setattr(worker,'snapshot',lambda *a:dict(material={'raw':'exact'}))
+    worker.pack_reserved(manifest,root,entry,state,reservation)
+    monkeypatch.setattr(worker,'code_identity',lambda:{'code':'new'})
+    monkeypatch.setattr(worker,'verify_bundle_identity',lambda *a:pytest.fail('stale memo must fall back to ordinary register'))
+    assert worker.consume(manifest,root,folder,entry,state,remaining=20,cap=20) is None
+    assert load(folder/'admission.json')==receipt

@@ -342,6 +342,53 @@ def row_cadence(args, entry):
 
 
 
+FINAL_NON_ADMITTED={'no admitted episodes','withheld independent timing evidence',
+                    'incomplete smoke; quality evidence only','post-smoke reanalysis; quality evidence only (quota filled)'}
+
+
+def reconcile_historical_empty_pending(root,rows,state,manifest):
+    """Repair the old worker-pack bug using exact committed migration evidence.
+
+    Only a formerly finalized empty recording, whose raw/clock/source bytes
+    still reproduce its retained disposition, may leave the accidental queue.
+    A genuine pending capture or actual admission is never removed.
+    """
+    from campaign_admitted_resume import _migration_attempts
+    current={r['id']:r for r in rows}
+    kept=[];repairs=[]
+    for reserved in state.get('pending_exports',[]):
+        rid=reserved['id'];historical=None
+        if state['recordings'].get(rid)=='awaiting ordered independent admission':
+            for migration in reversed(state.get('manifest_migrations',[])):
+                if migration.get('insertion_mode')!='continuous-before-unused-v1':continue
+                audit=(root/migration['audit_dir']).resolve()
+                if not audit.is_relative_to(root.resolve()):raise ValueError('pending repair audit escapes campaign')
+                row,attempts,before=_migration_attempts(str(audit),migration['old_attempts_sha256'],
+                    migration['old_manifest_sha256'],migration['new_manifest_sha256'])
+                if row!=migration:raise ValueError('pending repair migration binding differs')
+                candidate=attempts.get(rid)
+                if candidate and candidate.get('status')=='no admitted episodes' and before['recordings'].get(rid)=='no admitted episodes':
+                    historical=(migration,candidate);break
+        if historical is None:
+            kept.append(reserved);continue
+        migration,candidate=historical;folder=root/rid;entry=current[rid]
+        marker=folder/'worker-registration.json'
+        if ((folder/'admission.json').exists() or (folder/'admitted-bundle').exists()
+                or marker.exists() and load(marker).get('status')!='defer-to-main'
+                or candidate['source_plan_sha256']!=file_hash(Path(entry['plan']))
+                or load(folder/'clock-evidence.json')['status']!='passed'
+                or smoke_source_binding(folder)!=candidate['source_sha256']):
+            raise ValueError('historical empty pending repair evidence differs; retain reservation')
+        state['recordings'][rid]='no admitted episodes'
+        repairs.append(dict(id=rid,removed_reservation=reserved,restored_disposition='no admitted episodes',
+            migration_audit=migration['audit_dir'],source_sha256=candidate['source_sha256'],
+            manifest_sha256=file_hash(manifest),worker_marker_sha256=file_hash(marker) if marker.is_file() else None))
+    if repairs:
+        state['pending_exports']=kept
+        state.setdefault('pending_reconciliations',[]).extend(repairs)
+    return repairs
+
+
 def run(args):
     cache_dir=getattr(args,'plan_preflight_cache',None)
     if cache_dir is not None:
@@ -481,6 +528,8 @@ def run(args):
     cross_cell=bool(getattr(args,'pending_cross_cell',False))
     if cross_cell and (pending_limit!=2 or not smoke_passed or not quota_targets):
         raise ValueError('cross-cell capture-ahead requires exactly two bounded post-smoke external reservations')
+    if worker_pack and reconcile_historical_empty_pending(args.out,rows,state,args.manifest):
+        save(ledger,state)
     previous_pending=state.get('pending_exports',[])
     row_order={r['id']:i for i,r in enumerate(rows)}
     unseen={}
@@ -552,6 +601,8 @@ def run(args):
             if reserved<=0:
                 raise RuntimeError('existing captures exceed the unadmitted quota reservation')
             result=dict(id=rid,park=key[0],skateboard=key[1],reserved_clips=reserved)
+            if state['recordings'].get(rid)=='admitted' or state['recordings'].get(rid) in FINAL_NON_ADMITTED:
+                raise RuntimeError('finalized recording cannot become a pending reservation')
             if cross_cell and len(pending)+len(unseen)>=pending_limit:
                 raise RuntimeError('completed raw exceeds global two-capture pending limit')
             pending.append(result)
@@ -630,12 +681,16 @@ def run(args):
             if carried or epoch:stock_capture(folder,timed.physical_step(load(Path(entry['plan'])),require_version=True))
             last_capture=folder
             consecutive_faults=0
+            disposition=state['recordings'].get(rid)
             if pending_limit and pending:
-                # Do not let later exports consume an earlier pending capture's
-                # reserved capacity. Register in manifest order on resume.
+                # A historical terminal non-admission is not a new raw
+                # reservation. Never overwrite an actual prior admission.
+                if disposition in FINAL_NON_ADMITTED:return True
+                if disposition=='admitted':
+                    raise RuntimeError('existing actual admission precedes an unresolved ordered reservation')
                 return reserve_pending()
             ready=export_pending(folder,receivers)
-            if (worker_pack and ready is True and state['recordings'].get(rid)!='admitted'
+            if (worker_pack and ready is True and disposition!='admitted' and disposition not in FINAL_NON_ADMITTED
                     and not (folder/'worker-registration.json').is_file()):
                 return reserve_pending()
             if ready is not True:

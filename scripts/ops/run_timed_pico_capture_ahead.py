@@ -181,7 +181,19 @@ def supervise(args):
     worker_threads=getattr(args,'worker_threads',None)
     if worker_threads is not None:config['worker_threads']=worker_threads
     worker_pack=bool(getattr(args,'worker_pack',False))
-    if worker_pack:config['worker_pack']=True
+    if worker_pack:
+        config['worker_pack']=True
+        # Repair only proven historical finalized empty rows before the
+        # worker sees the queue; otherwise even an empty chooser could write
+        # a needless marker during interrupted-callback reconciliation.
+        from campaign_worker_registration import resolved_entry
+        from run_timed_pico_campaign import reconcile_historical_empty_pending
+        if (root/'campaign.json').is_file():
+            with (root/'campaign.lock').open('a') as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                current=load(root/'campaign.json')
+                if reconcile_historical_empty_pending(root,[resolved_entry(manifest,r) for r in rows],current,manifest):
+                    save(root/'campaign.json',current)
     state=load(state_path) if state_path.exists() else dict(schema=SCHEMA,config=config,status='running',
                                   deadline_epoch_s=time.time()+args.minutes*60,attempts=0,invocations=[])
     if state['config']!=config:raise ValueError('capture-ahead bounds or command changed; use a distinct supervisor root')

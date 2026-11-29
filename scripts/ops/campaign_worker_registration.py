@@ -79,7 +79,6 @@ def consume(manifest,root,folder,entry,state,*,remaining,cap):
     row=load(marker);reservation=row['reservation'];rid=entry['id']
     amount=reservation['reserved_clips']
     if (row.get('schema')!=SCHEMA or row['manifest_sha256']!=file_hash(manifest) or row['entry']!=entry
-            or row['worker_code']!=code_identity() or row['worker_module_sha256']!=file_hash(Path(__file__))
             or row['capture_sha256']!=file_hash(folder/'capture.json')
             or reservation['id']!=rid or (reservation['park'],reservation['skateboard'])!=(entry['park'],entry['skateboard'])
             or not 1<=amount<=cap or row['options']!=options(state,entry,amount)):
@@ -92,6 +91,12 @@ def consume(manifest,root,folder,entry,state,*,remaining,cap):
             or admission.get('id')!=rid or file_hash(folder/'admission.json')!=row['admission_sha256']
             or not 1<=len(admission['episodes'])<=min(amount,remaining)):
         raise ValueError('offline worker admission exceeds actual residual or differs')
+    if row['worker_code']!=code_identity() or row['worker_module_sha256']!=file_hash(Path(__file__)):
+        # A completed ordinary worker registration survives a code update.
+        # Do not trust the stale memo as a current proof: the main caller
+        # falls back to full ordinary verify_export+existing bundle check,
+        # with no repack or new physical action.
+        return None
     checked=snapshot(folder,entry,admission)
     if checked['material']!=row['material']:raise ValueError('offline worker raw/packed evidence changed before quota admission')
     verify_bundle_identity(folder,entry,admission)
