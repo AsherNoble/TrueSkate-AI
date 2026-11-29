@@ -47,7 +47,7 @@ def read_campaign(manifest):
             validate_slot(row['skateboard'])
             if row['park'] not in PARKS or row.get('deck') or not row.get('park_reference'):
                 raise ValueError('new capture requires a supported park and integer skateboard')
-        for key in ('plan','park_reference','deck_reference'):
+        for key in ('plan','park_reference','deck_reference','display_cadence_qualification'):
             if row.get(key):
                 row[key]=str((manifest.parent/row[key]).resolve())
         plan = load(Path(row['plan']))
@@ -167,6 +167,37 @@ def register(out, entry, *, smoke, remaining=None):
     return result
 
 
+def export_pending(folder, receivers):
+    """Publish independent labels once. A withheld clock report never admits."""
+    labels=folder/'labels.json'
+    clock=folder/'clock-evidence.json'
+    if clock.exists() and load(clock).get('status')=='withheld':
+        if labels.exists():
+            raise ValueError('withheld clock evidence conflicts with labels')
+        return False
+    if not labels.is_file() or not clock.is_file():
+        if not receivers:
+            return None
+        from xr2_timed_paths.export_game_labels import publish
+        first,*additional=[Path(path).resolve() for path in receivers]
+        proof=publish(folder,first,5000,.02,additional)
+        if proof['status']!='passed':
+            return False
+    return True
+
+
+def row_cadence(args, entry):
+    """A finite multi-park manifest can name a separate moving diagnostic per park."""
+    from types import SimpleNamespace
+    prior=entry.get('display_cadence_qualification')
+    if prior:
+        options=SimpleNamespace(**vars(args))
+        options.display_cadence_qualification=Path(prior)
+        return cadence_options(options)
+    return cadence_options(args)
+
+
+
 def run(args):
     rows = read_campaign(args.manifest)
     args.out.mkdir(parents=True,exist_ok=True)
@@ -179,6 +210,8 @@ def run(args):
     quota_targets = quotas(load(args.manifest).get('quotas', []))
     progress = dict.fromkeys(quota_targets, 0)
     count=0
+    last_capture=None
+    receivers=getattr(args,'receiver',None)
     deadline=time.monotonic()+60*args.minutes
     for index,entry in enumerate(rows):
         rid=entry['id']
@@ -192,19 +225,31 @@ def run(args):
             state['recordings'][rid] = 'quota filled'
             save(ledger,state)
             continue
-        if (folder/'capture.json').is_file():
-            if not all((folder/name).is_file() for name in ('clock-evidence.json','labels.json')):
-                state['recordings'][rid]='awaiting independent timing evidence and execution labels'
+        def admit_capture():
+            nonlocal last_capture
+            if load(folder/'capture.json').get('status')!='captured':
+                raise ValueError('acquisition did not finish successfully')
+            last_capture=folder
+            ready=export_pending(folder,receivers)
+            if ready is not True:
+                state['recordings'][rid]=('withheld independent timing evidence' if ready is False
+                                         else 'awaiting independent timing evidence and execution labels')
                 save(ledger,state)
-                if smoke or key:
-                    return
-                continue
+                # The first recording must pass the existing smoke. An explicit
+                # automatic-export campaign may continue past later withheld
+                # recordings, but they contribute no clips and no labels.
+                return bool(ready is False and receivers and not smoke)
             admission=register(folder,entry,smoke=smoke,remaining=remaining) if key else register(folder,entry,smoke=smoke)
             state['recordings'][rid]=admission['status']
             if key and admission['status']=='admitted':
                 progress[key] += len(admission['episodes'])
                 state['quota_progress'] = [dict(park=p,skateboard=b,clips=n) for (p,b),n in progress.items()]
             save(ledger,state)
+            return True
+        if (folder/'capture.json').is_file():
+            if not admit_capture():
+                if smoke or key:
+                    return
             continue
         if folder.exists():
             raise RuntimeError(f'{rid} has partial capture evidence; recover exact UUID before continuing')
@@ -212,7 +257,7 @@ def run(args):
             return
         if key and any(progress[earlier] < quota_targets[earlier] for earlier in list(quota_targets)[:list(quota_targets).index(key)]):
             raise RuntimeError('previous park/skateboard quota has not been filled; add more plans before advancing')
-        prior=cadence_options(args)
+        prior=row_cadence(args,entry)
         if prior:
             capture_plan(Path(entry['plan']),cadence=True)
         command=[sys.executable,str(HERE/'collect_timed_pico_capture.py'),'--plan',entry['plan'],
@@ -226,6 +271,8 @@ def run(args):
             qualified_profile(args.selector_profile, args.selector_qualification)
             command.extend(('--selector-profile',str(args.selector_profile),'--selector-qualification',str(args.selector_qualification),'--selector-state',str(args.selector_state),'--rig-owner',args.rig_owner))
             command.extend(('--skateboard',str(entry['skateboard'])))
+            if last_capture is not None:
+                command.extend(('--previous-selection',str(last_capture)))
         elif entry.get('deck'):
             command.extend(('--deck',entry['deck'],'--deck-reference',entry['deck_reference']))
         if args.rsd: command.extend(('--rsd',*args.rsd))
@@ -246,8 +293,12 @@ def run(args):
         count+=1
         state['recordings'][rid]='awaiting independent timing evidence and execution labels'
         save(ledger,state)
-        # The camera/clock and recorder gates are checked again from raw evidence on resume.
-        if smoke or key:
+        # Optional autonomous export uses exactly the ordinary independent
+        # timing exporter. It never substitutes an expectation for a receipt.
+        if receivers:
+            if not admit_capture():
+                return
+        elif smoke or key:
             return
 
 
@@ -261,6 +312,7 @@ def main():
     p.add_argument('--out',required=True,type=Path)
     p.add_argument('--max-captures',default=1,type=int)
     p.add_argument('--minutes',default=4.,type=float)
+    p.add_argument('--receiver', action='append', type=Path, help='auto-export independent labels from this calibrated receiver (repeatable)')
     p.add_argument('--admission-only',action='store_true',help='offline; never opens a connection')
     p.add_argument('--phone-ip')
     p.add_argument('--port')
@@ -285,6 +337,8 @@ def main():
         cadence_options(args)
     except ValueError as exc:
         p.error(str(exc))
+    if args.receiver and not all(path.is_dir() for path in args.receiver):
+        p.error('automatic export needs existing calibrated receiver folders')
     if not args.admission_only and not all((args.phone_ip,args.port,args.tunnel_python)):
         p.error('physical capture requires a phone IP, Pico UART and tunnel Python')
     if (args.touch_anchors or args.frame_witnesses) and not args.marker_helper:

@@ -184,6 +184,103 @@ def validate_scene(image, park_reference, park, deck_reference, deck, *, skatebo
     return {"park": park_proof, "skateboard" if skateboard is not None else "deck": deck_proof}
 
 
+def reusable_selection(args, selector, qualification_sha256):
+    """Read a previous completed capture's verified selection, never infer identity
+    from an unverified new screenshot. Selector state is exclusive and qualified.
+    """
+    from trueskate_ai.collection.skateboards import verify_selection
+    previous = getattr(args,'previous_selection',None)
+    if previous is None:
+        return None
+    previous=Path(previous).resolve()
+    capture=load(previous/'capture.json')
+    if capture.get('status')!='captured':
+        raise ValueError('previous selection must come from a completed capture')
+    scene=load(previous/'scene.json')
+    park,slot=scene['park']['park'],scene['skateboard']['id']
+    proof=verify_selection(previous,scene,park,slot)
+    if (proof['profile_sha256']!=selector.identity or proof['qualification_sha256']!=qualification_sha256):
+        return None
+    current=selector.current()
+    if (current['park'],current['skateboard'])!=(park,slot):
+        return None
+    if (scene['park']['screenshot_sha256']!=file_hash(previous/'before.png')
+            or scene['park']['reference_sha256']!=file_hash(previous/'park-reference.png')):
+        raise ValueError('previous independently checked park evidence differs')
+    return previous,scene,proof
+
+
+def reuse_receipt(selector, previous, proof, kind):
+    """Retain the exact originally selected and gameplay screenshots locally."""
+    prior=proof[kind]
+    def copy_evidence(receipt, label):
+        source=(previous/receipt['path']).resolve()
+        dest=selector.out/f'reused-{kind}-{label}.png'
+        shutil.copyfile(source,dest)
+        copied=dict(path=str(dest.relative_to(selector.out.parent)),sha256=file_hash(dest))
+        if copied['sha256']!=receipt['sha256']:
+            raise ValueError('previous selection screenshot changed during copy')
+        if 'location' in receipt:
+            copied['location']=copy_evidence(receipt['location'],label+'-location')
+        return copied
+    return dict(kind=kind,target=prior['target'],selected=copy_evidence(prior['selected'],'selected'),
+                gameplay=copy_evidence(prior['gameplay'],'gameplay'),
+                evidence='unchanged qualified selection; copied original receipt and current scene check',
+                previous_selection_sha256=file_hash(previous/'scene-selection.json'))
+
+
+def prepare_scene_selection(args, selector, qualification_sha256):
+    """Reuse only the independently checked park/board within exclusive state.
+    One reset outside the recorder is permitted at the qualified XR reset point;
+    a moved viewpoint or changed grip that still fails its check forces the full
+    fixed route, rather than admitting a new unverified reference.
+    """
+    reuse=reusable_selection(args,selector,qualification_sha256)
+    park_receipt=board_receipt=None
+    if reuse:
+        previous,scene,proof=reuse
+        same_reference=scene['park']['reference_sha256']==file_hash(args.park_reference)
+        if scene['park']['park']==args.park and same_reference:
+            shot=selector.out.parent/selector.shot('reuse-park-start')['path']
+            # Never tap reset from an unknown overlay.
+            verify_gameplay(shot)
+            try:
+                verify_workshop(shot,args.park_reference,closed_door=args.park in ('Workshop','The Workshop'))
+            except ValueError:
+                selector.execute([['tap',207,50]])  # documented reset, outside any recorder
+                for _ in range(6):
+                    shot=selector.out.parent/selector.shot('reuse-after-reset')['path']
+                    try:
+                        verify_workshop(shot,args.park_reference,closed_door=args.park in ('Workshop','The Workshop'))
+                        break
+                    except ValueError:
+                        selector.sleep(.5)
+                else:
+                    verify_gameplay(shot)  # fail closed if reset entered a menu
+                    shot=None
+            if shot is not None:
+                park_receipt=reuse_receipt(selector,previous,proof,'park')
+    if park_receipt is None:
+        park_receipt=selector.select('park',args.park)
+    if reuse and scene['skateboard']['id']==args.skateboard:
+        shot=selector.out.parent/selector.shot('reuse-board-check')['path']
+        try:
+            validate_scene(shot,args.park_reference,args.park,None,None,
+                           skateboard=args.skateboard,skateboard_reference=previous/'skateboard-reference.png')
+        except ValueError:
+            verify_gameplay(shot)  # never navigate a menu from an overlay
+        else:
+            board_receipt=reuse_receipt(selector,previous,proof,'skateboard')
+    if board_receipt is None:
+        board_receipt=selector.select('skateboard',args.skateboard)
+    selection=dict(profile_sha256=selector.identity,qualification_sha256=qualification_sha256,
+                   park=park_receipt,skateboard=board_receipt)
+    selection['park_retained']=selector.verify_game('park',args.park)
+    selection['skateboard_retained']=selector.verify_game('skateboard',args.skateboard)
+    return selection
+
+
+
 def skateboard_options(args):
     if getattr(args, "skateboard", None) is None:
         return {}
@@ -452,7 +549,7 @@ def _run_capture(args, rsd, event, resources):
         http(base+'/wda/apps/activate',{'bundleId':GAME})
     selection = None
     if getattr(args, 'skateboard', None) is not None:
-        from fixed_scene_selector import Selector, LEASE, qualified_profile, profile_digest
+        from fixed_scene_selector import Selector, LEASE, qualified_profile
         qualified_profile(args.selector_profile, args.selector_qualification)
         def selection_guard():
             if LEASE.read_text().strip() != args.rig_owner or args.pause_file.exists():
@@ -460,12 +557,7 @@ def _run_capture(args, rsd, event, resources):
         selection_guard()
         board_probe(args, 'menu-preflight')
         selector = Selector(phone, args.selector_profile, out/'scene-selection', selection_guard, session=session, state=args.selector_state)
-        selection = dict(profile_sha256=profile_digest(args.selector_profile),
-                         qualification_sha256=file_hash(args.selector_qualification),
-                         park=selector.select('park', args.park),
-                         skateboard=selector.select('skateboard', args.skateboard))
-        selection['park_retained'] = selector.verify_game('park', args.park)
-        selection['skateboard_retained'] = selector.verify_game('skateboard', args.skateboard)
+        selection = prepare_scene_selection(args,selector,file_hash(args.selector_qualification))
         # A fresh grip reference follows natural wear; the qualified fixed route supplies identity.
         args.skateboard_reference = out / selection['skateboard_retained']['path']
         save(out/'scene-selection.json', selection)
@@ -708,6 +800,7 @@ def main():
     parser.add_argument('--selector-profile', type=Path)
     parser.add_argument('--selector-qualification', type=Path)
     parser.add_argument('--selector-state', type=Path, help='operator-seeded exclusive fixed-selector state')
+    parser.add_argument('--previous-selection',type=Path,help='completed prior capture, reused only after independent state and scene checks')
     parser.add_argument('--rig-owner')
     parser.add_argument('--skateboard', type=int, choices=SLOTS)
     parser.add_argument('--deck')
@@ -755,6 +848,14 @@ def main():
             try:
                 result = run_capture(args,rsd,event)
             except BaseException as exc:
+                if args.skateboard is not None and args.selector_state:
+                    from fixed_scene_selector import LEASE
+                    if LEASE.is_file() and LEASE.read_text().strip()==args.rig_owner:
+                        try:
+                            selection=load(args.selector_state)
+                            save(args.selector_state,dict(selection,ready=False))
+                        except BaseException as state_error:
+                            event('selector-state-invalidation-failed',error=str(state_error))
                 event('stopped',error=str(exc))
                 raise
         save(args.out/('recovery.json' if args.recover else 'capture.json'),result)

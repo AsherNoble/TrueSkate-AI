@@ -258,3 +258,89 @@ def test_witness_capture_refuses_an_ordinary_runner_before_recorder_or_motion(tm
     with pytest.raises(RuntimeError,match='route is unavailable'):
         capture.run_capture(args,('device','port'),silence)
     assert not (tmp_path/'start-intent.json').exists()
+
+
+def test_reuses_only_verified_same_condition_receipts_after_one_reset(tmp_path, monkeypatch):
+    import shutil
+    park='Skatepark: Inbound'
+    old=tmp_path/'old'
+    out=tmp_path/'new'
+    shots=out/'scene-selection'
+    old.mkdir()
+    shots.mkdir(parents=True)
+    def receipt(name):
+        path=old/name
+        path.write_bytes(name.encode())
+        return dict(path=name,sha256=capture.file_hash(path))
+    selection=dict(profile_sha256='profile',qualification_sha256='qualification',
+                   park=dict(kind='park',target=park,selected=receipt('park-selected.png'),gameplay=receipt('park-game.png')),
+                   skateboard=dict(kind='skateboard',target=0,selected=receipt('board-selected.png'),gameplay=receipt('board-game.png')),
+                   park_retained=receipt('park-retained.png'),skateboard_retained=receipt('board-retained.png'))
+    shutil.copyfile(old/'board-retained.png',old/'skateboard-reference.png')
+    reference=receipt('park-reference.png')
+    before=receipt('before.png')
+    capture.save(old/'scene-selection.json',selection)
+    scene=dict(park=dict(park=park,reference_sha256=reference['sha256'],screenshot_sha256=before['sha256']),
+               skateboard=dict(id=0,reference_sha256=selection['skateboard_retained']['sha256']),
+               selection_sha256=capture.file_hash(old/'scene-selection.json'))
+    capture.save(old/'scene.json',scene)
+    capture.save(old/'capture.json',dict(status='captured'))
+    calls=[]
+    class Selector:
+        identity='profile'
+        def __init__(self):
+            self.out=shots
+        def current(self):
+            return dict(park=park,skateboard=0)
+        def shot(self,label):
+            path=shots/(label+'.png')
+            path.write_bytes(label.encode())
+            return dict(path=str(path.relative_to(out)),sha256=capture.file_hash(path))
+        def sleep(self,_): pass
+        def execute(self,a):
+            calls.append(a)
+        def select(self,*a): pytest.fail('unnecessary menu route')
+        def verify_game(self,kind,target):return self.shot('retained-'+kind)
+    def park_check(shot,reference,**kw):
+        if 'start' in str(shot):
+            raise ValueError('moved camera')
+    monkeypatch.setattr(capture,'verify_gameplay',lambda *a:None)
+    monkeypatch.setattr(capture,'verify_workshop',park_check)
+    def check(shot,reference,park,deck_reference,deck,*,skateboard,skateboard_reference):
+        assert skateboard==0 and skateboard_reference==old/'skateboard-reference.png'
+    monkeypatch.setattr(capture,'validate_scene',check)
+    args=SimpleNamespace(park=park,skateboard=0,park_reference=old/'park-reference.png',previous_selection=old)
+    result=capture.prepare_scene_selection(args,Selector(),'qualification')
+    assert calls==[[['tap',207,50]]]
+    for kind in ('park','skateboard'):
+        assert result[kind]['selected']['sha256']==selection[kind]['selected']['sha256']
+        assert result[kind]['gameplay']['sha256']==selection[kind]['gameplay']['sha256']
+        assert result[kind]['previous_selection_sha256']==scene['selection_sha256']
+    assert result['skateboard_retained']['path']!=selection['skateboard_retained']['path']
+    (old/'board-selected.png').write_bytes(b'tampered')
+    with pytest.raises(ValueError,match='selection screenshot differs'):
+        capture.prepare_scene_selection(args,Selector(),'qualification')
+
+
+def test_automatic_export_never_dispatches_past_withheld_first_recording(tmp_path,monkeypatch):
+    import run_timed_pico_campaign as campaign
+    from xr2_timed_paths import export_game_labels
+    root=tmp_path/'runs'
+    first=root/'one'
+    first.mkdir(parents=True)
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,{'recordings':[]})
+    capture.save(first/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(campaign,'read_campaign',lambda _: [dict(id='one'),dict(id='two')])
+    called=[]
+    def withhold(folder,*args):
+        called.append(folder)
+        capture.save(folder/'clock-evidence.json',dict(status='withheld'))
+        return {'status':'withheld'}
+    monkeypatch.setattr(export_game_labels,'publish',withhold)
+    monkeypatch.setattr(campaign.subprocess,'run',lambda *a,**kw:pytest.fail('new motion after withheld smoke'))
+    monkeypatch.setattr(campaign,'register',lambda *a,**kw:pytest.fail('withheld recording admitted'))
+    args=SimpleNamespace(out=root,manifest=manifest,minutes=10,max_captures=2,admission_only=False,receiver=[tmp_path/'receiver'])
+    campaign.run(args)
+    assert called==[first] and not (first/'labels.json').exists()
+    assert capture.load(root/'campaign.json')['recordings']['one']=='withheld independent timing evidence'
