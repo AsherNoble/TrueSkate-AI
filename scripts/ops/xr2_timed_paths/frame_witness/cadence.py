@@ -102,14 +102,14 @@ def physical_recording(folder,uid,windows,budget,*,include_bounds=False):
 
 def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
     """Extract layout images and screenshot grids from the verified marker decode."""
-    from av.video.reformatter import VideoReformatter
+    from trueskate_ai.collection.native_video import make_swscale_reformatter
     small,grids=[],[]
-    layout,full_gray=VideoReformatter(),VideoReformatter()
+    layout,full_gray=make_swscale_reformatter(),make_swscale_reformatter()
     xy=None
     def observe(frame):
         nonlocal xy
-        small.append(layout.reformat(frame,width=207,height=448,format='gray',interpolation='AREA').to_ndarray())
-        gray=full_gray.reformat(frame,format='gray').to_ndarray()
+        small.append(layout(frame,width=207,height=448,format='gray',interpolation='AREA').to_ndarray())
+        gray=full_gray(frame,format='gray').to_ndarray()
         if xy is None:
             h,w=gray.shape
             xy=np.ix_((h*(.18+.70*(np.arange(128)+.5)/128)).astype(int),

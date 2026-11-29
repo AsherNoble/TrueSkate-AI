@@ -30,3 +30,28 @@ def test_parallel_native_decoder_preserves_exact_pts_and_pixels(tmp_path):
     for old,new in zip(baseline,parallel,strict=True):
         assert old[:3]==new[:3]
         assert np.array_equal(old[3],new[3])
+
+
+def test_bounded_swscale_is_explicit_and_preserves_derived_pixels(monkeypatch):
+    av=pytest.importorskip('av')
+    from trueskate_ai.collection.native_video import make_swscale_reformatter,swscale_threads
+    from trueskate_ai.model1.timed_dataset import DIRECT_FRAME_TRANSFORM,make_frame_transform
+    rng=np.random.default_rng(903)
+    frame=av.VideoFrame.from_ndarray(rng.integers(0,256,size=(896,414,3),dtype=np.uint8),
+                                     format='rgb24').reformat(format='yuvj420p')
+    configs=[dict(width=200,height=432,format='gray',interpolation='AREA'),
+             dict(width=207,height=448,format='gray',interpolation='AREA'),
+             dict(format='gray'),dict(width=128,height=288,format='rgb24',interpolation='AREA')]
+    monkeypatch.delenv('TRUESKATE_SWSCALE_THREADS',raising=False)
+    assert swscale_threads() is None
+    auto=[make_swscale_reformatter()(frame,**cfg).to_ndarray() for cfg in configs]
+    packed=make_frame_transform(DIRECT_FRAME_TRANSFORM)(frame)
+    for cap in ('1','2','4'):
+        monkeypatch.setenv('TRUESKATE_SWSCALE_THREADS',cap)
+        assert swscale_threads()==int(cap)
+        assert all(np.array_equal(old,make_swscale_reformatter()(frame,**cfg).to_ndarray())
+                   for old,cfg in zip(auto,configs,strict=True))
+        assert np.array_equal(packed,make_frame_transform(DIRECT_FRAME_TRANSFORM)(frame))
+    monkeypatch.setenv('TRUESKATE_SWSCALE_THREADS','unbounded')
+    with pytest.raises(ValueError,match='must be'):
+        swscale_threads()

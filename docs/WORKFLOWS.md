@@ -452,6 +452,16 @@ Start the bounded transaction with a fresh instance of the GUI launcher in the t
 
 The timed player needs the tested Pico firmware. After installing it, wait for XR2 to identify the Pico USB accessory and check eight advancing board-clock replies on the same boot before the neutral-report test. Finish the booking by restoring and verifying the saved firmware. The campaign command itself operates the recorder and player.
 
+The native decoder remains software H.264 with strict original PTS and pixel
+checks. For an isolated CPU-contention benchmark, opt into
+`TRUESKATE_SWSCALE_THREADS=4` in the capture/admission/packing environment.
+This caps the conversion workers, not the physical report cadence. The
+automatic scaler remains the default; verify the exact proof and packed
+pixels on the rig before enabling it. On the laptop the bounded profile
+reproduced the actual proof and label bytes while using less process CPU,
+but did not improve single-recording wall time. VideoToolbox was slower
+after exact format normalization and is not enabled.
+
 The standard physical cadence is 2 ms. An offline-only fallback for a USB host
 stall is a distinct timed firmware build with
 `-DPICO_STREAM_REPORT_STEP_US=5000`. This requires its own receiver

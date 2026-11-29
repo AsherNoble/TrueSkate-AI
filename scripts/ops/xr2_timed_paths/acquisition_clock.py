@@ -50,6 +50,11 @@ def phone_log(folder):
 def read_movie(folder, top_fraction=.12, *, observe_frame=None):
     """Check every decoded PTS and read marker cells. An observer receives the same frames."""
     from trueskate_ai.collection.native_video import native_frames
+    import os
+    marker_reformat=None
+    if 'TRUESKATE_SWSCALE_THREADS' in os.environ:
+        from trueskate_ai.collection.native_video import make_swscale_reformatter
+        marker_reformat=make_swscale_reformatter()
     saved = np.asarray(load(folder/'native_pts.json'), dtype=float)
     if saved.ndim != 1 or not np.isfinite(saved).all() or len(saved)<2 or np.any(np.diff(saved)<=0):
         raise ValueError('invalid saved native frame times')
@@ -57,7 +62,8 @@ def read_movie(folder, top_fraction=.12, *, observe_frame=None):
     for i,(t,frame) in enumerate(native_frames(folder/'native.mp4')):
         if i >= len(saved) or abs(t-saved[i]) > .51e-6:
             raise ValueError('original decoded PTS differs from saved clock')
-        small = frame.reformat(width=200,height=432,format='gray',interpolation='AREA').to_ndarray()
+        options=dict(width=200,height=432,format='gray',interpolation='AREA')
+        small=(frame.reformat(**options) if marker_reformat is None else marker_reformat(frame,**options)).to_ndarray()
         codes.append(marker_id(small,top_fraction))
         if observe_frame is not None:
             observe_frame(frame)

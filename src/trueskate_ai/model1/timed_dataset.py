@@ -35,10 +35,11 @@ def make_frame_transform(version):
     """Matching native RGB preprocessing for physical packing and human inference."""
     frame_transform_version({"frame_transform":version})
     if version==DIRECT_FRAME_TRANSFORM:
-        from av.video.reformatter import VideoReformatter,Interpolation
-        reformatter=VideoReformatter()
+        from av.video.reformatter import Interpolation
+        from trueskate_ai.collection.native_video import make_swscale_reformatter
+        reformatter=make_swscale_reformatter()
         def transform(frame):
-            return reformatter.reformat(frame,width=FRAME_SHAPE[1],height=FRAME_SHAPE[0],
+            return reformatter(frame,width=FRAME_SHAPE[1],height=FRAME_SHAPE[0],
                 format="rgb24",interpolation=Interpolation.AREA).to_ndarray(format="rgb24")
     else:
         import cv2
