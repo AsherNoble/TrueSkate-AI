@@ -504,6 +504,25 @@ PYTHONPATH=src python scripts/ops/compact_timed_pico_plan.py --plan "$original_p
 
 Use the new plan path in a separate finite campaign row. The converter moves whole sequences on the 2 ms Pico report grid, keeps the 18 calibration sweeps and checks for disjoint nominal windows of 600, 300 and 120 frames. Physical admission still depends on the recorded clocks, frames and receipts.
 
+If strict physical timing holes prevent the first 600-frame smoke clip, an
+explicit asymmetric profile gives the first training interval 14.0 seconds
+and the second 7.9 seconds while retaining exactly the same 42-second total,
+18 calibration paths, five human-derived and five procedural sequences, and
+all within-sequence gestures. It tries a finite deterministic partition of
+complete chronological sequences, then requires the existing mixed-length
+nominal check. The ordinary symmetric compact profile remains the default.
+
+```bash
+PYTHONPATH=src:scripts/ops python scripts/ops/compact_timed_pico_plan.py \
+  --plan "$original_plan" --out "$asymmetric_plan" --profile compact-42s-asymmetric-smoke
+```
+
+Select the new path only for a new, unattempted campaign row. Never replace an
+attempted row's original plan or identity; if authorized to make a 5 ms plan,
+compact the original 2 ms plan first and use the separate retiming command
+above on the compact output. A larger nominal window is not a guarantee of
+physical admission and changes no timing, contact, frame or episode gate.
+
 Run the ordinary `xr2_timed_paths.export_game_labels` command with the calibrated receiver folders. It rechecks the source and native marker fits and matches uniquely identifiable adjacent game frames. It reports each clock difference, observed frame rates and supported native spans. An observed disagreement above the timing limit rejects the recording. A missing packet or missed refresh removes the affected span. Packing repeats the calculations from each stock recording’s original files. The existing contact, timing and path limits still apply. Physical ReplayKit/native coexistence and admission on a complete 52-second XR2 stock run require measurement.
 
 ## Model 1 command recovery campaign (Explore)

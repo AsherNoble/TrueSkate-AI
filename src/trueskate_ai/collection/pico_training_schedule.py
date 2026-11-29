@@ -15,6 +15,9 @@ TRAINING_INTERVALS = ((6_700, 22_650), (29_050, 45_000))
 COMPACT_PROFILE = 'compact-42s'
 COMPACT_DURATION_MS = 42_000
 COMPACT_INTERVALS = ((6_700, 17_650), (24_050, 35_000))
+ASYMMETRIC_PROFILE = 'compact-42s-asymmetric-smoke'
+ASYMMETRIC_INTERVALS = ((6_700, 20_700), (27_100, 35_000))
+COMPACT_PROFILES = {COMPACT_PROFILE: COMPACT_INTERVALS, ASYMMETRIC_PROFILE: ASYMMETRIC_INTERVALS}
 
 # All start differences across concurrently active contacts exceed the XR 120 ms stagger.
 CONTACT_MIX = {'single': 0.40, 'dual': 0.30, 'finger-spin': 0.15, 'dual-spin': 0.15}
@@ -236,17 +239,17 @@ def _human_sequence(rng, parent, variation, *, budget_ms=5000):
     return gestures, dict(metadata, origin='human-derived', variation=variation, perturbation=perturbation)
 
 
-def training_intervals(duration_ms):
-    if duration_ms == DURATION_MS:
+def training_intervals(duration_ms, timing_profile=None):
+    if duration_ms == DURATION_MS and timing_profile is None:
         return TRAINING_INTERVALS
-    if duration_ms == COMPACT_DURATION_MS:
-        return COMPACT_INTERVALS
+    if duration_ms == COMPACT_DURATION_MS and (timing_profile is None or timing_profile in COMPACT_PROFILES):
+        return COMPACT_PROFILES[timing_profile or COMPACT_PROFILE]
     raise ValueError('unsupported training schedule duration')
 
 
-def calibration(duration_ms=DURATION_MS):
+def calibration(duration_ms=DURATION_MS, timing_profile=None):
     # Keep the original 350 and 450 ms clearances after the two training blocks.
-    first, second = training_intervals(duration_ms)
+    first, second = training_intervals(duration_ms,timing_profile)
     gestures = []
     for band, start in enumerate((550, first[1]+350, second[1]+450)):
         for i in range(6):
@@ -259,13 +262,13 @@ def calibration(duration_ms=DURATION_MS):
     return gestures
 
 
-def forecast_windows(gestures, duration_ms=DURATION_MS):
+def forecast_windows(gestures, duration_ms=DURATION_MS, timing_profile=None):
     """Find disjoint nominal frame windows, with complete contacts and neutral edges.
 
     This only establishes space on the authored timeline. Actual admission requires
     the decoded PTS, independent alignment and every successful USB receipt.
     """
-    intervals = training_intervals(duration_ms)
+    intervals = training_intervals(duration_ms,timing_profile)
     selected = []
     for length in (600, 300, 120):
         for start in range(math.ceil(duration_ms * .06) - length + 1):
