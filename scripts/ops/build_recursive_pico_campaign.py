@@ -42,8 +42,15 @@ def build(index, park_inputs, phase, plans_dir=None, *, validate=True):
             order=('train','validation','test','train','train','train') if block==5 else (
                 'train','train','validation','test','train','train')
         else:
-            order=('train','train','validation','train','train','test',
-                   'train','validation','train','train','test','train')
+            # Four-clip captures can fill a 20-clip cell after five recordings.
+            # Inbound only has 11/12 clips left after its pilot, so put test
+            # in its first three. The 10-clip broad/finish scheme partitions
+            # each other six-row half: validation in the first three broad
+            # rows, test in the first three finish rows. Keep 8/2/2 spares.
+            first=(('train','validation','test','train','train','train')
+                   if park==PARKS[0] else
+                   ('train','train','validation','test','train','train'))
+            order=first+('train','test','train','validation','train','train')
         for position,split in enumerate(order):
             source=next(plans[split],None)
             if not source or source['split']!=split or source['seed'] in seen:

@@ -35,6 +35,24 @@ def test_pilot_and_remaining_bulk_form_exact_600_clips_with_unique_plans():
     assert Counter(quotas(broad['quotas']))+Counter(quotas(finish['quotas']))==Counter(quotas(bulk['quotas']))
     assert {r['id'] for r in broad['recordings']}.isdisjoint(r['id'] for r in finish['recordings'])
     assert {r['id'] for r in broad['recordings']+finish['recordings']}=={r['id'] for r in bulk['recordings']}
+    plan_splits={r['id']:split for pool in index.values() for split,rows in pool.items() for r in rows}
+    def cell_splits(manifest,park,slot,limit=None):
+        return [plan_splits[r['id']] for r in manifest['recordings']
+                if (r['park'],r['skateboard'])==(park,slot)][:limit]
+    for goal in bulk['quotas']:
+        park,slot=goal['park'],goal['skateboard']
+        assert Counter(cell_splits(bulk,park,slot))==Counter(train=8,validation=2,test=2)
+        # Worst-case split diversity when all early recordings yield four
+        # admitted clips: even the smaller post-pilot Inbound cell has test.
+        enough=(goal['clips']+3)//4
+        assert set(cell_splits(bulk,park,slot,enough))=={'train','validation','test'}
+        if park==PARKS[0]:
+            assert set(cell_splits(finish,park,slot,enough))=={'train','validation','test'}
+        else:
+            early=cell_splits(broad,park,slot,3)+cell_splits(finish,park,slot,3)
+            assert set(early)=={'train','validation','test'}
+            assert Counter(cell_splits(broad,park,slot))==Counter(train=4,validation=1,test=1)
+            assert Counter(cell_splits(finish,park,slot))==Counter(train=4,validation=1,test=1)
     for row in pilot['recordings']+bulk['recordings']:
         assert row['display_cadence_qualification']==inputs[row['park']]['display_cadence_qualification']
         assert Path(row['plan']).parent==Path('/plans')
