@@ -277,3 +277,30 @@ def test_positive_stock_witness_cache_reuses_decode_only_and_rechecks_everything
     with pytest.raises(ValueError,match='does not reproduce'):
         export.verify_export(raw)
     assert decodes==[raw,raw,raw]
+
+
+def test_new_stock_alignment_profile_requires_authenticated_reentry_and_preserves_legacy(tmp_path):
+    recording(tmp_path)
+    legacy=cadence.verify_stock(tmp_path,5000)
+    assert 'alignment_profile' not in legacy['match']
+    manifest=cadence.load(tmp_path/cadence.MANIFEST)
+    save(tmp_path/cadence.MANIFEST,dict(manifest,alignment_profile='unknown'))
+    with pytest.raises(ValueError,match='unsupported stock display alignment profile'):
+        cadence.verify_stock(tmp_path,5000)
+    save(tmp_path/cadence.MANIFEST,dict(manifest,alignment_profile=cadence.BIDIRECTIONAL_PROFILE))
+    with pytest.raises(ValueError,match='missing same-recording game scope evidence'):
+        cadence.verify_stock(tmp_path,5000)
+    events=[json.loads(r) for r in (tmp_path/'events.jsonl').read_text().splitlines()]
+    uid=manifest['recording_uuid']
+    events[1]['host_s']=events[1]['reply_end_host_s']+.001
+    events[1:1]=[dict(event='opening-helper-ready',host_s=HOST+.1,recording_uuid=uid),
+                 dict(event='game-reentry-begin',host_s=HOST+.2,recording_uuid=uid),
+                 dict(event='game-activation-settled',host_s=HOST+.3),
+                 dict(event='game-reentry-foreground',host_s=HOST+.35,recording_uuid=uid)]
+    log(tmp_path/'events.jsonl',events)
+    profiled=cadence.verify_stock(tmp_path,5000)
+    assert profiled['match']['alignment_profile']==cadence.BIDIRECTIONAL_PROFILE
+    assert profiled['game_frames']==legacy['game_frames'] and profiled['regions']==legacy['regions']
+    # Removing the profile restores the historical alignment semantics exactly.
+    save(tmp_path/cadence.MANIFEST,manifest)
+    assert cadence.verify_stock(tmp_path,5000)==legacy

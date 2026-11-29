@@ -415,3 +415,27 @@ def test_anchored_extension_stops_when_physical_pair_is_ambiguous():
     assert extend_anchored_match(pts,phys,anchored,.005)==anchored
     with pytest.raises(ValueError,match='budget'):
         extend_anchored_match(pts,phys,anchored,.006)
+
+
+def test_bidirectional_extension_proves_earlier_and_later_matches_without_refitting():
+    from xr2_timed_paths.frame_witness.cadence_pixels import extend_anchored_match_bidirectional
+    # Prefix extra native 1 and absent physical presentation between native 2,3;
+    # suffix extra native 6 and absent native of physical index 8.
+    pts=np.array([0,.016,.032,.064,.080,.096,.112,.128,.160])
+    phys=100+np.array([0,.032,.048,.064,.080,.096,.128,.144,.160])
+    anchored=dict(first=3,last=5,first_game=3,last_game=5,offset_s=100.,max_difference_ms=.001,anchors=[3,5])
+    result=extend_anchored_match_bidirectional(pts,phys,anchored,.005)
+    assert (result['first'],result['first_game'],result['last'],result['last_game'])==(0,0,8,8)
+    assert result['excluded_native_frames']==[1,6]
+    assert result['split_before_native_frames']==[2,3,7,8]
+    assert result['offset_s']==anchored['offset_s'] and result['anchors']==anchored['anchors']
+    assert result['max_difference_ms']==anchored['max_difference_ms']
+
+
+def test_bidirectional_extension_rejects_ambiguous_prefix_but_retains_proven_suffix():
+    from xr2_timed_paths.frame_witness.cadence_pixels import extend_anchored_match_bidirectional
+    pts=np.array([0,.016,.032,.048,.064,.080]); phys=100+np.array([0,.014,.018,.032,.048,.064,.080])
+    anchored=dict(first=2,last=3,first_game=3,last_game=4,offset_s=100.,max_difference_ms=.001)
+    result=extend_anchored_match_bidirectional(pts,phys,anchored,.005)
+    assert (result['first'],result['last'])==(2,5)
+    assert result['excluded_native_frames']==[]

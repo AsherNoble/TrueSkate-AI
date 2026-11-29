@@ -133,3 +133,45 @@ def extend_anchored_match(pts, physical, match, max_residual_s):
     return dict(match,last=previous_native,last_game=previous_game,max_difference_ms=worst*1000,
                 excluded_native_frames=excluded,split_before_native_frames=split_before,
                 extension='unique-injective-anchored-physical-timestamps')
+
+
+def extend_anchored_match_bidirectional(pts, physical, match, max_residual_s):
+    """Prove fresh timestamps on *both* sides of the original unique anchor fit.
+
+    Same fixed offset and budget as forward-only historical extension; every
+    added frame must have one distinct monotonic physical counterpart. A
+    skipped movie/physical index splits the supported region in either direction.
+    """
+    forward=extend_anchored_match(pts,physical,match,max_residual_s)
+    pts=np.asarray(pts,float); physical=np.asarray(physical,float)
+    previous_native,previous_game=match['first'],match['first_game']
+    offset=match['offset_s']
+    pending=[]
+    excluded=list(forward.get('excluded_native_frames',[]))
+    split_before=list(forward.get('split_before_native_frames',[]))
+    worst=forward['max_difference_ms']/1000
+    for k in range(previous_native-1,-1,-1):
+        t=pts[k]+offset
+        if t<physical[0]-max_residual_s:
+            break
+        left=int(np.searchsorted(physical,t-max_residual_s,side='left'))
+        right=int(np.searchsorted(physical,t+max_residual_s,side='right'))
+        if right==left:
+            pending.append(k)
+            continue
+        if right-left!=1 or left>=previous_game:
+            # Ambiguity or reused physical swap ends this direction only.
+            break
+        j=left
+        if pending or j!=previous_game-1:
+            # In reverse traversal the already-matched higher movie index
+            # starts the next supported region in forward playback order.
+            split_before.append(previous_native)
+        excluded.extend(pending); pending=[]
+        previous_native,previous_game=k,j
+        worst=max(worst,abs(t-physical[j]))
+    if previous_native==match['first'] and forward['last']==match['last']:
+        return match
+    return dict(forward,first=previous_native,first_game=previous_game,max_difference_ms=worst*1000,
+                excluded_native_frames=sorted(excluded),split_before_native_frames=sorted(set(split_before)),
+                extension='unique-injective-anchored-physical-timestamps-bidirectional')

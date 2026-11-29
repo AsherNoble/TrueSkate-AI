@@ -14,12 +14,14 @@ import numpy as np
 from ..acquisition_clock import digest,load,phone_log
 from ..game_witness import fit_bookends
 from ..replaykit.game_scope import game_frame_bounds
-from .cadence_pixels import associate,extend_anchored_match,layout_matches,scenery_differences
+from .cadence_pixels import (associate,extend_anchored_match,extend_anchored_match_bidirectional,
+                             layout_matches,scenery_differences)
 from .display_events import decode
 
 SOURCE='game-display-cadence'
 MANIFEST='display-cadence-witness.json'
 SCHEMA='xr2-stock-display-cadence-v1'
+BIDIRECTIONAL_PROFILE='stock-anchored-bidirectional-v1'
 
 
 def physical_recording(folder,uid,windows,budget):
@@ -154,8 +156,10 @@ def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
 
 
 
-def measure(folder,max_time_us=5000,*,stock=False):
+def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     folder=Path(folder)
+    if alignment_profile is not None and (not stock or alignment_profile!=BIDIRECTIONAL_PROFILE):
+        raise ValueError('unsupported stock display alignment profile')
     uid=UUID(load(folder/'recording.json')['uuid'])
     exp=load(folder/'export.json')
     movie=folder/'native.mp4'
@@ -175,12 +179,18 @@ def measure(folder,max_time_us=5000,*,stock=False):
     windows=load(folder/'marker-bookends.json')['windows']
     phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
     match=associate_layout(folder,uid,shot,pts,phys,holds,small,stock=stock)
-    if match.get('layout_evidence')=='authenticated-stock-reentry-anchor-bracket':
-        # Only the new raw-fallback path can use this extension; established
-        # layout-based receipts retain their original matching algorithm.
+    raw_stock=match.get('layout_evidence')=='authenticated-stock-reentry-anchor-bracket'
+    if raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE:
+        # Historical receipts have no profile and retain forward-only raw
+        # extension (or original layout-only matching). Newly captured
+        # explicitly profiled stock records prove both prefix and suffix.
         remaining=max_time_us/1e6-trace_error
         if remaining>0 and max(match['max_difference_ms'],match['opposite_anchor_ms'])/1000<=remaining:
-            match=extend_anchored_match(pts,phys,match,remaining)
+            extend=(extend_anchored_match_bidirectional if alignment_profile==BIDIRECTIONAL_PROFILE
+                    else extend_anchored_match)
+            match=extend(pts,phys,match,remaining)
+    if alignment_profile is not None:
+        match=dict(match,alignment_profile=alignment_profile)
     error=max(match['max_difference_ms'],match['opposite_anchor_ms'])+trace_error*1000
     if error*1000>max_time_us:
         raise ValueError('independent stock game presentation timing exceeded budget')
@@ -190,7 +200,7 @@ def measure(folder,max_time_us=5000,*,stock=False):
     coast_anchors=(match['anchors'] if match.get('layout_evidence')=='authenticated-coast-anchor-bracket' else None)
     if coast_anchors is not None:
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,coast_anchors=coast_anchors)
-    elif match.get('layout_evidence')=='authenticated-stock-reentry-anchor-bracket':
+    elif raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE:
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,stock_anchors=match['anchors'])
     else:
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model)
@@ -402,7 +412,7 @@ def verify_stock(folder,max_time_us):
             raise ValueError('stock display diagnostic park or reference differs')
     elif canonical_park(scene['park'])!='Workshop':
         raise ValueError('legacy display diagnostic only qualifies Workshop')
-    result=measure(folder,max_time_us,stock=True)
+    result=measure(folder,max_time_us,stock=True,alignment_profile=manifest.get('alignment_profile'))
     if result['run']!=manifest['run'] or result['display_evidence_sha256']['display.ktrace']==prior['display_sha256']:
         raise ValueError('stock display witness identity mismatch')
     return dict(result,witness_sha256=digest(folder/MANIFEST))
