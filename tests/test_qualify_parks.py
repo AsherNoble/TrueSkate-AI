@@ -43,7 +43,7 @@ def test_single_reset_allows_transient_post_reset_frames(tmp_path,monkeypatch):
         return {'reference_sha256':'fixture'}
     monkeypatch.setattr(q,'verify_workshop',scene)
     assert q.select_start(selector,park,Path('ref'))['scene']['park']==park
-    assert actions==[[['tap',207,50]]] and len(attempts)==3
+    assert actions==[[['press',207,50,.05]]] and len(attempts)==3
 
 
 def test_never_reset_visible_overlay(tmp_path,monkeypatch):
@@ -125,6 +125,7 @@ def test_reset_known_idle_hub_does_not_require_dismissal(tmp_path,monkeypatch,in
     for x in range(0,400,83):
         hub.paste((180,180,180),(x+20,830,x+60,860))
     (hub if initial_hub else game).save(selector.out/'diagnostic-start.png')
+    (hub if initial_hub else game).save(selector.out/'diagnostic-start-before-reset.png')
     game.save(selector.out/'diagnostic-start-after-hub-dismissal.png')
     hub.save(selector.out/'diagnostic-start-after-reset.png')
     game.save(selector.out/'diagnostic-start-after-reset-after-hub-dismissal.png')
@@ -138,7 +139,7 @@ def test_reset_known_idle_hub_does_not_require_dismissal(tmp_path,monkeypatch,in
         return {}
     monkeypatch.setattr(q,'verify_workshop',scene)
     q.select_start(selector,park,Path('ref'))
-    assert actions==[[['tap',207,50]]]
+    assert actions==[[['press',207,50,.05]]]
     assert scenes==['diagnostic-start.png','diagnostic-start-after-reset.png']
 
 
@@ -211,6 +212,7 @@ def test_diagnostic_same_park_reset_fallback_has_one_guarded_alternate(tmp_path,
     else:
         with pytest.raises(ValueError,match='one alternate|replay overlay'):
             q.select_start(selector,park,Path('independent original reference'))
-    expected=[[['tap',207,50]]]
+    expected=[[['press',207,50,.05]]]
     if outcome!='overlay':expected.extend([('park',alternate),('park',park)])
+    if outcome=='wrong-scenery':expected.extend([[['press',207,50,.05]]]*4)
     assert actions==expected

@@ -16,6 +16,7 @@ import uuid
 from collect_timed_pico_capture import (GAME, RUNNER, board_probe, connection, file_hash,
                                         http, load, save, service_for, validate_scene,
                                         verify_gameplay, wda_session_id, idle_navigation_options, verify_plan)
+from trueskate_ai.collection.reset_menu import is_reset_menu
 from fixed_scene_selector import LEASE, profile_digest, qualified_profile, read_profile
 from trueskate_ai.collection.skateboards import validate_slot, verify_selection
 
@@ -82,30 +83,49 @@ def prove_and_restore(args, folder, service, identity):
                   ready=False,park=args.park,skateboard=args.skateboard)
     if load(args.selector_state)!=expected:
         raise ValueError('selector state is not the failed capture’s known selection')
-    def observe(i):
+    session=None
+    menu_closed=False
+    def phone_base():
+        nonlocal session
         guard()
-        shot = args.out/f'scene-{i}.png'
+        if session is None:
+            session=wda_session_id(phone,http)
+            rect=http(phone+'/session/'+session+'/window/rect',timeout=5)['value']
+            if (rect['width'],rect['height'])!=(414,896):
+                raise ValueError('retry utility control requires exact XR viewport')
+        guard()
+        return phone+'/session/'+session
+    def screenshot(label):
+        guard()
+        shot=args.out/(label+'.png')
         shot.write_bytes(base64.b64decode(http(phone+'/screenshot',timeout=5)['value'],validate=True))
+        return shot
+    def observe(i):
+        nonlocal menu_closed
+        shot=screenshot(f'scene-{i}')
+        if is_reset_menu(shot):
+            if menu_closed:
+                raise ValueError('RESET menu returned after one guarded close')
+            menu_closed=True
+            http(phone_base()+'/wda/tap',{'x':26,'y':40},timeout=8)
+            time.sleep(read_profile(args.selector_profile)['tap_wait'])
+            shot=screenshot(f'scene-{i}-after-reset-menu-close')
         verify_gameplay(shot,**idle)
         try:
             return validate_scene(shot,folder/'park-reference.png',args.park,None,None,
                                   skateboard=args.skateboard,skateboard_reference=folder/'skateboard-reference.png',**idle)
         except ValueError:
             return None
-    match = observe(0)
-    if match is None:
-        # One reset only, at the existing guarded fixed selector coordinate.
-        # No menu navigation and no attempt to infer a different selection.
-        guard()
-        session = wda_session_id(phone,http)
-        rect = http(phone+'/session/'+session+'/window/rect',timeout=5)['value']
-        if (rect['width'],rect['height'])!=(414,896):
-            raise ValueError('retry reset requires exact XR viewport')
-        guard()
-        http(phone+'/session/'+session+'/wda/tap',{'x':207,'y':50},timeout=8)
+    match=observe(0)
+    # A positively checked gameplay screenshot is required before every
+    # press. At most five short 50 ms presses while recorder remains idle.
+    for attempt in range(1,6):
+        if match is not None:
+            break
+        http(phone_base()+'/wda/touchAndHold',{'x':207,'y':50,'duration':.05},timeout=8)
         time.sleep(read_profile(args.selector_profile)['tap_wait'])
-        for i in range(1,7):
-            match=observe(i)
+        for i in range(6):
+            match=observe(f'{attempt}-{i}')
             if match is not None:
                 break
             time.sleep(.5)

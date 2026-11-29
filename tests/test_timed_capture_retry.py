@@ -317,3 +317,48 @@ def test_repeat_short_flag_does_not_change_initial_or_deferred_smoke_choice(monk
     assert repeated and max(sum(q.values()) for q in repeated[0])==2
     assert {600:1} in repeated[0] and {120:2} in repeated[0]
     assert repeated[0].index({600:1})<repeated[0].index({120:2})
+
+
+@pytest.mark.parametrize('case',['exact-menu','unknown-overlay','extra-presses'])
+def test_retry_reset_uses_exact_header_close_and_bounded_short_presses(tmp_path,monkeypatch,case):
+    import base64
+    out=tmp_path/'recovery';out.mkdir();folder=tmp_path/'failed';folder.mkdir()
+    lease=tmp_path/'lease';lease.write_text('owner');state=tmp_path/'state'
+    before=dict(schema='xr2-fixed-state-v1',profile_sha256='profile',ready=False,park=PARK,skateboard=0)
+    capture.save(state,before)
+    args=SimpleNamespace(out=out,phone_ip='phone',rig_owner='owner',pause_file=tmp_path/'PAUSE',
+        selector_profile='profile',selector_state=state,park=PARK,skateboard=0)
+    for name,value in [('LEASE',lease),('profile_digest',lambda _:'profile'),('board_probe',lambda *a:None),
+                       ('wda_session_id',lambda *a:'owned'),('read_profile',lambda *a:dict(tap_wait=0))]:
+        monkeypatch.setattr(recovery,name,value)
+    monkeypatch.setattr(recovery.time,'sleep',lambda _:None)
+    current=[b'menu' if case=='exact-menu' else b'unknown' if case=='unknown-overlay' else b'wrong']
+    actions=[]
+    monkeypatch.setattr(recovery,'is_reset_menu',lambda p:p.read_bytes()==b'menu')
+    def verify(path,**kw):
+        if path.read_bytes() in (b'menu',b'unknown'):raise ValueError('overlay')
+    monkeypatch.setattr(recovery,'verify_gameplay',verify)
+    def scene(path,*a,**kw):
+        if path.read_bytes()!=b'exact':raise ValueError('different waypoint')
+        return dict(park=PARK,slot=0)
+    monkeypatch.setattr(recovery,'validate_scene',scene)
+    def http(url,payload=None,**kw):
+        if url.endswith('/wda/tap'):
+            assert current[0]==b'menu' and payload==dict(x=26,y=40)
+            actions.append('close');current[0]=b'wrong';return dict(value=None)
+        if url.endswith('/wda/touchAndHold'):
+            assert current[0]==b'wrong' and payload==dict(x=207,y=50,duration=.05)
+            actions.append('short-press')
+            if case=='exact-menu' or actions.count('short-press')==3:current[0]=b'exact'
+            return dict(value=None)
+        vals={'locked':False,'video':None,'activeAppInfo':{'bundleId':recovery.GAME},
+              'screenshot':base64.b64encode(current[0]).decode(),'rect':dict(width=414,height=896)}
+        return dict(value=vals[url.rsplit('/',1)[-1]])
+    monkeypatch.setattr(recovery,'http',http)
+    service=lambda *a:dict(remaining_uuids=[])
+    if case=='unknown-overlay':
+        with pytest.raises(ValueError,match='overlay'):recovery.prove_and_restore(args,folder,service,{})
+        assert not actions and capture.load(state)==before
+    else:
+        assert recovery.prove_and_restore(args,folder,service,{})['status']=='clean-failed-capture'
+        assert actions==(['close','short-press'] if case=='exact-menu' else ['short-press']*3)

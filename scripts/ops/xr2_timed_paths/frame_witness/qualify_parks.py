@@ -43,7 +43,7 @@ def read_references(path, parks):
 
 
 def select_start(selector, park, reference):
-    """One guarded reset, then at most one deterministic alternate park reload."""
+    """One guarded short reset, optional fixed reload and four extra short presses."""
     if park not in PARKS_TO_QUALIFY:
         raise ValueError('unknown park for fixed cadence diagnostic')
     if selector.current()['park']!=park:
@@ -64,14 +64,20 @@ def select_start(selector, park, reference):
         except ValueError:
             return None
         return dict(proof,park=park)
-    proof=checked('diagnostic-start',guard=True)
-    if proof is None:
-        selector.execute([['tap',207,50]])
+    def short_reset(label,*,strict=False):
+        # A fresh known game screenshot is mandatory before each press.
+        guard=selector.shot(label+'-before-reset')
+        verify_gameplay(selector.out.parent/guard['path'],**idle)
+        selector.execute([['press',207,50,.05]])
         for _ in range(6):
             selector.sleep(.5)
-            proof=checked('diagnostic-start-after-reset')
+            proof=checked(label+'-after-reset',guard=strict)
             if proof is not None:
-                break
+                return proof
+        return None
+    proof=checked('diagnostic-start',guard=True)
+    if proof is None:
+        proof=short_reset('diagnostic-start')
     detour=None
     if proof is None:
         # Same-park selection/reset can retain a moved board if no session
@@ -89,6 +95,12 @@ def select_start(selector, park, reference):
                 break
             selector.sleep(.5)
             proof=checked('diagnostic-start-after-detour')
+        # Unmarked parks can cycle among several stock reset locations.
+        # Never send these extra presses during an active recording.
+        for i in range(4):
+            if proof is not None:
+                break
+            proof=short_reset(f'diagnostic-detour-cycle-{i+1}',strict=True)
     if proof is None:
         raise ValueError('fixed park start failed independent scenery check after one alternate park detour: '+park)
     return dict(selection=selected,scene=proof,**({'park_detour':detour} if detour is not None else {}))

@@ -83,3 +83,15 @@ def test_inbound_replaces_workshop_in_collection_lineup():
                      'SLS 2016 Newark', 'SLS 2013: Super Crown')
     assert {row['park'] for row in pilot_quotas()} == {'Skatepark: Inbound'}
     assert sum(row['clips'] for row in pilot_quotas()) == 50
+
+
+def test_explicit_short_reset_uses_owned_selector_idle_guard():
+    from types import SimpleNamespace
+    from fixed_scene_selector import Selector
+    actions=[]
+    subject=SimpleNamespace(base='phone/session/owned',profile={'tap_wait':.5},
+        check_idle=lambda:actions.append('idle'),
+        request=lambda url,payload,timeout:actions.append((url,payload,timeout)),
+        sleep=lambda duration:actions.append(duration))
+    Selector.execute(subject,[['press',207,50,.05]])
+    assert actions==['idle',('phone/session/owned/wda/touchAndHold',{'x':207,'y':50,'duration':.05},8),.5]

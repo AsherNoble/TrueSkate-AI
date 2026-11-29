@@ -46,6 +46,9 @@ def transitions(receipts):
 def verify_gameplay(image, *, allow_idle_navigation=False):
     from trueskate_ai.collection.gameplay_filter import is_menu_frame, is_editor_frame, is_bolt_modal_frame
     from PIL import Image
+    from trueskate_ai.collection.reset_menu import is_reset_menu
+    if is_reset_menu(image):
+        raise ValueError("RESET menu visible")
     with Image.open(image) as shot:
         if is_menu_frame(shot,allow_idle_navigation=allow_idle_navigation) or is_editor_frame(shot) or is_bolt_modal_frame(shot):
             raise ValueError("menu or editor visible")

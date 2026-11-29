@@ -311,7 +311,7 @@ def test_reuses_only_verified_same_condition_receipts_after_one_reset(tmp_path, 
     monkeypatch.setattr(capture,'validate_scene',check)
     args=SimpleNamespace(park=park,skateboard=0,park_reference=old/'park-reference.png',previous_selection=old)
     result=capture.prepare_scene_selection(args,Selector(),'qualification')
-    assert calls==[[['tap',207,50]]]
+    assert calls==[[['press',207,50,.05]]]
     for kind in ('park','skateboard'):
         assert result[kind]['selected']['sha256']==selection[kind]['selected']['sha256']
         assert result[kind]['gameplay']['sha256']==selection[kind]['gameplay']['sha256']
@@ -466,7 +466,7 @@ def test_full_fixed_route_permits_only_one_verified_reset_before_fresh_grip(tmp_
         def sleep(self,_): pass
         def execute(self,a):
             nonlocal reset
-            assert a==[['tap',207,50]]
+            assert a==[['press',207,50,.05]]
             assert not reset
             reset=True
             events.append('reset')
@@ -549,8 +549,8 @@ def test_nonworkshop_cadence_reset_is_owned_bounded_and_unlabelled(tmp_path,monk
             return dict(value='c2hvdA==')
         if url.endswith('/window/rect'):
             return dict(value=dict(width=375 if failure=='viewport' else 414,height=896))
-        if url.endswith('/wda/tap'):
-            assert payload==dict(x=207,y=50)
+        if url.endswith('/wda/touchAndHold'):
+            assert payload==dict(x=207,y=50,duration=.05)
             assert capture.load(tmp_path/'cadence-reset-intent.json')['unlabelled'] is True
             return dict(value=None)
         pytest.fail('unexpected request')
@@ -561,12 +561,12 @@ def test_nonworkshop_cadence_reset_is_owned_bounded_and_unlabelled(tmp_path,monk
     if failure:
         with pytest.raises((ValueError,RuntimeError)):
             capture.restore_cadence_dispatch_start(args,'phone','base',dict(uuid=uid),deadline,threading.Event(),event)
-        assert not any(path.endswith('/wda/tap') for path,_ in requests)
+        assert not any(path.endswith('/wda/touchAndHold') for path,_ in requests)
     else:
         selected=[]
         capture.restore_cadence_dispatch_start(args,'phone','base',dict(uuid=uid),deadline,threading.Event(),event,
                                                assert_selection=lambda:selected.append(True))
-        assert len([path for path,_ in requests if path.endswith('/wda/tap')])==1
+        assert len([path for path,_ in requests if path.endswith('/wda/touchAndHold')])==1
         assert [kind for kind,_ in events]==['cadence-reset-intent','cadence-reset-acknowledged']
         assert selected and events[0][1]['reference_sha256']==capture.file_hash(reference)
         assert not (tmp_path/'labels.json').exists() and not (tmp_path/'before-dispatch.png').exists()
@@ -657,6 +657,8 @@ def test_session_marker_reset_menu_requires_both_exact_fixed_glyphs(tmp_path):
     with pytest.raises(ValueError,match='text not verified'):
         capture.verify_reset_menu(menu)
     assert len(capture.verify_reset_menu(menu,header_only=True))==1
+    with pytest.raises(ValueError,match="RESET menu visible"):
+        capture.verify_gameplay(menu,allow_idle_navigation=True)
     for index,((x0,y0,x1,y1),(w,h),bits) in enumerate((*capture.RESET_GLYPHS,capture.RESET_ENABLED_GLYPH)):
         glyph=np.unpackbits(np.frombuffer(bytes.fromhex(bits),dtype=np.uint8))[:w*h].reshape(h,w)
         mask=cv2.resize(glyph,(x1-x0,y1-y0),interpolation=cv2.INTER_NEAREST)>0
@@ -756,4 +758,4 @@ def test_failed_same_park_reset_reloads_via_one_qualified_alternate(tmp_path,mon
         assert 'marker' not in events
     assert events.count(('park',other))==1
     assert events.count(('park',park))==2
-    assert events.count([['tap',207,50]])==1
+    assert events.count([['press',207,50,.05]])==(1 if reload_works else 5)

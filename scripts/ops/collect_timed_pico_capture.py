@@ -28,6 +28,7 @@ from xr2_timed_paths.workshop_bookends import Bookends
 from xr2_touch_timeline.capture_utils import ForegroundPort, event_logger, wda_session_id
 from trueskate_ai.collection import pico_training_schedule as sched
 from trueskate_ai.collection.skateboards import validate_slot, SLOTS, PARKS
+from trueskate_ai.collection.reset_menu import RESET_GLYPHS,RESET_ENABLED_GLYPH,verify_reset_menu,is_reset_menu
 
 OPS = Path(__file__).resolve().parent
 
@@ -301,6 +302,8 @@ def settled_gameplay_receipt(selector, label, receipt, *, allow_hub_dismissal, v
         verify(shot)
         return receipt,False
     except ValueError:
+        if shot.is_file() and is_reset_menu(shot):
+            raise ValueError('RESET menu visible; no utility reset or automatic hub dismissal')
         if not allow_hub_dismissal or not shot.is_file():
             if allow_transient:
                 return None,False
@@ -324,57 +327,6 @@ def settled_gameplay_receipt(selector, label, receipt, *, allow_hub_dismissal, v
         return receipt,True
     raise ValueError('hub dismissal did not produce strict gameplay after one tap')
 
-
-# Fixed monochrome glyph silhouettes from the manually identified XR2 Reset
-# menu (logical 414x896), independent of the park behind its translucent UI.
-# Hex encodes one bit per downsampled white-text pixel, not a learned detector.
-RESET_GLYPHS=(
-    ((16,92,90,119),(37,14),
-     '0000000000000000000f9f9c7df866c1b303033608901819b06080c0cd81840607cf063c3036601901819300480c0c9822406066c1b3030337e71f180000000000'),
-    ((29,153,241,181),(106,14),
-     '000000000000000000000000000000000000000000000000000001c0000e00000c0000c400180000c80206c000000000330006000033008110000000000ec00180000c0e7040f1c733cf83f1c56473c186c80826db6d9320f4c99a36c031920199a0c366c835024788b0067c8037e618d9b20c4791e3ec00df2045f0c3b66c8313246cfb03364811609a6d9b20c4891920c079f307cf36fb3cc8313e464fb00c3840e1c71c062208479001c40000000000000000000000000000'),
-)
-RESET_ENABLED_GLYPH=((29,237,266,264),(119,14),
-    '000000000000000000000000000000000000000000000000000000000000f80000003e00001800018c00100001980000206c00001000033800200003310208608841040000077108404206679e79e103cfbe4f3e0fe79e91e70cd926d90384db6c92641fd931664c1f3341320399b0c1268c3583628c90367ee3e401bf71c24d18633ec71f2064f86788017c30e49a30c6fd8f3e40cd80681022c030c934618d9b1260819b26db306c9b6d9248c31b7626d903338f1c6071e38e27910633ec4ce200000000000000000000000000000000')
-
-
-def verify_reset_menu(path, *, header_only=False, already_set=False):
-    """Require the red Reset header; before Set also require first action text.
-
-    After acknowledged Set the option changes state; only the fixed header is
-    meaningful for a guarded close. Header-only proof never authorizes Set.
-    """
-    import cv2
-    import numpy as np
-    original=cv2.imread(str(path))
-    if original is None or original.shape[:2] not in ((896,414),(1792,828)):
-        raise ValueError('reset menu requires the verified XR portrait viewport')
-    a=cv2.resize(original,(414,896))
-    b,g,r=np.moveaxis(a[81:130,5:275].astype(int),-1,0)
-    if ((r>120)&(r-g>50)&(r-b>50)).mean()<.55:
-        raise ValueError('reset menu red header not verified')
-    scores=[]
-    glyphs=RESET_GLYPHS[:1] if header_only else RESET_GLYPHS
-    if already_set:
-        if header_only:
-            raise ValueError('marker-state verification requires all menu glyphs')
-        glyphs=(*glyphs,RESET_ENABLED_GLYPH)
-    for index,((x0,y0,x1,y1),(w,h),hexmask) in enumerate(glyphs):
-        patch=a[y0:y1,x0:x1].astype(int)
-        neutral=(patch.max(-1)-patch.min(-1))<30
-        white=(patch.min(-1)>210)&neutral
-        if already_set and index==1:
-            # At the current marker Set is disabled grey, while Reset Session
-            # Marker is enabled white. Both exact text shapes must agree.
-            white=(patch.min(-1)>110)&(patch.max(-1)<205)&neutral
-        live=cv2.resize(white.astype(np.uint8)*255,(w,h),interpolation=cv2.INTER_AREA)>80
-        ref=np.unpackbits(np.frombuffer(bytes.fromhex(hexmask),dtype=np.uint8))[:w*h].reshape(h,w).astype(bool)
-        intersection=(live&ref).sum()
-        recall=float(intersection/ref.sum());precision=float(intersection/max(1,live.sum()))
-        if recall<.86 or precision<(.80 if index!=1 or already_set else .65):
-            raise ValueError('reset menu text not verified')
-        scores.append([recall,precision])
-    return scores
 
 
 def set_session_marker(args,selector,before):
@@ -432,16 +384,18 @@ def prepare_scene_selection(args, selector, qualification_sha256):
     """Reuse only the independently checked park/board within exclusive state.
 
     Selecting a park that is already loaded does not necessarily restore its
-    saved start. Permit one guarded reset outside the recorder, then require
+    saved start. Permit one guarded reset and a bounded alternate reload with
+    at most four further short resets outside the recorder, then require
     the original independent scenery reference before taking a new grip image.
     A failed reset never changes the reference or its matching thresholds.
     """
-    reset_used=hub_dismissed=False
+    reset_count=0
+    hub_dismissed=False
     idle=idle_navigation_options(args)
     def guard_scene(shot):
         return verify_gameplay(shot,**idle)
-    def checked_park(label,receipt=None):
-        nonlocal reset_used,hub_dismissed
+    def checked_park(label,receipt=None,*,reset_limit=1):
+        nonlocal reset_count,hub_dismissed
         if selector.current()['park']!=args.park:
             raise ValueError('qualified park state differs before reset')
         if receipt is None:
@@ -462,21 +416,24 @@ def prepare_scene_selection(args, selector, qualification_sha256):
             return True
         if check(receipt,guard=True):
             return receipt
-        if reset_used:
-            return None
-        reset_used=True
-        selector.execute([['tap',207,50]])  # documented reset, outside any recorder
-        for _ in range(6):
-            receipt=selector.shot(label+'-after-reset')
-            settled,dismissed=settled_gameplay_receipt(selector,label+'-after-reset',receipt,
-                allow_hub_dismissal=not hub_dismissed and not idle,allow_transient=True,verify=guard_scene)
-            hub_dismissed=hub_dismissed or dismissed
-            if settled is not None:
-                receipt=settled
-                if check(receipt):
-                    return receipt
-            selector.sleep(.5)
-        guard_scene(selector.out.parent/receipt['path'])
+        while reset_count<reset_limit:
+            # The previous fresh screenshot passed the strict gameplay guard.
+            # No repeated short resets are sent in a native recorder.
+            guard_scene(selector.out.parent/receipt['path'])
+            reset_count+=1
+            selector.execute([['press',207,50,.05]])
+            for _ in range(6):
+                receipt=selector.shot(label+'-after-reset')
+                settled,dismissed=settled_gameplay_receipt(selector,label+'-after-reset',receipt,
+                    allow_hub_dismissal=not hub_dismissed and not idle,allow_transient=reset_count==1,verify=guard_scene)
+                hub_dismissed=hub_dismissed or dismissed
+                if settled is not None:
+                    receipt=settled
+                    if check(receipt):
+                        return receipt
+                selector.sleep(.5)
+            # Only a fresh positively guarded scene can justify another press.
+            guard_scene(selector.out.parent/receipt['path'])
         return None
 
     detour=None
@@ -507,7 +464,7 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         if checked_park('fixed-park-start') is None:
             if idle:
                 park_receipt=reselect_via_alternate()
-                if checked_park('detoured-park-start') is None:
+                if checked_park('detoured-park-start',reset_limit=5) is None:
                     raise ValueError('settled park reference failed after one alternate park detour')
             else:
                 raise ValueError('settled park reference failed after fixed selection and guarded reset')
@@ -532,7 +489,7 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         # fixed park from a verified idle scene, then use its original reference.
         fresh=True
         selection['park']=reselect_via_alternate()
-        selection['park_retained']=checked_park('reselected-park-start')
+        selection['park_retained']=checked_park('reselected-park-start',reset_limit=5)
     if selection['park_retained'] is None:
         raise ValueError('settled park reference failed after skateboard selection')
     # The fresh grip reference must follow an independently matched park view.
@@ -604,7 +561,7 @@ def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,ev
     remaining=guard(1.)
     intent=dict(recording_uuid=recording['uuid'],park=args.park,
                 reference_sha256=file_hash(args.park_reference),screenshot_sha256=file_hash(shot),
-                coordinate=[207,50],unlabelled=True)
+                coordinate=[207,50],duration_s=.05,unlabelled=True)
     if (args.out/'cadence-reset-intent.json').exists():
         raise RuntimeError('cadence reset already attempted')
     save(args.out/'cadence-reset-intent.json',intent)
@@ -612,7 +569,7 @@ def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,ev
     remaining=deadline-time.monotonic()
     if expired.is_set() or args.pause_file.exists() or remaining<=1.:
         raise RuntimeError('cadence reset lost native time budget or operator pause')
-    http(base+'/wda/tap',dict(x=207,y=50),timeout=min(2.,remaining))
+    http(base+'/wda/touchAndHold',dict(x=207,y=50,duration=.05),timeout=min(2.,remaining))
     guard()
     event('cadence-reset-acknowledged',recording_uuid=recording['uuid'])
 
