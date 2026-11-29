@@ -185,3 +185,102 @@ def test_conservative_training_cap_is_shared_across_candidates(tmp_path):
         assert len(json.loads(ledger.read_text()))==1
     finally:
         sys.path.pop(0)
+
+
+@pytest.fixture
+def synthetic_recursive_bundle(tmp_path):
+    """Three disjoint synthetic recordings; no past training data."""
+    from trueskate_ai.collection.skateboards import CATALOGUE, PARKS
+    rows = []
+    for i, split in enumerate(("train", "validation", "test")):
+        name = f"fixture-{split}"
+        folder = tmp_path/name
+        folder.mkdir()
+        frames = np.zeros((120,288,128,3), dtype=np.uint8)
+        frames[:, :, :, 0] = i
+        frames[:5, 100:120, 40:60, 1] = 255
+        np.save(folder/"frames.npy", frames)
+        np.save(folder/"pts.npy", np.arange(120)/60)
+        lab = labels()
+        lab["source"].update(video_sha256=str(i+1)*64, park=PARKS[0], skateboard=i)
+        (folder/"labels.json").write_text(json.dumps(lab))
+        rows.append(dict(id=name,group=name,park=PARKS[0],skateboard=i,split=split,
+            frames=f"{name}/frames.npy",pts=f"{name}/pts.npy",labels=f"{name}/labels.json",
+            episodes=[[0,120]]))
+    (tmp_path/"skateboards.json").write_bytes(CATALOGUE.read_bytes())
+    manifest=tmp_path/"bundle.json"
+    manifest.write_text(json.dumps(dict(schema=BUNDLE_SCHEMA,recordings=rows)))
+    return manifest
+
+
+def test_recursive_bundle_upload_includes_catalogue_and_identity(synthetic_recursive_bundle,monkeypatch):
+    import contextlib
+    import importlib.util
+    from pathlib import Path
+    from types import SimpleNamespace
+    import sys
+
+    path=Path(__file__).resolve().parents[1]/"scripts/model1/train_trick_modal.py"
+    spec=importlib.util.spec_from_file_location("timed_upload_contract",path)
+    wrapper=importlib.util.module_from_spec(spec);spec.loader.exec_module(wrapper)
+    files={}
+    class Batch:
+        def put_file(self,local,remote):
+            files[remote]=Path(local).read_bytes()
+    @contextlib.contextmanager
+    def batch_upload(force):
+        assert force is False
+        yield Batch()
+    volume=SimpleNamespace(batch_upload=batch_upload)
+    monkeypatch.setitem(sys.modules,"modal",SimpleNamespace(Volume=SimpleNamespace(from_name=lambda *a,**k:volume)))
+
+    manifest=synthetic_recursive_bundle
+    identity,_=load_bundle(manifest)
+    assert wrapper.upload_timed(manifest.parent)["bundle_hash"]==identity
+    assert files[f"/{identity}/skateboards.json"]==(manifest.parent/"skateboards.json").read_bytes()
+    for relative in ["bundle.json",*(str(p.relative_to(manifest.parent)) for p in manifest.parent.glob("fixture-*/*"))]:
+        assert files[f"/{identity}/{relative}"]==(manifest.parent/relative).read_bytes()
+
+
+def test_recursive_timed_teacher_train_resume_and_preflight(synthetic_recursive_bundle):
+    from trueskate_ai.model1.timed_training import bundle_preflight, train, load_model
+    manifest=synthetic_recursive_bundle
+    preflight=bundle_preflight(manifest,width=12)
+    assert preflight["trainable"] and preflight["parameters"]==97723
+    assert preflight["splits"]["train"]["windows"]==1
+    assert preflight["splits"]["train"]["contacts"]=={0:1,1:1,2:2}
+    assert preflight["splits"]["train"]["simultaneous_contact_pairs"]=={"0+1":1,"0+2":1,"1+2":1}
+    out=manifest.parent/"run"
+    history=train(manifest,out,epochs=1,width=12,device="cpu",expected_bundle=preflight["bundle"])
+    assert len(history)==1 and history[0]["epoch"]==1
+    history=train(manifest,out,epochs=2,width=12,device="cpu",resume=True)
+    assert len(history)==2 and history[-1]["epoch"]==2
+    _,chosen=load_model(out/"best.pt","cpu")
+    assert chosen["config"]["bundle"]==preflight["bundle"]
+    assert chosen["epoch"] in (1,2)
+    from scripts.model1.train_trick_modal import summary
+    info=summary(out)
+    assert info["chosen_epoch"]==chosen["epoch"] and info["epochs"]==2
+    assert info["bundle"]==preflight["bundle"]
+    assert len(info["epoch_seconds"])==2
+    with pytest.raises(ValueError,match="resume bundle"):
+        train(manifest,out,epochs=3,width=4,device="cpu",resume=True)
+
+
+def test_timed_job_reuse_does_not_reserve_or_relaunch_another_job(tmp_path):
+    from types import SimpleNamespace
+    from scripts.model1.train_trick_modal import execute
+    job=tmp_path/"job.json"
+    ledger=tmp_path/"ledger.json"
+    prior=dict(job_id="fc-offline-fixture",timed_launch=dict(run="original",bundle_hash="1"*64,
+               recipe=dict(epochs=2,base_channels=12),seconds=1200,resume=False))
+    job.write_text(json.dumps(prior))
+    args=SimpleNamespace(command="train",run="original",bundle_hash="1"*64,epochs=2,
+                         base_channels=12,pico=False,timed=True,max_seconds=1200,
+                         approved_budget_usd=19.99,job_file=job,budget_ledger=ledger)
+    assert execute(args)==prior
+    assert not ledger.exists()
+    args.run="another"
+    with pytest.raises(ValueError,match="different timed launch"):
+        execute(args)
+    assert not ledger.exists()

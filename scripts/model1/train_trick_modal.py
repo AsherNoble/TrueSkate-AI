@@ -71,10 +71,17 @@ def execute(args) -> dict:
     if timed:
         if args.command!="train" or getattr(args,"test_after",False) or args.pico:
             raise ValueError("timed teacher uses a separate training run and explicit final test")
+        if recipe.get("batch_size",1) != 1:
+            raise ValueError("timed teacher currently uses one native window per batch")
         if not args.budget_ledger:
             raise ValueError("timed training requires a shared cumulative budget ledger")
+        job_identity=dict(run=args.run,bundle_hash=args.bundle_hash,recipe=recipe,
+                          seconds=seconds,resume=getattr(args,"resume",False))
         if args.job_file and args.job_file.exists():
-            return dict(job_id=json.loads(args.job_file.read_text())["job_id"])
+            prior=json.loads(args.job_file.read_text())
+            if prior.get("timed_launch")!=job_identity:
+                raise ValueError("existing job file identifies a different timed launch; use a new path")
+            return prior
         reserve_timed_budget(args.budget_ledger,args.run,seconds,args.approved_budget_usd)
     import modal
     app = modal.App("trueskate-trick-model1")
@@ -140,6 +147,8 @@ def execute(args) -> dict:
             return worker.remote(*arguments)
         call = worker.spawn(*arguments)
         result = dict(job_id=call.object_id)
+        if timed:
+            result["timed_launch"]=job_identity
         save_atomic(job_file, result)
         return result
 
@@ -208,6 +217,9 @@ def upload_timed(bundle):
     import modal
     volume=modal.Volume.from_name(DATA_VOLUME,create_if_missing=True)
     paths={"bundle.json",*(r[0][k] for r in rows for k in ("frames","pts","labels"))}
+    if any("skateboard" in row[0] for row in rows):
+        # The timed bundle digest also binds the immutable slot catalogue.
+        paths.add("skateboards.json")
     with volume.batch_upload(force=False) as batch:
         for relative in sorted(paths):
             batch.put_file(str(bundle/relative),f"/{identity}/{relative}")
@@ -215,6 +227,20 @@ def upload_timed(bundle):
 
 
 def summary(run_dir: Path) -> dict:
+    if not (run_dir/"latest.json").exists() and (run_dir/"latest.pt").is_file():
+        import torch
+        from trueskate_ai.model1.timed_training import CHECKPOINT
+        latest=torch.load(run_dir/"latest.pt",map_location="cpu",weights_only=False)
+        best=torch.load(run_dir/"best.pt",map_location="cpu",weights_only=False)
+        history=json.loads((run_dir/"validation.json").read_text())
+        if (latest.get("schema")!=CHECKPOINT or best.get("schema")!=CHECKPOINT
+                or latest["config"]!=best["config"] or latest["history"]!=history
+                or latest["epoch"]!=history[-1]["epoch"]):
+            raise ValueError("inconsistent timed checkpoint or validation history")
+        chosen=next(row for row in history if row["epoch"]==best["epoch"])
+        return dict(schema=CHECKPOINT,epochs=latest["epoch"],chosen_epoch=best["epoch"],
+                    bundle=latest["config"]["bundle"],config=latest["config"],
+                    validation=chosen["validation"],epoch_seconds=[row["seconds"] for row in history])
     pointer = json.loads((run_dir/"latest.json").read_text())
     chosen = int(pointer["best_checkpoint"][6:9])
     validation = json.loads((run_dir/f"validation-{chosen:03}.json").read_text())["summary"]

@@ -1,6 +1,7 @@
 """Train on qualified Pico recordings and export the selected teacher on human video."""
 from __future__ import annotations
 
+from collections import Counter
 import json
 import os
 import time
@@ -129,6 +130,40 @@ def atomic_save(payload,path):
     temp = path.with_suffix(path.suffix+".tmp")
     torch.save(payload,temp)
     os.replace(temp,path)
+
+
+def bundle_preflight(manifest, *, width=12):
+    """Report trainable coverage and workload without fitting or exposing test scores."""
+    identity, records = load_bundle(manifest)
+    result = dict(bundle=identity, recordings=len(records),
+                  episodes=sum(len(r[0]["episodes"]) for r in records), width=width,
+                  parameters=sum(p.numel() for p in TimedTeacher(width).parameters()), splits={})
+    for split in ("train", "validation", "test"):
+        selected = [r for r in records if r[0]["split"] == split]
+        lengths, contacts, conditions, overlaps = Counter(), Counter(), Counter(), Counter()
+        for row, _, pts, labels in selected:
+            for start, length in row["episodes"]:
+                lengths[length] += 1
+                conditions[f"{row['park']}/{condition_name(row)}"] += 1
+                q = query_grid(pts[start], pts[start+length-1])
+                first, last = int(q[0]), int(q[-1])+STEP_US
+                events = [c for c in labels["contacts"]
+                          if labels["tracks_known"][c["track"]]
+                          and first <= c["down_us"] < c["up_us"] <= last]
+                for i, event in enumerate(events):
+                    contacts[event["track"]] += 1
+                    for other in events[i+1:]:
+                        if event["down_us"] < other["up_us"] and other["down_us"] < event["up_us"]:
+                            name = "+".join(str(k) for k in sorted((event["track"], other["track"])))
+                            overlaps[name] += 1
+        result["splits"][split] = dict(recordings=len(selected),
+            groups=len({row["group"] for row, _, _, _ in selected}),
+            episodes=sum(lengths.values()), lengths=dict(lengths),
+            windows=len(TimedWindows(records, split)), contacts=dict(contacts),
+            simultaneous_contact_pairs=dict(overlaps), conditions=dict(conditions))
+    result["trainable"] = all(result["splits"][split]["contacts"]
+                              for split in ("train", "validation"))
+    return result
 
 
 def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None):
