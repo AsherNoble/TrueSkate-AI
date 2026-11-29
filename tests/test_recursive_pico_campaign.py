@@ -28,6 +28,13 @@ def test_pilot_and_remaining_bulk_form_exact_600_clips_with_unique_plans():
     assert total==Counter({(p,s):20 for p in PARKS for s in SLOTS})
     assert {r['id'] for r in pilot['recordings']}.isdisjoint(r['id'] for r in bulk['recordings'])
     assert {r['park'] for r in pilot['recordings']}=={'Skatepark: Inbound'}
+    broad=build(index,inputs,'broad',Path('/plans'),validate=False)
+    finish=build(index,inputs,'finish',Path('/plans'),validate=False)
+    assert sum(quotas(broad['quotas']).values())==240
+    assert sum(quotas(finish['quotas']).values())==310
+    assert Counter(quotas(broad['quotas']))+Counter(quotas(finish['quotas']))==Counter(quotas(bulk['quotas']))
+    assert {r['id'] for r in broad['recordings']}.isdisjoint(r['id'] for r in finish['recordings'])
+    assert {r['id'] for r in broad['recordings']+finish['recordings']}=={r['id'] for r in bulk['recordings']}
     for row in pilot['recordings']+bulk['recordings']:
         assert row['display_cadence_qualification']==inputs[row['park']]['display_cadence_qualification']
         assert Path(row['plan']).parent==Path('/plans')

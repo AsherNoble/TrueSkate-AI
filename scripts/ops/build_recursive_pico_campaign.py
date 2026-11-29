@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build finite, nonoverlapping 50-clip pilot and remaining 550-clip manifests.
+"""Build finite 50-clip pilot, then either 550 bulk or 240 broad + 310 finish.
 
 Plan index is the output of build_recursive_pico_plans.py. Park inputs are an
 explicit JSON mapping of exact park names to park_reference and
@@ -17,24 +17,25 @@ def targets(phase):
     if phase=='pilot':
         return pilot
     initial=quotas(pilot)
-    if phase!='bulk':
+    if phase=='broad':
+        # The pilot already covers six Inbound board conditions. Bring in the
+        # four other parks before deepening coverage, so training can start early.
+        return [dict(park=park,skateboard=slot,clips=10) for park in PARKS[1:] for slot in SLOTS]
+    if phase not in ('bulk','finish'):
         raise ValueError('unsupported recursive collection phase')
-    return [dict(park=park,skateboard=slot,clips=20-initial.get((park,slot),0))
+    return [dict(park=park,skateboard=slot,
+                 clips=20-initial.get((park,slot),0)-(10 if phase=='finish' and park!=PARKS[0] else 0))
             for park in PARKS for slot in SLOTS]
 
 
 def build(index, park_inputs, phase, plans_dir=None, *, validate=True):
     goals=targets(phase)
-    plans={k:iter(index[phase][k]) for k in ('train','validation','test')}
+    pool='pilot' if phase=='pilot' else 'bulk'
+    plans={k:iter(index[pool][k]) for k in ('train','validation','test')}
     seen=set()
     rows=[]
-    count=dict.fromkeys(plans,0)
-    for block,goal in enumerate(goals):
+    for block,goal in enumerate(targets(pool)):
         park,slot=goal['park'],goal['skateboard']
-        inputs=park_inputs[park]
-        if set(inputs)!={'park_reference','display_cadence_qualification'} or not all(
-            isinstance(v,str) and v for v in inputs.values()):
-            raise ValueError('each park needs its own explicit reference and moving diagnostic')
         # Early independent validation, and at least one test row in the pilot
         # if every recording yields three clips. Remaining rows are spare plans.
         if phase=='pilot':
@@ -43,11 +44,21 @@ def build(index, park_inputs, phase, plans_dir=None, *, validate=True):
         else:
             order=('train','train','validation','train','train','test',
                    'train','validation','train','train','test','train')
-        for split in order:
+        for position,split in enumerate(order):
             source=next(plans[split],None)
             if not source or source['split']!=split or source['seed'] in seen:
                 raise ValueError('missing unique plan in requested split pool')
             seen.add(source['seed'])
+            # Broad + finish partition the same bulk plan pool without replay.
+            # Choose either the combined bulk manifest or these two stages.
+            if phase=='broad' and (park==PARKS[0] or position>=6):
+                continue
+            if phase=='finish' and park!=PARKS[0] and position<6:
+                continue
+            inputs=park_inputs[park]
+            if set(inputs)!={'park_reference','display_cadence_qualification'} or not all(
+                isinstance(v,str) and v for v in inputs.values()):
+                raise ValueError('each park needs its own explicit reference and moving diagnostic')
             path=Path(source['plan'])
             if validate:
                 plan=load(path)
@@ -56,8 +67,7 @@ def build(index, park_inputs, phase, plans_dir=None, *, validate=True):
                     raise ValueError('plan identity differs from index')
             target=Path(plans_dir)/path.name if plans_dir else path.resolve()
             rows.append(dict(id=source['id'],plan=str(target),park=park,skateboard=slot,**inputs))
-            count[split]+=1
-    if any(next(p,None) is not None for p in plans.values()) or sum(count.values())!=len(rows):
+    if any(next(p,None) is not None for p in plans.values()):
         raise ValueError('unexpected extra schedules in split pools')
     if len({row['id'] for row in rows})!=len(rows):
         raise ValueError('duplicate recording ID')
@@ -68,7 +78,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--schedule-index',type=Path,required=True)
     p.add_argument('--park-inputs',type=Path,required=True)
-    p.add_argument('--phase',choices=('pilot','bulk'),required=True)
+    p.add_argument('--phase',choices=('pilot','bulk','broad','finish'),required=True)
     p.add_argument('--plans-dir',type=Path,help='remote destination of the indexed plan JSON files')
     p.add_argument('--out',type=Path,required=True)
     args=p.parse_args()
