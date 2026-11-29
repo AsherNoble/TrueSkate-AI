@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-29 — Selector qualification shortened and detached (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** tested all 36 active skateboard pairs once, then 14 repeat cases; renewed the developer connection between bounded sessions.
+- **Result** 50/50 consecutive cases passed in the corrected navigation version. The operator reduced the required case set to 91, with 33 accessible and 13 Workshop-dependent cases left after existing passes.
+- **Decision** run the remaining accessible cases on the rig itself, detached from the laptop; retain every earlier result. Collection remains paused.
+
 ## 2026-11-29 — Six active skateboard slots and four park routes (M1-RECURSIVE-PILOT-20261129)
 
 - **Ran** homed the numbered board carousel, equipped each slot, and loaded four requested parks through the homed All list. Compared selection receipts with actual gameplay and verified the park-filter cycle.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran:** recovered and hashed four old recordings, reset XR2 testmanagerd, added an exact-UUID file-service fallback for exported recordings.
 - **Result:** XCTest returned success while leaving the new file. The fallback removed it. Two gesture-free captures, 5.2 and 1.2 seconds, were exported and each verified zero attachments after cleanup.
 - **Decision:** use the isolated release with the cleanup fix for a bounded Pico smoke after reconnection. Full-length frame admission remains to be verified.
-
-## 2026-11-18 — XR2 Pico episode campaign stopped on attachment cleanup (PICO-EPISODES-20261118)
-
-- **Ran:** isolated XR2 campaign with 120/300/600-frame quotas, dense waypoints, and a quota-gated Model 1 launch.
-- **Result:** first recording returned 3,320 frames with all 23,680 Pico reports delivered. The exact-UUID deletion returned success but left all four attachments listed. Supervisor stopped capture. No training launched.
-- **Decision:** preserve the recording and run offline admission. Confirm the documented XR2 attachment recovery before restarting the campaign.

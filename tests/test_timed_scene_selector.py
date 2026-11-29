@@ -90,6 +90,7 @@ def test_qualification_resumes_without_repeating_verified_cases(tmp_path, monkey
     monkeypatch.setattr(selector_module,'profile_digest',lambda _: 'profile')
     class FakeSelector:
         path=tmp_path/'profile.json'
+        profile={}
         def select(self,kind,item,**kwargs):
             return {'kind':kind,'target':item}
         def verify_game(self,kind,item):
@@ -100,3 +101,15 @@ def test_qualification_resumes_without_repeating_verified_cases(tmp_path, monkey
     assert len(first['transitions'])==2 and len(second['transitions'])==4
     assert [tuple(r['case']) for r in second['transitions']]==list(matrix(PARKS[1:]))[:4]
     assert len(list(matrix(PARKS[1:])))==156
+
+
+def test_reduced_random_policy_covers_every_pair_once_and_half_twice():
+    from collections import Counter
+    from scripts.ops.timed_scene_selector import required_cases
+    profile={'qualification':{'mode':'random-half-two-rest-one','seed':20261129}}
+    cases=required_cases(profile)
+    counts=Counter(case[:3] for case in cases)
+    assert len(cases)==91 and len(counts)==61
+    assert Counter(counts.values())=={1:31,2:30}
+    assert cases==required_cases(profile)
+    assert cases <= required_cases({})

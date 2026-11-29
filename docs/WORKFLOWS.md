@@ -457,7 +457,9 @@ If the camera view has moved, the park selector can independently re-open
 the homed list and match its explicit Current Location marker.
 Run `scripts/ops/timed_scene_selector.py --phone ... --profile ... --out ...
 --owner ... --port ...` exclusively on the reserved rig; the output report
-requires all 183 ordered menu transitions and four combined checks. Use
+requires every ordered pair and four combined checks. The operator approved
+`qualification: {"mode": "random-half-two-rest-one", "seed": 20261129}`
+for 91 required cases across 61 pairs; earlier additional passes are retained. Use
 `--report` to resume a prior successful report beside a new screenshot folder.
 The 15-minute RemotePairing tunnel lifetime requires short sessions (at most
 five cases by default); each session verifies its starting state again. The

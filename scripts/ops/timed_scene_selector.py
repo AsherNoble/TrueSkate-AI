@@ -4,6 +4,7 @@ import argparse
 import base64
 import hashlib
 import json
+import random
 from pathlib import Path
 import subprocess
 import time
@@ -72,6 +73,18 @@ def matrix(parks=PARKS):
                 yield kind, source, target, repeat
 
 
+def required_cases(profile):
+    cases=set(matrix())
+    policy=profile.get('qualification')
+    if policy is None:
+        return cases
+    if policy.get('mode')!='random-half-two-rest-one' or type(policy.get('seed')) is not int:
+        raise ValueError('invalid selector qualification policy')
+    pairs=[(kind,a,b) for kind,items in (('skateboard',SLOTS),('park',PARKS)) for a in items for b in items]
+    twice=set(random.Random(policy['seed']).sample(pairs,len(pairs)//2))
+    return {case for case in cases if case[3] < (2 if case[:3] in twice else 1)}
+
+
 def read_profile(path):
     path = Path(path).resolve()
     data = json.loads(path.read_text())
@@ -112,10 +125,11 @@ def profile_digest(path):
 
 def qualified_profile(path, report):
     data = json.loads(Path(report).read_text())
-    expected = set(matrix())
+    expected = required_cases(read_profile(path))
+    actual = {tuple(row['case']) for row in data['transitions'] if row['passed']}
     if (data.get('profile_sha256') != profile_digest(path)
-            or {tuple(row['case']) for row in data['transitions'] if row['passed']} != expected
-            or len(data['transitions']) != len(expected)
+            or not expected <= actual <= set(matrix())
+            or len(data['transitions']) != len(actual)
             or {(tuple(r['order']),r['park'],r['skateboard']) for r in data['integration'] if r['passed']} != set(INTEGRATION_CASES)
             or len(data['integration']) != len(INTEGRATION_CASES)):
         raise ValueError('selector profile lacks complete successful transition qualification')
@@ -551,11 +565,12 @@ def qualify(selector, report_path, *, parks=PARKS, max_cases=None, deadline=None
         raise ValueError('qualification changed or failed; start a new run')
     save(report_path,report)
     complete={tuple(row['case']) for row in report['transitions']}
+    required=required_cases(selector.profile)
     completed_this_session=0
     previous_kind=None
     previous_destination=None
     for case in matrix(parks):
-        if case in complete:
+        if case in complete or case not in required:
             continue
         if (max_cases is not None and completed_this_session>=max_cases
                 or deadline is not None and time.monotonic()>=deadline):
