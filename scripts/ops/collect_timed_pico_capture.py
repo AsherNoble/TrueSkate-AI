@@ -3,7 +3,7 @@
 import argparse
 import base64
 from collections import Counter
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 import fcntl
 from fractions import Fraction
 import gc
@@ -258,7 +258,8 @@ def reusable_selection(args, selector, qualification_sha256):
     if previous is None:
         return None
     previous=Path(previous).resolve()
-    capture=load(previous/'capture.json')
+    capture=(load(previous/'capture.json') if (previous/'capture.json').is_file() else
+             validate_raw_acquisition(previous)['capture'])
     if capture.get('status')!='captured':
         raise ValueError('previous selection must come from a completed capture')
     scene=load(previous/'scene.json')
@@ -669,6 +670,11 @@ def recorder_deadline(out, phone, deadline, event):
 def finish_recording(out, phone, service, ffprobe, minimum_seconds, event, attachment_directory=None):
     """Reconcile the exact recording and keep a verified export before deletion."""
     stop_owned_recording(out,phone)
+    return export_stopped_recording(out,service,ffprobe,minimum_seconds,event,attachment_directory)
+
+
+def export_stopped_recording(out,service,ffprobe,minimum_seconds,event,attachment_directory=None,*,cleanup_guard=None):
+    """Fully decode a saved stopped UUID before exact deletion; never call WDA stop."""
     record = load(out/'recording.json')
     uid = str(uuid.UUID(record['uuid'])).upper()
     movie, proof = out/'native.mp4', out/'export.json'
@@ -691,30 +697,192 @@ def finish_recording(out, phone, service, ffprobe, minimum_seconds, event, attac
     save(out/'native_pts.json',pts)
     # A complete decoded backup is retained even if the shorter or sparse recording
     # later fails scientific admission. Never remove another recording.
-    if attachment_directory:
-        before = service('delete_phone_recordings.py')
-        listed = {str(uuid.UUID(x)).upper() for x in before['remaining_uuids']}
-        intent = dict(uuid=uid,directory=attachment_directory,sha256=load(proof)['sha256'])
-        if uid in listed:
-            save(out/'cleanup-intent.json',intent)
-            cleanup = service('delete_phone_recordings.py','--uuid',uid,'--saved-file')
-            if cleanup['asked'] != 1:
-                raise ValueError('first removal did not identify the saved target UUID')
-        elif (out/'cleanup-intent.json').is_file() and load(out/'cleanup-intent.json')==intent:
-            cleanup = dict(before,already_absent_after_exact_request=True)
+    with cleanup_guard() if cleanup_guard else nullcontext():
+        if attachment_directory:
+            before = service('delete_phone_recordings.py')
+            listed = {str(uuid.UUID(x)).upper() for x in before['remaining_uuids']}
+            intent = dict(uuid=uid,directory=attachment_directory,sha256=load(proof)['sha256'])
+            if uid in listed:
+                save(out/'cleanup-intent.json',intent)
+                cleanup = service('delete_phone_recordings.py','--uuid',uid,'--saved-file')
+                if cleanup['asked'] != 1:
+                    raise ValueError('first removal did not identify the saved target UUID')
+            elif (out/'cleanup-intent.json').is_file() and load(out/'cleanup-intent.json')==intent:
+                cleanup = dict(before,already_absent_after_exact_request=True)
+            else:
+                raise ValueError('saved target was never seen in the selected attachment directory')
         else:
-            raise ValueError('saved target was never seen in the selected attachment directory')
-    else:
-        cleanup = service('delete_phone_recordings.py','--uuid',uid,'--saved-file')
-    if uid in {str(uuid.UUID(x)).upper() for x in cleanup['remaining_uuids']}:
-        raise ValueError('owned recording still present after exact-file removal')
-    save(out/'cleanup.json',cleanup)
+            cleanup = service('delete_phone_recordings.py','--uuid',uid,'--saved-file')
+        if uid in {str(uuid.UUID(x)).upper() for x in cleanup['remaining_uuids']}:
+            raise ValueError('owned recording still present after exact-file removal')
+        save(out/'cleanup.json',cleanup)
     event('verified-export', uuid=uid, frames=len(pts))
     if expected_codec and timeline.get('codec_name')!=expected_codec:
         # Keep complete decoded backup and exact cleanup even if it is the
         # wrong codec; it cannot become a successful capture or admission.
         raise ValueError('recorded native codec differs from requested codec')
     return validate_duration(pts,minimum_seconds)
+
+
+RAW_ACQUISITION_SCHEMA='pico-timed-raw-acquisition-v1'
+
+
+@contextmanager
+def attachment_transition_lock(folder):
+    """Serialize only recorder start and exact stopped-file deletion across workers."""
+    with (Path(folder).resolve().parent/'attachment-transition.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        yield
+
+
+def raw_acquisition_members(folder):
+    names={'plan.json','scene.json','scene-selection.json','before.png','before-dispatch.png','after.png',
+           'park-reference.png','skateboard-reference.png','recording.json','start-intent.json','stop.json',
+           'attachments-before.json','attachments-at-start.json','attachments-after-stop.json',
+           'player.json','receipts.json','clock-preflight.json','clock-preflight.bin',
+           'clock-postflight.json','clock-postflight.bin','phone-clock.jsonl','phone.jsonl',
+           'marker-bookends.json','marker-intent.json','touch-anchors.json','events.jsonl',
+           'display-cadence-witness.json','anchors-before-plan.json','anchors-after-plan.json'}
+    for optional in ('source-plan.json','cadence-reset-intent.json','cadence-reset-before.png',
+                     'clock-menu-preflight.json','clock-menu-preflight.bin'):
+        if (folder/optional).is_file():names.add(optional)
+    for part in ('anchors-before','anchors-after','switch-instruments','cadence-prelude','scene-selection','capture-control'):
+        directory=folder/part
+        if not directory.is_dir():raise ValueError('missing deferred raw evidence directory: '+part)
+        names.update(str(p.relative_to(folder)) for p in directory.rglob('*') if p.is_file())
+    for name in names:
+        path=(folder/name).resolve()
+        if not path.is_relative_to(folder.resolve()) or not path.is_file():
+            raise ValueError('missing or escaped deferred raw evidence: '+name)
+    return sorted(names)
+
+
+def _raw_acquisition_valid(folder,receipt):
+    folder=Path(folder).resolve()
+    if receipt.get('schema')!=RAW_ACQUISITION_SCHEMA or receipt.get('status')!='raw-acquired':
+        raise ValueError('not an exact deferred raw acquisition')
+    record=load(folder/'recording.json');uid=str(uuid.UUID(record['uuid'])).upper()
+    stop=load(folder/'stop.json');intent=load(folder/'start-intent.json');plan=load(folder/'plan.json')
+    cap=receipt['capture'];player=load(folder/'player.json');touch=load(folder/'touch-anchors.json')
+    witness=load(folder/'display-cadence-witness.json');listing=load(folder/'attachments-after-stop.json')
+    if (receipt['recording_uuid']!=uid or stop.get('uuid')!=uid or stop.get('confirmed') is not True
+            or receipt['attachment_directory']!=intent.get('attachment_directory')
+            or receipt['attachment_directory'] not in ('Attachments','tmp/Attachments') or not receipt.get('rig_owner')
+            or uid not in receipt['stopped_attachments'] or len(receipt['stopped_attachments'])>2
+            or set(receipt['stopped_attachments'])!={str(uuid.UUID(x)).upper() for x in listing['remaining_uuids']}
+            or cap.get('status')!='captured' or 'video' in cap or cap.get('frame_witness_source')!='game-display-cadence'
+            or cap.get('touch_anchors') is not True or cap.get('frame_witnesses') is not False
+            or cap.get('training_admission')!='pending-independent-clock' or cap.get('split')!=plan['split']
+            or cap.get('trajectory_version')!=plan['trajectory_version'] or receipt['minimum_seconds']!=plan['duration_ms']/1000
+            or cap.get('native_codec')!=record.get('requested_native_codec')
+            or player.get('status')!='passed' or player.get('timed_receipt_check',{}).get('matched') is not True
+            or str(uuid.UUID(touch['recording_uuid'])).upper()!=uid or str(uuid.UUID(witness['recording_uuid'])).upper()!=uid):
+        raise ValueError('deferred raw acquisition identity or evidence differs')
+    if record.get('recovered_start') or record.get('native_codec_mismatch'):
+        raise ValueError('ambiguous or mismatched native start cannot be deferred')
+    previous=receipt.get('previous_raw')
+    other=set(receipt['stopped_attachments'])-{uid}
+    prior_ids=set()
+    if previous is not None:
+        if (not isinstance(previous,dict) or Path(previous['folder']).name!=previous['folder']
+                or previous['folder']==folder.name or len(previous['sha256'])!=64):
+            raise ValueError('invalid predecessor binding')
+        prior_uid=str(uuid.UUID(previous['recording_uuid'])).upper()
+        previous_path=folder.parent/previous['folder']/'raw-acquisition.json'
+        if (prior_uid==uid or previous['recording_uuid']!=prior_uid
+                or not previous_path.is_file() or file_hash(previous_path)!=previous['sha256']):
+            raise ValueError('predecessor receipt differs')
+        predecessor=load(previous_path)
+        if (predecessor.get('recording_uuid')!=prior_uid
+                or predecessor.get('rig_owner')!=receipt['rig_owner']
+                or predecessor.get('attachment_directory')!=receipt['attachment_directory']):
+            raise ValueError('predecessor identity differs')
+        prior_ids.add(prior_uid)
+    if other-prior_ids or any(
+            {str(uuid.UUID(x)).upper() for x in load(folder/name)['remaining_uuids']}-prior_ids
+            for name in ('attachments-before.json','attachments-at-start.json')):
+        raise ValueError('raw acquisition contains unknown attachment')
+    verify_plan(plan)
+    raw=receipt['raw_sha256']
+    if set(raw)!=set(raw_acquisition_members(folder)) or any(file_hash(folder/name)!=digest for name,digest in raw.items()):
+        raise ValueError('deferred raw acquisition source bytes changed')
+    return receipt
+
+
+def validate_raw_acquisition(folder):
+    folder=Path(folder).resolve()
+    return _raw_acquisition_valid(folder,load(folder/'raw-acquisition.json'))
+
+
+def previous_cleanup_verified(folder,uid,directory):
+    """Positive local proof of exact prior full-backup cleanup, not mere absence."""
+    try:
+        proof=load(folder/'export.json');cleanup=load(folder/'cleanup.json');intent=load(folder/'cleanup-intent.json')
+        movie=folder/'native.mp4'
+        raw=validate_raw_acquisition(folder)
+        timeline=load(folder/'native-clock.json');pts=load(folder/'native_pts.json')
+        scale=Fraction(timeline['time_base']);ticks=timeline['pts']
+        validate_duration(pts,raw['minimum_seconds'])
+        return (raw['recording_uuid']==uid and proof['uuid']==uid and movie.stat().st_size==proof['bytes']>0
+                and file_hash(movie)==proof['sha256']
+                and intent==dict(uuid=uid,directory=directory,sha256=proof['sha256'])
+                and uid not in {str(uuid.UUID(x)).upper() for x in cleanup['remaining_uuids']}
+                and cleanup.get('locations')==[directory]
+                and (cleanup.get('asked')==1 or cleanup.get('already_absent_after_exact_request') is True)
+                and scale>0 and all(type(t) is int for t in ticks)
+                and pts==[float(t*scale) for t in ticks]
+                and all(type(timeline[k]) is int and timeline[k]>0 for k in ('width','height'))
+                and (not raw['capture'].get('native_codec') or timeline.get('codec_name')==raw['capture']['native_codec']))
+    except (OSError,KeyError,ValueError,TypeError,ZeroDivisionError):
+        return False
+
+
+def checked_attachments(args,service,*,current_uuid=None):
+    """Allow only the one authenticated predecessor, plus current stopped UUID if specified."""
+    previous=getattr(args,'previous_raw_acquisition',None)
+    allowed=set();prior=None
+    if previous is not None:
+        previous=Path(previous).resolve()
+        if previous.parent!=args.out.resolve().parent or previous==args.out.resolve():
+            raise ValueError('prior deferred acquisition must be a distinct sibling capture')
+        prior=validate_raw_acquisition(previous)
+        if prior['rig_owner']!=args.rig_owner or prior['attachment_directory']!=args.attachment_directory:
+            raise ValueError('prior stopped attachment belongs to another reservation or directory')
+        allowed.add(prior['recording_uuid'])
+    if current_uuid is not None:allowed.add(current_uuid)
+    listing=service('delete_phone_recordings.py')
+    actual={str(uuid.UUID(x)).upper() for x in listing['remaining_uuids']}
+    if actual-allowed or (current_uuid is not None and current_uuid not in actual):
+        raise RuntimeError('unknown, missing, or excess recorder attachment; reconcile exact UUIDs')
+    if prior and prior['recording_uuid'] not in actual:
+        # Worker may be between exact deletion and writing its proof; the
+        # transition lock prevents this at recorder start, but an early check
+        # can simply wait briefly for the durable completion receipt.
+        for _ in range(5):
+            if previous_cleanup_verified(previous,prior['recording_uuid'],args.attachment_directory):break
+            time.sleep(.2)
+        else:raise RuntimeError('prior stopped attachment absent without verified exact cleanup')
+    return listing
+
+
+def raw_acquisition_receipt(args,phone,service,metadata,plan):
+    out=args.out
+    record=load(out/'recording.json');uid=str(uuid.UUID(record['uuid'])).upper()
+    if http(phone+'/wda/video',timeout=3)['value'] is not None:
+        raise RuntimeError('cannot defer an active native recorder')
+    listing=checked_attachments(args,service,current_uuid=uid)
+    save(out/'attachments-after-stop.json',listing)
+    receipt=dict(schema=RAW_ACQUISITION_SCHEMA,status='raw-acquired',recording_uuid=uid,
+                 attachment_directory=args.attachment_directory,rig_owner=args.rig_owner,
+                 capture=metadata,minimum_seconds=plan['duration_ms']/1000,
+                 stopped_attachments=sorted({str(uuid.UUID(x)).upper() for x in listing['remaining_uuids']}),
+                 raw_sha256={name:file_hash(out/name) for name in raw_acquisition_members(out)})
+    if getattr(args,'previous_raw_acquisition',None):
+        previous=Path(args.previous_raw_acquisition).resolve()
+        prior=validate_raw_acquisition(previous)
+        receipt['previous_raw']=dict(folder=previous.name,recording_uuid=prior['recording_uuid'],
+                                     sha256=file_hash(previous/'raw-acquisition.json'))
+    return _raw_acquisition_valid(out,receipt)
 
 
 def service_for(args, rsd):
@@ -823,6 +991,12 @@ def _run_capture(args, rsd, event, resources):
                 **({'requested_native_codec':intent['requested_native_codec']} if intent.get('requested_native_codec') else {})))
         return finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
     prior_cadence=cadence_options(args)
+    defer=bool(getattr(args,'defer_native_export',False))
+    if defer and (not prior_cadence or not args.touch_anchors or not args.attachment_directory or
+                  getattr(args,'skateboard',None) is None or not args.rig_owner):
+        raise ValueError('deferred export requires exclusive stock display capture and exact attachment directory')
+    if getattr(args,'previous_raw_acquisition',None) and not defer:
+        raise ValueError('a prior stopped attachment requires explicit deferred export')
     plan=capture_plan(args.plan,cadence=bool(prior_cadence))
     # capture_plan has checked authored and HID-rounded protected control paths;
     # fixed selector identity and independent park/grip evidence remain required.
@@ -896,9 +1070,9 @@ def _run_capture(args, rsd, event, resources):
         verified['selection_sha256'] = file_hash(out/'scene-selection.json')
     save(out/'scene.json',verified)
     save(out/'plan.json',plan)
-    baseline = service('delete_phone_recordings.py')
+    baseline=checked_attachments(args,service) if defer else service('delete_phone_recordings.py')
     save(out/'attachments-before.json',baseline)
-    if baseline['remaining_uuids']:
+    if not defer and baseline['remaining_uuids']:
         raise RuntimeError('existing capture attachments require reconciliation before starting')
     if http(phone+'/wda/video')['value'] is not None:
         raise RuntimeError('another recorder is active')
@@ -925,6 +1099,7 @@ def _run_capture(args, rsd, event, resources):
         marks.preterminate()
         event('cadence-helper-preterminated')
     recording = None
+    deferred=False
     try:
         if marks:
             save(out/'marker-intent.json',dict(run=marks.run,helper=marks.helper))
@@ -939,14 +1114,19 @@ def _run_capture(args, rsd, event, resources):
             save(out/'live-source-markers.json',proof)
         elif marks and not prior_cadence:
             marks.prepare()
-        start = time.monotonic()
-        if replaykit and start > latest_start:
-            raise RuntimeError('insufficient time left in the one-minute ReplayKit stream before native start')
-        codec=getattr(args,'native_codec',None)
-        save(out/'start-intent.json',dict(monotonic_s=start,attachment_directory=args.attachment_directory,
-             **({'requested_native_codec':codec} if codec else {})))
-        recording = start_recording(phone,60,event,'timed-native',**({'native_codec':codec} if codec else {}))
-        save(out/'recording.json',recording)
+        with attachment_transition_lock(out) if defer else nullcontext():
+            if defer:
+                save(out/'attachments-at-start.json',checked_attachments(args,service))
+                if http(phone+'/wda/video',timeout=3)['value'] is not None:
+                    raise RuntimeError('another recorder is active at deferred start')
+            start = time.monotonic()
+            if replaykit and start > latest_start:
+                raise RuntimeError('insufficient time left in the one-minute ReplayKit stream before native start')
+            codec=getattr(args,'native_codec',None)
+            save(out/'start-intent.json',dict(monotonic_s=start,attachment_directory=args.attachment_directory,
+                 **({'requested_native_codec':codec} if codec else {})))
+            recording = start_recording(phone,60,event,'timed-native',**({'native_codec':codec} if codec else {}))
+            save(out/'recording.json',recording)
         stop_deadline = min(start+58.5, source_limit) if replaykit else start+58.5
         # At the first stock run the scene passed 3 s after recorder start and the
         # cutoff interrupted the closing marker. Reserve startup and closing time before arming.
@@ -1073,34 +1253,49 @@ def _run_capture(args, rsd, event, resources):
             finally:
                 if recording:
                     with cleanup_step('native export and validation',event):
-                        video = finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
-    validate_duration(load(out/'native_pts.json'),plan['duration_ms']/1000)
-    shot = out/'after.png'
-    shot.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
-    verify_gameplay(shot,**idle_navigation_options(args))
-    metadata = {}
-    if recording.get('requested_native_codec'):
-        metadata['native_codec']=recording['requested_native_codec']
-    if prior_cadence:
-        save(out/cadence.MANIFEST,dict(schema='xr2-stock-display-cadence-v1',run=marks.run,
-             recording_uuid=recording['uuid'],moving_diagnostic=qualification,prelude='cadence-prelude',
-             alignment_profile=cadence.ABSOLUTE_BOOKENDS_PROFILE))
-        metadata['frame_witness_source']=cadence.SOURCE
-    if replaykit:
-        # The operator can safely open Control Center only after the touch-anchor runs.
-        event('bookends-complete-stop-broadcast')
-        # Receiver completion is checked by the outer resource scope before capture.json is written.
-        if (uuid.UUID(qualification['recording_uuid']) == uuid.UUID(recording['uuid'])
-                or qualification['stream'] == broadcast_start['stream']):
-            raise ValueError('separate moving diagnostic and stock run share an identity')
-        save(out/MANIFEST,dict(schema=SCHEMA,run=marks.run,recording_uuid=recording['uuid'],
-                               stream=broadcast_start['stream'],moving_diagnostic=qualification))
-        metadata['frame_witness_source'] = SOURCE
-    step=sched.timed.physical_step(plan,require_version=True)
-    if step!=sched.timed.STEP_US:metadata['report_step_us']=step
-    return dict(status='captured',split=plan['split'],video=video,**metadata,
-                touch_anchors=args.touch_anchors,frame_witnesses=want_witnesses,
-                trajectory_version=plan['trajectory_version'],training_admission='pending-independent-clock')
+                        if defer and sys.exc_info()[1] is None and (out/'stop.json').is_file() and load(out/'stop.json').get('confirmed') is True:
+                            deferred=True
+                        else:
+                            with attachment_transition_lock(out) if defer else nullcontext():
+                                video = finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
+    try:
+        if not deferred:validate_duration(load(out/'native_pts.json'),plan['duration_ms']/1000)
+        shot = out/'after.png'
+        shot.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
+        verify_gameplay(shot,**idle_navigation_options(args))
+        metadata = {}
+        if recording.get('requested_native_codec'):
+            metadata['native_codec']=recording['requested_native_codec']
+        if prior_cadence:
+            save(out/cadence.MANIFEST,dict(schema='xr2-stock-display-cadence-v1',run=marks.run,
+                 recording_uuid=recording['uuid'],moving_diagnostic=qualification,prelude='cadence-prelude',
+                 alignment_profile=cadence.ABSOLUTE_BOOKENDS_PROFILE))
+            metadata['frame_witness_source']=cadence.SOURCE
+        if replaykit:
+            # The operator can safely open Control Center only after the touch-anchor runs.
+            event('bookends-complete-stop-broadcast')
+            # Receiver completion is checked by the outer resource scope before capture.json is written.
+            if (uuid.UUID(qualification['recording_uuid']) == uuid.UUID(recording['uuid'])
+                    or qualification['stream'] == broadcast_start['stream']):
+                raise ValueError('separate moving diagnostic and stock run share an identity')
+            save(out/MANIFEST,dict(schema=SCHEMA,run=marks.run,recording_uuid=recording['uuid'],
+                                   stream=broadcast_start['stream'],moving_diagnostic=qualification))
+            metadata['frame_witness_source'] = SOURCE
+        step=sched.timed.physical_step(plan,require_version=True)
+        if step!=sched.timed.STEP_US:metadata['report_step_us']=step
+        result=dict(status='captured',split=plan['split'],**metadata,
+                    touch_anchors=args.touch_anchors,frame_witnesses=want_witnesses,
+                    trajectory_version=plan['trajectory_version'],training_admission='pending-independent-clock')
+        if deferred:
+            with attachment_transition_lock(out):
+                return raw_acquisition_receipt(args,phone,service,result,plan)
+        return dict(result,video=video)
+    except BaseException:
+        if deferred:
+            with cleanup_step('native export after failed deferred scene/receipt',event):
+                with attachment_transition_lock(out):
+                    finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
+        raise
 
 
 def main():
@@ -1144,11 +1339,19 @@ def main():
     parser.add_argument('--pause-file',type=Path)
     parser.add_argument('--ffprobe',default=shutil.which('ffprobe') or '/usr/local/bin/ffprobe')
     parser.add_argument('--native-codec',choices=('hevc',),help='explicit 60 Hz HEVC recorder request; verify actual native codec before admission')
+    parser.add_argument('--defer-native-export',action='store_true',help='retain exact stopped raw acquisition for separate strict native export')
+    parser.add_argument('--previous-raw-acquisition',type=Path,help='allow one authenticated preceding stopped UUID')
     args = parser.parse_args()
     try:
         cadence_options(args)
     except ValueError as exc:
         parser.error(str(exc))
+    if args.defer_native_export and (args.recover or not args.display_cadence_qualification
+            or not args.touch_anchors or not args.attachment_directory or not args.rig_owner
+            or args.skateboard is None):
+        parser.error('deferred native export requires fixed scene, stock display cadence, touch anchors and explicit attachment directory')
+    if args.previous_raw_acquisition and not args.defer_native_export:
+        parser.error('previous raw acquisition requires deferred native export')
     os.umask(0o077)
     if args.recover and not args.out.is_dir():
         parser.error('--recover needs an existing run')
@@ -1195,7 +1398,7 @@ def main():
                             event('selector-state-invalidation-failed',error=str(state_error))
                 event('stopped',error=str(exc))
                 raise
-        save(args.out/('recovery.json' if args.recover else 'capture.json'),result)
+        save(args.out/('recovery.json' if args.recover else ('raw-acquisition.json' if result.get('status')=='raw-acquired' else 'capture.json')),result)
         print(json.dumps(result))
 
 

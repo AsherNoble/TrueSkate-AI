@@ -803,3 +803,103 @@ def test_explicit_hevc_native_file_codec_verified_after_strict_backup_and_cleanu
     assert actions==['pull','strict-decode','exact-cleanup']
     assert capture.load(out/'native-clock.json')['codec_name']==actual
     assert capture.load(out/'cleanup.json')['remaining_uuids']==[]
+
+
+def deferred_fixture(folder,monkeypatch,*,previous=None):
+    folder.mkdir()
+    uid=str(uuid.uuid4()).upper()
+    plan=dict(split='train',duration_ms=42000,trajectory_version='test trajectory')
+    monkeypatch.setattr(capture,'verify_plan',lambda plan:None)
+    metadata=dict(status='captured',split=plan['split'],trajectory_version=plan['trajectory_version'],
+                  frame_witness_source='game-display-cadence',touch_anchors=True,frame_witnesses=False,
+                  training_admission='pending-independent-clock',native_codec='hevc')
+    for directory in ('anchors-before','anchors-after','switch-instruments','cadence-prelude','scene-selection','capture-control'):
+        (folder/directory).mkdir()
+        (folder/directory/'proof').write_text('physical proof')
+    for name in ('scene.json','scene-selection.json','before.png','before-dispatch.png','after.png',
+                 'park-reference.png','skateboard-reference.png','receipts.json','clock-preflight.json','clock-preflight.bin',
+                 'clock-postflight.json','clock-postflight.bin','phone-clock.jsonl','phone.jsonl','marker-bookends.json',
+                 'marker-intent.json','events.jsonl','anchors-before-plan.json','anchors-after-plan.json'):
+        (folder/name).write_text('physical proof')
+    prior_ids=[] if previous is None else [capture.validate_raw_acquisition(previous)['recording_uuid']]
+    for name,data in {
+        'plan.json':plan,'recording.json':dict(uuid=uid,requested_native_codec='hevc'),
+        'stop.json':dict(uuid=uid,confirmed=True),'start-intent.json':dict(attachment_directory='Attachments'),
+        'attachments-before.json':dict(remaining_uuids=prior_ids),
+        'attachments-at-start.json':dict(remaining_uuids=prior_ids),
+        'player.json':dict(status='passed',timed_receipt_check=dict(matched=True)),
+        'touch-anchors.json':dict(recording_uuid=uid),'display-cadence-witness.json':dict(recording_uuid=uid)
+    }.items():
+        capture.save(folder/name,data)
+    args=SimpleNamespace(out=folder,rig_owner='owner',attachment_directory='Attachments',previous_raw_acquisition=previous)
+    monkeypatch.setattr(capture,'http',lambda *a,**kw:dict(value=None))
+    receipt=capture.raw_acquisition_receipt(args,'phone',lambda *a:dict(remaining_uuids=prior_ids+[uid]),metadata,plan)
+    capture.save(folder/'raw-acquisition.json',receipt)
+    return args,uid
+
+
+def test_deferred_raw_proof_separate_from_native_export(tmp_path,monkeypatch):
+    args,uid=deferred_fixture(tmp_path/'first',monkeypatch)
+    proof=capture.validate_raw_acquisition(args.out)
+    assert proof['recording_uuid']==uid and 'video' not in proof['capture']
+    # The finalizer may independently publish native and final files without altering raw proof.
+    (args.out/'native.mp4').write_bytes(b'movie')
+    capture.save(args.out/'capture.json',dict(proof['capture'],video={'frames':2500}))
+    assert capture.validate_raw_acquisition(args.out)==proof
+    (args.out/'phone.jsonl').write_text('tampered')
+    with pytest.raises(ValueError,match='source bytes changed'):
+        capture.validate_raw_acquisition(args.out)
+
+
+def test_deferred_attachment_allowance_exact_prior_uuid(tmp_path,monkeypatch):
+    first,uid=deferred_fixture(tmp_path/'first',monkeypatch)
+    second,next_uid=deferred_fixture(tmp_path/'second',monkeypatch,previous=first.out)
+    assert capture.validate_raw_acquisition(second.out)['previous_raw']['recording_uuid']==uid
+    assert capture.checked_attachments(second,lambda *a:dict(remaining_uuids=[uid]))['remaining_uuids']==[uid]
+    with pytest.raises(RuntimeError,match='unknown'):
+        capture.checked_attachments(second,lambda *a:dict(remaining_uuids=[uid,str(uuid.uuid4())]))
+    with pytest.raises(RuntimeError,match='missing'):
+        capture.checked_attachments(second,lambda *a:dict(remaining_uuids=[uid]),current_uuid=next_uid)
+    monkeypatch.setattr(capture.time,'sleep',lambda _:None)
+    with pytest.raises(RuntimeError,match='absent without verified'):
+        capture.checked_attachments(second,lambda *a:dict(remaining_uuids=[]))
+    movie=first.out/'native.mp4';movie.write_bytes(b'movie')
+    digest=capture.file_hash(movie)
+    capture.save(first.out/'export.json',dict(uuid=uid,bytes=5,sha256=digest))
+    capture.save(first.out/'cleanup-intent.json',dict(uuid=uid,directory='Attachments',sha256=digest))
+    capture.save(first.out/'cleanup.json',dict(asked=1,locations=['Attachments'],remaining_uuids=[]))
+    ticks=list(range(2521))
+    capture.save(first.out/'native-clock.json',dict(pts=ticks,time_base='1/60',width=1656,height=3584,codec_name='hevc'))
+    capture.save(first.out/'native_pts.json',[i/60 for i in ticks])
+    assert capture.checked_attachments(second,lambda *a:dict(remaining_uuids=[]))['remaining_uuids']==[]
+    second.rig_owner='other'
+    with pytest.raises(ValueError,match='another reservation'):
+        capture.checked_attachments(second,lambda *a:dict(remaining_uuids=[uid]))
+    # A new receipt cannot authenticate an arbitrary extra attachment, nor reuse a mutated predecessor.
+    proof=capture.load(first.out/'raw-acquisition.json');proof['rig_owner']='other'
+    capture.save(first.out/'raw-acquisition.json',proof)
+    with pytest.raises(ValueError,match='predecessor receipt differs'):
+        capture.validate_raw_acquisition(second.out)
+
+
+def test_export_stopped_recording_never_stops_wda(recorded,monkeypatch):
+    from contextlib import contextmanager
+    out,uid=recorded
+    active=[]
+    monkeypatch.setattr(capture,'http',lambda *a,**kw:pytest.fail('export may not contact WDA'))
+    monkeypatch.setattr(capture,'native_timeline',lambda *a:({'pts':list(range(61))},[i/60 for i in range(61)]))
+    @contextmanager
+    def guard():
+        active.append(True)
+        try:yield
+        finally:active.clear()
+    def service(name,*args):
+        if name=='pull_phone_file.py':
+            assert not active
+            Path(args[-1]).write_bytes(b'complete movie')
+            return dict(bytes=14)
+        assert active
+        if args:return dict(asked=1,remaining_uuids=[])
+        return dict(remaining_uuids=[uid])
+    result=capture.export_stopped_recording(out,service,'ffprobe',0,silence,'Attachments',cleanup_guard=guard)
+    assert result['frames']==61 and not active and (out/'cleanup.json').is_file()
