@@ -196,3 +196,31 @@ def test_supervisor_uses_already_cleaned_prequalified_park_without_physical_call
     save(raw/'cleanup.json',dict(remaining_uuids=['unreconciled']))
     with pytest.raises(ValueError,match='cleanup not verified'):
         supervisor.Supervisor(config,path).park_inputs()
+
+
+def test_waiting_supervisor_tolerates_transient_pilot_rescan_until_restored(setup,monkeypatch):
+    config,_,path=setup
+    receipt=path.parent/config['pilot_restore_receipt'];clock=path.parent/config['pilot_restore_clock']
+    receipt.unlink();clock.unlink()
+    original=supervisor.campaign_progress
+    calls=[]
+    def progress(*a):
+        calls.append(receipt.exists())
+        if not receipt.exists():raise supervisor.CampaignQuotaReconciliation('campaign quota ledger disagrees with actual admitted receipts')
+        return original(*a)
+    monkeypatch.setattr(supervisor,'campaign_progress',progress)
+    manager=supervisor.Supervisor(config,path)
+    def wait(_):
+        assert load(manager.state_path)['status']=='reconciling-pilot'
+        restore(receipt,clock)
+    monkeypatch.setattr(supervisor.time,'sleep',wait)
+    assert manager.wait_pilot() and calls==[False,True]
+    assert load(manager.state_path)['pilot']['clips']==50
+
+
+def test_after_restore_any_quota_reconciliation_is_a_strict_failure(setup,monkeypatch):
+    config,_,path=setup
+    monkeypatch.setattr(supervisor,'campaign_progress',lambda *a:(_ for _ in ()).throw(supervisor.CampaignQuotaReconciliation('transient not allowed after restore')))
+    monkeypatch.setattr(supervisor.time,'sleep',lambda *a:pytest.fail('terminal mismatch should not be polled'))
+    with pytest.raises(supervisor.CampaignQuotaReconciliation):
+        supervisor.Supervisor(config,path).wait_pilot()

@@ -24,6 +24,10 @@ from trueskate_ai.collection.skateboards import PARKS, quotas, pilot_quotas
 SCHEMA='recursive-bulk-supervisor-v1'
 
 
+class CampaignQuotaReconciliation(ValueError):
+    """A running campaign is rebuilding quota progress from immutable receipts."""
+
+
 def restore_verified(receipt,clock):
     row=load(receipt)
     probe=load(clock)
@@ -84,9 +88,14 @@ def campaign_progress(manifest,root,expected):
     progress_rows=state.get('quota_progress',[])
     progress={(r['park'],r['skateboard']):r['clips'] for r in progress_rows}
     if (len(progress)!=len(progress_rows) or any(type(n) is not int or n<0 for n in progress.values())
-            or any(actual[k]>expected[k] for k in actual) or (progress and progress!=actual)
-            or (not progress and any(actual.values()))):
+            or any(actual[k]>expected[k] for k in actual)):
         raise ValueError('campaign quota ledger disagrees with actual admitted receipts')
+    if (progress and progress!=actual) or (not progress and any(actual.values())):
+        # On resume the finite runner rebuilds its progress in manifest order;
+        # older admitted statuses remain durable while the partial count is
+        # rewritten. A concurrent observer must not interpret that temporary
+        # mismatch as a terminal failure before the firmware owner returns.
+        raise CampaignQuotaReconciliation('campaign quota ledger disagrees with actual admitted receipts')
     # Campaign may return zero after a deliberate hardware or smoke cap.
     # An outer wrapper must not start it repeatedly and bypass that decision.
     consecutive=0
@@ -236,16 +245,28 @@ class Supervisor:
         manifest,root=self.path('pilot_manifest'),self.path('pilot_root')
         receipt,clock=self.path('pilot_restore_receipt'),self.path('pilot_restore_clock')
         while True:
-            progress=campaign_progress(manifest,root,quotas(pilot_quotas()))
-            self.store(status='waiting-pilot',pilot=progress)
             if receipt.exists():
                 restore=restore_verified(receipt,clock)
+                # Read after the terminal restoration receipt, never reuse a
+                # possibly partial progress snapshot made during collection.
+                progress=campaign_progress(manifest,root,quotas(pilot_quotas()))
                 if not progress['complete'] or progress['clips']!=50:
                     raise ValueError('pilot wrapper restored but did not admit the exact 50 clip quota')
-                self.store(pilot_restore=restore,status='qualifying-parks')
+                self.store(pilot=progress,pilot_restore=restore,status='qualifying-parks',reason=None)
                 return True
-            if progress['stop']:
-                raise ValueError('pilot stopped at '+progress['stop'])
+            try:
+                progress=campaign_progress(manifest,root,quotas(pilot_quotas()))
+            except CampaignQuotaReconciliation as exc:
+                if receipt.exists():
+                    # The owner's terminal receipt appeared while reading;
+                    # loop into a fresh strict post-restoration check.
+                    continue
+                self.store(status='reconciling-pilot',reason=str(exc))
+            else:
+                self.store(status='waiting-pilot',pilot=progress,reason=None)
+                if receipt.exists():continue
+                if progress['stop']:
+                    raise ValueError('pilot stopped at '+progress['stop'])
             if not self.minutes(5):
                 return False
             time.sleep(min(15,max(1,self.deadline-time.time()-self.reserve)))
