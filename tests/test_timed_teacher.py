@@ -209,6 +209,25 @@ def test_native_pack_binds_three_inputs_and_rejects_failed_clock(tmp_path,monkey
     sparse_manifest.write_text(json.dumps(meta))
     with pytest.raises(ValueError,match="invalid packed native frame ranges"):
         load_bundle(sparse_manifest)
+    # Explicit direct transform writes only the same admitted native indices,
+    # and is reproducible by the helper shared with expert movie inference.
+    from trueskate_ai.model1.timed_dataset import DIRECT_FRAME_TRANSFORM,make_frame_transform
+    monkeypatch.setattr(native_video,"native_frames",native)
+    direct=tmp_path/"direct"
+    pack(sm,direct,selected_only=True,frame_transform=DIRECT_FRAME_TRANSFORM)
+    _,direct_rows=load_bundle(direct/"bundle.json")
+    assert direct_rows[0][0]["frame_transform"]==DIRECT_FRAME_TRANSFORM
+    transform=make_frame_transform(DIRECT_FRAME_TRANSFORM)
+    expected=np.stack([transform(f) for i,(_,f) in enumerate(native(video)) if i<120])
+    assert np.array_equal(direct_rows[0][1][:120],expected)
+    assert not direct_rows[0][1][120:].any()
+    assert (direct/"unit"/"pts.npy").read_bytes()==(second/"unit"/"pts.npy").read_bytes()
+    assert (direct/"unit"/"labels.json").read_bytes()==(second/"unit"/"labels.json").read_bytes()
+    direct_meta=json.loads((direct/"bundle.json").read_text())
+    direct_meta["recordings"][0]["frame_transform"]="unsupported"
+    (direct/"bundle.json").write_text(json.dumps(direct_meta))
+    with pytest.raises(ValueError,match="unsupported timed RGB"):
+        load_bundle(direct/"bundle.json")
     # A mismatched PTS in a frame that would not be RGB-converted still rejects.
     native_clock["pts"][125]+=1
     native_path.write_text(json.dumps(native_clock));write_pts()
@@ -315,9 +334,14 @@ def test_recursive_bundle_upload_includes_catalogue_and_identity(synthetic_recur
         assert files[f"/{identity}/{relative}"]==(manifest.parent/relative).read_bytes()
 
 
-def test_recursive_timed_teacher_train_resume_and_preflight(synthetic_recursive_bundle):
+@pytest.mark.parametrize("direct",[False,True])
+def test_recursive_timed_teacher_train_resume_and_preflight(synthetic_recursive_bundle,direct,monkeypatch):
     from trueskate_ai.model1.timed_training import bundle_preflight, train, load_model
     manifest=synthetic_recursive_bundle
+    from trueskate_ai.model1.timed_dataset import DIRECT_FRAME_TRANSFORM,LEGACY_FRAME_TRANSFORM,make_frame_transform
+    if direct:
+        data=json.loads(manifest.read_text());data["recordings"][0]["frame_transform"]=DIRECT_FRAME_TRANSFORM
+        manifest.write_text(json.dumps(data))
     preflight=bundle_preflight(manifest,width=12)
     assert preflight["trainable"] and preflight["parameters"]==97723
     assert preflight["splits"]["train"]["windows"]==1
@@ -331,6 +355,8 @@ def test_recursive_timed_teacher_train_resume_and_preflight(synthetic_recursive_
     _,chosen=load_model(out/"best.pt","cpu")
     assert chosen["config"]["bundle"]==preflight["bundle"]
     assert chosen["epoch"] in (1,2)
+    assert chosen["config"].get("frame_transform",LEGACY_FRAME_TRANSFORM)==(DIRECT_FRAME_TRANSFORM if direct else LEGACY_FRAME_TRANSFORM)
+    if direct:assert chosen["config"]["training_frame_transforms"]=={DIRECT_FRAME_TRANSFORM:1}
     from scripts.model1.train_trick_modal import summary
     info=summary(out)
     assert info["chosen_epoch"]==chosen["epoch"] and info["epochs"]==2
@@ -345,7 +371,15 @@ def test_recursive_timed_teacher_train_resume_and_preflight(synthetic_recursive_
     for i in range(120):
         writer.write(np.full((144,64,3),i,np.uint8))
     writer.release()
+    from trueskate_ai.model1 import timed_training
+    used=[]
+    def transform(version):
+        used.append(version)
+        return make_frame_transform(version)
+    monkeypatch.setattr(timed_training,"make_frame_transform",transform)
     exported=export_video(out/"best.pt",video,"cpu")
+    assert used==[DIRECT_FRAME_TRANSFORM if direct else LEGACY_FRAME_TRANSFORM]
+    assert exported["source"].get("frame_transform",LEGACY_FRAME_TRANSFORM)==used[0]
     assert exported["source"]["kind"]=="model1-prediction"
     assert exported["source"]["training_bundle"]==preflight["bundle"]
     assert exported["roles_known"]==[False,False]

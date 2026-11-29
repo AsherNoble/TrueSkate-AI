@@ -13,7 +13,8 @@ import torch
 from torch.utils.data import DataLoader
 
 from .timed_contacts import SCHEMA, STEP_US, sample_states, validate_labels
-from .timed_dataset import FRAME_SHAPE, WINDOW, TimedWindows, file_hash, load_bundle, query_grid
+from .timed_dataset import (FRAME_SHAPE, WINDOW, TimedWindows, file_hash, load_bundle, query_grid,
+                            LEGACY_FRAME_TRANSFORM,DIRECT_FRAME_TRANSFORM,frame_transform_version,make_frame_transform)
 from .timed_teacher import TimedTeacher, decode, loss_function
 
 CHECKPOINT = "pico-timed-teacher-v1"
@@ -161,6 +162,7 @@ def bundle_preflight(manifest, *, width=12):
             episodes=sum(lengths.values()), lengths=dict(lengths),
             windows=len(TimedWindows(records, split)), contacts=dict(contacts),
             simultaneous_contact_pairs=dict(overlaps), conditions=dict(conditions))
+    result["frame_transforms"] = dict(Counter(frame_transform_version(row) for row,_,_,_ in records))
     result["trainable"] = all(result["splits"][split]["contacts"]
                               for split in ("train", "validation"))
     return result
@@ -179,6 +181,12 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
     if latest.exists()!=resume or epochs<1 or width<1:
         raise ValueError("invalid resume state, epoch count or model width")
     config=dict(width=width,seed=seed,bundle=identity,step_us=STEP_US)
+    transforms=Counter(frame_transform_version(row) for row,_,_,_ in records if row["split"]=="train")
+    if DIRECT_FRAME_TRANSFORM in transforms:
+        # A new recursive corpus may retain an earlier immutable legacy
+        # admission. Record both and select the fast declared transform for
+        # future human video, rather than silently treating pixels as equal.
+        config.update(frame_transform=DIRECT_FRAME_TRANSFORM,training_frame_transforms=dict(transforms))
     torch.manual_seed(seed)
     model=TimedTeacher(width).to(device)
     opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.01)
@@ -221,6 +229,12 @@ def load_model(checkpoint,device):
     data=torch.load(checkpoint,map_location=device,weights_only=False)
     if data.get("schema")!=CHECKPOINT or data["config"]["step_us"]!=STEP_US:
         raise ValueError("not a supported timed Pico teacher")
+    transform=frame_transform_version(data["config"])
+    if "training_frame_transforms" in data["config"]:
+        mix=data["config"]["training_frame_transforms"]
+        if (not isinstance(mix,dict) or not mix or transform not in mix
+                or any(frame_transform_version({"frame_transform":key})!=key or type(n) is not int or n<=0 for key,n in mix.items())):
+            raise ValueError("invalid teacher frame transform provenance")
     model=TimedTeacher(data["config"]["width"]).to(device)
     model.load_state_dict(data["model"])
     return model.eval(),data
@@ -229,11 +243,12 @@ def load_model(checkpoint,device):
 def export_video(checkpoint,video,device):
     from trueskate_ai.collection.native_video import native_frames
     model,info=load_model(checkpoint,device)
-    import cv2
+    version=frame_transform_version(info["config"])
+    transform=make_frame_transform(version)
     times,frames=[],[]
     for t,f in native_frames(video):
         times.append(round(t*1e6))
-        frames.append(cv2.resize(f.to_ndarray(format="rgb24"),FRAME_SHAPE[1::-1],interpolation=cv2.INTER_AREA))
+        frames.append(transform(f))
     pts=np.array(times,np.int64)
     images=np.array(frames)
     cuts=np.r_[0,np.flatnonzero(np.diff(pts)>50000)+1,len(pts)]
@@ -246,5 +261,6 @@ def export_video(checkpoint,video,device):
         contacts.extend(events)
     return validate_labels(dict(schema=SCHEMA,timebase="native-video-us",tracks_known=[True]*3,roles_known=[False]*2,
         source=dict(kind="model1-prediction",checkpoint=file_hash(checkpoint),epoch=info["epoch"],
-                    training_bundle=info["config"]["bundle"],video_sha256=file_hash(video)),
+                    training_bundle=info["config"]["bundle"],video_sha256=file_hash(video),
+                    **({"frame_transform":version} if "frame_transform" in info["config"] else {})),
         contacts=contacts,valid_intervals_us=intervals))

@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from trueskate_ai.model1.timed_dataset import compact_bundle,load_bundle,pack
+from trueskate_ai.model1.timed_dataset import compact_bundle,load_bundle,pack,FRAME_TRANSFORMS,LEGACY_FRAME_TRANSFORM
 from trueskate_ai.model1.timed_training import bundle_preflight, evaluate, export_video, file_hash, load_model, train
 
 
@@ -18,6 +18,7 @@ def main(argv=None):
     package.add_argument("--sources",required=True,type=Path)
     package.add_argument("--out",required=True,type=Path)
     package.add_argument("--selected-only",action="store_true",help="pack RGB only for admitted intervals; retain full verified native PTS")
+    package.add_argument("--frame-transform",choices=FRAME_TRANSFORMS,default=LEGACY_FRAME_TRANSFORM)
     compact=sub.add_parser("compact",help="copy only already-admitted episodes to a training-only bundle")
     compact.add_argument("manifest",type=Path)
     compact.add_argument("--out",required=True,type=Path)
@@ -43,7 +44,7 @@ def main(argv=None):
     export.add_argument("--device",default="cpu")
     args=p.parse_args(argv)
     if args.action=="pack":
-        print(json.dumps({"bundle":pack(args.sources,args.out,selected_only=args.selected_only)}))
+        print(json.dumps({"bundle":pack(args.sources,args.out,selected_only=args.selected_only,frame_transform=args.frame_transform)}))
     elif args.action=="compact":
         print(json.dumps(compact_bundle(args.manifest,args.out),indent=2))
     elif args.action=="train":

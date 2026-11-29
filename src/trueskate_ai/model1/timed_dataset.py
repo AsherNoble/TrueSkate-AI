@@ -19,6 +19,32 @@ from trueskate_ai.collection.skateboards import condition, CATALOGUE, catalogue
 BUNDLE_SCHEMA = "pico-timed-model1-bundle-v1"
 FRAME_SHAPE = (288,128,3)
 WINDOW = 120
+LEGACY_FRAME_TRANSFORM = "full-rgb24-cv2-area-128x288-v1"
+DIRECT_FRAME_TRANSFORM = "pyav-area-rgb24-128x288-v1"
+FRAME_TRANSFORMS = (LEGACY_FRAME_TRANSFORM,DIRECT_FRAME_TRANSFORM)
+
+
+def frame_transform_version(metadata):
+    transform=metadata.get("frame_transform",LEGACY_FRAME_TRANSFORM)
+    if transform not in FRAME_TRANSFORMS:
+        raise ValueError("unsupported timed RGB frame transform")
+    return transform
+
+
+def make_frame_transform(version):
+    """Matching native RGB preprocessing for physical packing and human inference."""
+    frame_transform_version({"frame_transform":version})
+    if version==DIRECT_FRAME_TRANSFORM:
+        from av.video.reformatter import VideoReformatter,Interpolation
+        reformatter=VideoReformatter()
+        def transform(frame):
+            return reformatter.reformat(frame,width=FRAME_SHAPE[1],height=FRAME_SHAPE[0],
+                format="rgb24",interpolation=Interpolation.AREA).to_ndarray(format="rgb24")
+    else:
+        import cv2
+        def transform(frame):
+            return cv2.resize(frame.to_ndarray(format="rgb24"),FRAME_SHAPE[1::-1],interpolation=cv2.INTER_AREA)
+    return transform
 
 
 def file_hash(path):
@@ -56,6 +82,7 @@ def load_bundle(manifest, *, member_hashes=None):
         catalogue(root/"skateboards.json")
         digest.update(file_hash(root/"skateboards.json").encode())
     for row in data["recordings"]:
+        frame_transform_version(row)
         group, split, name = row["group"], row["split"], row["id"]
         if (not group or not name or name in names or split not in ("train","validation","test")
                 or groups.setdefault(group,split) != split or not row.get("park") or not ("skateboard" in row or row.get("deck"))):
@@ -224,7 +251,7 @@ def _saved_native_clock(folder):
     return ticks,scale,size
 
 
-def pack(sources_manifest,out,*,selected_only=False):
+def pack(sources_manifest,out,*,selected_only=False,frame_transform=LEGACY_FRAME_TRANSFORM):
     """Strictly decode and validate every native frame, atomically publish RGB.
 
     Opt-in modern recordings may write RGB only at admitted episode indices.
@@ -232,8 +259,8 @@ def pack(sources_manifest,out,*,selected_only=False):
     are zero-filled filesystem holes, explicitly excluded by packed_intervals.
     The full native movie remains the review source.
     """
-    import cv2
     from trueskate_ai.collection.native_video import native_frames
+    transform=make_frame_transform(frame_transform)
     sources_manifest,out=Path(sources_manifest).resolve(),Path(out).resolve()
     if out.exists():
         raise FileExistsError(out)
@@ -303,7 +330,7 @@ def pack(sources_manifest,out,*,selected_only=False):
                 # compare actual PTS/size above; only expensive RGB conversion
                 # and pixel writes are skipped.
                 if selected is None or selected[i]:
-                    frames[i]=cv2.resize(f.to_ndarray(format="rgb24"),FRAME_SHAPE[1::-1],interpolation=cv2.INTER_AREA)
+                    frames[i]=transform(f)
                 count+=1
             if count!=len(frames):
                 raise ValueError("incomplete native decode")
@@ -313,6 +340,8 @@ def pack(sources_manifest,out,*,selected_only=False):
             records={k:row[k] for k in ("id","group","split","park","episodes")} | condition(row)
             if selected_only:
                 records["packed_intervals"]=intervals
+            if frame_transform!=LEGACY_FRAME_TRANSFORM:
+                records["frame_transform"]=frame_transform
             recordings.append(dict(**records,frames=f"{name}/frames.npy",pts=f"{name}/pts.npy",labels=f"{name}/labels.json"))
         if any("skateboard" in row for row in recordings):
             (dest/"skateboards.json").write_bytes(CATALOGUE.read_bytes())
