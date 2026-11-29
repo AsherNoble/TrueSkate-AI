@@ -15,6 +15,7 @@ from trueskate_ai.collection.skateboards import PARKS
 @pytest.fixture
 def setup(tmp_path,monkeypatch):
     root=tmp_path/'runs';root.mkdir();control=tmp_path/'control';control.mkdir();receiver=tmp_path/'receiver';receiver.mkdir()
+    save(receiver/'plan.json',dict(trajectory_version='timed-vertices-midpoint-nearest-v2'))
     manifest=tmp_path/'manifest.json';rows=[dict(id=n,park=PARKS[0],skateboard=0) for n in ('r0','r1','r2')]
     save(manifest,dict(recordings=rows,quotas=[dict(park=PARKS[0],skateboard=0,clips=2)]))
     monkeypatch.setattr(ahead,'smoke_ready',lambda *a:{(PARKS[0],0):2})
@@ -41,6 +42,7 @@ def ledger(args,*,recordings,pending=(),faults=None):
 
 def captured(args,rid):
     folder=args.out/rid;folder.mkdir();save(folder/'capture.json',dict(status='captured'))
+    save(folder/'plan.json',dict(trajectory_version='timed-vertices-midpoint-nearest-v2'))
     return folder
 
 

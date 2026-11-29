@@ -17,14 +17,18 @@ SCHEMA='recursive-prior-pilot-smoke-v1'
 def is_bulk(quota_targets):return quota_targets==quotas(targets('bulk'))
 
 
-def stock_2ms_capture(folder):
+def stock_capture(folder,expected_step):
     cap=load(folder/'capture.json'); plan=load(folder/'plan.json')
     if (cap.get('status')!='captured' or cap.get('frame_witness_source')!='game-display-cadence'
             or cap.get('touch_anchors') is not True or cap.get('frame_witnesses') is True
-            or timed.physical_step(cap,require_version=True)!=timed.STEP_US
-            or timed.physical_step(plan,require_version=True)!=timed.STEP_US):
-        raise ValueError('carried smoke requires the same stock 2ms physical capture mode')
+            or timed.physical_step(cap,require_version=True)!=expected_step
+            or timed.physical_step(plan,require_version=True)!=expected_step):
+        raise ValueError(f'carried smoke requires the same stock {expected_step//1000}ms physical capture mode')
     return cap,plan
+
+
+def stock_2ms_capture(folder):
+    return stock_capture(folder,timed.STEP_US)
 
 
 def bulk_material(manifest,pilot_ids):
@@ -32,13 +36,17 @@ def bulk_material(manifest,pilot_ids):
     if not is_bulk(quotas(source['quotas'])):
         raise ValueError('prior pilot smoke is only for the exact 550-clip bulk manifest')
     rows=source['recordings']; ids={r['id'] for r in rows}
+    epoch=source.get('physical_epoch')
+    historical=set(epoch.get('historical_ids',[])) if epoch else set()
     if len(ids)!=len(rows) or ids & pilot_ids:
         raise ValueError('pilot and bulk recording IDs must be disjoint')
     hashes={}
     for row in rows:
         path=(manifest.parent/row['plan']).resolve()
-        if not row.get('display_cadence_qualification') or timed.physical_step(load(path),require_version=True)!=timed.STEP_US:
-            raise ValueError('bulk plans must use the same qualified stock 2ms capture route')
+        step=timed.physical_step(load(path),require_version=True)
+        expected=5000 if epoch and row['id'] not in historical else timed.STEP_US
+        if not row.get('display_cadence_qualification') or step!=expected:
+            raise ValueError(f'bulk plans must use the same qualified stock {expected//1000}ms capture route')
         hashes[row['id']]=file_hash(path)
     return hashes
 
@@ -61,21 +69,21 @@ def bound_alignment_profile(folder,clock):
     return profile
 
 
-def smoke_material(folder,entry,admission):
+def smoke_material(folder,entry,admission,*,expected_step=timed.STEP_US):
     """Bind all consumed witness/clock/selection evidence and packed episode members."""
     from xr2_timed_paths.frame_witness import stock_cache
-    cap,plan=stock_2ms_capture(folder)
+    cap,plan=stock_capture(folder,expected_step)
     source=Path(entry['plan'])
     if plan!=capture_plan(source,cadence=True):
         raise ValueError('prior pilot physical plan differs from its manifest')
     for metadata in (load(folder/'player.json'),load(folder/'receipts.json')['summary']):
-        if (metadata.get('status')!='passed' or timed.physical_step(metadata,require_version=True)!=timed.STEP_US
+        if (metadata.get('status')!='passed' or timed.physical_step(metadata,require_version=True)!=expected_step
                 or metadata.get('timed_receipt_check',{}).get('matched') is not True):
-            raise ValueError('prior pilot smoke lacks exact successful 2ms delivery receipts')
+            raise ValueError('prior pilot smoke lacks exact successful physical delivery receipts')
     clock=load(folder/'clock-evidence.json')
     profile=bound_alignment_profile(folder,clock)
     if (clock['status']!='passed' or clock['witness']['method']!='game-display-cadence'
-            or not clock.get('touch_clock') or timed.physical_step(clock)!=timed.STEP_US):
+            or not clock.get('touch_clock') or timed.physical_step(clock)!=expected_step):
         raise ValueError('prior pilot smoke lacks independent stock frame and touch evidence')
     raw=stock_cache.material(folder,clock['max_time_us'])['raw_sha256']
     for section in ('raw_clock_sha256','touch_anchor_raw_sha256'):

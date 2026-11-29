@@ -208,6 +208,16 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
     return result
 
 
+def matching_receivers(folder,receivers):
+    """Choose only physical-cadence-matched receiver evidence for a new proof."""
+    from trueskate_ai.control import pico_timed_path as timed
+    if not receivers:return []
+    step=timed.physical_step(load(folder/'plan.json'),require_version=True)
+    matching=[Path(path).resolve() for path in receivers if timed.physical_step(load(Path(path)/'plan.json'))==step]
+    if not matching:raise ValueError('no independently calibrated receiver matches capture physical cadence')
+    return matching
+
+
 def export_pending(folder, receivers):
     """Publish independent labels once. A withheld clock report never admits."""
     labels=folder/'labels.json'
@@ -220,7 +230,7 @@ def export_pending(folder, receivers):
         if not receivers:
             return None
         from xr2_timed_paths.export_game_labels import publish
-        first,*additional=[Path(path).resolve() for path in receivers]
+        first,*additional=matching_receivers(folder,receivers)
         proof=publish(folder,first,5000,.02,additional)
         if proof['status']!='passed':
             return False
@@ -274,6 +284,21 @@ def run(args):
     save(ledger,state)
     quota_targets = quotas(load(args.manifest).get('quotas', []))
     progress = dict.fromkeys(quota_targets, 0)
+    from trueskate_ai.control import pico_timed_path as timed
+    from physical_profile_epoch import validate_epoch
+    source_manifest=load(args.manifest)
+    epoch=state.get('physical_epoch');prior_epoch_failures=set()
+    if epoch or source_manifest.get('physical_epoch'):
+        epoch=validate_epoch(args.manifest,args.out,state)
+        prior_epoch_failures=set(epoch['descriptor']['prior_failure_sha256'])
+    elif quota_targets:
+        from build_recursive_pico_campaign import targets
+        from trueskate_ai.collection.skateboards import pilot_quotas
+        # Isolated explicitly bounded qualification is still possible; the
+        # authorized 50/550 production campaigns cannot silently retime.
+        if quota_targets in (quotas(pilot_quotas()),quotas(targets('bulk'))) and any(
+                timed.physical_step(load(Path(row['plan'])),require_version=True)!=timed.STEP_US for row in rows):
+            raise ValueError('5ms production collection requires explicit positive physical epoch migration')
     count=0
     consecutive_faults=0
     requested_retry_limit=getattr(args,'retry_clean_faults',0)
@@ -284,7 +309,7 @@ def run(args):
         state['retry_clean_faults']=retry_limit
         save(ledger,state)
     failures=state.setdefault('capture_failures',{}) if retry_limit or 'capture_failures' in state else {}
-    from prior_pilot_smoke import is_bulk,make_binding,validate_binding,stock_2ms_capture
+    from prior_pilot_smoke import is_bulk,make_binding,validate_binding,stock_capture
     requested_prior=getattr(args,'prior_pilot_smoke',None)
     carried=state.get('prior_pilot_smoke')
     if requested_prior or carried or is_bulk(quota_targets):
@@ -343,6 +368,8 @@ def run(args):
     save(ledger,state)
     last_capture=None
     receivers=getattr(args,'receiver',None)
+    if epoch and receivers and Path(epoch['qualification']['receiver']).resolve() not in {Path(p).resolve() for p in receivers}:
+        raise ValueError('new physical epoch must use its independently qualified 5ms receiver')
     pending_limit=getattr(args,'pending_exports',0)
     if pending_limit and (receivers or not quota_targets):
         raise ValueError('capture-ahead needs explicit quotas and external, not rig-local, export')
@@ -397,7 +424,9 @@ def run(args):
             proof=folder/'retry-recovery'/'proof.json'
             if (folder/'capture.json').exists() or not proof.is_file() or file_hash(proof)!=failures[rid]['proof_sha256']:
                 raise RuntimeError(f'{rid} failed-capture recovery proof differs')
-            consecutive_faults+=1
+            # The exact earlier fault receipts remain durable, but the
+            # independently qualified physical epoch starts a new counter.
+            if rid not in prior_epoch_failures:consecutive_faults+=1
             last_capture=None
             if retry_limit and consecutive_faults>=retry_limit:
                 return
@@ -457,7 +486,7 @@ def run(args):
             nonlocal last_capture, smoke_passed, consecutive_faults
             if load(folder/'capture.json').get('status')!='captured':
                 raise ValueError('acquisition did not finish successfully')
-            if carried:stock_2ms_capture(folder)
+            if carried or epoch:stock_capture(folder,timed.physical_step(load(Path(entry['plan'])),require_version=True))
             last_capture=folder
             consecutive_faults=0
             if pending_limit and pending:

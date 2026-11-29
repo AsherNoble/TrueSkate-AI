@@ -18,8 +18,9 @@ from trueskate_ai.control import pico_timed_path as timed
 @pytest.fixture
 def source(tmp_path,monkeypatch):
     root=tmp_path/'pilot';root.mkdir();manifest=tmp_path/'pilot.json'
-    rows=[dict(id=n,park=PARKS[0],skateboard=0,plan='source.json') for n in ('earlier','short','long')]
-    rows += [dict(id=f'next-{slot}',park=PARKS[0],skateboard=slot,plan='source.json') for slot in SLOTS[1:]]
+    source=tmp_path/'source.json';save(source,dict(trajectory_version=timed.VERSION))
+    rows=[dict(id=n,park=PARKS[0],skateboard=0,plan=str(source)) for n in ('earlier','short','long')]
+    rows += [dict(id=f'next-{slot}',park=PARKS[0],skateboard=slot,plan=str(source)) for slot in SLOTS[1:]]
     save(manifest,dict(schema='pico-timed-capture-campaign-v1',quotas=pilot_quotas(),recordings=rows))
     monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
     monkeypatch.setattr(campaign,'smoke_source_binding',lambda folder:{'raw':folder.name})

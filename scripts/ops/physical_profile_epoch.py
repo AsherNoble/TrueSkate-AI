@@ -1,0 +1,115 @@
+"""Exact positive physical qualification for an explicit 5 ms collection epoch.
+
+No hardware operations. The ordinary game-frame/USB/touch/episode contracts
+remain unchanged and Model 1's query grid remains 2 ms.
+"""
+from pathlib import Path
+import math
+
+from collect_timed_pico_capture import file_hash,load,verify_plan
+from extend_recursive_smoke_manifest import serialized,sha
+from trueskate_ai.control import pico_timed_path as timed
+
+SCHEMA='recursive-physical-profile-epoch-v1'
+STEP=5000
+LAYOUTS={(0,),(1,),(2,),(0,1),(0,2),(1,2)}
+
+
+def hex_digest(value):
+    return isinstance(value,str) and len(value)==64 and all(c in '0123456789abcdef' for c in value.lower())
+
+
+def qualification(summary_path,*,deep=True):
+    """Validate actual complete 5ms receiver and independently registered stock smoke."""
+    from supervise_recursive_bulk import restore_verified
+    from prior_pilot_smoke import stock_capture,smoke_material
+    from xr2_timed_paths.export_game_labels import receiver_capabilities,source_contacts
+    summary_path=Path(summary_path).resolve();summary=load(summary_path)
+    if (summary.get('qualified') is not True or summary.get('report_step_us')!=STEP
+            or not hex_digest(summary.get('candidate_sha256')) or not hex_digest(summary.get('original_sha256'))
+            or summary['candidate_sha256']==summary['original_sha256']
+            or summary.get('original_full_restore_verified') is not True):
+        raise ValueError('physical fallback qualification or exact original full restore is not positive')
+    fields=('prepared','install_log','restore_log','restore_receipt','restore_clock','receiver','stock_smoke')
+    paths={name:(summary_path.parent/summary[name]).resolve() for name in fields}
+    prepared=load(paths['prepared'])
+    prepared_sha=prepared.get('sha256',prepared.get('candidate_sha256',prepared.get('bin_sha256')))
+    prepared_size=prepared.get('bytes',prepared.get('size',prepared.get('bin_bytes',prepared.get('candidate_bytes'))))
+    if prepared_sha!=summary['candidate_sha256'] or type(prepared_size) is not int or prepared_size<=0:
+        raise ValueError('prepared isolated candidate binary identity differs')
+    install=paths['install_log'].read_text(errors='replace').lower();restore=paths['restore_log'].read_text(errors='replace').lower()
+    if ('verified' not in install or summary['candidate_sha256'].lower() not in install or 'verified' not in restore):
+        raise ValueError('candidate install or verified original restore log is missing')
+    restored=restore_verified(paths['restore_receipt'],paths['restore_clock'])
+    receiver=paths['receiver'];raw=paths['stock_smoke']
+    profiles=receiver_capabilities(receiver,direct=True,expected_report_step_us=STEP)
+    if set(profiles)!=LAYOUTS:
+        raise ValueError('5ms moving receiver lacks all six calibrated contact layouts')
+    for layout,profile in profiles.items():
+        tracks={str(i) for i in layout}
+        if (profile.get('ok') is not True or not tracks<=set(profile.get('direct_motion',{}))
+                or not tracks<=set(profile.get('max_speed',{}))):
+            raise ValueError('5ms moving receiver lacks positive direct motion on every layout track')
+    cap,plan=stock_capture(raw,STEP);verify_plan(plan)
+    admission=load(raw/'admission.json');scene=load(raw/'scene.json');clock=load(raw/'clock-evidence.json')
+    if (admission.get('schema')!='pico-timed-capture-admission-v1' or admission['status']!='admitted'
+            or not admission['episodes'] or (raw/clock['receiver']).resolve()!=receiver):
+        raise ValueError('fresh 5ms stock smoke has no actual ordinary independently admitted clip with this receiver')
+    entry=dict(id=admission['id'],plan=str(raw/'plan.json'),park=scene['park']['park'],skateboard=scene['skateboard']['id'])
+    material=smoke_material(raw,entry,admission,expected_step=STEP)
+    actual=source_contacts(load(raw/'receipts.json'),plan)
+    delivered=sorted({c['finger'] for c in actual})
+    supported=sorted({c['track'] for c in load(raw/'labels.json')['contacts']})
+    if delivered!=[0,1,2] or not supported or not set(supported)<=set(delivered):
+        raise ValueError('5ms stock smoke must deliver actual index, middle and spin contacts with nonempty independent support')
+    if deep:
+        from assemble_timed_pico_corpus import registered
+        proof=registered(raw,entry,plan)
+        if proof['bundle_digest']!=admission['bundle_digest']:
+            raise ValueError('5ms stock smoke did not reproduce ordinary independent bundle')
+    return dict(schema=SCHEMA,summary=str(summary_path),summary_sha256=file_hash(summary_path),report_step_us=STEP,
+        trajectory_version=timed.VERSION_5MS,candidate_sha256=summary['candidate_sha256'],original_sha256=summary['original_sha256'],
+        prepared_bytes=prepared_size,firmware_files={k:dict(path=str(paths[k]),sha256=file_hash(paths[k])) for k in fields[:5]},
+        restored=restored,receiver=str(receiver),receiver_profiles={','.join(map(str,k)):v for k,v in sorted(profiles.items())},
+        stock_smoke=str(raw),stock_smoke_id=admission['id'],stock_seed=plan['seed'],stock_admission_sha256=file_hash(raw/'admission.json'),stock_episodes=admission['episodes'],
+        delivered_tracks=delivered,supported_tracks=supported,stock_material=material)
+
+
+def validate_epoch(manifest,root,state):
+    """Rehash immutable qualification, manifest and historical fault boundary."""
+    manifest,root=Path(manifest).resolve(),Path(root).resolve();source=load(manifest)
+    descriptor=source.get('physical_epoch');proof=state.get('physical_epoch')
+    if not descriptor or not proof or descriptor!=proof.get('descriptor') or descriptor.get('schema')!=SCHEMA:
+        raise ValueError('5ms collection requires explicit independently qualified physical epoch binding')
+    if (proof['manifest_sha256']!=file_hash(manifest) or state['manifest_sha256']!=file_hash(manifest)
+            or descriptor['report_step_us']!=STEP or descriptor['trajectory_version']!=timed.VERSION_5MS
+            or descriptor['qualification_sha256']!=sha(serialized(proof['qualification']))):
+        raise ValueError('physical epoch manifest or qualification identity differs')
+    if qualification(Path(proof['qualification']['summary']),deep=False)!=proof['qualification']:
+        raise ValueError('positive physical epoch qualification evidence changed')
+    audit=root/proof['audit_dir']
+    if (not audit.resolve().is_relative_to(root) or file_hash(audit/'manifest-before.json')!=descriptor['source_manifest_sha256']
+            or file_hash(audit/'manifest-after.json')!=proof['manifest_sha256'] or file_hash(audit/'campaign-before.json')!=descriptor['ledger_before_sha256']
+            or load(audit/'qualification.json')!=proof['qualification']
+            or file_hash(audit/'old-attempts.json')!=descriptor['old_attempts_sha256']):
+        raise ValueError('physical epoch retained transaction evidence differs')
+    historical=set(descriptor['historical_ids']);prior_failures=descriptor['prior_failure_sha256']
+    old_state=load(audit/'campaign-before.json')
+    if descriptor['prior_retry_clean_faults'] is not None and state.get('retry_clean_faults')!=descriptor['prior_retry_clean_faults']:
+        raise ValueError('physical epoch cannot change the previous hardware fault cap')
+    for rid,digest in prior_failures.items():
+        if file_hash(root/rid/'retry-recovery'/'proof.json')!=digest:
+            raise ValueError('physical epoch earlier fault recovery proof changed')
+    if ({rid:value['proof_sha256'] for rid,value in old_state.get('capture_failures',{}).items()}!=prior_failures or
+            any(state.get('capture_failures',{}).get(rid,{}).get('proof_sha256')!=digest for rid,digest in prior_failures.items())):
+        raise ValueError('physical epoch cannot erase or change earlier hardware failures')
+    rows=source['recordings'];ids={r['id'] for r in rows}
+    if not historical<=ids or set(proof['retimed_plan_sha256'])!=ids-historical:
+        raise ValueError('physical epoch historical or future plan identities changed')
+    for row in rows:
+        rid=row['id'];path=(manifest.parent/row['plan']).resolve();step=timed.physical_step(load(path),require_version=True)
+        if rid not in historical and (step!=STEP or file_hash(path)!=proof['retimed_plan_sha256'][rid]):
+            raise ValueError('unused future physical epoch plan differs from 5ms binding')
+        if rid in historical and step!=timed.STEP_US:
+            raise ValueError('earlier physical epoch source plan was rewritten')
+    return proof

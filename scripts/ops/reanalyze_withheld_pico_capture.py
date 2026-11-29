@@ -81,8 +81,9 @@ def reanalyze(manifest,root,profile,ids,*,repeat_short=False):
         if (state['recordings'].get(rid)!='withheld independent timing evidence' or
                 rid in state.get('incomplete_smoke',{}) or any((raw/n).exists() for n in ('admission.json','admitted-bundle','sources.json'))):
             raise ValueError('target must be completed, independently withheld and never registered post-smoke raw')
-        from prior_pilot_smoke import stock_2ms_capture
-        stock_2ms_capture(raw)
+        from prior_pilot_smoke import stock_capture
+        from trueskate_ai.control import pico_timed_path as timed
+        stock_capture(raw,timed.physical_step(load(raw/'plan.json'),require_version=True))
         old=load(raw/'clock-evidence.json')
         if old['status']!='withheld' or (raw/'labels.json').exists():raise ValueError('target has conflicting withheld proof')
         from trueskate_ai.model1.pico_clips import MARKERS

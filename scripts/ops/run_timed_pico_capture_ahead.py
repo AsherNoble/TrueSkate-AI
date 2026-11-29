@@ -71,7 +71,8 @@ def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,pol
                 rid,folder=chosen
                 status['active_id']=rid;save(state_path,status)
                 before=file_hash(folder/'capture.json')
-                first,*other=receivers
+                from run_timed_pico_campaign import matching_receivers
+                first,*other=matching_receivers(folder,receivers)
                 proof=publish(folder,first,5000,.02,other)
                 if file_hash(folder/'capture.json')!=before or not ready(folder):
                     raise ValueError('completed raw acquisition changed during offline export')
@@ -149,6 +150,12 @@ def supervise(args):
     if not receivers or not all(p.is_dir() for p in receivers):raise ValueError('existing calibrated receiver required')
     forward=forward_args(args.campaign_args)
     expected=smoke_ready(manifest,root,forward)
+    ledger=load(root/'campaign.json') if (root/'campaign.json').exists() else {}
+    if ledger.get('physical_epoch'):
+        from physical_profile_epoch import validate_epoch
+        epoch=validate_epoch(manifest,root,ledger)
+        if Path(epoch['qualification']['receiver']).resolve() not in receivers:
+            raise ValueError('capture-ahead lacks exact independently qualified new epoch receiver')
     rows=rows_for(manifest);identity=file_hash(manifest)
     state_path=control/'supervisor.json'
     config=dict(manifest_sha256=identity,forward=forward,receivers=list(map(str,receivers)),minutes=args.minutes,

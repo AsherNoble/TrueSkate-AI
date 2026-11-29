@@ -96,11 +96,16 @@ def campaign_progress(manifest,root,expected):
         # rewritten. A concurrent observer must not interpret that temporary
         # mismatch as a terminal failure before the firmware owner returns.
         raise CampaignQuotaReconciliation('campaign quota ledger disagrees with actual admitted receipts')
+    epoch_failures=set()
+    if state.get('physical_epoch') or source.get('physical_epoch'):
+        from physical_profile_epoch import validate_epoch
+        epoch=validate_epoch(manifest,root,state)
+        epoch_failures=set(epoch['descriptor']['prior_failure_sha256'])
     # Campaign may return zero after a deliberate hardware or smoke cap.
     # An outer wrapper must not start it repeatedly and bypass that decision.
     consecutive=0
     for rid in rows:
-        if rid in state.get('capture_failures',{}): consecutive+=1
+        if rid in state.get('capture_failures',{}) and rid not in epoch_failures: consecutive+=1
         elif (root/rid/'capture.json').is_file(): consecutive=0
     stop=None
     if state.get('retry_clean_faults') and consecutive>=state['retry_clean_faults']:
@@ -374,7 +379,17 @@ class Supervisor:
         pilot_ids={r['id'] for r in load(self.path('pilot_manifest'))['recordings']}
         if sum(quotas(expected['quotas']).values())!=550 or pilot_ids&{r['id'] for r in expected['recordings']}:
             raise ValueError('bulk manifest is not disjoint exact 550-clip remainder')
-        if path.exists():
+        if 'bulk_manifest_override' in self.config:
+            from physical_profile_epoch import validate_epoch
+            path=self.path('bulk_manifest_override')
+            source=load(path);state=load(self.bulk/'campaign.json')
+            validate_epoch(path,self.bulk,state)
+            if quotas(source['quotas'])!=quotas(expected['quotas']) or pilot_ids&{r['id'] for r in source['recordings']}:
+                raise ValueError('physical epoch bulk manifest changes exact quotas or pilot recording identity')
+            for row in source['recordings']:
+                if any(Path(row[k]).resolve()!=Path(v).resolve() for k,v in inputs[row['park']].items()):
+                    raise ValueError('physical epoch bulk manifest differs from verified park qualification')
+        elif path.exists():
             if load(path)!=expected: raise ValueError('saved bulk manifest differs from qualified park inputs')
         else: save(path,expected)
         save(self.root/'park-inputs.json',inputs)
