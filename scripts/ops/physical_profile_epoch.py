@@ -114,19 +114,46 @@ def _validate_epoch_extensions(root,proof,state):
             raise ValueError('same physical epoch extension retained audit differs')
         before,after=load(audit/'manifest-before.json'),load(audit/'manifest-after.json')
         old_rows=before['recordings'];new_rows=after['recordings'];ids=set(row['new_ids'])
-        cell=(row['park'],row['skateboard'])
-        cell_rows=[i for i,r in enumerate(old_rows) if (r['park'],r['skateboard'])==cell]
-        pos=max(cell_rows)+1
-        fresh=new_rows[pos:pos+len(ids)]
-        if (after!=dict(before,recordings=old_rows[:pos]+fresh+old_rows[pos:])
-                or [r['id'] for r in fresh]!=row['new_ids'] or any((r['park'],r['skateboard'])!=cell for r in fresh)
-                or any(r['id'] in ids for r in old_rows)
-                or any({k:v for k,v in r.items() if k not in ('plan','id')}!=
-                    {k:v for k,v in old_rows[cell_rows[0]].items() if k not in ('plan','id')} for r in fresh)):
-            raise ValueError('same physical epoch extension changed existing rows or quota/condition')
+        if row.get('insertion_mode')=='continuous-before-unused-v1':
+            from extend_recursive_continuous_manifest import smoke_evidence, insert_continuous
+            saved_smoke=row['continuous_smoke']
+            if smoke_evidence(saved_smoke['raw'],current['qualification']['receiver'],deep=False)!=saved_smoke:
+                raise ValueError('continuous physical smoke evidence changed')
+            from run_timed_pico_campaign import CONTINUOUS_CLIP_CAPS
+            if row['continuous_clip_cap'] not in CONTINUOUS_CLIP_CAPS:
+                raise ValueError('invalid explicit continuous cap')
+            attempted=load(audit/'old-attempts.json')
+            lookup={r['id']:r for r in new_rows if r['id'] in ids}
+            assigned={}
+            for entry in row['insertions']:
+                cell=(entry['park'],entry['skateboard'])
+                if cell in assigned:raise ValueError('duplicate continuous condition insertion')
+                assigned[cell]=[lookup[rid] for rid in entry['new_ids']]
+            reproduced,insertions=insert_continuous(old_rows,attempted,assigned)
+            if (after!=dict(before,recordings=reproduced) or insertions!=row['insertions']
+                    or [r['id'] for group in assigned.values() for r in group]!=row['new_ids']
+                    or any(r['id'] in ids for r in old_rows)):
+                raise ValueError('continuous extension changed existing rows or quota/condition')
+        else:
+            cell=(row['park'],row['skateboard'])
+            cell_rows=[i for i,r in enumerate(old_rows) if (r['park'],r['skateboard'])==cell]
+            pos=max(cell_rows)+1
+            fresh=new_rows[pos:pos+len(ids)]
+            if (after!=dict(before,recordings=old_rows[:pos]+fresh+old_rows[pos:])
+                    or [r['id'] for r in fresh]!=row['new_ids'] or any((r['park'],r['skateboard'])!=cell for r in fresh)
+                    or any(r['id'] in ids for r in old_rows)
+                    or any({k:v for k,v in r.items() if k not in ('plan','id')}!=
+                        {k:v for k,v in old_rows[cell_rows[0]].items() if k not in ('plan','id')} for r in fresh)):
+                raise ValueError('same physical epoch extension changed existing rows or quota/condition')
         previous=load(audit/'campaign-before.json');updated=load(audit/'campaign-after.json')
         next_proof=extend_epoch_binding(current,row)
         changing={'manifest_sha256','physical_epoch','manifest_migrations','composite_smoke','prior_pilot_smoke'}
+        if row.get('insertion_mode')=='continuous-before-unused-v1':
+            changing.add('continuous_clips_per_recording')
+            cap=row['continuous_clip_cap']
+            if (previous.get('continuous_clips_per_recording',cap)!=cap or updated.get('continuous_clips_per_recording')!=cap
+                    or state.get('continuous_clips_per_recording')!=cap):
+                raise ValueError('continuous extension cannot change its established clip cap')
         if (previous['physical_epoch']!=current or updated['physical_epoch']!=next_proof
                 or previous['manifest_sha256']!=row['old_manifest_sha256'] or updated['manifest_sha256']!=row['new_manifest_sha256']
                 or updated['manifest_migrations']!=[*previous.get('manifest_migrations',[]),row]
