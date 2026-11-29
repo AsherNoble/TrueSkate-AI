@@ -336,8 +336,12 @@ RESET_GLYPHS=(
 )
 
 
-def verify_reset_menu(path):
-    """Require the red Reset header AND independently matching first action text."""
+def verify_reset_menu(path, *, header_only=False):
+    """Require the red Reset header; before Set also require first action text.
+
+    After acknowledged Set the option changes state; only the fixed header is
+    meaningful for a guarded close. Header-only proof never authorizes Set.
+    """
     import cv2
     import numpy as np
     original=cv2.imread(str(path))
@@ -348,7 +352,7 @@ def verify_reset_menu(path):
     if ((r>120)&(r-g>50)&(r-b>50)).mean()<.55:
         raise ValueError('reset menu red header not verified')
     scores=[]
-    for index,((x0,y0,x1,y1),(w,h),hexmask) in enumerate(RESET_GLYPHS):
+    for index,((x0,y0,x1,y1),(w,h),hexmask) in enumerate(RESET_GLYPHS[:1] if header_only else RESET_GLYPHS):
         patch=a[y0:y1,x0:x1].astype(int)
         white=(patch.min(-1)>210)&((patch.max(-1)-patch.min(-1))<30)
         live=cv2.resize(white.astype(np.uint8)*255,(w,h),interpolation=cv2.INTER_AREA)>80
@@ -388,9 +392,10 @@ def set_session_marker(args,selector,before):
     # Some versions keep the menu open; never blindly tap close if it already
     # returned to gameplay. An unknown post-action overlay fails closed.
     try:
-        verify_reset_menu(root/after_set['path'])
+        after_header=verify_reset_menu(root/after_set['path'],header_only=True)
     except ValueError:
         scene(after_set)
+        after_header=None
         closed=False
     else:
         selector.execute([['tap',26,40]])
@@ -400,7 +405,7 @@ def set_session_marker(args,selector,before):
     if selector.current()!=expected:
         raise ValueError('selection changed while setting session marker')
     return dict(before=before,menu=menu,after_set=after_set,after=after,
-                menu_match=menu_scores,scene=proof,hold=[207,50,1.2],set=[150,168],close=[26,40] if closed else None)
+                menu_match=menu_scores,after_set_header_match=after_header,scene=proof,hold=[207,50,1.2],set=[150,168],close=[26,40] if closed else None)
 
 
 def prepare_scene_selection(args, selector, qualification_sha256):

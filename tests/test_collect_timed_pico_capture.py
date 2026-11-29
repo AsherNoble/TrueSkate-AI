@@ -656,6 +656,7 @@ def test_session_marker_reset_menu_requires_both_exact_fixed_glyphs(tmp_path):
     Image.fromarray(frame).save(menu)
     with pytest.raises(ValueError,match='text not verified'):
         capture.verify_reset_menu(menu)
+    assert len(capture.verify_reset_menu(menu,header_only=True))==1
     frame[:]=100
     Image.fromarray(frame).save(menu)
     with pytest.raises(ValueError,match='red header'):
@@ -678,7 +679,8 @@ def test_fixed_session_marker_only_uses_verified_idle_menu_and_scene(tmp_path,mo
         def sleep(self,_):pass
         def shot(self,label):return dict(path='scene-selection/'+label+'.png')
         def execute(self,a):actions.append(a)
-    def verify_reset(path):
+    def verify_reset(path,*,header_only=False):
+        assert header_only is ('after-set' in path.name)
         if stage=='unknown-menu' or (stage=='already-closed' and 'after-set' in path.name):
             raise ValueError('unknown menu')
         return [[1.,1.],[1.,1.]]
