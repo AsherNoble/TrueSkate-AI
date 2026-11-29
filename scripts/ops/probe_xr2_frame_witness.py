@@ -233,8 +233,10 @@ def probe(args, rsd, event):
 
 def analyze(out,method,*,absolute_display_phase=False):
     if method=='rolling-reentry':
-        from xr2_timed_paths.frame_witness.cadence import check_prelude,measure,diagnostic_profile,DIAGNOSTIC_ABSOLUTE_PROFILE
-        profile=DIAGNOSTIC_ABSOLUTE_PROFILE if absolute_display_phase else diagnostic_profile(out,uuid.UUID(load(out/'recording.json')['uuid']))
+        from xr2_timed_paths.frame_witness.cadence import check_prelude,measure,diagnostic_profile,DIAGNOSTIC_EQUAL_PAIR_PROFILE
+        profile=diagnostic_profile(out,uuid.UUID(load(out/'recording.json')['uuid']))
+        if profile is None and absolute_display_phase:
+            profile=DIAGNOSTIC_EQUAL_PAIR_PROFILE
         result=measure(out,alignment_profile=profile) if profile else measure(out)
         check_prelude(out,uuid.UUID(result['recording_uuid']))
         return dict(result,status='matched moving game frames to physical display swaps',

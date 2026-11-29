@@ -504,8 +504,8 @@ def test_diagnostic_absolute_profile_is_explicit_bound_and_never_rewrites_prior(
     assert 'alignment_profile' not in old and calls==[{}]
     cadence.opt_in_diagnostic_profile(tmp_path)
     new=cadence._diagnostic_result(tmp_path,uid,scene)
-    assert new['alignment_profile']==cadence.DIAGNOSTIC_ABSOLUTE_PROFILE
-    assert calls[-1]=={'alignment_profile':cadence.DIAGNOSTIC_ABSOLUTE_PROFILE}
+    assert new['alignment_profile']==cadence.DIAGNOSTIC_EQUAL_PAIR_PROFILE
+    assert calls[-1]=={'alignment_profile':cadence.DIAGNOSTIC_EQUAL_PAIR_PROFILE}
     with pytest.raises(ValueError,match='mismatched'):
         cadence.diagnostic_profile(tmp_path,uuid4())
     with pytest.raises(FileExistsError):
@@ -591,3 +591,29 @@ def test_two_equal_hold_elapsed_candidates_never_pick_best_support():
     with pytest.raises(ValueError,match='equal-duration elapsed-separation pair, observed 2'):
         absolute_phase_match(pts,physical,bounds,delta,lambda lo,hi:(0,len(pts)-1),
                              .0049,.0001,allow_equal_pair=True)
+
+def test_diagnostic_v1_sidecar_keeps_old_profile(tmp_path,monkeypatch):
+    uid=uuid4()
+    (tmp_path/'recording.json').write_text(json.dumps({'uuid':str(uid)}))
+    path=tmp_path/cadence.DIAGNOSTIC_PROFILE_FILE
+    old=dict(schema='xr2-diagnostic-alignment-profile-v1',recording_uuid=str(uid),
+             alignment_profile=cadence.DIAGNOSTIC_ABSOLUTE_PROFILE)
+    path.write_text(json.dumps(old))
+    raw=path.read_bytes()
+    assert cadence.diagnostic_profile(tmp_path,uid)==cadence.DIAGNOSTIC_ABSOLUTE_PROFILE
+    with pytest.raises(FileExistsError):
+        cadence.opt_in_diagnostic_profile(tmp_path)
+    assert path.read_bytes()==raw
+
+
+def test_equal_pair_diagnostic_scope_still_checks_both_endpoint_intervals(tmp_path,authenticated_scope):
+    module,*args=authenticated_scope
+    anchors=[dict(native_frame=2,game_index=10,refreshes=2),
+             dict(native_frame=5,game_index=30,refreshes=2)]
+    with pytest.raises(ValueError,match='distinct refresh'):
+        module.game_frame_bounds(tmp_path,*args,coast_anchors=anchors)
+    assert module.game_frame_bounds(tmp_path,*args,coast_anchors=anchors,
+                                    anchor_profile='equal-elapsed-pair')==(4,8)
+    bad=[anchors[0],dict(anchors[1],native_frame=9)]
+    with pytest.raises(ValueError,match='anchor endpoints exceed'):
+        module.game_frame_bounds(tmp_path,*args,coast_anchors=bad,anchor_profile='equal-elapsed-pair')

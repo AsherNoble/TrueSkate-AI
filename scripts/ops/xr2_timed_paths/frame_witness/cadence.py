@@ -25,6 +25,7 @@ BIDIRECTIONAL_PROFILE='stock-anchored-bidirectional-v1'
 ABSOLUTE_PROFILE='stock-absolute-held-swap-phase-v1'
 ABSOLUTE_EQUAL_PAIR_PROFILE='stock-absolute-held-swap-phase-v2'
 DIAGNOSTIC_ABSOLUTE_PROFILE='diagnostic-absolute-held-swap-phase-v1'
+DIAGNOSTIC_EQUAL_PAIR_PROFILE='diagnostic-absolute-held-swap-phase-v2'
 DIAGNOSTIC_PROFILE_FILE='diagnostic-alignment-profile.json'
 
 
@@ -217,7 +218,7 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
 
 def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     folder=Path(folder)
-    profiles=(BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE) if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,)
+    profiles=(BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE) if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
     if alignment_profile is not None and alignment_profile not in profiles:
         raise ValueError('unsupported stock display alignment profile')
     uid=UUID(load(folder/'recording.json')['uuid'])
@@ -237,11 +238,12 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
     native,pts,small,grids=read_cadence_movie(folder,max_time_us)
     windows=load(folder/'marker-bookends.json')['windows']
-    absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,DIAGNOSTIC_ABSOLUTE_PROFILE)
+    absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
     if absolute:
         phys,holds,trace_error,checks,hashes,bounds=physical_recording(folder,uid,windows,max_time_us/1e6,include_bounds=True)
         match=absolute_stock_match(folder,uid,native,pts,phys,bounds,trace_error,small,grids,max_time_us,stock=stock,
-                                  allow_equal_pair=alignment_profile==ABSOLUTE_EQUAL_PAIR_PROFILE and len(holds)==2)
+                                  allow_equal_pair=(alignment_profile in (ABSOLUTE_EQUAL_PAIR_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
+                                                    and len(holds)==2))
     else:
         phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
         match=associate_layout(folder,uid,shot,pts,phys,holds,small,stock=stock)
@@ -267,7 +269,8 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     if coast_anchors is not None:
         options={'coast_anchors':coast_anchors}
         if absolute:
-            options['anchor_profile']='irregular-spacing'
+            options['anchor_profile']=('equal-elapsed-pair' if 'equal_duration_elapsed_pair' in match
+                                       else 'irregular-spacing')
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,**options)
     elif raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE:
         options={'stock_anchors':match['anchors']}
@@ -348,9 +351,10 @@ def diagnostic_profile(folder,uid):
         return None
     row=load(path)
     if (row.get('schema')!='xr2-diagnostic-alignment-profile-v1' or
-            UUID(row['recording_uuid'])!=uid or row.get('alignment_profile')!=DIAGNOSTIC_ABSOLUTE_PROFILE):
+            UUID(row['recording_uuid'])!=uid or row.get('alignment_profile') not in
+            (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)):
         raise ValueError('invalid or mismatched diagnostic alignment profile')
-    return DIAGNOSTIC_ABSOLUTE_PROFILE
+    return row['alignment_profile']
 
 
 def opt_in_diagnostic_profile(folder):
@@ -360,7 +364,7 @@ def opt_in_diagnostic_profile(folder):
     path=folder/DIAGNOSTIC_PROFILE_FILE
     with path.open('x') as f:
         json.dump(dict(schema='xr2-diagnostic-alignment-profile-v1',recording_uuid=str(uid),
-                       alignment_profile=DIAGNOSTIC_ABSOLUTE_PROFILE),f)
+                       alignment_profile=DIAGNOSTIC_EQUAL_PAIR_PROFILE),f)
         f.write('\n')
 
 

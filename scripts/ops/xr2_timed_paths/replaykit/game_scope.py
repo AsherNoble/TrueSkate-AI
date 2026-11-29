@@ -189,10 +189,10 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
         anchors=coast_anchors if coast_anchors is not None else stock_anchors
         kind='diagnostic' if coast_anchors is not None else 'stock'
         if anchor_profile=='equal-elapsed-pair':
-            if (stock_anchors is None or len(anchors)!=2 or len({a['refreshes'] for a in anchors})!=1
+            if (len(anchors)!=2 or len({a['refreshes'] for a in anchors})!=1
                     or len({a['game_index'] for a in anchors})!=2
                     or len({a['native_frame'] for a in anchors})!=2):
-                raise ValueError('raw stock match lacks unique equal-duration elapsed pair')
+                raise ValueError(f'raw {kind} match lacks unique equal-duration elapsed pair')
         elif anchor_profile=='irregular-spacing':
             from ..frame_witness.cadence_pixels import irregular_anchor_pattern
             if not irregular_anchor_pattern(anchors):
