@@ -1,0 +1,29 @@
+{
+  "schema": "scene_player_build_v1",
+  "status": "awaiting_additional_expert_clips",
+  "implementation": [
+    "persistent_splits",
+    "resumable_model1_cache",
+    "whole_gesture_boundary_review",
+    "causal_act_wait_dataset",
+    "v3_gated_training",
+    "bounded_wda_sessions",
+    "per_sequence_outcomes"
+  ],
+  "verification": {
+    "full_repository_passed": 986,
+    "full_repository_skipped": 2,
+    "subsequent_scene_passed": 107,
+    "subsequent_deadline_passed": 34
+  },
+  "additional_cloud_spend_usd": 0,
+  "new_rig_sessions": 0,
+  "expert_clips_available": 30,
+  "approved": {
+    "total_expert_duration_s": 900,
+    "additional_cloud_cap_usd": 10,
+    "max_training_runs": 2,
+    "active_rig_cap_s": 1800
+  },
+  "next": "Import additional expert clips, review, train, benchmark and verify real sessions."
+}

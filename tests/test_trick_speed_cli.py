@@ -321,3 +321,15 @@ def test_cli_help_status_and_summary(root):
     assert "Recordings: 3" in run("--root", str(root), "summary")
     assert json.loads((root/"summary.json").read_text())["totals"]["clips_admitted"] == 3
     assert (root/"summary.md").exists()
+
+
+def test_changed_labels_get_fresh_review_identity(root):
+    old, folders = review.review_manifest(root, count=2)
+    meta_path = folders[1]/'meta.json'
+    meta = json.loads(meta_path.read_text())
+    meta['strokes'][0]['command_points'][0][0] += .01
+    meta_path.write_text(json.dumps(meta))
+    with pytest.raises(ValueError, match='labels changed'):
+        review.review_manifest(root)
+    new, _ = review.review_manifest(root, count=2, reselect=True)
+    assert new['sha256'] != old['sha256']

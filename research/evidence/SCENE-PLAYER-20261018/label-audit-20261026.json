@@ -1,0 +1,258 @@
+{
+  "new_recordings": 38,
+  "new_episodes": 65,
+  "new_touches": 1290,
+  "flags": {
+    "model1_four_segment_fit_inadequate": 65,
+    "outside_model1_50_600ms_training": 47,
+    "single_frame_contact": 4,
+    "unrepresentable: 'points'": 4,
+    "touch_at_source_boundary": 1
+  },
+  "required_recordings": [
+    "workshop-attempt-001",
+    "workshop-attempt-002",
+    "workshop-attempt-003",
+    "workshop-attempt-004",
+    "workshop-attempt-005",
+    "workshop-attempt-006",
+    "workshop-attempt-007",
+    "workshop-attempt-008",
+    "workshop-attempt-009",
+    "workshop-attempt-010",
+    "workshop-attempt-011",
+    "workshop-attempt-012",
+    "workshop-attempt-013",
+    "workshop-attempt-014",
+    "workshop-attempt-015",
+    "workshop-attempt-016",
+    "workshop-attempt-017",
+    "workshop-attempt-018",
+    "workshop-attempt-019",
+    "workshop-attempt-020",
+    "workshop-attempt-021",
+    "workshop-attempt-022",
+    "workshop-attempt-023",
+    "workshop-attempt-024",
+    "workshop-attempt-025",
+    "workshop-attempt-026",
+    "workshop-attempt-027",
+    "workshop-attempt-028",
+    "workshop-attempt-029",
+    "workshop-attempt-030",
+    "workshop-clip-0031",
+    "workshop-clip-0032",
+    "workshop-clip-0033",
+    "workshop-clip-0034",
+    "workshop-clip-0035",
+    "workshop-clip-0036",
+    "workshop-clip-0037",
+    "workshop-clip-0038",
+    "workshop-clip-0039",
+    "workshop-clip-0040",
+    "workshop-clip-0041",
+    "workshop-clip-0042",
+    "workshop-clip-0043",
+    "workshop-clip-0044",
+    "workshop-clip-0045",
+    "workshop-clip-0046",
+    "workshop-clip-0047",
+    "workshop-clip-0048",
+    "workshop-clip-0049",
+    "workshop-clip-0050",
+    "workshop-clip-0051",
+    "workshop-clip-0052",
+    "workshop-clip-0053",
+    "workshop-clip-0054",
+    "workshop-clip-0055",
+    "workshop-clip-0056",
+    "workshop-clip-0057",
+    "workshop-clip-0058",
+    "workshop-clip-0059",
+    "workshop-clip-0060",
+    "workshop-clip-0061",
+    "workshop-clip-0062",
+    "workshop-clip-0063",
+    "workshop-clip-0064",
+    "workshop-clip-0065",
+    "workshop-clip-0066",
+    "workshop-clip-0067",
+    "workshop-clip-0068"
+  ],
+  "pre_review_compile_failures": [
+    {
+      "id": "recording-031-episode-0000",
+      "recording": "workshop-clip-0032",
+      "onset_s": 0.18423468875009186,
+      "end_s": 7.370629314717043,
+      "reason": "path outside usable bounds"
+    },
+    {
+      "id": "recording-032-episode-0000",
+      "recording": "workshop-clip-0033",
+      "onset_s": 0.3416665,
+      "end_s": 16.74743422739696,
+      "reason": "path outside usable bounds"
+    },
+    {
+      "id": "recording-033-episode-0001",
+      "recording": "workshop-clip-0034",
+      "onset_s": 5.75754018040715,
+      "end_s": 6.788620288972366,
+      "reason": "path outside usable bounds"
+    },
+    {
+      "id": "recording-034-episode-0000",
+      "recording": "workshop-clip-0035",
+      "onset_s": 0.025,
+      "end_s": 45.30001424797446,
+      "reason": "sequence exceeds the 20 second execution cap"
+    },
+    {
+      "id": "recording-039-episode-0000",
+      "recording": "workshop-clip-0040",
+      "onset_s": 0.07370524215417873,
+      "end_s": 5.778793323636248,
+      "reason": "path outside usable bounds"
+    },
+    {
+      "id": "recording-042-episode-0000",
+      "recording": "workshop-clip-0043",
+      "onset_s": 0.030187993834804992,
+      "end_s": 34.325,
+      "reason": "sequence exceeds the 20 second execution cap"
+    },
+    {
+      "id": "recording-043-episode-0000",
+      "recording": "workshop-clip-0044",
+      "onset_s": 0.08033296312852667,
+      "end_s": 7.2959623536799665,
+      "reason": "moving segment collapses after pixel quantization"
+    },
+    {
+      "id": "recording-045-episode-0000",
+      "recording": "workshop-clip-0046",
+      "onset_s": 0.6946534575116841,
+      "end_s": 8.539357166897961,
+      "reason": "path outside usable bounds"
+    },
+    {
+      "id": "recording-048-episode-0000",
+      "recording": "workshop-clip-0049",
+      "onset_s": 0.033211932092859636,
+      "end_s": 25.038723535449197,
+      "reason": "sequence exceeds the 20 second execution cap"
+    },
+    {
+      "id": "recording-048-episode-0001",
+      "recording": "workshop-clip-0049",
+      "onset_s": 26.137369883899485,
+      "end_s": 29.345100711079134,
+      "reason": "path outside usable bounds"
+    },
+    {
+      "id": "recording-049-episode-0000",
+      "recording": "workshop-clip-0050",
+      "onset_s": 0.0416665,
+      "end_s": 7.34,
+      "reason": "path outside usable bounds"
+    },
+    {
+      "id": "recording-050-episode-0000",
+      "recording": "workshop-clip-0051",
+      "onset_s": 0.0583335,
+      "end_s": 70.57333349999999,
+      "reason": "sequence exceeds the 20 second execution cap"
+    },
+    {
+      "id": "recording-050-episode-0001",
+      "recording": "workshop-clip-0051",
+      "onset_s": 71.60526796023733,
+      "end_s": 84.00347230664431,
+      "reason": "moving segment collapses after pixel quantization"
+    },
+    {
+      "id": "recording-051-episode-0000",
+      "recording": "workshop-clip-0052",
+      "onset_s": 0.20458161914362274,
+      "end_s": 9.654836417270038,
+      "reason": "path outside usable bounds"
+    },
+    {
+      "id": "recording-052-episode-0000",
+      "recording": "workshop-clip-0053",
+      "onset_s": 0.02520999649793653,
+      "end_s": 19.128482571964412,
+      "reason": "path outside usable bounds"
+    },
+    {
+      "id": "recording-053-episode-0001",
+      "recording": "workshop-clip-0054",
+      "onset_s": 8.039074718539885,
+      "end_s": 16.085133375880353,
+      "reason": "path outside usable bounds"
+    },
+    {
+      "id": "recording-054-episode-0003",
+      "recording": "workshop-clip-0055",
+      "onset_s": 31.360397943183457,
+      "end_s": 49.22425633729306,
+      "reason": "path intersects protected controls"
+    },
+    {
+      "id": "recording-055-episode-0001",
+      "recording": "workshop-clip-0056",
+      "onset_s": 7.040332088350345,
+      "end_s": 20.189486087188957,
+      "reason": "no representable raw sequence"
+    },
+    {
+      "id": "recording-056-episode-0000",
+      "recording": "workshop-clip-0057",
+      "onset_s": 0.04325119918556412,
+      "end_s": 5.615348703675007,
+      "reason": "no representable raw sequence"
+    },
+    {
+      "id": "recording-060-episode-0002",
+      "recording": "workshop-clip-0061",
+      "onset_s": 5.093977906499842,
+      "end_s": 28.99235108279818,
+      "reason": "no representable raw sequence"
+    },
+    {
+      "id": "recording-062-episode-0001",
+      "recording": "workshop-clip-0063",
+      "onset_s": 9.828159179771793,
+      "end_s": 30.383333,
+      "reason": "sequence exceeds the 20 second execution cap"
+    },
+    {
+      "id": "recording-065-episode-0000",
+      "recording": "workshop-clip-0066",
+      "onset_s": 0.025,
+      "end_s": 29.44136210273006,
+      "reason": "no representable raw sequence"
+    },
+    {
+      "id": "recording-066-episode-0002",
+      "recording": "workshop-clip-0067",
+      "onset_s": 7.606668103418221,
+      "end_s": 26.554971724573267,
+      "reason": "path outside usable bounds"
+    }
+  ],
+  "original_review_rows_preserved": 30,
+  "sequence_edits": "none; all raw gestures remain intact",
+  "status": "unreviewed predictions; no training or live result",
+  "compile_failure_counts": {
+    "path outside usable bounds": 11,
+    "sequence exceeds the 20 second execution cap": 5,
+    "moving segment collapses after pixel quantization": 2,
+    "path intersects protected controls": 1,
+    "no representable raw sequence": 4
+  },
+  "scene_tests_passed": 117,
+  "later_review_tests_passed": 11,
+  "new_modal_spend_usd": 0
+}

@@ -1,0 +1,11 @@
+{
+  "behavior": "Varial Kickflip",
+  "outcome": "landed",
+  "reviewer": "operator",
+  "confirmation": "Yes it's a varial kickflip. Trash one though.",
+  "quality": "poor",
+  "source_recording": "workshop-attempt-008",
+  "stage": "replay",
+  "provenance": "raw",
+  "note": "Operator behavior verdict takes precedence over the agent's provisional HUD reading of Varial Heelflip."
+}

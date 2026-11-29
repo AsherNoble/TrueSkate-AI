@@ -1,0 +1,48 @@
+{
+  "within_gesture_bimodal": {
+    "ok": true,
+    "reason": "ok",
+    "offset_s": 0.8,
+    "gestures": 8,
+    "observed_gestures": 8,
+    "p90_gesture_residual_ms": 0.0,
+    "observations": 16,
+    "closest_observation_ms": 40.000000000000036
+  },
+  "two_recording_regimes": {
+    "ok": true,
+    "reason": "ok",
+    "offset_s": 0.8,
+    "gestures": 8,
+    "observed_gestures": 15,
+    "p90_gesture_residual_ms": 0.0,
+    "observations": 45
+  },
+  "identical_static_background": {
+    "ok": true,
+    "reason": "ok",
+    "offset_s": 0.8179109693684194,
+    "gestures": 8,
+    "observed_gestures": 8,
+    "p90_gesture_residual_ms": 1.1159961843532071e-10,
+    "observations": 16,
+    "first_two_tips": [
+      {
+        "board_s": 0.180420809940395,
+        "peak": 92.1660598365779,
+        "speed_pt_s": 999.9999999999977,
+        "blur_pt": 5.010327645599719,
+        "decay_pt": 89.0030546566879,
+        "fit_rmse": 0.00186928511897333
+      },
+      {
+        "board_s": 0.180423918322446,
+        "peak": 91.93321721152624,
+        "speed_pt_s": 999.9999999999849,
+        "blur_pt": 5.028132787605157,
+        "decay_pt": 89.19431951920564,
+        "fit_rmse": 0.0018198593813870943
+      }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "experiment": "PICO-PROBE-LINK-20261111",
+  "manifest_sha256": "4264a379d470e7bc144439240c5745bb6eea63304d146b0d2a04f373dacf847b",
+  "attempts": [
+    {
+      "code": "01",
+      "verdict": "L",
+      "note": "3 pushes then a kickflip. the catch was absent but it still managed to land upright."
+    }
+  ]
+}

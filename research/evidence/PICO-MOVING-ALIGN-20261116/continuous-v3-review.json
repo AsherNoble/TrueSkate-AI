@@ -1,0 +1,21 @@
+{
+  "experiment": "TRICK-SPEED-20261015",
+  "selection_sha256": "2e74b8946e8de380ea3009d84febee754a7164b9f130bf90c25d2a30064a371a",
+  "clips": [
+    {
+      "code": "01",
+      "verdict": "K",
+      "reason": "Zero perceptible lag"
+    },
+    {
+      "code": "02",
+      "verdict": "K",
+      "reason": "Zero perceptible lag"
+    },
+    {
+      "code": "03",
+      "verdict": "K",
+      "reason": "Zero perceptible lag"
+    }
+  ]
+}

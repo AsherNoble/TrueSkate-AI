@@ -1,0 +1,103 @@
+{
+  "note": "Training-set diagnostic only, best fitting complete candidate from joint likelihood; no trick labels enter model. Opposite lateral directions in one winning head can be averaged despite joint sequence assignment.",
+  "best_fit_groups": {
+    "1": [
+      {
+        "source": "workshop-attempt-002",
+        "gesture_count": 5,
+        "second_gesture_x_delta": -0.0634,
+        "joint_component_log_probability": -381.05548095703125
+      },
+      {
+        "source": "workshop-attempt-005",
+        "gesture_count": 4,
+        "second_gesture_x_delta": 0.2806,
+        "joint_component_log_probability": -195.37310791015625
+      },
+      {
+        "source": "workshop-attempt-013",
+        "gesture_count": 6,
+        "second_gesture_x_delta": -0.2472,
+        "joint_component_log_probability": -422.1534729003906
+      },
+      {
+        "source": "workshop-attempt-023",
+        "gesture_count": 5,
+        "second_gesture_x_delta": 0.0852,
+        "joint_component_log_probability": -215.25660705566406
+      }
+    ],
+    "7": [
+      {
+        "source": "workshop-attempt-003",
+        "gesture_count": 3,
+        "second_gesture_x_delta": 0.1813,
+        "joint_component_log_probability": -13.945363998413086
+      }
+    ],
+    "5": [
+      {
+        "source": "workshop-attempt-007",
+        "gesture_count": 3,
+        "second_gesture_x_delta": -0.2336,
+        "joint_component_log_probability": -50.95723342895508
+      },
+      {
+        "source": "workshop-attempt-009",
+        "gesture_count": 3,
+        "second_gesture_x_delta": -0.1821,
+        "joint_component_log_probability": -25.02789306640625
+      },
+      {
+        "source": "workshop-attempt-010",
+        "gesture_count": 3,
+        "second_gesture_x_delta": 0.1859,
+        "joint_component_log_probability": -39.30915069580078
+      },
+      {
+        "source": "workshop-attempt-012",
+        "gesture_count": 3,
+        "second_gesture_x_delta": -0.1565,
+        "joint_component_log_probability": 1.963829517364502
+      },
+      {
+        "source": "workshop-attempt-016",
+        "gesture_count": 3,
+        "second_gesture_x_delta": 0.1218,
+        "joint_component_log_probability": 21.09900665283203
+      },
+      {
+        "source": "workshop-attempt-017",
+        "gesture_count": 3,
+        "second_gesture_x_delta": -0.2451,
+        "joint_component_log_probability": -65.83332824707031
+      },
+      {
+        "source": "workshop-attempt-020",
+        "gesture_count": 3,
+        "second_gesture_x_delta": 0.3985,
+        "joint_component_log_probability": -165.92567443847656
+      },
+      {
+        "source": "workshop-attempt-022",
+        "gesture_count": 5,
+        "second_gesture_x_delta": -0.0042,
+        "joint_component_log_probability": -272.7723388671875
+      },
+      {
+        "source": "workshop-attempt-026",
+        "gesture_count": 4,
+        "second_gesture_x_delta": 0.1242,
+        "joint_component_log_probability": -13.57020378112793
+      }
+    ],
+    "3": [
+      {
+        "source": "workshop-attempt-014",
+        "gesture_count": 4,
+        "second_gesture_x_delta": 0.1187,
+        "joint_component_log_probability": -109.61161804199219
+      }
+    ]
+  }
+}

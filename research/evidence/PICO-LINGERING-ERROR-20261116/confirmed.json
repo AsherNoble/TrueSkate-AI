@@ -1,0 +1,23 @@
+{
+  "review_ok": 9,
+  "review_fault": 1,
+  "fault_code": "01",
+  "reviewer_stopped": true,
+  "ring_states_unchanged": true,
+  "frame_times_unchanged": true,
+  "frame40": {
+    "target_along_pt": 169.91305552337542,
+    "halfpeak_edge_along_pt": 85.5,
+    "lead_pt": 84.41305552337542
+  },
+  "investigated_commit": "38221786",
+  "robust_diagnostic_scan": {
+    "after_frame": 1139,
+    "jump_ms": -16.709911200580407,
+    "p90_residual_ms": 2.3082350768532933
+  },
+  "surviving07_path_extent": [
+    0.0,
+    0.0
+  ]
+}

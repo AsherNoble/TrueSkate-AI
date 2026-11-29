@@ -1,0 +1,154 @@
+# Pico UART streaming candidate
+
+**Not ready for phone playback.** The successful replay source and production
+Model2 player are preserved. The operator approved the UART/TinyUSB implementation
+and a bounded all-UP Mac-host bench after the offline block.
+
+The prototype separates observation identity, policy ticks, future admission,
+USB submissions/completions and uncertain phone effect. It does not fix the
+current160ms live compensation by changing a constant.
+
+- `protocol.h` and `control/pico_protocol.py`: matching bounded COBS/CRC32C codecs.
+- `executor.h`: portable C++17 queue, reservations,2ms local zero-order-hold
+  reports, cancellation and explicit last-coordinate lifts; injected USB backend.
+- `receiver.h`: packet→queue binding with bounded byte service, one-credit
+  admission, session/revision checks and explicit source-clock wrap handling.
+- `model2/execution_trace.py`: immutable source/decision metadata and receipt
+  history, with callback age and receipt knowledge cutoffs (not phone image age).
+- `model2/pico_adapter.py`: offline plan validation and explicit2ms quantization.
+- `link_protocol.h` / `control/pico_link_protocol.py`: challenge/clock/ARM and events.
+- `runtime.h` / `control/pico_transport.py`: session gate and causal receipt consumer.
+- `usb_backend.h` / `pico_stream.ino`: single-core UART/TinyUSB adapter and XR guard.
+- `hardware/pico_uart_bridge/`: classic WROVER/WROOM USB-UART bridge, no Bluetooth.
+
+## Wire v1, experimental and unreleased
+
+All integers little-endian. Common header: version:u8,type:u8,session:u64,seq:u32.
+CRC32C covers decoded bytes, initial/final xor0xffffffff, reflected polynomial
+0x82f63b78. COBS framing ends with zero. Max12 knots, each mask:u8 +6 uint16
+coordinates in0..10000. Three fixed contacts: two fingers and labelled spin.
+
+|Type|Payload after common header|Maximum wire bytes|
+|---|---|---:|
+|REPLACE1|source_us:u32,start_tick:u32,expected_revision:u32,count:u8,knots|189|
+|CANCEL2|none|20|
+|ACK3 / STATUS4|device_us:u32,committed_until:u32,stored_until:u32,queue_revision:u32,credit:u8,flags:u8|38|
+|RESERVE5|frozen_tick:u32,expected_revision:u32|28|
+
+Sizes include CRC and COBS/delimiter. Older185-byte scratch proposal omitted the
+reservation revision; it is superseded by189 here. One maximum data+CANCEL is
+209 bytes, fitting an explicitly configured256-byte usable RX ring.20Hz maximum
+REPLACE is3780B/s,32.8% of115200/8N1. This is bandwidth arithmetic, not a latency
+bound for OS/bridge/USB service. The live host must obey one end-to-end credit;
+A successful serial write is not admission. ACK means admission, never phone effect.
+The physical candidate uses2,000,000baud:1,000 submit/completion events/s at80B
+consume80KB/s,40% of8N1 capacity;115200 cannot carry these full receipts.
+SubmitStarted is omitted from wire telemetry; accepted/rejected attempts remain
+explicit, with contiguous transmitted event sequence numbers. Missing events fail
+host context. RX is256 usable bytes, runtime TX16 frames; TX stalls at20ms disarm.
+
+Link types16–23 share framing: HELLO28B, CHALLENGE53B, PING44B, PONG60B,
+ARM44B, ARMED53B, EVENT80B, NEUTRAL45B. A hardware-random boot challenge and host
+nonce gate a monotonically advanced session. ARM requires a fresh ping and an
+actual completed neutral USB report, plus no in-flight transfer/lift obligation.
+Clock exchange yields an offset interval, without assuming symmetric delays.
+This does not calibrate phone/video effect or bound long-term oscillator drift.
+
+## Core contract
+
+Caller supplies monotonic64-bit board microseconds and a pure protected-region
+validator that checks each state/path from the retained predecessor. Null
+validator rejects down states. No interpolation or gesture shortening is added.
+RESERVE freezes timestamps strictly beforeF; F itself is replaceable. Replacements
+check revision, guard, complete bounds/path and source freshness before mutation.
+Live12 states are NEW after lag10, not inclusive of it. Keep the session's policy
+grid origin and calibration version fixed; report every quantization explicitly.
+
+Backend `ready()` and `try_submit(token,Report)` must return in bounded time.
+The core publishes a token/snapshot before submitting because completion can
+preempt submission return. One outstanding transfer; callback only writes a
+fixed mailbox. `complete(token,success,completed_at_us)` preserves callback time;
+omitting time marks completion timestamp unknown. A real adapter must filter
+interface, reportID1 and20-byte transfer length. Known callback time later than
+the service entry time stays in the mailbox until a fresh foreground time reaches
+it; unresolved transfers still time out. A late callback drained after a foreground
+stall also faults, while an on-time timestamped callback drained late stays valid. Normal report payload is19 bytes; reportID is separate.
+
+Busy/fault/expiry cannot resurrect future down states. Lift obligations retain
+last possibly submitted coordinates until resolved; endpoint recovery alone
+does not rearm. Receipts are bounded: telemetry backpressure disarms rather than
+silently losing execution evidence. Cancellation cannot retract an in-flight
+report or guarantee phone lift while USB is unavailable. Configured timing limits
+are offline choices, not measured hardware guarantees.
+
+## Checks and unfinished work
+
+From the worktree root, using the main checkout's `.venv/bin/python`:
+
+```text
+python -m pytest -q tests/test_execution_trace.py tests/test_pico_policy_adapter.py \
+  tests/test_pico_stream_protocol.py tests/test_pico_stream_executor.py \
+  tests/test_pico_stream_receiver.py tests/test_pico_stream_baseline.py
+```
+
+151 prototype/adapter checks pass, including host-compiled C++ with warnings as errors.
+The unchanged successful replay sketch is retained as an offline reference from
+commit48f2a9bfea1dff7d8b2716a8e937a6a094525bb8. All1,342 reports (0–2,682,000us)
+match payload, reportID and submission time, including6 presses and6 last-position
+lifts. This covers its gesture routine, not physical USB timing or reset-button use.
+49 existing capture, touch-safety and Model2 checks also pass.
+
+Combined checks exercise packet fragmentation/budget, CRC/oversize faults, stale
+sessions/revisions, divergent retries, source expiry, credit violation, busy USB,
+cancellation with pending down, source32 wrap and moving immutable frontiers.
+Python receipt history ingests cancellation as a fault: confirmed lifts do not
+repair invalid context. Missing submission receipts and token gaps remain unknown;
+backend non-submissions have their own receipt type. Calibration must cover the
+whole admitted horizon, and queued observations cannot renew source freshness.
+
+The real targets build with Arduino-Pico4.4.4/TinyUSB3.4.2 and Arduino-ESP32 3.3.8.
+Pico FQBN: `rp2040:rp2040:rpipico:usbstack=tinyusb`.
+Bridge FQBN: `esp32:esp32:esp32wrover:DebugLevel=none`.
+No library/core upgrade is needed. The physical edge-lateness cap is provisionally
+500us; this is a bench choice, not a measured game tolerance. No catch-up bursts.
+
+## Wiring and bounded Mac-host bench
+
+Unplug BOTH boards before wiring. Classic WROVER IO25(TX)→Pico GP1(RX,pin2),
+IO26(RX)←Pico GP0(TX,pin1), GND↔Pico GND(pin3). No3V3/5V/VBUS/VSYS wire:
+each board is USB powered. Pico pin1 is upper-left with USB at top, component
+side facing you. GPIO16/17 are not used. Both USB cables go to the rig hub for
+this bench; the Pico must stay off the phone. Preserve full flash readbacks before
+replacing either board; restoring retained BLE/replay builds is a separate option.
+
+Isolated staged driver, using the rig's existing environment plus staged pyserial3.5 and `PYTHONPATH=src:vendor`:
+
+```text
+python bench_pico_stream.py --port "$PICO_BRIDGE_PORT"
+python bench_pico_stream.py --port "$PICO_BRIDGE_PORT" --all-up
+```
+
+Each invocation is bounded to5s (+1s ESP32 startup wait), never flashes, and sends
+no down contacts. All-UP arms5 neutral knots and cancels after75ms; future knots
+prevent an accidental queue underrun before cancellation. No recording/services.
+Clock-only first; if that fails, inspect the link rather than attempting motion.
+ACK flags: bit0 rejected/error status, bit1 disarmed, bit2 in flight, bit3 lift due.
+
+Still required: physical2Mbaud reliability and sustained receipt/service checks,
+route-specific video/effect calibration, clock-drift allowance and controlled phone
+coexistence. Model2 live integration remains held. See the adapter experiment
+record for actual bench results; builds/offline tests alone are not hardware proof.
+
+Actual Mac-host bench: backups and both uploads verified; wiring is bidirectional.
+Clock-only intervals9.884–18.022ms; the unchanged10ms gate is intermittent. A fresh
+qualifying sample armed the all-UP test, which stopped on received-frame corruption.
+Disarmed bursts reproducibly lose16B reply tails. Lowering ESP UART2 interrupt
+threshold did not fix it; USB-only echo passed8/8, UART error callbacks reported0.
+Normal bridge is restored; Pico remains unarmed on Mac. Do not attach to phone for
+playback yet. [Bench record](../../research/experiments/PICO-STREAM-ADAPTER-20261105.md).
+
+Checked boundary follow-up: all33 Pico responses reach ESP intact. Local UART0
+TX readback matches all1973B, but Mac gets1129B at2M/1829B at1M;115200 is exact.
+This isolates the current fault to the CH340/AppleUSBCHCOM USB host path, not
+Pico response encoding.115200 cannot carry80KB/s full receipts without exact
+batching. No driver change installed. See [boundary result](../../research/experiments/PICO-BOUNDARY-COUNTS-20261105.md).

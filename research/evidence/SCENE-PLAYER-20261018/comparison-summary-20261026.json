@@ -1,0 +1,96 @@
+{
+  "experiment": "SCENE-PLAYER-20261018",
+  "date": "2026-10-26",
+  "code_revision": "1ad8fd09",
+  "question": "Does candidate7 fail before or after learning?",
+  "offline": {
+    "episode": "workshop-clip-0042-plan-00004",
+    "training_delay_ms": 321,
+    "generated_delay_ms": 136,
+    "training_gestures": 12,
+    "generated_gestures": 12,
+    "max_point_error": 0.007484378725525283,
+    "max_onset_error_ms": 70,
+    "max_waypoint_time_error_ms": 26
+  },
+  "verification": {
+    "focused_tests_passed": 82,
+    "archive_check": "passed",
+    "public_safety_check": "passed"
+  },
+  "decision": "Both complete plans fail equivalently from independent resets. Learned changes are not needed to explain this failure; transfer of the target from this scene remains unproven.",
+  "recommendation": "Use the already demonstrated working kickflip as the next control before modifying Model2 or training again.",
+  "limitations": "Both replay arms use independent resets; these do not recreate the original human scene. Saved model output replay remains diagnostic, not a new live generation success.",
+  "evidence": "SCENE-PLAYER-20261018/comparison-20261026/INDEX.md on laptop and rig",
+  "offline_health_scope_check": {
+    "fresh_observation_accepted": true,
+    "prior_gap_latch_still_rejects": true,
+    "actual_failed_trial_gap_time_known": false
+  },
+  "initial_technical_failure": {
+    "approved_s": 240,
+    "charged_s": 93.396479836,
+    "maximum_recordings": 2,
+    "recordings_started": 1,
+    "training_target_gesture_requests": 0,
+    "generated_output_replay_attempted": false,
+    "stage": "replay",
+    "result": "technical_failure",
+    "error": "live stream interrupted",
+    "input_age_at_acceptance_ms": 51.179156,
+    "initial_delay_ms": 321,
+    "calibration_accepted": false,
+    "operator_outcome_requested": false,
+    "landed_claim": false,
+    "both_wdas_healthy": true,
+    "recorders_idle": true,
+    "temporary_appium_stopped": true
+  },
+  "initial_code_revision": "d8a5db17",
+  "rig": {
+    "approved_s": 240,
+    "charged_s": 186.383594987,
+    "recordings_started": 2,
+    "paired_recording_executed": true,
+    "gesture_requests": 24,
+    "arms": [
+      {
+        "kind": "training_target",
+        "gesture_requests": 12,
+        "delay_ms": 321,
+        "input_age_ms": 52.47545,
+        "unplanned_lateness_ms": 35.12562
+      },
+      {
+        "kind": "saved_generated_output",
+        "gesture_requests": 12,
+        "delay_ms": 136,
+        "input_age_ms": 55.085681,
+        "unplanned_lateness_ms": 38.683965
+      }
+    ],
+    "independent_resets": 2,
+    "calibration_accepted": true,
+    "calibration_middle_error_ms": -0.815176841,
+    "decoded_frames": 3565,
+    "operator_outcomes_pending": 0,
+    "stage": "replay",
+    "new_generation_success_claim": false,
+    "both_wdas_healthy": true,
+    "temporary_appium_stopped": true,
+    "outcomes": [
+      {
+        "kind": "training_target",
+        "behavior": "kickflip",
+        "outcome": "failed",
+        "description": "Training target: half a kickflip, landed upside down; a couple of unsuccessful flicks and pops afterward."
+      },
+      {
+        "kind": "saved_generated_output",
+        "behavior": "kickflip",
+        "outcome": "failed",
+        "description": "Saved generated plan: equivalent failed half-kickflip/upside-down landing and unsuccessful flicks/pops; operator notes the clips were not visually identical."
+      }
+    ]
+  }
+}

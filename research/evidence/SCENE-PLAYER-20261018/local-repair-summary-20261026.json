@@ -1,0 +1,35 @@
+{
+  "experiment": "SCENE-PLAYER-20261018",
+  "method": "restore training-only head4; freeze encoder/other bodies; train head4+mixture with anchor penalty",
+  "training_examples": 254,
+  "validation_examples": 61,
+  "labels_and_splits_unchanged": true,
+  "schema": "scene_local_repair_v1",
+  "parent_validation_joint_nll": 555.62353515625,
+  "selected_epoch": 0,
+  "validation_joint_nll": 594.8963623046875,
+  "epochs": 10,
+  "frozen_candidates_exact": {
+    "0": true,
+    "1": true,
+    "2": true,
+    "3": true,
+    "5": true,
+    "6": true,
+    "7": true
+  },
+  "anchor": {
+    "structure_matches": true,
+    "valid": true,
+    "max_point_error": 4.481236403405409e-08,
+    "max_timing_error_ms": 0,
+    "holds_preserved": true,
+    "preserved": true
+  },
+  "valid_candidates": 2520,
+  "total_candidates": 2520,
+  "invalid": [],
+  "elapsed_s": 16.687320875003934,
+  "cloud_spend_usd": 0,
+  "admitted": true
+}

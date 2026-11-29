@@ -1,0 +1,9 @@
+{
+  "behavior": "Hard Flip",
+  "outcome": "landed",
+  "reviewer": "operator",
+  "confirmation": "Yes that's a hard flip.",
+  "source_recording": "workshop-attempt-019",
+  "stage": "replay",
+  "provenance": "raw"
+}

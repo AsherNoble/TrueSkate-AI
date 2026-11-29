@@ -1,0 +1,16 @@
+{
+  "date": "2026-10-26",
+  "operator_reported_review_progress": {
+    "viewed": 62,
+    "total": 95,
+    "level": "broad visual screening, not fine gesture verification"
+  },
+  "decision": "include remaining unchecked raw labels in training",
+  "scope": "current source recordings; no automatic approval for later additions",
+  "review_fields_preserved": true,
+  "training_reviewer_for_unfinished_rows": "unchecked",
+  "automatic_validity_checks": "unchanged",
+  "explicit_bad_verdicts": "preserved",
+  "scene_tests_passed": 140,
+  "new_cloud_or_rig_activity": false
+}

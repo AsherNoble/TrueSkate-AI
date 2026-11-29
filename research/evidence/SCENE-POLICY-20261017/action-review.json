@@ -1,0 +1,280 @@
+{
+  "schema": "scene_review_v1",
+  "episodes": [
+    {
+      "id": "recording-000-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-001-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-002-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-003-episode-0000",
+      "behavior": "",
+      "verdict": "incomplete",
+      "boundaries_checked": false,
+      "reason": "Let's skip this one",
+      "correction": null
+    },
+    {
+      "id": "recording-004-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-005-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-006-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-007-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-008-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-009-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-010-episode-0000",
+      "behavior": "",
+      "verdict": "incomplete",
+      "boundaries_checked": false,
+      "reason": "Let's skip this one too.\n\nNote: when I say \"let's skip this\" I mean let's exclude this clip from the experiment because i've just now realised it's flawed. The model did a decent job, though it's label is incorrect.",
+      "correction": null
+    },
+    {
+      "id": "recording-011-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-012-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-013-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-014-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-015-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-016-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-017-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-018-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-019-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-020-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-021-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-022-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-023-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-024-episode-0000",
+      "behavior": "",
+      "verdict": "incorrect",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-025-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-026-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-027-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-028-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    },
+    {
+      "id": "recording-029-episode-0000",
+      "behavior": "",
+      "verdict": "usable",
+      "boundaries_checked": false,
+      "reason": "",
+      "correction": null
+    }
+  ],
+  "boundary_export_exception": {
+    "reason": "Operator explicitly requested boundary requirement waived for this export only.",
+    "unchecked_episode_ids": [
+      "recording-000-episode-0000",
+      "recording-001-episode-0000",
+      "recording-002-episode-0000",
+      "recording-003-episode-0000",
+      "recording-004-episode-0000",
+      "recording-005-episode-0000",
+      "recording-006-episode-0000",
+      "recording-007-episode-0000",
+      "recording-008-episode-0000",
+      "recording-009-episode-0000",
+      "recording-010-episode-0000",
+      "recording-011-episode-0000",
+      "recording-012-episode-0000",
+      "recording-013-episode-0000",
+      "recording-014-episode-0000",
+      "recording-015-episode-0000",
+      "recording-016-episode-0000",
+      "recording-017-episode-0000",
+      "recording-018-episode-0000",
+      "recording-019-episode-0000",
+      "recording-020-episode-0000",
+      "recording-021-episode-0000",
+      "recording-022-episode-0000",
+      "recording-023-episode-0000",
+      "recording-024-episode-0000",
+      "recording-025-episode-0000",
+      "recording-026-episode-0000",
+      "recording-027-episode-0000",
+      "recording-028-episode-0000",
+      "recording-029-episode-0000"
+    ]
+  }
+}

@@ -47,7 +47,8 @@ class TrickModel(CurvedModel):
         dt = torch.cat([torch.zeros_like(times[:, :1]), times[:, 1:]-times[:, :-1]], dim=1)
         context = torch.cat([features.mean((3, 4)), features.amax((3, 4)), times[:, None], dt[:, None]], dim=1)
         signals = self.signals(context)
-        return dict(xy=xy, heatmap=heatmap, **{name: signals[:, i] for i, name in enumerate(SIGNALS)})
+        extra = dict(endpoints=self.endpoints(context).transpose(1,2).sigmoid()) if hasattr(self,'endpoints') else {}
+        return dict(xy=xy, heatmap=heatmap, **extra, **{name: signals[:, i] for i, name in enumerate(SIGNALS)})
 
 
 def loss_function(pred, batch):
@@ -56,6 +57,8 @@ def loss_function(pred, batch):
     contact = F.binary_cross_entropy_with_logits(pred["contact"], batch["contact"])
     weight = torch.tensor(EVENT_POS_WEIGHT, device=mask.device)
     events = sum(F.binary_cross_entropy_with_logits(pred[k], batch[k], pos_weight=weight) for k in ("down", "up"))
+    if not mask.any():
+        return contact + events
     position = F.smooth_l1_loss(pred["xy"][mask]/.03, batch["xy"][mask]/.03)
     h, w = pred["heatmap"].shape[-2:]
     x = torch.linspace(0, 1, w, device=mask.device)
@@ -64,4 +67,17 @@ def loss_function(pred, batch):
     squared = (x-target[..., 0, None, None]).square()+(y[:, None]-target[..., 1, None, None]).square()
     heat_target = (-squared/(2*.035**2)).flatten(2).softmax(-1)
     heat_ce = -(heat_target*pred["heatmap"].flatten(2).log_softmax(-1)).sum(-1)[mask].mean()
-    return contact+events+position+.1*heat_ce
+    endpoint_loss = 0.
+    if 'endpoints' in pred:
+        mask = batch['endpoint_mask'].repeat_interleave(2,dim=-1)
+        if mask.any():
+            endpoint_loss = F.smooth_l1_loss(pred['endpoints'][mask]/.03,batch['endpoints'][mask]/.03)
+    return contact+events+position+.1*heat_ce+endpoint_loss
+
+
+class PicoModel(TrickModel):
+    """Versioned Pico endpoint head; historical TrickModel weights stay unchanged."""
+    def __init__(self, base_channels=16):
+        super().__init__(base_channels)
+        self.endpoints = nn.Sequential(nn.Conv1d(8*base_channels+2,4*base_channels,5,padding=2),
+                                       nn.SiLU(),nn.Conv1d(4*base_channels,4,1))

@@ -1,0 +1,82 @@
+{
+  "experiment": "TRICK-SPEED-20261015",
+  "selection_sha256": "da4a5316c41463098a30194908fca711a3bec60bd33c878997e70dfa0d46cae0",
+  "clips": [
+    {
+      "code": "01",
+      "verdict": "K",
+      "reason": "Position reset"
+    },
+    {
+      "code": "02",
+      "verdict": "U",
+      "reason": "First gesture, ring appears on 2nd frame that the trace is visible. 2nd appears on first frame that the trace is visible. Regarding the 2nd, once again the ring is very delayed."
+    },
+    {
+      "code": "03",
+      "verdict": "K",
+      "reason": "All three looked perfect."
+    },
+    {
+      "code": "04",
+      "verdict": "K",
+      "reason": "Good"
+    },
+    {
+      "code": "05",
+      "verdict": "F",
+      "reason": "Another gesture is visible at the start but the whole path has already completed and it is fading. It is correctly not included in the labels.\n\nRing lags tip of trace in both labeled gestures."
+    },
+    {
+      "code": "06",
+      "verdict": "F",
+      "reason": "Tip lags tip of trace in both"
+    },
+    {
+      "code": "07",
+      "verdict": "F",
+      "reason": "The rings matched the tips of the trace right up until the last segment of the 2nd one, where the ring becomes delayed relative to the trace tip."
+    },
+    {
+      "code": "08",
+      "verdict": "F",
+      "reason": "First two have the ring lag a discernible amount. Third also looks a bit lagged."
+    },
+    {
+      "code": "09",
+      "verdict": "K",
+      "reason": "Position reset"
+    },
+    {
+      "code": "10",
+      "verdict": "F",
+      "reason": "Ring lags gesture in all 3, especially fast segments."
+    },
+    {
+      "code": "11",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "12",
+      "verdict": "F",
+      "reason": "Ring lags gesture a small amount."
+    },
+    {
+      "code": "13",
+      "verdict": "F",
+      "reason": "Ring lags a decent amount - especially in fast segments - in all three. The common theme (which I've observed previously even with WDA) is that the amount of lag varies. I guess that makes sense though if it's proportional to time and distance covered per time increases with faster segments."
+    },
+    {
+      "code": "14",
+      "verdict": "F",
+      "reason": "ring lags"
+    },
+    {
+      "code": "15",
+      "verdict": "F",
+      "reason": "ring lags. Not as much as some of the others though."
+    }
+  ],
+  "partial": true
+}

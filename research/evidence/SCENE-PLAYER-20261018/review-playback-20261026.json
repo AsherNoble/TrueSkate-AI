@@ -1,0 +1,51 @@
+{
+  "status": "isolated browser verification; user playback still to confirm",
+  "source": "workshop-clip-0051",
+  "source_duration_s": 85.161667,
+  "scene_tests_passed": 128,
+  "cases": [
+    {
+      "case": 1,
+      "startup_seconds": 1.5685215840348974,
+      "played_to_s": 72.075719,
+      "wall_seconds": 73.63185804209206,
+      "presented_frames": 4310,
+      "gaps_over_250ms": 0,
+      "dropped_frames_total": 11
+    },
+    {
+      "case": 2,
+      "startup_seconds": 0.324125292012468,
+      "played_to_s": 4.890284,
+      "wall_seconds": 5.151276167016476,
+      "presented_frames": 294,
+      "gaps_over_250ms": 0,
+      "dropped_frames_total": 11
+    },
+    {
+      "case": 3,
+      "startup_seconds": 0.15796504204627126,
+      "played_to_s": 5.058562,
+      "wall_seconds": 5.138681209064089,
+      "presented_frames": 305,
+      "gaps_over_250ms": 0,
+      "dropped_frames_total": 11
+    }
+  ],
+  "late_paused_frame_seconds": 0.7019637909252197,
+  "native_seek": {
+    "source": "workshop-clip-0051",
+    "frame": 3600,
+    "timestamp_s": 60.015,
+    "fast_seconds": 0.3538804160198197,
+    "canonical_seconds": 6.666635749978013,
+    "pixels_equal": true,
+    "shape": [
+      1624,
+      750,
+      3
+    ]
+  },
+  "label_or_model_changes": false,
+  "new_modal_spend_usd": 0
+}

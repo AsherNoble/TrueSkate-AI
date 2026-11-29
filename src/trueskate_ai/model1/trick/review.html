@@ -301,14 +301,16 @@ function draw(){
  const s=sample(),t=s.frame_times_s[frame],rings=$('rings').children;
  let active=-1;
  s.strokes.forEach((st,k)=>{
-  const p=point(st,t,s.clock_rate),ring=rings[k];if(!ring)return;
+  const supported=s.frame_valid?.[frame]!==false;
+  const state=supported?s.frame_states?.[frame]:[0,0,0];
+  const p=state?(state[0]&&t>=st.onset_s&&t<st.release_s?state.slice(1):null):point(st,t,s.clock_rate),ring=rings[k];if(!ring)return;
   if(p){active=k;ring.setAttribute('cx',p[0]*W);ring.setAttribute('cy',p[1]*H)}
   ring.setAttribute('visibility',p&&ui.rings?'visible':'hidden');
  });
- $('paths').style.display=ui.paths?'':'none';
+ $('paths').style.display=ui.paths&&s.frame_valid?.[frame]!==false?'':'none';
  for(const [k,b] of [...document.querySelectorAll('.touch')].entries())b.classList.toggle('here',k===active);
  $('frameNo').textContent=frame;$('pts').textContent=t.toFixed(6);
- $('dt').textContent=frame?`Δ ${((t-s.frame_times_s[frame-1])*1000).toFixed(2)} ms`:'';
+ $('dt').textContent=s.frame_valid?.[frame]===false?'UNSUPPORTED TIMING':frame?`Δ ${((t-s.frame_times_s[frame-1])*1000).toFixed(2)} ms`:'';
  $('playhead').style.left=(100*(frame+.5)/FRAMES)+'%';$('timeline').setAttribute('aria-valuenow',frame);
 }
 function drawGrid(){
@@ -349,7 +351,7 @@ function renderPanel(){
  $('title').textContent=`${s.recording} · run ${s.run}`;
  const n=s.strokes.length;
  $('chips').replaceChildren(...[s.run_kind==='kickflip_shaped'?'Kickflip-shaped':s.run_kind==='mixed'?'Mixed':s.run_kind,
-  `${n} gesture${n===1?'':'s'}`,s.park,s.device].filter(Boolean).map(text=>{const c=document.createElement('span');c.className='chip';c.textContent=text;return c}));
+  `${n} gesture${n===1?'':'s'}`,s.park,s.device,s.quality_status].filter(Boolean).map(text=>{const c=document.createElement('span');c.className='chip';c.textContent=text;return c}));
  $('touches').replaceChildren(...s.strokes.map((st,k)=>{
   const b=document.createElement('button');b.className='touch';
   const name=document.createElement('span');const dot=document.createElement('span');dot.className='dot';
@@ -439,27 +441,28 @@ function setVerdict(value){
 // agent running it where the report is. A download remains the fallback when the server is gone.
 async function exportReview(){
  const missing=manifest.samples.map((_,i)=>i).filter(i=>!complete(i));
- if(missing.length){toast(`${missing.length} clip${missing.length===1?' is':'s are'} incomplete. Showing clip ${sample(missing[0]).code}.`);if(missing[0]!==current)openClip(missing[0]);else saveAndNext();return}
- const report={experiment:manifest.experiment,selection_sha256:manifest.sha256,clips:manifest.samples.map(s=>{
+ const reviewed=manifest.samples.filter((_,i)=>complete(i));
+ if(!reviewed.length){toast('No completed reviews to export.');return}
+ const report={experiment:manifest.experiment,selection_sha256:manifest.sha256,clips:reviewed.map(s=>{
   const r=rows[s.code];return {code:s.code,verdict:r.verdict,reason:r.reason.trim()}})};
  $('export').disabled=true;
  let reply=null;
- try{reply=await fetch('/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(report)})}catch{}
+ try{reply=await fetch(missing.length?'/export-partial':'/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(report)})}catch{}
  if(reply?.ok){
   const {path}=await reply.json();stop();
   $('export').textContent='Exported ✓';
-  toast(`Saved to ${path}. Claude has been told; you can close this tab.`,600000);
+  toast(`Saved to ${path}. The review has been saved; you can close this tab.`,600000);
   return;
  }
  $('export').disabled=false;
  if(reply?.status===400){
   const {error}=await reply.json().catch(()=>({error:'unreadable reply'}));
-  toast(`The server refused the review: ${error}. Tell Claude.`,15000);return;
+  toast(`The server refused the review: ${error}. Tell your agent.`,15000);return;
  }
  const name='trick-speed-spot-check-'+manifest.sha256.slice(0,12)+'.json';
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
  a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
- toast(`The review server is gone, so ${name} was downloaded instead. Send Claude its path (usually ~/Downloads/${name}).`,15000);
+ toast(`The review server is gone, so ${name} was downloaded instead. Send your agent its path (usually ~/Downloads/${name}).`,15000);
 }
 let toastTimer;
 function toast(text,ms=4500){const t=$('toast');t.textContent=text;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),ms)}
