@@ -181,3 +181,36 @@ def test_idle_allowance_still_requires_independent_scenery_and_blocks_other_over
         shot=tmp_path/(name+'.png');Image.fromarray(b).save(shot)
         with pytest.raises(ValueError,match='menu or editor'):
             verify_gameplay(shot,allow_idle_navigation=True)
+
+
+@pytest.mark.parametrize('park',[q.PARKS_TO_QUALIFY[0],q.PARKS_TO_QUALIFY[1]])
+@pytest.mark.parametrize('outcome',['success','wrong-scenery','overlay'])
+def test_diagnostic_same_park_reset_fallback_has_one_guarded_alternate(tmp_path,monkeypatch,park,outcome):
+    alternate=q.PARKS[0] if park==q.PARKS[1] else q.PARKS[1]
+    selector,actions=mock_selector(tmp_path,park)
+    current=[park]
+    selector.current=lambda:dict(park=current[0])
+    def select(kind,target):
+        actions.append((kind,target));current[0]=target
+        return dict(kind=kind,target=target,gameplay=selector.shot('alternate-gameplay'))
+    selector.select=select
+    def gameplay(path,**kw):
+        if outcome=='overlay' and path.name=='diagnostic-before-park-detour.png':
+            raise ValueError('replay overlay')
+    monkeypatch.setattr(q,'verify_gameplay',gameplay)
+    def scene(path,reference,**kw):
+        assert reference==Path('independent original reference')
+        if outcome!='success' or ('park',alternate) not in actions:
+            raise ValueError('wrong scenery')
+        return {'reference_sha256':'same exact reference'}
+    monkeypatch.setattr(q,'verify_workshop',scene)
+    if outcome=='success':
+        result=q.select_start(selector,park,Path('independent original reference'))
+        assert result['park_detour']['target']==alternate and result['selection']['target']==park
+        assert result['scene']['reference_sha256']=='same exact reference'
+    else:
+        with pytest.raises(ValueError,match='one alternate|replay overlay'):
+            q.select_start(selector,park,Path('independent original reference'))
+    expected=[[['tap',207,50]]]
+    if outcome!='overlay':expected.extend([('park',alternate),('park',park)])
+    assert actions==expected

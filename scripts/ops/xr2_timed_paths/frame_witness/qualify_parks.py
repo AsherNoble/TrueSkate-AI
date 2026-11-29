@@ -43,7 +43,7 @@ def read_references(path, parks):
 
 
 def select_start(selector, park, reference):
-    """Qualified fixed route; permit one reset only from known gameplay."""
+    """One guarded reset, then at most one deterministic alternate park reload."""
     if park not in PARKS_TO_QUALIFY:
         raise ValueError('unknown park for fixed cadence diagnostic')
     if selector.current()['park']!=park:
@@ -72,9 +72,26 @@ def select_start(selector, park, reference):
             proof=checked('diagnostic-start-after-reset')
             if proof is not None:
                 break
+    detour=None
     if proof is None:
-        raise ValueError('fixed park start failed independent scenery check: '+park)
-    return dict(selection=selected,scene=proof)
+        # Same-park selection/reset can retain a moved board if no session
+        # marker exists. Reload by the same qualified alternate route as the
+        # collector, never by changing the target reference or retrying motion.
+        guard=selector.shot('diagnostic-before-park-detour')
+        verify_gameplay(selector.out.parent/guard['path'],**idle)
+        alternate=PARKS[0] if park==PARKS[1] else PARKS[1]
+        detour=selector.select('park',alternate)
+        verify_gameplay(selector.out.parent/detour['gameplay']['path'],**idle)
+        selected=selector.select('park',park)
+        proof=checked('diagnostic-start-after-detour',guard=True)
+        for _ in range(5):
+            if proof is not None:
+                break
+            selector.sleep(.5)
+            proof=checked('diagnostic-start-after-detour')
+    if proof is None:
+        raise ValueError('fixed park start failed independent scenery check after one alternate park detour: '+park)
+    return dict(selection=selected,scene=proof,**({'park_detour':detour} if detour is not None else {}))
 
 
 def observe_and_probe(args,rsd,event):
