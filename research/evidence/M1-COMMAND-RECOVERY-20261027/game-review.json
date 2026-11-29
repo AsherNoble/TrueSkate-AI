@@ -1,0 +1,46 @@
+{
+  "experiment": "M1-COMMAND-RECOVERY-20261027",
+  "selection_sha256": "de35800487607589b775fb10f80b1f088e4ed771bb09873c4d5e4c55d09dc360",
+  "clips": [
+    {
+      "code": "01",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "02",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "03",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "04",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "05",
+      "verdict": "F",
+      "reason": "The gesture trail does not reach the total length of the full commanded path line"
+    },
+    {
+      "code": "06",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "07",
+      "verdict": "F",
+      "reason": "Trace does not appear to travel the full path length"
+    },
+    {
+      "code": "08",
+      "verdict": "K",
+      "reason": ""
+    }
+  ]
+}

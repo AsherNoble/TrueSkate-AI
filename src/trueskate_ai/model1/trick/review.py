@@ -124,16 +124,20 @@ def save_report(root, exported, *, partial=False) -> Path:
 
 
 def serve(root, *, count: int = DEFAULT_COUNT, reselect: bool = False, port: int = 8766,
-          open_browser=False, prepared=None) -> Path | None:
+          open_browser=False, prepared=None, review_data=None) -> Path | None:
     """Serve the spot check until it is exported (returns the saved report), imported, or SIGINT/SIGTERM."""
     root = Path(root).resolve()
     done = root/"review"/"verdicts.json"
     if done.exists():
         raise ValueError("verdicts already recorded for this pick; the summary shows them")
-    if prepared is None:
-        manifest, folders = review_manifest(root, count=count, reselect=reselect)
-    else:
+    if prepared is not None:
+        if review_data is not None:
+            raise ValueError("supply one review input")
         manifest, batch_cache = prepared
+    elif review_data is not None:
+        manifest, folders = review_data
+    else:
+        manifest, folders = review_manifest(root, count=count, reselect=reselect)
     page = Path(__file__).with_name("review.html").read_bytes()
     body = json.dumps(manifest).encode()
     saved = []

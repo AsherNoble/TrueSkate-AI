@@ -92,15 +92,24 @@ def targets(meta: dict) -> dict:
     times = np.asarray(meta["frame_times_s"], dtype=float)
     contact, down, up = (np.zeros(FRAME_COUNT) for _ in range(3))
     xy = np.zeros((FRAME_COUNT, 2))
+    endpoints = {name: np.zeros_like(xy) for name in ("down", "up")}
+    nearest_event = {name: np.full(FRAME_COUNT, np.inf) for name in endpoints}
     for gesture, row in zip(gestures, meta["strokes"]):
         a, b = nearest(times, row["onset_s"]), nearest(times, row["release_s"])
         contact[a:b+1] = 1
         xy[a:b+1] = gesture.positions(times[a:b+1] - row["onset_s"], rate=meta["clock_rate"])
+        for name, when, point in (("down", row["onset_s"], gesture.command_points()[0]),
+                                   ("up", row["release_s"], gesture.command_points()[-1])):
+            distance = np.abs(times-when)
+            chosen = distance < nearest_event[name]
+            endpoints[name][chosen] = point
+            nearest_event[name][chosen] = distance[chosen]
         down = np.maximum(down, np.exp(-.5*((times - row["onset_s"])/EVENT_SIGMA_S)**2))
         up = np.maximum(up, np.exp(-.5*((times - row["release_s"])/EVENT_SIGMA_S)**2))
     return dict(times=times.astype(np.float32), contact=contact.astype(np.float32), down=down.astype(np.float32),
                 up=up.astype(np.float32), xy=xy.astype(np.float32), mask=contact.astype(bool),
-                count=np.int64(len(gestures)))
+                count=np.int64(len(gestures)),
+                **{name+"_xy": value.astype(np.float32) for name, value in endpoints.items()})
 
 
 def read_frames(video: Path, width: int = IMAGE_WIDTH, height: int = IMAGE_HEIGHT) -> np.ndarray:
@@ -178,7 +187,9 @@ def verify_manifest(manifest: dict) -> dict:
         if row["id"] in ids or row["split"] not in SPLITS:
             raise ValueError("duplicate sample or unknown split")
         ids.add(row["id"])
-        for key in (("run", row["run"]), ("recording", row["root"], row["recording"])):
+        keys = [("recording", row["root"], row["recording"])]
+        keys.append(("command", row["realization_id"]) if row.get("campaign") else ("run", row["run"]))
+        for key in keys:
             if splits.setdefault(key, row["split"]) != row["split"]:
                 raise ValueError("a seeded run or recording leaks across splits")
     return manifest
@@ -247,10 +258,12 @@ def load_bundle(bundle: Path) -> tuple[dict, dict]:
 class TrickDataset(Dataset):
     """One split of a bundle, held in memory as uint8 frames with precomputed targets."""
 
-    def __init__(self, bundle: Path, split: str, *, limit=None):
+    def __init__(self, bundle: Path, split: str, *, limit=None, campaign_only=False):
         bundle = Path(bundle)
         index, self.manifest = load_bundle(bundle)
         self.rows = [r for r in self.manifest["samples"] if r["split"] == split]
+        if campaign_only:
+            self.rows = [r for r in self.rows if r.get("campaign") is True]
         if limit is not None:
             if limit < 1:
                 raise ValueError("positive limit required")

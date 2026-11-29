@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent Watch</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4f4f6;--panel:#fff;--fg:#17171c;--muted:#6b6b76;--line:#e3e3e8;--accent:#e8590c;--accent-fg:#fff;--ok:#2b8a3e;--bad:#c92a2a;--field:#fafafb;--shadow:0 1px 2px rgba(0,0,0,.06),0 8px 24px rgba(0,0,0,.06)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f0f12;--panel:#18181d;--fg:#ececf1;--muted:#9a9aa6;--line:#2a2a31;--accent:#ff7a2e;--accent-fg:#111;--ok:#5fd07a;--bad:#ff6b6b;--field:#111115;--shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35)}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 Inter,system-ui,sans-serif;height:100vh;display:grid;place-items:center;padding:20px}
+main{display:flex;gap:24px;height:100%;max-height:900px}
+.phone{position:relative;height:100%;aspect-ratio:414/896;border-radius:28px;overflow:hidden;background:#000;box-shadow:var(--shadow);outline:6px solid var(--panel)}
+.phone img{width:100%;height:100%;object-fit:contain;display:block}
+#live{position:absolute;top:12px;left:12px;background:rgba(0,0,0,.6);color:#fff;font-size:11px;font-weight:600;padding:3px 8px;border-radius:99px;display:flex;align-items:center;gap:6px}
+#live i{width:7px;height:7px;border-radius:50%;background:var(--bad);animation:pulse 1.2s infinite}
+#live.off i{animation:none;background:#888}
+@keyframes pulse{50%{opacity:.3}}
+aside{width:360px;display:flex;flex-direction:column;gap:14px;min-height:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow)}
+h1{font-size:16px;font-weight:600;margin:0 0 2px}
+.meta{color:var(--muted);font-size:12px}
+textarea{width:100%;height:90px;resize:vertical;background:var(--field);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit}
+textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+button{font:inherit;font-weight:500;padding:9px 14px;border-radius:9px;border:0;background:var(--accent);color:var(--accent-fg);cursor:pointer;margin-top:10px;width:100%}
+kbd{font:11px ui-monospace,monospace;opacity:.7;margin-left:6px}
+.log{flex:1;min-height:0;display:flex;flex-direction:column}
+ul{list-style:none;margin:0;padding:0;overflow:auto;font-size:12.5px}
+li{padding:7px 0;border-top:1px solid var(--line);display:flex;gap:10px}
+li:first-child{border-top:0}
+li time{color:var(--muted);font-variant-numeric:tabular-nums;flex:none}
+li.tip{color:var(--accent)}
+#sent{font-size:12px;color:var(--ok);min-height:16px;margin-top:6px}
+</style></head><body>
+<main>
+  <div class="phone"><img id="view" alt="Live phone view"><div id="live" class="off"><i></i><span>Connecting</span></div></div>
+  <aside>
+    <div class="card"><h1>Agent watch</h1><div class="meta">Live view of what Claude is doing. Send a tip any time — it arrives immediately.</div></div>
+    <div class="card">
+      <textarea id="tip" placeholder="e.g. Macba is under the Real tab, or tap the X top-left"></textarea>
+      <button id="send">Send tip<kbd>⌘↵</kbd></button>
+      <div id="sent"></div>
+    </div>
+    <div class="card log"><div class="meta" style="margin-bottom:6px">Claude's actions</div><ul id="log"></ul></div>
+  </aside>
+</main>
+<script>
+const $=id=>document.getElementById(id),view=$('view'),live=$('live');
+function connect(){view.src='/stream?t='+Date.now()}
+view.onload=()=>{live.className='';live.lastChild.textContent='Live'};
+view.onerror=()=>{live.className='off';live.lastChild.textContent='Reconnecting';setTimeout(connect,2000)};
+connect();
+async function send(){const text=$('tip').value.trim();if(!text)return;
+ await fetch('/tip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+ $('tip').value='';$('sent').textContent='Tip sent ✓';setTimeout(()=>$('sent').textContent='',2500)}
+$('send').onclick=send;
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();send()}});
+let seen='';
+async function poll(){try{const rows=await(await fetch('/actions')).json(),key=JSON.stringify(rows);if(key!==seen){seen=key;
+ $('log').innerHTML='';rows.slice().reverse().forEach(r=>{const li=document.createElement('li');if(r.kind==='tip')li.className='tip';
+  const t=document.createElement('time');t.textContent=new Date(r.time*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const s=document.createElement('span');s.textContent=r.text;li.append(t,s);$('log').append(li)})}}catch(e){}setTimeout(poll,1000)}
+poll();
+</script></body></html>
