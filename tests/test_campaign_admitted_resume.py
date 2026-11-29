@@ -72,3 +72,30 @@ def test_bootstrap_reuses_exact_committed_admission_without_redecoding(tmp_path,
     checked['material']['raw_sha256']['labels.json']='e'*64
     with pytest.raises(ValueError,match='raw binding differs'):
         memo.bootstrap(root,folder,entry,state,remaining=1,cap=4)
+
+
+def test_bootstrap_any_terminal_admitted_row_exact_current_bundle_not_pending(tmp_path,monkeypatch):
+    from trueskate_ai.model1 import timed_dataset
+    import numpy as np
+    root=tmp_path/'campaign';root.mkdir();folder=root/'newer';folder.mkdir()
+    source=tmp_path/'plan.json';save(source,dict(split='train',trajectory_version=timed.VERSION))
+    entry=dict(id='newer',plan=str(source),park='Inbound',skateboard=0)
+    labels=dict(source=dict(video_sha256='a'*64,receipts_sha256='b'*64,clock_evidence_sha256='c'*64))
+    receipt=dict(schema='pico-timed-capture-admission-v1',status='admitted',id='newer',episodes=[[0,120]],
+                 bundle_digest='d'*64,**labels['source'])
+    save(folder/'admission.json',receipt);save(folder/'labels.json',labels);save(folder/'native_pts.json',[0,.02])
+    checked=dict(material=dict(raw_sha256={'admission.json':file_hash(folder/'admission.json')},source_plan_sha256=file_hash(source)))
+    checked_calls=[];writes=[]
+    monkeypatch.setattr(memo,'snapshot',lambda *a:checked_calls.append(True) or checked)
+    packed=dict(id='newer',group='newer',split='train',park='Inbound',skateboard=0,episodes=[[0,120]])
+    monkeypatch.setattr(timed_dataset,'load_bundle',lambda *a:('d'*64,[(packed,None,np.array([0,20_000]),labels)]))
+    monkeypatch.setattr(memo,'write',lambda *a,**kw:writes.append(kw['checked']))
+    for disposition in ('awaiting ordered independent admission','no admitted episodes',None):
+        assert memo.bootstrap(root,folder,entry,dict(recordings={'newer':disposition}),remaining=1,cap=4) is None
+    assert not checked_calls
+    state=dict(recordings={'newer':'admitted'})
+    assert memo.bootstrap(root,folder,entry,state,remaining=1,cap=4)==receipt
+    assert checked_calls==[True] and writes==[checked]
+    monkeypatch.setattr(timed_dataset,'load_bundle',lambda *a:('e'*64,[(packed,None,np.array([0,20_000]),labels)]))
+    with pytest.raises(ValueError,match='immutable bundle differs'):
+        memo.bootstrap(root,folder,entry,state,remaining=1,cap=4)

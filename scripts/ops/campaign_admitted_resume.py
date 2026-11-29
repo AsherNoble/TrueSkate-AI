@@ -125,11 +125,13 @@ def _migration_attempts(audit,attempt_digest,manifest_before,manifest_after):
 
 
 def bootstrap(root,folder,entry,state,*,remaining,cap):
-    """Reuse an exact admitted receipt already preserved by a committed migration.
+    """Reconstruct only an existing terminal admitted recording from exact bytes.
 
-    No new label or episode admission happens. The ordinary final assembler
-    will still reconstruct the full independent witness. This path verifies
-    all exact current source and bundle bytes, not only the historical ledger.
+    A committed migration supplies an additional retained binding where
+    available. Otherwise the prior ordinary terminal ledger admission and
+    its immutable receipt/bundle are the boundary; new/pending rows cannot
+    enter this path. Final assembly still independently reconstructs every
+    witness. No new label or episode admission happens here.
     """
     root,folder=Path(root).resolve(),Path(folder).resolve();rid=entry['id']
     if state.get('recordings',{}).get(rid)!='admitted':return None
@@ -147,19 +149,18 @@ def bootstrap(root,folder,entry,state,*,remaining,cap):
         promoted=row.get('promoted_smoke')
         if promoted and promoted['id']==rid:
             promotion=promoted;break
-    if not bound and not promotion:return None
     admission=load(folder/'admission.json')
     if (admission.get('schema')!='pico-timed-capture-admission-v1' or admission.get('status')!='admitted'
             or admission.get('id')!=rid or not 1<=len(admission['episodes'])<=cap
             or remaining is not None and len(admission['episodes'])>remaining):
-        raise ValueError('historical audited admission receipt differs from residual quota')
+        raise ValueError('existing terminal admission receipt differs from residual quota')
     checked=snapshot(folder,entry,admission);raw=checked['material']['raw_sha256']
     if bound:
         if (raw['admission.json']!=bound['admission_sha256']
                 or checked['material']['source_plan_sha256']!=bound['source_plan_sha256']
                 or any(raw.get(name)!=digest for name,digest in bound['source_sha256'].items())):
             raise ValueError('previously admitted continuous migration raw binding differs')
-    elif (raw['admission.json']!=promotion['target_proof']['admission_sha256']
+    elif promotion and (raw['admission.json']!=promotion['target_proof']['admission_sha256']
           or checked['material']!=promotion['target_proof']['material']
           or checked['material']['source_plan_sha256']!=promotion['source_plan_sha256']):
         raise ValueError('promoted continuous smoke source binding differs')
