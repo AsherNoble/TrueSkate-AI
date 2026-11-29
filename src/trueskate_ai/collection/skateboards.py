@@ -1,0 +1,71 @@
+"""Immutable XR2 skateboard identities; provenance only."""
+from pathlib import Path
+import hashlib
+import json
+
+CATALOGUE = Path(__file__).resolve().parents[3] / 'config' / 'skateboards.json'
+SLOTS = tuple(range(7))
+PARKS = ('The Workshop', 'Skateboard GB 2024', 'SLS 2016 Super Crown',
+         'SLS 2016 Newark', 'SLS 2013: Super Crown')
+
+
+def validate_slot(slot):
+    if type(slot) is not int or slot not in SLOTS:
+        raise ValueError('skateboard must be an integer slot from 0 through 6')
+    return slot
+
+
+def catalogue(path=CATALOGUE):
+    rows = json.loads(Path(path).read_text())['skateboards']
+    if [validate_slot(row['skateboard']) for row in rows] != list(SLOTS):
+        raise ValueError('expected seven skateboards in slot order')
+    return rows
+
+
+def condition(row):
+    """Keep legacy deck provenance when reading historical recordings."""
+    if 'skateboard' in row:
+        slot = row['skateboard']
+        return {'skateboard': validate_slot(slot) if slot is not None else None}
+    return {'deck': row.get('deck') or 'unidentified'}
+
+
+def condition_name(row):
+    identity = condition(row)
+    return str(next(iter(identity.values())))
+
+
+def quotas(rows):
+    """Explicit admitted-clip quotas, in canonical park then slot order."""
+    result = {}
+    for row in rows:
+        key = row['park'], validate_slot(row['skateboard'])
+        if key[0] not in PARKS or key in result or type(row['clips']) is not int or row['clips'] < 1:
+            raise ValueError('invalid or duplicate park/skateboard quota')
+        result[key] = row['clips']
+    if list(result) != sorted(result, key=lambda k: (PARKS.index(k[0]), k[1])):
+        raise ValueError('quotas must follow park then ascending skateboard order')
+    return result
+
+
+def pilot_quotas():
+    return [dict(park=PARKS[0], skateboard=slot, clips=8 if slot == 0 else 7) for slot in SLOTS]
+
+
+def verify_selection(folder, scene, park, slot):
+    """Bind the recorded selection to its original screenshot bytes."""
+    root = Path(folder).resolve()
+    path = root/'scene-selection.json'
+    if hashlib.sha256(path.read_bytes()).hexdigest() != scene.get('selection_sha256'):
+        raise ValueError('verified scene selection receipt differs')
+    selection = json.loads(path.read_text())
+    for kind, target in (('park', park), ('skateboard', validate_slot(slot))):
+        row = selection[kind]
+        if row['target'] != target or row['kind'] != kind:
+            raise ValueError('selection target differs from capture condition')
+        retained = selection[kind+'_retained']
+        for evidence in (row['selected'], row['gameplay'], retained):
+            shot = (root/evidence['path']).resolve()
+            if not shot.is_relative_to(root) or hashlib.sha256(shot.read_bytes()).hexdigest() != evidence['sha256']:
+                raise ValueError('selection screenshot differs or is missing')
+    return selection

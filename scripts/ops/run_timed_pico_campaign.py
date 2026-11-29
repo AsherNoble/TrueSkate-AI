@@ -19,6 +19,7 @@ import time
 
 from collect_timed_pico_capture import cadence_options, capture_plan, file_hash, load, save, verify_plan
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
+from trueskate_ai.collection.skateboards import validate_slot, condition, PARKS, quotas, verify_selection
 
 HERE = Path(__file__).resolve().parent
 
@@ -42,7 +43,11 @@ def read_campaign(manifest):
         row = dict(item)
         if not row.get('park') or bool(row.get('deck')) != bool(row.get('deck_reference')):
             raise ValueError('missing park or unmatched named deck reference')
-        for key in ('plan','park_reference','deck_reference'):
+        if 'skateboard' in row:
+            validate_slot(row['skateboard'])
+            if row['park'] not in PARKS or not row.get('skateboard_reference') or row.get('deck'):
+                raise ValueError('new capture requires a supported park and skateboard reference')
+        for key in ('plan','park_reference','deck_reference','skateboard_reference'):
             if row.get(key):
                 row[key]=str((manifest.parent/row[key]).resolve())
         plan = load(Path(row['plan']))
@@ -55,10 +60,15 @@ def read_campaign(manifest):
             if s['origin'] == 'human-derived' and seed_families.setdefault(s['seed_family'],plan['split']) != plan['split']:
                 raise ValueError('human source family leaks across capture splits')
         out.append(row)
+    if any('skateboard' in row for row in out):
+        targets = quotas(source['quotas'])
+        keys = [(row['park'], row['skateboard']) for row in out]
+        if list(dict.fromkeys(keys)) != list(targets) or keys != sorted(keys, key=list(targets).index):
+            raise ValueError('campaign must provide plans in each complete quota block')
     return out
 
 
-def register(out, entry, *, smoke):
+def register(out, entry, *, smoke, remaining=None):
     """Rebuild/check a one-recording actual bundle from its physical evidence."""
     from trueskate_ai.model1.timed_dataset import load_bundle, pack, select_episodes
     capture = load(out/'capture.json')
@@ -73,13 +83,17 @@ def register(out, entry, *, smoke):
     if load(out/'plan.json') != expected_plan:
         raise ValueError('saved plan differs from campaign source')
     scene = load(out/'scene.json')
-    if scene['park']['park'] != entry['park'] or scene['deck']['id'] != (entry.get('deck') or 'unidentified'):
+    board_key = 'skateboard' if 'skateboard' in entry else 'deck'
+    expected_board = condition(entry)[board_key]
+    if scene['park']['park'] != entry['park'] or scene[board_key]['id'] != expected_board:
         raise ValueError('park or deck does not match campaign configuration')
     if (scene['park']['screenshot_sha256'] != file_hash(out/'before.png')
             or scene['park']['reference_sha256'] != file_hash(Path(entry['park_reference']))
-            or (entry.get('deck_reference') and
-                scene['deck'].get('reference_sha256') != file_hash(Path(entry['deck_reference'])))):
+            or (entry.get(board_key+'_reference') and
+                scene[board_key].get('reference_sha256') != file_hash(Path(entry[board_key+'_reference'])))):
         raise ValueError('scene reference changed since capture')
+    if board_key == 'skateboard':
+        verify_selection(out,scene,entry['park'],expected_board)
     for stage in ('preflight','postflight'):
         if load(out/f'clock-{stage}.json')['summary']['status']!='passed':
             raise ValueError('missing successful board clock probe')
@@ -117,7 +131,7 @@ def register(out, entry, *, smoke):
             # an individual session never relaxes the clip's admission checks.
             from itertools import combinations
             episodes = []
-            for size in (3,2,1):
+            for size in range(min(3, remaining if remaining is not None else 3), 0, -1):
                 for lengths in combinations((600,300,120),size):
                     try:
                         episodes=select_episodes(pts,labels,dict.fromkeys(lengths,1))
@@ -131,10 +145,12 @@ def register(out, entry, *, smoke):
             if not episodes:
                 return dict(status='no admitted episodes',id=entry['id'])
         row=dict(id=entry['id'],group=entry['id'],split=capture['split'],park=entry['park'],
-                 deck=scene['deck']['id'],video='native.mp4',receipts='receipts.json',
+                 **{board_key: expected_board},video='native.mp4',receipts='receipts.json',
                  clock_evidence='clock-evidence.json',labels='labels.json',episodes=episodes)
         save(out/'sources.json',dict(recordings=[row]))
         digest = pack(out/'sources.json',bundle)
+    if remaining is not None and len(episodes)>remaining:
+        raise ValueError('admitted episodes exceed the remaining cell quota')
     if smoke and {n for _,n in episodes}!={120,300,600}:
         raise ValueError('smoke must admit real native 120-, 300- and 600-frame episodes')
     result=dict(schema='pico-timed-capture-admission-v1',status='admitted',id=entry['id'],
@@ -158,37 +174,59 @@ def run(args):
     if state['manifest_sha256']!=identity:
         raise ValueError('campaign manifest changed')
     save(ledger,state)
+    quota_targets = quotas(load(args.manifest).get('quotas', []))
+    progress = dict.fromkeys(quota_targets, 0)
     count=0
     deadline=time.monotonic()+60*args.minutes
     for index,entry in enumerate(rows):
         rid=entry['id']
         folder=args.out/rid
         smoke=index==0
+        key = (entry['park'], entry['skateboard']) if 'skateboard' in entry else None
+        remaining = quota_targets[key] - progress[key] if key else None
+        if key and remaining == 0:
+            if folder.exists():
+                raise RuntimeError('unexpected capture after quota was filled')
+            state['recordings'][rid] = 'quota filled'
+            save(ledger,state)
+            continue
         if (folder/'capture.json').is_file():
             if not all((folder/name).is_file() for name in ('clock-evidence.json','labels.json')):
                 state['recordings'][rid]='awaiting independent timing evidence and execution labels'
                 save(ledger,state)
-                if smoke:
+                if smoke or key:
                     return
                 continue
-            admission=register(folder,entry,smoke=smoke)
+            admission=register(folder,entry,smoke=smoke,remaining=remaining) if key else register(folder,entry,smoke=smoke)
             state['recordings'][rid]=admission['status']
+            if key and admission['status']=='admitted':
+                progress[key] += len(admission['episodes'])
+                state['quota_progress'] = [dict(park=p,skateboard=b,clips=n) for (p,b),n in progress.items()]
             save(ledger,state)
             continue
         if folder.exists():
             raise RuntimeError(f'{rid} has partial capture evidence; recover exact UUID before continuing')
-        if args.admission_only or count>=args.max_captures or time.monotonic()+65>deadline:
+        if args.admission_only or count>=args.max_captures or time.monotonic()+65>deadline or (args.out/'PAUSE').exists():
             return
+        if key and any(progress[earlier] < quota_targets[earlier] for earlier in list(quota_targets)[:list(quota_targets).index(key)]):
+            raise RuntimeError('previous park/skateboard quota has not been filled; add more plans before advancing')
         prior=cadence_options(args)
         if prior:
-            if entry['park']!='Workshop':
+            if entry['park'] not in ('Workshop', 'The Workshop'):
                 raise ValueError('display cadence requires a Workshop reference')
             capture_plan(Path(entry['plan']),cadence=True)
         command=[sys.executable,str(HERE/'collect_timed_pico_capture.py'),'--plan',entry['plan'],
                  '--out',str(folder),'--park',entry['park'],'--park-reference',entry['park_reference'],
                  '--phone-ip',args.phone_ip,'--port',args.port,'--tunnel-python',args.tunnel_python,
                  '--pause-file',str(args.out/'PAUSE')]
-        if entry.get('deck'):
+        if 'skateboard' in entry:
+            if not args.selector_profile or not args.selector_qualification or not args.rig_owner:
+                raise ValueError('new collection requires the qualified scene selector and rig owner')
+            from timed_scene_selector import qualified_profile
+            qualified_profile(args.selector_profile, args.selector_qualification)
+            command.extend(('--selector-profile',str(args.selector_profile),'--selector-qualification',str(args.selector_qualification),'--rig-owner',args.rig_owner))
+            command.extend(('--skateboard',str(entry['skateboard']),'--skateboard-reference',entry['skateboard_reference']))
+        elif entry.get('deck'):
             command.extend(('--deck',entry['deck'],'--deck-reference',entry['deck_reference']))
         if args.rsd: command.extend(('--rsd',*args.rsd))
         if args.touch_anchors: command.append('--touch-anchors')
@@ -209,13 +247,16 @@ def run(args):
         state['recordings'][rid]='awaiting independent timing evidence and execution labels'
         save(ledger,state)
         # The camera/clock and recorder gates are checked again from raw evidence on resume.
-        if smoke:
+        if smoke or key:
             return
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--manifest',required=True,type=Path)
+    p.add_argument('--selector-profile',type=Path)
+    p.add_argument('--selector-qualification',type=Path)
+    p.add_argument('--rig-owner')
     p.add_argument('--out',required=True,type=Path)
     p.add_argument('--max-captures',default=1,type=int)
     p.add_argument('--minutes',default=4.,type=float)

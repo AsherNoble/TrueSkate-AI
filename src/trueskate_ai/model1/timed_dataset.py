@@ -12,6 +12,7 @@ from torch.utils.data import Dataset
 
 from .timed_contacts import STEP_US, query_targets, validate_labels
 from .pico_clips import MARKERS
+from trueskate_ai.collection.skateboards import condition, CATALOGUE, catalogue
 
 BUNDLE_SCHEMA = "pico-timed-model1-bundle-v1"
 FRAME_SHAPE = (288,128,3)
@@ -33,10 +34,13 @@ def load_bundle(manifest, *, member_hashes=None):
         raise ValueError("timed bundle contains contamination marker")
     groups, names, sources, records = {}, set(), set(), []
     digest = hashlib.sha256(manifest.read_bytes())
+    if any("skateboard" in row for row in data["recordings"]):
+        catalogue(root/"skateboards.json")
+        digest.update(file_hash(root/"skateboards.json").encode())
     for row in data["recordings"]:
         group, split, name = row["group"], row["split"], row["id"]
         if (not group or not name or name in names or split not in ("train","validation","test")
-                or groups.setdefault(group,split) != split or not row.get("park") or not row.get("deck")):
+                or groups.setdefault(group,split) != split or not row.get("park") or not ("skateboard" in row or row.get("deck"))):
             raise ValueError("invalid recording identity, condition, or group split")
         names.add(name)
         paths = {}
@@ -65,7 +69,7 @@ def load_bundle(manifest, *, member_hashes=None):
             if not isinstance(val,str) or len(val)!=64 or any(c not in "0123456789abcdef" for c in val):
                 raise ValueError("missing physical capture identity")
         raw_id=("source",source["video_sha256"])
-        if raw_id in sources or source.get("park",row["park"])!=row["park"] or source.get("deck",row["deck"])!=row["deck"]:
+        if raw_id in sources or source.get("park",row["park"])!=row["park"] or (condition(source) != condition(row) if "skateboard" in row else source.get("deck",row["deck"])!=row["deck"]):
             raise ValueError("source or condition does not match its recording")
         sources.add(raw_id)
         frames = np.load(paths["frames"],mmap_mode="r",allow_pickle=False)
@@ -158,8 +162,10 @@ def pack(sources_manifest,out):
             frames.flush();del frames
             np.save(folder/"pts.npy",times)
             (folder/"labels.json").write_bytes(labels.read_bytes())
-            records={k:row[k] for k in ("id","group","split","park","deck","episodes")}
+            records={k:row[k] for k in ("id","group","split","park","episodes")} | condition(row)
             recordings.append(dict(**records,frames=f"{name}/frames.npy",pts=f"{name}/pts.npy",labels=f"{name}/labels.json"))
+        if any("skateboard" in row for row in recordings):
+            (dest/"skateboards.json").write_bytes(CATALOGUE.read_bytes())
         manifest=dest/"bundle.json"
         manifest.write_text(json.dumps(dict(schema=BUNDLE_SCHEMA,recordings=recordings),indent=2))
         identity,_=load_bundle(manifest)

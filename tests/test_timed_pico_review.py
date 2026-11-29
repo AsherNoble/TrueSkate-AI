@@ -121,3 +121,35 @@ def test_native_timed_review_space_step_and_export(tmp_path):
         if thread.is_alive():
             (out/"review"/"verdicts.json").write_text("{}")
         thread.join(5)
+
+
+def test_integer_skateboard_is_provenance_only_and_visible_in_review(tmp_path):
+    from trueskate_ai.collection.skateboards import CATALOGUE
+    from trueskate_ai.model1.timed_dataset import TimedWindows
+    folder = capture(tmp_path/'capture')
+    bundle = folder/'admitted-bundle'
+    manifest = bundle/'bundle.json'
+    data = json.loads(manifest.read_text())
+    row, = data['recordings']
+    row.pop('deck')
+    row['skateboard'] = 0
+    manifest.write_text(json.dumps(data))
+    (bundle/'skateboards.json').write_bytes(CATALOGUE.read_bytes())
+    labels_path = bundle/'labels.json'
+    labels = json.loads(labels_path.read_text())
+    labels['source']['skateboard'] = 0
+    labels_path.write_text(json.dumps(labels))
+    identity, records = load_bundle(manifest)
+    assert records[0][0]['skateboard'] == 0
+    assert 'skateboard' not in TimedWindows(records,'train')[0]
+    admission = json.loads((folder/'admission.json').read_text())
+    admission['bundle_digest'] = identity
+    (folder/'admission.json').write_text(json.dumps(admission))
+    review_manifest,_ = timed_review.prepare([folder],tmp_path/'review',1)
+    sample, = review_manifest['samples']
+    assert sample['skateboard'] == 0
+    assert 'Slot 00' in sample['skateboard_description']
+    labels['source']['skateboard'] = 1
+    labels_path.write_text(json.dumps(labels))
+    with pytest.raises(ValueError,match='condition'):
+        load_bundle(manifest)

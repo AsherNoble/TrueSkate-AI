@@ -20,6 +20,7 @@ from trueskate_ai.model1.timed_dataset import BUNDLE_SCHEMA, file_hash, load_bun
 from trueskate_ai.model1.timed_contacts import STEP_US
 from trueskate_ai.model1.timed_metrics import layouts, speed_band
 from xr2_timed_paths.export_game_labels import verify_export
+from trueskate_ai.collection.skateboards import condition, condition_name, CATALOGUE, PARKS, SLOTS, quotas
 
 TARGET = {120: 333, 300: 334, 600: 333}
 MEMBERS = ("frames", "pts", "labels")
@@ -42,11 +43,11 @@ def registered(folder, entry, plan):
     if len(records) != 1 or identity != admission["bundle_digest"]:
         raise ValueError(f"registered bundle bytes changed for {entry['id']}")
     row, _, times, packed_labels = records[0]
-    ids = ("id", "group", "split", "park", "deck", "episodes")
+    ids = ("id", "group", "split", "park", "episodes")
     expected = (entry["id"], entry["id"], plan["split"], entry["park"],
-                entry.get("deck") or "unidentified", admission["episodes"])
+                admission["episodes"])
     src = labels["source"]
-    if (tuple(row[k] for k in ids) != expected or packed_labels != labels
+    if (tuple(row[k] for k in ids) != expected or condition(row) != condition(entry) or packed_labels != labels
             or file_hash(folder / "labels.json") != admission["labels_sha256"]
             or any(admission[k] != src[k] for k in ("video_sha256", "receipts_sha256", "clock_evidence_sha256"))
             or not np.array_equal(times, np.rint(np.asarray(read(folder / "native_pts.json"))*1e6))):
@@ -97,7 +98,7 @@ def choose(recordings):
     available = {length: defaultdict(deque) for length in TARGET}
     for name, capture in recordings.items():
         row = capture["row"]
-        condition = (row["split"], row["park"], row["deck"])
+        condition = (row["split"], row["park"], condition_name(row))
         for start, length in row["episodes"]:
             available[length][condition].append((name, start))
     selected = defaultdict(list)
@@ -115,7 +116,7 @@ def choose(recordings):
 
 
 def coverage(recordings, selected):
-    totals, split_counts, parks = Counter(), defaultdict(Counter), defaultdict(Counter)
+    totals, split_counts, parks, skateboards = Counter(), defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     origin, complete, speed, layout, contact_counts = (Counter() for _ in range(5))
     split_origins = defaultdict(Counter)
     seconds = 0.
@@ -128,7 +129,10 @@ def coverage(recordings, selected):
         for start, n in episodes:
             totals[n] += 1
             split_counts[row["split"]][n] += 1
-            parks[row["park"]][row["deck"]] += 1
+            if "skateboard" in row:
+                skateboards[row["park"]][row["skateboard"]] += 1
+            else:
+                parks[row["park"]][condition_name(row)] += 1
             first, last = times[start], times[start+n-1]
             seconds += (last-first)/1e6
             q = query_grid(first, last)
@@ -151,7 +155,7 @@ def coverage(recordings, selected):
                     complete[seq["origin"]] += 1
         admitted_sequences[name] = {key: sorted(gids) for key,gids in included.items() if gids}
     return dict(episodes=dict(totals), target=TARGET, split_episodes=dict(split_counts),
-                park_deck_episodes=dict(parks), summed_first_to_last_frame_seconds=seconds,
+                park_skateboard_episodes=dict(skateboards), park_deck_episodes=dict(parks), summed_first_to_last_frame_seconds=seconds,
                 sequences_with_admitted_contacts=origin, fully_admitted_sequences=complete,
                 admitted_contacts_by_origin=contact_counts,
                 human_derived_fraction=origin["human-derived"]/max(1,sum(origin.values())),
@@ -167,13 +171,31 @@ def assemble(campaigns, out, *, full=False):
     if out.exists():
         raise FileExistsError(out)
     recordings, pending = collect(campaigns)
-    selected = choose(recordings)
+    explicit = {}
+    for manifest, _ in campaigns:
+        for key, count in quotas(read(manifest).get('quotas', [])).items():
+            explicit[key] = explicit.get(key, 0) + count
+    if explicit:
+        if any('skateboard' not in cap['row'] for cap in recordings.values()):
+            raise ValueError('cannot mix legacy recordings into the recursive skateboard corpus')
+        selected = {name: cap['row']['episodes'] for name, cap in recordings.items()}
+    else:
+        selected = choose(recordings)
     report = coverage(recordings, selected)
+    if explicit:
+        report['target'] = [dict(park=p, skateboard=b, clips=n) for (p,b),n in explicit.items()]
+        actual = {(p,b):n for p,boards in report['park_skateboard_episodes'].items() for b,n in boards.items()}
+        if any(n > explicit.get(k,0) for k,n in actual.items()):
+            raise ValueError('admitted corpus exceeds explicit park/skateboard quotas')
     if not {"train", "validation"} <= set(report["split_episodes"]):
         raise ValueError("training bundle needs admitted train and validation recordings")
     if not any({n for _,n in c["row"]["episodes"]} == set(TARGET) for c in recordings.values()):
         raise ValueError("one registered recording must have passed the three-length smoke")
-    if full:
+    if full and explicit:
+        if (set(explicit) != {(p,b) for p in PARKS for b in SLOTS}
+                or actual != explicit or 'test' not in report['split_episodes']):
+            raise ValueError('full corpus lacks required park/skateboard quotas or splits')
+    elif full:
         parks = {park: set(decks)-{"unidentified"} for park,decks in report["park_deck_episodes"].items()}
         if (report["episodes"] != TARGET or "test" not in report["split_episodes"] or len(parks)<3
                 or not any(len(a & b)>=2 for a,b in combinations(parks.values(),2))):
@@ -201,6 +223,8 @@ def assemble(campaigns, out, *, full=False):
             # verification. The trainer rejects edits to any shared hardlink.
             row["member_sha256"] = cap["hashes"]
             rows.append(row)
+        if any("skateboard" in row for row in rows):
+            shutil.copyfile(CATALOGUE, folder/"skateboards.json")
         index = folder/"bundle.json"
         index.write_text(json.dumps(dict(schema=BUNDLE_SCHEMA, recordings=rows),indent=2))
         identity, _ = load_bundle(index)

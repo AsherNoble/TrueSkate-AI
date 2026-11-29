@@ -27,6 +27,7 @@ from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.workshop_bookends import Bookends
 from xr2_touch_timeline.capture_utils import ForegroundPort, event_logger, wda_session_id
 from trueskate_ai.collection import pico_training_schedule as sched
+from trueskate_ai.collection.skateboards import validate_slot
 
 OPS = Path(__file__).resolve().parent
 
@@ -155,27 +156,38 @@ def validate_duration(pts, min_seconds):
     return dict(frames=len(pts), duration_s=duration, max_frame_gap_s=max(b-a for a,b in zip(pts,pts[1:])))
 
 
-def validate_scene(image, park_reference, park, deck_reference, deck):
+def validate_scene(image, park_reference, park, deck_reference, deck, *, skateboard=None, skateboard_reference=None):
     # The timed Workshop route starts at the closed door. Other parks retain
     # their original reference regions until their own start is qualified.
-    park_proof = dict(verify_workshop(image, park_reference, closed_door=park == 'Workshop'), park=park)
-    deck_proof = dict(id=deck or 'unidentified', screenshot_sha256=file_hash(image))
-    if deck_reference:
+    park_proof = dict(verify_workshop(image, park_reference, closed_door=park in ('Workshop', 'The Workshop')), park=park)
+    if skateboard is not None:
+        validate_slot(skateboard)
+        if not skateboard_reference or deck is not None or deck_reference is not None:
+            raise ValueError('skateboard requires its own reference')
+    reference = skateboard_reference if skateboard is not None else deck_reference
+    deck_proof = dict(id=skateboard if skateboard is not None else deck or 'unidentified', screenshot_sha256=file_hash(image))
+    if reference:
         import cv2
         import numpy as np
         def patch(path):
             frame = cv2.resize(cv2.imread(str(path)), (414,896))
             # Central face of the griptape on the settled portrait view.
             return frame[443:550,197:217].astype('float32')
-        a,b = patch(image),patch(deck_reference)
+        a,b = patch(image),patch(reference)
         score = float(np.abs(a-b).mean())
         if score > 12:
             raise ValueError('visible deck differs from the supplied deck reference')
-        deck_proof.update(reference_sha256=file_hash(deck_reference), grip_mean_abs_colour_error=score,
+        deck_proof.update(reference_sha256=file_hash(reference), grip_mean_abs_colour_error=score,
                           evidence='operator-identified reference and visible grip comparison')
     else:
         deck_proof['evidence']='screenshot only; deck identity unassigned'
-    return dict(park=park_proof,deck=deck_proof)
+    return {"park": park_proof, "skateboard" if skateboard is not None else "deck": deck_proof}
+
+
+def skateboard_options(args):
+    if getattr(args, "skateboard", None) is None:
+        return {}
+    return {"skateboard": args.skateboard, "skateboard_reference": args.skateboard_reference}
 
 
 def verify_dispatched_scene(args, phone, deadline, event):
@@ -190,7 +202,7 @@ def verify_dispatched_scene(args, phone, deadline, event):
         image.write_bytes(base64.b64decode(encoded,validate=True))
         timing = dict(attempt=attempt,request_start_host_s=started,reply_end_host_s=received)
         try:
-            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck)
+            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args))
         except ValueError as exc:
             rejected = args.out/f'before-dispatch-rejected-{attempt}.png'
             image.rename(rejected)
@@ -409,7 +421,7 @@ def _run_capture(args, rsd, event, resources):
     plan=capture_plan(args.plan,cadence=bool(prior_cadence))
     if prior_cadence:
         from xr2_timed_paths.frame_witness import cadence, stock_capture
-        if args.park!='Workshop' or not args.park_reference.is_file():
+        if args.park not in ('Workshop', 'The Workshop') or not args.park_reference.is_file():
             raise ValueError('stock display cadence needs the verified Workshop prelude reference')
         qualification=cadence.qualify_diagnostic(prior_cadence)
         if plan.get('timing_parent_sha256')==file_hash(args.plan):
@@ -438,6 +450,23 @@ def _run_capture(args, rsd, event, resources):
     base = phone+'/session/'+session
     if http(phone+'/wda/activeAppInfo')['value']['bundleId'] != GAME:
         http(base+'/wda/apps/activate',{'bundleId':GAME})
+    selection = None
+    if getattr(args, 'skateboard', None) is not None:
+        from timed_scene_selector import Selector, LEASE, qualified_profile, profile_digest
+        qualified_profile(args.selector_profile, args.selector_qualification)
+        def selection_guard():
+            if LEASE.read_text().strip() != args.rig_owner or args.pause_file.exists():
+                raise RuntimeError('collection reservation lost or paused')
+        selection_guard()
+        board_probe(args, 'menu-preflight')
+        selector = Selector(phone, args.selector_profile, out/'scene-selection', selection_guard, session=session)
+        selection = dict(profile_sha256=profile_digest(args.selector_profile),
+                         qualification_sha256=file_hash(args.selector_qualification),
+                         park=selector.select('park', args.park),
+                         skateboard=selector.select('skateboard', args.skateboard))
+        selection['park_retained'] = selector.verify_game('park', args.park)
+        selection['skateboard_retained'] = selector.verify_game('skateboard', args.skateboard)
+        save(out/'scene-selection.json', selection)
     verified = None
     for _ in range(8):
         if http(phone+'/wda/activeAppInfo')['value']['bundleId'] != GAME:
@@ -445,7 +474,7 @@ def _run_capture(args, rsd, event, resources):
         image = out/'before.png'
         image.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
         try:
-            verified = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck)
+            verified = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args))
             break
         except ValueError:
             time.sleep(1)
@@ -454,6 +483,10 @@ def _run_capture(args, rsd, event, resources):
     shutil.copyfile(args.park_reference,out/'park-reference.png')
     if args.deck_reference:
         shutil.copyfile(args.deck_reference,out/'deck-reference.png')
+    if getattr(args, 'skateboard_reference', None):
+        shutil.copyfile(args.skateboard_reference, out/'skateboard-reference.png')
+    if selection:
+        verified['selection_sha256'] = file_hash(out/'scene-selection.json')
     save(out/'scene.json',verified)
     save(out/'plan.json',plan)
     baseline = service('delete_phone_recordings.py')
@@ -670,6 +703,11 @@ def main():
     parser.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
     parser.add_argument('--park',default='Workshop')
     parser.add_argument('--park-reference',type=Path)
+    parser.add_argument('--selector-profile', type=Path)
+    parser.add_argument('--selector-qualification', type=Path)
+    parser.add_argument('--rig-owner')
+    parser.add_argument('--skateboard', type=int, choices=range(7))
+    parser.add_argument('--skateboard-reference', type=Path)
     parser.add_argument('--deck')
     parser.add_argument('--deck-reference',type=Path)
     parser.add_argument('--pause-file',type=Path)
@@ -683,10 +721,14 @@ def main():
     if args.recover and not args.out.is_dir():
         parser.error('--recover needs an existing run')
     if not args.recover and (not args.plan or not args.port or not args.park_reference
-                             or bool(args.deck_reference)!=bool(args.deck)):
+                             or bool(args.deck_reference)!=bool(args.deck)
+                             or (args.skateboard is not None) != bool(args.skateboard_reference)
+                             or (args.skateboard is not None and args.deck is not None)):
         parser.error('capture requires plan, port, park reference and paired optional deck name/reference')
     if (args.touch_anchors or args.frame_witnesses) and (args.recover or not args.marker_helper):
         parser.error('touch anchors and frame witnesses require a physical stock capture and --marker-helper')
+    if not args.recover and args.skateboard is not None and not all((args.selector_profile, args.selector_qualification, args.rig_owner)):
+        parser.error('skateboard capture requires a qualified selector and exclusive rig owner')
     if args.in_app_picker and not args.replaykit_config:
         parser.error('the in-app picker needs ReplayKit')
     if args.start_broadcast and not args.in_app_picker:

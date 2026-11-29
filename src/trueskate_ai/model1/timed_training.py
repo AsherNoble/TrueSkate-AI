@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from trueskate_ai.collection.skateboards import condition_name
 import torch
 from torch.utils.data import DataLoader
 
@@ -109,7 +110,7 @@ def evaluate(model, records, split, device):
             detail.add(row,labels,pred,q,matched,t[a:a+n])
             totals+=counts
             errors+=err
-            for group,value in [(f"{row['park']}/{row['deck']}",counts)]+[(f"track-{k}",v[0]) for k,v in enumerate(tracks)]:
+            for group,value in [(f"{row['park']}/{condition_name(row)}",counts)]+[(f"track-{k}",v[0]) for k,v in enumerate(tracks)]:
                 groups.setdefault(group,np.zeros(5,np.int64))[:] += value
     if not totals[0]:
         raise ValueError(f"no known reference contacts in {split}")

@@ -392,9 +392,15 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=())
         if not rows:
             raise ValueError('no contacts with full independent support')
         proof['status']='passed'
-        source=dict(kind='pico-usb-completion',admission='passed',park=scene['park']['park'],deck=scene['deck']['id'],
+        source=dict(kind='pico-usb-completion',admission='passed',park=scene['park']['park'],
                     calibration_intervals_us=cal,video_sha256=proof['video_sha256'],receipts_sha256=proof['receipts_sha256'],
                     clock_evidence_sha256=hashlib.sha256(serialize(proof)).hexdigest())
+        if 'skateboard' in scene:
+            from trueskate_ai.collection.skateboards import validate_slot, verify_selection
+            source['skateboard'] = validate_slot(scene['skateboard']['id'])
+            verify_selection(folder,scene,source['park'],source['skateboard'])
+        else:
+            source['deck'] = scene['deck']['id']
         if touch_clock is not None:
             source['sample_clock']='UIKit sample time estimated from same-boot helper taps'
         roles=[{c['role'] for c in rows if c['track']==f}=={r} for f,r in enumerate(('index','middle'))]
