@@ -109,7 +109,7 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         from xr2_timed_paths.frame_witness import cadence,stock_capture
         args.display_cadence_qualification=tmp_path/'independent-rolling-diagnostic'
         prior=dict(recording_uuid=str(uuid.uuid4()),hitches=2,matched_frames=675,display_sha256='a'*64)
-        monkeypatch.setattr(cadence,'qualify_diagnostic',lambda path:prior)
+        monkeypatch.setattr(cadence,'qualify_diagnostic',lambda path,**kw:prior)
         @contextmanager
         def observe(args,rsd,event):
             assert not recording[0] and steps==['before']

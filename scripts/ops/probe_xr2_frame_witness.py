@@ -31,7 +31,7 @@ def workshop_push():
 
 def push_once(args,phone,recording,expires,expired,event,*,before_send=None):
     gesture=workshop_push()
-    scene_args = SimpleNamespace(out=args.out,park='Workshop',park_reference=args.one_workshop_push,
+    scene_args = SimpleNamespace(out=args.out,park=getattr(args, "park", "Workshop"),park_reference=args.one_workshop_push,
                                  deck=None,deck_reference=None)
     proof = verify_dispatched_scene(scene_args,phone,min(time.monotonic()+4,expires-10),event)
     if before_send is not None:
@@ -157,7 +157,7 @@ def analyze(out,method):
         from xr2_timed_paths.frame_witness.cadence import check_prelude,measure
         result=measure(out)
         check_prelude(out,uuid.UUID(result['recording_uuid']))
-        return dict(result,status='matched moving Workshop frames to physical display swaps',
+        return dict(result,status='matched moving game frames to physical display swaps',
                     training_admission=False,**motion_evidence(out))
     if method=='pip-media':
         from xr2_timed_paths.pip_media import analyze
@@ -192,7 +192,8 @@ def main():
     p.add_argument('--pip-game-seconds',type=int,choices=range(4,21),default=12,
                    help='bounded observation between independently captured game screenshots')
     p.add_argument('--pip-media-asset',type=Path,help='PipClockVideo.mp4 from the same signed media helper build')
-    p.add_argument('--one-workshop-push',type=Path,metavar='VERIFIED_PARK_REFERENCE',
+    p.add_argument('--park', default='Workshop', help='independently identified park for the reference-guarded push')
+    p.add_argument('--one-workshop-push', '--one-park-push',type=Path,metavar='VERIFIED_PARK_REFERENCE',
                    help='one reference-guarded 130 ms WDA push for an XCTest or PiP diagnostic')
     p.add_argument('--pause-file',type=Path)
     p.add_argument('--game-coast-seconds',type=int,choices=range(4,13),default=8,metavar='4..12',
@@ -214,6 +215,11 @@ def main():
         p.error('rolling re-entry requires one reference-guarded Workshop push')
     if args.one_workshop_push and (args.method not in ('xctest','pip-metal','rolling-reentry') or not args.one_workshop_push.is_file()):
         p.error('single push needs a supported method and an existing verified Workshop reference')
+    from trueskate_ai.collection.skateboards import PARKS
+    if args.park not in ('Workshop', 'The Workshop', *PARKS):
+        p.error('park must be an independently identified supported park')
+    if args.park not in ('Workshop', 'The Workshop') and args.method != 'rolling-reentry':
+        p.error('non-Workshop park qualification uses rolling-reentry')
     args.pause_file = args.pause_file or args.out.parent/'PAUSE'
     state = subprocess.check_output(['launchctl','print','system/com.trueskate.remotexpc-tunnel'],text=True)
     if 'state = running' not in state or args.pause_file.exists():

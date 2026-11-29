@@ -421,9 +421,9 @@ def _run_capture(args, rsd, event, resources):
     plan=capture_plan(args.plan,cadence=bool(prior_cadence))
     if prior_cadence:
         from xr2_timed_paths.frame_witness import cadence, stock_capture
-        if args.park not in ('Workshop', 'The Workshop') or not args.park_reference.is_file():
-            raise ValueError('stock display cadence needs the verified Workshop prelude reference')
-        qualification=cadence.qualify_diagnostic(prior_cadence)
+        if not args.park_reference.is_file():
+            raise ValueError('stock display cadence needs its verified park prelude reference')
+        qualification=cadence.qualify_diagnostic(prior_cadence,park=args.park,reference=args.park_reference)
         if plan.get('timing_parent_sha256')==file_hash(args.plan):
             shutil.copyfile(args.plan,out/'source-plan.json')
     if args.pause_file.exists():

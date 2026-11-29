@@ -214,8 +214,6 @@ def run(args):
             raise RuntimeError('previous park/skateboard quota has not been filled; add more plans before advancing')
         prior=cadence_options(args)
         if prior:
-            if entry['park'] not in ('Workshop', 'The Workshop'):
-                raise ValueError('display cadence requires a Workshop reference')
             capture_plan(Path(entry['plan']),cadence=True)
         command=[sys.executable,str(HERE/'collect_timed_pico_capture.py'),'--plan',entry['plan'],
                  '--out',str(folder),'--park',entry['park'],'--park-reference',entry['park_reference'],

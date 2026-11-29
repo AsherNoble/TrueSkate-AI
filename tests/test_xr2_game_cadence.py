@@ -69,3 +69,29 @@ def test_qualification_requires_same_original_verified_game_push(tmp_path):
     (tmp_path/'before-dispatch.png').write_bytes(b'wrong')
     with pytest.raises(ValueError,match='warm-up'):
         cadence.check_prelude(tmp_path,uid)
+
+
+
+def test_new_park_diagnostic_is_bound_to_its_own_settled_reference(tmp_path,monkeypatch):
+    from hashlib import sha256
+    uid=uuid4()
+    reference=tmp_path/'reference.png'
+    reference.write_bytes(b'inbound park reference')
+    (tmp_path/'before-dispatch.png').write_bytes(b'original scene')
+    (tmp_path/'recording.json').write_text(json.dumps(dict(uuid=str(uid))))
+    intent=dict(gesture={'name':'push','transport':'wda_perform_trick_gestures'},recording_uuid=str(uid),
+                scene={'park':{'park':'Skatepark: Inbound',
+                               'reference_sha256':sha256(reference.read_bytes()).hexdigest(),
+                               'screenshot_sha256':sha256(b'original scene').hexdigest()}})
+    (tmp_path/'push-intent.json').write_text(json.dumps(intent))
+    (tmp_path/'push-response.json').write_text(json.dumps(dict(recording_uuid=str(uid),acknowledged=True)))
+    monkeypatch.setattr('collect_pico_gestures.verify_workshop',lambda *a,**k:None)
+    monkeypatch.setattr(cadence,'measure',lambda folder:dict(recording_uuid=str(uid),match={'anchors':[1,2]},
+          matched_frames=500,display_evidence_sha256={'display.ktrace':'a'*64}))
+    result=cadence.qualify_diagnostic(tmp_path,park='Skatepark: Inbound',reference=reference)
+    assert result['park']=='Skatepark: Inbound'
+    with pytest.raises(ValueError,match='guarded park'):
+        cadence.qualify_diagnostic(tmp_path,park='SLS 2016 Newark',reference=reference)
+    reference.write_bytes(b'different reference')
+    with pytest.raises(ValueError,match='guarded park'):
+        cadence.qualify_diagnostic(tmp_path,park='Skatepark: Inbound',reference=reference)

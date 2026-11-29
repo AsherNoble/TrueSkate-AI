@@ -114,7 +114,9 @@ def measure(folder,max_time_us=5000,*,stock=False):
             raise ValueError('stock recording has conflicting diagnostic foreground evidence')
         # The rolling warm-up and later training dispatch can show different HUD states.
         # game_frame_bounds separately verifies the later screenshot at its request time.
-        shot=check_prelude(folder/'cadence-prelude',uid)
+        scene=load(folder/'scene.json')['park']
+        shot=check_prelude(folder/'cadence-prelude',uid,park=scene['park'],
+                           reference_sha256=scene['reference_sha256'])
     else:
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
     native,pts,small,grids=read_cadence_movie(folder,max_time_us)
@@ -153,23 +155,43 @@ def measure(folder,max_time_us=5000,*,stock=False):
                 physical_helper_checks=checks,display_max_residual_ms=trace_error*1000)
 
 
-def check_prelude(folder,uid):
+def canonical_park(park):
+    # Historical receipts use Workshop; retain compatibility with the canonical alias.
+    return 'Workshop' if park in ('Workshop', 'The Workshop') else park
+
+
+def check_prelude(folder,uid,*,park=None,reference_sha256=None):
+    from trueskate_ai.collection.skateboards import PARKS
     intent,response=load(folder/'push-intent.json'),load(folder/'push-response.json')
     shot=folder/'before-dispatch.png'
-    park=intent['scene']['park']
+    scene=intent['scene']['park']
+    observed=canonical_park(scene.get('park'))
     if (UUID(intent['recording_uuid'])!=uid or UUID(response['recording_uuid'])!=uid
             or response.get('acknowledged') is not True or intent['gesture'].get('name')!='push'
-            or intent['gesture'].get('transport')!='wda_perform_trick_gestures' or park.get('park')!='Workshop'
-            or park.get('screenshot_sha256')!=digest(shot)):
-        raise ValueError('missing same-recording guarded Workshop warm-up')
+            or intent['gesture'].get('transport')!='wda_perform_trick_gestures'
+            or observed not in ('Workshop', *PARKS)
+            or (park is not None and observed!=canonical_park(park))
+            or (reference_sha256 is not None and scene.get('reference_sha256')!=reference_sha256)
+            or scene.get('screenshot_sha256')!=digest(shot)):
+        raise ValueError('missing same-recording guarded park warm-up')
     return shot
 
 
-def qualify_diagnostic(folder):
+def qualify_diagnostic(folder,*,park=None,reference=None):
+    folder=Path(folder)
+    # Check raw scene evidence first, before the more expensive cadence decode.
+    uid=UUID(load(folder/'recording.json')['uuid'])
+    check_prelude(folder,uid,park=park,reference_sha256=digest(reference) if reference is not None else None)
+    scene=load(folder/'push-intent.json')['scene']['park']
+    if reference is not None:
+        from collect_pico_gestures import verify_workshop
+        verify_workshop(folder/'before-dispatch.png',reference,closed_door=canonical_park(scene['park'])=='Workshop')
     result=measure(folder)
-    check_prelude(folder,UUID(result['recording_uuid']))
+    if UUID(result['recording_uuid'])!=uid:
+        raise ValueError('moving diagnostic recording identity changed')
     return dict(recording_uuid=result['recording_uuid'],hitches=len(result['match']['anchors']),
-                matched_frames=result['matched_frames'],display_sha256=result['display_evidence_sha256']['display.ktrace'])
+                matched_frames=result['matched_frames'],display_sha256=result['display_evidence_sha256']['display.ktrace'],
+                park=canonical_park(scene['park']),reference_sha256=scene.get('reference_sha256'))
 
 
 def verify_stock(folder,max_time_us):
@@ -183,6 +205,13 @@ def verify_stock(folder,max_time_us):
     if (UUID(manifest['recording_uuid'])!=uid or UUID(prior['recording_uuid'])==uid or prior['hitches']<2
             or prior['matched_frames']<4 or len(prior['display_sha256'])!=64):
         raise ValueError('expected a separate positive display-clock diagnostic')
+    scene=load(folder/'scene.json')['park']
+    if 'park' in prior:
+        if (canonical_park(prior['park'])!=canonical_park(scene['park'])
+                or prior.get('reference_sha256')!=scene['reference_sha256']):
+            raise ValueError('stock display diagnostic park or reference differs')
+    elif canonical_park(scene['park'])!='Workshop':
+        raise ValueError('legacy display diagnostic only qualifies Workshop')
     result=measure(folder,max_time_us,stock=True)
     if result['run']!=manifest['run'] or result['display_evidence_sha256']['display.ktrace']==prior['display_sha256']:
         raise ValueError('stock display witness identity mismatch')
