@@ -637,3 +637,108 @@ def test_reciprocal_projective_grip_flip_retains_exact_threshold_and_rejects_wro
     # Historical deck admissions do not silently adopt the new flip mapping.
     with pytest.raises(ValueError,match='visible deck differs'):
         capture.validate_scene(live,ref,'Skatepark: Inbound',ref,'legacy-deck')
+
+
+def test_session_marker_reset_menu_requires_both_exact_fixed_glyphs(tmp_path):
+    import cv2
+    import numpy as np
+    from PIL import Image
+    # Rebuild the compact fixed silhouettes on an otherwise synthetic menu.
+    frame=np.full((896,414,3),40,dtype=np.uint8)
+    frame[80:132,:270]=[210,15,25]
+    for ((x0,y0,x1,y1),(w,h),bits) in capture.RESET_GLYPHS:
+        glyph=np.unpackbits(np.frombuffer(bytes.fromhex(bits),dtype=np.uint8))[:w*h].reshape(h,w)
+        mask=cv2.resize(glyph,(x1-x0,y1-y0),interpolation=cv2.INTER_NEAREST)>0
+        frame[y0:y1,x0:x1][mask]=255
+    menu=tmp_path/'menu.png';Image.fromarray(frame).save(menu)
+    assert all(r>.86 for r,p in capture.verify_reset_menu(menu))
+    frame[153:181,29:241]=40
+    Image.fromarray(frame).save(menu)
+    with pytest.raises(ValueError,match='text not verified'):
+        capture.verify_reset_menu(menu)
+    frame[:]=100
+    Image.fromarray(frame).save(menu)
+    with pytest.raises(ValueError,match='red header'):
+        capture.verify_reset_menu(menu)
+
+
+@pytest.mark.parametrize('stage',['success','already-closed','unknown-menu','bad-final'])
+def test_fixed_session_marker_only_uses_verified_idle_menu_and_scene(tmp_path,monkeypatch,stage):
+    actions=[]
+    park='Skatepark: Inbound'
+    class Selector:
+        out=tmp_path/'scene-selection'
+        base='phone/session/owned'
+        def current(self):return dict(park=park,skateboard=0)
+        def check_idle(self):actions.append('guard')
+        def request(self,url,payload,timeout):
+            assert actions[-1]=='guard'
+            assert url.endswith('/wda/touchAndHold') and payload==dict(x=207,y=50,duration=1.2)
+            actions.append('hold')
+        def sleep(self,_):pass
+        def shot(self,label):return dict(path='scene-selection/'+label+'.png')
+        def execute(self,a):actions.append(a)
+    def verify_reset(path):
+        if stage=='unknown-menu' or (stage=='already-closed' and 'after-set' in path.name):
+            raise ValueError('unknown menu')
+        return [[1.,1.],[1.,1.]]
+    def scene(path,*a,**kw):
+        assert kw['allow_idle_navigation'] and kw['skateboard']==0
+        if stage=='bad-final' and 'gameplay' in path.name:
+            raise ValueError('wrong scene')
+        actions.append('verified:'+path.name)
+        return {}
+    monkeypatch.setattr(capture,'verify_reset_menu',verify_reset)
+    monkeypatch.setattr(capture,'validate_scene',scene)
+    args=SimpleNamespace(park=park,skateboard=0,park_reference=tmp_path/'reference.png',allow_idle_navigation=True)
+    before=dict(path='scene-selection/start.png')
+    if stage in ('unknown-menu','bad-final'):
+        with pytest.raises(ValueError):capture.set_session_marker(args,Selector(),before)
+    else:
+        result=capture.set_session_marker(args,Selector(),before)
+        assert result['after']['path'].endswith('session-marker-gameplay.png')
+        assert result['close']==([26,40] if stage=='success' else None)
+    assert actions[:3]==['verified:start.png','guard','hold']
+    assert actions.count([['tap',150,168]])==(0 if stage=='unknown-menu' else 1)
+    assert actions.count([['tap',26,40]])==(1 if stage in ('success','bad-final') else 0)
+
+
+@pytest.mark.parametrize('reload_works',[True,False])
+def test_failed_same_park_reset_reloads_via_one_qualified_alternate(tmp_path,monkeypatch,reload_works):
+    park='Skatepark: Inbound'
+    other='Skateboard GB 2024'
+    events=[]
+    class Selector:
+        identity='profile'
+        out=tmp_path/'scene-selection'
+        current_park=park
+        def current(self):return dict(park=self.current_park,skateboard=0)
+        def shot(self,label):return dict(path='scene-selection/'+label+'.png')
+        def verify_game(self,kind,target):return self.shot('retained-'+kind)
+        def sleep(self,_):pass
+        def execute(self,a):events.append(a)
+        def select(self,kind,target):
+            events.append((kind,target))
+            if kind=='park':self.current_park=target
+            return dict(kind=kind,target=target,gameplay=self.shot('gameplay'))
+    monkeypatch.setattr(capture,'verify_gameplay',lambda *a,**kw:None)
+    def park_scene(*a,**kw):
+        if not reload_works or ('park',other) not in events:
+            raise ValueError('not same start')
+    monkeypatch.setattr(capture,'verify_workshop',park_scene)
+    def marker(args,selector,receipt):
+        events.append('marker')
+        return dict(after=receipt)
+    monkeypatch.setattr(capture,'set_session_marker',marker)
+    args=SimpleNamespace(park=park,skateboard=0,park_reference=tmp_path/'park.png',allow_idle_navigation=True)
+    if reload_works:
+        proof=capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert proof['park_detour']['target']==other and proof['park']['target']==park
+        assert events[-1]=='marker'
+    else:
+        with pytest.raises(ValueError,match='one alternate'):
+            capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert 'marker' not in events
+    assert events.count(('park',other))==1
+    assert events.count(('park',park))==2
+    assert events.count([['tap',207,50]])==1

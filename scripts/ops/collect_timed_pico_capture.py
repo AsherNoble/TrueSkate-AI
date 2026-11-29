@@ -325,6 +325,84 @@ def settled_gameplay_receipt(selector, label, receipt, *, allow_hub_dismissal, v
     raise ValueError('hub dismissal did not produce strict gameplay after one tap')
 
 
+# Fixed monochrome glyph silhouettes from the manually identified XR2 Reset
+# menu (logical 414x896), independent of the park behind its translucent UI.
+# Hex encodes one bit per downsampled white-text pixel, not a learned detector.
+RESET_GLYPHS=(
+    ((16,92,90,119),(37,14),
+     '0000000000000000000f9f9c7df866c1b303033608901819b06080c0cd81840607cf063c3036601901819300480c0c9822406066c1b3030337e71f180000000000'),
+    ((29,153,241,181),(106,14),
+     '000000000000000000000000000000000000000000000000000001c0000e00000c0000c400180000c80206c000000000330006000033008110000000000ec00180000c0e7040f1c733cf83f1c56473c186c80826db6d9320f4c99a36c031920199a0c366c835024788b0067c8037e618d9b20c4791e3ec00df2045f0c3b66c8313246cfb03364811609a6d9b20c4891920c079f307cf36fb3cc8313e464fb00c3840e1c71c062208479001c40000000000000000000000000000'),
+)
+
+
+def verify_reset_menu(path):
+    """Require the red Reset header AND independently matching first action text."""
+    import cv2
+    import numpy as np
+    original=cv2.imread(str(path))
+    if original is None or original.shape[:2] not in ((896,414),(1792,828)):
+        raise ValueError('reset menu requires the verified XR portrait viewport')
+    a=cv2.resize(original,(414,896))
+    b,g,r=np.moveaxis(a[81:130,5:275].astype(int),-1,0)
+    if ((r>120)&(r-g>50)&(r-b>50)).mean()<.55:
+        raise ValueError('reset menu red header not verified')
+    scores=[]
+    for index,((x0,y0,x1,y1),(w,h),hexmask) in enumerate(RESET_GLYPHS):
+        patch=a[y0:y1,x0:x1].astype(int)
+        white=(patch.min(-1)>210)&((patch.max(-1)-patch.min(-1))<30)
+        live=cv2.resize(white.astype(np.uint8)*255,(w,h),interpolation=cv2.INTER_AREA)>80
+        ref=np.unpackbits(np.frombuffer(bytes.fromhex(hexmask),dtype=np.uint8))[:w*h].reshape(h,w).astype(bool)
+        intersection=(live&ref).sum()
+        recall=float(intersection/ref.sum());precision=float(intersection/max(1,live.sum()))
+        if recall<.86 or precision<(.80 if index==0 else .65):
+            raise ValueError('reset menu text not verified')
+        scores.append([recall,precision])
+    return scores
+
+
+def set_session_marker(args,selector,before):
+    """One bounded marker set, on an independently checked current park and board.
+
+    Never open this menu in a recording. Fixed coordinates are enabled by the
+    selector's owned viewport, lease and idle-foreground guards, and each action
+    is conditioned on the original scene or the positive Reset menu receipt.
+    """
+    root=selector.out.parent
+    reference=root/before['path']
+    def scene(receipt):
+        return validate_scene(root/receipt['path'],args.park_reference,args.park,None,None,
+                              skateboard=args.skateboard,skateboard_reference=reference,
+                              **idle_navigation_options(args))
+    expected=selector.current()
+    if expected['park']!=args.park or expected['skateboard']!=args.skateboard:
+        raise ValueError('marker selection does not match requested stock scene')
+    scene(before)
+    selector.check_idle()
+    selector.request(selector.base+'/wda/touchAndHold',dict(x=207,y=50,duration=1.2),timeout=8)
+    selector.sleep(.5)
+    menu=selector.shot('session-marker-menu')
+    menu_scores=verify_reset_menu(root/menu['path'])
+    selector.execute([['tap',150,168]])
+    after_set=selector.shot('session-marker-after-set')
+    # Some versions keep the menu open; never blindly tap close if it already
+    # returned to gameplay. An unknown post-action overlay fails closed.
+    try:
+        verify_reset_menu(root/after_set['path'])
+    except ValueError:
+        scene(after_set)
+        closed=False
+    else:
+        selector.execute([['tap',26,40]])
+        closed=True
+    after=selector.shot('session-marker-gameplay')
+    proof=scene(after)
+    if selector.current()!=expected:
+        raise ValueError('selection changed while setting session marker')
+    return dict(before=before,menu=menu,after_set=after_set,after=after,
+                menu_match=menu_scores,scene=proof,hold=[207,50,1.2],set=[150,168],close=[26,40] if closed else None)
+
+
 def prepare_scene_selection(args, selector, qualification_sha256):
     """Reuse only the independently checked park/board within exclusive state.
 
@@ -376,8 +454,22 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         guard_scene(selector.out.parent/receipt['path'])
         return None
 
+    detour=None
+    def reselect_via_alternate():
+        nonlocal detour
+        if not idle or detour is not None:
+            raise ValueError('settled park reference failed; alternate reselect unavailable or already used')
+        # Re-selecting the same park can leave its previous game position.
+        # Exactly one deterministic alternate route actually reloads the park.
+        guard_scene(selector.out.parent/selector.shot('before-park-detour')['path'])
+        alternate=PARKS[0] if args.park==PARKS[1] else PARKS[1]
+        detour=selector.select('park',alternate)
+        guard_scene(selector.out.parent/detour['gameplay']['path'])
+        return selector.select('park',args.park)
+
     reuse=reusable_selection(args,selector,qualification_sha256)
     park_receipt=board_receipt=None
+    fresh=False
     if reuse:
         previous,scene,proof=reuse
         same_reference=scene['park']['reference_sha256']==file_hash(args.park_reference)
@@ -385,9 +477,15 @@ def prepare_scene_selection(args, selector, qualification_sha256):
             if checked_park('reuse-park-start') is not None:
                 park_receipt=reuse_receipt(selector,previous,proof,'park')
     if park_receipt is None:
+        fresh=True
         park_receipt=selector.select('park',args.park)
         if checked_park('fixed-park-start') is None:
-            raise ValueError('settled park reference failed after fixed selection and guarded reset')
+            if idle:
+                park_receipt=reselect_via_alternate()
+                if checked_park('detoured-park-start') is None:
+                    raise ValueError('settled park reference failed after one alternate park detour')
+            else:
+                raise ValueError('settled park reference failed after fixed selection and guarded reset')
     if reuse and scene['skateboard']['id']==args.skateboard:
         shot=selector.out.parent/selector.shot('reuse-board-check')['path']
         try:
@@ -398,15 +496,29 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         else:
             board_receipt=reuse_receipt(selector,previous,proof,'skateboard')
     if board_receipt is None:
+        fresh=True
         board_receipt=selector.select('skateboard',args.skateboard)
     selection=dict(profile_sha256=selector.identity,qualification_sha256=qualification_sha256,
                    park=park_receipt,skateboard=board_receipt)
     retained=selector.verify_game('park',args.park)
     selection['park_retained']=checked_park('retained-park',retained)
+    if selection['park_retained'] is None and idle:
+        # A park/board menu can discard the existing marker. Re-enter the same
+        # fixed park from a verified idle scene, then use its original reference.
+        fresh=True
+        selection['park']=reselect_via_alternate()
+        selection['park_retained']=checked_park('reselected-park-start')
     if selection['park_retained'] is None:
         raise ValueError('settled park reference failed after skateboard selection')
     # The fresh grip reference must follow an independently matched park view.
     selection['skateboard_retained']=selector.verify_game('skateboard',args.skateboard)
+    if detour is not None:
+        selection['park_detour']=detour
+    if idle and fresh:
+        marker=set_session_marker(args,selector,selection['skateboard_retained'])
+        selection['session_marker']=marker
+        selection['skateboard_retained']=marker['after']
+        selection['park_retained']=marker['after']
     return selection
 
 

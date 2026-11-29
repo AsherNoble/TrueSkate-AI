@@ -73,6 +73,24 @@ def verify_selection(folder, scene, park, slot):
             shot = (root/evidence['path']).resolve()
             if not shot.is_relative_to(root) or hashlib.sha256(shot.read_bytes()).hexdigest() != evidence['sha256']:
                 raise ValueError('selection screenshot differs or is missing')
+    if 'park_detour' in selection:
+        detour=selection['park_detour']
+        expected=PARKS[0] if park==PARKS[1] else PARKS[1]
+        if detour['target']!=expected or detour['kind']!='park':
+            raise ValueError('park detour differs from the fixed alternate route')
+        for evidence in (detour[k] for k in ('selected','gameplay')):
+            shot=(root/evidence['path']).resolve()
+            if not shot.is_relative_to(root) or hashlib.sha256(shot.read_bytes()).hexdigest()!=evidence['sha256']:
+                raise ValueError('park detour screenshot differs or is missing')
+    if 'session_marker' in selection:
+        marker=selection['session_marker']
+        if (marker['after']!=selection['park_retained'] or marker['after']!=selection['skateboard_retained']
+                or marker['scene']['park']['park']!=park or marker['scene']['skateboard']['id']!=slot):
+            raise ValueError('session marker does not belong to the retained scene')
+        for evidence in (marker[k] for k in ('before','menu','after_set','after')):
+            shot=(root/evidence['path']).resolve()
+            if not shot.is_relative_to(root) or hashlib.sha256(shot.read_bytes()).hexdigest()!=evidence['sha256']:
+                raise ValueError('session marker screenshot differs or is missing')
     if (selection['skateboard_retained']['sha256'] != scene['skateboard']['reference_sha256']
             or hashlib.sha256((root/'skateboard-reference.png').read_bytes()).hexdigest() != scene['skateboard']['reference_sha256']):
         raise ValueError('gameplay skateboard reference differs from the verified selection')
