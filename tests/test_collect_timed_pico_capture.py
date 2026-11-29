@@ -594,3 +594,46 @@ def test_nonworkshop_scenery_gate_ignores_rotated_board_but_requires_all_four_up
         cv2.imwrite(str(image),wrong)
         with pytest.raises(ValueError,match='scenery unverified'):
             scenery.verify_workshop(image,reference)
+
+
+def test_reciprocal_projective_grip_flip_retains_exact_threshold_and_rejects_wrong_board(tmp_path,monkeypatch):
+    import cv2
+    import numpy as np
+    # Smooth but distinctive asymmetric colours inscribed on a fixed board
+    # plane; synthesize its opposite orientation without fitting to pixels.
+    x,y=np.meshgrid(np.arange(414,dtype=np.float32),np.arange(896,dtype=np.float32))
+    board=np.stack((125+70*np.sin(y/22),130+80*np.cos((x-207)/10+y/35),
+                    120+85*np.cos(y/13)),axis=2)
+    board=np.clip(board,0,255).astype(np.uint8)
+    fy,fx=np.meshgrid(np.arange(395,625,dtype=np.float32),np.arange(155,260,dtype=np.float32),indexing='ij')
+    b,c,cx=301.32,-.0028933,206.43
+    d=1+c*fy
+    tx=(cx+np.sqrt(1+b*c)*(fx-cx)/d).astype(np.float32)
+    ty=((b-fy)/d).astype(np.float32)
+    turned=board.copy()
+    turned[395:625,155:260]=cv2.remap(board,tx,ty,cv2.INTER_LINEAR)
+    ref=tmp_path/'board.png'
+    live=tmp_path/'turned.png'
+    wrong=tmp_path/'wrong.png'
+    cv2.imwrite(str(ref),board)
+    cv2.imwrite(str(live),turned)
+    cv2.imwrite(str(wrong),np.full_like(board,5))
+    score,evidence=capture.grip_orientation_error(live,ref)
+    assert score<=12 and evidence['grip_orientation']=='reversed'
+    assert evidence['grip_direct_error']>12
+    assert score==max(evidence['grip_reversed_errors'])
+    reciprocal,_=capture.grip_orientation_error(ref,live)
+    assert reciprocal<=12
+    same,evidence=capture.grip_orientation_error(ref,ref)
+    assert same==0 and evidence['grip_orientation']=='direct'
+    bad,_=capture.grip_orientation_error(wrong,ref)
+    assert bad>12
+    monkeypatch.setattr(capture,'verify_workshop',lambda *a,**k:{})
+    assert capture.validate_scene(live,ref,'Skatepark: Inbound',None,None,skateboard=0,
+                                  skateboard_reference=ref)['skateboard']['grip_orientation']=='reversed'
+    with pytest.raises(ValueError,match='visible deck differs'):
+        capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
+                               skateboard_reference=ref)
+    # Historical deck admissions do not silently adopt the new flip mapping.
+    with pytest.raises(ValueError,match='visible deck differs'):
+        capture.validate_scene(live,ref,'Skatepark: Inbound',ref,'legacy-deck')

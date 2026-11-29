@@ -156,6 +156,47 @@ def validate_duration(pts, min_seconds):
     return dict(frames=len(pts), duration_s=duration, max_frame_gap_s=max(b-a for a,b in zip(pts,pts[1:])))
 
 
+def grip_orientation_error(image,reference):
+    """Compare both directions of the calibrated 180-degree board-plane flip.
+
+    The upright XR settled board is foreshortened by perspective, so merely
+    rotating the narrow RGB crop does not compare the same physical grip.
+    This fixed projective involution was measured on the same equipped board
+    before/after a session-marker reset at one independently matched park.
+    Compare the original 20 × 107 interior patch in both directions, without
+    fitting a transform or relaxing the existing 12-intensity threshold.
+    """
+    import cv2
+    import numpy as np
+    live=cv2.imread(str(image))
+    known=cv2.imread(str(reference))
+    if live is None or known is None:
+        raise ValueError('unreadable grip evidence')
+    live,known=(cv2.resize(frame,(414,896)).astype(np.float32) for frame in (live,known))
+    def patch(frame):
+        return frame[443:550,197:217]
+    direct=float(np.abs(patch(live)-patch(known)).mean())
+    if direct<=12:
+        return direct,dict(grip_orientation='direct')
+    # y'=(b-y)/(1+c*y), x'-cx=sqrt(1+b*c)*(x-cx)/(1+c*y).
+    # The denominator is negative on this interior patch. Applying the
+    # reflection twice gives identity; sampled coordinates remain on the grip.
+    b,c,cx=301.32,-.0028933,206.43
+    x,y=np.meshgrid(np.arange(197,217,dtype=np.float32),np.arange(443,550,dtype=np.float32))
+    denominator=1+c*y
+    tx=(cx+np.sqrt(1+b*c)*(x-cx)/denominator).astype(np.float32)
+    ty=((b-y)/denominator).astype(np.float32)
+    def flipped(frame):
+        return cv2.remap(frame,tx,ty,cv2.INTER_LINEAR)
+    forward=float(np.abs(patch(live)-flipped(known)).mean())
+    reverse=float(np.abs(patch(known)-flipped(live)).mean())
+    # Reciprocal comparison prevents a one-sided small match on a distorted
+    # or largely blank grip from claiming the reversed orientation.
+    return max(forward,reverse),dict(grip_orientation='reversed',grip_direct_error=direct,
+                                      grip_reversed_errors=[forward,reverse])
+
+
+
 def validate_scene(image, park_reference, park, deck_reference, deck, *, skateboard=None, skateboard_reference=None):
     # Workshop has distinct closed-door landmarks; other settled park views
     # use four independently matched regions above the equipped skateboard.
@@ -169,16 +210,20 @@ def validate_scene(image, park_reference, park, deck_reference, deck, *, skatebo
     if reference:
         import cv2
         import numpy as np
-        def patch(path):
-            frame = cv2.resize(cv2.imread(str(path)), (414,896))
-            # Central face of the griptape on the settled portrait view.
-            return frame[443:550,197:217].astype('float32')
-        a,b = patch(image),patch(reference)
-        score = float(np.abs(a-b).mean())
+        if skateboard is not None:
+            score,orientation=grip_orientation_error(image,reference)
+        else:
+            def patch(path):
+                frame = cv2.resize(cv2.imread(str(path)), (414,896))
+                # Legacy deck references retain their original comparison.
+                return frame[443:550,197:217].astype('float32')
+            a,b = patch(image),patch(reference)
+            score = float(np.abs(a-b).mean())
+            orientation={}
         if score > 12:
             raise ValueError('visible deck differs from the supplied deck reference')
         deck_proof.update(reference_sha256=file_hash(reference), grip_mean_abs_colour_error=score,
-                          evidence='operator-identified reference and visible grip comparison')
+                          evidence='operator-identified reference and visible grip comparison',**orientation)
     else:
         deck_proof['evidence']='screenshot only; deck identity unassigned'
     return {"park": park_proof, "skateboard" if skateboard is not None else "deck": deck_proof}
