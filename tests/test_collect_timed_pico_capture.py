@@ -344,3 +344,26 @@ def test_automatic_export_never_dispatches_past_withheld_first_recording(tmp_pat
     campaign.run(args)
     assert called==[first] and not (first/'labels.json').exists()
     assert capture.load(root/'campaign.json')['recordings']['one']=='withheld independent timing evidence'
+
+
+def test_native_timeline_uses_four_decoder_threads_without_relaxing_frame_checks(tmp_path,monkeypatch):
+    movie=tmp_path/'native.mp4'
+    decoded=dict(streams=[dict(time_base='1/600',nb_frames='3',width=1656,height=3584)],
+                 frames=[dict(pts=t,width=1656,height=3584) for t in (100,110,120)])
+    def probe(argv,**kwargs):
+        assert argv[0]=='ffprobe' and argv[-1]==str(movie)
+        assert argv[argv.index('-threads')+1]=='4'
+        assert argv[argv.index('-err_detect')+1]=='explode'
+        assert '-show_frames' in argv and '-show_streams' in argv
+        assert kwargs['check'] and kwargs['capture_output']
+        return SimpleNamespace(stdout=json.dumps(decoded),stderr='')
+    monkeypatch.setattr(capture.subprocess,'run',probe)
+    info,times=capture.native_timeline(movie,'ffprobe')
+    assert info['pts']==[100,110,120]
+    assert times==pytest.approx([100/600,110/600,120/600])
+    decoded['frames'].pop()
+    with pytest.raises(ValueError,match='frame count'):
+        capture.native_timeline(movie,'ffprobe')
+    decoded['frames'].append(dict(pts=110,width=1656,height=3584))
+    with pytest.raises(ValueError,match='native PTS'):
+        capture.native_timeline(movie,'ffprobe')

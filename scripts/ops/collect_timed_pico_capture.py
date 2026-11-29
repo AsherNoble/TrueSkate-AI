@@ -124,11 +124,11 @@ def verify_plan(plan):
 
 def native_timeline(movie, ffprobe):
     """Decode every video frame; retain its integer native presentation timestamp."""
-    result = subprocess.run([ffprobe, '-v','error','-err_detect','explode','-select_streams','v:0',
+    result = subprocess.run([ffprobe, '-v','error','-err_detect','explode','-threads','4','-select_streams','v:0',
         '-show_frames','-show_streams','-show_entries',
         'frame=pts,best_effort_timestamp,width,height:stream=time_base,nb_frames,width,height',
-        # This runs after the owned recorder stops. The rig needs several minutes
-        # to decode a one-minute 1656x3584 movie before exact-attachment cleanup.
+        # Four decoder threads reduce post-stop latency on the Intel rig. This
+        # is still a full strict decode, not a packet/metadata frame count.
         '-of','json',str(movie)], check=True, capture_output=True, text=True, timeout=600)
     if result.stderr.strip():
         raise ValueError('native decoder reported a damaged frame')
