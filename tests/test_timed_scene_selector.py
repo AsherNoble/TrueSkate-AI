@@ -35,8 +35,9 @@ def test_all_directed_transitions_including_self_repeated_three_times():
 def test_slot_visual_controls_refuse_clipped_and_ambiguous_cards(monkeypatch):
     s=object.__new__(Selector)
     s.select_template='select';s.edit_template='edit';s.banner_template='banner'
-    scores={'select':.4,'edit':.96,'banner':.90}
+    scores={'select':.4,'edit':.96,'banner':.79}
     monkeypatch.setattr(s,'control_score',lambda frame,template,x,y: scores[template])
+    monkeypatch.setattr(s,'green_banner',lambda *args: .63)
     assert s.board_state(None,(60,263)) == {'selected':True,'point':None}
     assert s.board_state(None,(236,263)) is None
     scores.update(select=.95,edit=.5,banner=.2)

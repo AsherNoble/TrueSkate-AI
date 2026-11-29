@@ -262,6 +262,12 @@ class Selector:
             return 0.
         return cv2.minMaxLoc(cv2.matchTemplate(region,template,cv2.TM_CCOEFF_NORMED))[1]
 
+    @staticmethod
+    def green_banner(frame, left, y):
+        region=frame[y-12:y+9,left+130:left+215].astype('int16')
+        b,g,r=region[:,:,0],region[:,:,1],region[:,:,2]
+        return float(((g>r+20)&(g>b+20)&(g>100)).mean())
+
     def board_state(self, frame, pos):
         x,y=pos;left=x-4
         if left < -8 or left+224>WIDTH-2:
@@ -269,7 +275,7 @@ class Selector:
         select=self.control_score(frame,self.select_template,left+50,y+377)
         edit=self.control_score(frame,self.edit_template,left+50,y+377)
         banner=self.control_score(frame,self.banner_template,left+145,y-9)
-        if edit>=.89 and banner>=.83 and select<.80:
+        if edit>=.89 and banner>=.70 and select<.80 and self.green_banner(frame,left,y)>=.40:
             return dict(selected=True,point=None)
         if select>=.88 and edit<.80 and banner<.70:
             return dict(selected=False,point=(left+112,y+399))
