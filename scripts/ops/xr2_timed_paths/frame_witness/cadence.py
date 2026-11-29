@@ -117,7 +117,9 @@ def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
     If neither layout matches a moving diagnostic, its unique raw match
     remains provisional until the independent native screenshot and clock
     evidence prove both endpoints of every anchor were in the game coast.
-    Multiple choices still reject. Stock captures never use this fallback.
+    Multiple choices still reject. For stock capture, the raw fallback is
+    provisional until game_frame_bounds verifies all anchors between the
+    acknowledged same-recording game re-entry and board disarm.
     """
     differences=scenery_differences(small)
     def against(path):
@@ -129,8 +131,14 @@ def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
     try:
         return against(shot)
     except ValueError as exc:
-        if (stock or shot.name!='game-coast-opening.png'
-                or str(exc)!='expected one distinctive moving-game display alignment, observed 0'):
+        if str(exc)!='expected one distinctive moving-game display alignment, observed 0':
+            raise
+        if stock:
+            if (shot!=folder/'cadence-prelude'/'before-dispatch.png' or (folder/'game-coast.json').exists()):
+                raise
+            raw=associate(pts,phys,holds,differences,lambda _:True)
+            return dict(raw,layout_evidence='authenticated-stock-reentry-anchor-bracket')
+        if shot.name!='game-coast-opening.png':
             raise
         pre_dispatch=check_prelude(folder,uid)
         try:
@@ -176,6 +184,8 @@ def measure(folder,max_time_us=5000,*,stock=False):
     coast_anchors=(match['anchors'] if match.get('layout_evidence')=='authenticated-coast-anchor-bracket' else None)
     if coast_anchors is not None:
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,coast_anchors=coast_anchors)
+    elif match.get('layout_evidence')=='authenticated-stock-reentry-anchor-bracket':
+        lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,stock_anchors=match['anchors'])
     else:
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model)
     lo,hi=max(lo,a),min(hi,b)

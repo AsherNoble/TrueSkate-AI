@@ -310,3 +310,84 @@ def test_untrusted_prior_diagnostic_cache_path_cannot_supply_a_receipt(tmp_path,
     cache.chmod(0o777)
     with pytest.raises(ValueError,match='trusted local'):
         cadence.qualify_diagnostic(folder,park=scene['park'],reference=reference,cache_dir=cache)
+
+
+def test_stock_raw_fingerprint_is_unique_and_only_provisional(tmp_path,monkeypatch):
+    import cv2
+    stable=np.random.default_rng(17).integers(0,256,size=(448,207),dtype=np.uint8)
+    prelude=tmp_path/'cadence-prelude'; prelude.mkdir()
+    shot=prelude/'before-dispatch.png'
+    cv2.imwrite(str(shot),np.full_like(stable,24))
+    native,game,motion=series()
+    frames=np.repeat(stable[None,:,:],len(native),axis=0)
+    monkeypatch.setattr(cadence,'scenery_differences',lambda _:motion)
+    match=cadence.associate_layout(tmp_path,uuid4(),shot,native,game,[34,52],frames,stock=True)
+    assert match['layout_evidence']=='authenticated-stock-reentry-anchor-bracket' and match['shift']==12
+    # No candidate must still be rejected, and two identical raw patterns
+    # must not be disambiguated by selecting the candidate inside scope.
+    with pytest.raises(ValueError,match='observed 0'):
+        cadence.associate_layout(tmp_path,uuid4(),shot,native,game,[34],frames,stock=True)
+    native=np.r_[native,native+native[-1]+1.]
+    motion=np.ones((len(native)-1,4))*3
+    frames=np.repeat(stable[None,:,:],len(native),axis=0)
+    with pytest.raises(ValueError,match='observed 2'):
+        cadence.associate_layout(tmp_path,uuid4(),shot,native,game,[34,52],frames,stock=True)
+
+
+@pytest.fixture
+def authenticated_stock_scope(tmp_path,authenticated_scope):
+    module,run,uid,pts,grids,model=authenticated_scope
+    (tmp_path/'game-coast.json').unlink()
+    shot=tmp_path/'before-dispatch.png'
+    shot.write_bytes((tmp_path/'game-coast-opening.png').read_bytes())
+    scene={'before_dispatch':{'park':{'screenshot_sha256':cadence.digest(shot)}}}
+    (tmp_path/'scene.json').write_text(json.dumps(scene))
+    events=[dict(event='start-confirmed',host_s=.1,uuid=uid),
+            dict(event='opening-helper-ready',host_s=.9,recording_uuid=uid),
+            dict(event='game-reentry-begin',host_s=1.,recording_uuid=uid),
+            dict(event='game-activation-settled',host_s=1.59),
+            dict(event='game-reentry-foreground',host_s=1.6,recording_uuid=uid),
+            dict(event='cadence-reset-intent',host_s=3.3,recording_uuid=uid),
+            dict(event='cadence-reset-acknowledged',host_s=3.4,recording_uuid=uid),
+            dict(event='dispatch-scene',host_s=4.4,verified=True,screenshot=shot.name,
+                 request_start_host_s=3.5,reply_end_host_s=4.3),
+            dict(event='player-started',host_s=4.5),
+            dict(event='board-disarmed',host_s=8.5)]
+    def write_events():
+        (tmp_path/'events.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in events))
+    write_events()
+    return module,(run,uid,pts,grids,model),events,write_events
+
+
+def test_stock_raw_reentry_anchors_do_not_expand_dispatched_scope(tmp_path,authenticated_stock_scope):
+    module,args,_,_=authenticated_stock_scope
+    anchors=[dict(native_frame=2,refreshes=3),dict(native_frame=5,refreshes=2)]
+    assert module.game_frame_bounds(tmp_path,*args,stock_anchors=anchors)==(5,8)
+    assert module.game_frame_bounds(tmp_path,*args)==(5,8)
+
+
+@pytest.mark.parametrize('bad',[0,1,8,9,11])
+def test_stock_raw_rejects_anchor_outside_reentry_disarm(tmp_path,authenticated_stock_scope,bad):
+    module,args,_,_=authenticated_stock_scope
+    anchors=[dict(native_frame=bad,refreshes=3),dict(native_frame=5,refreshes=2)]
+    with pytest.raises(ValueError,match='anchor endpoints exceed authenticated stock'):
+        module.game_frame_bounds(tmp_path,*args,stock_anchors=anchors)
+
+
+@pytest.mark.parametrize('fault',['uuid','switch','duplicate','chronology','tamper'])
+def test_stock_raw_requires_unchanged_authenticated_reentry_and_dispatch(tmp_path,authenticated_stock_scope,fault):
+    module,args,events,write_events=authenticated_stock_scope
+    anchors=[dict(native_frame=2,refreshes=3),dict(native_frame=5,refreshes=2)]
+    if fault=='uuid':
+        events[4]['recording_uuid']=str(uuid4())
+    elif fault=='switch':
+        events.insert(5,dict(event='helper-activated',host_s=2.7))
+    elif fault=='duplicate':
+        events.insert(5,dict(events[4],host_s=2.7))
+    elif fault=='chronology':
+        events[6]['host_s']=3.2
+    else:
+        (tmp_path/'before-dispatch.png').write_bytes(b'tampered')
+    write_events()
+    with pytest.raises(ValueError):
+        module.game_frame_bounds(tmp_path,*args,stock_anchors=anchors)

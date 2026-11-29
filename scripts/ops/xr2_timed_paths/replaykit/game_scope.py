@@ -27,7 +27,7 @@ def _shot_seen(path, expected_sha, host_times, grids, begin, end):
         raise ValueError('authenticated game screenshot was not seen in the same native recording')
 
 
-def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_anchors=None):
+def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_anchors=None, stock_anchors=None):
     from record_pico_kickflips import GAME
     exchanges = folder/'phone-clock.jsonl'
     replies = list(map(json.loads,exchanges.read_text().splitlines()))
@@ -42,6 +42,8 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
     host_times = np.array([(clock.bounds(t-pad)[0],clock.bounds(t+pad)[1]) for t in phone_times])
     coast = folder/'game-coast.json'
     if coast.is_file():
+        if stock_anchors is not None:
+            raise ValueError('raw stock fallback cannot use diagnostic coast evidence')
         evidence = load(coast)
         if (evidence['run']!=run or uuid.UUID(evidence['recording_uuid'])!=uuid.UUID(uid)
                 or evidence['game']!=GAME):
@@ -78,25 +80,57 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
         start,end=one('player-started')['host_s'],one('board-disarmed')['host_s']
         if start < shots[0][3] or start_recording['host_s'] > shots[0][2]:
             raise ValueError('game scope is outside the guarded dispatch')
+        if stock_anchors is not None:
+            # Opening marks.opening() waits for True Skate foreground and a
+            # settling delay. Neither the previous pre-switch push nor helper
+            # transitions may provide a raw stock anchor. Only the known
+            # guarded reset/dispatch operations may intervene before disarm.
+            ready,reentry,settled,foreground=(one(kind) for kind in ('opening-helper-ready',
+                'game-reentry-begin','game-activation-settled','game-reentry-foreground'))
+            if any(uuid.UUID(row['recording_uuid'])!=uuid.UUID(uid) for row in (ready,reentry,foreground)):
+                raise ValueError('raw stock re-entry recording identity mismatch')
+            bracket=[start_recording['host_s'],ready['host_s'],reentry['host_s'],settled['host_s'],
+                     foreground['host_s'],shots[0][2],shots[0][3],start,end]
+            if not np.isfinite(bracket).all() or not all(a<b for a,b in zip(bracket,bracket[1:])):
+                raise ValueError('raw stock re-entry or dispatch bracket is out of order')
+            opening_begin=foreground['host_s']
+            permitted={'cadence-reset-intent','cadence-reset-acknowledged','cadence-reset-not-needed',
+                       'dispatch-scene','player-started','board-disarmed'}
+            # Require event ordering as emitted by the collector, not merely
+            # timestamps sorted after the fact. An intervening switch, failure
+            # or new activation cannot be silently ignored.
+            observed=[]
+            for row in events[events.index(foreground)+1:events.index(one('board-disarmed'))+1]:
+                if (row['event'] not in permitted or
+                        ('recording_uuid' in row and uuid.UUID(row['recording_uuid'])!=uuid.UUID(uid))):
+                    raise ValueError('unexpected intervening event in raw stock foreground bracket')
+                observed.append(row['host_s'])
+            if (not observed or observed[-1]!=end or not np.isfinite(observed).all()
+                    or not all(a<b for a,b in zip([opening_begin,*observed],observed))):
+                raise ValueError('raw stock foreground events are out of order')
     if not math.isfinite(start+end) or not start < end:
         raise ValueError('invalid foreground game interval')
     for path,sha,begin,finish in shots:
         _shot_seen(path,sha,host_times,grids,begin,finish)
-    if coast_anchors is not None:
-        # Only for a diagnostic coast. The opening screenshot itself was
-        # bracketed by foreground checks, so a distinctive motion gap may be
-        # observed during that request. It still cannot extend the label/game
-        # scope, which starts at the completed opening screenshot below.
-        if len({row['refreshes'] for row in coast_anchors})<2:
-            raise ValueError('raw coast match lacks distinct refresh-duration anchors')
-        opening_begin=shots[0][2]
-        for anchor in coast_anchors:
+    if coast_anchors is not None or stock_anchors is not None:
+        # Raw moving anchors must have both complete uncertainty intervals
+        # within the acknowledged gameplay bracket. The diagnostic opening
+        # screenshot was itself foreground-bracketed; stock starts after the
+        # acknowledged re-entry, never at the earlier pre-switch push. Neither
+        # option can widen the normal label/game interval below.
+        anchors=coast_anchors if coast_anchors is not None else stock_anchors
+        kind='diagnostic' if coast_anchors is not None else 'stock'
+        if len({row['refreshes'] for row in anchors})<2:
+            raise ValueError(f'raw {kind} match lacks distinct refresh-duration anchors')
+        if coast_anchors is not None:
+            opening_begin=shots[0][2]
+        for anchor in anchors:
             k=anchor['native_frame']
             if (type(k) is not int or not 0<=k<len(pts)-1
                     or any(host_times[i,0]<opening_begin or host_times[i,1]>end
                            or phone_times[i]-pad<clock.support[0] or phone_times[i]+pad>clock.support[1]
                            for i in (k,k+1))):
-                raise ValueError('raw display anchor endpoints exceed authenticated diagnostic foreground bracket')
+                raise ValueError(f'raw display anchor endpoints exceed authenticated {kind} foreground bracket')
     inside = np.flatnonzero((host_times[:,0]>=start)&(host_times[:,1]<=end)&
                             (phone_times-pad>=clock.support[0])&(phone_times+pad<=clock.support[1]))
     if len(inside)<3:
