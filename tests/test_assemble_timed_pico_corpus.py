@@ -221,3 +221,59 @@ def test_assembly_requires_explicit_validated_composite_if_no_single_three_lengt
     monkeypatch.setattr(composite,'validate_composite',lambda manifest,root,proof,**kw:checked.append(proof) or proof)
     result=corpus.assemble([train,val],tmp_path/'good')
     assert checked==[state['composite_smoke']] and result['episodes']=={600:1,300:1,120:2}
+
+
+def test_mixed_physical_cadence_requires_bound_epoch_before_individual_registration(tmp_path,monkeypatch):
+    from trueskate_ai.control import pico_timed_path as timed
+    import physical_profile_epoch as epoch_module
+    root=tmp_path/'capture';root.mkdir()
+    manifest=root/'manifest.json'
+    checked=[]
+    recordings=[]
+    for name,step in (('old',2000),('new',5000)):
+        plan=root/f'{name}.json'
+        write(plan,dict(sequences=[],split='train',trajectory_version=timed.trajectory_version(step),report_step_us=step))
+        recordings.append(dict(id=name,plan=str(plan),skateboard=0))
+    source=dict(recordings=recordings)
+    state=dict(recordings=dict(old='admitted',new='admitted'))
+    def set_files():
+        write(manifest,source)
+        state['manifest_sha256']=file_hash(manifest)
+        write(root/'campaign.json',state)
+    set_files()
+    monkeypatch.setattr(corpus,'read_campaign',lambda m:corpus.read(m)['recordings'])
+    monkeypatch.setattr(corpus,'registered',lambda folder,entry,plan:dict(labels=dict(source=dict(video_sha256=entry['id']))))
+    with pytest.raises(ValueError,match='independently qualified epoch'):
+        corpus.collect([(manifest,root)],full=True)
+    source['physical_epoch']={'schema':'epoch-fixture'}
+    state['physical_epoch']={'descriptor':source['physical_epoch']}
+    set_files()
+    def verify(m,r,s):
+        checked.append((m,r,s['physical_epoch']))
+        return s['physical_epoch']
+    monkeypatch.setattr(epoch_module,'validate_epoch',verify)
+    admitted,pending=corpus.collect([(manifest,root)],full=True)
+    assert set(admitted)=={'old','new'} and not pending
+    assert checked==[(manifest,root,state['physical_epoch'])]
+    def reject(*args):raise ValueError('invalid qualification')
+    monkeypatch.setattr(epoch_module,'validate_epoch',reject)
+    with pytest.raises(ValueError,match='invalid qualification'):
+        corpus.collect([(manifest,root)],full=True)
+
+
+def test_full_assembly_binds_the_same_carried_pilot_campaign(tmp_path,monkeypatch):
+    import prior_pilot_smoke
+    root=tmp_path/'capture'; root.mkdir()
+    manifest=root/'manifest.json'; write(manifest,dict(recordings=[]))
+    pilot=tmp_path/'pilot.json'; write(pilot,dict(recordings=[]))
+    expected_root=tmp_path/'pilot'; expected_root.mkdir()
+    proof=dict(pilot_manifest=str(pilot),pilot_root=str(expected_root))
+    write(root/'campaign.json',dict(manifest_sha256=file_hash(manifest),prior_pilot_smoke=proof,recordings={}))
+    write(expected_root/'campaign.json',dict(manifest_sha256=file_hash(pilot),recordings={}))
+    monkeypatch.setattr(corpus,'read_campaign',lambda m:corpus.read(m)['recordings'])
+    checked=[]
+    monkeypatch.setattr(prior_pilot_smoke,'validate_binding',lambda m,p:checked.append((m,p)))
+    with pytest.raises(ValueError,match='exact carried pilot'):
+        corpus.collect([(manifest,root)],full=True)
+    assert corpus.collect([(manifest,root),(pilot,expected_root)],full=True)==({}, {})
+    assert checked==[(manifest,proof),(manifest,proof)]

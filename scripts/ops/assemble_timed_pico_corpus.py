@@ -22,6 +22,7 @@ from trueskate_ai.model1.timed_contacts import STEP_US
 from trueskate_ai.model1.timed_metrics import layouts, speed_band
 from xr2_timed_paths.export_game_labels import verify_export
 from trueskate_ai.collection.skateboards import condition, condition_name, CATALOGUE, PARKS, SLOTS, quotas
+from trueskate_ai.control import pico_timed_path as timed
 
 TARGET = {120: 333, 300: 334, 600: 333}
 MEMBERS = ("frames", "pts", "labels")
@@ -97,17 +98,31 @@ def check_source_split(seq, plan, entry, assignments):
             raise ValueError("human source family leaks across campaign splits")
 
 
-def collect(campaigns):
+def collect(campaigns, *, full=False):
     families, videos, recordings, pending = {}, set(), {}, {}
+    inputs = {(Path(m).resolve(), Path(r).resolve()) for m,r in campaigns}
     for manifest, root in campaigns:
+        source = read(manifest)
         state = read(root / "campaign.json")
         if file_hash(manifest) != state["manifest_sha256"]:
             raise ValueError("campaign ledger belongs to another manifest")
+        epoch = None
+        if source.get('physical_epoch') or state.get('physical_epoch'):
+            from physical_profile_epoch import validate_epoch
+            epoch = validate_epoch(manifest, root, state)
+        carry = state.get('prior_pilot_smoke')
+        if carry:
+            from prior_pilot_smoke import validate_binding
+            validate_binding(manifest, carry)
+            if full and (Path(carry['pilot_manifest']).resolve(), Path(carry['pilot_root']).resolve()) not in inputs:
+                raise ValueError('full corpus must include the exact carried pilot campaign')
         for entry in read_campaign(manifest):
             name = entry["id"]
             if name in recordings or name in pending:
                 raise ValueError(f"duplicate recording ID across campaigns: {name}")
             plan = read(Path(entry["plan"]))
+            if 'skateboard' in entry and timed.physical_step(plan) != timed.STEP_US and not epoch:
+                raise ValueError('nondefault physical recording plan lacks an independently qualified epoch')
             for seq in plan["sequences"]:
                 if seq["origin"] == "human-derived":
                     check_source_split(seq,plan,entry,families)
@@ -204,7 +219,7 @@ def assemble(campaigns, out, *, full=False):
     out = Path(out).resolve()
     if out.exists():
         raise FileExistsError(out)
-    recordings, pending = collect(campaigns)
+    recordings, pending = collect(campaigns, full=full)
     explicit = {}
     for manifest, _ in campaigns:
         for key, count in quotas(read(manifest).get('quotas', [])).items():
