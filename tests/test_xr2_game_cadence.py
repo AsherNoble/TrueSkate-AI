@@ -439,3 +439,50 @@ def test_bidirectional_extension_rejects_ambiguous_prefix_but_retains_proven_suf
     result=extend_anchored_match_bidirectional(pts,phys,anchored,.005)
     assert (result['first'],result['last'])==(2,5)
     assert result['excluded_native_frames']==[]
+
+
+def test_absolute_clock_allows_recorder_skips_but_rejects_other_phases():
+    from xr2_timed_paths.frame_witness.cadence_pixels import absolute_phase_match
+    period=1/60
+    steps=np.ones(160,dtype=int)
+    holds=(17,41,78,123)
+    steps[list(holds)]=[2,3,2,4]
+    physical=1000+np.r_[0,np.cumsum(steps)]*period
+    bounds={j:(physical[j]-period,physical[j+1]) for j in holds}
+    keep=np.delete(np.arange(len(physical)),[30,60,96])
+    pts=physical[keep]-999
+    delta=np.ones((len(pts)-1,4))
+    def scope(lo,hi):
+        # Independent foreground screenshot bounds exclude remote matches,
+        # while deliberately allowing several nearby refresh phases.
+        return (0,len(pts)-1) if lo<999.15 and hi>998.85 else None
+    result=absolute_phase_match(pts,physical,bounds,delta,scope,.0049,.0001)
+    assert result['offset_s']==pytest.approx(999)
+    assert result['phase_components']['survived']==1
+    assert len(result['anchors'])==4 and len(result['heldout_game_indices'])==2
+    assert result['opposite_anchor_ms']<.001
+    assert result['split_before_native_frames']==[30,59,94]
+    assert result['excluded_native_frames']==[]
+
+
+def test_absolute_same_duration_irregular_spacing_and_ambiguity():
+    from xr2_timed_paths.frame_witness.cadence_pixels import absolute_phase_match
+    period=1/60
+    steps=np.ones(90,dtype=int)
+    holds=(15,37,65)
+    steps[list(holds)]=2
+    physical=1000+np.r_[0,np.cumsum(steps)]*period
+    bounds={j:(physical[j]-period,physical[j+1]) for j in holds}
+    pts=physical-999
+    delta=np.ones((len(pts)-1,4))
+    result=absolute_phase_match(pts,physical,bounds,delta,lambda lo,hi:(0,len(pts)-1),.0049,.0001)
+    assert result['offset_s']==pytest.approx(999)
+    assert [r['refreshes'] for r in result['anchors']]==[2,2,2]
+    # A second identical physical temporal pattern can support a second
+    # phase. No motion contradiction exists when the proven scope has
+    # insufficient coverage of either held-swap interval.
+    full=np.r_[physical,physical+3]
+    repeated=dict(bounds)
+    repeated.update({j+len(physical):(a+3,b+3) for j,(a,b) in bounds.items()})
+    with pytest.raises(ValueError,match='observed 2'):
+        absolute_phase_match(pts,full,repeated,delta,lambda lo,hi:(0,len(pts)-1),.0049,.0001)

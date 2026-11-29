@@ -175,3 +175,127 @@ def extend_anchored_match_bidirectional(pts, physical, match, max_residual_s):
     return dict(forward,first=previous_native,first_game=previous_game,max_difference_ms=worst*1000,
                 excluded_native_frames=sorted(excluded),split_before_native_frames=sorted(set(split_before)),
                 extension='unique-injective-anchored-physical-timestamps-bidirectional')
+
+
+def irregular_anchor_pattern(anchors):
+    """Translational fingerprint: differing hold lengths or nonuniform spacing."""
+    times=sorted(row['game_index'] for row in anchors)
+    return (len({row['refreshes'] for row in anchors})>=2 or
+            len(times)>=3 and len(set(np.diff(times)))>=2)
+
+
+def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,trace_error,*,eligible_holds=None):
+    """Find a unique absolute clock phase even when the movie skips fresh frames.
+
+    Each exact moving hold supplies a closed interval of feasible clock offsets.
+    Connected interval components cover *every* such offset, including their
+    endpoints. Reject a component only through authenticated screen scope or a
+    moving native edge that would be impossible throughout the entire component
+    (both images would have to be the same physically held panel swap).
+    """
+    pts,physical,delta=map(lambda a:np.asarray(a,float),(pts,physical,delta))
+    if (len(pts)<4 or len(physical)<4 or delta.shape!=(len(pts)-1,4)
+            or not 0<max_residual_s<=.005 or not 0<=trace_error<=.005
+            or not all(np.isfinite(a).all() for a in (pts,physical,delta))
+            or min(np.diff(pts))<=0 or min(np.diff(physical))<=0):
+        raise ValueError('invalid absolute clock evidence')
+    period=float(np.median(np.diff(physical)))
+    if not .014<=period<=.019:
+        raise ValueError('expected measured 60 Hz display cadence')
+    def ticks(t):
+        d=np.diff(t); n=np.rint(d/period).astype(int)
+        return np.where((n>=1)&(abs(n*period-d)<=.0045),n,0)
+    ns,gs=ticks(pts),ticks(physical)
+    motion=(delta>=.65).sum(axis=1)>=3
+    gaps=np.flatnonzero((ns>=2)&(ns<=12))
+    pairs=[]
+    for j,(previous,following) in hold_bounds.items():
+        if not 0<=j<len(gs) or not 2<=gs[j]<=12 or not previous<physical[j]<following:
+            raise ValueError('invalid repeated physical swap bounds')
+        if eligible_holds is not None and j not in eligible_holds:
+            continue
+        for k in gaps[ns[gaps]==gs[j]]:
+            k=int(k)
+            if k==0 or k+2>=len(pts) or not motion[k-1:k+2].all():
+                continue
+            a,b=float(physical[j]-pts[k]),float(physical[j+1]-pts[k+1])
+            lo,hi=max(a,b)-max_residual_s,min(a,b)+max_residual_s
+            if lo<=hi:
+                pairs.append((lo,hi,k,int(j),a,b))
+    pairs.sort()
+    groups=[]
+    for pair in pairs:
+        if not groups or pair[0]>groups[-1][1]:
+            groups.append([pair[0],pair[1],[pair]])
+        else:
+            groups[-1][1]=max(groups[-1][1],pair[1])
+            groups[-1][2].append(pair)
+    def rows(group):
+        return [dict(native_frame=k,game_index=j,refreshes=int(gs[j])) for _,_,k,j,_,_ in group]
+    survivors=[]
+    assessed=contradicted=out_of_scope=0
+    for lo,hi,group in groups:
+        if not irregular_anchor_pattern(rows(group)):
+            continue
+        assessed+=1
+        # scope must account for the ENTIRE feasible component, not a chosen
+        # midpoint. It returns a conservative dispatch interval, or None only
+        # when same-recording screenshot evidence excludes every offset here.
+        region=scope(lo,hi)
+        if region is None:
+            out_of_scope+=1
+            continue
+        begin,end=region
+        k=np.flatnonzero(motion)
+        k=k[(k>=begin)&(k<end)]
+        earliest=pts[k]+lo-max_residual_s-trace_error
+        latest=pts[k+1]+hi+max_residual_s+trace_error
+        # No image could have come from a different displayed swap throughout
+        # these uncertainty intervals: actual neighbouring panel refreshes
+        # bound the unchanged physical swap. Moving imagery contradicts it.
+        contradiction=False
+        for previous,following in hold_bounds.values():
+            if np.any((earliest>previous)&(latest<following)):
+                contradiction=True
+                break
+        if contradiction:
+            contradicted+=1
+        else:
+            survivors.append((lo,hi,group))
+    if len(survivors)!=1:
+        raise ValueError(f'expected one independently supported absolute display phase, observed {len(survivors)}')
+    lo,hi,group=survivors[0]
+    group=sorted(group,key=lambda row:row[3])
+    # A surviving component is only a phase possibility. Every anchor must
+    # admit one common offset, and neither endpoint nor physical hold may repeat.
+    if (max(p[0] for p in group)>min(p[1] for p in group) or
+            len({p[2] for p in group})!=len(group) or len({p[3] for p in group})!=len(group)
+            or any(a[2]>=b[2] for a,b in zip(group,group[1:]))):
+        raise ValueError('absolute phase retains ambiguous anchor correspondence')
+    fitted=group[::2]
+    withheld=group[1::2]
+    offset=float(np.median([v for p in fitted for v in p[4:]]))
+    fit_error=max(abs(v-offset) for p in fitted for v in p[4:])
+    holdout_error=max(abs(v-offset) for p in withheld for v in p[4:])
+    if max(fit_error,holdout_error)>max_residual_s:
+        raise ValueError('independent absolute holdout exceeded presentation clock budget')
+    # Use only fresh physical matches. Missing native or physical frames split
+    # support; no synthesized image, stale duplicate or reused physical timestamp.
+    target=pts+offset
+    a=np.searchsorted(physical,target-max_residual_s,'left')
+    b=np.searchsorted(physical,target+max_residual_s,'right')
+    matched=np.flatnonzero(b-a==1)
+    game=a[matched]
+    if len(matched)<4 or np.any(np.diff(game)<=0):
+        raise ValueError('absolute phase did not yield injective physical presentation timestamps')
+    err=float(np.max(abs(target[matched]-physical[game])))
+    boundaries=np.flatnonzero((np.diff(matched)!=1)|(np.diff(game)!=1))+1
+    first,last=int(matched[0]),int(matched[-1])
+    return dict(shift=None,first=first,last=last,first_game=int(game[0]),last_game=int(game[-1]),
+                offset_s=offset,period_s=period,max_difference_ms=1000*max(err,fit_error),
+                opposite_anchor_ms=1000*holdout_error,anchors=rows(group),
+                heldout_game_indices=[p[3] for p in withheld],
+                phase_components=dict(assessed=assessed,contradicted=contradicted,out_of_scope=out_of_scope,survived=1),
+                excluded_native_frames=sorted(set(range(first,last+1))-set(map(int,matched))),
+                split_before_native_frames=list(map(int,matched[boundaries])),
+                extension='absolute-offset-injective-fresh-physical-presentations')

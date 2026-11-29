@@ -14,7 +14,7 @@ import numpy as np
 from ..acquisition_clock import digest,load,phone_log
 from ..game_witness import fit_bookends
 from ..replaykit.game_scope import game_frame_bounds
-from .cadence_pixels import (associate,extend_anchored_match,extend_anchored_match_bidirectional,
+from .cadence_pixels import (absolute_phase_match,associate,extend_anchored_match,extend_anchored_match_bidirectional,
                              layout_matches,scenery_differences)
 from .display_events import decode
 
@@ -22,9 +22,10 @@ SOURCE='game-display-cadence'
 MANIFEST='display-cadence-witness.json'
 SCHEMA='xr2-stock-display-cadence-v1'
 BIDIRECTIONAL_PROFILE='stock-anchored-bidirectional-v1'
+ABSOLUTE_PROFILE='stock-absolute-held-swap-phase-v1'
 
 
-def physical_recording(folder,uid,windows,budget):
+def physical_recording(folder,uid,windows,budget,*,include_bounds=False):
     d=folder/'switch-instruments'
     status=load(d/'status.json')
     raw=d/'display.ktrace'
@@ -62,6 +63,7 @@ def physical_recording(folder,uid,windows,budget):
     # animation) cannot identify a static on-screen image. Require repeated
     # actual panel swap IDs between the same two rendered game drawables.
     holds=[]
+    hold_bounds={}
     period=float(np.median(np.diff(phys)))
     for i,dt in enumerate(np.diff(phys)):
         steps=round(dt/period)
@@ -74,6 +76,8 @@ def physical_recording(folder,uid,windows,budget):
                 and block[-1]['swap_id']==two['swap_id'] and not block[-1]['repeat']
                 and all(r['repeat'] and r['swap_id']==one['swap_id'] for r in block[1:-1])):
             holds.append(i)
+            if a>0:
+                hold_bounds[i]=(float(stamps[a-1]),float(stamps[b-1]))
     _,log=phone_log(folder)
     checks=[]
     for win in windows:
@@ -87,7 +91,8 @@ def physical_recording(folder,uid,windows,budget):
             raise ValueError('observed helper presentations disagree with physical display clock')
         checks.append(dict(count=len(seen),max_ms=1000*max(differences)))
     hashes={name:digest(d/name) for name in ('display.ktrace','timebase.json','timebase-after.json','graphics-codes.json','status.json')}
-    return phys,holds,trace_error,checks,hashes
+    result=phys,holds,trace_error,checks,hashes
+    return (*result,hold_bounds) if include_bounds else result
 
 
 def read_cadence_movie(folder,max_time_us):
@@ -156,9 +161,51 @@ def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
 
 
 
+def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,small,grids,max_time_us):
+    """Scope every feasible clock phase against independent foreground evidence."""
+    from ..clock_envelope import fit,phone_exchanges,read_lines
+    clock=fit(phone_exchanges(folder/'phone-clock.jsonl'))
+    events=read_lines(folder/'events.jsonl')
+    def event(kind):
+        rows=[r for r in events if r['event']==kind]
+        if len(rows)!=1:
+            raise ValueError('missing unique same-recording foreground event')
+        return rows[0]
+    foreground=event('game-reentry-foreground')
+    if UUID(foreground['recording_uuid'])!=uid:
+        raise ValueError('absolute phase foreground belongs to another recording')
+    start,end=foreground['host_s'],event('board-disarmed')['host_s']
+    budget=max_time_us/1e6
+    eligible=set()
+    for j in hold_bounds:
+        a,b=phys[j]-budget,phys[j+1]+budget
+        if (clock.covers(a) and clock.covers(b) and
+                clock.bounds(a)[0]>=start and clock.bounds(b)[1]<=end):
+            eligible.add(j)
+    def scope(lo,hi):
+        # The whole component plus the allowed presentation residual must be
+        # considered when excluding an offset using the authenticated screenshot.
+        centre=(lo+hi)/2
+        pad=(hi-lo)/2+budget
+        model=dict(native_origin_s=0.,phone_origin_s=centre,
+                   phone_seconds_per_video_second=1.,heldout_max_absolute_ms=pad*1000)
+        try:
+            return game_frame_bounds(folder,native['run'],str(uid),pts,grids,model)
+        except ValueError as exc:
+            if str(exc)=='authenticated game screenshot was not seen in the same native recording':
+                return None
+            if str(exc)=='no verified foreground game frames inside measured phone clock support':
+                # No edge safe for contradiction; retain the possible phase.
+                return 0,-1
+            raise
+    result=absolute_phase_match(pts,phys,hold_bounds,scenery_differences(small),scope,
+                               budget-trace_error,trace_error,eligible_holds=eligible)
+    return dict(result,layout_evidence='authenticated-stock-reentry-anchor-bracket')
+
+
 def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     folder=Path(folder)
-    if alignment_profile is not None and (not stock or alignment_profile!=BIDIRECTIONAL_PROFILE):
+    if alignment_profile is not None and (not stock or alignment_profile not in (BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE)):
         raise ValueError('unsupported stock display alignment profile')
     uid=UUID(load(folder/'recording.json')['uuid'])
     exp=load(folder/'export.json')
@@ -177,10 +224,14 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
     native,pts,small,grids=read_cadence_movie(folder,max_time_us)
     windows=load(folder/'marker-bookends.json')['windows']
-    phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
-    match=associate_layout(folder,uid,shot,pts,phys,holds,small,stock=stock)
+    if alignment_profile==ABSOLUTE_PROFILE:
+        phys,holds,trace_error,checks,hashes,bounds=physical_recording(folder,uid,windows,max_time_us/1e6,include_bounds=True)
+        match=absolute_stock_match(folder,uid,native,pts,phys,bounds,trace_error,small,grids,max_time_us)
+    else:
+        phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
+        match=associate_layout(folder,uid,shot,pts,phys,holds,small,stock=stock)
     raw_stock=match.get('layout_evidence')=='authenticated-stock-reentry-anchor-bracket'
-    if raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE:
+    if alignment_profile!=ABSOLUTE_PROFILE and (raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE):
         # Historical receipts have no profile and retain forward-only raw
         # extension (or original layout-only matching). Newly captured
         # explicitly profiled stock records prove both prefix and suffix.
@@ -201,7 +252,10 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     if coast_anchors is not None:
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,coast_anchors=coast_anchors)
     elif raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE:
-        lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,stock_anchors=match['anchors'])
+        options={'stock_anchors':match['anchors']}
+        if alignment_profile==ABSOLUTE_PROFILE:
+            options['anchor_profile']='irregular-spacing'
+        lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,**options)
     else:
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model)
     lo,hi=max(lo,a),min(hi,b)

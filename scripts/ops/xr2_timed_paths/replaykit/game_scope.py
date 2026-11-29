@@ -27,7 +27,7 @@ def _shot_seen(path, expected_sha, host_times, grids, begin, end):
         raise ValueError('authenticated game screenshot was not seen in the same native recording')
 
 
-def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_anchors=None, stock_anchors=None):
+def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_anchors=None, stock_anchors=None, anchor_profile=None):
     from record_pico_kickflips import GAME
     exchanges = folder/'phone-clock.jsonl'
     replies = list(map(json.loads,exchanges.read_text().splitlines()))
@@ -120,7 +120,11 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
         # option can widen the normal label/game interval below.
         anchors=coast_anchors if coast_anchors is not None else stock_anchors
         kind='diagnostic' if coast_anchors is not None else 'stock'
-        if len({row['refreshes'] for row in anchors})<2:
+        if anchor_profile=='irregular-spacing' and stock_anchors is not None:
+            from ..frame_witness.cadence_pixels import irregular_anchor_pattern
+            if not irregular_anchor_pattern(anchors):
+                raise ValueError('raw stock match lacks distinctive irregular anchor pattern')
+        elif anchor_profile is not None or len({row['refreshes'] for row in anchors})<2:
             raise ValueError(f'raw {kind} match lacks distinct refresh-duration anchors')
         if coast_anchors is not None:
             opening_begin=shots[0][2]
