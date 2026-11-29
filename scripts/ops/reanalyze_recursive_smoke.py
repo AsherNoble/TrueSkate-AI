@@ -175,9 +175,14 @@ def qualify_candidate(raw,root,old_proof,profile,remaining,clip_cap,repeat_short
                     source_sha256=smoke_source_binding(stage),eligible_episodes=candidates,full_smoke=full)
 
 
+def supported_profiles():
+    return (cadence.ABSOLUTE_PROFILE,cadence.ABSOLUTE_EQUAL_PAIR_PROFILE,
+            cadence.BIDIRECTIONAL_PROFILE,EXISTING_PROFILE)
+
+
 def reanalyze(manifest,root,profile,ids=None,*,repeat_short=False):
     manifest,root=Path(manifest).resolve(),Path(root).resolve()
-    if (profile not in (cadence.ABSOLUTE_PROFILE,cadence.BIDIRECTIONAL_PROFILE,EXISTING_PROFILE)
+    if (profile not in supported_profiles()
             or (profile==EXISTING_PROFILE and not repeat_short)):
         raise ValueError('unsupported explicit reanalysis profile')
     ledger=root/'campaign.json'
@@ -256,7 +261,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--manifest',type=Path,required=True)
     p.add_argument('--run-root',type=Path,required=True)
-    p.add_argument('--profile',choices=(cadence.ABSOLUTE_PROFILE,cadence.BIDIRECTIONAL_PROFILE,EXISTING_PROFILE),required=True)
+    p.add_argument('--profile',choices=supported_profiles(),required=True)
     p.add_argument('--repeat-short-windows',action='store_true',help='audit additional exact short clips; existing-proof requires byte-identical labels and proof')
     p.add_argument('--id',action='append',help='repeat for specific incomplete smoke IDs; default all')
     args=p.parse_args();os.umask(0o077)

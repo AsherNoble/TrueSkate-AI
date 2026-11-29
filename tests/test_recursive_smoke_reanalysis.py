@@ -150,3 +150,18 @@ def test_bidirectional_profile_can_be_independently_reanalysed(setup,monkeypatch
     result,=reanalysis.reanalyze(manifest,root,cadence.BIDIRECTIONAL_PROFILE,repeat_short=True)
     assert result['new_eligible']==2
     assert load(raw/cadence.MANIFEST)['alignment_profile']==cadence.BIDIRECTIONAL_PROFILE
+
+
+def test_equal_elapsed_pair_profile_can_reconsider_exact_full_smoke(setup,monkeypatch):
+    manifest,root,raw,options=setup
+    old_proof=load(raw/'clock-evidence.json')
+    options['eligible']=[[0,120],[120,300],[420,600]];options['full']=True
+    def compute(stage,*args):
+        assert load(stage/cadence.MANIFEST)['alignment_profile']==cadence.ABSOLUTE_EQUAL_PAIR_PROFILE
+        return dict(old_proof,reanalysed=True),dict(eligible=options['eligible'],full=True)
+    monkeypatch.setattr(reanalysis.export,'compute',compute)
+    result,=reanalysis.reanalyze(manifest,root,cadence.ABSOLUTE_EQUAL_PAIR_PROFILE)
+    assert result['new_eligible']==3 and result['reconsidered_smoke']
+    assert load(raw/cadence.MANIFEST)['alignment_profile']==cadence.ABSOLUTE_EQUAL_PAIR_PROFILE
+    state=load(root/'campaign.json')
+    assert not state['incomplete_smoke'] and state['recordings']['r0']=='same-raw independent three-length smoke eligible'

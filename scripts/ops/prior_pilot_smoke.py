@@ -53,6 +53,14 @@ def _verify_members(root,expected):
     return result
 
 
+def bound_alignment_profile(folder,clock):
+    from xr2_timed_paths.frame_witness import cadence
+    profile=load(folder/cadence.MANIFEST).get('alignment_profile')
+    if clock['witness']['match'].get('alignment_profile')!=profile:
+        raise ValueError('prior pilot smoke alignment profile differs from its reproduced witness')
+    return profile
+
+
 def smoke_material(folder,entry,admission):
     """Bind all consumed witness/clock/selection evidence and packed episode members."""
     from xr2_timed_paths.frame_witness import stock_cache
@@ -65,6 +73,7 @@ def smoke_material(folder,entry,admission):
                 or metadata.get('timed_receipt_check',{}).get('matched') is not True):
             raise ValueError('prior pilot smoke lacks exact successful 2ms delivery receipts')
     clock=load(folder/'clock-evidence.json')
+    profile=bound_alignment_profile(folder,clock)
     if (clock['status']!='passed' or clock['witness']['method']!='game-display-cadence'
             or not clock.get('touch_clock') or timed.physical_step(clock)!=timed.STEP_US):
         raise ValueError('prior pilot smoke lacks independent stock frame and touch evidence')
@@ -105,7 +114,7 @@ def smoke_material(folder,entry,admission):
     if (raw['native.mp4']!=admission['video_sha256'] or raw['receipts.json']!=admission['receipts_sha256']
             or raw['clock-evidence.json']!=admission['clock_evidence_sha256'] or raw['labels.json']!=admission['labels_sha256']):
         raise ValueError('prior pilot smoke admission identity differs')
-    return dict(source_plan_sha256=file_hash(source),raw_sha256=raw,receivers=external)
+    return dict(source_plan_sha256=file_hash(source),raw_sha256=raw,receivers=external,alignment_profile=profile)
 
 
 def make_binding(bulk_manifest,pilot_manifest,pilot_root,*,smoke_id=None,deep=True):
@@ -146,5 +155,9 @@ def validate_binding(bulk_manifest,proof):
     if not isinstance(proof,dict) or proof.get('schema')!=SCHEMA:
         raise ValueError('missing valid carried pilot smoke binding')
     current=make_binding(bulk_manifest,Path(proof['pilot_manifest']),Path(proof['pilot_root']),smoke_id=proof['smoke_id'],deep=False)
+    if 'alignment_profile' not in proof.get('material',{}):
+        # Historical carry receipts already hash both profile metadata and the
+        # independent witness. Preserve their exact serialized binding.
+        current['material'].pop('alignment_profile',None)
     if current!=proof:raise ValueError('prior pilot smoke source, physical mode or manifest binding changed')
     return proof

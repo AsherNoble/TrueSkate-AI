@@ -121,3 +121,14 @@ def test_supervisor_bulk_needs_carried_smoke_even_if_new_record_has_all_lengths(
     state=load(out/'campaign.json');state.pop('prior_pilot_smoke');save(out/'campaign.json',state)
     with pytest.raises(ValueError,match='lacks its verified carried'):
         supervisor.campaign_progress(bulk,out,quotas(targets('bulk')))
+
+
+def test_prior_binding_uses_exact_witness_profile_including_equal_elapsed_pair(tmp_path):
+    from xr2_timed_paths.frame_witness import cadence
+    profile=cadence.ABSOLUTE_EQUAL_PAIR_PROFILE
+    save(tmp_path/cadence.MANIFEST,dict(alignment_profile=profile))
+    assert prior.bound_alignment_profile(tmp_path,{'witness':{'match':{'alignment_profile':profile}}})==profile
+    with pytest.raises(ValueError,match='alignment profile differs'):
+        prior.bound_alignment_profile(tmp_path,{'witness':{'match':{'alignment_profile':cadence.ABSOLUTE_PROFILE}}})
+    save(tmp_path/cadence.MANIFEST,{})
+    assert prior.bound_alignment_profile(tmp_path,{'witness':{'match':{}}}) is None
