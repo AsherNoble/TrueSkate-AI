@@ -34,8 +34,8 @@ def workshop_push():
 def push_once(args,phone,recording,expires,expired,event,*,before_send=None):
     gesture=workshop_push()
     scene_args = SimpleNamespace(out=args.out,park=getattr(args, "park", "Workshop"),park_reference=args.one_workshop_push,
-                                 deck=None,deck_reference=None,allow_idle_navigation=(getattr(args,'method',None)=='rolling-reentry' and
-                                     getattr(args,'park','Workshop') in PARKS))
+                                 deck=None,deck_reference=None,allow_idle_navigation=((getattr(args,'allow_idle_navigation',False) or
+                                     getattr(args,'method',None)=='rolling-reentry') and getattr(args,'park','Workshop') in PARKS))
     proof = verify_dispatched_scene(scene_args,phone,min(time.monotonic()+4,expires-10),event)
     if before_send is not None:
         proof_ready=time.monotonic()

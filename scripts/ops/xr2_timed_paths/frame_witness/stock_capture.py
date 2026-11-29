@@ -87,7 +87,8 @@ def prepare_reentry(args, phone, marks, recording, child, latest_dispatch, stop_
         raise RuntimeError('stock cadence prelude lost game foreground')
     folder=args.out/'cadence-prelude'
     folder.mkdir(mode=0o700)
-    options=SimpleNamespace(out=folder,park=getattr(args,'park','Workshop'),one_workshop_push=args.park_reference,pause_file=args.pause_file)
+    options=SimpleNamespace(out=folder,park=getattr(args,'park','Workshop'),one_workshop_push=args.park_reference,
+                            pause_file=args.pause_file,allow_idle_navigation=getattr(args,'allow_idle_navigation',False))
     event('pre-switch-push-begin',recording_uuid=str(uid))
     # The stock guard retains its own dispatch-scene event and image after re-entry.
     motion_probe.push_once(options,phone,recording,min(stop_deadline,limit+10),expired,
