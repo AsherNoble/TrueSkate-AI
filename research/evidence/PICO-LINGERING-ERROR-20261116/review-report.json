@@ -1,0 +1,56 @@
+{
+  "experiment": "TRICK-SPEED-20261015",
+  "selection_sha256": "d0d5b94514718614bea472df9575bb3552091d2dc4a20fb6e510a2ee0ec329ee",
+  "clips": [
+    {
+      "code": "01",
+      "verdict": "F",
+      "reason": "Especially in the last segment of the first gesture the ring still leads ahead."
+    },
+    {
+      "code": "02",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "03",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "04",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "05",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "06",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "07",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "08",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "09",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "10",
+      "verdict": "K",
+      "reason": ""
+    }
+  ]
+}

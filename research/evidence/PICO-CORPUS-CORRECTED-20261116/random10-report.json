@@ -1,0 +1,56 @@
+{
+  "experiment": "TRICK-SPEED-20261015",
+  "selection_sha256": "6c897a07e4765ad11cc56c22fcb7f7653e2dc050f459fd50a4df8622f81bac17",
+  "clips": [
+    {
+      "code": "01",
+      "verdict": "F",
+      "reason": "Now its almost like the problem is still there but this time with the trace lagging behind the ring by heaps in fast segments. This is especially obvious in the last segment of gesture 1."
+    },
+    {
+      "code": "02",
+      "verdict": "K",
+      "reason": "These were all quite faithful to the tip of the trace"
+    },
+    {
+      "code": "03",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "04",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "05",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "06",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "07",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "08",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "09",
+      "verdict": "K",
+      "reason": ""
+    },
+    {
+      "code": "10",
+      "verdict": "F",
+      "reason": "The first gesture's trace actually doesn't match the line showing it's total path. It start further up the screen. You should verify this yourself. Frames 34 to 36 show it best. The timing appears accurate however.\n\nIt occurs in the 2nd gesture too. Review frames 90 to 96."
+    }
+  ]
+}

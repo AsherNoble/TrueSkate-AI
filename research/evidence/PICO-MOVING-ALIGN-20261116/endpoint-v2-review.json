@@ -1,0 +1,21 @@
+{
+  "experiment": "TRICK-SPEED-20261015",
+  "selection_sha256": "deb42399ba5b8a58590a40a91f4beae4ba966c397104c95962e2471542258dca",
+  "clips": [
+    {
+      "code": "01",
+      "verdict": "F",
+      "reason": "Still delayed, except now the ring remains in the same place for more than one frame at a time. If you actually look at this frame by frame you will see that this is not good."
+    },
+    {
+      "code": "02",
+      "verdict": "F",
+      "reason": "The first one is okay but mostly because it's slow. The 2nd gesture's last segment speeds ahead of the ring."
+    },
+    {
+      "code": "03",
+      "verdict": "F",
+      "reason": "All lagged"
+    }
+  ]
+}

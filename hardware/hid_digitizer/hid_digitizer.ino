@@ -1,0 +1,271 @@
+// Bluetooth LE multi-touch digitizer test firmware (3 contacts, absolute 0..10000).
+// Descriptor and frame layout follow sakx7/iOSBleDigitizer (MIT, d572ce99): iOS only
+// admits digitizer input while Accessibility > Zoom is on (set to 1x). Diagnostic only.
+//
+// Serial (115200, one command per line, via hid_bridge.py):
+//   HELLO T1          -> HELLO T1
+//   C <id> <x> <y>    stage contact id (0..2) down at x,y (0..10000) -> OK
+//   U <id>            stage contact id up (sent as a lifting frame) -> OK
+//   S                 send one frame with every staged contact -> OK
+//   F d0 x0 y0 d1 x1 y1 d2 x2 y2   whole frame in one line (d: 1 down, 0 up) -> OK
+//   UPALL             lift every contact now -> OK
+//   STATUS
+//   QCLEAR            empty the playback queue -> OK
+//   Q d0 x0 y0 d1 x1 y1 d2 x2 y2   append one frame to the queue (as F, not sent) -> OK
+//   RUN <step_us>     play the queue on the board's own clock, one frame every step_us, then lift
+//                     -> OK, and when done: PLAYED <frames> late_max_us=<worst lateness>
+//                     (the rig's sends ran up to ~30 ms late under load; the board's clock does not)
+// Any contact held with no command for 100 ms is lifted (ABORT live-timeout); C is then
+// refused until UPALL. CANCEL (sent by the bridge when its owner disconnects) lifts and locks.
+#include <BLEDevice.h>
+#include <BLEHIDDevice.h>
+#include <BLE2902.h>
+#include <BLESecurity.h>
+#include <BLEServer.h>
+
+constexpr int kSlots = 3;
+constexpr int kContactBytes = 6;
+constexpr int kReportLen = kSlots * kContactBytes + 1;
+constexpr uint32_t kLiftMs = 100;
+
+static const uint8_t kHeader[] = {
+  0x05, 0x0D, 0x09, 0x04, 0xA1, 0x01, 0x85, 0x01,
+  0x15, 0x00, 0x25, 0x01, 0x35, 0x00, 0x45, 0x00, 0x55, 0x00, 0x65, 0x00,
+  0x75, 0x01, 0x95, 0x02,
+};
+static const uint8_t kContact[] = {
+  0xA4, 0x09, 0x22, 0xA1, 0x02,
+  0x09, 0x42, 0x09, 0x47, 0x81, 0x02,     // tip switch + confidence
+  0x95, 0x06, 0x81, 0x03,                 // padding
+  0x09, 0x51, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02,  // contact id
+  0x05, 0x01, 0x09, 0x01, 0xA1, 0x00, 0x09, 0x30, 0x09, 0x31,
+  0x26, 0x10, 0x27, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02, 0xC0,  // x, y 0..10000
+  0xB4, 0xC0,
+};
+static const uint8_t kTail[] = {
+  0x09, 0x54, 0x25, kSlots, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02,  // contact count
+  0x85, 0x02, 0x09, 0x55, 0xB1, 0x02, 0xC0,                      // contact count maximum
+};
+static uint8_t reportMap[sizeof(kHeader) + kSlots * sizeof(kContact) + sizeof(kTail)];
+
+static BLEHIDDevice *hid = nullptr;
+static BLECharacteristic *input = nullptr;
+static volatile bool connected = false, linkFault = false;
+static volatile int authStatus = -1;
+static bool protocolReady = false, locked = false;
+static bool down[kSlots] = {}, lifting[kSlots] = {};
+static uint16_t px[kSlots] = {}, py[kSlots] = {};
+static uint32_t lastCommandMs = 0;
+static esp_bd_addr_t peer = {0};
+constexpr int kQueueMax = 600;
+static int16_t queue[kQueueMax][9];
+static int queued = 0, playPos = 0;
+static bool playing = false;
+static uint32_t stepUs = 0, nextUs = 0, lateMaxUs = 0;
+static bool paramsRequested = false;
+
+class Security : public BLESecurityCallbacks {
+  uint32_t onPassKeyRequest() override { return 0; }
+  void onPassKeyNotify(uint32_t) override {}
+  bool onSecurityRequest() override { return true; }
+  bool onConfirmPIN(uint32_t) override { return true; }
+  void onAuthenticationComplete(esp_ble_auth_cmpl_t d) override {
+    authStatus = d.success ? 1 : 0;
+    if (!d.success) linkFault = true;
+    Serial.printf("AUTH success=%d reason=%d\n", d.success ? 1 : 0, d.fail_reason);
+  }
+};
+
+class ServerEvents : public BLEServerCallbacks {
+  void onConnect(BLEServer *, esp_ble_gatts_cb_param_t *p) override {
+    connected = true; authStatus = -1; paramsRequested = false;
+    memcpy(peer, p->connect.remote_bda, sizeof(peer));
+    Serial.printf("CONN connect interval_us=%u\n", p->connect.conn_params.interval * 1250u);
+  }
+  void onDisconnect(BLEServer *s, esp_ble_gatts_cb_param_t *p) override {
+    connected = false; authStatus = -1; linkFault = true;
+    Serial.printf("CONN disconnect reason=0x%02x\n", p->disconnect.reason);
+    s->getAdvertising()->start();
+  }
+};
+
+static bool subscribed() {
+  BLEDescriptor *c = input ? input->getDescriptorByUUID(BLEUUID(static_cast<uint16_t>(0x2902))) : nullptr;
+  return c && static_cast<BLE2902 *>(c)->getNotifications();
+}
+static bool ready() { return connected && authStatus == 1 && subscribed(); }
+
+// The interval iOS actually grants (it may refuse a request and keep its default).
+static void gapEvent(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p) {
+  if (event == ESP_GAP_BLE_UPDATE_CONN_PARAMS_EVT)
+    Serial.printf("PARAMS status=%d interval_us=%u latency=%u timeout_ms=%u\n", p->update_conn_params.status,
+                  p->update_conn_params.conn_int * 1250u, p->update_conn_params.latency, p->update_conn_params.timeout * 10u);
+}
+
+// One snapshot: every down contact, lifting ones with tip=0 (then forgotten).
+static bool sendFrame() {
+  if (!ready() || linkFault) return false;
+  uint8_t frame[kReportLen] = {};
+  int n = 0;
+  for (int i = 0; i < kSlots; ++i) {
+    if (!down[i]) continue;
+    uint8_t *c = frame + n * kContactBytes;
+    c[0] = lifting[i] ? 0x02 : 0x03; c[1] = i;
+    c[2] = px[i] & 0xFF; c[3] = px[i] >> 8; c[4] = py[i] & 0xFF; c[5] = py[i] >> 8;
+    ++n;
+  }
+  frame[kSlots * kContactBytes] = n;
+  input->setValue(frame, sizeof(frame));
+  input->notify();
+  for (int i = 0; i < kSlots; ++i) if (lifting[i]) { down[i] = lifting[i] = false; }
+  return ready() && !linkFault;
+}
+
+static bool anyDown() { for (bool d : down) if (d) return true; return false; }
+
+static void liftAll() {
+  for (int i = 0; i < kSlots; ++i) if (down[i]) lifting[i] = true;
+  if (anyDown()) sendFrame();
+  for (int i = 0; i < kSlots; ++i) down[i] = lifting[i] = false;
+}
+
+static bool parseFrame(const char *text, long v[9]) {
+  if (sscanf(text, "%ld %ld %ld %ld %ld %ld %ld %ld %ld", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7, v + 8) != 9)
+    return false;
+  for (int i = 0; i < kSlots; ++i) {
+    long d = v[3 * i], x = v[3 * i + 1], y = v[3 * i + 2];
+    if ((d != 0 && d != 1) || x < 0 || x > 10000 || y < 0 || y > 10000) return false;
+  }
+  return true;
+}
+
+static void applyFrame(const long v[9]) {
+  for (int i = 0; i < kSlots; ++i) {
+    if (v[3 * i]) { down[i] = true; lifting[i] = false; px[i] = v[3 * i + 1]; py[i] = v[3 * i + 2]; }
+    else if (down[i]) lifting[i] = true;
+  }
+}
+
+static void handle(char *line) {
+  int id; long x, y;
+  if (strcmp(line, "HELLO T1") == 0) { protocolReady = true; Serial.println("HELLO T1"); return; }
+  lastCommandMs = millis();
+  if (strcmp(line, "CANCEL") == 0) { liftAll(); locked = true; Serial.println("ABORT cancel"); return; }
+  if (!protocolReady) { Serial.println("ERR protocol requires HELLO T1"); return; }
+  if (strcmp(line, "STATUS") == 0) {
+    Serial.printf("STATUS connected=%d auth=%d subscribed=%d locked=%d down=%d%d%d\n", connected, authStatus,
+                  subscribed(), locked, down[0], down[1], down[2]);
+  } else if (strcmp(line, "UPALL") == 0) {
+    liftAll(); locked = false; Serial.println("OK");
+  } else if (sscanf(line, "C %d %ld %ld", &id, &x, &y) == 3) {
+    if (locked || id < 0 || id >= kSlots || x < 0 || x > 10000 || y < 0 || y > 10000) { Serial.println("ERR contact"); return; }
+    down[id] = true; lifting[id] = false; px[id] = x; py[id] = y; Serial.println("OK");
+  } else if (sscanf(line, "U %d", &id) == 1) {
+    if (id < 0 || id >= kSlots) { Serial.println("ERR up"); return; }
+    if (down[id]) lifting[id] = true;
+    Serial.println("OK");
+  } else if (strcmp(line, "S") == 0) {
+    Serial.println(!locked && sendFrame() ? "OK" : "ERR send");
+  } else if (strncmp(line, "F ", 2) == 0) {
+    long v[9];
+    if (locked || playing || !parseFrame(line + 2, v)) { Serial.println("ERR frame"); return; }
+    applyFrame(v);
+    Serial.println(sendFrame() ? "OK" : "ERR send");
+  } else if (strcmp(line, "QCLEAR") == 0) {
+    if (playing) { Serial.println("ERR busy"); return; }
+    queued = 0; Serial.println("OK");
+  } else if (strncmp(line, "Q ", 2) == 0) {
+    long v[9];
+    if (playing || queued >= kQueueMax || !parseFrame(line + 2, v)) { Serial.println("ERR queue"); return; }
+    for (int i = 0; i < 9; ++i) queue[queued][i] = v[i];
+    ++queued; Serial.println("OK");
+  } else if (strncmp(line, "RUN ", 4) == 0) {
+    unsigned long step = 0;
+    if (sscanf(line + 4, "%lu", &step) != 1 || locked || playing || !queued || step < 1000 || !ready()) {
+      Serial.println("ERR run"); return;
+    }
+    stepUs = step; playing = true; playPos = 0; lateMaxUs = 0; nextUs = micros();
+    Serial.println("OK");
+  } else {
+    Serial.println("ERR unknown");
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  size_t n = 0;
+  memcpy(reportMap + n, kHeader, sizeof(kHeader)); n += sizeof(kHeader);
+  for (int i = 0; i < kSlots; ++i) { memcpy(reportMap + n, kContact, sizeof(kContact)); n += sizeof(kContact); }
+  memcpy(reportMap + n, kTail, sizeof(kTail));
+  BLEDevice::init("TrueSkate Touch");
+  BLEDevice::setCustomGapHandler(gapEvent);
+  BLEDevice::setSecurityCallbacks(new Security());
+  BLEServer *server = BLEDevice::createServer();
+  server->setCallbacks(new ServerEvents());
+  hid = new BLEHIDDevice(server);
+  input = hid->inputReport(1);
+  BLECharacteristic *feature = hid->featureReport(2);
+  uint8_t maxContacts = kSlots;
+  feature->setValue(&maxContacts, 1);
+  hid->manufacturer()->setValue("TrueSkate-AI");
+  hid->pnp(0x02, 0x05AC, 0x0001, 0x0001);   // as in iOSBleDigitizer
+  hid->hidInfo(0x00, 0x01);
+  // (bonding, mitm, sc): the uint8_t overload leaves security off on core 3.3.x.
+  BLESecurity::setAuthenticationMode(true, false, true);
+  BLESecurity::setForceAuthentication(true);
+  BLESecurity::setCapability(ESP_IO_CAP_NONE);
+  BLESecurity::setInitEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
+  BLESecurity::setRespEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
+  hid->reportMap(reportMap, sizeof(reportMap));
+  hid->startServices();
+  BLEAdvertising *adv = server->getAdvertising();
+  adv->setAppearance(0x03C2);   // HID digitizer tablet
+  adv->addServiceUUID(hid->hidService()->getUUID());
+  adv->start();
+  Serial.println("READY");
+}
+
+void loop() {
+  static char line[64];
+  static size_t len = 0;
+  static bool discard = false;
+  for (unsigned budget = 0; Serial.available() && budget < 1024; ++budget) {
+    char c = Serial.read();
+    if (c == '\n') {
+      line[len] = 0;
+      if (!discard && len) { handle(line); lastCommandMs = millis(); }  // a slow send is not host silence
+      len = 0; discard = false; continue;
+    }
+    if (c < 32 || c > 126 || len == sizeof(line) - 1) { discard = true; continue; }
+    if (!discard) line[len++] = c;
+  }
+  if (playing && static_cast<int32_t>(micros() - nextUs) >= 0) {   // queued playback on the board's clock
+    uint32_t late = micros() - nextUs;
+    if (late > lateMaxUs) lateMaxUs = late;
+    long v[9];
+    for (int i = 0; i < 9; ++i) v[i] = queue[playPos][i];
+    applyFrame(v);
+    bool sent = sendFrame();
+    lastCommandMs = millis();
+    nextUs += stepUs;
+    if (!sent || ++playPos >= queued) {
+      playing = false; liftAll();
+      if (sent) Serial.printf("PLAYED %d late_max_us=%lu\n", playPos, static_cast<unsigned long>(lateMaxUs));
+      else { locked = true; Serial.println("ABORT play-send"); }
+    }
+  }
+  if (anyDown() && static_cast<uint32_t>(millis() - lastCommandMs) > kLiftMs) {
+    liftAll(); locked = true; Serial.println("ABORT live-timeout");
+  }
+  if (ready() && !paramsRequested) {  // ask for 15 ms (Apple accepts min = max = 15 ms); the timeout must be 6-18 s
+    paramsRequested = true;           // (Accessory Design Guidelines R32 57.6): the old 4 s got the request refused
+    esp_ble_conn_update_params_t prm = {};
+    memcpy(prm.bda, peer, sizeof(peer));
+    prm.min_int = 12; prm.max_int = 12; prm.latency = 0; prm.timeout = 700;
+    Serial.printf("PARAMS request=%d\n", esp_ble_gap_update_conn_params(&prm) == ESP_OK);
+  }
+  if (linkFault) {
+    linkFault = false;
+    if (anyDown()) { for (int i = 0; i < kSlots; ++i) down[i] = lifting[i] = false; locked = true; Serial.println("ABORT live-link"); }
+  }
+}

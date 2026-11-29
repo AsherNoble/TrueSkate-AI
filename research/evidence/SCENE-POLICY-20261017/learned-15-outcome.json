@@ -1,0 +1,13 @@
+{
+  "behavior": "Kickflip",
+  "outcome": "failed",
+  "observed_behavior": "Ollie",
+  "intended_behavior": "Kickflip",
+  "reviewer": "operator",
+  "reason": "An attempt at a kickflip that became an ollie; it did not flip.",
+  "confirmation": "Replay 15 is an attempt at a kickflip that ended up becoming an ollie. It didn't succeed at flipping it.",
+  "stage": "learned",
+  "provenance": "raw",
+  "source_recording": "workshop-attempt-023",
+  "note": "Comment refers to the opened learned-15 OLLIE43 review clip. Failed source-behavior reproduction; no learned landing credit."
+}

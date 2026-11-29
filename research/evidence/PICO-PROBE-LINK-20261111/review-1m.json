@@ -1,0 +1,26 @@
+{
+  "experiment": "PICO-PROBE-LINK-20261111",
+  "manifest_sha256": "40f1881f0b1bda67da162f93e5b0bfc483fbe38ec167f10a02f1148c7c0981ed",
+  "attempts": [
+    {
+      "code": "01",
+      "verdict": "U",
+      "note": "I labeled it as unsure because that's the closest fit. Nothing except a reset is featured in this video. Board doesn't do anything."
+    },
+    {
+      "code": "02",
+      "verdict": "L",
+      "note": "Board runs into a wall then the position is reset. Then it does 3 swipes and a kickflip with catch. Beautiful."
+    },
+    {
+      "code": "03",
+      "verdict": "L",
+      "note": "Board runs into wall then position is reset. Then it does three pushes and a kickflip with catch. Though it was a bit wonky and the game labeled it as a hard flip (I disagree)."
+    },
+    {
+      "code": "04",
+      "verdict": "L",
+      "note": "Three pushes then kickflip with a catch. Labeled as hard flip, though I again disagree."
+    }
+  ]
+}

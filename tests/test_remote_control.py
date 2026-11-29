@@ -315,3 +315,51 @@ def test_system_commands_require_fresh_frame_and_ownership(device):
     device.transport.active=['foreign-session']
     with pytest.raises(ControlError,match='ownership'): device.command('home',body(device))
     assert not any(c[0]=='POST' for c in device.transport.calls[count:])
+
+
+def test_wifi_phone_is_controlled_directly_and_pauses_the_pico_collector(tmp_path):
+    relay = FrameRelay(0)
+    relay.publish(jpeg())
+    pause, running = tmp_path / 'PAUSE', [True]
+    held = tmp_path / 'PAUSE.held'
+    device = Device(CONFIGS[1], None, relay, FakeTransport(), lambda: False,
+                    host='phone.test', pause_file=pause, pico=lambda: running[0])
+    # Connect asks for the pause and is refused until the collector has stopped playing.
+    assert not relay.wanted()                      # no video is pulled while the collector records
+    with pytest.raises(ControlError, match='finishing a recording'): device.command('connect', {})
+    assert pause.exists() and not device.session and relay.wanted()
+    held.touch()
+    assert device.command('connect', {})['connected']
+    device.command('gesture', body(device, points=PATH))
+    device.command('home', body(device))
+    device.command('activate', body(device))
+    urls = [c[1] for c in device.transport.calls]
+    assert all(u.startswith('http://phone.test:8100/') for u in urls)      # no Appium, no USB ports
+    assert [u.rsplit('/', 1)[-1] for u in urls if '/wda/' in u or u.endswith('/actions')] == \
+        ['actions', 'pressButton', 'activate']
+    held.unlink()                                  # the collector resumed behind our back
+    with pytest.raises(ControlError, match='finishing'): device.command('home', body(device))
+    held.touch()
+    device.command('disconnect', body(device))
+    assert not pause.exists() and not device.session and not relay.wanted()
+    running[0] = False                             # with no Pico collector there is nothing to wait for
+    assert device.command('connect', {})['connected']
+
+
+def test_a_command_waits_for_a_status_probe_but_not_for_another_command(tmp_path):
+    import threading
+    relay = FrameRelay(0)
+    relay.publish(jpeg())
+    device = Device(CONFIGS[1], None, relay, FakeTransport(), lambda: False,
+                    host='phone.test', pause_file=tmp_path / 'PAUSE', pico=lambda: False)
+    device.lock.acquire()
+    device.probing = True
+
+    def finish_probe():
+        device.probing = False
+        device.lock.release()
+    threading.Timer(.2, finish_probe).start()
+    assert device.command('connect', {})['connected']
+    device.lock.acquire()                          # a command in flight: the next is refused at once
+    with pytest.raises(ControlError, match='already executing'): device.command('home', body(device))
+    device.lock.release()

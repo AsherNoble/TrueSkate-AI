@@ -1,0 +1,21 @@
+{
+  "experiment": "MODEL2-PICO-LIVE-20261111",
+  "manifest_sha256": "e2b211bbd0a2cd96035559dfdbbe535105131b6ce59ed2f5ae51b76c444017c5",
+  "attempts": [
+    {
+      "code": "01",
+      "verdict": "F",
+      "note": "fucked"
+    },
+    {
+      "code": "02",
+      "verdict": "F",
+      "note": "fucked"
+    },
+    {
+      "code": "03",
+      "verdict": "F",
+      "note": "fucked - each of them is doing the same jittery, sporadic shi from before."
+    }
+  ]
+}

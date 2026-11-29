@@ -240,6 +240,8 @@ int main() {
   assert(line.push('G') == LineResult::pending && line.push('O') == LineResult::pending);
   assert(line.push('\n') == LineResult::complete && strcmp(line.text, "GO") == 0);
   assert(line.push(0) == LineResult::invalid);
+  assert(!liveLiftDue(1, 1100, 1000) && liveLiftDue(1, 1101, 1000) && !liveLiftDue(0, 5000, 0));
+  assert(liveLiftDue(1, 50, 4294967200u) && !liveLiftDue(1, 0, 4294967200u));  // millis() wrap
 }
 '''.replace('#include <cassert>', '#include <cassert>\n#include <initializer_list>'))
     executable = tmp_path / 'protocol'

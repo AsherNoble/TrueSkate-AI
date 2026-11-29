@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Behavioural cloning from True Skate gameplay and calibrated touch traces"
 requires-python = ">=3.11"
 dependencies = [
-  "numpy>=1.24", "opencv-python>=4.8", "pillow>=10", "scipy>=1.10",
+  "av>=14", "numpy>=1.24", "opencv-python>=4.8", "pillow>=10", "scipy>=1.10",
   "requests>=2.31", "python-dotenv>=1", "appium-python-client>=2.10",
 ]
 
@@ -36,3 +36,4 @@ pythonpath = ["src"]
 "trueskate_ai.model1.curved" = ["*.html"]
 "trueskate_ai.model1.trick" = ["*.html"]
 "trueskate_ai.research" = ["*.html"]
+"trueskate_ai.model2.scene" = ["*.html"]

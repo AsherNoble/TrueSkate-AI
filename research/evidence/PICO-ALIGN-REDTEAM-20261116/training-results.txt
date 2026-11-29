@@ -1,0 +1,4 @@
+changed labels accepted, identity unchanged: True target x: 0.30000001192092896 -> 0.800000011920929
+bundle with .menu still loaded: 1
+identical recording and label file accepted in both splits: 1 1
+builder accepts unversioned labels from marked root: [0]

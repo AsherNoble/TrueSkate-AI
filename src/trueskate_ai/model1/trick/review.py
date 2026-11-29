@@ -63,7 +63,8 @@ def select(root, count: int = DEFAULT_COUNT) -> dict:
         raise ValueError("no admitted clips to review")
     picked = sorted(np.random.default_rng([SEED, 1]).choice(len(clips), min(count, len(clips)), replace=False))
     rows = [dict(code=f"{i:02d}", recording=clips[j]["recording"], run=clips[j]["run"],
-                 clip_sha256=clips[j]["meta"]["clip_sha256"]) for i, j in enumerate(picked, 1)]
+                 clip_sha256=clips[j]["meta"]["clip_sha256"],
+                 meta_sha256=file_sha256(clips[j]["folder"]/"meta.json")) for i, j in enumerate(picked, 1)]
     selection = dict(experiment=EXPERIMENT, seed=[SEED, 1], admitted=len(clips), clips=rows)
     selection["sha256"] = digest(selection)
     return selection
@@ -95,6 +96,8 @@ def review_manifest(root, *, count: int = DEFAULT_COUNT, reselect: bool = False)
         meta = _read(folder/"meta.json")
         if meta["clip_sha256"] != row["clip_sha256"] or file_sha256(folder/"clip.mp4") != row["clip_sha256"]:
             raise ValueError(f'clip {row["code"]} changed after it was picked')
+        if row.get("meta_sha256") and file_sha256(folder/"meta.json") != row["meta_sha256"]:
+            raise ValueError(f'clip {row["code"]} labels changed after it was picked')
         if len(meta["frame_times_s"]) != FRAMES:
             raise ValueError(f'clip {row["code"]} does not hold {FRAMES} native frames')
         identity = int(row["code"])
@@ -102,18 +105,20 @@ def review_manifest(root, *, count: int = DEFAULT_COUNT, reselect: bool = False)
         gestures = [{k: s[k] for k in ("family", "onset_s", "release_s", "times_ms", "command_points")}
                    for s in meta["strokes"]]
         samples.append(dict(id=identity, code=row["code"], recording=row["recording"], run=row["run"],
-                            run_kind=meta.get("run_kind"), park=meta.get("park"), device=meta.get("device"),
+                            frame_valid=meta.get("frame_valid"), quality_status=meta.get("quality_status"), frame_states=meta.get("frame_states"), run_kind=meta.get("run_kind"), park=meta.get("park"), device=meta.get("device"),
                             clock_rate=meta["clock_rate"], frame_times_s=meta["frame_times_s"], strokes=gestures))
     manifest = dict(experiment=EXPERIMENT, sha256=selection["sha256"], ring_pt=RING_PT, samples=samples)
     return manifest, folders
 
 
-def save_report(root, exported) -> Path:
+def save_report(root, exported, *, partial=False) -> Path:
     """Check an exported review against the pick and keep it in the run's review folder."""
     root = Path(root)
-    check_report(load_selection(root), exported)
+    check_report(load_selection(root), exported, allow_partial=partial)
+    if partial:
+        exported = dict(exported, partial=True)
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    path = root/"review"/f"report-{stamp}.json"
+    path = root/"review"/f"{'partial-report' if partial else 'report'}-{stamp}.json"
     save_json(path, exported)
     return path
 
@@ -143,14 +148,15 @@ def serve(root, *, count: int = DEFAULT_COUNT, reselect: bool = False, port: int
                 self.wfile.write(data)
 
             def do_POST(self):
-                if urlparse(self.path).path != "/export" or saved:
+                if urlparse(self.path).path not in ("/export", "/export-partial") or saved:
                     self.send_error(404)
                     return
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
                     if not 0 < length <= MAX_REPORT_BYTES:
                         raise ValueError("the report is missing or too large")
-                    path = save_report(root, json.loads(self.rfile.read(length)))
+                    path = save_report(root, json.loads(self.rfile.read(length)),
+                                       partial=urlparse(self.path).path == "/export-partial")
                 except (ValueError, OSError) as exc:  # a malformed report is a ValueError too
                     self.reply(400, dict(error=str(exc)))
                     return
@@ -250,7 +256,7 @@ def record_verdicts(root, codes: str, *, replace: bool = False) -> int:
     return _write_verdicts(root, selection, checked, replace=replace, source="codes")
 
 
-def check_report(selection: dict, exported) -> list[tuple[str, str, str]]:
+def check_report(selection: dict, exported, *, allow_partial=False) -> list[tuple[str, str, str]]:
     """(code, verdict, reason) rows of an exported review: the whole pick, with what was seen for every Fault or Unsure."""
     if not isinstance(exported, dict) or not isinstance(exported.get("clips"), list):
         raise ValueError("not an exported spot-check review")
@@ -270,9 +276,11 @@ def check_report(selection: dict, exported) -> list[tuple[str, str, str]]:
             raise ValueError(f"clip {key} needs what was seen")
         judged[key] = (key, code, reason)
     missing = [key for key in rows if key not in judged]
-    if missing:
+    if not judged:
+        raise ValueError("the report contains no reviewed clips")
+    if missing and not allow_partial:
         raise ValueError(f"the report misses clip(s) {' '.join(missing)}")
-    return [judged[key] for key in rows]
+    return [judged[key] for key in rows if key in judged]
 
 
 def import_report(root, report, *, replace: bool = False) -> int:

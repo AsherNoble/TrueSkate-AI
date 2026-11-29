@@ -43,6 +43,16 @@ the existing single-device supervisor; `com.trueskate.services` selects XR2
 only. See [XR control startup, ownership and recovery](docs/XR_CONTROL.md#phone-service-ownership-2026-11-01)
 before restarting either. Duplicate XR1 supervisors compete and must not be enabled.
 
+## Sharing the rig between agent sessions
+
+Claude and Codex sessions book the rig in `/Users/training-server/Desktop/RIG-BOARD.json`
+(not in Git). Read it before any phone or service work. `now` says who holds the rig
+and what may run alongside; `requests` holds bookings (`who`, `need`, `exclusive`,
+`minutes`, `earliest`, `status`: pending, granted, scheduled, running, done). Edit only
+your own entries, write times in UTC with Sydney time in brackets, and set `done` when
+you release. Heavy or timing-critical work also holds
+`trueskate-ai-runtime/tmp/RIG-BUSY-curved-recording`; nothing else runs while it exists.
+
 ## Deploy a committed revision
 
 1. Check the current SHA, tracked/untracked source changes, active jobs, USB,
@@ -132,6 +142,39 @@ For recorder failures, confirm the root tunnel, then inspect
 `scripts/recover_remotexpc_attachments.sh --help` and use its dry-run before
 targeted cleanup. Do not restart healthy WDA: expired signing may prevent it
 from rebuilding. Never broaden a source migration into phone reconfiguration.
+
+### Renewing an instrumented WDA build
+
+When an expired profile actually blocks launch, sign from an authenticated
+desktop Terminal/Xcode session on the rig. SSH may lack access to the signing
+key even after Xcode account authentication succeeds. WDA is an XCTest runner:
+use **Build For Testing**, then launch the resulting test product.
+
+The timing endpoint must identify the source that produced the binary. Check
+the WDA source revision and cleanliness, then pass this build setting (replace
+`SOURCE_SHA` with that verified revision):
+
+```text
+GCC_PREPROCESSOR_DEFINITIONS=$(inherited) WDA_TIMING_BUILD_REVISION=SOURCE_SHA
+```
+
+Use a separate DerivedData directory and retain the build log. A successful
+default Xcode build can still report `unversioned`; verify the running timing
+endpoint before recording. A launcher that rebuilds from source must retain the
+same setting and DerivedData selection. Check signatures/profile/device
+coverage before replacing only the affected runner; preserve healthy peers.
+
+The root recording daemon discovers attached devices at startup. A reachable
+daemon does not prove both device catalogs exist. If a newly reconnected device
+is absent, first confirm recorders are idle, then refresh
+`system/com.trueskate.remotexpc-tunnel` with administrator authorization and
+verify each device's catalog. Do not loop recorder starts.
+
+The 2026-10-26 isolated deployment is mapped in the private
+`SCENE-PLAYER-20261018/timed-20261026/INDEX.md`: XR2 remains on the shared
+launcher; XR1 uses the existing launcher with a process-local build wrapper
+selecting the verified tagged product. Stable source and service definitions
+are unchanged. Temporary diagnostic Appium instances must stop after testing.
 
 ### Stale XCTest attachment recovery
 
