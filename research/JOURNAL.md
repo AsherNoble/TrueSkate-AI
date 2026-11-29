@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-30 — Inbound 2 ms delivery recovered; longest clip still unavailable (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** authorized bounded 600-clip campaign (20 per park/skateboard cell, no review; train after full corpus). Tested neutral-repeat omission at 2 ms before and after XR2 brightness was lowered.
+- **Result** earlier active USB completion took 4.265 ms and stopped; next run completed 8,240/8,240, matched 6,360 expected changes, max lateness 2 µs. Verified 2,923 fresh displayed frames, one duplicate excluded, max discrepancy 1.390 ms; 23 contacts qualified. Disjoint 300/120-frame clips available, no 600-frame clip.
+- **Decision** keep 2 ms and the three-length smoke gate, retry fresh bounded plans, optionally register four disjoint clips per qualified recording. 5 ms fallback offline only. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-inbound-run)
+
 ## 2026-11-29 — Inbound substitutes for missing Workshop (M1-RECURSIVE-PILOT-20261129)
 
 - **Ran** calibrated Inbound's fixed route after the operator confirmed Workshop missing after restart; carried forward 78 verified unchanged cases, ran 13 new transitions and one combined check.
@@ -178,10 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** the directly signed XR2 runner in Workshop with one bounded recording, followed by a disarmed 1 Mbaud Debug Probe check.
 - **Result** the routine timed out. Export recovered 74,055,090 bytes and 3,708 frames over 61.86 s. No usable gesture receipts or episodes. The enumerated probe returned zero bytes to HELLO.
 - **Decision** restore the Pico link before further capture. Isolated collection now checks the disarmed link before recorder start and requests stop before the failure backoff.
-
-## 2026-11-26 — Saved XR2 frame mismatch reproduced and campaign fixes checked offline (PICO-CAMPAIGN-20261125)
-
-- **Ran** the Nov 18 movie through the rig decoder, native admission, and two dry ledger replays. Checked 880 schedules and exercised packing, CPU resume, and simulated Modal interruptions.
-- **Result** AVFoundation inserted frame 0 at 0 ms. Native decode returned 3,320 frames starting at 91.667 ms. Only five moving gestures agreed on timing, so zero episodes qualified. The revised seed 0 produced 31 overlapping 600-frame candidates at zero phase with ideal timing.
-- **Decision** reconnect the Pico and verify one Workshop recording yields all three lengths before collection or paid training. Diagnostics are in the laptop evidence folder PICO-CAMPAIGN-20261125.
-

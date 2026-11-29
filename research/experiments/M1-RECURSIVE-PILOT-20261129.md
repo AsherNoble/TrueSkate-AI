@@ -1,12 +1,12 @@
-# First Workshop clips for recursive Model 1
+# First recursive Model 1 clips
 
 **Question.** Can gameplay video recover when the index and middle touch, where they move through an overlap, and how long the spin control is held?
 
 **Starting point.** The first calibrated Pico recording yielded three usable sequential-contact clips. The new teacher has only run a forward pass.
 
-**Decision.** Collect 50 distinct Workshop clips for visual review. Use mixed lengths of 120, 300 and 600 native frames, approximately 2, 5 and 10 seconds. A contact, a replay sequence and a recording each count differently from a clip.
+**Decision.** The original 50-clip review proposal was superseded by authorization for 600 accepted clips: 20 per park/skateboard combination across five parks and six active boards, without another manual review. Use 120, 300 and 600 native frames (about 2, 5 and 10 seconds). Train only after the complete corpus qualifies.
 
-**Next.** Moving pairs passed the XR2 receiver check. Restore the Mac-facing Debug Probe connection, capture a cooled Workshop take with independent timing checks, then open the native-frame reviewer when 50 clips qualify.
+**Next.** The bounded overnight campaign is active in Inbound, which replaced the missing Workshop. The first complete 2 ms run yielded timing-qualified contacts but not all three clip lengths. Retry fresh plans without weakening admission.
 
 **Link.** Known inputs on the phone → timed gameplay clips → Model 1 → proposed paths from expert videos → measured replays for the next Model 1.
 
@@ -16,11 +16,11 @@ The first model includes two board fingers and the spin control. In later rounds
 
 The target mix is about 50% random and 50% human-derived sequences. Report the resulting mix in clips and contacts as well, since one sequence can contain several contacts. The operator will specify the park counts and deck list. Cover the park and deck combinations once these are supplied.
 
-The first five parks are The Workshop, Skateboard GB 2024, SLS 2016 Super Crown, SLS 2016 Newark and SLS 2013 Super Crown. The three SLS parks were drawn without replacement from the 11 arenas in `scripts/collection/collect_sls_xctest.py` using Python's `Random(20261129).sample`. The operator chose to exclude slot 05 while True Skate equipment sync differs between the iPhone 11 and XRs. The 50 review clips are nine each on slots 0 and 1 and eight each on 2, 3, 4 and 6. Each immutable skateboard is recorded as an integer slot in `config/skateboards.json`. The current camera-free capture route has only been verified in Workshop. Establish independent park and display-timing evidence at each new park before admitting its clips.
+The originally chosen five parks were The Workshop, Skateboard GB 2024, SLS 2016 Super Crown, SLS 2016 Newark and SLS 2013 Super Crown. The three SLS parks were drawn without replacement from the 11 arenas in `scripts/collection/collect_sls_xctest.py` using Python's `Random(20261129).sample`. The operator chose to exclude slot 05 while True Skate equipment sync differs between the iPhone 11 and XRs. The original 50-clip review proposal was nine each on slots 0 and 1 and eight each on 2, 3, 4 and 6. That proposal is superseded by the 600-clip booking described below. Each immutable skateboard is recorded as an integer slot in `config/skateboards.json`. The current camera-free capture route has only been verified in Workshop. Establish independent park and display-timing evidence at each new park before admitting its clips.
 
-The proposed first full collection is 525 accepted clips per park, 2,625 in total, originally giving 75 for each of the 35 combinations. Slot 05 is now excluded, leaving 30 active park/board combinations; the full quota remains an operator decision. Mix lengths and input layouts across those combinations and split by recording and original human source. Decks wear naturally. The operator chose to retain their appearance in the native videos for optional qualitative review later, with no wear metric, per-stage quota or required grading step. The proposed model width is 12, giving 97,723 trainable parameters against 92,918 for the October command teacher. The active capture booking covers the first 50 Workshop clips.
+The earlier full-collection proposal was 525 accepted clips per park, 2,625 total. Slot 05 is excluded, leaving 30 active park/skateboard combinations. The authorized first collection is 600 accepted clips, 120 per park and 20 per combination. Mix lengths and input layouts across those combinations and split by recording and original human source. Decks wear naturally. The operator chose to retain their appearance in the native videos for optional qualitative review later, with no wear metric, per-stage quota or required grading step. The proposed model width is 12, giving 97,723 trainable parameters against 92,918 for the October command teacher. The current bounded booking supersedes the earlier 50-clip review.
 
-The laptop and rig evidence folder `M1-RECURSIVE-PILOT-20261129/` contains the separate full three-contact and two-contact schedules. Each includes five random and five human-derived sequences per recording. The two-contact plans include board-finger overlaps and board-finger-plus-spin overlaps. Only intervals supported by measured contacts and displayed frame times count toward the 50.
+The laptop and rig evidence folder `M1-RECURSIVE-PILOT-20261129/` contains the separate full three-contact and two-contact schedules. Each includes five random and five human-derived sequences per recording. The two-contact plans include board-finger overlaps and board-finger-plus-spin overlaps. Only intervals supported by measured contacts and displayed frame times count toward the final corpus.
 
 ## Receiver checks and scene
 
@@ -116,3 +116,14 @@ The operator independently checked XR2 and confirmed Workshop remained missing a
 
 
 All 13 additional Inbound transitions, three extra source setups and the remaining combined check passed by 11:00 UTC. In total, the fixed selector has 55/55 board and 36/36 park transitions (61 ordered pairs), 17/17 source setups and 4/4 combined checks, with 331 screenshot receipts matched to their saved bytes. The full qualification gate accepts the profile. Median selection time for Inbound was 81.4 s. The Pico postflight passed and the rig was released, left in Inbound with skateboard 00. The original 78-case report remains intact. The five-park qualification is complete; no collection resumed.
+
+
+## November 30 Inbound run
+
+The operator authorized a bounded overnight campaign of 600 independently admitted clips across the 30 cells (five parks, six active skateboard slots), 20 per cell. No additional manual review is needed. Train only when the full new corpus qualifies; keep original human source families and recording descendants in one split. The earlier 2,625-clip proposal and 50-clip review are not the current booking.
+
+The opt-in Pico candidate skips only already-completed redundant all-up repeats, retaining every active report, lift, required safety release and deadline. At the original brightness, a full Inbound attempt stopped on a USB report for an active contact that completed 4.265 ms after submission. The strict late-report guard remained in force. After the operator lowered XR2 brightness, a fresh attempt completed all 8,240 reports and verified all 6,360 expected state changes, with maximum lateness 2 µs. This is an observed improvement between runs, not a controlled conclusion about brightness.
+
+The original native movie and display timing trace independently established the clock from distinctive held display swaps within the authenticated rolling re-entry and foreground game interval, then extended the match only to unique, ordered physical frame timestamps. They matched 2,923 fresh game frames, excluded one duplicate native-frame match and measured a maximum discrepancy of 1.390 ms. The game interval used for labels still begins at the guarded dispatch. The timing exporter admitted 23 contacts. Disjoint 300- and 120-frame windows qualified, but there was no eligible 600-frame window. The evidence is valid for those shorter windows; the first three-length smoke remains incomplete.
+
+Continue at the tested 2 ms cadence, retry the smoke with fresh plans under the bounded booking, then collect toward the 600-clip quota; allow up to four disjoint clips per capture when eligible. The separate 5 ms physical-cadence fallback passed offline tests but has not been deployed or physically qualified. Model 1 still uses a 2 ms query grid. Rig evidence: `M1-RECURSIVE-PILOT-20261129/inbound-load-and-pilot-01/pilot-captures/recursive-05000/`; the earlier rejected attempt is retained separately.
