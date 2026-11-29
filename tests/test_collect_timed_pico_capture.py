@@ -332,6 +332,9 @@ def test_automatic_export_never_dispatches_past_withheld_first_recording(tmp_pat
     manifest=tmp_path/'manifest.json'
     capture.save(manifest,{'recordings':[]})
     capture.save(first/'capture.json',dict(status='captured'))
+    cadence=dict(trajectory_version=capture.sched.timed.VERSION)
+    capture.save(first/'plan.json',cadence)
+    (tmp_path/'receiver').mkdir();capture.save(tmp_path/'receiver'/'plan.json',cadence)
     monkeypatch.setattr(campaign,'read_campaign',lambda _: [dict(id='one'),dict(id='two')])
     called=[]
     def withhold(folder,*args):

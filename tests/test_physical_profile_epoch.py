@@ -81,3 +81,56 @@ def test_epoch_preserves_old_faults_but_starts_new_qualified_counter(established
     (root/first['id']/'retry-recovery'/'proof.json').write_text('{}')
     with pytest.raises(ValueError,match='recovery proof changed'):
         epoch.validate_epoch(out,root,updated)
+
+
+def test_receivers_are_not_mixed_across_physical_epochs(tmp_path):
+    from run_timed_pico_campaign import matching_receivers
+    captures=[tmp_path/'capture2',tmp_path/'capture5']
+    receivers=[tmp_path/'receiver2',tmp_path/'receiver5']
+    for folder,step in zip(captures+receivers,(2000,5000,2000,5000)):
+        folder.mkdir();save(folder/'plan.json',dict(report_step_us=step,trajectory_version=timed.trajectory_version(step)))
+    assert matching_receivers(captures[0],receivers)==[receivers[0]]
+    assert matching_receivers(captures[1],receivers)==[receivers[1]]
+    with pytest.raises(ValueError,match='receiver'):
+        matching_receivers(captures[1],receivers[:1])
+
+
+def test_qualification_must_bind_all_layouts_and_ordinary_stock_admission(tmp_path,monkeypatch):
+    import prior_pilot_smoke as prior
+    import assemble_timed_pico_corpus as assembly
+    from xr2_timed_paths import export_game_labels as labels
+    candidate='a'*64;original='b'*64
+    filenames=('prepared','install_log','restore_log','restore_receipt','restore_clock')
+    files={k:tmp_path/k for k in filenames}
+    save(files['prepared'],dict(sha256=candidate,bytes=4096))
+    files['install_log'].write_text('install verified '+candidate)
+    files['restore_log'].write_text('VERIFIED')
+    save(files['restore_receipt'],dict(restored=True))
+    save(files['restore_clock'],dict(summary=dict(status='passed',received=8,armed=False)))
+    receiver=tmp_path/'receiver';receiver.mkdir()
+    raw=tmp_path/'raw';raw.mkdir()
+    summary=tmp_path/'summary.json'
+    save(summary,dict(qualified=True,report_step_us=5000,candidate_sha256=candidate,original_sha256=original,
+        original_full_restore_verified=True,receiver=str(receiver),stock_smoke=str(raw),**{k:str(p) for k,p in files.items()}))
+    save(raw/'admission.json',dict(schema='pico-timed-capture-admission-v1',status='admitted',id='isolated',
+        episodes=[[0,120]],bundle_digest='c'*64))
+    save(raw/'scene.json',dict(park=dict(park=PARKS[0]),skateboard=dict(id=0)))
+    save(raw/'clock-evidence.json',dict(receiver=str(receiver)))
+    save(raw/'receipts.json',{})
+    save(raw/'labels.json',dict(contacts=[dict(track=0)]))
+    profile=lambda g:dict(ok=True,direct_motion={str(i):{} for i in g},max_speed={str(i):.1 for i in g})
+    all_profiles={g:profile(g) for g in epoch.LAYOUTS}
+    monkeypatch.setattr(labels,'receiver_capabilities',lambda *a,**kw:all_profiles)
+    monkeypatch.setattr(labels,'source_contacts',lambda *a:[dict(finger=i) for i in range(3)])
+    monkeypatch.setattr(prior,'stock_capture',lambda *a:({},dict(seed=77)))
+    monkeypatch.setattr(prior,'smoke_material',lambda *a,**kw:dict(raw_sha256={}))
+    monkeypatch.setattr(epoch,'verify_plan',lambda *a:None)
+    monkeypatch.setattr(assembly,'registered',lambda *a:dict(bundle_digest='c'*64))
+    proof=epoch.qualification(summary)
+    assert proof['delivered_tracks']==[0,1,2] and proof['supported_tracks']==[0]
+    assert len(proof['receiver_profiles'])==6
+    all_profiles.pop((0,1))
+    with pytest.raises(ValueError,match='six calibrated'):epoch.qualification(summary)
+    all_profiles[(0,1)]=profile((0,1))
+    save(raw/'admission.json',dict(schema='pico-timed-capture-admission-v1',status='withheld',id='isolated',episodes=[]))
+    with pytest.raises(ValueError,match='no actual ordinary independently admitted'):epoch.qualification(summary)
