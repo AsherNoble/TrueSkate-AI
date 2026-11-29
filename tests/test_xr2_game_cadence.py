@@ -142,3 +142,93 @@ def test_successful_or_ambiguous_historical_layout_never_tries_another_reference
         ValueError('expected one distinctive moving-game display alignment, observed 2')))
     with pytest.raises(ValueError,match='observed 2'):
         cadence.associate_layout(tmp_path,uuid4(),shot,native,game,[34,52],frames)
+
+
+def test_raw_diagnostic_fingerprint_requires_unique_match_after_both_layouts_fail(tmp_path,monkeypatch):
+    import cv2
+    from hashlib import sha256
+    uid=uuid4()
+    stable=np.random.default_rng(17).integers(0,256,size=(448,207),dtype=np.uint8)
+    blank=np.full_like(stable,24)
+    shot=tmp_path/'game-coast-opening.png'
+    before=tmp_path/'before-dispatch.png'
+    cv2.imwrite(str(shot),blank)
+    cv2.imwrite(str(before),blank)
+    (tmp_path/'game-coast.json').write_text('{}')
+    intent=dict(gesture={'name':'push','transport':'wda_perform_trick_gestures'},recording_uuid=str(uid),
+                scene={'park':{'park':'Skatepark: Inbound','screenshot_sha256':sha256(before.read_bytes()).hexdigest()}})
+    (tmp_path/'push-intent.json').write_text(json.dumps(intent))
+    (tmp_path/'push-response.json').write_text(json.dumps(dict(recording_uuid=str(uid),acknowledged=True)))
+    native,game,motion=series()
+    frames=np.repeat(stable[None,:,:],len(native),axis=0)
+    monkeypatch.setattr(cadence,'scenery_differences',lambda _:motion)
+    result=cadence.associate_layout(tmp_path,uid,shot,native,game,[34,52],frames)
+    assert result['layout_evidence']=='authenticated-coast-anchor-bracket' and result['shift']==12
+    # Raw fallback remains disabled for stock motion.
+    with pytest.raises(ValueError,match='observed 0'):
+        cadence.associate_layout(tmp_path,uid,shot,native,game,[34,52],frames,stock=True)
+    # Raw repeated fingerprints cannot choose a scope-favouring alignment.
+    native=np.r_[native,native+native[-1]+1.]
+    motion=np.ones((len(native)-1,4))*3
+    frames=np.repeat(stable[None,:,:],len(native),axis=0)
+    with pytest.raises(ValueError,match='observed 2'):
+        cadence.associate_layout(tmp_path,uid,shot,native,game,[34,52],frames)
+
+
+@pytest.fixture
+def authenticated_scope(tmp_path,monkeypatch):
+    import cv2
+    from hashlib import sha256
+    from types import SimpleNamespace
+    from xr2_timed_paths.replaykit import game_scope
+    from record_pico_kickflips import GAME
+    uid=str(uuid4())
+    run='diagnostic'
+    gray=np.random.default_rng(2).integers(0,256,size=(896,414),dtype=np.uint8)
+    def screenshot(phase,begin,end):
+        path=tmp_path/f'game-coast-{phase}.png'
+        cv2.imwrite(str(path),gray)
+        return dict(image=path.name,sha256=sha256(path.read_bytes()).hexdigest(),host_begin_s=begin,host_end_s=end)
+    (tmp_path/'game-coast.json').write_text(json.dumps(dict(run=run,recording_uuid=uid,game=GAME,
+        opening=screenshot('opening',1.5,3.5),closing=screenshot('closing',8.5,9.5),checks=[4.5,6.0,7.5])))
+    # Clock fitting is independently covered; isolate the screenshot/authenticated
+    # bracket on a simple positive affine map with nonzero uncertainty here.
+    exchanges=[dict(run=run,stage=stage,host_send_s=i,phone_receive_s=i,phone_send_s=i,
+                    host_receive_s=i+.001,holdout=False)
+               for i,stage in enumerate(('opening','closing'))]
+    (tmp_path/'phone-clock.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in exchanges))
+    monkeypatch.setattr(game_scope,'fit',lambda _:SimpleNamespace(
+        metrics={'heldout_centerline_max_violation_ms':0},bounds=lambda t:(t-.0005,t+.0005),support=(0,12)))
+    h,w=gray.shape
+    xs=(w*(.08+.84*(np.arange(80)+.5)/80)).astype(int)
+    ys=(h*(.18+.70*(np.arange(128)+.5)/128)).astype(int)
+    cells=((gray[np.ix_(ys,xs)].reshape(32,4,20,4).sum(axis=(1,3))+8)//16).ravel()
+    pts=np.arange(12,dtype=float)
+    grids=np.repeat(cells[None,:],len(pts),axis=0)
+    model=dict(phone_origin_s=0.,native_origin_s=0.,phone_seconds_per_video_second=1.,heldout_max_absolute_ms=1.)
+    return game_scope,run,uid,pts,grids,model
+
+
+def test_authenticated_raw_anchor_inside_opening_request_does_not_expand_normal_game_scope(tmp_path,authenticated_scope):
+    module,*args=authenticated_scope
+    anchors=[dict(native_frame=2,refreshes=3),dict(native_frame=5,refreshes=2)]
+    assert module.game_frame_bounds(tmp_path,*args,coast_anchors=anchors)==(4,8)
+    assert module.game_frame_bounds(tmp_path,*args)==(4,8)
+
+
+@pytest.mark.parametrize('bad_anchor',[0,1,8,9,11])
+def test_raw_anchor_requires_both_full_endpoint_intervals_inside_diagnostic_bracket(tmp_path,authenticated_scope,bad_anchor):
+    module,*args=authenticated_scope
+    anchors=[dict(native_frame=bad_anchor,refreshes=3),dict(native_frame=5,refreshes=2)]
+    with pytest.raises(ValueError,match='anchor endpoints exceed'):
+        module.game_frame_bounds(tmp_path,*args,coast_anchors=anchors)
+
+
+def test_raw_diagnostic_scope_rejects_altered_or_invisible_screenshot(tmp_path,authenticated_scope):
+    module,run,uid,pts,grids,model=authenticated_scope
+    anchors=[dict(native_frame=2,refreshes=3),dict(native_frame=5,refreshes=2)]
+    with pytest.raises(ValueError,match='not seen'):
+        module.game_frame_bounds(tmp_path,run,uid,pts,np.zeros_like(grids),model,coast_anchors=anchors)
+    (tmp_path/'game-coast-opening.png').write_bytes(b'tampered')
+    with pytest.raises(ValueError,match='screenshot content'):
+        module.game_frame_bounds(tmp_path,run,uid,pts,grids,model,coast_anchors=anchors)

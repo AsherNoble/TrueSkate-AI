@@ -27,7 +27,7 @@ def _shot_seen(path, expected_sha, host_times, grids, begin, end):
         raise ValueError('authenticated game screenshot was not seen in the same native recording')
 
 
-def game_frame_bounds(folder, run, uid, pts, grids, native_model):
+def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_anchors=None):
     from record_pico_kickflips import GAME
     exchanges = folder/'phone-clock.jsonl'
     replies = list(map(json.loads,exchanges.read_text().splitlines()))
@@ -58,6 +58,8 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model):
                 or max(np.diff(times))>2.6):
             raise ValueError('continuous foreground-game checks are missing')
     else:
+        if coast_anchors is not None:
+            raise ValueError('raw layout fallback requires authenticated diagnostic game coast')
         events = list(map(json.loads,(folder/'events.jsonl').read_text().splitlines()))
         def one(kind):
             rows=[r for r in events if r['event']==kind and (kind!='dispatch-scene' or r.get('verified') is True)]
@@ -80,6 +82,21 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model):
         raise ValueError('invalid foreground game interval')
     for path,sha,begin,finish in shots:
         _shot_seen(path,sha,host_times,grids,begin,finish)
+    if coast_anchors is not None:
+        # Only for a diagnostic coast. The opening screenshot itself was
+        # bracketed by foreground checks, so a distinctive motion gap may be
+        # observed during that request. It still cannot extend the label/game
+        # scope, which starts at the completed opening screenshot below.
+        if len({row['refreshes'] for row in coast_anchors})<2:
+            raise ValueError('raw coast match lacks distinct refresh-duration anchors')
+        opening_begin=shots[0][2]
+        for anchor in coast_anchors:
+            k=anchor['native_frame']
+            if (type(k) is not int or not 0<=k<len(pts)-1
+                    or any(host_times[i,0]<opening_begin or host_times[i,1]>end
+                           or phone_times[i]-pad<clock.support[0] or phone_times[i]+pad>clock.support[1]
+                           for i in (k,k+1))):
+                raise ValueError('raw display anchor endpoints exceed authenticated diagnostic foreground bracket')
     inside = np.flatnonzero((host_times[:,0]>=start)&(host_times[:,1]<=end)&
                             (phone_times-pad>=clock.support[0])&(phone_times+pad<=clock.support[1]))
     if len(inside)<3:

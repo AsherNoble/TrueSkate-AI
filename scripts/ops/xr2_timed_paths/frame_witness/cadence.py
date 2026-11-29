@@ -108,8 +108,10 @@ def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
     A foreground re-entry toast may temporarily cover the settled toolbar.
     When it yields zero candidate alignments, use the same recording's
     pre-dispatch screenshot from the acknowledged reference-guarded push.
-    Multiple choices remain ambiguous; they never trigger a fallback.
-    Original motion, layout and distinct-duration requirements are unchanged.
+    If neither layout matches a moving diagnostic, its unique raw match
+    remains provisional until the independent native screenshot and clock
+    evidence prove both endpoints of every anchor were in the game coast.
+    Multiple choices still reject. Stock captures never use this fallback.
     """
     differences=scenery_differences(small)
     def against(path):
@@ -124,7 +126,17 @@ def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
         if (stock or shot.name!='game-coast-opening.png'
                 or str(exc)!='expected one distinctive moving-game display alignment, observed 0'):
             raise
-        return against(check_prelude(folder,uid))
+        pre_dispatch=check_prelude(folder,uid)
+        try:
+            return against(pre_dispatch)
+        except ValueError as alternate:
+            if (str(alternate)!='expected one distinctive moving-game display alignment, observed 0'
+                    or not (folder/'game-coast.json').is_file()):
+                raise
+            # A distinctive fingerprint is necessary but not sufficient:
+            # measure() must validate every anchor with game_frame_bounds.
+            raw=associate(pts,phys,holds,differences,lambda _:True)
+            return dict(raw,layout_evidence='authenticated-coast-anchor-bracket')
 
 
 
@@ -155,7 +167,11 @@ def measure(folder,max_time_us=5000,*,stock=False):
     a,b=match['first'],match['last']
     model=dict(native_origin_s=float(pts[a]),phone_origin_s=float(pts[a]+match['offset_s']),
                phone_seconds_per_video_second=1.,heldout_max_absolute_ms=error,all_unique_max_absolute_ms=error)
-    lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model)
+    coast_anchors=(match['anchors'] if match.get('layout_evidence')=='authenticated-coast-anchor-bracket' else None)
+    if coast_anchors is not None:
+        lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,coast_anchors=coast_anchors)
+    else:
+        lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model)
     lo,hi=max(lo,a),min(hi,b)
     if lo>=hi:
         raise ValueError('display trace and visually verified foreground game do not overlap')
