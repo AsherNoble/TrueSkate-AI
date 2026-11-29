@@ -151,6 +151,8 @@ def test_native_pack_binds_three_inputs_and_rejects_failed_clock(tmp_path,monkey
     monkeypatch.setattr("trueskate_ai.model1.timed_dataset._verify_capture",verified.append)
     assert pack(sm,dest)==load_bundle(dest/"bundle.json")[0]
     assert verified==[tmp_path]
+    with pytest.raises(ValueError,match="requires a verified strict native clock"):
+        pack(sm,tmp_path/"no-strict-clock",selected_only=True)
     # The current recorder already fully decodes a strict rational clock.
     # Packing must consume every RGB frame once and compare it to that clock.
     from trueskate_ai.collection import native_video
@@ -168,15 +170,52 @@ def test_native_pack_binds_three_inputs_and_rejects_failed_clock(tmp_path,monkey
             float(t*Fraction(native_clock["time_base"])) for t in native_clock["pts"]]))
     write_pts()
     passes=[]
+    converted=[]
+    class FrameProxy:
+        def __init__(self,i,frame):self.i,self.frame=i,frame
+        def __getattr__(self,key):return getattr(self.frame,key)
+        def to_ndarray(self,*a,**kw):
+            converted.append(self.i)
+            return self.frame.to_ndarray(*a,**kw)
     def counted(path):
         passes.append(path)
-        yield from native(path)
+        for i,(t,f) in enumerate(native(path)):yield t,FrameProxy(i,f)
     monkeypatch.setattr(native_video,"native_frames",counted)
     second=tmp_path/"strict"
     assert pack(sm,second)==load_bundle(second/"bundle.json")[0]
     assert passes==[video]
     for name in ("frames.npy","pts.npy","labels.json"):
         assert (second/"unit"/name).read_bytes()==(dest/"unit"/name).read_bytes()
+    assert converted==list(range(130))
+    converted.clear();passes.clear()
+    sparse=tmp_path/"selected"
+    identity=pack(sm,sparse,selected_only=True)
+    sparse_manifest=sparse/"bundle.json"
+    loaded_identity,records=load_bundle(sparse_manifest)
+    assert identity==loaded_identity and records[0][0]["packed_intervals"]==[[0,120]]
+    assert passes==[video] and converted==list(range(120))
+    full=np.load(second/"unit"/"frames.npy")
+    actual=records[0][1]
+    assert actual.shape==full.shape and np.array_equal(actual[:120],full[:120])
+    assert not actual[120:].any()
+    assert (sparse/"unit"/"pts.npy").read_bytes()==(second/"unit"/"pts.npy").read_bytes()
+    assert (sparse/"unit"/"labels.json").read_bytes()==(second/"unit"/"labels.json").read_bytes()
+    meta=json.loads(sparse_manifest.read_text())
+    meta["recordings"][0]["packed_intervals"]=[[1,120]]
+    sparse_manifest.write_text(json.dumps(meta))
+    with pytest.raises(ValueError,match="unwritten native RGB"):
+        load_bundle(sparse_manifest)
+    meta["recordings"][0]["packed_intervals"]=[[0,120],[119,10]]
+    sparse_manifest.write_text(json.dumps(meta))
+    with pytest.raises(ValueError,match="invalid packed native frame ranges"):
+        load_bundle(sparse_manifest)
+    # A mismatched PTS in a frame that would not be RGB-converted still rejects.
+    native_clock["pts"][125]+=1
+    native_path.write_text(json.dumps(native_clock));write_pts()
+    with pytest.raises(ValueError,match="strict export clock"):
+        pack(sm,tmp_path/"bad-unselected-pts",selected_only=True)
+    assert not (tmp_path/"bad-unselected-pts").exists()
+    native_clock["pts"][125]-=1
     native_clock["pts"][50]+=1
     native_path.write_text(json.dumps(native_clock))
     with pytest.raises(ValueError,match="saved native PTS disagree"):
@@ -333,7 +372,8 @@ def test_timed_job_reuse_does_not_reserve_or_relaunch_another_job(tmp_path):
     assert not ledger.exists()
 
 
-def test_compact_bundle_preserves_admitted_pixels_times_labels_and_windows(synthetic_recursive_bundle):
+@pytest.mark.parametrize("selected_only",[False,True])
+def test_compact_bundle_preserves_admitted_pixels_times_labels_and_windows(synthetic_recursive_bundle,selected_only):
     from copy import deepcopy
     from trueskate_ai.model1.timed_training import bundle_preflight
     from trueskate_ai.model1.timed_dataset import compact_bundle
@@ -347,6 +387,9 @@ def test_compact_bundle_preserves_admitted_pixels_times_labels_and_windows(synth
     frames=np.zeros((360,288,128,3),dtype=np.uint8)
     for i in range(len(frames)):
         frames[i,:,:,1]=i%255
+    if selected_only:
+        row["packed_intervals"]=row["episodes"]
+        frames[:10]=0;frames[130:220]=0;frames[340:]=0
     raw_times=np.arange(len(frames))/60
     np.save(manifest.parent/row["frames"],frames)
     np.save(manifest.parent/row["pts"],raw_times)
@@ -374,6 +417,9 @@ def test_compact_bundle_preserves_admitted_pixels_times_labels_and_windows(synth
     assert identity==result["bundle"] and identity!=source_identity
     rewritten=records[0][0]
     assert rewritten["source_episodes"]==row["episodes"]
+    assert "packed_intervals" not in rewritten
+    if selected_only:
+        assert rewritten["source_packed_intervals"]==row["packed_intervals"]
     assert rewritten["episodes"]==[[0,120],[120,120]]
     assert rewritten["source_member_sha256"]["labels"]==hashlib.sha256(lp.read_bytes()).hexdigest()
     assert (out/rewritten["labels"]).read_bytes()==lp.read_bytes()

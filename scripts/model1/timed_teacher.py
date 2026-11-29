@@ -17,6 +17,7 @@ def main(argv=None):
     package=sub.add_parser("pack")
     package.add_argument("--sources",required=True,type=Path)
     package.add_argument("--out",required=True,type=Path)
+    package.add_argument("--selected-only",action="store_true",help="pack RGB only for admitted intervals; retain full verified native PTS")
     compact=sub.add_parser("compact",help="copy only already-admitted episodes to a training-only bundle")
     compact.add_argument("manifest",type=Path)
     compact.add_argument("--out",required=True,type=Path)
@@ -42,7 +43,7 @@ def main(argv=None):
     export.add_argument("--device",default="cpu")
     args=p.parse_args(argv)
     if args.action=="pack":
-        print(json.dumps({"bundle":pack(args.sources,args.out)}))
+        print(json.dumps({"bundle":pack(args.sources,args.out,selected_only=args.selected_only)}))
     elif args.action=="compact":
         print(json.dumps(compact_bundle(args.manifest,args.out),indent=2))
     elif args.action=="train":

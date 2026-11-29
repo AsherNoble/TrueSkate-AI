@@ -26,6 +26,22 @@ def file_hash(path):
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def _validate_packed_intervals(intervals, count):
+    """Native [start,length] ranges actually written to a sparse RGB array."""
+    if not isinstance(intervals,list) or not intervals:
+        raise ValueError("invalid packed native frame ranges")
+    prior_end=0
+    for interval in intervals:
+        if not isinstance(interval,(list,tuple)) or len(interval)!=2:
+            raise ValueError("invalid packed native frame range")
+        start,length=interval
+        if (type(start) is not int or type(length) is not int or length<=0
+                or start<prior_end or start+length>count):
+            raise ValueError("overlapping or invalid packed native frame ranges")
+        prior_end=start+length
+    return intervals
+
+
 def load_bundle(manifest, *, member_hashes=None):
     manifest = Path(manifest).resolve()
     root = manifest.parent
@@ -80,6 +96,9 @@ def load_bundle(manifest, *, member_hashes=None):
                 or frames.shape!=(len(t),*FRAME_SHAPE) or frames.dtype!=np.uint8):
             raise ValueError("native frame or timestamp mismatch")
         pts_us = np.rint(t*1e6).astype(np.int64)
+        packed=None
+        if "packed_intervals" in row:
+            packed=_validate_packed_intervals(row["packed_intervals"],len(t))
         prior_end = 0
         if not row["episodes"]:
             raise ValueError("recording has no admitted episodes")
@@ -87,6 +106,8 @@ def load_bundle(manifest, *, member_hashes=None):
             if (type(start) is not int or type(length) is not int or length not in (120,300,600)
                     or start<prior_end or start+length>len(t)):
                 raise ValueError("overlapping or invalid admitted episodes")
+            if packed is not None and not any(a<=start and start+length<=a+n for a,n in packed):
+                raise ValueError("admitted episode includes unwritten native RGB frames")
             times = pts_us[start:start+length]
             if (not any(lo <= times[0] and times[-1] <= hi for lo,hi in labels["valid_intervals_us"])
                     or np.diff(times).max()>50_000 or np.diff(times).min()<=0):
@@ -152,6 +173,8 @@ def compact_bundle(manifest, out):
             shutil.copyfile(root/row["labels"],directory/"labels.json")
             rewritten = dict(row, episodes=episodes, source_episodes=row["episodes"],
                              source_member_sha256=source_hashes[row["id"]])
+            if "packed_intervals" in rewritten:
+                rewritten["source_packed_intervals"]=rewritten.pop("packed_intervals")
             for key, name in (("frames","frames.npy"),("pts","pts.npy"),("labels","labels.json")):
                 source_bytes += (root/row[key]).stat().st_size
                 rewritten[key] = str((directory/name).relative_to(dest))
@@ -201,8 +224,14 @@ def _saved_native_clock(folder):
     return ticks,scale,size
 
 
-def pack(sources_manifest,out):
-    """Decode each native frame with its own PTS, validate and atomically publish."""
+def pack(sources_manifest,out,*,selected_only=False):
+    """Strictly decode and validate every native frame, atomically publish RGB.
+
+    Opt-in modern recordings may write RGB only at admitted episode indices.
+    Full native timestamp and array shapes are preserved; unwritten positions
+    are zero-filled filesystem holes, explicitly excluded by packed_intervals.
+    The full native movie remains the review source.
+    """
     import cv2
     from trueskate_ai.collection.native_video import native_frames
     sources_manifest,out=Path(sources_manifest).resolve(),Path(out).resolve()
@@ -244,10 +273,18 @@ def pack(sources_manifest,out):
             # without that timeline keep the original two-decoder-pass check.
             native_clock=_saved_native_clock(clock.parent)
             if native_clock is None:
+                if selected_only:
+                    raise ValueError("selected-only packing requires a verified strict native clock")
                 times=np.array([t for t,_ in native_frames(video)])
             else:
                 ticks,scale,size=native_clock
                 times=np.empty(len(ticks),dtype=float)
+            selected=None
+            if selected_only:
+                intervals=_validate_packed_intervals(row["episodes"],len(times))
+                selected=np.zeros(len(times),dtype=bool)
+                for start,length in intervals:
+                    selected[start:start+length]=True
             frames=np.lib.format.open_memmap(folder/"frames.npy",mode="w+",dtype=np.uint8,
                                             shape=(len(times),*FRAME_SHAPE))
             count=0
@@ -262,7 +299,11 @@ def pack(sources_manifest,out):
                             or (f.width,f.height)!=size):
                         raise ValueError("native decoder PTS or size disagrees with strict export clock")
                     times[i]=t
-                frames[i]=cv2.resize(f.to_ndarray(format="rgb24"),FRAME_SHAPE[1::-1],interpolation=cv2.INTER_AREA)
+                # Even outside selected windows, decode and independently
+                # compare actual PTS/size above; only expensive RGB conversion
+                # and pixel writes are skipped.
+                if selected is None or selected[i]:
+                    frames[i]=cv2.resize(f.to_ndarray(format="rgb24"),FRAME_SHAPE[1::-1],interpolation=cv2.INTER_AREA)
                 count+=1
             if count!=len(frames):
                 raise ValueError("incomplete native decode")
@@ -270,6 +311,8 @@ def pack(sources_manifest,out):
             np.save(folder/"pts.npy",times)
             (folder/"labels.json").write_bytes(labels.read_bytes())
             records={k:row[k] for k in ("id","group","split","park","episodes")} | condition(row)
+            if selected_only:
+                records["packed_intervals"]=intervals
             recordings.append(dict(**records,frames=f"{name}/frames.npy",pts=f"{name}/pts.npy",labels=f"{name}/labels.json"))
         if any("skateboard" in row for row in recordings):
             (dest/"skateboards.json").write_bytes(CATALOGUE.read_bytes())
