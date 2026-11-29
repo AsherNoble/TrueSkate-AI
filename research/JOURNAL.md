@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-30 — Continuous stock, HEVC and overlapping windows passed; 96 total (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** 10094 continuous stock without obsolete in-game sweeps, compared 13.1 s H.264/HEVC clips, and used the operator-approved 60-frame overlap stride on two HEVC recordings.
+- **Result** 10094 supported 8 disjoint windows, registered 5 within quota (72 then); HEVC 32.6 MB vs 66.0 MB, finish 20.46 vs 23.54 s, both 60 fps/1656×3584. 10000/10001 each admitted 12 (96 total), ~111 clips/h for the first sequential pair including pause/selection.
+- **Decision** preserve exact label timing and recording-level split, use new cross-cell pipeline; ~2h goal requires 252/h for remaining 504, not yet demonstrated. No training/spend. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
+
 ## 2026-11-30 — Bulk speed coverage isolated and a higher receiver tier passed (M1-RECURSIVE-PILOT-20261129)
 
 - **Ran** compared 05045 (19/25 speed refusals, zero clips) and 05287 (14/24, four clips), then qualified the additional isolated 5 ms 3.5-tier moving receiver. Old per-layout caps were 2.2–2.73/s; no measured timing/position fault in refused contacts.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** opened a fresh control connection after the broadcast began and exported the short native recording.
 - **Result** The 82 source frames ended 1.395 seconds before the helper relaunched. All 19 native frames showed marker 201 beneath an iOS broadcast error. No gesture ran.
 - **Decision** keep the picker process alive for markers and test it first with ReplayKit alone. Check changing source markers on both sides of native recorder startup before sending any gesture. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
-
-## 2026-11-28 — XR2 delivered timestamped ReplayKit frames (XR2-INVERSE-CORPUS-20261128)
-
-- **Ran** started the signed ReplayKit extension on XR2 and recovered the final 976 video samples.
-- **Result** The saved 16.249 seconds had continuous frame timestamps at 60.004 Hz. The control tunnel expired during the operator wait. This run has no simultaneous native movie or game gesture.
-- **Decision** keep listening for the phone independently, then open a fresh control connection on broadcast start for the paired moving-game diagnostic. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
