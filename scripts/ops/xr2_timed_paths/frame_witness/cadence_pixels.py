@@ -88,3 +88,48 @@ def associate(pts,physical,physical_holds,delta,scene_ok):
                 last_game=int(indices[-1]),offset_s=offset,period_s=period,
                 max_difference_ms=float(max(err)*1000),opposite_anchor_ms=float(cross*1000),
                 anchors=[dict(native_frame=k,game_index=j,refreshes=int(game_steps[j])) for k,j in anchors])
+
+
+def extend_anchored_match(pts, physical, match, max_residual_s):
+    """Continue an already unique anchored affine clock without pairing extra frames.
+
+    Every additional native timestamp needs exactly one fresh physical drawable
+    within the same uncertainty budget. Skips do not move or refit the anchor;
+    both missing and extra frame spans split support, even if native PTS are
+    nominally consecutive. Trailing unmatched frames are never included.
+    """
+    pts=np.asarray(pts,float)
+    physical=np.asarray(physical,float)
+    offset=match['offset_s']
+    if not 0<max_residual_s<=.005:
+        raise ValueError('anchored extension exceeds physical residual budget')
+    previous_native,previous_game=match['last'],match['last_game']
+    pending=[]
+    excluded=[]
+    split_before=[]
+    worst=match['max_difference_ms']/1000
+    for k in range(previous_native+1,len(pts)):
+        t=pts[k]+offset
+        if t>physical[-1]+max_residual_s:
+            break
+        left=int(np.searchsorted(physical,t-max_residual_s,side='left'))
+        right=int(np.searchsorted(physical,t+max_residual_s,side='right'))
+        if right==left:
+            pending.append(k)
+            continue
+        if right-left!=1 or left<=previous_game:
+            # Never choose between multiple possible matches, or reuse a
+            # physical presentation. Preserve only the already proven prefix.
+            break
+        j=int(left)
+        if pending or j!=previous_game+1:
+            split_before.append(k)
+        excluded.extend(pending)
+        pending=[]
+        previous_native,previous_game=k,j
+        worst=max(worst,abs(t-physical[j]))
+    if previous_native==match['last']:
+        return match
+    return dict(match,last=previous_native,last_game=previous_game,max_difference_ms=worst*1000,
+                excluded_native_frames=excluded,split_before_native_frames=split_before,
+                extension='unique-injective-anchored-physical-timestamps')

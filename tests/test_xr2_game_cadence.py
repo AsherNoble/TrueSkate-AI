@@ -391,3 +391,27 @@ def test_stock_raw_requires_unchanged_authenticated_reentry_and_dispatch(tmp_pat
     write_events()
     with pytest.raises(ValueError):
         module.game_frame_bounds(tmp_path,*args,stock_anchors=anchors)
+
+
+def test_anchored_extension_never_pairs_extra_frame_and_splits_missing_physical_index():
+    from xr2_timed_paths.frame_witness.cadence_pixels import extend_anchored_match
+    pts=np.array([0,.016,.032,.048,.064,.080,.112,.128])
+    phys=100+np.array([0,.016,.032,.064,.080,.096,.112])
+    anchored=dict(first=0,last=2,first_game=0,last_game=2,offset_s=100.,max_difference_ms=.0001,anchors=[1,2])
+    extended=extend_anchored_match(pts,phys,anchored,.005)
+    assert extended['last']==6 and extended['last_game']==6
+    assert extended['offset_s']==anchored['offset_s'] and extended['anchors']==anchored['anchors']
+    assert extended['excluded_native_frames']==[3]  # no physical drawable at this movie PTS
+    assert extended['split_before_native_frames']==[4,6]  # one extra movie frame, one missing game drawable
+    assert extended['max_difference_ms']<=.001
+    assert extended['extension']=='unique-injective-anchored-physical-timestamps'
+
+
+def test_anchored_extension_stops_when_physical_pair_is_ambiguous():
+    from xr2_timed_paths.frame_witness.cadence_pixels import extend_anchored_match
+    pts=np.array([0,.016,.032,.048,.064])
+    phys=100+np.array([0,.016,.032,.046,.050,.064])
+    anchored=dict(first=0,last=2,first_game=0,last_game=2,offset_s=100.,max_difference_ms=.0001)
+    assert extend_anchored_match(pts,phys,anchored,.005)==anchored
+    with pytest.raises(ValueError,match='budget'):
+        extend_anchored_match(pts,phys,anchored,.006)

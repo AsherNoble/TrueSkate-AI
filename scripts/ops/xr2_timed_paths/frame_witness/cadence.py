@@ -14,7 +14,7 @@ import numpy as np
 from ..acquisition_clock import digest,load,phone_log
 from ..game_witness import fit_bookends
 from ..replaykit.game_scope import game_frame_bounds
-from .cadence_pixels import associate,layout_matches,scenery_differences
+from .cadence_pixels import associate,extend_anchored_match,layout_matches,scenery_differences
 from .display_events import decode
 
 SOURCE='game-display-cadence'
@@ -175,6 +175,12 @@ def measure(folder,max_time_us=5000,*,stock=False):
     windows=load(folder/'marker-bookends.json')['windows']
     phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
     match=associate_layout(folder,uid,shot,pts,phys,holds,small,stock=stock)
+    if match.get('layout_evidence')=='authenticated-stock-reentry-anchor-bracket':
+        # Only the new raw-fallback path can use this extension; established
+        # layout-based receipts retain their original matching algorithm.
+        remaining=max_time_us/1e6-trace_error
+        if remaining>0 and max(match['max_difference_ms'],match['opposite_anchor_ms'])/1000<=remaining:
+            match=extend_anchored_match(pts,phys,match,remaining)
     error=max(match['max_difference_ms'],match['opposite_anchor_ms'])+trace_error*1000
     if error*1000>max_time_us:
         raise ValueError('independent stock game presentation timing exceeded budget')
@@ -193,17 +199,23 @@ def measure(folder,max_time_us=5000,*,stock=False):
         raise ValueError('display trace and visually verified foreground game do not overlap')
     # A physically repeated display is represented by a wider movie interval.
     # Keep the existing native-frame continuity rule for downstream Model 1 windows.
-    breaks=np.flatnonzero(np.diff(pts[lo:hi+1])>1.5*match['period_s'])+lo+1
+    indices=np.arange(lo,hi+1)
+    excluded=match.get('excluded_native_frames',[])
+    if excluded:
+        indices=indices[~np.isin(indices,excluded)]
+    breaks=np.flatnonzero((np.diff(indices)!=1)|(np.diff(pts[indices])>1.5*match['period_s'])|
+                         np.isin(indices[1:],match.get('split_before_native_frames',[])))+1
     regions=[]
-    for first,stop in zip([lo,*breaks],[*breaks,hi+1]):
-        if stop-first>=2:
-            regions.append(dict(native_start_s=float(pts[first]),native_end_s=float(pts[stop-1]),
-                presentation_bound_s=error/1000,first_frame=int(first),last_frame=int(stop-1)))
+    for group in np.split(indices,breaks):
+        if len(group)>=2:
+            first,last=int(group[0]),int(group[-1])
+            regions.append(dict(native_start_s=float(pts[first]),native_end_s=float(pts[last]),
+                presentation_bound_s=error/1000,first_frame=first,last_frame=last))
     if not regions:
         raise ValueError('no supported continuous native gameplay interval')
     longest=max(r['last_frame']-r['first_frame']+1 for r in regions)
     return dict(native,helper_marker_fit=native['marker_fit'],marker_fit=model,method=SOURCE,
-                match=match,matched_frames=b-a+1,game_frames=[lo,hi],regions=regions,
+                match=match,matched_frames=b-a+1-len(excluded),game_frames=[lo,hi],regions=regions,
                 maximum_continuous_frames=longest,available_window_lengths=[n for n in (120,300,600) if n<=longest],
                 native_export_sha256=digest(folder/'export.json'),display_evidence_sha256=hashes,
                 physical_helper_checks=checks,display_max_residual_ms=trace_error*1000)
