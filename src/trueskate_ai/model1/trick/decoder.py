@@ -7,6 +7,9 @@ from .contract import MAX_SEGMENTS, MAX_GESTURE_MS, MAX_GESTURES, MIN_SEGMENT_MS
 
 LOGIT_LIMIT = 9.  # probabilities kept about 1e-4 away from 0 and 1
 FIT_TOLERANCE = .01  # curved v1's straight-segment tolerance, normalized screen units
+# Endpoint teacher: chosen on new validation only (2% pass 20.5% at .01, 43.0% at .02), capped
+# at the kickflip's 2% outcome tolerance (M1-COMMAND-RECOVERY-20261027).
+ENDPOINT_FIT_TOLERANCE = .02
 TIMING_TOLERANCE_S = 2/60  # ±2 frames at each end
 # Kickflip position-tolerance levels (KICKFLIP-TOLERANCE-20261015): every point moved this far,
 # Euclidean in normalized screen coordinates (x/414, y/896).
@@ -128,7 +131,7 @@ def sample(times, points, at) -> np.ndarray:
     return out
 
 
-def decode(xy, contact, down, up, times) -> list[dict]:
+def decode(xy, contact, down, up, times, *, down_xy=None, up_xy=None, fit_tolerance=FIT_TOLERANCE) -> list[dict]:
     """Timed gestures: touch-down and lift in clip seconds, points and ms since touch-down.
 
     Saved results keep model1_trick_v1's key names: onset_* is touch-down and release_* is
@@ -139,6 +142,11 @@ def decode(xy, contact, down, up, times) -> list[dict]:
     xy, times = np.asarray(xy, dtype=float), np.asarray(times, dtype=float)
     if xy.shape != (len(times), 2) or not np.isfinite(xy).all():
         raise ValueError("invalid decoder inputs")
+    if (down_xy is None) != (up_xy is None):
+        raise ValueError("both endpoint heads required")
+    for head in (down_xy, up_xy):
+        if head is not None and (np.asarray(head).shape != xy.shape or not np.isfinite(head).all()):
+            raise ValueError("invalid endpoint coordinates")
     gestures = []
     for a, b in gesture_spans(contact, down, up, times):
         onset, release = refine(times, down, a), refine(times, up, b)
@@ -146,12 +154,34 @@ def decode(xy, contact, down, up, times) -> list[dict]:
             onset, release = float(times[a]), float(times[b])
         grid = np.linspace(onset, release, max(2, round((release - onset)*1000/FIT_STEP_MS) + 1))
         dense = sample(times[a:b+1], xy[a:b+1], grid)
-        indices, relative_ms, residual = fit_segments(grid, dense)
+        if down_xy is not None:
+            dense[0] = sample(times, down_xy, [onset])[0]
+            dense[-1] = sample(times, up_xy, [release])[0]
+        indices, relative_ms, residual = fit_segments(grid, dense, tolerance=fit_tolerance)
+        valid, failure = compiler_validity(dense[indices], relative_ms[indices], residual, tolerance=fit_tolerance)
         gestures.append(dict(onset_frame=a, release_frame=b, onset_s=onset, release_s=release,
                             points=dense[indices].tolist(), times_ms=relative_ms[indices].tolist(),
                             pieces=len(indices) - 1, fit_residual=residual,
+                            compiler_valid=valid, compiler_failure=failure,
                             contact=float((1/(1 + np.exp(-np.asarray(contact[a:b+1], dtype=float)))).mean())))
     return gestures
+
+
+def compiler_validity(points, times_ms, residual, tolerance=FIT_TOLERANCE):
+    """Reject unsupported fits and unsafe commands; never clip a prediction to pass."""
+    from .contract import Gesture
+    try:
+        if residual > tolerance:
+            raise ValueError("four-segment fit exceeds tolerance")
+        family = "catch" if np.all(np.asarray(points) == points[0]) else "random"
+        gesture = Gesture(tuple(map(tuple, points)), tuple(map(int, times_ms)), family)
+        quantized = gesture.quantized()
+        if any(a != b and qa == qb for a, b, qa, qb in zip(
+                gesture.points, gesture.points[1:], quantized, quantized[1:])):
+            raise ValueError("moving segment collapses after quantization")
+        return True, None
+    except ValueError as exc:
+        return False, str(exc)
 
 
 def path_at(times_ms, points, progress=PROGRESS) -> np.ndarray:
@@ -175,7 +205,7 @@ def match(predicted, labels) -> dict[int, int]:
     return result
 
 
-def score_clip(predicted, meta) -> dict:
+def score_clip(predicted, meta, *, require_compiler_validity=False) -> dict:
     """Per labelled gesture: timing errors, path error along the gesture, and passes per level.
 
     Path error compares positions at the same fraction of each gesture's duration, so it
@@ -186,7 +216,7 @@ def score_clip(predicted, meta) -> dict:
     gestures = []
     for j, label in enumerate(labels):
         row = dict(family=label["family"], pieces=len(label["times_ms"]) - 1, duration_ms=label["times_ms"][-1],
-                   matched=j in matched, timing_ok=False, **{f"pass_{level:g}": False for level in LEVELS})
+                   matched=j in matched, timing_ok=False, compiler_valid=False, **{f"pass_{level:g}": False for level in LEVELS})
         if j in matched:
             guess = predicted[matched[j]]
             onset = 1000*(guess["onset_s"] - label["onset_s"])
@@ -194,11 +224,18 @@ def score_clip(predicted, meta) -> dict:
             error = np.linalg.norm(path_at(guess["times_ms"], guess["points"])
                                    - path_at(label["times_ms"], label["command_points"]), axis=1)
             timing = max(abs(onset), abs(release)) <= 1000*TIMING_TOLERANCE_S + 1e-6
-            row.update(onset_error_ms=onset, release_error_ms=release, duration_error_ms=release - onset,
+            valid = guess.get("compiler_valid")
+            if valid is None and require_compiler_validity:
+                valid, _ = compiler_validity(guess["points"], guess["times_ms"], guess.get("fit_residual", 0))
+            target = np.asarray(label["command_points"])
+            direction = target[-1]-target[0]
+            norm = np.linalg.norm(direction)
+            shortfall = float(np.dot(target[-1]-np.asarray(guess["points"])[-1], direction)/norm) if norm else 0.
+            row.update(compiler_valid=bool(valid), endpoint_shortfall=shortfall, onset_error_ms=onset, release_error_ms=release, duration_error_ms=release - onset,
                        path_mean=float(error.mean()), path_p95=float(np.quantile(error, .95)),
                        path_max=float(error.max()), start_error=float(error[0]), end_error=float(error[-1]),
                        timing_ok=bool(timing),
-                       **{f"pass_{level:g}": bool(timing and error.max() <= level) for level in LEVELS})
+                       **{f"pass_{level:g}": bool((not require_compiler_validity or valid) and timing and error.max() <= level) for level in LEVELS})
         gestures.append(row)
     count_ok = len(predicted) == len(labels)
     return dict(labelled_strokes=len(labels), predicted_strokes=len(predicted), count_ok=count_ok,

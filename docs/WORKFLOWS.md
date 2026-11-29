@@ -381,3 +381,45 @@ PYTHONPATH=src python scripts/ops/compact_timed_pico_plan.py --plan "$original_p
 Use the new plan path in a separate finite campaign row. The converter moves whole sequences on the 2 ms Pico report grid, keeps the 18 calibration sweeps and checks for disjoint nominal windows of 600, 300 and 120 frames. Physical admission still depends on the recorded clocks, frames and receipts.
 
 Run the ordinary `xr2_timed_paths.export_game_labels` command with the calibrated receiver folders. It rechecks the source and native marker fits and matches uniquely identifiable adjacent game frames. It reports each clock difference, observed frame rates and supported native spans. An observed disagreement above the timing limit rejects the recording. A missing packet or missed refresh removes the affected span. Packing repeats the calculations from each stock recording’s original files. The existing contact, timing and path limits still apply. Physical ReplayKit/native coexistence and admission on a complete 52-second XR2 stock run require measurement.
+
+## Model 1 command recovery campaign (Explore)
+
+Current bounds and measured results are in
+[the campaign record](../research/experiments/M1-COMMAND-RECOVERY-20261027.md).
+Use the main checkout's `.venv` Python from the session worktree. All `RUN` paths
+below must be absolute evidence paths. Existing corpora, splits and teachers stay
+unchanged; this campaign indexes new clips and initializes from the existing MVP.
+
+- Diagnostics on the rig: `scripts/collection/short_delivery.py video|helper|retrieve`
+  with a new `--root`, operator `--ready-note` for Inbound, and the verified helper
+  receipt for helper/retrieval. It uses temporary loopback Appium transports and
+  existing WDA. Never rebuild a healthy WDA to run it.
+- Before capture: `scripts/model1/command_corpus.py plan --total 2600
+  --settings-note 'operator-confirmed settings' --out RUN/assignment.json`.
+  This refuses to overwrite session assignments. `size --help` quotes measured
+  throughput, RAM, compute and remaining per-phone allowance.
+- Each confirmed park: `scripts/collection/command_recovery_coordinator.py
+  --evidence RUN --park 'Skatepark: Inbound' --ready-note 'operator confirmed'
+  --stage /absolute/staged/source --source-commit REV --max-batches 12`.
+  It closes owned phone sessions, admits on the laptop, verifies returned clips,
+  and bounds the unverified backlog. Original videos stay on the rig.
+- Index only completed equal quotas: `scripts/model1/command_corpus.py freeze
+  --corpus RUN/corpus --assignment RUN/assignment.json --out RUN/manifest.json`.
+  A shortfall writes a quota report and refuses the training index; surplus and
+  rejections remain outside the selected rows.
+- Stream selected frames: `scripts/model1/stream_command_bundle.py --corpus
+  RUN/corpus --assignment RUN/assignment.json --out RUN/bundle-staging`.
+  Repeat after more completed sessions. Finalize with `--manifest RUN/manifest.json
+  --ledger RUN/costs.json`; only uploaded disposable arrays are removed locally.
+- `scripts/model1/train_command_recovery_modal.py --help` requires the aggregate
+  ledger, both delivery checks, complete calibrated game review, an explicit runtime
+  cap and the initialization checkpoint's models-volume path. It selects on new
+  validation and consumes only the selected model's new test split once. A diagnosed
+  resume uses `--resume` and a new charged attempt ID with the identical source/recipe.
+- `scripts/model2/compare_command_teachers.py --legacy OLD --endpoint-teacher NEW
+  --sources EXPERT.mp4 --out RUN/relabel-comparison` explicitly loads the validated
+  new teacher. `--diagnostic-candidate` permits comparison of an unadopted candidate
+  without approving it for Model 2. Both modes preserve existing labels/reviews.
+
+The epoch-46 loader remains Model 2's default. Never infer new rig/cloud authority
+from these commands; use the session's approved campaign budget and finite bounds.

@@ -14,11 +14,27 @@ from .sequence import Gesture, Sequence
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
 
 SIGNALS = ("xy", "contact", "down", "up")
+ENDPOINT_SIGNALS = (*SIGNALS, "down_xy", "up_xy")
+from trueskate_ai.model1.trick.model import ENDPOINT_ARCHITECTURE, COMMAND_TARGETS
+
+
+def signal_names(values):
+    if ("down_xy" in values) != ("up_xy" in values):
+        raise ValueError("both endpoint signals required")
+    return ENDPOINT_SIGNALS if "down_xy" in values else SIGNALS
+
 MODEL1_SCHEMA = "model1_trick_v1"
 MODEL1_BUNDLE = "840aa6dba396c74100e79ff6274125b1972c8fe71c704c8c74a65f5a39de02ad"
 
 
-def _validate_checkpoint(data):
+def _validate_checkpoint(data, *, endpoint=False):
+    if endpoint:
+        config = data.get("config", {})
+        if (data.get("schema") != MODEL1_SCHEMA or config.get("architecture") != ENDPOINT_ARCHITECTURE
+                or config.get("target_semantics") != COMMAND_TARGETS
+                or data.get("validated_teacher") is not True):
+            raise ValueError("opt-in teacher requires validated endpoint architecture and WDA command semantics")
+        return data
     if (data.get("schema") != MODEL1_SCHEMA or data.get("epoch") != 46
             or data["config"]["identity"].get("bundle") != MODEL1_BUNDLE):
         raise ValueError("sprint requires Trick Model 1 MVP v0, 128×288, epoch 46")
@@ -28,7 +44,8 @@ def _validate_checkpoint(data):
 def _build_model(data, device):
     from trueskate_ai.model1.trick.model import TrickModel
     recipe = data["config"]["recipe"]
-    model = TrickModel(recipe["base_channels"]).to(device).eval()
+    options = dict(endpoints=True) if data["config"].get("architecture") == ENDPOINT_ARCHITECTURE else {}
+    model = TrickModel(recipe["base_channels"], **options).to(device).eval()
     model.load_state_dict(data["model"])
     return model
 
@@ -51,10 +68,10 @@ class LoadedModel:
     device: str
 
 
-def load_model1(checkpoint, device="cpu"):
+def load_model1(checkpoint, device="cpu", *, endpoint=False):
     """Load the approved epoch-46 checkpoint once and retain its content identity."""
     checkpoint = Path(checkpoint).resolve()
-    data = _validate_checkpoint(torch.load(checkpoint, map_location="cpu", weights_only=False))
+    data = _validate_checkpoint(torch.load(checkpoint, map_location="cpu", weights_only=False), endpoint=endpoint)
     identity = _file_sha256(checkpoint)
     return LoadedModel(_build_model(data, device), checkpoint, identity, str(device))
 
@@ -66,13 +83,17 @@ def _validate_signals(signals, expected_length=None):
         raise ValueError("cached inference frame count does not match source")
     if np.asarray(signals["xy"]).shape != (n, 2):
         raise ValueError("cached xy shape does not match source")
+    for name in signal_names(signals):
+        expected = (n, 2) if name.endswith("xy") else (n,)
+        if np.asarray(signals[name]).shape != expected:
+            raise ValueError(f"cached {name} shape does not match source")
     for name in ("contact", "down", "up", "window_start"):
         if np.asarray(signals[name]).shape != (n,):
             raise ValueError(f"cached {name} shape does not match source")
     if not all(np.isfinite(np.asarray(signals[name])).all()
-               for name in ("times", "xy", "contact", "down", "up")):
+               for name in ("times", *signal_names(signals))):
         raise ValueError("cached inference contains nonfinite values")
-    return {name: np.asarray(signals[name]) for name in ("times", *SIGNALS, "window_start")}
+    return {name: np.asarray(signals[name]) for name in ("times", *signal_names(signals), "window_start")}
 
 
 class InferenceCache:
@@ -91,6 +112,11 @@ class InferenceCache:
                         checkpoint_sha256=loaded.checkpoint_identity,
                         checkpoint_epoch=46, checkpoint_schema=MODEL1_SCHEMA,
                         checkpoint_bundle=MODEL1_BUNDLE)
+        if getattr(loaded.model, "endpoints", False) is True:
+            identity.pop("checkpoint_epoch")
+            identity.pop("checkpoint_bundle")
+            identity.update(checkpoint_architecture=ENDPOINT_ARCHITECTURE,
+                            checkpoint_target_semantics=COMMAND_TARGETS)
         encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
         return hashlib.sha256(encoded).hexdigest(), identity
 
@@ -113,7 +139,8 @@ class InferenceCache:
             try:
                 with np.load(target, allow_pickle=False) as saved:
                     metadata = json.loads(str(saved["cache_identity"].item()))
-                    signals = {name: saved[name] for name in ("times", *SIGNALS, "window_start")}
+                    names = ENDPOINT_SIGNALS if getattr(loaded.model, "endpoints", False) is True else SIGNALS
+                    signals = {name: saved[name] for name in ("times", *names, "window_start")}
                 if metadata == identity:
                     checked=_validate_signals(signals, expected)
                     if not np.array_equal(checked['times'],expected_times): raise ValueError('cached timestamps differ from source')
@@ -209,7 +236,10 @@ def window_starts(length):
 
 def join_windows(windows, length):
     """Choose one window for ALL signals at a frame; equal margins favour earlier start."""
-    output = {k: np.empty((length, 2) if k == "xy" else length) for k in SIGNALS}
+    names = signal_names(windows[0][1])
+    if any(signal_names(values) != names for _, values in windows):
+        raise ValueError("teacher signals differ between windows")
+    output = {k: np.empty((length, 2) if k.endswith("xy") else length) for k in names}
     quality = np.full(length, -1)
     owner = np.full(length, -1, dtype=int)
     for start, values in sorted(windows, key=lambda x: x[0]):
@@ -218,7 +248,7 @@ def join_windows(windows, length):
             margin = min(j, n-1-j)
             i = start+j
             if margin > quality[i]:
-                for key in SIGNALS:
+                for key in names:
                     output[key][i] = values[key][j]
                 quality[i], owner[i] = margin, start
     if np.any(owner < 0) or not all(np.isfinite(v).all() for v in output.values()):
@@ -262,7 +292,7 @@ def infer_video(path, checkpoint, device="cpu", *, model=None):
                 local_times = np.r_[local_times, local_times[-1]+np.arange(1, 121-n)/60]
             video = torch.from_numpy(np.stack(frames).transpose(0, 3, 1, 2))[None].to(device)
             prediction = model(video, torch.tensor(local_times, dtype=torch.float32, device=device)[None])
-            windows.append((start, {k: prediction[k][0].cpu().numpy() for k in SIGNALS}))
+            windows.append((start, {k: prediction[k][0].cpu().numpy() for k in (ENDPOINT_SIGNALS if getattr(model, "endpoints", False) is True else SIGNALS)}))
             remove = min(60, len(buffer))
             buffer, base = buffer[remove:], base+remove
         if process.stdout.read(1):
@@ -317,8 +347,16 @@ def decode_recording(signals):
             flags.append("outside_model1_50_600ms_training")
         grid = np.linspace(onset, release, max(2, round(duration*200)+1))
         dense = sample(times[a:b+1], xy[a:b+1], grid)
-        indices, relative, residual = fit_segments(grid, dense)
-        if residual > .01:
+        if "down_xy" in signals:
+            dense[0] = sample(times, signals["down_xy"], [onset])[0]
+            dense[-1] = sample(times, signals["up_xy"], [release])[0]
+        from trueskate_ai.model1.trick.decoder import ENDPOINT_FIT_TOLERANCE, FIT_TOLERANCE, compiler_validity
+        tolerance = ENDPOINT_FIT_TOLERANCE if "down_xy" in signals else FIT_TOLERANCE
+        indices, relative, residual = fit_segments(grid, dense, tolerance=tolerance)
+        valid, failure = compiler_validity(dense[indices], relative[indices], residual, tolerance=tolerance)
+        if "down_xy" in signals and not valid:
+            flags.append("compiler_invalid: "+failure)
+        if residual > tolerance:
             flags.append("model1_four_segment_fit_inadequate")
         gestures.append(dict(onset_s=float(onset), release_s=float(release), flags=flags,
                              points=dense[indices].tolist(), times_ms=relative[indices].tolist(),
