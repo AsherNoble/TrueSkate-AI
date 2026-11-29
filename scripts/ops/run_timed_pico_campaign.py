@@ -28,6 +28,8 @@ HERE = Path(__file__).resolve().parent
 def read_campaign(manifest):
     manifest = Path(manifest).resolve()
     source = load(manifest)
+    from campaign_plan_preflight_cache import open_cache
+    plan_cache=open_cache()
     rows = source['recordings']
     if source.get('schema') != 'pico-timed-capture-campaign-v1' or not isinstance(rows,list) or not rows:
         raise ValueError('expected finite timed recording campaign')
@@ -51,8 +53,11 @@ def read_campaign(manifest):
         for key in ('plan','park_reference','deck_reference','display_cadence_qualification'):
             if row.get(key):
                 row[key]=str((manifest.parent/row[key]).resolve())
-        plan = load(Path(row['plan']))
-        verify_plan(plan)
+        if plan_cache is None:
+            plan=load(Path(row['plan']));verify_plan(plan)
+        else:
+            raw=Path(row['plan']).read_bytes();plan=json.loads(raw)
+            plan_cache.verify(raw,plan,verify_plan)
         schedule_id = (plan['split'],plan['seed'])
         if schedule_id in proposals:
             raise ValueError('duplicate plan seed in the same split')
@@ -68,6 +73,7 @@ def read_campaign(manifest):
         keys = [(row['park'], row['skateboard']) for row in out]
         if list(dict.fromkeys(keys)) != list(targets) or keys != sorted(keys, key=list(targets).index):
             raise ValueError('campaign must provide plans in each complete quota block')
+    if plan_cache is not None:plan_cache.flush()
     return out
 
 
@@ -337,6 +343,10 @@ def row_cadence(args, entry):
 
 
 def run(args):
+    cache_dir=getattr(args,'plan_preflight_cache',None)
+    if cache_dir is not None:
+        from campaign_plan_preflight_cache import ENV
+        os.environ[ENV]=str(Path(cache_dir).resolve())
     rows = read_campaign(args.manifest)
     args.out.mkdir(parents=True,exist_ok=True)
     identity = file_hash(args.manifest)
@@ -829,6 +839,7 @@ def main():
     p.add_argument('--receiver', action='append', type=Path, help='auto-export independent labels from this calibrated receiver (repeatable)')
     p.add_argument('--pending-exports',type=int,choices=range(1,5),default=0,metavar='1..4',
                    help='after admitted smoke, reserve bounded same-condition captures for an external CPU worker; never count pending clips')
+    p.add_argument('--plan-preflight-cache',type=Path,help='exact local source preflight memo; actual dispatch still independently checks plan')
     p.add_argument('--pending-cross-cell',action='store_true',help='with two external export reservations, allow one later cell only when earlier residual is fully reserved')
     p.add_argument('--prior-pilot-smoke',type=Path,nargs=2,metavar=('PILOT_MANIFEST','PILOT_ROOT'),
                    help='carry only a completed exact recursive pilot smoke into its 550-clip bulk')
