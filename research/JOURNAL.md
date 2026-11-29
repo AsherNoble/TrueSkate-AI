@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-30 — Bulk speed coverage isolated and a higher receiver tier passed (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** compared 05045 (19/25 speed refusals, zero clips) and 05287 (14/24, four clips), then qualified the additional isolated 5 ms 3.5-tier moving receiver. Old per-layout caps were 2.2–2.73/s; no measured timing/position fault in refused contacts.
+- **Result** six layouts passed at ≥3.6036/s, worst direct clock 0.120 ms, max step 0.018 and receiver error 0.000554 normalized. Original firmware restored and verified. Pilot 50 + bulk 13 = 63. Pilot middle/index/spin/overlap clips 48/29/8/7; first 11 bulk 11/2/1/2.
+- **Decision** use additional receiver prospectively only; original 5 ms/2% actual admission gate and historical labels unchanged. Bulk resumed, no spend. Private rig proof `M1-RECURSIVE-PILOT-20261129/inbound-load-and-pilot-01/five-ms-speed35-physical-01/`.
+
 ## 2026-11-30 — Exact 50-clip pilot completed with both physical cadences (M1-RECURSIVE-PILOT-20261129)
 
 - **Ran** retained the 27 registered 2 ms clips and completed the remaining cell quotas with physically qualified 5 ms capture.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** started the signed ReplayKit extension on XR2 and recovered the final 976 video samples.
 - **Result** The saved 16.249 seconds had continuous frame timestamps at 60.004 Hz. The control tunnel expired during the operator wait. This run has no simultaneous native movie or game gesture.
 - **Decision** keep listening for the phone independently, then open a fresh control connection on broadcast start for the paired moving-game diagnostic. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
-
-## 2026-11-28 — On-device screenshots miss the game clock budget (XR2-INVERSE-CORPUS-20261128)
-
-- **Ran** timed eight XCTest screenshots inside stock True Skate, tried CoreDevice streaming, applied validation finger review revision 40 and passed one UIKit control through the rolling Model 2 minibatch.
-- **Result** The fastest screenshot pair spanned 205 ms. CoreDevice returned zero frames. All 571 subframe position samples survived in the receiver control. Validation seed 18 has zero unassigned human contacts.
-- **Decision** qualify ReplayKit on XR2. First admit 120-, 300- and 600-frame Workshop examples before training. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
