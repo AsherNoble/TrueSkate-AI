@@ -14,7 +14,8 @@ from torch.utils.data import DataLoader
 
 from .timed_contacts import SCHEMA, STEP_US, sample_states, validate_labels
 from .timed_dataset import (FRAME_SHAPE, WINDOW, TimedWindows, file_hash, load_bundle, query_grid,
-                            LEGACY_FRAME_TRANSFORM,DIRECT_FRAME_TRANSFORM,frame_transform_version,make_frame_transform)
+                            LEGACY_FRAME_TRANSFORM,DIRECT_FRAME_TRANSFORM,frame_transform_version,make_frame_transform,
+                            episode_selection,evaluation_episodes)
 from .timed_teacher import TimedTeacher, decode, loss_function
 
 CHECKPOINT = "pico-timed-teacher-v1"
@@ -102,10 +103,15 @@ def evaluate(model, records, split, device):
     errors=[]
     groups={}
     detail=ContactBreakdown()
+    clip_memberships=region_count=unique_frames=0
+    used_overlap=False
     for row,frames,t,labels in records:
         if row["split"]!=split:
             continue
-        for a,n in row["episodes"]:
+        clip_memberships+=len(row['episodes'])
+        used_overlap|=episode_selection(row) is not None
+        for a,n in evaluation_episodes(row):
+            region_count+=1;unique_frames+=n
             q,pred=infer_arrays(model,frames[a:a+n],t[a:a+n],device)
             matched={}
             counts,err,tracks=score_episode(labels,pred,int(q[0]),int(q[-1])+STEP_US,contact_results=matched)
@@ -124,6 +130,10 @@ def evaluate(model, records, split, device):
     metrics["by_condition_and_track"]={g:fmt(c) for g,c in groups.items()}
     metrics["matched_p90_down_us_lift_us_xy"]=np.quantile(errors,.9,axis=0).tolist() if errors else None
     metrics.update(detail.report())
+    if used_overlap:
+        metrics.update(evaluation_scope='unique-native-overlap-union-v1',
+                       clip_memberships=clip_memberships,unique_evaluation_regions=region_count,
+                       unique_native_frames=unique_frames)
     return metrics
 
 
@@ -142,10 +152,17 @@ def bundle_preflight(manifest, *, width=12):
     for split in ("train", "validation", "test"):
         selected = [r for r in records if r[0]["split"] == split]
         lengths, contacts, conditions, overlaps = Counter(), Counter(), Counter(), Counter()
+        clip_frames=unique_frames=regions=0
+        overlap_clips=Counter()
         for row, _, pts, labels in selected:
             for start, length in row["episodes"]:
                 lengths[length] += 1
                 conditions[f"{row['park']}/{condition_name(row)}"] += 1
+                clip_frames+=length
+            selection=episode_selection(row)
+            if selection:overlap_clips[str(selection['stride_frames'])]+=len(row['episodes'])
+            for start,length in evaluation_episodes(row):
+                unique_frames+=length;regions+=1
                 q = query_grid(pts[start], pts[start+length-1])
                 first, last = int(q[0]), int(q[-1])+STEP_US
                 events = [c for c in labels["contacts"]
@@ -161,7 +178,10 @@ def bundle_preflight(manifest, *, width=12):
             groups=len({row["group"] for row, _, _, _ in selected}),
             episodes=sum(lengths.values()), lengths=dict(lengths),
             windows=len(TimedWindows(records, split)), contacts=dict(contacts),
-            simultaneous_contact_pairs=dict(overlaps), conditions=dict(conditions))
+            simultaneous_contact_pairs=dict(overlaps), conditions=dict(conditions),
+            clip_native_frames=clip_frames,unique_native_frames=unique_frames,
+            unique_evaluation_regions=regions,native_frame_reuse_factor=clip_frames/max(1,unique_frames),
+            overlap_clip_counts_by_stride=dict(overlap_clips))
     result["frame_transforms"] = dict(Counter(frame_transform_version(row) for row,_,_,_ in records))
     result["trainable"] = all(result["splits"][split]["contacts"]
                               for split in ("train", "validation"))
@@ -182,6 +202,8 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
         raise ValueError("invalid resume state, epoch count or model width")
     config=dict(width=width,seed=seed,bundle=identity,step_us=STEP_US)
     transforms=Counter(frame_transform_version(row) for row,_,_,_ in records if row["split"]=="train")
+    if any(episode_selection(row) for row,_,_,_ in records):
+        config['evaluation_scope']='unique-native-overlap-union-v1'
     if DIRECT_FRAME_TRANSFORM in transforms:
         # A new recursive corpus may retain an earlier immutable legacy
         # admission. Record both and select the fast declared transform for

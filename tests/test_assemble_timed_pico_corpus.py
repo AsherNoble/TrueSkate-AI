@@ -242,7 +242,7 @@ def test_mixed_physical_cadence_requires_bound_epoch_before_individual_registrat
         write(root/'campaign.json',state)
     set_files()
     monkeypatch.setattr(corpus,'read_campaign',lambda m:corpus.read(m)['recordings'])
-    monkeypatch.setattr(corpus,'registered',lambda folder,entry,plan:dict(labels=dict(source=dict(video_sha256=entry['id']))))
+    monkeypatch.setattr(corpus,'registered',lambda folder,entry,plan:dict(row={},labels=dict(source=dict(video_sha256=entry['id']))))
     with pytest.raises(ValueError,match='independently qualified epoch'):
         corpus.collect([(manifest,root)],full=True)
     source['physical_epoch']={'schema':'epoch-fixture'}
@@ -277,3 +277,35 @@ def test_full_assembly_binds_the_same_carried_pilot_campaign(tmp_path,monkeypatc
         corpus.collect([(manifest,root)],full=True)
     assert corpus.collect([(manifest,root),(pilot,expected_root)],full=True)==({}, {})
     assert checked==[(manifest,proof),(manifest,proof)]
+
+
+def test_overlap_coverage_counts_clip_memberships_but_unique_contact_and_frames():
+    pts=np.rint(np.arange(300)/60*1e6).astype(np.int64)
+    row=dict(id='overlap',group='overlap',split='train',park='Workshop',deck='deck',
+             episodes=[[0,120],[60,120],[120,120]],
+             episode_selection={'profile':'native-overlap-stride-v1','stride_frames':60})
+    events=[dict(track=0,gesture_id='g0',down_us=int(pts[78]),up_us=int(pts[90]),
+                 samples=[[int(pts[78]),.4,.5]],lift_xy=[.4,.5]),
+            dict(track=1,gesture_id='g1',down_us=int(pts[143]),up_us=int(pts[155]),
+                 samples=[[int(pts[143]),.6,.7]],lift_xy=[.6,.7])]
+    cap=dict(row=row,times=pts,labels={'contacts':events},sequences=[dict(sequence_id='p',origin='procedural',gesture_ids=['g0']),
+                                                   dict(sequence_id='h',origin='human-derived',gesture_ids=['g1'])])
+    result=corpus.coverage({'overlap':cap},{'overlap':row['episodes']})
+    assert result['episodes']=={120:3}
+    assert result['clip_native_frames']==360 and result['unique_native_frames']==240
+    assert result['native_frame_reuse_factor']==1.5
+    assert result['admitted_contacts_by_origin']=={'human-derived':1,'procedural':1}
+    assert result['overlap_clip_counts_by_stride']=={'60':3}
+
+
+def test_assembler_refuses_unbound_prospective_overlap_selection(tmp_path,monkeypatch):
+    root=tmp_path/'capture';root.mkdir()
+    plan=root/'plan.json';write(plan,dict(split='train',sequences=[]))
+    manifest=root/'manifest.json';entry=dict(id='one',plan=str(plan))
+    write(manifest,dict(recordings=[entry]))
+    write(root/'campaign.json',dict(manifest_sha256=file_hash(manifest),recordings={'one':'admitted'}))
+    monkeypatch.setattr(corpus,'read_campaign',lambda m:corpus.read(m)['recordings'])
+    monkeypatch.setattr(corpus,'registered',lambda *a:dict(row=dict(episodes=[[0,120],[60,120]],
+        episode_selection={'profile':'native-overlap-stride-v1','stride_frames':60}),labels={'source':{'video_sha256':'v'}}))
+    with pytest.raises(ValueError,match='prospective campaign policy'):
+        corpus.collect([(manifest,root)])

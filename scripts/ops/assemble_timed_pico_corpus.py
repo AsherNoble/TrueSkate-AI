@@ -17,7 +17,8 @@ import numpy as np
 
 from run_timed_pico_campaign import read_campaign
 from collect_timed_pico_capture import capture_plan
-from trueskate_ai.model1.timed_dataset import BUNDLE_SCHEMA, file_hash, load_bundle, query_grid
+from trueskate_ai.model1.timed_dataset import (BUNDLE_SCHEMA, file_hash, load_bundle, query_grid,
+                                              episode_selection,episode_union)
 from trueskate_ai.model1.timed_contacts import STEP_US
 from trueskate_ai.model1.timed_metrics import layouts, speed_band
 from xr2_timed_paths.export_game_labels import verify_export
@@ -59,6 +60,7 @@ def registered(folder, entry, plan):
                 admission["episodes"])
     src = labels["source"]
     if (tuple(row[k] for k in ids) != expected or condition(row) != condition(entry) or packed_labels != labels
+            or episode_selection(row)!=episode_selection(admission)
             or file_hash(folder / "labels.json") != admission["labels_sha256"]
             or any(admission[k] != src[k] for k in ("video_sha256", "receipts_sha256", "clock_evidence_sha256"))
             or not np.array_equal(times, np.rint(np.asarray(read(folder / "native_pts.json"))*1e6))):
@@ -131,6 +133,12 @@ def collect(campaigns, *, full=False):
                 pending[name] = status
                 continue
             capture = registered(root / name, entry, plan)
+            selection=episode_selection(capture['row'])
+            from run_timed_pico_campaign import overlap_policy
+            policy=overlap_policy(state,entry)
+            if (bool(selection)!=bool(policy) or (selection and
+                    (selection['stride_frames'] not in policy['strides'] or len(capture['row']['episodes'])>policy['cap']))):
+                raise ValueError('registered native overlap selection differs from prospective campaign policy: '+name)
             video = capture["labels"]["source"]["video_sha256"]
             if video in videos:
                 raise ValueError("duplicate physical recording across campaigns")
@@ -166,7 +174,9 @@ def coverage(recordings, selected):
     totals, split_counts, parks, skateboards = Counter(), defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     origin, complete, speed, layout, contact_counts = (Counter() for _ in range(5))
     split_origins = defaultdict(Counter)
-    seconds = 0.
+    seconds = unique_seconds = 0.
+    clip_frames = unique_frames = 0
+    overlap_clips = Counter()
     admitted_sequences = {}
     for name, episodes in selected.items():
         cap = recordings[name]
@@ -182,6 +192,17 @@ def coverage(recordings, selected):
                 parks[row["park"]][condition_name(row)] += 1
             first, last = times[start], times[start+n-1]
             seconds += (last-first)/1e6
+            clip_frames+=n
+        # A repeated native frame is a real clip membership, not a new
+        # independent physical recording or reference contact. Report both.
+        selection=episode_selection(row)
+        if selection:
+            overlap_clips[str(selection['stride_frames'])]+=len(episodes)
+        unique=episode_union(episodes) if selection else episodes
+        for start,n in unique:
+            first,last=times[start],times[start+n-1]
+            unique_seconds+=(last-first)/1e6
+            unique_frames+=n
             q = query_grid(first, last)
             events = [c for c in labels["contacts"] if q[0]<=c["down_us"]<c["up_us"]<q[-1]+STEP_US]
             for c in events:
@@ -205,6 +226,10 @@ def coverage(recordings, selected):
                 park_skateboard_episodes=[dict(park=park, skateboard=slot, clips=n)
                                          for park, boards in skateboards.items() for slot,n in boards.items()],
                 park_deck_episodes=dict(parks), summed_first_to_last_frame_seconds=seconds,
+                unique_native_first_to_last_frame_seconds=unique_seconds,
+                clip_native_frames=clip_frames,unique_native_frames=unique_frames,
+                native_frame_reuse_factor=clip_frames/max(1,unique_frames),
+                overlap_clip_counts_by_stride=overlap_clips,
                 sequences_with_admitted_contacts=origin, fully_admitted_sequences=complete,
                 admitted_contacts_by_origin=contact_counts,
                 human_derived_fraction=origin["human-derived"]/max(1,sum(origin.values())),
