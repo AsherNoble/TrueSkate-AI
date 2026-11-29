@@ -154,6 +154,30 @@ def _validate_epoch_extensions(root,proof,state):
             if (previous.get('continuous_clips_per_recording',cap)!=cap or updated.get('continuous_clips_per_recording')!=cap
                     or state.get('continuous_clips_per_recording')!=cap):
                 raise ValueError('continuous extension cannot change its established clip cap')
+            promotion=row.get('promoted_smoke')
+            if promotion:
+                from trueskate_ai.collection.skateboards import quotas
+                goals=quotas(before['quotas'])
+                old_progress={(q['park'],q['skateboard']):q['clips'] for q in previous['quota_progress']}
+                cell=next((k for k in goals if old_progress[k]<goals[k]),None)
+                rid=promotion['id'];count=promotion['clips'];entry=lookup[rid]
+                raw=root/rid
+                if (cell!=(promotion['park'],promotion['skateboard']) or cell!=(entry['park'],entry['skateboard'])
+                        or rid!=saved_smoke['id'] or rid in previous['recordings']
+                        or not 1<=count==len(saved_smoke['episodes'])<=goals[cell]-old_progress[cell]
+                        or promotion['source_plan_sha256']!=row['new_plan_sha256'][rid]
+                        or row['insertions'][0]['new_ids'][0]!=rid
+                        or smoke_evidence(raw,current['qualification']['receiver'],deep=False)!=promotion['target_proof']
+                        or {k:v for k,v in promotion['target_proof'].items() if k!='raw'}!=
+                           {k:v for k,v in saved_smoke.items() if k!='raw'}
+                        or state['recordings'].get(rid)!='admitted'):
+                    raise ValueError('promoted continuous smoke differs from actual same-cell independent receipt')
+                expected_records=dict(previous['recordings'],**{rid:'admitted'})
+                expected_quota=[dict(q,clips=q['clips']+count) if (q['park'],q['skateboard'])==cell else q
+                                for q in previous['quota_progress']]
+                if updated['recordings']!=expected_records or updated['quota_progress']!=expected_quota:
+                    raise ValueError('continuous smoke promotion changed other dispositions or quota')
+                changing.update(('recordings','quota_progress'))
         if (previous['physical_epoch']!=current or updated['physical_epoch']!=next_proof
                 or previous['manifest_sha256']!=row['old_manifest_sha256'] or updated['manifest_sha256']!=row['new_manifest_sha256']
                 or updated['manifest_migrations']!=[*previous.get('manifest_migrations',[]),row]

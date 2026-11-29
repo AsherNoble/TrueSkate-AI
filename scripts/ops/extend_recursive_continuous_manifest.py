@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import shutil
 
 from collect_timed_pico_capture import file_hash,load,save,verify_plan
 from extend_recursive_cell_manifest import (SCHEMA,exact_old_attempts,other_pool,rebind_composite,rebind_carry)
@@ -45,7 +46,40 @@ def smoke_evidence(raw,receiver,*,deep=True):
         if registered(raw,entry,plan)['bundle_digest']!=admission['bundle_digest']:
             raise ValueError('isolated continuous smoke ordinary admission did not reproduce')
     return dict(raw=str(raw),receiver=str(Path(receiver).resolve()),id=entry['id'],seed=plan['seed'],
-                episodes=admission['episodes'],material=material,admission_sha256=file_hash(raw/'admission.json'))
+                park=entry['park'],skateboard=entry['skateboard'],episodes=admission['episodes'],material=material,admission_sha256=file_hash(raw/'admission.json'))
+
+
+def promote_source(index,plans_dir,smoke,source_root,target_root,current,remaining):
+    """Bind the actual positive isolated take to its exact source and residual cell quota."""
+    if (smoke['park'],smoke['skateboard'])!=current or not 1<=len(smoke['episodes'])<=remaining:
+        raise ValueError('isolated smoke admission exceeds the actual current residual cell or has another scene')
+    indexed=[r for items in load(index)['bulk'].values() for r in items if r['id']==smoke['id']]
+    if len(indexed)!=1:raise ValueError('promoted smoke must be an exact indexed source ID')
+    row=indexed[0];path=Path(row['plan'])
+    path=(Path(plans_dir)/path.name if plans_dir else Path(index).parent/path).resolve()
+    if row['seed']!=smoke['seed'] or file_hash(path)!=row['sha256'] or load(path)!=load(source_root/'plan.json'):
+        raise ValueError('promoted continuous smoke source differs from original indexed plan')
+    target=target_root/smoke['id']
+    if target.resolve()==source_root.resolve():raise ValueError('promotion source must be a separate isolated raw directory')
+    return dict(id=smoke['id'],plan=str(path)),target
+
+
+def copy_promoted_smoke(source,target,proof):
+    """Retain the original isolated raw; publish the exact duplicate atomically."""
+    if not target.exists():
+        if any(p.is_symlink() for p in source.rglob('*')):
+            raise ValueError('isolated smoke contains unexpected symlink evidence')
+        with tempfile.TemporaryDirectory(dir=target.parent,prefix='.continuous-smoke-stage-') as stage:
+            folder=Path(stage)/target.name
+            shutil.copytree(source,folder)
+            # Preserve relative receiver paths only once the staged folder is
+            # at the same depth as the campaign source; moving the directory is
+            # atomic and never overwrites any pre-existing raw.
+            folder.rename(target)
+    actual=smoke_evidence(target,proof['receiver'],deep=True)
+    if {k:v for k,v in actual.items() if k!='raw'}!={k:v for k,v in proof.items() if k!='raw'}:
+        raise ValueError('promoted continuous raw copy differs from independent admitted evidence')
+    return actual
 
 
 def source_pool(index,plans_dir,excluded):
@@ -107,7 +141,7 @@ def insert_continuous(old_rows,attempted,assigned):
     return output,insertions
 
 
-def extend(manifest,root,out,index,smoke_root,*,plans_dir=None,cap=12,exclude_source_ids=()):
+def extend(manifest,root,out,index,smoke_root,*,plans_dir=None,cap=12,exclude_source_ids=(),admit_smoke=False):
     manifest,root,out,index,smoke_root=map(lambda p:Path(p).resolve(),(manifest,root,out,index,smoke_root))
     if manifest==out or cap not in CONTINUOUS_CLIP_CAPS:raise ValueError('continuous priority needs a distinct version and explicit 8..12 clip cap')
     ledger=root/'campaign.json';before_bytes=ledger.read_bytes();state=json.loads(before_bytes)
@@ -124,7 +158,8 @@ def extend(manifest,root,out,index,smoke_root,*,plans_dir=None,cap=12,exclude_so
         if len(matches)!=1:raise ValueError('campaign already bound to another manifest')
         row=matches[0];audit=root/row['audit_dir'];receipt=load(audit/'migration.json')
         if (row['schedule_index_sha256']!=file_hash(index) or row['continuous_clip_cap']!=cap
-                or row['continuous_smoke']['raw']!=str(smoke_root) or row['excluded_source_ids']!=excluded_attempts):
+                or row['continuous_smoke']['raw']!=str(smoke_root) or row['excluded_source_ids']!=excluded_attempts
+                or bool(row.get('promoted_smoke'))!=admit_smoke):
             raise ValueError('requested continuous migration identity differs')
         validate_epoch(out,root,state)
         if receipt['status']=='prepared':
@@ -140,14 +175,26 @@ def extend(manifest,root,out,index,smoke_root,*,plans_dir=None,cap=12,exclude_so
     actual=dict.fromkeys(goal,0)
     for q in state.get('quota_progress',[]):actual[q['park'],q['skateboard']]=q['clips']
     cells=[k for k in goal if actual[k]<goal[k]]
+    promotional=None
+    if admit_smoke:
+        if smoke['id'] in excluded_attempts:raise ValueError('cannot promote an explicitly excluded isolated attempt')
+        current=cells[0]
+        source,target=promote_source(index,plans_dir,smoke,smoke_root,root,current,goal[current]-actual[current])
+        if (source['id'] in {r['id'] for r in prior_rows} or source['id'] in state['recordings']):
+            raise ValueError('promoted isolated smoke ID already occurs in campaign')
+        promotional=dict(id=source['id'],source=source,target=target,key=current,clips=len(smoke['episodes']))
     other,other_receipt=other_pool(state,None,None,None,pilot)
     excluded=dict(ids={smoke['id'],previous['qualification']['stock_smoke_id'],*excluded_attempts},
                   seeds={smoke['seed'],previous['qualification']['stock_seed']})
     excluded['ids'].update(r['id'] for r in prior_rows+other)
     excluded['seeds'].update(load(Path(r['plan']))['seed'] for r in prior_rows+other)
     pool=source_pool(index,plans_dir,excluded)
-    assigned=allocate(pool,cells);fresh=[r for key in cells for r in assigned[key]]
-    if any((root/r['id']).exists() for r in fresh):raise ValueError('new continuous ID has previous raw evidence')
+    future_cells=[k for k in cells if not promotional or k!=promotional['key'] or actual[k]+promotional['clips']<goal[k]]
+    assigned=allocate(pool,future_cells) if future_cells else {}
+    if promotional:
+        assigned={k:([promotional['source']] if k==promotional['key'] else [])+assigned.get(k,[]) for k in cells}
+    fresh=[r for key in cells for r in assigned.get(key,[])]
+    if any((root/r['id']).exists() for r in fresh if not promotional or r['id']!=promotional['id']):raise ValueError('new continuous ID has previous raw evidence')
     new_rows,insertions=insert_continuous(old['recordings'],attempted,assigned)
     result=dict(old,recordings=new_rows);new_bytes=serialized(result);new_sha=sha(new_bytes)
     out.parent.mkdir(parents=True,exist_ok=True)
@@ -161,6 +208,11 @@ def extend(manifest,root,out,index,smoke_root,*,plans_dir=None,cap=12,exclude_so
     for name,value in (('manifest-before.json',old_bytes),('manifest-after.json',new_bytes),
                        ('campaign-before.json',before_bytes),('old-attempts.json',serialized(attempted))):
         retain(audit/name,value)
+    if promotional:
+        target_proof=copy_promoted_smoke(smoke_root,promotional['target'],smoke)
+        promotional=dict(id=promotional['id'],park=promotional['key'][0],skateboard=promotional['key'][1],
+                         clips=promotional['clips'],source_plan_sha256=file_hash(Path(promotional['source']['plan'])),
+                         target_proof=target_proof)
     retain(out,new_bytes)
     updated=deepcopy(state);updated['manifest_sha256']=new_sha
     composite=rebind_composite(manifest,out,root,state,updated,audit)
@@ -171,6 +223,12 @@ def extend(manifest,root,out,index,smoke_root,*,plans_dir=None,cap=12,exclude_so
         old_attempts_sha256=file_hash(audit/'old-attempts.json'),audit_dir=str(audit.relative_to(root)),
         schedule_index_sha256=file_hash(index),continuous_clip_cap=cap,continuous_smoke=smoke,excluded_source_ids=excluded_attempts,
         composite_rebinding=composite,prior_carry_rebinding=carry)
+    if promotional:
+        row['promoted_smoke']=promotional
+        updated['recordings'][promotional['id']]='admitted'
+        for q in updated['quota_progress']:
+            if (q['park'],q['skateboard'])==(promotional['park'],promotional['skateboard']):
+                q['clips']+=promotional['clips']
     updated['continuous_clips_per_recording']=cap
     updated['physical_epoch']=extend_epoch_binding(previous,row)
     updated.setdefault('manifest_migrations',[]).append(row)
@@ -181,7 +239,10 @@ def extend(manifest,root,out,index,smoke_root,*,plans_dir=None,cap=12,exclude_so
     if ledger.read_bytes()!=before_bytes:raise ValueError('campaign ledger changed during locked continuous migration')
     save(ledger,updated)
     final=campaign_progress(out,root,goal)
-    if final!=progress:raise RuntimeError('continuous source priority changed actual campaign progress')
+    added=promotional['clips'] if promotional else 0
+    if (final['clips']!=progress['clips']+added or final['recordings']!=progress['recordings']+bool(promotional)
+            or final['smoke']!=progress['smoke'] or final['stop']!=progress['stop']):
+        raise RuntimeError('continuous source priority changed actual campaign progress beyond its registered isolated promotion')
     save(audit/'migration.json',dict(receipt,status='committed'))
     return row
 
@@ -189,11 +250,11 @@ def extend(manifest,root,out,index,smoke_root,*,plans_dir=None,cap=12,exclude_so
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for field in ('manifest','run-root','out','schedule-index','smoke-root'):p.add_argument('--'+field,type=Path,required=True)
-    p.add_argument('--plans-dir',type=Path);p.add_argument('--exclude-source-id',action='append',default=[],help='exclude every isolated attempted source ID');p.add_argument('--clips-per-recording',type=int,choices=CONTINUOUS_CLIP_CAPS,default=12)
+    p.add_argument('--plans-dir',type=Path);p.add_argument('--admit-smoke',action='store_true',help='count only actual same-cell residual-compatible positive smoke; retain original raw');p.add_argument('--exclude-source-id',action='append',default=[],help='exclude every isolated attempted source ID');p.add_argument('--clips-per-recording',type=int,choices=CONTINUOUS_CLIP_CAPS,default=12)
     a=p.parse_args();os.umask(0o077)
     with (a.run_root/'campaign.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        result=extend(a.manifest,a.run_root,a.out,a.schedule_index,a.smoke_root,plans_dir=a.plans_dir,cap=a.clips_per_recording,exclude_source_ids=a.exclude_source_id)
+        result=extend(a.manifest,a.run_root,a.out,a.schedule_index,a.smoke_root,plans_dir=a.plans_dir,cap=a.clips_per_recording,exclude_source_ids=a.exclude_source_id,admit_smoke=a.admit_smoke)
     print(json.dumps(dict(new_ids=len(result['new_ids']),new_manifest_sha256=result['new_manifest_sha256'],
                           audit_dir=result['audit_dir'],smoke_clips=len(result['continuous_smoke']['episodes'])),indent=2))
 
