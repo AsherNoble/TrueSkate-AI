@@ -100,9 +100,11 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
         from .game_coast import verify_diagnostic_pushes
         if candidate_cache is None or not candidate_cache.coast_verified:
             if candidate_cache is not None and 'diagnostic_pushes' in evidence:
-                for i in (1,2):
+                for i,row in enumerate(evidence['diagnostic_pushes'],1):
                     for name in ('push-intent.json','push-response.json','before-push.png'):
                         candidate_cache.watch(folder/f'coast-push-{i:02d}'/name)
+                    if 'guard_checks_host_s' in row:
+                        candidate_cache.watch(folder/f'coast-push-{i:02d}'/'post-guard.json')
                 for name in ('push-intent.json','push-response.json','before-dispatch.png'):
                     candidate_cache.watch(folder/name)
             verify_diagnostic_pushes(folder,evidence)

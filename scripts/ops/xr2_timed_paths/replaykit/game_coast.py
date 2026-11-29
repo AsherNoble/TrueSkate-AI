@@ -62,14 +62,16 @@ def record_coast(args, phone, marks, recording, receiver, deadline, *, coast_pus
             target=schedule.pop(0)
             if checked>started+target+1.0:
                 raise RuntimeError('missed bounded diagnostic coast push slot')
-            row=coast_push(len(output['diagnostic_pushes'])+1,min(end_by,until,checked+2.0))
-            guard_game(args,phone,receiver,end_by)
+            row=coast_push(len(output['diagnostic_pushes'])+1,min(end_by,until,checked+4.5),checked_at)
             finished=time.monotonic()
-            if finished-checked>2.5:
-                raise RuntimeError('diagnostic push interrupted foreground check cadence')
-            checked_at(finished)
+            if finished-checked>4.5:
+                raise RuntimeError('diagnostic push exceeded bounded action window')
+            guard_game(args,phone,receiver,end_by)
+            checked_at(time.monotonic())
             output['diagnostic_pushes'].append(dict(row,target_offset_s=target,
                 callback_start_host_s=checked,callback_end_host_s=finished))
+            if schedule and time.monotonic()>=started+schedule[0]:
+                continue
         time.sleep(max(0,min(.5,until-time.monotonic())))
     if schedule:
         raise RuntimeError('diagnostic coast did not execute its complete push schedule')
@@ -140,7 +142,23 @@ def verify_diagnostic_pushes(folder,evidence):
         stamp=[row['callback_start_host_s'],intent['screenshot_begin_host_s'],
               intent['screenshot_end_host_s'],intent['dispatch_host_s'],response['host_s'],
               row['callback_end_host_s']]
-        if (not first+offset<=stamp[0]<=first+offset+1.0 or stamp[-1]-stamp[0]>2.5
+        limit=2.5
+        if 'guard_checks_host_s' in row or 'guard_checks_host_s' in intent or (path/'post-guard.json').exists():
+            guard_checks=row['guard_checks_host_s']
+            post=json.loads((path/'post-guard.json').read_text())
+            if (len(guard_checks)!=3 or intent['guard_checks_host_s']!=guard_checks[:2]
+                    or post['host_s']!=guard_checks[2] or post['game']!=GAME or post['ordinal']!=i
+                    or uuid.UUID(post['recording_uuid'])!=uuid.UUID(evidence['recording_uuid'])
+                    or not all(t in evidence['checks'] for t in guard_checks)
+                    or not stamp[0]<guard_checks[0]<=stamp[1]
+                    or not stamp[2]<=guard_checks[1]<=stamp[3]
+                    or not stamp[4]<=guard_checks[2]<=stamp[5]):
+                raise ValueError('missing exact foreground and recording guards around diagnostic push')
+            verified=[stamp[0],*guard_checks]
+            if any(not 0<b-a<=2.6 for a,b in zip(verified,verified[1:])):
+                raise ValueError('diagnostic foreground guard gap exceeded 2.6 seconds')
+            limit=4.5
+        if (not first+offset<=stamp[0]<=first+offset+1.0 or stamp[-1]-stamp[0]>limit
                 or stamp[-1]>=last or not all(a<=b for a,b in zip(stamp,stamp[1:]))
                 or any(not isinstance(t,(int,float)) or not math.isfinite(t) for t in stamp)
                 or any(uuid.UUID(v['recording_uuid'])!=uuid.UUID(evidence['recording_uuid']) or v['ordinal']!=i

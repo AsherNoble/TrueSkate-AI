@@ -411,9 +411,12 @@ def _diagnostic_material(folder,reference,scene):
         names.add(DIAGNOSTIC_PROFILE_FILE)
     if (folder/'game-coast.json').is_file():
         names.update(('game-coast.json','game-coast-opening.png','game-coast-closing.png'))
-        if 'diagnostic_pushes' in load(folder/'game-coast.json'):
+        pushes=load(folder/'game-coast.json').get('diagnostic_pushes',[])
+        if pushes:
             names.update(f'coast-push-{i:02d}/{name}' for i in (1,2)
                          for name in ('push-intent.json','push-response.json','before-push.png'))
+            names.update(f'coast-push-{i:02d}/post-guard.json' for i,row in enumerate(pushes,1)
+                         if 'guard_checks_host_s' in row)
     else:
         names.update(('events.jsonl','scene.json'))
     raw={}

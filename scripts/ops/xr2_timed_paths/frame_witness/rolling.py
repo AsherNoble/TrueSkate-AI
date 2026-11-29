@@ -44,7 +44,7 @@ def capture(args, phone, rsd, marks, recording, expires, expired, event, push):
         if getattr(args,'coast_pushes',False):
             from probe_xr2_frame_witness import coast_push
             record_coast(args,phone,marks,recording,None,expires,
-                         coast_push=lambda ordinal,deadline:coast_push(args,phone,recording,expired,ordinal,deadline))
+                         coast_push=lambda ordinal,deadline,check:coast_push(args,phone,recording,expired,ordinal,deadline,check=check))
         else:
             record_coast(args,phone,marks,recording,None,expires)
         event('game-reentry-coast-complete')

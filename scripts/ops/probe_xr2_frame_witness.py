@@ -63,7 +63,7 @@ def push_once(args,phone,recording,expires,expired,event,*,before_send=None):
     save(args.out/'push-response.json',dict(acknowledged=True,recording_uuid=recording['uuid']))
 
 
-def coast_push(args,phone,recording,expired,ordinal,deadline):
+def coast_push(args,phone,recording,expired,ordinal,deadline,*,check=None):
     """One unlabelled, protected push during an already authenticated diagnostic coast."""
     from collect_pico_gestures import verify_gameplay
     from trueskate_ai.data.control_hitboxes import segment_is_safe
@@ -78,17 +78,22 @@ def coast_push(args,phone,recording,expired,ordinal,deadline):
     folder=args.out/f'coast-push-{ordinal:02d}'
     folder.mkdir(mode=0o700)
     uid=str(uuid.UUID(recording['uuid']))
-    def budget():
+    guards=[]
+    def budget(cap=1.):
         left=deadline-time.monotonic()
         if left<=0 or expired.is_set() or args.pause_file.exists():
             raise RuntimeError('coast push lost recording budget or operator pause')
-        return min(1.,left)
+        return min(cap,left)
     def guard():
         active=http(phone+'/wda/video',timeout=budget())['value']
         if (not active or uuid.UUID(active['uuid'])!=uuid.UUID(uid) or
                 http(phone+'/wda/activeAppInfo',timeout=budget())['value']['bundleId']!=GAME):
             raise RuntimeError('coast push lost exact active UUID or game foreground')
         budget()
+        stamp=time.monotonic()
+        guards.append(stamp)
+        if check is not None:
+            check(stamp)
     guard()
     idle=None
     park=getattr(args,'park','Workshop')
@@ -110,18 +115,23 @@ def coast_push(args,phone,recording,expired,ordinal,deadline):
     shot_hash=verify_gameplay(shot,**navigation)
     guard()
     intent=dict(recording_uuid=uid,ordinal=ordinal,gesture=gesture,screenshot_sha256=shot_hash,
-                screenshot_begin_host_s=begin,screenshot_end_host_s=received,dispatch_host_s=time.monotonic())
+                screenshot_begin_host_s=begin,screenshot_end_host_s=received,dispatch_host_s=time.monotonic(),
+                guard_checks_host_s=list(guards))
     if idle is not None:
         intent['idle_navigation_provenance']=idle
     with (folder/'push-intent.json').open('x') as f:
         json.dump(intent,f,allow_nan=False)
-    response=http(phone+'/wda/perform_trick_gestures',gesture['payload'],timeout=budget())
+    response=http(phone+'/wda/perform_trick_gestures',gesture['payload'],timeout=budget(2.))
     if response['value'] is not None:
         raise RuntimeError('unexpected coast push response; never repeat')
     save(folder/'push-response.json',dict(recording_uuid=uid,ordinal=ordinal,acknowledged=True,
                                           host_s=time.monotonic()))
-    budget()
-    return dict(ordinal=ordinal,folder=folder.name)
+    # Preserve the actual WDA acknowledgement before the independent closing
+    # guard. A failed/ambiguous request is never attempted again in this movie.
+    guard()
+    save(folder/'post-guard.json',dict(recording_uuid=uid,ordinal=ordinal,game=GAME,
+                                      host_s=guards[-1]))
+    return dict(ordinal=ordinal,folder=folder.name,guard_checks_host_s=guards)
 
 
 def motion_evidence(folder):
