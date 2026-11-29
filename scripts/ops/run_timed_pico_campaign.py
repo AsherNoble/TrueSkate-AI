@@ -122,7 +122,7 @@ def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repe
     return []
 
 
-def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_short_windows=False):
+def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_short_windows=False,selected_only_pack=False,frame_transform=None):
     """Rebuild/check a one-recording actual bundle from its physical evidence."""
     from trueskate_ai.model1.timed_dataset import load_bundle, pack
     capture = load(out/'capture.json')
@@ -187,7 +187,9 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
                  **{board_key: expected_board},video='native.mp4',receipts='receipts.json',
                  clock_evidence='clock-evidence.json',labels='labels.json',episodes=episodes)
         save(out/'sources.json',dict(recordings=[row]))
-        digest = pack(out/'sources.json',bundle)
+        pack_options={'selected_only':True} if selected_only_pack else {}
+        if frame_transform is not None:pack_options['frame_transform']=frame_transform
+        digest = pack(out/'sources.json',bundle,**pack_options)
     if remaining is not None and len(episodes)>remaining:
         raise ValueError('admitted episodes exceed the remaining cell quota')
     if len(episodes)>clips_per_recording:
@@ -329,6 +331,10 @@ def run(args):
     if requested_clips is not None and requested_clips!=clips_per_recording:
         raise ValueError('cannot alter an established per-recording cap on resume')
     state['clips_per_recording']=clips_per_recording
+    selected_only=bool(state.get('selected_only_pack') or getattr(args,'selected_only_pack',False))
+    if selected_only:state['selected_only_pack']=True
+    frame_transform=getattr(args,'frame_transform',None) or state.get('frame_transform')
+    if frame_transform:state['frame_transform']=frame_transform
     repeat_short=bool(state.get('repeat_short_windows') or getattr(args,'repeat_short_windows',False))
     if repeat_short:
         if clips_per_recording!=4:raise ValueError('repeated short windows require explicit four-clip cap')
@@ -401,6 +407,8 @@ def run(args):
                 else:
                     options={'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}
                     if saved.get('eligibility_profile')=='repeat-short-v1':options['repeat_short_windows']=True
+                    if selected_only:options['selected_only_pack']=True
+                    if frame_transform:options['frame_transform']=frame_transform
                     promoted=register(folder,entry,smoke=False,remaining=remaining,**options)
                     state['recordings'][rid]=promoted['status']
                     if promoted['status']=='admitted':
@@ -460,6 +468,8 @@ def run(args):
                 return bool(ready is False and (receivers or pending_limit) and not smoke)
             options={'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}
             if repeat_short and not smoke:options['repeat_short_windows']=True
+            if selected_only:options['selected_only_pack']=True
+            if frame_transform:options['frame_transform']=frame_transform
             if key:
                 options['remaining']=remaining
             try:
@@ -490,6 +500,8 @@ def run(args):
                             continue
                         options={'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}
                         if saved.get('eligibility_profile')=='repeat-short-v1':options['repeat_short_windows']=True
+                        if selected_only:options['selected_only_pack']=True
+                        if frame_transform:options['frame_transform']=frame_transform
                         promoted=register(old_folder,old,smoke=False,remaining=available,**options)
                         state['recordings'][old['id']]=promoted['status']
                         if promoted['status']=='admitted':
@@ -627,6 +639,9 @@ def main():
                    help='bounded fresh IDs for complete but inadequate initial recordings; never admit before a three-length smoke')
     p.add_argument('--clips-per-recording',type=int,choices=(3,4),
                    help='opt in to fourth 120-frame episode if independent coverage permits; smoke stays exactly three')
+    p.add_argument('--frame-transform',choices=('full-rgb24-cv2-area-128x288-v1','pyav-area-rgb24-128x288-v1'),
+                   help='explicit RGB packing transform for new immutable bundles')
+    p.add_argument('--selected-only-pack','--selected-only',dest='selected_only_pack',action='store_true',help='store exact RGB only at admitted native episode indices; retain full original PTS')
     p.add_argument('--repeat-short-windows',action='store_true',
                    help='after exact smoke, permit repeated independently valid 120/300 clips under four-clip cap')
     p.add_argument('--retry-clean-faults',type=int,choices=(2,3),default=0,

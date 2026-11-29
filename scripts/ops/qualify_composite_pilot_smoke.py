@@ -67,7 +67,7 @@ def options(saved,cap):
     return result
 
 
-def qualify(manifest,root,ids):
+def qualify(manifest,root,ids,*,selected_only_pack=False,frame_transform=None):
     from run_timed_pico_campaign import read_campaign,smoke_source_binding,choose_episodes,register
     from prior_pilot_smoke import smoke_material,stock_2ms_capture
     manifest,root=Path(manifest).resolve(),Path(root).resolve()
@@ -83,6 +83,8 @@ def qualify(manifest,root,ids):
     incomplete=state.get('incomplete_smoke',{})
     if len(ids)<2 or len(set(ids))!=len(ids) or not set(ids)<=set(incomplete):
         raise ValueError('explicit distinct incomplete pilot recordings are required')
+    selected_only_pack=bool(selected_only_pack or state.get('selected_only_pack'))
+    frame_transform=frame_transform or state.get('frame_transform')
     cap=state.get('clips_per_recording',3);remaining=quotas(pilot_quotas())[CONDITION]
     planned=[];seen=set()
     for rid in ids:
@@ -101,14 +103,34 @@ def qualify(manifest,root,ids):
     audit=root/'composite-smoke';audit.mkdir(exist_ok=True)
     retain(audit/'manifest.json',manifest.read_bytes());retain(audit/'ledger-before.json',before)
     intent=dict(schema=SCHEMA,manifest_sha256=file_hash(manifest),ledger_before_sha256=sha(before),planned=planned)
-    retain(audit/'intent.json',serialized(intent))
+    if selected_only_pack:intent['selected_only_pack']=True
+    if frame_transform:intent['frame_transform']=frame_transform
+    intent_path=audit/'intent.json'
+    if intent_path.exists() and load(intent_path)!=intent:
+        # An interrupted pre-pack intent can explicitly choose a faster pixel
+        # packing transform only before ANY immutable admission is finalized.
+        # The source IDs, source bindings, quotas and exact planned episodes
+        # cannot change. Preserve the old intent byte-for-byte.
+        old_intent=load(intent_path)
+        packing={'selected_only_pack','frame_transform'}
+        if ({k:v for k,v in old_intent.items() if k not in packing}!=
+                {k:v for k,v in intent.items() if k not in packing}
+                or any((root/rid/name).exists() for rid in ids for name in ('admission.json','admitted-bundle'))):
+            raise ValueError('existing composite intent or finalized registration cannot change')
+        old_bytes=intent_path.read_bytes()
+        retain(audit/f'intent-prior-{sha(old_bytes)[:16]}.json',old_bytes)
+        save(intent_path,intent)
+    else:retain(intent_path,serialized(intent))
     # Registration is the existing full independent admission path. Interruption
     # may leave an immutable packed receipt, which the same exact intent can
     # safely reverify on retry; no capture is ever actuated here.
     remaining=quotas(pilot_quotas())[CONDITION];items=[]
     for plan in planned:
         rid=plan['id'];entry=rows[rid];folder=root/rid
-        actual=register(folder,entry,smoke=False,remaining=remaining,**options(incomplete[rid],cap))
+        opts=options(incomplete[rid],cap)
+        if selected_only_pack:opts['selected_only_pack']=True
+        if frame_transform:opts['frame_transform']=frame_transform
+        actual=register(folder,entry,smoke=False,remaining=remaining,**opts)
         if actual['status']!='admitted' or actual['episodes']!=plan['episodes']:
             raise ValueError('registered composite episodes differ from independently checked planned selection')
         items.append(dict(id=rid,episodes=actual['episodes'],admission_sha256=file_hash(folder/'admission.json'),
@@ -120,6 +142,8 @@ def qualify(manifest,root,ids):
                episode_lengths=sorted(LENGTHS),clips=clips,recordings=items,audit_dir=str(audit.relative_to(root)),
                ledger_before_sha256=sha(before))
     updated=deepcopy(state);updated['composite_smoke']=proof
+    if selected_only_pack:updated['selected_only_pack']=True
+    if frame_transform:updated['frame_transform']=frame_transform
     for item in items:updated['recordings'][item['id']]='admitted'
     updated['quota_progress']=[dict(park=p,skateboard=b,clips=clips if (p,b)==CONDITION else 0)
                                for p,b in quotas(pilot_quotas())]
@@ -134,10 +158,12 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--manifest',type=Path,required=True);p.add_argument('--run-root',type=Path,required=True)
     p.add_argument('--recordings',nargs='+',required=True,help='explicit first-condition source IDs, long clip first')
+    p.add_argument('--selected-only-pack','--selected-only',dest='selected_only_pack',action='store_true')
+    p.add_argument('--frame-transform',choices=('full-rgb24-cv2-area-128x288-v1','pyav-area-rgb24-128x288-v1'))
     a=p.parse_args();os.umask(0o077)
     with (a.run_root/'campaign.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        result=qualify(a.manifest,a.run_root,a.recordings)
+        result=qualify(a.manifest,a.run_root,a.recordings,selected_only_pack=a.selected_only_pack,frame_transform=a.frame_transform)
     print(json.dumps(dict(status='passed',clips=result['clips'],episode_lengths=result['episode_lengths'],
                           ids=[r['id'] for r in result['recordings']])))
 

@@ -95,3 +95,19 @@ def test_tampered_actual_composite_registration_rejected(source):
     admission=root/'long'/'admission.json';row=load(admission);row['episodes'][0][1]=300;save(admission,row)
     with pytest.raises(ValueError,match='registration or source bytes changed'):
         composite.validate_composite(manifest,root,proof)
+
+
+def test_interrupted_unpacked_composite_can_explicitly_upgrade_pixel_transform(source,monkeypatch):
+    manifest,root,calls=source
+    register=campaign.register
+    monkeypatch.setattr(campaign,'register',lambda *a,**kw:(_ for _ in ()).throw(RuntimeError('interrupted before immutable pack')))
+    with pytest.raises(RuntimeError,match='interrupted'):
+        composite.qualify(manifest,root,['long','short'])
+    audit=root/'composite-smoke';before=(audit/'intent.json').read_bytes();forwarded=[]
+    def new_register(*args,**kw):
+        forwarded.append(kw);return register(*args,**kw)
+    monkeypatch.setattr(campaign,'register',new_register)
+    result=composite.qualify(manifest,root,['long','short'],selected_only_pack=True,frame_transform='pyav-area-rgb24-128x288-v1')
+    assert result['clips']==7 and all(k['selected_only_pack'] and k['frame_transform']=='pyav-area-rgb24-128x288-v1' for k in forwarded)
+    old,=audit.glob('intent-prior-*.json');assert old.read_bytes()==before
+    assert load(root/'campaign.json')['selected_only_pack'] is True
