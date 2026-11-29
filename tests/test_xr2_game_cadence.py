@@ -546,3 +546,48 @@ def test_vector_affine_clock_bounds_identical_to_scalar():
     times=170312.5+rng.uniform(-100,100,2048)
     scalar=np.array([clock.bounds(t) for t in times])
     assert np.array_equal(clock.bounds_many(times),scalar)
+
+
+def test_two_equal_hold_elapsed_separation_unique_and_original_profile_refuses():
+    from xr2_timed_paths.frame_witness.cadence_pixels import absolute_phase_match
+    period=1/60
+    steps=np.ones(120,dtype=int)
+    holds=(17,73)
+    steps[list(holds)]=2
+    physical=1000+np.r_[0,np.cumsum(steps)]*period
+    bounds={j:(physical[j]-period,physical[j+1]) for j in holds}
+    pts=np.delete(physical,42)-999
+    delta=np.ones((len(pts)-1,4))
+    scope=lambda lo,hi:(0,len(pts)-1)
+    with pytest.raises(ValueError,match='observed 0'):
+        absolute_phase_match(pts,physical,bounds,delta,scope,.0049,.0001)
+    result=absolute_phase_match(pts,physical,bounds,delta,scope,.0049,.0001,allow_equal_pair=True)
+    proof=result['equal_duration_elapsed_pair']
+    assert proof['physical_hold_indices']==list(holds)
+    assert proof['eligible_native_gaps']==[17,41,72]
+    assert proof['considered_ordered_pairs']==3 and proof['compatible_pairs']==1
+    assert proof['elapsed_error_ms']<.001
+    assert result['heldout_game_indices']==[73] and result['opposite_anchor_ms']<.001
+    assert result['offset_s']==pytest.approx(999)
+    assert result['split_before_native_frames']==[42]
+    # A profile with only one foreground-qualified physical hold cannot use
+    # the second unscoped hold to infer the clock.
+    with pytest.raises(ValueError,match='observed 0'):
+        absolute_phase_match(pts,physical,bounds,delta,scope,.0049,.0001,
+                             eligible_holds={17},allow_equal_pair=True)
+
+
+def test_two_equal_hold_elapsed_candidates_never_pick_best_support():
+    from xr2_timed_paths.frame_witness.cadence_pixels import absolute_phase_match
+    period=1/60
+    steps=np.ones(100,dtype=int)
+    steps[[15,35]]=2
+    physical=1000+np.r_[0,np.cumsum(steps)]*period
+    bounds={j:(physical[j]-period,physical[j+1]) for j in (15,35)}
+    native_steps=steps.copy()
+    native_steps[55]=2
+    pts=1+np.r_[0,np.cumsum(native_steps)]*period
+    delta=np.ones((len(pts)-1,4))
+    with pytest.raises(ValueError,match='equal-duration elapsed-separation pair, observed 2'):
+        absolute_phase_match(pts,physical,bounds,delta,lambda lo,hi:(0,len(pts)-1),
+                             .0049,.0001,allow_equal_pair=True)

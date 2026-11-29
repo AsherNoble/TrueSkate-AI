@@ -23,6 +23,7 @@ MANIFEST='display-cadence-witness.json'
 SCHEMA='xr2-stock-display-cadence-v1'
 BIDIRECTIONAL_PROFILE='stock-anchored-bidirectional-v1'
 ABSOLUTE_PROFILE='stock-absolute-held-swap-phase-v1'
+ABSOLUTE_EQUAL_PAIR_PROFILE='stock-absolute-held-swap-phase-v2'
 DIAGNOSTIC_ABSOLUTE_PROFILE='diagnostic-absolute-held-swap-phase-v1'
 DIAGNOSTIC_PROFILE_FILE='diagnostic-alignment-profile.json'
 
@@ -163,7 +164,7 @@ def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
 
 
 
-def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,small,grids,max_time_us,*,stock=True):
+def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,small,grids,max_time_us,*,stock=True,allow_equal_pair=False):
     """Scope every feasible clock phase against independent foreground evidence."""
     from ..clock_envelope import fit,phone_exchanges,read_lines
     clock=fit(phone_exchanges(folder/'phone-clock.jsonl'))
@@ -208,7 +209,7 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
                 return 0,-1
             raise
     result=absolute_phase_match(pts,phys,hold_bounds,scenery_differences(small),scope,
-                               budget-trace_error,trace_error,eligible_holds=eligible)
+                               budget-trace_error,trace_error,eligible_holds=eligible,allow_equal_pair=allow_equal_pair)
     cache.verify_unchanged()
     return dict(result,layout_evidence='authenticated-stock-reentry-anchor-bracket' if stock else
                 'authenticated-coast-anchor-bracket')
@@ -216,7 +217,7 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
 
 def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     folder=Path(folder)
-    profiles=(BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE) if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,)
+    profiles=(BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE) if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,)
     if alignment_profile is not None and alignment_profile not in profiles:
         raise ValueError('unsupported stock display alignment profile')
     uid=UUID(load(folder/'recording.json')['uuid'])
@@ -236,10 +237,11 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
     native,pts,small,grids=read_cadence_movie(folder,max_time_us)
     windows=load(folder/'marker-bookends.json')['windows']
-    absolute=alignment_profile in (ABSOLUTE_PROFILE,DIAGNOSTIC_ABSOLUTE_PROFILE)
+    absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,DIAGNOSTIC_ABSOLUTE_PROFILE)
     if absolute:
         phys,holds,trace_error,checks,hashes,bounds=physical_recording(folder,uid,windows,max_time_us/1e6,include_bounds=True)
-        match=absolute_stock_match(folder,uid,native,pts,phys,bounds,trace_error,small,grids,max_time_us,stock=stock)
+        match=absolute_stock_match(folder,uid,native,pts,phys,bounds,trace_error,small,grids,max_time_us,stock=stock,
+                                  allow_equal_pair=alignment_profile==ABSOLUTE_EQUAL_PAIR_PROFILE and len(holds)==2)
     else:
         phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
         match=associate_layout(folder,uid,shot,pts,phys,holds,small,stock=stock)
@@ -269,8 +271,9 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,**options)
     elif raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE:
         options={'stock_anchors':match['anchors']}
-        if alignment_profile==ABSOLUTE_PROFILE:
-            options['anchor_profile']='irregular-spacing'
+        if alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE):
+            options['anchor_profile']=('equal-elapsed-pair' if 'equal_duration_elapsed_pair' in match
+                                       else 'irregular-spacing')
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,**options)
     else:
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model)

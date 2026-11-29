@@ -184,7 +184,7 @@ def irregular_anchor_pattern(anchors):
             len(times)>=3 and len(set(np.diff(times)))>=2)
 
 
-def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,trace_error,*,eligible_holds=None):
+def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,trace_error,*,eligible_holds=None,allow_equal_pair=False):
     """Find a unique absolute clock phase even when the movie skips fresh frames.
 
     Each exact moving hold supplies a closed interval of feasible clock offsets.
@@ -223,19 +223,46 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
             if lo<=hi:
                 pairs.append((lo,hi,k,int(j),a,b))
     pairs.sort()
-    groups=[]
-    for pair in pairs:
-        if not groups or pair[0]>groups[-1][1]:
-            groups.append([pair[0],pair[1],[pair]])
-        else:
-            groups[-1][1]=max(groups[-1][1],pair[1])
-            groups[-1][2].append(pair)
+    # The new profile may use exactly two equal-duration physical holds if
+    # their independently measured elapsed separation identifies ONE ordered
+    # pair of moving native gaps. Enumerate every candidate, not a best score.
+    equal_pair=None
+    eligible = set(hold_bounds) if eligible_holds is None else set(eligible_holds)
+    if allow_equal_pair and len(hold_bounds)==2 and eligible==set(hold_bounds):
+        first,second=sorted(hold_bounds)
+        if gs[first]==gs[second]:
+            left=[p for p in pairs if p[3]==first]
+            right=[p for p in pairs if p[3]==second]
+            ordered=[(a,b) for a in left for b in right if a[2]<b[2]]
+            compatible=[(a,b) for a,b in ordered if max(a[0],b[0])<=min(a[1],b[1])]
+            if len(compatible)!=1:
+                raise ValueError(f'expected one equal-duration elapsed-separation pair, observed {len(compatible)}')
+            a,b=compatible[0]
+            physical_elapsed=float(physical[second]-physical[first])
+            native_elapsed=float(pts[b[2]]-pts[a[2]])
+            equal_pair=dict(physical_hold_indices=[first,second],
+                            eligible_native_gaps=sorted({p[2] for p in pairs}),
+                            considered_ordered_pairs=len(ordered),compatible_pairs=1,
+                            elapsed_physical_s=physical_elapsed,elapsed_native_s=native_elapsed,
+                            elapsed_error_ms=1000*abs(physical_elapsed-native_elapsed))
+            # All possible offsets supporting BOTH holds are this intersection.
+            # The other pair hypotheses were excluded by interval separation,
+            # so no discarded single-hold option meets the two-hold requirement.
+            groups=[[max(a[0],b[0]),min(a[1],b[1]),[a,b]]]
+    if equal_pair is None:
+        groups=[]
+        for pair in pairs:
+            if not groups or pair[0]>groups[-1][1]:
+                groups.append([pair[0],pair[1],[pair]])
+            else:
+                groups[-1][1]=max(groups[-1][1],pair[1])
+                groups[-1][2].append(pair)
     def rows(group):
         return [dict(native_frame=k,game_index=j,refreshes=int(gs[j])) for _,_,k,j,_,_ in group]
     survivors=[]
     assessed=contradicted=out_of_scope=0
     for lo,hi,group in groups:
-        if not irregular_anchor_pattern(rows(group)):
+        if equal_pair is None and not irregular_anchor_pattern(rows(group)):
             continue
         assessed+=1
         # scope must account for the ENTIRE feasible component, not a chosen
@@ -291,7 +318,7 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
     err=float(np.max(abs(target[matched]-physical[game])))
     boundaries=np.flatnonzero((np.diff(matched)!=1)|(np.diff(game)!=1))+1
     first,last=int(matched[0]),int(matched[-1])
-    return dict(shift=None,first=first,last=last,first_game=int(game[0]),last_game=int(game[-1]),
+    result=dict(shift=None,first=first,last=last,first_game=int(game[0]),last_game=int(game[-1]),
                 offset_s=offset,period_s=period,max_difference_ms=1000*max(err,fit_error),
                 opposite_anchor_ms=1000*holdout_error,anchors=rows(group),
                 heldout_game_indices=[p[3] for p in withheld],
@@ -299,3 +326,6 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
                 excluded_native_frames=sorted(set(range(first,last+1))-set(map(int,matched))),
                 split_before_native_frames=list(map(int,matched[boundaries])),
                 extension='absolute-offset-injective-fresh-physical-presentations')
+    if equal_pair is not None:
+        result['equal_duration_elapsed_pair']=equal_pair
+    return result
