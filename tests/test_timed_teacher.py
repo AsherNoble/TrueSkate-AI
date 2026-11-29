@@ -357,3 +357,20 @@ def test_compact_bundle_preserves_admitted_pixels_times_labels_and_windows(synth
     (manifest.parent/"timed-test-exposure.json").touch()
     with pytest.raises(ValueError,match="already exposed"):
         compact_bundle(manifest,manifest.parent/"after-test")
+
+
+def test_repeated_episode_quota_finds_non_descending_feasible_order(monkeypatch):
+    from trueskate_ai.model1 import timed_dataset
+    valid={(0,120),(120,600),(720,300),(1020,120)}
+    calls=[]
+    def admissible(t,lab,a,n):
+        calls.append((a,n))
+        return (a,n) in valid
+    monkeypatch.setattr(timed_dataset,'oracle_episode',admissible)
+    t=np.arange(1160)/60
+    quotas={600:1,300:1,120:2}
+    assert select_episodes(t,labels(),quotas)==[[0,120],[120,600],[720,300],[1020,120]]
+    assert len(calls)==len(set(calls))  # raw oracle never skips or rechecks a candidate
+    valid.remove((1020,120))
+    with pytest.raises(ValueError,match='cannot supply all requested'):
+        select_episodes(t,labels(),quotas)

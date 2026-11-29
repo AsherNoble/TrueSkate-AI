@@ -282,7 +282,8 @@ def oracle_episode(t,labels,a,n):
 
 
 def select_episodes(pts_seconds,labels,quotas):
-    """Choose nonoverlapping complete lessons. Try all length orders for the smoke."""
+    """Choose nonoverlapping complete lessons, including repeated clip lengths."""
+    from functools import lru_cache
     from itertools import permutations
     validate_labels(labels)
     pts=np.asarray(pts_seconds,float)
@@ -296,26 +297,58 @@ def select_episodes(pts_seconds,labels,quotas):
         return []
     if sum(requested)>len(pts):
         raise ValueError("too few native frames for nonoverlapping episode quotas")
-    # For any fixed order the earliest admissible end leaves the most room after it.
-    # Enumerate the three smoke lengths without imposing an arbitrary time ordering.
-    orders=dict.fromkeys(permutations(requested)) if len(requested)<=3 else [tuple(requested)]
+    # For any fixed order the earliest admissible end leaves the most room
+    # after it. Keep historical <=3 choice order exactly (the smoke selection
+    # is already reviewed), and solve larger repeated quotas by DP over count
+    # vectors instead of imposing descending lengths or enumerating n! orders.
     cache={}
-    for order in orders:
-        first=0
-        picked=[]
-        for n in order:
-            for a in range(first,len(t)-n+1):
-                key=(a,n)
-                if key not in cache:
-                    cache[key]=oracle_episode(t,labels,a,n)
-                if cache[key]:
-                    picked.append([a,n])
-                    first=a+n
+    def first_episode(n,first):
+        for a in range(first,len(t)-n+1):
+            key=(a,n)
+            if key not in cache:
+                cache[key]=oracle_episode(t,labels,a,n)
+            if cache[key]:
+                return a,n
+        return None
+
+    if len(requested)<=3:
+        for order in dict.fromkeys(permutations(requested)):
+            first=0
+            picked=[]
+            for n in order:
+                episode=first_episode(n,first)
+                if episode is None:
                     break
-            else:
-                break
-        if len(picked)==len(order):
-            return picked
+                a,n=episode
+                picked.append([a,n])
+                first=a+n
+            if len(picked)==len(order):
+                return picked
+    else:
+        lengths=(600,300,120)
+        @lru_cache(None)
+        def best(counts):
+            if not any(counts):
+                return ()
+            candidates=[]
+            for i,n in enumerate(lengths):
+                if not counts[i]:
+                    continue
+                previous=list(counts)
+                previous[i]-=1
+                prefix=best(tuple(previous))
+                if prefix is None:
+                    continue
+                first=sum(prefix[-1]) if prefix else 0
+                episode=first_episode(n,first)
+                if episode is not None:
+                    candidates.append(prefix+(episode,))
+            # For this multiset, retaining the earliest feasible ending
+            # dominates every later ending for any possible following lesson.
+            return min(candidates,key=lambda x:sum(x[-1])) if candidates else None
+        picked=best(tuple(quotas.get(n,0) for n in lengths))
+        if picked is not None:
+            return [list(ep) for ep in picked]
     raise ValueError("source cannot supply all requested complete, independently timed episodes")
 
 
