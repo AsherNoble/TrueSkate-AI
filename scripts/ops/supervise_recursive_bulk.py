@@ -80,11 +80,15 @@ def campaign_progress(manifest,root,expected):
         if clock['status']!='passed' or clock['video_sha256']!=receipt['video_sha256']:
             raise ValueError('campaign admission has no positive independent clock: '+rid)
         episodes=receipt['episodes']
-        from run_timed_pico_campaign import recording_clip_cap
-        cap=recording_clip_cap(state,row) if state.get('continuous_clips_per_recording') is not None else 4
-        if (not 1<=len(episodes)<=cap or any(type(a) is not int or a<0 or n not in (120,300,600) for a,n in episodes)
-                or any(a+n>b for (a,n),(b,_) in zip(episodes,episodes[1:]))):
-            raise ValueError('campaign admission has invalid native episode spans: '+rid)
+        from run_timed_pico_campaign import recording_clip_cap,overlap_policy
+        from trueskate_ai.model1.timed_dataset import episode_selection,validate_episode_spans
+        cap=recording_clip_cap(state,row) if state.get('continuous_clips_per_recording') is not None or state.get('continuous_overlap_selection') else 4
+        policy=overlap_policy(state,row)
+        selection=episode_selection(receipt)
+        if (not 1<=len(episodes)<=cap or (selection is not None)!=(policy is not None)
+                or selection and selection['stride_frames'] not in policy['strides']):
+            raise ValueError('campaign admission has invalid native episode selection policy: '+rid)
+        validate_episode_spans(receipt,max(a+n for a,n in episodes))
         if not bulk:smoke|=len(episodes)==3 and {n for _,n in episodes}=={120,300,600}
         actual[row['park'],row['skateboard']]+=len(episodes)
     progress_rows=state.get('quota_progress',[])

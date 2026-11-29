@@ -116,8 +116,20 @@ def dense_episode_options(limit, native_frames):
         yield from possibilities
 
 
+def overlap_policy(state,entry):
+    config=state.get('continuous_overlap_selection')
+    if config is None:return None
+    if (config.get('strides') not in ([60,30,15],[60],[30],[15]) or type(config.get('cap')) is not int
+            or not 13<=config['cap']<=20 or not isinstance(config.get('historical_ids'),list)):
+        raise ValueError('invalid explicit prospective overlap policy')
+    if entry['id'] in config['historical_ids']:return None
+    return config if load(Path(entry['plan'])).get('timing_profile')==CONTINUOUS_PROFILE else None
+
+
 def recording_clip_cap(state,entry):
     base=state.get('clips_per_recording',3)
+    policy=overlap_policy(state,entry)
+    if policy:return policy['cap']
     continuous=state.get('continuous_clips_per_recording')
     if continuous is None:return base
     if continuous not in CONTINUOUS_CLIP_CAPS:raise ValueError('invalid explicit continuous clip cap')
@@ -160,9 +172,9 @@ def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repe
     return []
 
 
-def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_short_windows=False,selected_only_pack=False,frame_transform=None):
+def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_short_windows=False,selected_only_pack=False,frame_transform=None,overlap_strides=None):
     """Rebuild/check a one-recording actual bundle from its physical evidence."""
-    from trueskate_ai.model1.timed_dataset import load_bundle, pack
+    from trueskate_ai.model1.timed_dataset import load_bundle, pack,choose_overlap_profile,episode_selection
     capture = load(out/'capture.json')
     if capture.get('status') != 'captured':
         raise ValueError('acquisition did not finish successfully')
@@ -174,7 +186,9 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
             raise ValueError('cadence compact timing source differs from the campaign')
     if load(out/'plan.json') != expected_plan:
         raise ValueError('saved plan differs from campaign source')
-    if clips_per_recording in CONTINUOUS_CLIP_CAPS and (not cadence or expected_plan.get('timing_profile')!=CONTINUOUS_PROFILE):
+    if overlap_strides is not None and (smoke or not 13<=clips_per_recording<=20):
+        raise ValueError('overlap requires explicit prospective non-smoke cap 13..20')
+    if (clips_per_recording in CONTINUOUS_CLIP_CAPS or overlap_strides is not None) and (not cadence or expected_plan.get('timing_profile')!=CONTINUOUS_PROFILE):
         raise ValueError('higher clip cap is only for explicit continuous stock source')
     scene = load(out/'scene.json')
     board_key = 'skateboard' if 'skateboard' in entry else 'deck'
@@ -208,6 +222,7 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
         raise ValueError('independent timing report is missing or belongs to a different capture')
     labels_hash = file_hash(out/'labels.json')
     bundle = out/'admitted-bundle'
+    selection=None
     if bundle.exists():
         from xr2_timed_paths.export_game_labels import verify_export
         verify_export(out)
@@ -216,16 +231,23 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
                 file_hash(bundle/records[0][0]['labels'])!=labels_hash):
             raise ValueError('stored bundle differs from admitted evidence')
         episodes=records[0][0]['episodes']
+        selection=episode_selection(records[0][0])
+        if (selection is not None)!=(overlap_strides is not None) or (selection and selection['stride_frames'] not in overlap_strides):
+            raise ValueError('stored bundle episode selection profile differs from explicit prospective policy')
     else:
         pts = load(out/'native_pts.json')
         # Every selected clip must pass the unchanged independent admission.
-        episodes=choose_episodes(pts,labels,smoke=smoke,remaining=remaining,
-                                 clips_per_recording=clips_per_recording,repeat_short_windows=repeat_short_windows)
+        if overlap_strides is not None:
+            episodes,selection=choose_overlap_profile(pts,labels,min(clips_per_recording,remaining if remaining is not None else clips_per_recording),overlap_strides)
+        else:
+            episodes=choose_episodes(pts,labels,smoke=smoke,remaining=remaining,
+                                     clips_per_recording=clips_per_recording,repeat_short_windows=repeat_short_windows)
         if not episodes:
             return dict(status='no admitted episodes',id=entry['id'])
         row=dict(id=entry['id'],group=entry['id'],split=capture['split'],park=entry['park'],
                  **{board_key: expected_board},video='native.mp4',receipts='receipts.json',
                  clock_evidence='clock-evidence.json',labels='labels.json',episodes=episodes)
+        if selection:row['episode_selection']=selection
         save(out/'sources.json',dict(recordings=[row]))
         pack_options={'selected_only':True} if selected_only_pack else {}
         if frame_transform is not None:pack_options['frame_transform']=frame_transform
@@ -239,6 +261,7 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
     result=dict(schema='pico-timed-capture-admission-v1',status='admitted',id=entry['id'],
                 video_sha256=proof['sha256'],receipts_sha256=receipts_hash,clock_evidence_sha256=clock_hash,
                 labels_sha256=labels_hash,bundle_digest=digest,episodes=episodes)
+    if selection:result['episode_selection']=selection
     receipt = out/'admission.json'
     if receipt.exists():
         if load(receipt) != result:
@@ -397,6 +420,21 @@ def run(args):
     if requested_clips is not None and requested_clips!=clips_per_recording:
         raise ValueError('cannot alter an established per-recording cap on resume')
     state['clips_per_recording']=clips_per_recording
+    requested_overlap=getattr(args,'continuous_overlap_stride',None)
+    requested_overlap_cap=getattr(args,'continuous_overlap_cap',None)
+    current_overlap=state.get('continuous_overlap_selection')
+    if requested_overlap is not None or requested_overlap_cap is not None:
+        if requested_overlap is None or requested_overlap_cap is None or not smoke_passed or not quota_targets:
+            raise ValueError('overlap requires explicit prospective stride/cap and established exact smoke')
+        strides=[60,30,15] if requested_overlap=='adaptive' else [int(requested_overlap)]
+        if current_overlap:
+            if current_overlap['strides']!=strides or current_overlap['cap']!=requested_overlap_cap:
+                raise ValueError('cannot modify established prospective overlap policy')
+        else:
+            if state.get('pending_exports'):
+                raise ValueError('settle pending captures before activation of new overlap policy')
+            historical=[r['id'] for r in rows if r['id'] in state['recordings'] or (args.out/r['id']).exists()]
+            state['continuous_overlap_selection']=dict(strides=strides,cap=requested_overlap_cap,historical_ids=historical)
     requested_continuous=getattr(args,'continuous_clips_per_recording',None)
     continuous=state.get('continuous_clips_per_recording',requested_continuous)
     if requested_continuous is not None and requested_continuous!=continuous:
@@ -562,6 +600,8 @@ def run(args):
                 return bool(ready is False and (receivers or pending_limit) and not smoke)
             options={'clips_per_recording':entry_cap} if entry_cap!=3 else {}
             if (repeat_short or entry_cap in CONTINUOUS_CLIP_CAPS) and not smoke:options['repeat_short_windows']=True
+            overlap=overlap_policy(state,entry)
+            if overlap:options['overlap_strides']=overlap['strides']
             if selected_only:options['selected_only_pack']=True
             if frame_transform:options['frame_transform']=frame_transform
             if key:
@@ -574,6 +614,10 @@ def run(args):
                 if fast_resume and state['recordings'].get(rid)=='admitted' and not smoke:
                     from campaign_admitted_resume import read as resume_read
                     admission=resume_read(args.out,folder,entry,remaining=options.get('remaining'),cap=entry_cap)
+                if admission is not None:
+                    selection=admission.get('episode_selection')
+                    if (selection is not None)!=(overlap is not None) or selection and selection['stride_frames'] not in overlap['strides']:
+                        admission=None
                 if admission is None:
                     admission=register(folder,entry,smoke=smoke,**options)
                     if fast_resume and admission['status']=='admitted':
@@ -689,6 +733,7 @@ def run(args):
         elif entry.get('deck'):
             command.extend(('--deck',entry['deck'],'--deck-reference',entry['deck_reference']))
         if args.rsd: command.extend(('--rsd',*args.rsd))
+        if getattr(args,'native_codec',None):command.extend(('--native-codec',args.native_codec))
         if args.touch_anchors: command.append('--touch-anchors')
         if args.frame_witnesses: command.append('--frame-witnesses')
         if prior:
@@ -744,6 +789,8 @@ def main():
                    help='bounded fresh IDs for complete but inadequate initial recordings; never admit before a three-length smoke')
     p.add_argument('--clips-per-recording',type=int,choices=(3,4),
                    help='opt in to fourth 120-frame episode if independent coverage permits; smoke stays exactly three')
+    p.add_argument('--continuous-overlap-stride',choices=('adaptive','60','30','15'),help='prospective explicit overlap grid; adaptive chooses widest sufficient stride')
+    p.add_argument('--continuous-overlap-cap',type=int,choices=range(13,21),help='prospective per-recording overlap quota, never exceeds exact cell residual')
     p.add_argument('--continuous-clips-per-recording',type=int,choices=CONTINUOUS_CLIP_CAPS,
                    help='prospective explicit continuous-stock profile only; retains all historical four-clip admissions')
     p.add_argument('--frame-transform',choices=('full-rgb24-cv2-area-128x288-v1','pyav-area-rgb24-128x288-v1'),
@@ -755,6 +802,7 @@ def main():
                    help='stop after this many consecutive failed acquisitions; retry only with fresh clean recorder/board/scene proof')
     p.add_argument('--fast-admitted-resume',action='store_true',help='previously fully registered local captures only; final corpus still independently verifies')
     p.add_argument('--admission-only',action='store_true',help='offline; never opens a connection')
+    p.add_argument('--native-codec',choices=('h264','hevc'),help='explicit prospective native recorder codec; ordinary timing and density checks unchanged')
     p.add_argument('--phone-ip')
     p.add_argument('--port')
     p.add_argument('--tunnel-python')

@@ -559,3 +559,64 @@ def test_continuous_high_cap_is_bound_to_new_source_profile(tmp_path):
     assert recording_clip_cap(state,dict(plan=str(old)))==4
     assert recording_clip_cap(state,dict(plan=str(new)))==12
     assert recording_clip_cap(dict(clips_per_recording=4),dict(plan=str(new)))==4
+
+
+def test_native_overlap_policy_uses_widest_sufficient_exact_stride_and_unique_spans(monkeypatch):
+    from trueskate_ai.model1 import timed_dataset as td
+    # At stride60 only 6 valid; stride30 supplies 12, enough for 10.
+    monkeypatch.setattr(td,'oracle_episode',lambda t,lab,a,n:n==120 and a<360 and a%30==0)
+    selected,policy=td.choose_overlap_profile(np.arange(480)/60,labels(),10)
+    assert policy==dict(profile=td.OVERLAP_PROFILE,stride_frames=30)
+    assert len(selected)==10 and len(set(map(tuple,selected)))==10
+    assert all(a%30==0 for a,_ in selected)
+    assert td.choose_overlap_profile(np.arange(480)/60,labels(),6)[1]['stride_frames']==60
+    selected,policy=td.choose_overlap_profile(np.arange(480)/60,labels(),20)
+    assert len(selected)==12 and policy['stride_frames']==30  # tie wins widest
+    with pytest.raises(ValueError,match='duplicate'):
+        td.validate_episode_spans(dict(episodes=[[0,120],[0,120]],episode_selection=policy),480)
+
+
+def test_overlap_membership_compacts_native_union_once_and_legacy_stays_disjoint(synthetic_recursive_bundle):
+    from copy import deepcopy
+    from trueskate_ai.model1 import timed_dataset as td
+    manifest=synthetic_recursive_bundle;data=json.loads(manifest.read_text());row=data['recordings'][0]
+    selection=dict(profile=td.OVERLAP_PROFILE,stride_frames=60)
+    episodes=[[0,120],[60,120],[120,120],[240,120]]
+    row.update(episodes=episodes,episode_selection=selection,packed_intervals=[[0,360]])
+    frames=np.zeros((360,288,128,3),np.uint8)
+    for i in range(len(frames)):frames[i,:,:,1]=i%255
+    times=np.arange(len(frames))/60
+    np.save(manifest.parent/row['frames'],frames);np.save(manifest.parent/row['pts'],times)
+    path=manifest.parent/row['labels'];lab=json.loads(path.read_text())
+    lab['valid_intervals_us']=[[0,6000000]]
+    events=[]
+    for delta in (1100000,2200000,4500000):
+        for c in deepcopy(lab['contacts']):
+            c['down_us']+=delta;c['up_us']+=delta
+            for sample in c['samples']:sample[0]+=delta
+            events.append(c)
+    lab['contacts']=events;path.write_text(json.dumps(lab));manifest.write_text(json.dumps(data))
+    identity,records=td.load_bundle(manifest)
+    assert len(td.TimedWindows(records,row['split']))==4
+    assert td.evaluation_episodes(row)==[[0,240],[240,120]]
+    out=manifest.parent/'overlap-compact'
+    result=td.compact_bundle(manifest,out)
+    _,compact=td.load_bundle(out/'bundle.json');packed=compact[0][0]
+    assert result['compact_of']==identity and packed['source_episodes']==episodes and packed['episodes']==episodes
+    assert len(compact[0][2])==360 and np.array_equal(compact[0][1],frames)
+    assert np.all(np.diff(compact[0][2])>0)
+    del row['episode_selection'];manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError,match='overlapping'):td.load_bundle(manifest)
+
+
+def test_prospective_overlap_policy_excludes_all_earlier_ids(tmp_path):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+    from run_timed_pico_campaign import recording_clip_cap,overlap_policy,CONTINUOUS_PROFILE
+    old=tmp_path/'old.json';old.write_text(json.dumps(dict(timing_profile=CONTINUOUS_PROFILE)))
+    state=dict(clips_per_recording=4,continuous_clips_per_recording=12,
+               continuous_overlap_selection=dict(strides=[60,30,15],cap=20,historical_ids=['old']))
+    assert overlap_policy(state,dict(id='old',plan=str(old))) is None
+    assert recording_clip_cap(state,dict(id='old',plan=str(old)))==12
+    assert recording_clip_cap(state,dict(id='new',plan=str(old)))==20

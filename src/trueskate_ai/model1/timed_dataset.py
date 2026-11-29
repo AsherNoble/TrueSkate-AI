@@ -23,6 +23,72 @@ LEGACY_FRAME_TRANSFORM = "full-rgb24-cv2-area-128x288-v1"
 DIRECT_FRAME_TRANSFORM = "pyav-area-rgb24-128x288-v1"
 FRAME_TRANSFORMS = (LEGACY_FRAME_TRANSFORM,DIRECT_FRAME_TRANSFORM)
 
+OVERLAP_PROFILE = 'native-overlap-stride-v1'
+OVERLAP_STRIDES = (60,30,15)
+
+
+def episode_selection(row):
+    selection=row.get('episode_selection')
+    if selection is None:return None
+    if (not isinstance(selection,dict) or set(selection)!={'profile','stride_frames'}
+            or selection['profile']!=OVERLAP_PROFILE or selection['stride_frames'] not in OVERLAP_STRIDES
+            or type(selection['stride_frames']) is not int):
+        raise ValueError('unsupported explicit native overlap episode selection')
+    return selection
+
+
+def validate_episode_spans(row,count):
+    selection=episode_selection(row);spans=row['episodes']
+    if not isinstance(spans,list) or not spans:raise ValueError('recording has no admitted episodes')
+    before=None;prior_end=0
+    for start,length in spans:
+        if (type(start) is not int or type(length) is not int or length not in (120,300,600)
+                or start<0 or start+length>count or (selection is None and start<prior_end)
+                or (selection is not None and before is not None and (start,length)<=before)):
+            raise ValueError('overlapping, duplicate or invalid admitted episodes')
+        before=(start,length);prior_end=start+length
+    if selection:
+        # A compact bundle remaps indices after gaps; retain its original
+        # exact stride grid and one-to-one source span mapping.
+        original=row.get('source_episodes',spans)
+        if (len(original)!=len(spans) or any(n!=m for (_,n),(_,m) in zip(original,spans))
+                or any(type(a) is not int or a<0 for a,_ in original)
+                or list(map(tuple,original))!=sorted(set(map(tuple,original)))):
+            raise ValueError('native overlap window source grid differs')
+        for n in (120,300,600):
+            starts=[a for a,length in original if length==n]
+            if any(b-a<selection['stride_frames'] for a,b in zip(starts,starts[1:])):
+                raise ValueError('native overlap window minimum stride differs')
+        if 'source_episodes' in row:
+            ranges=episode_union(original,merge_adjacent=True);offset=0;locations=[]
+            for a,n in ranges:locations.append((a,n,offset));offset+=n
+            expected=[]
+            for a,n in original:
+                first,_,base=next((x,y,o) for x,y,o in locations if x<=a and a+n<=x+y)
+                expected.append([base+a-first,n])
+            if offset!=count or expected!=spans:
+                raise ValueError('compact overlap membership differs from original native union')
+    return spans
+
+
+def episode_union(spans,*,merge_adjacent=False):
+    """Each native frame once, merging overlap (optionally adjacent packing ranges)."""
+    result=[]
+    for start,length in sorted(spans):
+        end=start+length
+        if result and (start<result[-1][0]+result[-1][1] or
+                       merge_adjacent and start==result[-1][0]+result[-1][1]):
+            a,n=result[-1];result[-1][1]=max(a+n,end)-a
+        else:result.append([start,length])
+    return result
+
+
+def evaluation_episodes(row):
+    # The model scored on held-out recordings must not count the same
+    # physical event or query timestamp twice because of overlapping clips.
+    return episode_union(row['episodes']) if episode_selection(row) else row['episodes']
+
+
 
 def frame_transform_version(metadata):
     transform=metadata.get("frame_transform",LEGACY_FRAME_TRANSFORM)
@@ -127,13 +193,7 @@ def load_bundle(manifest, *, member_hashes=None):
         packed=None
         if "packed_intervals" in row:
             packed=_validate_packed_intervals(row["packed_intervals"],len(t))
-        prior_end = 0
-        if not row["episodes"]:
-            raise ValueError("recording has no admitted episodes")
-        for start, length in row["episodes"]:
-            if (type(start) is not int or type(length) is not int or length not in (120,300,600)
-                    or start<prior_end or start+length>len(t)):
-                raise ValueError("overlapping or invalid admitted episodes")
+        for start,length in validate_episode_spans(row,len(t)):
             if packed is not None and not any(a<=start and start+length<=a+n for a,n in packed):
                 raise ValueError("admitted episode includes unwritten native RGB frames")
             times = pts_us[start:start+length]
@@ -144,7 +204,6 @@ def load_bundle(manifest, *, member_hashes=None):
                 raise ValueError("calibration contact in training episode")
             if not oracle_episode(pts_us,labels,start,length):
                 raise ValueError("incomplete or unrepresentable timed episode")
-            prior_end = start+length
         records.append((row,frames,pts_us,labels))
         if member_hashes is not None:
             member_hashes[name] = hashes
@@ -181,17 +240,21 @@ def compact_bundle(manifest, out):
             directory = dest/f"{ordinal:06d}"
             directory.mkdir()
             raw_times = np.load(root/row["pts"], mmap_mode="r", allow_pickle=False)
-            count = sum(length for _, length in row["episodes"])
+            ranges=episode_union(row["episodes"],merge_adjacent=True) if episode_selection(row) else row["episodes"]
+            count=sum(length for _,length in ranges)
             short_frames = np.lib.format.open_memmap(directory/"frames.npy", mode="w+",
                 dtype=frames.dtype, shape=(count,*FRAME_SHAPE))
             short_times = np.lib.format.open_memmap(directory/"pts.npy", mode="w+",
                 dtype=raw_times.dtype, shape=(count,))
-            offset, episodes = 0, []
-            for start, length in row["episodes"]:
-                short_frames[offset:offset+length] = frames[start:start+length]
-                short_times[offset:offset+length] = raw_times[start:start+length]
-                episodes.append([offset,length])
-                offset += length
+            offset,locations=0,[]
+            for start,length in ranges:
+                short_frames[offset:offset+length]=frames[start:start+length]
+                short_times[offset:offset+length]=raw_times[start:start+length]
+                locations.append((start,length,offset));offset+=length
+            episodes=[]
+            for start,length in row["episodes"]:
+                a,_,offset=next((a,n,o) for a,n,o in locations if a<=start and start+length<=a+n)
+                episodes.append([offset+start-a,length])
             short_frames.flush(); short_times.flush()
             for (start,length), (offset,_) in zip(row["episodes"], episodes):
                 if (not np.array_equal(short_frames[offset:offset+length], frames[start:start+length])
@@ -308,8 +371,10 @@ def pack(sources_manifest,out,*,selected_only=False,frame_transform=LEGACY_FRAME
                 ticks,scale,size=native_clock
                 times=np.empty(len(ticks),dtype=float)
             selected=None
+            validate_episode_spans(row,len(times))
             if selected_only:
-                intervals=_validate_packed_intervals(row["episodes"],len(times))
+                intervals=_validate_packed_intervals(
+                    episode_union(row["episodes"],merge_adjacent=True) if episode_selection(row) else row["episodes"],len(times))
                 selected=np.zeros(len(times),dtype=bool)
                 for start,length in intervals:
                     selected[start:start+length]=True
@@ -339,6 +404,7 @@ def pack(sources_manifest,out,*,selected_only=False,frame_transform=LEGACY_FRAME
             np.save(folder/"pts.npy",times)
             (folder/"labels.json").write_bytes(labels.read_bytes())
             records={k:row[k] for k in ("id","group","split","park","episodes")} | condition(row)
+            if episode_selection(row):records['episode_selection']=row['episode_selection']
             if selected_only:
                 records["packed_intervals"]=intervals
             if frame_transform!=LEGACY_FRAME_TRANSFORM:
@@ -465,13 +531,64 @@ def select_episode_options(pts_seconds,labels,options):
     return []
 
 
+def select_overlapping_episodes(pts_seconds,labels,selection,cap):
+    """Unique grid-aligned complete native spans; same existing oracle per span."""
+    checked=episode_selection({'episode_selection':selection})
+    if type(cap) is not int or cap<=0:raise ValueError('positive explicit overlap quota required')
+    validate_labels(labels)
+    pts=np.asarray(pts_seconds,float)
+    if pts.ndim!=1 or len(pts)<2 or not np.isfinite(pts).all() or np.any(np.diff(pts)<=0):
+        raise ValueError('invalid native timestamps for overlap episode selection')
+    t=np.rint(pts*1e6).astype(np.int64)
+    stride=checked['stride_frames']
+    candidates={}
+    for n in (600,300,120):
+        starts=[];a=0
+        # Earliest genuine complete window, then at least the requested
+        # separation. Invalid boundaries advance by one native frame rather
+        # than discarding legitimate clips due to arbitrary movie-start phase.
+        while a+n<=len(t):
+            if oracle_episode(t,labels,a,n):
+                starts.append(a);a+=stride
+            else:a+=1
+        candidates[n]=starts
+    # Spread selected examples through native time within each length, and
+    # distribute the finite count across all lengths that truly qualify.
+    counts=dict.fromkeys(candidates,0);remaining=min(cap,sum(map(len,candidates.values())))
+    while remaining:
+        for n,starts in candidates.items():
+            if remaining and counts[n]<len(starts):counts[n]+=1;remaining-=1
+    chosen=[]
+    for n,starts in candidates.items():
+        count=counts[n]
+        if count:
+            indices=([len(starts)//2] if count==1 else np.linspace(0,len(starts)-1,count,dtype=int))
+            chosen.extend([starts[i],n] for i in indices)
+    result=sorted(chosen)
+    if result:validate_episode_spans(dict(episodes=result,episode_selection=selection),len(t))
+    return result
+
+
+def choose_overlap_profile(pts_seconds,labels,cap,strides=OVERLAP_STRIDES):
+    """Use widest eligible stride fulfilling quota; otherwise maximize valid yield."""
+    if not strides or any(s not in OVERLAP_STRIDES for s in strides) or list(strides)!=sorted(set(strides),reverse=True):
+        raise ValueError('invalid descending native overlap stride policy')
+    best=([],None)
+    for stride in strides:
+        selection=dict(profile=OVERLAP_PROFILE,stride_frames=stride)
+        episodes=select_overlapping_episodes(pts_seconds,labels,selection,cap)
+        if len(episodes)>len(best[0]):best=(episodes,selection)
+        if len(episodes)==cap:return episodes,selection
+    return best
+
+
 class TimedWindows(Dataset):
     """Disjoint episode membership; longer episodes contribute contiguous 120-frame losses."""
     def __init__(self,records,split):
         self.windows = []
         for row,frames,t,labels in records:
             if row["split"]==split:
-                for start,length in row["episodes"]:
+                for start,length in (row["episodes"] if split=='train' else evaluation_episodes(row)):
                     end = start+length
                     for n in range(start,end,WINDOW):
                         stop = min(n+WINDOW,end)
