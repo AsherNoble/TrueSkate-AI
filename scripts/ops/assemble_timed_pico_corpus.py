@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from run_timed_pico_campaign import read_campaign
+from collect_timed_pico_capture import capture_plan
 from trueskate_ai.model1.timed_dataset import BUNDLE_SCHEMA, file_hash, load_bundle, query_grid
 from trueskate_ai.model1.timed_contacts import STEP_US
 from trueskate_ai.model1.timed_metrics import layouts, speed_band
@@ -32,9 +33,18 @@ def read(path):
 
 def registered(folder, entry, plan):
     admission = read(folder / "admission.json")
+    capture = read(folder / "capture.json")
+    original = Path(entry["plan"])
+    cadence = capture.get("frame_witness_source") == "game-display-cadence"
+    if capture.get("status") != "captured" or read(original) != plan:
+        raise ValueError(f"incomplete capture or changed registered source plan: {entry['id']}")
+    expected_plan = capture_plan(original,cadence=True) if cadence else plan
+    if cadence and expected_plan.get("timing_parent_sha256") == file_hash(original):
+        if file_hash(folder/"source-plan.json") != file_hash(original):
+            raise ValueError(f"compact timing source bytes differ for {entry['id']}")
     if (admission.get("schema") != "pico-timed-capture-admission-v1"
             or admission.get("status") != "admitted" or admission.get("id") != entry["id"]
-            or read(folder / "plan.json") != plan):
+            or read(folder / "plan.json") != expected_plan):
         raise ValueError(f"registration or source plan differs for {entry['id']}")
     labels = verify_export(folder)
     saved = folder / "admitted-bundle"
@@ -52,8 +62,39 @@ def registered(folder, entry, plan):
             or any(admission[k] != src[k] for k in ("video_sha256", "receipts_sha256", "clock_evidence_sha256"))
             or not np.array_equal(times, np.rint(np.asarray(read(folder / "native_pts.json"))*1e6))):
         raise ValueError(f"registered recording differs from its raw capture: {entry['id']}")
-    return dict(row=row, times=times, labels=labels, saved=saved, sequences=plan["sequences"],
+    return dict(row=row, times=times, labels=labels, saved=saved, sequences=expected_plan["sequences"],
                 bundle_digest=identity, hashes=hashes[entry["id"]])
+
+
+def check_source_split(seq, plan, entry, assignments):
+    """Preserve historical partition provenance but enforce the actual v1 partition.
+
+    Reviewed source libraries may repartition a historical train movie into
+    validation/test. Only all descendants' destination split establishes the
+    current leakage boundary; retain the original split untouched. Legacy
+    deck rows without an explicit destination split keep their former rule.
+    """
+    dest=plan["split"]
+    recursive="skateboard" in entry or bool(plan.get("reviewed_only"))
+    historical=seq.get("source_split")
+    if not isinstance(historical,str) or not historical.strip():
+        raise ValueError("missing historical human source split provenance")
+    if seq.get("split",None if recursive else historical)!=dest:
+        raise ValueError("human source destination split differs from its capture plan")
+    def identity(value):
+        return isinstance(value,str) and bool(value.strip())
+    family,video=seq.get("seed_family"),seq.get("video_sha256")
+    if not identity(family) or not identity(video):
+        raise ValueError("missing human source identity")
+    keys=[("family",family),("video",video)]
+    collection,recording=seq.get("source_collection"),seq.get("source_recording")
+    if identity(collection) and identity(recording):
+        keys.append(("recording",collection,recording))
+    elif recursive:
+        raise ValueError("missing recursive human collection and recording identity")
+    for key in keys:
+        if assignments.setdefault(key,dest)!=dest:
+            raise ValueError("human source family leaks across campaign splits")
 
 
 def collect(campaigns):
@@ -69,16 +110,7 @@ def collect(campaigns):
             plan = read(Path(entry["plan"]))
             for seq in plan["sequences"]:
                 if seq["origin"] == "human-derived":
-                    if seq.get("source_split") != plan["split"]:
-                        raise ValueError("original human recording belongs to another split")
-                    if not seq["seed_family"] or not seq["video_sha256"]:
-                        raise ValueError("missing human source identity")
-                    keys = [("family",seq["seed_family"]), ("video",seq["video_sha256"])]
-                    if seq.get("source_collection") and seq.get("source_recording"):
-                        keys.append((seq["source_collection"],seq["source_recording"]))
-                    for group in keys:
-                        if families.setdefault(group, plan["split"]) != plan["split"]:
-                            raise ValueError("human source family leaks across campaign splits")
+                    check_source_split(seq,plan,entry,families)
             status = state["recordings"].get(name, "pending capture")
             if status != "admitted":
                 pending[name] = status

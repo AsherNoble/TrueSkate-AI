@@ -35,6 +35,7 @@ def campaign(root, split, lengths):
         dict(sequence_id="random", origin="procedural",gesture_ids=[c["gesture_id"] for c in contacts[1:]])]
     plan = dict(split=split,sequences=sequences)
     write(folder/"plan.json",plan)
+    write(folder/"capture.json",dict(status="captured",split=split))
     raw = dict(kind="pico-usb-completion", admission="passed", park="Workshop", deck="deck",
                video_sha256=("1" if split=="train" else "2")*64, receipts_sha256="3"*64, clock_evidence_sha256="4"*64)
     labels = dict(schema=SCHEMA,timebase="native-video-us",source=raw,tracks_known=[True]*3,roles_known=[True,False],
@@ -145,3 +146,61 @@ def test_exact_length_quotas_include_all_available_conditions(monkeypatch):
     runs={s:dict(row=dict(split=s,park="Workshop",deck="1",episodes=[[120*i,120] for i in range(5)]))
           for s in ("train","validation","test")}
     assert corpus.choose(runs)=={s:[[0,120]] for s in runs}
+
+
+@pytest.mark.parametrize('leak',['none','family','video','recording','destination','missing-destination','missing-historical','missing-recording'])
+def test_recursive_historical_source_partition_can_differ_but_real_split_is_disjoint(tmp_path,monkeypatch,leak):
+    monkeypatch.setattr(corpus,'read_campaign',lambda m:corpus.read(m)['recordings'])
+    pairs=[]
+    for i,split in enumerate(('train','validation','test')):
+        root=tmp_path/split;root.mkdir()
+        seq=dict(origin='human-derived',source_split='train',split=split,
+                 seed_family=f'family-{i}',video_sha256=f'video-{i}',
+                 source_collection='one source library',source_recording=f'movie-{i}')
+        if split=='test':
+            if leak=='family':seq['seed_family']='family-0'
+            if leak=='video':seq['video_sha256']='video-0'
+            if leak=='recording':seq['source_recording']='movie-0'
+            if leak=='destination':seq['split']='train'
+            if leak=='missing-destination':del seq['split']
+            if leak=='missing-historical':del seq['source_split']
+            if leak=='missing-recording':del seq['source_recording']
+        write(root/'plan',dict(split=split,reviewed_only=True,sequences=[seq]))
+        manifest=root/'manifest';write(manifest,dict(recordings=[dict(id=split,plan=str(root/'plan'),skateboard=0)]))
+        write(root/'campaign.json',dict(manifest_sha256=file_hash(manifest),recordings={}))
+        pairs.append((manifest,root))
+    if leak=='none':
+        assert corpus.collect(pairs)==({},dict.fromkeys(('train','validation','test'),'pending capture'))
+        assert corpus.read(tmp_path/'test'/'plan')['sequences'][0]['source_split']=='train'
+    else:
+        with pytest.raises(ValueError,match='family leaks|destination split|historical human|collection and recording'):
+            corpus.collect(pairs)
+
+
+def test_registered_compact_capture_binds_exact_original_plan_bytes(tmp_path,monkeypatch):
+    from test_pico_training_schedule import parents
+    from trueskate_ai.collection import pico_training_schedule as sched
+    manifest,root=campaign(tmp_path/'cap','train',[120])
+    entry,=corpus.read(manifest)['recordings']
+    folder=root/entry['id']
+    source=tmp_path/'original.json'
+    original=sched.make_schedule(7,'train',parents(),human_percent=50,contact_profile='solo-board')
+    write(source,original)
+    entry['plan']=str(source)
+    original=corpus.read(source)
+    expected=corpus.capture_plan(source,cadence=True)
+    assert expected['duration_ms']==42000 and original['duration_ms']==52000
+    write(folder/'plan.json',expected)
+    (folder/'source-plan.json').write_bytes(source.read_bytes())
+    write(folder/'capture.json',dict(status='captured',frame_witness_source='game-display-cadence',split='train'))
+    monkeypatch.setattr(corpus,'verify_export',lambda folder:corpus.read(folder/'labels.json'))
+    checked=corpus.registered(folder,entry,original)
+    assert checked['sequences']==expected['sequences']==original['sequences']
+    (folder/'source-plan.json').write_bytes(source.read_bytes()+b'\n')
+    with pytest.raises(ValueError,match='compact timing source bytes differ'):
+        corpus.registered(folder,entry,original)
+    (folder/'source-plan.json').write_bytes(source.read_bytes())
+    tampered=dict(expected,timing_parent_sha256='replaced')
+    write(folder/'plan.json',tampered)
+    with pytest.raises(ValueError,match='registration or source plan differs'):
+        corpus.registered(folder,entry,original)
