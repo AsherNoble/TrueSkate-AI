@@ -641,6 +641,14 @@ def test_single_hold_phase_requires_unique_scoped_candidate_not_best_score():
     assert match['phase_components']==dict(assessed=2,contradicted=0,out_of_scope=1,survived=1)
     assert match['heldout_game_indices']==[]  # game hold alone is provisional
     assert match['offset_s']==pytest.approx(999)
+    # A prefetch hook sees every candidate range but cannot alter acceptance.
+    prepared=[];assessed=[]
+    def prefetch(components):prepared.extend(components)
+    def recheck(a,b):
+        assessed.append((a,b));return scope(a,b)
+    assert absolute_phase_match(pts,physical,bounds,delta,recheck,.0049,.0001,
+                                allow_single_hold=True,prepare_scope=prefetch)==match
+    assert prepared==assessed and len(prepared)==2
 
 
 def test_single_hold_independent_bookends_and_all_visible_marker_checks():

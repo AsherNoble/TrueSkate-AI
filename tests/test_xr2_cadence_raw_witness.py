@@ -304,3 +304,48 @@ def test_new_stock_alignment_profile_requires_authenticated_reentry_and_preserve
     # Removing the profile restores the historical alignment semantics exactly.
     save(tmp_path/cadence.MANIFEST,manifest)
     assert cadence.verify_stock(tmp_path,5000)==legacy
+
+
+@pytest.mark.parametrize('profile',[None,cadence.ABSOLUTE_BOOKENDS_PROFILE])
+def test_lazy_scope_decodes_exact_original_pixels_and_preserves_complete_witness(tmp_path,monkeypatch,profile):
+    recording(tmp_path,dispatch=OPENING+45)
+    manifest=cadence.load(tmp_path/cadence.MANIFEST)
+    if profile:
+        uid=manifest['recording_uuid']
+        events=[json.loads(r) for r in (tmp_path/'events.jsonl').read_text().splitlines()]
+        events[1]['host_s']=events[1]['reply_end_host_s']+.001
+        events[1:1]=[dict(event='opening-helper-ready',host_s=HOST+.1,recording_uuid=uid),
+                     dict(event='game-reentry-begin',host_s=HOST+.2,recording_uuid=uid),
+                     dict(event='game-activation-settled',host_s=HOST+.3),
+                     dict(event='game-reentry-foreground',host_s=HOST+.35,recording_uuid=uid)]
+        log(tmp_path/'events.jsonl',events)
+        save(tmp_path/cadence.MANIFEST,dict(manifest,alignment_profile=profile))
+    eager=cadence.verify_stock(tmp_path,5000)
+    _,pts,small,grids=cadence.read_cadence_movie(tmp_path,5000)
+    monkeypatch.setenv('TRUESKATE_LAZY_SCOPE_GRIDS','1')
+    assert cadence.verify_stock(tmp_path,5000)==eager
+    _,lazy_pts,lazy_small,deferred=cadence.read_cadence_movie(tmp_path,5000)
+    assert np.array_equal(lazy_pts,pts) and np.array_equal(lazy_small,small)
+    mask=np.zeros(len(pts),dtype=bool);mask[[0,11,65]]=True
+    assert not deferred.cache
+    deferred.prefetch([2,11,64])
+    assert np.array_equal(deferred[mask],grids[mask])
+    assert set(deferred.cache)=={0,2,11,64,65}
+    deferred.verify_unchanged()
+    (tmp_path/'native_pts.json').write_text(json.dumps(pts.tolist())+'\n')
+    with pytest.raises(ValueError,match='source changed'):
+        deferred.verify_unchanged()
+
+
+def test_lazy_scope_rejects_changed_decoded_timestamp(tmp_path,monkeypatch):
+    from trueskate_ai.collection import native_video
+    recording(tmp_path)
+    monkeypatch.setenv('TRUESKATE_LAZY_SCOPE_GRIDS','1')
+    _,_,_,deferred=cadence.read_cadence_movie(tmp_path,5000)
+    original=native_video.native_frames
+    def mismatched(path):
+        for i,(t,f) in enumerate(original(path)):
+            yield (t+.01 if i==4 else t),f
+    monkeypatch.setattr(native_video,'native_frames',mismatched)
+    with pytest.raises(ValueError,match='decoded PTS differs'):
+        deferred.prefetch([8])

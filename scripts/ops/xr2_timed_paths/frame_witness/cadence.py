@@ -105,10 +105,16 @@ def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
     from trueskate_ai.collection.native_video import make_swscale_reformatter
     small,grids=[],[]
     layout,full_gray=make_swscale_reformatter(),make_swscale_reformatter()
+    lazy=os.environ.get('TRUESKATE_LAZY_SCOPE_GRIDS')=='1'
     xy=None
     def observe(frame):
         nonlocal xy
         small.append(layout(frame,width=207,height=448,format='gray',interpolation='AREA').to_ndarray())
+        if lazy:
+            # Screenshot grids are only needed for the exact authenticated
+            # screenshot-request windows of actual possible phases. The
+            # primary decoder still checks every frame/PTS and marker/layout.
+            return
         gray=full_gray(frame,format='gray').to_ndarray()
         if xy is None:
             h,w=gray.shape
@@ -117,8 +123,64 @@ def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
         sums=gray[xy].reshape(32,4,20,4).sum(axis=(1,3))
         grids.append(((sums+8)//16).astype(np.uint8).ravel())
     native,(pts,_,opening,closing,_)=fit_bookends(folder,max_time_us,observe_frame=observe)
-    result=native,pts,np.stack(small),np.stack(grids)
+    result=native,pts,np.stack(small),DeferredScopeGrids(folder,pts) if lazy else np.stack(grids)
     return (*result,(opening,closing)) if include_bookends else result
+
+
+class DeferredScopeGrids:
+    """Exact selected grayscale grids from a sequential decode, not keyframe seeking.
+
+    The primary native decode already verified every frame timestamp/count.
+    Re-decode only the prefix through the union of potential screenshot
+    windows, applying the original full-gray transform to the selected frames.
+    A newly requested index is decoded from the beginning if absent. No weaker
+    pixel conversion, interpolation, guessed PTS or distributed-frame choice.
+    """
+    def __init__(self,folder,pts):
+        self.folder=Path(folder)
+        self.pts=np.asarray(pts,float).copy()
+        self.cache={}
+        self.video_hash=load(self.folder/'export.json')['sha256']
+        self.pts_hash=digest(self.folder/'native_pts.json')
+
+    def prefetch(self,indices):
+        from contextlib import closing
+        from trueskate_ai.collection.native_video import native_frames,make_swscale_reformatter
+        missing=set(map(int,indices))-self.cache.keys()
+        if not missing:return
+        if min(missing)<0 or max(missing)>=len(self.pts):
+            raise ValueError('screenshot grid index exceeds verified native frame clock')
+        gray=make_swscale_reformatter()
+        xy=None;last=max(missing)
+        with closing(native_frames(self.folder/'native.mp4')) as frames:
+            for i,(t,frame) in enumerate(frames):
+                if i>=len(self.pts) or abs(t-self.pts[i])>.51e-6:
+                    raise ValueError('original decoded PTS differs from saved clock')
+                if i in missing:
+                    image=gray(frame,format='gray').to_ndarray()
+                    if xy is None:
+                        h,w=image.shape
+                        xy=np.ix_((h*(.18+.70*(np.arange(128)+.5)/128)).astype(int),
+                                  (w*(.08+.84*(np.arange(80)+.5)/80)).astype(int))
+                    sums=image[xy].reshape(32,4,20,4).sum(axis=(1,3))
+                    self.cache[i]=((sums+8)//16).astype(np.uint8).ravel()
+                if i==last:break
+        if not missing<=self.cache.keys():
+            raise ValueError('native decode ended before authenticated screenshot window')
+
+    def __getitem__(self,mask):
+        mask=np.asarray(mask)
+        if mask.shape!=self.pts.shape or mask.dtype!=bool:
+            raise ValueError('expected native-frame screenshot selection mask')
+        indices=np.flatnonzero(mask)
+        self.prefetch(indices)
+        return np.stack([self.cache[int(i)] for i in indices]) if len(indices) else np.empty((0,640),np.uint8)
+
+    def verify_unchanged(self):
+        if (digest(self.folder/'native.mp4')!=self.video_hash or
+                digest(self.folder/'native_pts.json')!=self.pts_hash or
+                load(self.folder/'native_pts.json')!=self.pts.tolist()):
+            raise ValueError('native screenshot grid source changed during phase verification')
 
 
 def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
@@ -211,9 +273,22 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
                 # No edge safe for contradiction; retain the possible phase.
                 return 0,-1
             raise
+    prepare=None
+    if isinstance(grids,DeferredScopeGrids):
+        def prepare(components):
+            # First enumerate all possible authenticated screenshot masks.
+            # Do not use any provisional outcome to accept/exclude a phase;
+            # the exact same scope is independently evaluated below using
+            # original native pixels for the union of those masks.
+            cache.collect_only=True
+            try:
+                for lo,hi in components:scope(lo,hi)
+            finally:
+                cache.collect_only=False
+            grids.prefetch(cache.pending_indices)
     result=absolute_phase_match(pts,phys,hold_bounds,scenery_differences(small),scope,
                                budget-trace_error,trace_error,eligible_holds=eligible,allow_equal_pair=allow_equal_pair,
-                               allow_single_hold=allow_single_hold)
+                               allow_single_hold=allow_single_hold,prepare_scope=prepare)
     cache.verify_unchanged()
     return dict(result,layout_evidence='authenticated-stock-reentry-anchor-bracket' if stock else
                 'authenticated-coast-anchor-bracket')
@@ -360,6 +435,7 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
                 presentation_bound_s=error/1000,first_frame=first,last_frame=last))
     if not regions:
         raise ValueError('no supported continuous native gameplay interval')
+    if isinstance(grids,DeferredScopeGrids):grids.verify_unchanged()
     longest=max(r['last_frame']-r['first_frame']+1 for r in regions)
     return dict(native,helper_marker_fit=native['marker_fit'],marker_fit=model,method=SOURCE,
                 match=match,matched_frames=b-a+1-len(excluded),game_frames=[lo,hi],regions=regions,

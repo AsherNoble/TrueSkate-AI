@@ -38,6 +38,9 @@ class CandidateScopeCache:
         self.grids=grids
         self.files={}
         self.distances={}
+        self.shot_cells={}
+        self.collect_only=False
+        self.pending_indices=set()
         self.clock=None
         self.coast_verified=False
 
@@ -52,12 +55,28 @@ class CandidateScopeCache:
     def shot_seen(self,path,expected_sha,host_times,begin,end):
         self.watch(path)
         key=(path,expected_sha,begin,end)
+        mask=(host_times[:,1]>=begin-.020)&(host_times[:,0]<=end)
+        if hasattr(self.grids,'prefetch'):
+            if key not in self.shot_cells:
+                self.shot_cells[key]=_shot_cells(path,expected_sha,begin,end)
+            if not np.any(mask):
+                raise ValueError('authenticated game screenshot was not seen in the same native recording')
+            if self.collect_only:
+                # This prepass only determines requested native indices. Its
+                # provisional scope result is discarded; it never qualifies
+                # a candidate without a subsequent actual pixel comparison.
+                self.pending_indices.update(map(int,np.flatnonzero(mask)))
+                return
+            selected=self.grids[mask]
+            if np.min(np.abs(selected.astype(float)-self.shot_cells[key]).mean(axis=1))>4:
+                raise ValueError('authenticated game screenshot was not seen in the same native recording')
+            return
         if key not in self.distances:
             cells=_shot_cells(path,expected_sha,begin,end)
             # Each row uses the same subtraction, abs and mean as _shot_seen.
             # The original selected-row reduction is a subset of these rows.
             self.distances[key]=np.abs(self.grids.astype(float)-cells).mean(axis=1)
-        selected=self.distances[key][(host_times[:,1]>=begin-.020)&(host_times[:,0]<=end)]
+        selected=self.distances[key][mask]
         if not len(selected) or np.min(selected)>4:
             raise ValueError('authenticated game screenshot was not seen in the same native recording')
 

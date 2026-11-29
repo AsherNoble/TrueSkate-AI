@@ -184,7 +184,7 @@ def irregular_anchor_pattern(anchors):
             len(times)>=3 and len(set(np.diff(times)))>=2)
 
 
-def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,trace_error,*,eligible_holds=None,allow_equal_pair=False,allow_single_hold=False):
+def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,trace_error,*,eligible_holds=None,allow_equal_pair=False,allow_single_hold=False,prepare_scope=None):
     """Find a unique absolute clock phase even when the movie skips fresh frames.
 
     Each exact moving hold supplies a closed interval of feasible clock offsets.
@@ -260,11 +260,14 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
                 groups[-1][2].append(pair)
     def rows(group):
         return [dict(native_frame=k,game_index=j,refreshes=int(gs[j])) for _,_,k,j,_,_ in group]
+    # The optional caller may prefetch original pixels for the union of every
+    # candidate screenshot interval. It cannot remove or alter a candidate.
+    candidates=[(lo,hi,group) for lo,hi,group in groups
+                if equal_pair is not None or single_hold or irregular_anchor_pattern(rows(group))]
+    if prepare_scope is not None:prepare_scope([(lo,hi) for lo,hi,_ in candidates])
     survivors=[]
     assessed=contradicted=out_of_scope=0
-    for lo,hi,group in groups:
-        if equal_pair is None and not single_hold and not irregular_anchor_pattern(rows(group)):
-            continue
+    for lo,hi,group in candidates:
         assessed+=1
         # scope must account for the ENTIRE feasible component, not a chosen
         # midpoint. It returns a conservative dispatch interval, or None only
