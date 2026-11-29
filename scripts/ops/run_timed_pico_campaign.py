@@ -325,6 +325,7 @@ def run(args):
             raise ValueError('bounded smoke replacement requires explicit recursive quotas')
         save(ledger,state)
     smoke_records=state.setdefault('incomplete_smoke',{}) if smoke_cap else {}
+    post_reanalyses=state.get('post_smoke_reanalyses',{})
     deferred=[]
     requested_clips=getattr(args,'clips_per_recording',None)
     clips_per_recording=state.get('clips_per_recording',requested_clips or 3)
@@ -357,6 +358,15 @@ def run(args):
         smoke=not smoke_passed
         key = (entry['park'], entry['skateboard']) if 'skateboard' in entry else None
         remaining = quota_targets[key] - progress[key] if key else None
+        post_saved=post_reanalyses.get(rid)
+        if post_saved:
+            from reanalyze_withheld_pico_capture import validate_post_reanalysis
+            if not smoke_passed or not key:raise ValueError('post-smoke reanalysis outside established quota campaign')
+            validate_post_reanalysis(args.out,rid,post_saved)
+            if remaining==0 and not (folder/'admission.json').exists():
+                state['recordings'][rid]='post-smoke reanalysis; quality evidence only (quota filled)'
+                save(ledger,state)
+                continue
         if rid in composite_ids:
             # Reserve the already registered long-first composite before any
             # older deferred rows can consume this cell's remaining quota.
@@ -371,7 +381,8 @@ def run(args):
         def reserve_pending():
             # The first smoke never reaches this branch. Reserve all possible
             # later clips, not just the three historically distinct lengths.
-            reserved=min(clips_per_recording,remaining-sum(row['reserved_clips'] for row in pending))
+            row_cap=post_saved['max_eligible_clips'] if post_saved else clips_per_recording
+            reserved=min(row_cap,remaining-sum(row['reserved_clips'] for row in pending))
             if reserved<=0:
                 raise RuntimeError('existing captures exceed the unadmitted quota reservation')
             result=dict(id=rid,park=key[0],skateboard=key[1],reserved_clips=reserved)
@@ -471,7 +482,10 @@ def run(args):
             if selected_only:options['selected_only_pack']=True
             if frame_transform:options['frame_transform']=frame_transform
             if key:
-                options['remaining']=remaining
+                options['remaining']=min(remaining,post_saved['max_eligible_clips']) if post_saved else remaining
+            if post_saved:
+                options.pop('repeat_short_windows',None)
+                if post_saved['eligibility_profile']=='repeat-short-v1':options['repeat_short_windows']=True
             try:
                 admission=register(folder,entry,smoke=smoke,**options)
             except InsufficientSmokeCoverage:

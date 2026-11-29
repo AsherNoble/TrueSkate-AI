@@ -96,7 +96,12 @@ def finalize(root,audit):
         return receipt
     if current_ledger not in (before_ledger,after_ledger):
         raise ValueError('campaign ledger changed during prepared reanalysis')
-    check_unadmitted(root,load(ledger))
+    current_state=load(ledger)
+    if receipt.get('scope')=='post-smoke-withheld':
+        if (current_state['recordings'].get(receipt['id'])=='admitted' or
+                any((folder/name).exists() for name in ('admission.json','admitted-bundle'))):
+            raise ValueError('post-smoke reanalysis cannot replace a registered target')
+    else:check_unadmitted(root,current_state)
     current=snapshot(folder)
     for name in MUTABLE:
         if current[name] not in (old[name],new[name]):
@@ -176,7 +181,7 @@ def qualify_candidate(raw,root,old_proof,profile,remaining,clip_cap,repeat_short
 
 
 def supported_profiles():
-    return (cadence.ABSOLUTE_PROFILE,cadence.ABSOLUTE_EQUAL_PAIR_PROFILE,
+    return (cadence.ABSOLUTE_PROFILE,cadence.ABSOLUTE_EQUAL_PAIR_PROFILE,cadence.ABSOLUTE_BOOKENDS_PROFILE,
             cadence.BIDIRECTIONAL_PROFILE,EXISTING_PROFILE)
 
 
