@@ -90,13 +90,16 @@ def main():
             raise ValueError("clock anchors require timed signed-helper playback without a recorder")
         expected_plan=anchors()
     elif args.qualification:
-        from xr2_timed_paths import contact_order, overlap_motion, reviewed_motion
+        from xr2_timed_paths import contact_order, overlap_motion, reviewed_motion, receiver_speed_tiers
         from xr2_timed_paths.schedule import qualification
         if args.path_mode != "timed" or not args.helper:
             raise ValueError("three-contact qualification requires the signed helper and timed mode")
         plans = {contact_order.PHASE: contact_order.build, reviewed_motion.PHASE: reviewed_motion.build}
         phase = plan.get("phase")
-        expected_plan = (overlap_motion.build(phase) if phase in (overlap_motion.PAIRS, overlap_motion.TRIPLES,
+        if phase in receiver_speed_tiers.PHASES and report_step_us!=receiver_speed_tiers.STEP:
+            raise ValueError('receiver speed tier requires explicit 5 ms physical cadence')
+        expected_plan = (receiver_speed_tiers.build(phase) if phase in receiver_speed_tiers.PHASES else
+                         overlap_motion.build(phase) if phase in (overlap_motion.PAIRS, overlap_motion.TRIPLES,
                                                                   overlap_motion.JOIN, overlap_motion.ZOOM)
                          else plans.get(phase, qualification)())
     elif args.path_mode:
