@@ -651,7 +651,8 @@ def _run_capture(args, rsd, event, resources):
         from xr2_timed_paths.frame_witness import cadence, stock_capture
         if not args.park_reference.is_file():
             raise ValueError('stock display cadence needs its verified park prelude reference')
-        qualification=cadence.qualify_diagnostic(prior_cadence,park=args.park,reference=args.park_reference)
+        qualification=cadence.qualify_diagnostic(prior_cadence,park=args.park,reference=args.park_reference,
+                                                   cache_dir=getattr(args,'display_cadence_cache',None))
         if plan.get('timing_parent_sha256')==file_hash(args.plan):
             shutil.copyfile(args.plan,out/'source-plan.json')
     if args.pause_file.exists():
@@ -934,6 +935,8 @@ def main():
                         help='tap Start Broadcast once on the verified selected XR2 Frame Witness sheet')
     parser.add_argument('--operator-wait',type=operator_wait_seconds,default=90,help='seconds to wait for broadcast consent (1–1800)')
     parser.add_argument('--replaykit-qualification',type=Path,help='raw completed separate same-device moving ReplayKit diagnostic')
+    parser.add_argument('--display-cadence-cache',type=Path,
+                        help='trusted local positive prior diagnostic cache; never caches current recording admission')
     parser.add_argument('--display-cadence-qualification',type=Path,
                         help='independently verified rolling-reentry recording for stock native display timing')
     parser.add_argument('--marker-helper',help='signed Metal timeline helper for same-recording bookends')

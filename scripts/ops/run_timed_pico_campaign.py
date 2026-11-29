@@ -311,7 +311,10 @@ def run(args):
         if args.rsd: command.extend(('--rsd',*args.rsd))
         if args.touch_anchors: command.append('--touch-anchors')
         if args.frame_witnesses: command.append('--frame-witnesses')
-        if prior: command.extend(('--display-cadence-qualification',str(prior.resolve())))
+        if prior:
+            command.extend(('--display-cadence-qualification',str(prior.resolve())))
+            if getattr(args,'display_cadence_cache',None):
+                command.extend(('--display-cadence-cache',str(args.display_cadence_cache.resolve())))
         if getattr(args,'replaykit_config',None):
             command.extend(('--replaykit-config',str(args.replaykit_config),
                             '--replaykit-qualification',str(args.replaykit_qualification),
@@ -362,6 +365,8 @@ def main():
                    help='tap Start Broadcast once on the verified selected XR2 Frame Witness sheet')
     p.add_argument('--operator-wait',default=90,type=operator_wait_seconds,help='seconds to wait for broadcast consent (1–1800)')
     p.add_argument('--replaykit-qualification',type=Path,help='raw prior moving ReplayKit diagnostic')
+    p.add_argument('--display-cadence-cache',type=Path,
+                   help='trusted local positive prior diagnostic cache directory')
     p.add_argument('--display-cadence-qualification',type=Path,
                    help='verified rolling-reentry recording and compact stock native display timing')
     p.add_argument('--cleanup-python')

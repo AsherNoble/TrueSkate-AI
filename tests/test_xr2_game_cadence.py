@@ -232,3 +232,81 @@ def test_raw_diagnostic_scope_rejects_altered_or_invisible_screenshot(tmp_path,a
     (tmp_path/'game-coast-opening.png').write_bytes(b'tampered')
     with pytest.raises(ValueError,match='screenshot content'):
         module.game_frame_bounds(tmp_path,run,uid,pts,grids,model,coast_anchors=anchors)
+
+
+def test_opt_in_prior_diagnostic_cache_rehashes_raw_scene_code_and_positive_result(tmp_path,monkeypatch):
+    from hashlib import sha256
+    uid=uuid4()
+    folder=tmp_path/'raw'
+    folder.mkdir()
+    reference=tmp_path/'reference.png'
+    reference.write_bytes(b'independent reference')
+    (folder/'before-dispatch.png').write_bytes(b'guarded push scenery')
+    (folder/'recording.json').write_text(json.dumps(dict(uuid=str(uid))))
+    intent=dict(gesture={'name':'push','transport':'wda_perform_trick_gestures'},recording_uuid=str(uid),
+                scene={'park':{'park':'Skatepark: Inbound',
+                               'reference_sha256':sha256(reference.read_bytes()).hexdigest(),
+                               'screenshot_sha256':sha256(b'guarded push scenery').hexdigest()}})
+    (folder/'push-intent.json').write_text(json.dumps(intent))
+    (folder/'push-response.json').write_text(json.dumps(dict(recording_uuid=str(uid),acknowledged=True)))
+    (folder/'marker-bookends.json').write_text(json.dumps(dict(phone_log='signed-phone.jsonl')))
+    for name in ('export.json','native.mp4','native_pts.json','phone-clock.jsonl','signed-phone.jsonl',
+                 'game-coast.json','game-coast-opening.png','game-coast-closing.png'):
+        (folder/name).write_bytes(name.encode())
+    trace=folder/'switch-instruments'
+    trace.mkdir()
+    for name in ('display.ktrace','status.json','graphics-codes.json','timebase.json','timebase-after.json'):
+        (trace/name).write_bytes(name.encode())
+    calls=[]
+    code=['v1']
+    monkeypatch.setattr(cadence,'_diagnostic_code_identity',lambda:dict(code=code[0]))
+    monkeypatch.setattr('collect_pico_gestures.verify_workshop',lambda *a,**k:calls.append('scene'))
+    def measure(path):
+        calls.append('raw measure')
+        return dict(recording_uuid=str(uid),match={'anchors':[1,2]},matched_frames=500,
+                    display_evidence_sha256={'display.ktrace':sha256((trace/'display.ktrace').read_bytes()).hexdigest()})
+    monkeypatch.setattr(cadence,'measure',measure)
+    cache=tmp_path/'cache'
+    kwargs=dict(park='Skatepark: Inbound',reference=reference,cache_dir=cache)
+    first=cadence.qualify_diagnostic(folder,**kwargs)
+    assert calls==['scene','raw measure']
+    assert cadence.qualify_diagnostic(folder,**kwargs)==first
+    assert calls==['scene','raw measure','scene']
+    # The raw consumed phone and trace files cannot be altered under a hit.
+    (folder/'signed-phone.jsonl').write_text('changed input')
+    assert cadence.qualify_diagnostic(folder,**kwargs)==first
+    assert calls.count('raw measure')==2
+    code[0]='v2'
+    cadence.qualify_diagnostic(folder,**kwargs)
+    assert calls.count('raw measure')==3
+    path,=cache.glob('*.json')
+    corrupt=json.loads(path.read_text())
+    corrupt['result']['hitches']=100000
+    path.write_text(json.dumps(corrupt))
+    assert cadence.qualify_diagnostic(folder,**kwargs)==first
+    assert calls.count('raw measure')==4
+    # Wrong park/reference never consult or recompute a purported positive.
+    with pytest.raises(ValueError,match='guarded park'):
+        cadence.qualify_diagnostic(folder,**(kwargs|dict(park='SLS 2016 Newark')))
+    reference.write_bytes(b'wrong reference')
+    with pytest.raises(ValueError,match='guarded park'):
+        cadence.qualify_diagnostic(folder,**kwargs)
+    reference.write_bytes(b'independent reference')
+    (folder/'before-dispatch.png').write_bytes(b'tampered screenshot')
+    with pytest.raises(ValueError,match='guarded park'):
+        cadence.qualify_diagnostic(folder,**kwargs)
+    assert calls.count('raw measure')==4
+
+
+def test_untrusted_prior_diagnostic_cache_path_cannot_supply_a_receipt(tmp_path,monkeypatch):
+    folder=tmp_path/'diagnostic'
+    folder.mkdir()
+    scene=dict(park='Skatepark: Inbound')
+    monkeypatch.setattr(cadence,'_diagnostic_scene',lambda *a:(uuid4(),scene))
+    reference=tmp_path/'reference.png'
+    reference.touch()
+    cache=tmp_path/'cache'
+    cache.mkdir()
+    cache.chmod(0o777)
+    with pytest.raises(ValueError,match='trusted local'):
+        cadence.qualify_diagnostic(folder,park=scene['park'],reference=reference,cache_dir=cache)

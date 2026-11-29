@@ -1,6 +1,12 @@
 """Rebuild a bounded stock-game clock from moving pixels and physical display repeats."""
 from pathlib import Path
 from uuid import UUID
+import hashlib
+import json
+import os
+import stat
+import sys
+import tempfile
 
 import cv2
 import numpy as np
@@ -215,21 +221,140 @@ def check_prelude(folder,uid,*,park=None,reference_sha256=None):
     return shot
 
 
-def qualify_diagnostic(folder,*,park=None,reference=None):
-    folder=Path(folder)
-    # Check raw scene evidence first, before the more expensive cadence decode.
+def _diagnostic_scene(folder,park,reference):
     uid=UUID(load(folder/'recording.json')['uuid'])
     check_prelude(folder,uid,park=park,reference_sha256=digest(reference) if reference is not None else None)
     scene=load(folder/'push-intent.json')['scene']['park']
     if reference is not None:
         from collect_pico_gestures import verify_workshop
         verify_workshop(folder/'before-dispatch.png',reference,closed_door=canonical_park(scene['park'])=='Workshop')
+    return uid,scene
+
+
+def _diagnostic_result(folder,uid,scene):
     result=measure(folder)
     if UUID(result['recording_uuid'])!=uid:
         raise ValueError('moving diagnostic recording identity changed')
     return dict(recording_uuid=result['recording_uuid'],hitches=len(result['match']['anchors']),
                 matched_frames=result['matched_frames'],display_sha256=result['display_evidence_sha256']['display.ktrace'],
                 park=canonical_park(scene['park']),reference_sha256=scene.get('reference_sha256'))
+
+
+def _cache_digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+
+
+def _diagnostic_code_identity():
+    # Hash the actual staged code, not a repository SHA that may not exist on
+    # the rig. Include all local decoder/clock/scene functions used by measure.
+    import av
+    import PIL
+    import collect_pico_gestures
+    import record_pico_kickflips
+    from . import cadence_pixels,display_events
+    from .. import acquisition_clock,clock_envelope,game_witness,workshop_bookends
+    from ..replaykit import game_scope
+    from trueskate_ai.collection import native_video,gameplay_filter,skateboards
+    modules=(sys.modules[__name__],cadence_pixels,display_events,acquisition_clock,clock_envelope,
+             game_witness,workshop_bookends,game_scope,collect_pico_gestures,record_pico_kickflips,
+             native_video,gameplay_filter,skateboards)
+    return dict(sources={m.__name__:digest(Path(m.__file__)) for m in modules},
+                python=sys.version,opencv=cv2.__version__,numpy=np.__version__,pillow=PIL.__version__,
+                pyav=av.__version__,av_libraries={name:list(version) for name,version in av.library_versions.items()})
+
+
+def _diagnostic_material(folder,reference,scene):
+    # All files consumed by the diagnostic's measure() and acknowledged push.
+    # The phone log is named by the verified bookend manifest.
+    marker=load(folder/'marker-bookends.json')
+    log_name=marker.get('phone_log','phone.jsonl')
+    if not log_name or Path(log_name).name!=log_name:
+        raise ValueError('invalid diagnostic phone-log path')
+    names={'recording.json','export.json','native.mp4','native_pts.json','marker-bookends.json',
+           'push-intent.json','push-response.json','before-dispatch.png','phone-clock.jsonl',log_name}
+    names.update('switch-instruments/'+name for name in
+                 ('display.ktrace','status.json','graphics-codes.json','timebase.json','timebase-after.json'))
+    if (folder/'game-coast.json').is_file():
+        names.update(('game-coast.json','game-coast-opening.png','game-coast-closing.png'))
+    else:
+        names.update(('events.jsonl','scene.json'))
+    raw={}
+    for name in sorted(names):
+        path=(folder/name).resolve()
+        if not path.is_relative_to(folder.resolve()) or not path.is_file():
+            raise ValueError('missing or external diagnostic input: '+name)
+        raw[name]=digest(path)
+    return dict(folder=str(folder.resolve()),park=canonical_park(scene['park']),
+                reference_path=str(reference.resolve()),reference_sha256=digest(reference),
+                raw_sha256=raw,code=_diagnostic_code_identity())
+
+
+def _cached_result_valid(row,material,uid):
+    result=row.get('result')
+    if (row.get('schema')!='xr2-prior-cadence-cache-v1' or row.get('material')!=material
+            or not isinstance(result,dict) or row.get('result_sha256')!=_cache_digest(result)):
+        return False
+    try:
+        return (UUID(result['recording_uuid'])==uid and result['park']==material['park']
+                and result['reference_sha256']==material['reference_sha256']
+                and result['display_sha256']==material['raw_sha256']['switch-instruments/display.ktrace']
+                and type(result['hitches']) is int and result['hitches']>=2
+                and type(result['matched_frames']) is int and result['matched_frames']>=4)
+    except (KeyError,ValueError,TypeError,AttributeError):
+        return False
+
+
+def qualify_diagnostic(folder,*,park=None,reference=None,cache_dir=None):
+    """Recheck a prior moving diagnostic, optionally reuse only its unchanged positive proof.
+
+    The explicitly chosen cache directory is trusted local operator state, not
+    a portable training-admission receipt. It never caches current stock data.
+    """
+    folder=Path(folder).resolve()
+    uid,scene=_diagnostic_scene(folder,park,reference)
+    if cache_dir is None:
+        return _diagnostic_result(folder,uid,scene)
+    if reference is None or park is None:
+        raise ValueError('diagnostic cache requires explicit park and reference')
+    reference=Path(reference).resolve()
+    cache_dir=Path(cache_dir)
+    cache_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
+    directory=cache_dir.lstat()
+    if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid!=os.geteuid()
+            or directory.st_mode&0o022):
+        raise ValueError('prior diagnostic cache requires a trusted local owner-only-write directory')
+    material=_diagnostic_material(folder,reference,scene)
+    key=_cache_digest([material['folder'],material['park'],material['reference_path']])
+    path=cache_dir/(key+'.json')
+    if path.exists() or path.is_symlink():
+        state=path.lstat()
+        if (not stat.S_ISREG(state.st_mode) or state.st_uid!=os.geteuid() or state.st_mode&0o022):
+            raise ValueError('untrusted prior diagnostic cache file')
+        try:
+            saved=load(path)
+            if _cached_result_valid(saved,material,uid):
+                return saved['result']
+        except (ValueError,TypeError,AttributeError):
+            pass  # Corrupt/incompatible cache is never a positive receipt.
+    result=_diagnostic_result(folder,uid,scene)
+    # A changing input may not become a cached positive qualification.
+    if _diagnostic_material(folder,reference,scene)!=material:
+        raise ValueError('diagnostic evidence changed during raw qualification')
+    record=dict(schema='xr2-prior-cadence-cache-v1',material=material,result=result,
+                result_sha256=_cache_digest(result))
+    if not _cached_result_valid(record,material,uid):
+        raise ValueError('moving diagnostic did not yield a reusable positive result')
+    with tempfile.NamedTemporaryFile(mode='w',dir=cache_dir,delete=False) as stream:
+        staging=Path(stream.name)
+        try:
+            json.dump(record,stream,allow_nan=False)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+            staging.replace(path)
+        finally:
+            staging.unlink(missing_ok=True)
+    return result
 
 
 def verify_stock(folder,max_time_us):
