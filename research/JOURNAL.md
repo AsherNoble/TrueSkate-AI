@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-30 — Pilot reached 27 admissions; physical fallback qualification underway (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** continued independently registered 2 ms pilot capture, validated the stock clock v3 proof, and demonstrated a 50 ms reset press returning to the exact original Inbound reference.
+- **Result** 27/50 actual clips: slots 00/01/02/03 have 9/9/8/1. The separate 5 ms fallback has three neutral trials reporting 323/323 completions and six direct contact-layout passes; actual stock qualification is pending.
+- **Decision** retain all 27 immutable admissions and original scene/timing checks. Finish independent 5 ms stock qualification before using it for new data. No Model 1 training or spend yet.
+
 ## 2026-11-30 — Inbound actual composite smoke and five-park qualification passed (M1-RECURSIVE-PILOT-20261129)
 
 - **Ran** independently registered the first-cell captures 08013 validation, 08016 test and 05000 train, and completed each park’s own display-clock qualification.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** compiled a sparse timed-path protocol, compared four UIKit touch-event logs, then recorded five matched Workshop pairs through the regular player.
 - **Result** XR2 matched 1,620/1,620 timed positions. Each 78 ms flick reached the phone as 39 positions over 77.840–77.991 ms. Timed landed 5/5 upright, all HUD HARD FLIP. Legacy landed 4/5 upright, two HUD KICKFLIPs.
 - **Decision** use timed playback for calibrated execution and hand transfer. Preserve landed legacy controls, isolate the flick, and keep training collection paused pending versioned admission. Original rig firmware restored and checked. [Study](experiments/TIMED-PICO-PATHS-20261127.md)
-
-## 2026-11-27 — The Mac clips source paths before they reach XR2 (PATH-SAMPLING-20261127)
-
-- **Ran** reconstructed archived Pico submissions, checked two earlier operator-audited clips, swept 1,000 placements of the 60 Hz grid and compared alternative encoders offline.
-- **Result** the measured 78 ms reference flick retained 64.1% of its travel and reached XR2 as 66 ms. In two Workshop schedules, preserving timestamped vertices at 2 ms reduced contacts with same-time position error over 2% from 62/99 to 5/99. All stored endpoints and bends were represented.
-- **Decision** implement versioned timed paths, verify delivery with the XR2 touch logger, then compare matched Workshop landings. Keep old execution labels and the video clock correction independent. [Study and plan](experiments/PATH-SAMPLING-20261127.md)
