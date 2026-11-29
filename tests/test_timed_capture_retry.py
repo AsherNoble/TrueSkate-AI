@@ -1,0 +1,132 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import subprocess
+import sys
+import uuid
+
+import pytest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+import collect_timed_pico_capture as capture
+import fixed_scene_selector
+import recover_timed_capture_retry as recovery
+import run_timed_pico_campaign as campaign
+
+PARK='Skatepark: Inbound'
+
+
+def test_clean_failed_capture_requires_known_owned_export(tmp_path,monkeypatch):
+    folder=tmp_path/'failed'; folder.mkdir()
+    profile=tmp_path/'profile'; profile.write_text('profile')
+    qualification=tmp_path/'qualified'; qualification.write_text('qualified')
+    monkeypatch.setattr(recovery,'profile_digest',lambda _: 'known-profile')
+    monkeypatch.setattr(recovery,'verify_selection',lambda *args:dict(profile_sha256='known-profile',qualification_sha256=capture.file_hash(qualification)))
+    for name in ('before.png','park-reference.png'):
+        (folder/name).write_text(name)
+    capture.save(folder/'scene.json',dict(park=dict(park=PARK,screenshot_sha256=capture.file_hash(folder/'before.png'),reference_sha256=capture.file_hash(folder/'park-reference.png'))))
+    events=[dict(event='stopped',error='failed')]
+    def log():
+        (folder/'events.jsonl').write_text(''.join(json.dumps(e)+'\n' for e in events))
+    log()
+    def evidence():
+        return recovery.failed_capture_evidence(folder,PARK,0,profile,qualification)
+    assert evidence()['recording_uuid'] is None  # never started
+    capture.save(folder/'start-intent.json',{})
+    with pytest.raises(FileNotFoundError):
+        evidence()  # ambiguous start; live idle alone must not rescue it
+    uid=str(uuid.uuid4()).upper()
+    capture.save(folder/'recording.json',dict(uuid=uid))
+    (folder/'native.mp4').write_bytes(b'kept recording')
+    capture.save(folder/'export.json',dict(uuid=uid,bytes=14,sha256=capture.file_hash(folder/'native.mp4')))
+    capture.save(folder/'attachments-before.json',dict(remaining_uuids=[]))
+    capture.save(folder/'cleanup.json',dict(remaining_uuids=[uid]))
+    capture.save(folder/'native-clock.json',{})
+    capture.save(folder/'native_pts.json',[])
+    with pytest.raises(ValueError,match='cleanup not proven'):
+        evidence()
+    capture.save(folder/'cleanup.json',dict(remaining_uuids=[]))
+    events.insert(0,dict(event='verified-export',uuid=uid)); log()
+    assert evidence()['recording_uuid']==uid
+    (folder/'native.mp4').write_bytes(b'other contents')
+    with pytest.raises(ValueError,match='cleanup not proven'):
+        evidence()
+
+
+def test_failed_campaign_smoke_and_cap_survive_resume(tmp_path,monkeypatch):
+    out=tmp_path/'campaign'; out.mkdir()
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=0,clips=9)]))
+    rows=[dict(id=f'r{i}',park=PARK,skateboard=0,plan=f'{i}.json',park_reference='park.png') for i in range(6)]
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:None)
+    monkeypatch.setattr(campaign,'export_pending',lambda *a:True)
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    attempted=[]; recovered=[]; admitted=[]
+    def execute(cmd,check):
+        if 'recover_timed_capture_retry.py' in cmd[1]:
+            folder=Path(cmd[cmd.index('--folder')+1]); recovered.append(folder.name)
+            proof=folder/'retry-recovery'; proof.mkdir()
+            capture.save(proof/'proof.json',dict(status='clean-failed-capture'))
+            return
+        folder=Path(cmd[cmd.index('--out')+1]); folder.mkdir(); attempted.append(folder.name)
+        if folder.name!='r1':
+            raise subprocess.CalledProcessError(1,cmd)
+        capture.save(folder/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(campaign.subprocess,'run',execute)
+    def register(folder,entry,*,smoke,remaining):
+        admitted.append((entry['id'],smoke))
+        return dict(status='admitted',episodes=[1,2,3])
+    monkeypatch.setattr(campaign,'register',register)
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=10,admission_only=False,
+        retry_clean_faults=2,receiver=['local'],phone_ip='phone',port='serial',tunnel_python='device-python',
+        selector_profile='profile',selector_qualification='report',selector_state='state',rig_owner='owner',
+        rsd=None,touch_anchors=False,frame_witnesses=False,marker_helper=None,
+        runner=None,cleanup_python=None,attachment_directory=None)
+    campaign.run(args)
+    assert attempted==['r0','r1','r2','r3']
+    assert recovered==['r0','r2','r3'] and admitted==[('r1',True)]
+    state=capture.load(out/'campaign.json')
+    assert state['quota_progress'][0]['clips']==3
+    assert state['capture_failures']['r0']['status']=='permanently withheld'
+    assert not (out/'r0'/'capture.json').exists()
+    # Restarting the finite process cannot bypass the consecutive fault cap.
+    campaign.run(args)
+    assert attempted==['r0','r1','r2','r3']
+    assert admitted==[('r1',True),('r1',True)]
+
+
+def test_retry_recovery_fresh_idle_and_exact_scene_before_state_restore(tmp_path,monkeypatch):
+    out=tmp_path/'recovery'; out.mkdir()
+    folder=tmp_path/'failed'; folder.mkdir()
+    lease=tmp_path/'lease'; lease.write_text('owner')
+    state=tmp_path/'state'
+    before=dict(schema='xr2-fixed-state-v1',profile_sha256='profile',ready=False,park=PARK,skateboard=0)
+    capture.save(state,before)
+    args=SimpleNamespace(out=out,phone_ip='phone',rig_owner='owner',pause_file=tmp_path/'PAUSE',
+        selector_profile='profile',selector_state=state,park=PARK,skateboard=0)
+    monkeypatch.setattr(recovery,'LEASE',lease)
+    monkeypatch.setattr(recovery,'profile_digest',lambda _:'profile')
+    monkeypatch.setattr(recovery,'board_probe',lambda *a:None)
+    monkeypatch.setattr(recovery,'verify_gameplay',lambda *a:True)
+    checks={'active':None,'attachments':[],'scene':False}
+    def http(url,*a,**kw):
+        vals={'locked':False,'video':checks['active'],'activeAppInfo':{'bundleId':recovery.GAME},'screenshot':'cG5n'}
+        return dict(value=vals[url.rsplit('/',1)[-1]])
+    monkeypatch.setattr(recovery,'http',http)
+    def validate(*args,**kw):
+        if not checks['scene']:
+            raise ValueError('not exact')
+        return dict(park=PARK,slot=0)
+    monkeypatch.setattr(recovery,'validate_scene',validate)
+    service=lambda *a:dict(remaining_uuids=checks['attachments'])
+    checks['active']={'uuid':'other'}
+    with pytest.raises(ValueError,match='idle'):
+        recovery.prove_and_restore(args,folder,service,{})
+    checks['active']=None; checks['attachments']=['other']
+    with pytest.raises(ValueError,match='attachments not empty'):
+        recovery.prove_and_restore(args,folder,service,{})
+    checks['attachments']=[]; checks['scene']=True
+    assert capture.load(state)==before
+    assert recovery.prove_and_restore(args,folder,service,{})['status']=='clean-failed-capture'
+    assert capture.load(state)==dict(before,ready=True)

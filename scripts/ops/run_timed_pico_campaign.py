@@ -210,6 +210,16 @@ def run(args):
     quota_targets = quotas(load(args.manifest).get('quotas', []))
     progress = dict.fromkeys(quota_targets, 0)
     count=0
+    consecutive_faults=0
+    requested_retry_limit=getattr(args,'retry_clean_faults',0)
+    retry_limit=state.get('retry_clean_faults',requested_retry_limit)
+    if requested_retry_limit and requested_retry_limit!=retry_limit:
+        raise ValueError('cannot alter an established consecutive fault cap on resume')
+    if retry_limit:
+        state['retry_clean_faults']=retry_limit
+        save(ledger,state)
+    failures=state.setdefault('capture_failures',{}) if retry_limit or 'capture_failures' in state else {}
+    smoke_passed=False
     last_capture=None
     receivers=getattr(args,'receiver',None)
     pending_limit=getattr(args,'pending_exports',0)
@@ -224,7 +234,7 @@ def run(args):
     for index,entry in enumerate(rows):
         rid=entry['id']
         folder=args.out/rid
-        smoke=index==0
+        smoke=not smoke_passed
         key = (entry['park'], entry['skateboard']) if 'skateboard' in entry else None
         remaining = quota_targets[key] - progress[key] if key else None
         if pending and key!=(pending[0]['park'],pending[0]['skateboard']):
@@ -244,6 +254,17 @@ def run(args):
             state['recordings'][rid]='awaiting ordered independent admission'
             save(ledger,state)
             return True
+        if rid in failures:
+            # A recovered failed row is permanently non-admitted. Do not
+            # re-actuate it, even when resuming with a larger attempt budget.
+            proof=folder/'retry-recovery'/'proof.json'
+            if (folder/'capture.json').exists() or not proof.is_file() or file_hash(proof)!=failures[rid]['proof_sha256']:
+                raise RuntimeError(f'{rid} failed-capture recovery proof differs')
+            consecutive_faults+=1
+            last_capture=None
+            if retry_limit and consecutive_faults>=retry_limit:
+                return
+            continue
         if key and remaining == 0:
             if folder.exists():
                 raise RuntimeError('unexpected capture after quota was filled')
@@ -251,10 +272,11 @@ def run(args):
             save(ledger,state)
             continue
         def admit_capture():
-            nonlocal last_capture
+            nonlocal last_capture, smoke_passed, consecutive_faults
             if load(folder/'capture.json').get('status')!='captured':
                 raise ValueError('acquisition did not finish successfully')
             last_capture=folder
+            consecutive_faults=0
             if pending_limit and pending:
                 # Do not let later exports consume an earlier pending capture's
                 # reserved capacity. Register in manifest order on resume.
@@ -272,6 +294,11 @@ def run(args):
                 return bool(ready is False and (receivers or pending_limit) and not smoke)
             admission=register(folder,entry,smoke=smoke,remaining=remaining) if key else register(folder,entry,smoke=smoke)
             state['recordings'][rid]=admission['status']
+            if smoke:
+                smoke_passed=(admission['status']=='admitted')
+                if not smoke_passed:
+                    save(ledger,state)
+                    return False
             if key and admission['status']=='admitted':
                 progress[key] += len(admission['episodes'])
                 state['quota_progress'] = [dict(park=p,skateboard=b,clips=n) for (p,b),n in progress.items()]
@@ -282,8 +309,39 @@ def run(args):
                 if smoke or key:
                     return
             continue
+        def recover_clean_fault():
+            nonlocal consecutive_faults,last_capture
+            if (not retry_limit or not key or args.admission_only or (args.out/'PAUSE').exists()
+                    or time.monotonic()+65>deadline):
+                return False
+            if not all((args.selector_profile,args.selector_qualification,args.selector_state,args.rig_owner)):
+                return False
+            command=[sys.executable,str(HERE/'recover_timed_capture_retry.py'),
+                     '--folder',str(folder),'--park',entry['park'],'--skateboard',str(entry['skateboard']),
+                     '--selector-profile',str(args.selector_profile),'--selector-qualification',str(args.selector_qualification),
+                     '--selector-state',str(args.selector_state),'--rig-owner',args.rig_owner,
+                     '--pause-file',str(args.out/'PAUSE'),'--phone-ip',args.phone_ip,'--port',args.port,
+                     '--tunnel-python',args.tunnel_python]
+            if args.rsd: command.extend(('--rsd',*args.rsd))
+            if args.runner: command.extend(('--runner',args.runner))
+            if args.cleanup_python: command.extend(('--cleanup-python',args.cleanup_python))
+            if args.attachment_directory: command.extend(('--attachment-directory',args.attachment_directory))
+            subprocess.run(command,check=True)
+            proof=folder/'retry-recovery'/'proof.json'
+            if load(proof)['status']!='clean-failed-capture':
+                raise RuntimeError('missing positive clean failed-capture proof')
+            failures[rid]=dict(status='permanently withheld',proof_sha256=file_hash(proof))
+            state['recordings'][rid]='failed capture; recovered clean; permanently withheld'
+            save(ledger,state)
+            consecutive_faults+=1
+            last_capture=None  # the next capture performs the full qualified route
+            return True
         if folder.exists():
-            raise RuntimeError(f'{rid} has partial capture evidence; recover exact UUID before continuing')
+            if not recover_clean_fault():
+                raise RuntimeError(f'{rid} has partial capture evidence; recover exact UUID before continuing')
+            if consecutive_faults>=retry_limit:
+                return
+            continue
         if args.admission_only or count>=args.max_captures or time.monotonic()+65>deadline or (args.out/'PAUSE').exists():
             return
         if pending and (len(pending)>=pending_limit or sum(row['reserved_clips'] for row in pending)>=remaining):
@@ -325,8 +383,15 @@ def run(args):
         if args.runner: command.extend(('--runner',args.runner))
         if args.cleanup_python: command.extend(('--cleanup-python',args.cleanup_python))
         if args.attachment_directory: command.extend(('--attachment-directory',args.attachment_directory))
-        subprocess.run(command,check=True)
         count+=1
+        try:
+            subprocess.run(command,check=True)
+        except subprocess.CalledProcessError:
+            if not folder.is_dir() or not recover_clean_fault():
+                raise
+            if consecutive_faults>=retry_limit:
+                return
+            continue
         state['recordings'][rid]='awaiting independent timing evidence and execution labels'
         save(ledger,state)
         # Optional autonomous export uses exactly the ordinary independent
@@ -351,6 +416,8 @@ def main():
     p.add_argument('--receiver', action='append', type=Path, help='auto-export independent labels from this calibrated receiver (repeatable)')
     p.add_argument('--pending-exports',type=int,choices=range(1,5),default=0,metavar='1..4',
                    help='after admitted smoke, reserve bounded same-condition captures for an external CPU worker; never count pending clips')
+    p.add_argument('--retry-clean-faults',type=int,choices=(2,3),default=0,
+                   help='stop after this many consecutive failed acquisitions; retry only with fresh clean recorder/board/scene proof')
     p.add_argument('--admission-only',action='store_true',help='offline; never opens a connection')
     p.add_argument('--phone-ip')
     p.add_argument('--port')
