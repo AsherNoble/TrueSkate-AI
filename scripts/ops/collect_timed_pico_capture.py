@@ -1078,6 +1078,8 @@ def _run_capture(args, rsd, event, resources):
         save(out/MANIFEST,dict(schema=SCHEMA,run=marks.run,recording_uuid=recording['uuid'],
                                stream=broadcast_start['stream'],moving_diagnostic=qualification))
         metadata['frame_witness_source'] = SOURCE
+    step=sched.timed.physical_step(plan,require_version=True)
+    if step!=sched.timed.STEP_US:metadata['report_step_us']=step
     return dict(status='captured',split=plan['split'],video=video,**metadata,
                 touch_anchors=args.touch_anchors,frame_witnesses=want_witnesses,
                 trajectory_version=plan['trajectory_version'],training_admission='pending-independent-clock')
