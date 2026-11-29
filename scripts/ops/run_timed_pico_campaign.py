@@ -793,7 +793,16 @@ def run(args):
             qualified_profile(args.selector_profile, args.selector_qualification)
             command.extend(('--selector-profile',str(args.selector_profile),'--selector-qualification',str(args.selector_qualification),'--selector-state',str(args.selector_state),'--rig-owner',args.rig_owner))
             command.extend(('--skateboard',str(entry['skateboard'])))
-            if last_capture is not None:
+            recovered_preflight=[r for r in state.get('preflight_retry_recoveries',[]) if r['id']==rid]
+            if recovered_preflight:
+                from recover_connection_only_preflight import validate_record
+                recovered=recovered_preflight[-1]
+                if (validate_record(args.out,recovered)['status']!='committed'
+                        or recovered['source_plan_sha256']!=file_hash(Path(entry['plan']))):
+                    raise ValueError('connection-only retry source or archived evidence changed')
+                # Network failure happened before all motion. Re-establish
+                # the exact deterministic full park and board selection.
+            elif last_capture is not None:
                 command.extend(('--previous-selection',str(last_capture)))
         elif entry.get('deck'):
             command.extend(('--deck',entry['deck'],'--deck-reference',entry['deck_reference']))
