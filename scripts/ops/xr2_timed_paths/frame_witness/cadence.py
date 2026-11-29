@@ -102,6 +102,32 @@ def read_cadence_movie(folder,max_time_us):
     return native,pts,np.stack(small),np.stack(grids)
 
 
+def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
+    """Prefer the historical settled reference, with one authenticated fallback.
+
+    A foreground re-entry toast may temporarily cover the settled toolbar.
+    When it yields zero candidate alignments, use the same recording's
+    pre-dispatch screenshot from the acknowledged reference-guarded push.
+    Multiple choices remain ambiguous; they never trigger a fallback.
+    Original motion, layout and distinct-duration requirements are unchanged.
+    """
+    differences=scenery_differences(small)
+    def against(path):
+        reference=cv2.imread(str(path),cv2.IMREAD_GRAYSCALE)
+        if reference is None:
+            raise ValueError('missing authenticated game layout reference')
+        reference=cv2.resize(reference,(207,448),interpolation=cv2.INTER_AREA)
+        return associate(pts,phys,holds,differences,lambda i:layout_matches(small[i],reference))
+    try:
+        return against(shot)
+    except ValueError as exc:
+        if (stock or shot.name!='game-coast-opening.png'
+                or str(exc)!='expected one distinctive moving-game display alignment, observed 0'):
+            raise
+        return against(check_prelude(folder,uid))
+
+
+
 def measure(folder,max_time_us=5000,*,stock=False):
     folder=Path(folder)
     uid=UUID(load(folder/'recording.json')['uuid'])
@@ -122,11 +148,7 @@ def measure(folder,max_time_us=5000,*,stock=False):
     native,pts,small,grids=read_cadence_movie(folder,max_time_us)
     windows=load(folder/'marker-bookends.json')['windows']
     phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
-    reference=cv2.imread(str(shot),cv2.IMREAD_GRAYSCALE)
-    if reference is None:
-        raise ValueError('missing authenticated game layout reference')
-    reference=cv2.resize(reference,(207,448),interpolation=cv2.INTER_AREA)
-    match=associate(pts,phys,holds,scenery_differences(small),lambda i:layout_matches(small[i],reference))
+    match=associate_layout(folder,uid,shot,pts,phys,holds,small,stock=stock)
     error=max(match['max_difference_ms'],match['opposite_anchor_ms'])+trace_error*1000
     if error*1000>max_time_us:
         raise ValueError('independent stock game presentation timing exceeded budget')

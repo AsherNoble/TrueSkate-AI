@@ -95,3 +95,50 @@ def test_new_park_diagnostic_is_bound_to_its_own_settled_reference(tmp_path,monk
     reference.write_bytes(b'different reference')
     with pytest.raises(ValueError,match='guarded park'):
         cadence.qualify_diagnostic(tmp_path,park='Skatepark: Inbound',reference=reference)
+
+
+def test_game_coast_banner_can_use_authenticated_same_recording_pre_dispatch_layout(tmp_path,monkeypatch):
+    import cv2
+    from hashlib import sha256
+    uid=uuid4()
+    rng=np.random.default_rng(20261129)
+    stable=rng.integers(0,256,size=(448,207),dtype=np.uint8)
+    covered=stable.copy()
+    covered[:60,:]=24
+    shot=tmp_path/'game-coast-opening.png'
+    before=tmp_path/'before-dispatch.png'
+    cv2.imwrite(str(shot),covered)
+    cv2.imwrite(str(before),stable)
+    intent=dict(gesture={'name':'push','transport':'wda_perform_trick_gestures'},recording_uuid=str(uid),
+                scene={'park':{'park':'Skatepark: Inbound','screenshot_sha256':sha256(before.read_bytes()).hexdigest()}})
+    (tmp_path/'push-intent.json').write_text(json.dumps(intent))
+    (tmp_path/'push-response.json').write_text(json.dumps(dict(recording_uuid=str(uid),acknowledged=True)))
+    native,game,motion=series()
+    frames=np.repeat(stable[None,:,:],len(native),axis=0)
+    monkeypatch.setattr(cadence,'scenery_differences',lambda _:motion)
+    assert not cadence.layout_matches(stable,covered)
+    assert cadence.layout_matches(stable,stable)
+    result=cadence.associate_layout(tmp_path,uid,shot,native,game,[34,52],frames)
+    assert result['shift']==12 and [r['refreshes'] for r in result['anchors']]==[3,6]
+    # An altered screenshot cannot support the fallback.
+    cv2.imwrite(str(before),covered)
+    with pytest.raises(ValueError,match='warm-up'):
+        cadence.associate_layout(tmp_path,uid,shot,native,game,[34,52],frames)
+
+
+def test_successful_or_ambiguous_historical_layout_never_tries_another_reference(tmp_path,monkeypatch):
+    import cv2
+    rng=np.random.default_rng(1)
+    stable=rng.integers(0,256,size=(448,207),dtype=np.uint8)
+    shot=tmp_path/'game-coast-opening.png'
+    cv2.imwrite(str(shot),stable)
+    native,game,motion=series()
+    frames=np.repeat(stable[None,:,:],len(native),axis=0)
+    monkeypatch.setattr(cadence,'scenery_differences',lambda _:motion)
+    monkeypatch.setattr(cadence,'check_prelude',lambda *a,**k:pytest.fail('unexpected alternate layout'))
+    assert cadence.associate_layout(tmp_path,uuid4(),shot,native,game,[34,52],frames)==associate(
+        native,game,[34,52],motion,lambda _:True)
+    monkeypatch.setattr(cadence,'associate',lambda *a,**k:(_ for _ in ()).throw(
+        ValueError('expected one distinctive moving-game display alignment, observed 2')))
+    with pytest.raises(ValueError,match='observed 2'):
+        cadence.associate_layout(tmp_path,uuid4(),shot,native,game,[34,52],frames)
