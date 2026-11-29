@@ -119,7 +119,7 @@ def recording(folder, *, dispatch=OPENING+2):
                                            windows=lifecycle_windows(folder/'phone.jsonl',RUN)))
     t_shot = HOST+ticks[dispatch]/60
     park = dict(park='Workshop',screenshot_sha256=cadence.digest(folder/'before-dispatch.png'))
-    save(folder/'scene.json',dict(before_dispatch=dict(park=park)))
+    save(folder/'scene.json',dict(park={'park':'Workshop','reference_sha256':'b'*64},before_dispatch=dict(park=park)))
     log(folder/'events.jsonl',[
         dict(event='start-confirmed',host_s=HOST,uuid=uid),
         dict(event='dispatch-scene',verified=True,request_start_host_s=t_shot-.002,reply_end_host_s=t_shot+.002,
@@ -134,7 +134,7 @@ def recording(folder, *, dispatch=OPENING+2):
     save(folder/'capture.json',dict(status='captured',touch_anchors=True,frame_witness_source=cadence.SOURCE))
     save(folder/cadence.MANIFEST,dict(schema=cadence.SCHEMA,recording_uuid=uid,run=RUN,moving_diagnostic=dict(
         recording_uuid=str(uuid4()),hitches=2,matched_frames=16,display_sha256='a'*64)))
-    prelude_park=dict(park='Workshop',screenshot_sha256=cadence.digest(prelude/'before-dispatch.png'))
+    prelude_park=dict(park='Workshop',reference_sha256='b'*64,screenshot_sha256=cadence.digest(prelude/'before-dispatch.png'))
     save(prelude/'push-intent.json',dict(recording_uuid=uid,scene=dict(park=prelude_park),
                                        gesture=dict(name='push',transport='wda_perform_trick_gestures')))
     save(prelude/'push-response.json',dict(recording_uuid=uid,acknowledged=True))
@@ -161,7 +161,7 @@ def test_rolling_hitches_and_later_dispatch_have_separate_verified_hud_images(tm
 
     original=prelude.read_bytes()
     prelude.write_bytes(training.read_bytes())
-    with pytest.raises(ValueError,match='guarded Workshop warm-up'):
+    with pytest.raises(ValueError,match='guarded park warm-up'):
         cadence.verify_stock(tmp_path,5000)
     prelude.write_bytes(original)
     training.write_bytes(original)
@@ -174,7 +174,7 @@ def independent_touch_fixture(folder,monkeypatch):
     plan,ledger = ledger_fixture()
     save(folder/'plan.json',plan)
     save(folder/'receipts.json',ledger)
-    save(folder/'scene.json',dict(cadence.load(folder/'scene.json'),park={'park':'Workshop'},deck={'id':'example'}))
+    save(folder/'scene.json',dict(cadence.load(folder/'scene.json'),park={'park':'Workshop','reference_sha256':'b'*64},deck={'id':'example'}))
     receiver = folder/'receiver'
     receiver.mkdir()
     clock_files = ('phone-clock.jsonl','clock-preflight.json','clock-preflight.bin','clock-postflight.json','clock-postflight.bin')
@@ -193,7 +193,7 @@ def independent_touch_fixture(folder,monkeypatch):
     monkeypatch.setattr(direct_touch_clock,'score_stock_brackets',lambda _:dict(board_origin_s=1.,
         phone_sample_origin_s=PHONE+1.0002,slope=1.,supported_board_s=[.8,1.3],worst_absolute_ms=.02,
         anchor_residuals_ms=[0.,.02]))
-    monkeypatch.setattr(export,'receiver_capabilities',lambda *args,direct:{(0,):dict(ok=True,max_speed={'0':20},
+    monkeypatch.setattr(export,'receiver_capabilities',lambda *args,direct,expected_report_step_us:{(0,):dict(ok=True,max_speed={'0':20},
         time_us=[-300,300],position_error=.0002,direct_motion={'0':dict(max_speed=20.,worst_residual_us=50)})})
     return receiver
 

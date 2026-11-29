@@ -198,7 +198,7 @@ def test_export_binding_retry_and_recompute(tmp_path,monkeypatch,with_extra_rece
     monkeypatch.setattr(export,'phone_exchanges',lambda *a:[])
     monkeypatch.setattr(export,'fit',lambda *a: Clock())
     motion={'0':dict(max_speed=20.,worst_residual_us=90)}
-    def capabilities(*args,direct=False):
+    def capabilities(*args,direct=False,expected_report_step_us=None):
         profile=dict(ok=True,max_speed={'0':20},time_us=[-300,300],position_error=.0002)
         if direct:
             profile['direct_motion']=motion

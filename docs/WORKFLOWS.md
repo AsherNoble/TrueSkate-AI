@@ -435,6 +435,23 @@ Start the bounded transaction with a fresh instance of the GUI launcher in the t
 
 The timed player needs the tested Pico firmware. After installing it, wait for XR2 to identify the Pico USB accessory and check eight advancing board-clock replies on the same boot before the neutral-report test. Finish the booking by restoring and verifying the saved firmware. The campaign command itself operates the recorder and player.
 
+The standard physical cadence is 2 ms. An offline-only fallback for a USB host
+stall is a distinct timed firmware build with
+`-DPICO_STREAM_REPORT_STEP_US=5000`. This requires its own receiver
+qualifications and same-boot anchors; do not use the existing 2 ms receiver
+references. To make a separate, explicitly tagged plan without changing
+authored paths, sequence identities or source splits:
+
+```bash
+PYTHONPATH=src:scripts/ops python scripts/ops/retime_physical_plan.py \
+  --plan "$ORIGINAL_PLAN" --out "$NEW_PLAN" --report-step-us 5000
+```
+
+Plans that cannot fit the 5 ms physical grid or packet window are rejected,
+not thinned. The Model 1 query period remains 2 ms; labels use completed USB
+report coordinates and estimated phone sample times. Until this profile
+passes fresh receiver and stock-game measurements, use 2 ms.
+
 After capture, set `CAMPAIGN_OUT` to the original campaign directory, `CAMPAIGN_MANIFEST` to its input manifest and `EVIDENCE_ROOT` to the directory containing the four signed-helper receiver runs. Rebuild the timed labels from the first recording and register its episodes offline.
 
 ```bash

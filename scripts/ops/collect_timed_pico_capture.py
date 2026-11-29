@@ -71,10 +71,11 @@ def cadence_options(args):
 
 
 def verify_plan(plan):
+    step = sched.timed.physical_step(plan, require_version=True)
+    sched.timed.verify_retimed_source(plan)
     profile = plan.get('timing_profile')
     duration_ms = sched.COMPACT_DURATION_MS if profile == sched.COMPACT_PROFILE else sched.DURATION_MS
     if (profile not in (None, sched.COMPACT_PROFILE) or plan.get('schema') != sched.SCHEMA
-            or plan.get('trajectory_version') != sched.timed.VERSION
             or plan.get('board_phase_us') != sched.BOARD_PHASE_US
             or plan.get('duration_ms') != duration_ms or plan['split'] not in ('train','validation','test')):
         raise ValueError('unsupported timed native capture manifest')
@@ -118,7 +119,9 @@ def verify_plan(plan):
     if Counter(used) != Counter(training.keys()):
         raise ValueError('unaccounted for training contacts')
     sched.check_contact_profile(paths, plan.get('contact_profile', 'all'))
-    sched.preflight(paths, plan['duration_ms'])
+    if plan.get('preflight', {}).get('receipt_step_us', step) != step:
+        raise ValueError('plan preflight cadence disagrees with physical profile')
+    sched.preflight(paths, plan['duration_ms'], report_step_us=step)
     return sched.forecast_windows(paths, duration_ms)
 
 
@@ -603,6 +606,7 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
         try:
             result = play(ForegroundPort(port,unsafe),trajectory='timed',timed_gestures=plan['gestures'],
                 timed_duration_ms=plan['duration_ms'],board_phase_us=plan['board_phase_us'],expected_boot=expected_boot,
+                report_step_us=sched.timed.physical_step(plan, require_version=True),
                 on_timed_origin=witness_worker[1] if witness_worker else None,
                 after_disarm=confirmed_disarm if after_disarm else None,
                 evidence_path=args.out/'receipts.json')
@@ -725,7 +729,7 @@ def _run_capture(args, rsd, event, resources):
     if args.touch_anchors:
         from xr2_timed_paths import touch_anchors
         from xr2_timed_paths.clock_envelope import usb_exchanges
-        boot = touch_anchors.capture(args,rsd,'before',session_id=session)
+        boot = touch_anchors.capture(args,rsd,'before',session_id=session, report_step_us=sched.timed.physical_step(plan))
     board_probe(args,'preflight')
     if boot is not None:
         usb_exchanges([out/'clock-preflight.json'],expected_boot=boot)
@@ -878,7 +882,7 @@ def _run_capture(args, rsd, event, resources):
                 if recording and boot is not None and sys.exc_info()[1] is None:
                     if http(phone+'/wda/video',timeout=3)['value'] is not None:
                         raise RuntimeError('stock recorder still active before closing touch anchors')
-                    touch_anchors.capture(args,rsd,'after',expected_boot=boot,session_id=session)
+                    touch_anchors.capture(args,rsd,'after',expected_boot=boot,session_id=session, report_step_us=sched.timed.physical_step(plan))
                     clocks = [folder/f'clock-{stage}.json' for folder in (out/'anchors-before',out,out/'anchors-after')
                               for stage in ('preflight','postflight')]
                     usb_exchanges(clocks,expected_boot=boot)

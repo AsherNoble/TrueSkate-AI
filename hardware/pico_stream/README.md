@@ -91,6 +91,16 @@ Watchdog, underrun, source freshness, completion timeout, and the 2 ms grid plus
 candidate still requires receiver and real USB-load testing; it does not make
 active-state USB host stalls safe.
 
+An **offline-tested, not hardware-qualified** timed-only fallback build uses
+`-DPICO_STREAM_REPORT_STEP_US=5000`: wire version 3, 5 ms active report
+cadence and unchanged 500 µs lateness cap, freshness, watchdog and receipt
+checks. Version 2 timed commands and legacy motion are rejected by this build;
+version 3 commands are rejected by the default 2 ms image. Select fallback
+only explicitly via a newly retimed manifest, never by changing a capture
+threshold. The helper qualification and same-boot touch anchors must use the
+same 5 ms renderer. Model 1 still queries every 2 ms from the actual completed
+report timestamps; it does not invent unexecuted positions.
+
 Delivery keeps 2 ms minimum spacing from an actual submission. A bounded
 32 µs timer check before the next timed action reduces cumulative scheduling
 error. A missed action still faults at the configured lateness cap. Actual

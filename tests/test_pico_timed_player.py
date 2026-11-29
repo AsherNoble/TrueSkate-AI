@@ -286,3 +286,52 @@ def test_opt_in_neutral_omission_preserves_shipping_player_and_label_checks(
         assert result['timed_receipt_check']['expected']>500
     finally:
         port.close()
+
+@pytest.fixture(scope='module')
+def runtime5ms(tmp_path_factory):
+    root = Path(__file__).resolve().parents[1]
+    binary = tmp_path_factory.mktemp('pico5ms')/'runtime'
+    subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-pedantic',
+                    '-DPICO_STREAM_REPORT_STEP_US=5000','-DPICO_STREAM_OMIT_NEUTRAL_REPEATS=1',
+                    '-DPICO_STREAM_DISTINCT_INACTIVE_IDS=1','-I',str(root/'tests/fixtures/pico_usb_stubs'),
+                    '-I',str(root),str(root/'tests/fixtures/pico_policy_loop.cpp'),'-o',str(binary)],check=True)
+    return binary
+
+
+@pytest.mark.parametrize('step, binary, ok', [(5000,'runtime5ms',True),
+    (2000,'runtime5ms',False),(5000,'policy_loop_binary',False)])
+def test_5ms_explicit_profile_through_real_runtime(request, monkeypatch, tmp_path, step, binary, ok):
+    from trueskate_ai.control import pico_timed_path as timed
+    from xr2_timed_paths.export_game_labels import source_contacts
+    script = Path(__file__).resolve().parents[1]/'scripts/ops/play_pico_kickflip.py'
+    spec = importlib.util.spec_from_file_location('pico5ms_player',script)
+    player=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(player)
+    port=SimulatedPort(request.getfixturevalue(binary))
+    try:
+        monkeypatch.setattr(player,'time',port)
+        monkeypatch.setattr(player,'os',port)
+        path=tmp_path/'receipts.json'
+        if ok:
+            played=player.run(port,trajectory='timed',phase_ms=4,report_step_us=step,
+                              board_phase_us=942,evidence_path=path)
+            assert played['status']=='passed'
+            assert played['timed_receipt_check']['matched']
+            saved=json.loads(path.read_text())
+            assert len(saved['raw_lifts'])==6
+            plan={'gestures':[dict(g,gesture_id=i+1) for i,g in enumerate(saved['authored_gestures'])],
+                  'report_step_us':step,'trajectory_version':timed.trajectory_version(step)}
+            actual=source_contacts(saved,plan)
+            assert len(actual)==6
+            assert all((b[0]-a[0])%5000==0 for c in actual for a,b in zip(c['path'],c['path'][1:]))
+            assert all(w['report_step_us']==step for w in saved['scheduled_windows'])
+            with pytest.raises(ValueError,match='receipt verification'):
+                source_contacts(saved,dict(plan,report_step_us=2000,trajectory_version=timed.VERSION))
+        else:
+            with pytest.raises(ValueError):
+                player.run(port,trajectory='timed',phase_ms=4,report_step_us=step,evidence_path=path)
+            saved=json.loads(path.read_text())
+            assert not saved['raw_lifts']
+            assert not any(c[0] for row in saved['execution_receipts'] if row['kind']=='Submission' for c in row['state'])
+    finally:
+        port.close()

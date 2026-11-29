@@ -3,6 +3,7 @@
 // actions to the 2ms board grid (ceiling, recorded by host), drains receipts, and
 // supplies protected-control validation. States use zero-order hold, not curves.
 #pragma once
+#include "report_profile.h"
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -12,7 +13,6 @@
 namespace pico_stream {
 constexpr std::size_t kContacts = 3, kQueueCapacity = 32, kEventCapacity = 128;
 constexpr std::size_t kTimedQueueCapacity = 128; // at most 256 ms at full density
-constexpr std::uint64_t kStepUs = 2000;
 constexpr std::uint8_t kReportId = 1;
 struct Contact { bool down = false; std::uint16_t x = 0, y = 0; };
 using State = std::array<Contact, kContacts>;

@@ -19,10 +19,10 @@ inline int32_t floor_slot(int32_t us) {
     return us / period - (us % period < 0);
 }
 inline int32_t first_pin(const TimedSegment& s) {
-    return floor_slot(s.t0_us + ((s.flags & 4) ? 1000 : 0));
+    return floor_slot(s.t0_us + ((s.flags & 4) ? int32_t(kStepUs/2) : 0));
 }
 inline int32_t final_pin(const TimedSegment& s) {
-    return (s.flags & 8) ? floor_slot(s.t1_us + 1000) - 1 : floor_slot(s.t1_us);
+    return (s.flags & 8) ? floor_slot(s.t1_us + int32_t(kStepUs/2)) - 1 : floor_slot(s.t1_us);
 }
 
 inline uint16_t timed_coordinate(uint16_t start, uint16_t end, uint32_t elapsed, uint32_t duration) {
@@ -49,7 +49,7 @@ inline bool joins(const TimedSegment& a, const TimedSegment& b) {
 inline Contact timed_position(const TimedSegment& s, int32_t slot, int32_t lo, int32_t hi) {
     if (slot == lo) return {true,s.x0,s.y0};
     if (slot == hi) return {true,s.x1,s.y1};
-    const auto elapsed = uint32_t(int64_t(slot) * int32_t(kStepUs) + 1000 - s.t0_us);
+    const auto elapsed = uint32_t(int64_t(slot) * int32_t(kStepUs) + int32_t(kStepUs/2) - s.t0_us);
     const auto duration = uint32_t(int64_t(s.t1_us) - s.t0_us);
     return {true,timed_coordinate(s.x0,s.x1,elapsed,duration),
                  timed_coordinate(s.y0,s.y1,elapsed,duration)};

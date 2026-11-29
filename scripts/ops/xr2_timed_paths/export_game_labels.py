@@ -19,7 +19,7 @@ import tempfile
 import numpy as np
 
 from trueskate_ai.collection.pico_training_schedule import SCHEMA as SCHEDULE
-from trueskate_ai.control.pico_timed_path import VERSION
+from trueskate_ai.control.pico_timed_path import VERSION, physical_step, STEP_US, verify_retimed_source
 from trueskate_ai.model1.timed_contacts import SCHEMA, validate_labels
 from .acquisition_clock import digest, load
 from .analyze import PHONE_XY_TOLERANCE, analyze_trace, completed, contacts, delta_ms, expected, phone_contacts
@@ -39,10 +39,13 @@ def connected(rows):
     return sets
 
 
-def receiver_capabilities(folder, *, direct=False):
+def receiver_capabilities(folder, *, direct=False, expected_report_step_us=None):
     plan=load(folder/'plan.json')
+    if expected_report_step_us is not None and physical_step(plan) != expected_report_step_us:
+        raise ValueError('receiver qualification physical cadence differs from gameplay')
     if plan.get('target')!='standalone-touch-receiver':
         raise ValueError('receiver qualification must come from the signed native helper')
+    verify_retimed_source(plan)
     checked=analyze_trace(folder)
     if not checked['usb_matches_schedule'] or not checked['raw_lifts_match']:
         raise ValueError('receiver qualification playback failed')
@@ -116,7 +119,7 @@ def path_speed(samples):
 
 def source_contacts(ledger,plan):
     summary=ledger['summary']
-    if (ledger.get('failed') or summary.get('status')!='passed' or summary.get('trajectory_version')!=VERSION or
+    if (ledger.get('failed') or summary.get('status')!='passed' or physical_step(summary, require_version=True) != physical_step(plan) or
             not summary.get('timed_receipt_check',{}).get('matched')):
         raise ValueError('timed playback did not pass receipt verification')
     raw=ledger['execution_receipts']
@@ -369,8 +372,10 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=())
             files=['touch-anchors.json','recording.json','capture.json']
             files.extend(f'{part}/{name}' for part in ('anchors-before','anchors-after') for name in receiver_files)
             proof['touch_anchor_raw_sha256']={name:digest(folder/name) for name in files}
-        capabilities=combine_profiles(receiver_capabilities(path,direct=True) if touch_clock is not None else
-                                      receiver_capabilities(path) for path in (receiver,*additional_receivers))
+        step=physical_step(plan)
+        verify_retimed_source(plan)
+        capabilities=combine_profiles(receiver_capabilities(path,direct=touch_clock is not None,
+                                      expected_report_step_us=step) for path in (receiver,*additional_receivers))
         ledger=load(folder/'receipts.json')
         actual=source_contacts(ledger,plan)
         summary=ledger['summary']
@@ -391,10 +396,17 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=())
                      receiver_profile={','.join(map(str,k)):v for k,v in capabilities.items()},refused=refused)
         if not rows:
             raise ValueError('no contacts with full independent support')
+        if step != STEP_US:
+            proof.update(report_step_us=step, trajectory_version=plan['trajectory_version'])
         proof['status']='passed'
         source=dict(kind='pico-usb-completion',admission='passed',park=scene['park']['park'],
                     calibration_intervals_us=cal,video_sha256=proof['video_sha256'],receipts_sha256=proof['receipts_sha256'],
                     clock_evidence_sha256=hashlib.sha256(serialize(proof)).hexdigest())
+        if step != STEP_US:
+            source.update(report_step_us=step, trajectory_version=plan['trajectory_version'],
+                          source_report_step_us=plan['source_report_step_us'],
+                          source_trajectory_version=plan['source_trajectory_version'],
+                          source_plan_sha256=plan['source_plan_sha256'])
         if 'skateboard' in scene:
             from trueskate_ai.collection.skateboards import validate_slot, verify_selection
             source['skateboard'] = validate_slot(scene['skateboard']['id'])

@@ -124,6 +124,8 @@ def analyze(folder):
 def score_stock_brackets(folder):
     """Check a proposed cross-app clock using six unused helper taps across the two ends."""
     from .touch_anchors import build
+    from trueskate_ai.control.pico_timed_path import physical_step
+    step = physical_step(load(folder / 'plan.json'))
     link = load(folder / 'touch-anchors.json')
     if (link.get('schema') != 'xr2-same-boot-touch-anchors-v1'
             or link.get('recording_uuid') != load(folder / 'recording.json')['uuid']
@@ -136,7 +138,7 @@ def score_stock_brackets(folder):
     usb_exchanges(paths, expected_boot=boot)
     groups = []
     for part in (before, after):
-        if (load(part / 'plan.json') != build() or load(part / 'player.json')['board_boot_challenge'] != boot
+        if (load(part / 'plan.json') != build(report_step_us=step) or load(part / 'player.json')['board_boot_challenge'] != boot
                 or load(part / 'receipts.json')['summary'].get('board_boot_challenge') != boot):
             raise ValueError('helper schedule or board identity differs')
         matched, excluded = match_contacts(part, require_complete=True)

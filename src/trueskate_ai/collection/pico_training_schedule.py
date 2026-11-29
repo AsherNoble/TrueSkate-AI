@@ -60,10 +60,18 @@ def check_geometry(gestures):
     return source
 
 
-def preflight(gestures, duration_ms):
+def preflight(gestures, duration_ms, *, report_step_us=timed.STEP_US):
     origin = 1_000_000 + BOARD_PHASE_US
-    plan = timed.bind_gestures(check_geometry(gestures), origin)
+    plan = timed.bind_gestures(check_geometry(gestures), origin, report_step_us=report_step_us)
     plan.preflight(origin, math.ceil(duration_ms * .06) + 7)
+    if report_step_us != timed.STEP_US:
+        # Check the actual physical edges, not just the authored stagger.
+        edges = [(g.finger, timed._nearest_slot(origin + g.times[0], report_step_us),
+                  timed._nearest_slot(origin + g.times[-1], report_step_us)) for g in plan.gestures]
+        for i, (finger, start, stop) in enumerate(edges):
+            for other, a, b in edges[i+1:]:
+                if other != finger and min(stop, b) > max(start, a) and abs(start-a) < 120_000:
+                    raise ValueError('physical overlapping downs need a 120 ms stagger')
 
 
 def check_contact_profile(gestures, profile):
