@@ -98,10 +98,83 @@ def read(root,folder,entry,*,remaining,cap):
         return None
 
 
-def write(root,folder,entry,admission):
+def write(root,folder,entry,admission,*,checked=None):
     if admission.get('status')!='admitted':raise ValueError('resume cache needs an ordinary positive registration')
-    row=dict(schema=SCHEMA,entry=entry,admission=admission,code=code_identity(),**snapshot(folder,entry,admission))
+    row=dict(schema=SCHEMA,entry=entry,admission=admission,code=code_identity(),**(checked if checked is not None else snapshot(folder,entry,admission)))
     try:save(location(root,entry['id']),row)
     except (OSError,ValueError):
         # An unavailable cache does not weaken the ordinary registration.
         pass
+
+
+@lru_cache(maxsize=16)
+def _migration_attempts(audit,attempt_digest,manifest_before,manifest_after):
+    audit=Path(audit)
+    receipt=load(audit/'migration.json')
+    row=receipt['migration']
+    if (receipt['status']!='committed' or row.get('insertion_mode')!='continuous-before-unused-v1'
+            or row['old_attempts_sha256']!=attempt_digest or row['old_manifest_sha256']!=manifest_before
+            or row['new_manifest_sha256']!=manifest_after
+            or file_hash(audit/'old-attempts.json')!=attempt_digest
+            or file_hash(audit/'manifest-before.json')!=manifest_before
+            or file_hash(audit/'manifest-after.json')!=manifest_after
+            or file_hash(audit/'campaign-before.json')!=receipt['ledger_before_sha256']
+            or file_hash(audit/'campaign-after.json')!=receipt['ledger_after_sha256']):
+        raise ValueError('committed continuous migration audit differs')
+    return row,load(audit/'old-attempts.json'),load(audit/'campaign-before.json')
+
+
+def bootstrap(root,folder,entry,state,*,remaining,cap):
+    """Reuse an exact admitted receipt already preserved by a committed migration.
+
+    No new label or episode admission happens. The ordinary final assembler
+    will still reconstruct the full independent witness. This path verifies
+    all exact current source and bundle bytes, not only the historical ledger.
+    """
+    root,folder=Path(root).resolve(),Path(folder).resolve();rid=entry['id']
+    if state.get('recordings',{}).get(rid)!='admitted':return None
+    bound=None;promotion=None
+    for migration in reversed(state.get('manifest_migrations',[])):
+        if migration.get('insertion_mode')!='continuous-before-unused-v1':continue
+        audit=(root/migration['audit_dir']).resolve()
+        if not audit.is_relative_to(root):raise ValueError('continuous migration audit escapes campaign')
+        row,attempts,old_state=_migration_attempts(str(audit),migration['old_attempts_sha256'],
+            migration['old_manifest_sha256'],migration['new_manifest_sha256'])
+        if row!=migration:raise ValueError('continuous migration ledger audit differs')
+        candidate=attempts.get(rid)
+        if candidate and candidate.get('status')=='admitted' and old_state['recordings'].get(rid)=='admitted':
+            bound=candidate;break
+        promoted=row.get('promoted_smoke')
+        if promoted and promoted['id']==rid:
+            promotion=promoted;break
+    if not bound and not promotion:return None
+    from trueskate_ai.model1.timed_dataset import load_bundle,episode_selection
+    from trueskate_ai.collection.skateboards import condition
+    import numpy as np
+    admission=load(folder/'admission.json')
+    if (admission.get('schema')!='pico-timed-capture-admission-v1' or admission.get('status')!='admitted'
+            or admission.get('id')!=rid or not 1<=len(admission['episodes'])<=cap
+            or remaining is not None and len(admission['episodes'])>remaining):
+        raise ValueError('historical audited admission receipt differs from residual quota')
+    checked=snapshot(folder,entry,admission);raw=checked['material']['raw_sha256']
+    if bound:
+        if (raw['admission.json']!=bound['admission_sha256']
+                or checked['material']['source_plan_sha256']!=bound['source_plan_sha256']
+                or any(raw.get(name)!=digest for name,digest in bound['source_sha256'].items())):
+            raise ValueError('previously admitted continuous migration raw binding differs')
+    elif (raw['admission.json']!=promotion['target_proof']['admission_sha256']
+          or checked['material']!=promotion['target_proof']['material']
+          or checked['material']['source_plan_sha256']!=promotion['source_plan_sha256']):
+        raise ValueError('promoted continuous smoke source binding differs')
+    identity,records=load_bundle(folder/'admitted-bundle'/'bundle.json')
+    if len(records)!=1 or identity!=admission['bundle_digest']:
+        raise ValueError('previously admitted immutable bundle differs')
+    row,_,pts,labels=records[0];plan=load(Path(entry['plan']))
+    if (tuple(row[k] for k in ('id','group','split','park','episodes'))!=(rid,rid,plan['split'],entry['park'],admission['episodes'])
+            or condition(row)!=condition(entry) or labels!=load(folder/'labels.json')
+            or episode_selection(row)!=episode_selection(admission)
+            or any(admission[k]!=labels['source'][k] for k in ('video_sha256','receipts_sha256','clock_evidence_sha256'))
+            or not np.array_equal(pts,np.rint(np.asarray(load(folder/'native_pts.json'))*1e6))):
+        raise ValueError('previously admitted immutable bundle membership differs')
+    write(root,folder,entry,admission,checked=checked)
+    return admission

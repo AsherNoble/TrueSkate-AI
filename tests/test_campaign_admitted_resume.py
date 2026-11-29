@@ -38,3 +38,37 @@ def test_fast_resume_only_exact_locally_unchanged_ordinary_registration(tmp_path
     assert memo.read(root,folder,entry,remaining=2,cap=4) is None
     with pytest.raises(ValueError,match='ordinary positive'):
         memo.write(root,folder,entry,dict(receipt,status='withheld'))
+
+
+def test_bootstrap_reuses_exact_committed_admission_without_redecoding(tmp_path,monkeypatch):
+    from trueskate_ai.model1 import timed_dataset
+    import numpy as np
+    root=tmp_path/'campaign';root.mkdir();folder=root/'recording';folder.mkdir()
+    source=tmp_path/'source.json';save(source,dict(split='train',trajectory_version=timed.VERSION))
+    entry=dict(id='recording',plan=str(source),park='Inbound',skateboard=0)
+    labels=dict(source=dict(video_sha256='a'*64,receipts_sha256='b'*64,clock_evidence_sha256='c'*64))
+    receipt=dict(schema='pico-timed-capture-admission-v1',status='admitted',id='recording',episodes=[[0,120]],
+                 bundle_digest='d'*64,**labels['source'])
+    save(folder/'admission.json',receipt);save(folder/'labels.json',labels);save(folder/'native_pts.json',[0,.02])
+    raw=dict(zip(('admission.json','labels.json'),(file_hash(folder/'admission.json'),file_hash(folder/'labels.json'))))
+    checked=dict(material=dict(source_plan_sha256=file_hash(source),raw_sha256=raw))
+    monkeypatch.setattr(memo,'snapshot',lambda *a:checked)
+    packed=dict(id='recording',group='recording',split='train',park='Inbound',skateboard=0,episodes=[[0,120]])
+    monkeypatch.setattr(timed_dataset,'load_bundle',lambda *a:('d'*64,[(packed,None,np.array([0,20_000]),labels)]))
+    writes=[];monkeypatch.setattr(memo,'write',lambda *a,**kw:writes.append(kw['checked']))
+    audit=root/'migrations'/'actual';audit.mkdir(parents=True)
+    attempts={'recording':dict(status='admitted',source_plan_sha256=file_hash(source),admission_sha256=raw['admission.json'],
+                                source_sha256={'labels.json':raw['labels.json']})}
+    save(audit/'old-attempts.json',attempts);save(audit/'manifest-before.json',{});save(audit/'manifest-after.json',{'new':True})
+    save(audit/'campaign-before.json',dict(recordings={'recording':'admitted'}));save(audit/'campaign-after.json',{})
+    row=dict(insertion_mode='continuous-before-unused-v1',audit_dir=str(audit.relative_to(root)),
+        old_attempts_sha256=file_hash(audit/'old-attempts.json'),old_manifest_sha256=file_hash(audit/'manifest-before.json'),
+        new_manifest_sha256=file_hash(audit/'manifest-after.json'))
+    save(audit/'migration.json',dict(status='committed',migration=row,ledger_before_sha256=file_hash(audit/'campaign-before.json'),
+         ledger_after_sha256=file_hash(audit/'campaign-after.json')))
+    state=dict(recordings={'recording':'admitted'},manifest_migrations=[row])
+    assert memo.bootstrap(root,folder,entry,state,remaining=1,cap=4)==receipt and writes==[checked]
+    assert memo.bootstrap(root,folder,entry,dict(state,recordings={}),remaining=1,cap=4) is None
+    checked['material']['raw_sha256']['labels.json']='e'*64
+    with pytest.raises(ValueError,match='raw binding differs'):
+        memo.bootstrap(root,folder,entry,state,remaining=1,cap=4)

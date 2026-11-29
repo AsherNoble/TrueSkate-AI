@@ -612,8 +612,10 @@ def run(args):
             try:
                 admission=None
                 if fast_resume and state['recordings'].get(rid)=='admitted' and not smoke:
-                    from campaign_admitted_resume import read as resume_read
+                    from campaign_admitted_resume import read as resume_read,bootstrap as resume_bootstrap
                     admission=resume_read(args.out,folder,entry,remaining=options.get('remaining'),cap=entry_cap)
+                    if admission is None:
+                        admission=resume_bootstrap(args.out,folder,entry,state,remaining=options.get('remaining'),cap=entry_cap)
                 if admission is not None:
                     selection=admission.get('episode_selection')
                     if (selection is not None)!=(overlap is not None) or selection and selection['stride_frames'] not in overlap['strides']:
