@@ -43,8 +43,10 @@ def admit(manifest_path,root,limit=None):
             labels_sha256=file_hash(folder/'labels.json'),clock_evidence_sha256=file_hash(folder/'clock-evidence.json')))
         statuses[row['id']]='admitted'
         progress[row['park'],row['skateboard']]+=len(episodes)
-    save(root/'campaign.json',dict(manifest_sha256=file_hash(manifest_path),recordings=statuses,
-                  quota_progress=[dict(park=p,skateboard=s,clips=n) for (p,s),n in progress.items()]))
+    ledger=dict(manifest_sha256=file_hash(manifest_path),recordings=statuses,
+                  quota_progress=[dict(park=p,skateboard=s,clips=n) for (p,s),n in progress.items()])
+    if sum(expected.values())==550:ledger['prior_pilot_smoke']={'fixture':True}
+    save(root/'campaign.json',ledger)
 
 
 def restore(receipt,clock):
@@ -71,6 +73,8 @@ def clean_diagnostic(attempt,park,reference):
 @pytest.fixture
 def setup(tmp_path,monkeypatch):
     from xr2_timed_paths.frame_witness import cadence
+    import prior_pilot_smoke
+    monkeypatch.setattr(prior_pilot_smoke,'validate_binding',lambda manifest,proof:proof)
     monkeypatch.setattr(cadence,'qualify_diagnostic',lambda *a,**kw:dict(park=PARKS[0],hitches=2))
     pilot_manifest=tmp_path/'pilot.json'; save(pilot_manifest,manifest('pilot'))
     pilot_root=tmp_path/'pilot'; pilot_root.mkdir(); admit(pilot_manifest,pilot_root)

@@ -282,7 +282,30 @@ def run(args):
         state['retry_clean_faults']=retry_limit
         save(ledger,state)
     failures=state.setdefault('capture_failures',{}) if retry_limit or 'capture_failures' in state else {}
-    smoke_passed=False
+    from prior_pilot_smoke import is_bulk,make_binding,validate_binding,stock_2ms_capture
+    requested_prior=getattr(args,'prior_pilot_smoke',None)
+    carried=state.get('prior_pilot_smoke')
+    if requested_prior or carried or is_bulk(quota_targets):
+        if not is_bulk(quota_targets):
+            raise ValueError('prior pilot smoke carry-forward is only for the exact 550-clip bulk manifest')
+        if carried:
+            if requested_prior and [str(Path(p).resolve()) for p in requested_prior]!=[carried['pilot_manifest'],carried['pilot_root']]:
+                raise ValueError('cannot replace the established prior pilot smoke source')
+            validate_binding(args.manifest,carried)
+        else:
+            if not requested_prior:
+                raise ValueError('bulk collection requires --prior-pilot-smoke MANIFEST ROOT after completed pilot')
+            if state['recordings'] or any((args.out/row['id']).exists() for row in rows):
+                raise ValueError('cannot attach a prior smoke to an already attempted bulk campaign')
+            if Path(requested_prior[1]).resolve()==args.out.resolve():
+                raise ValueError('pilot and bulk capture roots must differ')
+            carried=make_binding(args.manifest,*requested_prior)
+            state['prior_pilot_smoke']=carried
+            save(ledger,state)
+        if not args.admission_only and (not getattr(args,'touch_anchors',False) or not getattr(args,'marker_helper',None)
+                or getattr(args,'frame_witnesses',False) or getattr(args,'replaykit_config',None)):
+            raise ValueError('carried smoke requires the same stock display and touch-anchor capture route')
+    smoke_passed=bool(carried)
     requested_smoke_cap=getattr(args,'smoke_attempts',0)
     smoke_cap=state.get('smoke_attempts_cap',requested_smoke_cap)
     if requested_smoke_cap and requested_smoke_cap!=smoke_cap:
@@ -403,6 +426,7 @@ def run(args):
             nonlocal last_capture, smoke_passed, consecutive_faults
             if load(folder/'capture.json').get('status')!='captured':
                 raise ValueError('acquisition did not finish successfully')
+            if carried:stock_2ms_capture(folder)
             last_capture=folder
             consecutive_faults=0
             if pending_limit and pending:
@@ -585,6 +609,8 @@ def main():
     p.add_argument('--receiver', action='append', type=Path, help='auto-export independent labels from this calibrated receiver (repeatable)')
     p.add_argument('--pending-exports',type=int,choices=range(1,5),default=0,metavar='1..4',
                    help='after admitted smoke, reserve bounded same-condition captures for an external CPU worker; never count pending clips')
+    p.add_argument('--prior-pilot-smoke',type=Path,nargs=2,metavar=('PILOT_MANIFEST','PILOT_ROOT'),
+                   help='carry only a completed exact recursive pilot smoke into its 550-clip bulk')
     p.add_argument('--smoke-attempts',type=int,choices=range(2,7),default=0,metavar='2..6',
                    help='bounded fresh IDs for complete but inadequate initial recordings; never admit before a three-length smoke')
     p.add_argument('--clips-per-recording',type=int,choices=(3,4),

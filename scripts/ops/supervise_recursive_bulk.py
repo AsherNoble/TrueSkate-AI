@@ -49,7 +49,15 @@ def campaign_progress(manifest,root,expected):
     state=load(ledger)
     if state['manifest_sha256']!=file_hash(manifest) or not set(state['recordings'])<=set(rows):
         raise ValueError('campaign ledger does not bind the expected finite manifest')
+    from prior_pilot_smoke import is_bulk,validate_binding
+    bulk=is_bulk(expected)
     smoke=False
+    if bulk:
+        if state.get('prior_pilot_smoke'):
+            validate_binding(manifest,state['prior_pilot_smoke'])
+            smoke=True
+        elif state['recordings']:
+            raise ValueError('bulk campaign lacks its verified carried pilot smoke binding')
     for rid,status in state['recordings'].items():
         if status!='admitted': continue
         folder=root/rid; row=rows[rid]
@@ -67,7 +75,7 @@ def campaign_progress(manifest,root,expected):
         if (not 1<=len(episodes)<=4 or any(type(a) is not int or a<0 or n not in (120,300,600) for a,n in episodes)
                 or any(a+n>b for (a,n),(b,_) in zip(episodes,episodes[1:]))):
             raise ValueError('campaign admission has invalid native episode spans: '+rid)
-        smoke|=len(episodes)==3 and {n for _,n in episodes}=={120,300,600}
+        if not bulk:smoke|=len(episodes)==3 and {n for _,n in episodes}=={120,300,600}
         actual[row['park'],row['skateboard']]+=len(episodes)
     progress_rows=state.get('quota_progress',[])
     progress={(r['park'],r['skateboard']):r['clips'] for r in progress_rows}
@@ -380,7 +388,8 @@ class Supervisor:
             receipt=self.root/f'bulk-{serial:02d}-restore.json';clock=self.root/f'bulk-{serial:02d}-restored-clock.json'
             if receipt.exists() or clock.exists(): raise RuntimeError('untracked restoration receipt already exists')
             cmd=render(self.config['campaign_command'],dict(manifest=manifest,capture_root=self.bulk,minutes=minutes,
-                         pause_file=self.pause,restore_receipt=receipt,restore_clock=clock),
+                         pause_file=self.pause,restore_receipt=receipt,restore_clock=clock,
+                         pilot_manifest=self.path('pilot_manifest'),pilot_root=self.path('pilot_root')),
                        ('manifest','capture_root','minutes','restore_receipt','restore_clock'))
             row=dict(status='running',started_epoch_s=time.time(),restore_receipt=str(receipt),restore_clock=str(clock))
             attempts.append(row);self.store()
