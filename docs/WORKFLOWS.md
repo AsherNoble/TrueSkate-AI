@@ -426,28 +426,31 @@ from these commands; use the session's approved campaign budget and finite bound
 
 ### Recursive Model 1 skateboard and park provenance
 
-`config/skateboards.json` contains the seven immutable XR2 equipment slots.
+`config/skateboards.json` contains the seven immutable XR2 equipment slots; the operator disabled slot 5 owing to
+a suspected iPhone 11–XR sync issue.
 New timed campaign rows use integer `skateboard` and canonical `park` names,
 plus a settled-view `park_reference`. The selector generates a fresh per-recording
 skateboard reference immediately after confirming the equipped slot, so natural
 wear does not require another catalogue entry.
 The campaign has a top-level `quotas` list in park order, then ascending slot,
-with entries `{ "park": "The Workshop", "skateboard": 0, "clips": 8 }`.
+with entries `{ "park": "The Workshop", "skateboard": 0, "clips": 9 }`.
 Plan enough distinct seeds within each quota block. Admission (rather than
 an attempted recording) advances the count. A completed block skips its unused
-plans. The first 50 have eight clips for slot 0 and seven for the other slots.
+plans. The first 50 have nine clips each for slots 0 and 1 and eight each for slots 2, 3, 4, and 6.
 The full campaign must explicitly supply its approved quotas.
 
 The menu-only selector uses the Mac's native Vision OCR and the observed XR2
 layout. Compile `scripts/ops/selector_ocr.swift` with `swiftc` on the rig. A
 private `xr2-selector-v1` profile includes `ocr_binary`, `nav_reference`,
 `play_reference`, `me_reference`, `customize_reference`, and a `parks` mapping of the five exact park names to
-independently identified settled screenshots. All references are relative to
+independently identified settled screenshots. Optional `park_cards` entries
+carry a measured title-image crop (`image`, `rect`) for faster visual search.
+All references are relative to
 the profile folder. The route first homes scrolling, then verifies the visible
 numbered card with SELECT/SELECTED or the named park with its PLAY triangle.
 Run `scripts/ops/timed_scene_selector.py --phone ... --profile ... --out ...
 --owner ... --port ...` exclusively on the reserved rig; the output report
-requires all 222 ordered menu transitions and four combined checks. The
+requires all 183 ordered menu transitions and four combined checks. The
 campaign accepts `--selector-profile`, `--selector-qualification`, and
 `--rig-owner` for new skateboard records. Selection artifacts are bound to
 capture receipts and labels. Historical `deck` records retain their old meaning.

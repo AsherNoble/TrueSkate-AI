@@ -27,7 +27,7 @@ from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.workshop_bookends import Bookends
 from xr2_touch_timeline.capture_utils import ForegroundPort, event_logger, wda_session_id
 from trueskate_ai.collection import pico_training_schedule as sched
-from trueskate_ai.collection.skateboards import validate_slot
+from trueskate_ai.collection.skateboards import validate_slot, SLOTS
 
 OPS = Path(__file__).resolve().parent
 
@@ -708,7 +708,7 @@ def main():
     parser.add_argument('--selector-profile', type=Path)
     parser.add_argument('--selector-qualification', type=Path)
     parser.add_argument('--rig-owner')
-    parser.add_argument('--skateboard', type=int, choices=range(7))
+    parser.add_argument('--skateboard', type=int, choices=SLOTS)
     parser.add_argument('--deck')
     parser.add_argument('--deck-reference',type=Path)
     parser.add_argument('--pause-file',type=Path)

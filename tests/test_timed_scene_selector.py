@@ -17,17 +17,18 @@ def test_catalogue_preserves_int_zero_and_old_school_shape():
     assert [b['skateboard'] for b in boards if b['shape']=='old school'] == [2,4]
     assert condition({'skateboard': 0}) == {'skateboard': 0}
     assert condition({'deck': 'historic'}) == {'deck': 'historic'}
-    for bad in (False, '0', -1, 7, 1.0):
+    assert boards[5]['enabled'] is False and 'syncing bug' in boards[5]['_comment']
+    for bad in (False, '0', -1, 5, 7, 1.0):
         with pytest.raises(ValueError):
             validate_slot(bad)
     assert sum(quotas(pilot_quotas()).values()) == 50
-    assert list(quotas(pilot_quotas()).values()) == [8,7,7,7,7,7,7]
+    assert list(quotas(pilot_quotas()).values()) == [9,9,8,8,8,8]
 
 
 def test_all_directed_transitions_including_self_repeated_three_times():
     cases = list(matrix())
-    assert len(cases) == len(set(cases)) == 222
-    assert sum(c[0]=='skateboard' for c in cases) == 147
+    assert len(cases) == len(set(cases)) == 183
+    assert sum(c[0]=='skateboard' for c in cases) == 108
     assert sum(c[0]=='park' for c in cases) == 75
 
 
@@ -57,3 +58,25 @@ def test_transition_matrix_is_one_continuous_path_for_each_selector():
     for i,(kind,source,target,repeat) in enumerate(cases[:-1]):
         if cases[i+1][0]==kind:
             assert cases[i+1][1]==target
+
+
+def test_selection_receipt_checks_slot_zero_and_original_screenshots(tmp_path):
+    import hashlib
+    from trueskate_ai.collection.skateboards import verify_selection
+    shot=tmp_path/'shot.png'
+    shot.write_bytes(b'private screenshot bytes')
+    evidence=dict(path=shot.name,sha256=hashlib.sha256(shot.read_bytes()).hexdigest())
+    (tmp_path/'skateboard-reference.png').write_bytes(shot.read_bytes())
+    selection=dict(park=dict(kind='park',target='The Workshop',selected=evidence,gameplay=evidence),
+                   skateboard=dict(kind='skateboard',target=0,selected=evidence,gameplay=evidence),
+                   park_retained=evidence,skateboard_retained=evidence)
+    receipt=tmp_path/'scene-selection.json'
+    receipt.write_text(json.dumps(selection))
+    scene=dict(selection_sha256=hashlib.sha256(receipt.read_bytes()).hexdigest(),
+               skateboard=dict(reference_sha256=evidence['sha256']))
+    assert verify_selection(tmp_path,scene,'The Workshop',0)['skateboard']['target']==0
+    with pytest.raises(ValueError,match='target'):
+        verify_selection(tmp_path,scene,'The Workshop',1)
+    shot.write_bytes(b'changed')
+    with pytest.raises(ValueError,match='screenshot'):
+        verify_selection(tmp_path,scene,'The Workshop',0)

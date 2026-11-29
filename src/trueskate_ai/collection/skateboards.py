@@ -4,21 +4,24 @@ import hashlib
 import json
 
 CATALOGUE = Path(__file__).resolve().parents[3] / 'config' / 'skateboards.json'
-SLOTS = tuple(range(7))
+ALL_SLOTS = tuple(range(7))
+SLOTS = (0, 1, 2, 3, 4, 6)
 PARKS = ('The Workshop', 'Skateboard GB 2024', 'SLS 2016 Super Crown',
          'SLS 2016 Newark', 'SLS 2013: Super Crown')
 
 
 def validate_slot(slot):
     if type(slot) is not int or slot not in SLOTS:
-        raise ValueError('skateboard must be an integer slot from 0 through 6')
+        raise ValueError('skateboard must be an enabled integer slot (0, 1, 2, 3, 4 or 6)')
     return slot
 
 
 def catalogue(path=CATALOGUE):
     rows = json.loads(Path(path).read_text())['skateboards']
-    if [validate_slot(row['skateboard']) for row in rows] != list(SLOTS):
-        raise ValueError('expected seven skateboards in slot order')
+    if (any(type(row['skateboard']) is not int for row in rows)
+            or [row['skateboard'] for row in rows] != list(ALL_SLOTS)
+            or tuple(row['skateboard'] for row in rows if row.get('enabled', True)) != SLOTS):
+        raise ValueError('expected seven catalogue slots with the designated active selection')
     return rows
 
 
@@ -49,7 +52,7 @@ def quotas(rows):
 
 
 def pilot_quotas():
-    return [dict(park=PARKS[0], skateboard=slot, clips=8 if slot == 0 else 7) for slot in SLOTS]
+    return [dict(park=PARKS[0], skateboard=slot, clips=9 if slot in (0, 1) else 8) for slot in SLOTS]
 
 
 def verify_selection(folder, scene, park, slot):

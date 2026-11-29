@@ -72,7 +72,8 @@ def read_profile(path):
     data = json.loads(path.read_text())
     if data.get('schema') != 'xr2-selector-v1' or set(data['parks']) != set(PARKS):
         raise ValueError('expected all five measured XR2 park references')
-    for value in [*data['parks'].values(), *(data[key] for key in ('nav_reference','play_reference','me_reference','customize_reference'))]:
+    for value in [*data['parks'].values(), *(data[key] for key in ('nav_reference','play_reference','me_reference','customize_reference')),
+                  *(card['image'] for card in data.get('park_cards', {}).values())]:
         ref = (path.parent / value).resolve()
         if not ref.is_relative_to(path.parent) or not ref.is_file():
             raise ValueError('missing park reference')
@@ -87,6 +88,8 @@ def profile_digest(path):
         digest.update((path.parent/data['parks'][name]).read_bytes())
     for key in ('nav_reference','play_reference','me_reference','customize_reference'):
         digest.update((path.parent/data[key]).read_bytes())
+    for name,card in sorted(data.get('park_cards', {}).items()):
+        digest.update((path.parent/card['image']).read_bytes())
     digest.update(Path(data['ocr_binary']).read_bytes())
     for name in ('timed_scene_selector.py', 'selector_ocr.swift'):
         digest.update(Path(__file__).with_name(name).read_bytes())
@@ -321,20 +324,35 @@ class Selector:
     def park(self, name, perturb):
         self.park_home(perturb)
         for _ in range(36):
-            path,rows=self.screen('park-target',fast=True)
-            if any(r['text'].startswith(name) for r in rows):
-                rows=self.read_text(path)
-                point=park_button(rows,name)
-                if point is not None:
-                    point=self.red_play(path,point)
+            path=self.shot('park-target')
+            if name in self.profile.get('park_cards', {}):
+                point=self.park_title_point(path,name)
             else:
-                point=None
+                rows=self.read_text(path,fast=True)
+                # Unknown cards are used during initial discovery only.
+                point=park_button(self.read_text(path),name) if any(name.lower() in r['text'].lower() for r in rows) else None
+            if point is not None:
+                point=self.red_play(path,point)
             if point is not None:
                 self.tap(point)
                 game=self.wait_game(name)
                 return dict(kind='park',target=name,selected=self.evidence(path),gameplay=self.evidence(game))
             self.drag((205,715),(205,420),.55)
         raise RuntimeError(f'park play button could not be verified: {name}')
+
+    def park_title_point(self, path, name):
+        card=self.profile['park_cards'][name]
+        a,b=(cv2.resize(cv2.imread(str(p),cv2.IMREAD_GRAYSCALE),(WIDTH,HEIGHT))
+             for p in (path,self.path.parent/card['image']))
+        x0,y0,x1,y1=card['rect']
+        template=b[y0:y1,x0:x1]
+        top,bottom,left,right=190,795,max(0,x0-4),min(WIDTH,x1+4)
+        scores=cv2.matchTemplate(a[top:bottom,left:right],template,cv2.TM_CCOEFF_NORMED)
+        _,score,_,(_,dy)=cv2.minMaxLoc(scores)
+        if score<.88:
+            return None
+        y=top+dy+(y1-y0)//2+115
+        return (357,y) if 250<y<755 else None
 
     def red_play(self, path, point):
         frame=cv2.resize(cv2.imread(str(path)),(WIDTH,HEIGHT))
