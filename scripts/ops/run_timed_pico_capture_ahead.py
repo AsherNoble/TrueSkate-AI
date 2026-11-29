@@ -24,7 +24,7 @@ from build_recursive_pico_campaign import targets
 HERE=Path(__file__).resolve().parent
 SCHEMA='timed-pico-capture-ahead-v1'
 FINAL={'admitted','withheld independent timing evidence','no admitted episodes','incomplete smoke; quality evidence only'}
-CONTROLLED={'--manifest','--out','--receiver','--minutes','--max-captures','--pending-exports','--admission-only'}
+CONTROLLED={'--manifest','--out','--receiver','--minutes','--max-captures','--pending-exports','--admission-only','--pending-worker-pack'}
 
 
 def rows_for(manifest):
@@ -35,18 +35,19 @@ def rows_for(manifest):
     return rows
 
 
-def ready(folder):
+def ready(folder,require_pack=False):
     proof=folder/'clock-evidence.json'; labels=folder/'labels.json'
     if not proof.is_file():return False
     status=load(proof).get('status')
     if status=='withheld':
         if labels.exists():raise ValueError('withheld evidence conflicts with labels')
         return True
-    if status=='passed':return labels.is_file()
+    if status=='passed':
+        return labels.is_file() and (not require_pack or (folder/'worker-registration.json').is_file())
     raise ValueError('unknown independent clock proof status')
 
 
-def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,poll=.8):
+def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,poll=.8,pack_pending=False):
     from xr2_timed_paths.export_game_labels import publish
     os.nice(nice_level)
     cap=os.environ.get('TRUESKATE_CAPTURE_AHEAD_WORKER_THREADS')
@@ -64,30 +65,42 @@ def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,pol
             while time.time()<deadline and not (control/'STOP').exists() and not (root/'PAUSE').exists():
                 if file_hash(manifest)!=identity:raise ValueError('worker manifest changed')
                 chosen=None
+                ledger=load(root/'campaign.json') if pack_pending and (root/'campaign.json').exists() else {}
+                if pack_pending and ledger and ledger['manifest_sha256']!=identity:
+                    raise ValueError('worker packing ledger manifest changed')
+                reservations={r['id']:r for r in ledger.get('pending_exports',[])}
                 for row in rows:
                     rid=row['id'];folder=root/rid;cap=folder/'capture.json'
                     if not cap.is_file():continue
                     if load(cap).get('status')!='captured':raise ValueError('worker saw non-completed capture receipt')
-                    if ready(folder):continue
+                    if ready(folder):
+                        if (pack_pending and rid in reservations and not ready(folder,require_pack=True)
+                                and load(folder/'clock-evidence.json')['status']=='passed'):
+                            chosen=(rid,folder,row,'pack');break
+                        continue
                     if (folder/'admission.json').exists():raise ValueError('admitted recording lacks its independent proof')
-                    chosen=(rid,folder);break
+                    chosen=(rid,folder,row,'publish');break
                 if chosen is None:
                     time.sleep(poll);continue
-                rid,folder=chosen
-                status['active_id']=rid;save(state_path,status)
+                rid,folder,row,action=chosen
+                status['active_id']=rid;status['active_action']=action;save(state_path,status)
                 before=file_hash(folder/'capture.json')
-                from run_timed_pico_campaign import matching_receivers
-                first,*other=matching_receivers(folder,receivers)
-                proof=publish(folder,first,5000,.02,other)
-                if file_hash(folder/'capture.json')!=before or not ready(folder):
-                    raise ValueError('completed raw acquisition changed during offline export')
-                status['processed'][rid]=proof['status'];status.pop('active_id',None);save(state_path,status)
+                if action=='publish':
+                    from run_timed_pico_campaign import matching_receivers
+                    first,*other=matching_receivers(folder,receivers)
+                    proof=publish(folder,first,5000,.02,other)
+                else:
+                    from campaign_worker_registration import pack_reserved,resolved_entry
+                    proof=pack_reserved(manifest,root,resolved_entry(manifest,row),ledger,reservations[rid])
+                if file_hash(folder/'capture.json')!=before or not ready(folder,require_pack=action=='pack'):
+                    raise ValueError('completed raw acquisition changed during offline export/registration')
+                status['processed'][rid]=proof['status'];status.pop('active_id',None);status.pop('active_action',None);save(state_path,status)
             status['status']='stopped';save(state_path,status)
         except BaseException as exc:
             status.update(status='fault',reason=str(exc));save(state_path,status);raise
 
 
-def snapshot(manifest,root,rows):
+def snapshot(manifest,root,rows,require_pack=False):
     path=root/'campaign.json'
     state=load(path) if path.exists() else dict(recordings={})
     if path.exists() and state['manifest_sha256']!=file_hash(manifest):raise ValueError('campaign manifest changed')
@@ -105,8 +118,8 @@ def snapshot(manifest,root,rows):
     admitted={rid for rid,value in state['recordings'].items() if value=='admitted'}
     clips=sum(len(load(root/rid/'admission.json')['episodes']) for rid in admitted)
     return dict(state=state,folders=folders,pending=pending,
-                ready={row['id'] for row in pending if ready(root/row['id'])},clips=clips,
-                head_ready=bool(pending and ready(root/pending[0]['id'])),
+                ready={row['id'] for row in pending if ready(root/row['id'],require_pack=require_pack)},clips=clips,
+                head_ready=bool(pending and ready(root/pending[0]['id'],require_pack=require_pack)),
                 finalized={rid for rid,value in state['recordings'].items() if value in FINAL},
                 faults=set(state.get('capture_failures',{})))
 
@@ -167,6 +180,8 @@ def supervise(args):
                 max_new_captures=args.max_new_captures,max_invocations=args.max_invocations,nice=args.nice)
     worker_threads=getattr(args,'worker_threads',None)
     if worker_threads is not None:config['worker_threads']=worker_threads
+    worker_pack=bool(getattr(args,'worker_pack',False))
+    if worker_pack:config['worker_pack']=True
     state=load(state_path) if state_path.exists() else dict(schema=SCHEMA,config=config,status='running',
                                   deadline_epoch_s=time.time()+args.minutes*60,attempts=0,invocations=[])
     if state['config']!=config:raise ValueError('capture-ahead bounds or command changed; use a distinct supervisor root')
@@ -183,6 +198,7 @@ def supervise(args):
     worker_cmd=[sys.executable,str(Path(__file__).resolve()),'--offline-worker','--manifest',str(manifest),
                 '--out',str(root),'--state-dir',str(control),'--deadline-epoch-s',str(deadline),'--nice',str(args.nice),'--worker-token',token]
     for p in receivers:worker_cmd.extend(('--receiver',str(p)))
+    if worker_pack:worker_cmd.append('--worker-pack')
     env=None
     if worker_threads is not None:
         env=dict(os.environ)
@@ -205,7 +221,7 @@ def supervise(args):
             while True:
                 if (root/'PAUSE').exists() or time.time()>=deadline:return stop('deadline or operator pause')
                 worker_alive(worker,control)
-                before=snapshot(manifest,root,rows)
+                before=snapshot(manifest,root,rows,require_pack=worker_pack)
                 if before['clips']==sum(expected.values()):
                     exact=campaign_progress(manifest,root,expected)
                     if not exact['complete']:raise ValueError('campaign quota does not reproduce')
@@ -223,13 +239,14 @@ def supervise(args):
                 if minutes<=0:return stop('deadline')
                 command=[sys.executable,str(HERE/'run_timed_pico_campaign.py'),'--manifest',str(manifest),
                     '--out',str(root),'--pending-exports','2','--max-captures','1','--minutes',str(minutes),*forward]
+                if worker_pack:command.append('--pending-worker-pack')
                 if remaining<=0:command.append('--admission-only')
                 serial=len(state['invocations'])+1
                 invocation=dict(status='running',number=serial,before_clips=before['clips'],started_epoch_s=time.time())
                 state['invocations'].append(invocation);save(state_path,state)
                 with (control/f'campaign-{serial:04d}.log').open('xb') as campaign_log:
                     code=subprocess.run(command,stdin=subprocess.DEVNULL,stdout=campaign_log,stderr=subprocess.STDOUT).returncode
-                after=snapshot(manifest,root,rows)
+                after=snapshot(manifest,root,rows,require_pack=worker_pack)
                 new=set(after['folders'])-set(before['folders'])
                 state['attempts']+=len(new)
                 invocation.update(status='returned',returncode=code,new_capture_ids=sorted(new),after_clips=after['clips'])
@@ -263,6 +280,7 @@ def main():
     p.add_argument('--max-new-captures',type=int,default=1)
     p.add_argument('--max-invocations',type=int)
     p.add_argument('--nice',type=int,default=15)
+    p.add_argument('--worker-pack',action='store_true',help='single offline worker also performs ordinary exact reserved registration/packing')
     p.add_argument('--worker-threads',type=int,choices=(1,2,3,4),help='explicit bounded background decoder/BLAS/OpenCV threads; physical runner unchanged')
     p.add_argument('--offline-worker',action='store_true',help=argparse.SUPPRESS)
     p.add_argument('--deadline-epoch-s',type=float,help=argparse.SUPPRESS)
@@ -273,7 +291,7 @@ def main():
     if not 1<=a.nice<=19:p.error('offline worker needs positive low priority')
     if a.offline_worker:
         if not a.deadline_epoch_s or not a.worker_token:p.error('offline worker requires absolute deadline and fresh token')
-        offline_worker(a.manifest.resolve(),a.out.resolve(),a.state_dir.resolve(),[x.resolve() for x in a.receiver],a.deadline_epoch_s,a.nice,a.worker_token)
+        offline_worker(a.manifest.resolve(),a.out.resolve(),a.state_dir.resolve(),[x.resolve() for x in a.receiver],a.deadline_epoch_s,a.nice,a.worker_token,pack_pending=a.worker_pack)
         return
     if not 0<a.minutes<=1440 or not 1<=a.max_new_captures<=10000:p.error('expected finite deadline and capture cap')
     a.max_invocations=a.max_invocations or a.max_new_captures*3+5

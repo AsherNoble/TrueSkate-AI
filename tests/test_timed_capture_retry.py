@@ -416,3 +416,38 @@ def test_cross_cell_pending_revisits_earlier_deficit_and_keeps_later_raw(tmp_pat
     assert attempted==['first','later','spare'] and not pending()
     final=capture.load(out/'campaign.json')
     assert [q['clips'] for q in final['quota_progress']]==[20,20]
+
+
+def test_worker_pack_main_waits_for_receipt_and_does_not_reregister(tmp_path,monkeypatch):
+    import qualify_composite_pilot_smoke as composite
+    import campaign_worker_registration as worker
+    out=tmp_path/'campaign';out.mkdir();manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=0,clips=3)]))
+    row=dict(id='first',park=PARK,skateboard=0,plan='plan.json',park_reference='park.png')
+    capture.save(out/'campaign.json',dict(manifest_sha256=capture.file_hash(manifest),recordings={},
+        composite_smoke=dict(clips=0,recordings=[])))
+    monkeypatch.setattr(composite,'validate_composite',lambda *a,**kw:None)
+    monkeypatch.setattr(campaign,'read_campaign',lambda _: [row])
+    monkeypatch.setattr(campaign,'export_pending',lambda *a:True)
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:None)
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    attempted=[]
+    def execute(cmd,check):
+        folder=Path(cmd[cmd.index('--out')+1]);folder.mkdir();attempted.append(folder.name)
+        capture.save(folder/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(campaign.subprocess,'run',execute)
+    monkeypatch.setattr(campaign,'register',lambda *a,**kw:pytest.fail('main must wait for ordinary worker receipt'))
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=1,admission_only=False,
+        pending_exports=2,pending_worker_pack=True,pending_cross_cell=True,receiver=None,
+        phone_ip='phone',port='serial',tunnel_python='device-python',selector_profile='profile',
+        selector_qualification='report',selector_state='state',rig_owner='owner',rsd=None,touch_anchors=False,
+        frame_witnesses=False,marker_helper=None,runner=None,cleanup_python=None,attachment_directory=None)
+    campaign.run(args)
+    assert attempted==['first'] and capture.load(out/'campaign.json')['pending_exports'][0]['reserved_clips']==3
+    capture.save(out/'first'/worker.RECEIPT,dict(status='admitted'))
+    consumed=[]
+    monkeypatch.setattr(worker,'consume',lambda *a,**kw:consumed.append(kw) or dict(status='admitted',episodes=[[0,120],[120,300],[420,600]]))
+    campaign.run(args)
+    state=capture.load(out/'campaign.json')
+    assert len(consumed)==1 and consumed[0]['remaining']==3 and state['quota_progress'][0]['clips']==3
+    assert attempted==['first'] and state['pending_exports']==[]

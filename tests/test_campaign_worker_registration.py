@@ -1,0 +1,67 @@
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+import campaign_worker_registration as worker
+import run_timed_pico_campaign as campaign
+import run_timed_pico_capture_ahead as ahead
+from collect_timed_pico_capture import save,load,file_hash
+from trueskate_ai.collection.skateboards import PARKS
+
+
+@pytest.fixture
+def pending(tmp_path):
+    root=tmp_path/'run';root.mkdir();manifest=tmp_path/'manifest.json';manifest.write_text('{}')
+    folder=root/'next';folder.mkdir();save(folder/'capture.json',dict(status='captured'))
+    save(folder/'clock-evidence.json',dict(status='passed'));save(folder/'labels.json',{})
+    plan=tmp_path/'plan.json';save(plan,dict(timing_profile=campaign.CONTINUOUS_PROFILE))
+    entry=dict(id='next',park=PARKS[0],skateboard=1,plan=str(plan),park_reference='ref')
+    reservation=dict(id='next',park=PARKS[0],skateboard=1,reserved_clips=20)
+    state=dict(manifest_sha256=file_hash(manifest),recordings={'next':'awaiting ordered independent admission'},
+        pending_exports=[reservation],clips_per_recording=4,continuous_clips_per_recording=12,
+        continuous_overlap_selection=dict(strides=[60,30,15],cap=20,historical_ids=[]),
+        selected_only_pack=True,frame_transform='pyav-area-rgb24-128x288-v1')
+    save(root/'campaign.json',state)
+    return manifest,root,folder,entry,state,reservation
+
+
+def test_worker_registers_exact_reservation_then_main_only_checks_bundle(pending,monkeypatch):
+    manifest,root,folder,entry,state,reservation=pending
+    called=[];checks=[]
+    admission=dict(schema='pico-timed-capture-admission-v1',id='next',status='admitted',
+        episodes=[[i*15,120] for i in range(12)],episode_selection=dict(profile='native-overlap-stride-v1',stride_frames=15))
+    def register(raw,e,**opts):
+        called.append(opts)
+        assert opts['remaining']==20 and opts['clips_per_recording']==20 and opts['overlap_strides']==[60,30,15]
+        assert opts['selected_only_pack'] and not opts['smoke']
+        save(raw/'admission.json',admission)
+        return admission
+    monkeypatch.setattr(campaign,'register',register)
+    checked=dict(material={'raw_sha':'exact'})
+    monkeypatch.setattr(worker,'snapshot',lambda *a:checked)
+    monkeypatch.setattr(worker,'code_identity',lambda:{'code':'same'})
+    monkeypatch.setattr(worker,'verify_bundle_identity',lambda *a:checks.append('bundle'))
+    monkeypatch.setattr(worker,'write',lambda *a,**kw:checks.append('memo'))
+    before=(root/'campaign.json').read_bytes()
+    assert ahead.ready(folder) and not ahead.ready(folder,require_pack=True)
+    row=worker.pack_reserved(manifest,root,entry,state,reservation)
+    assert row['status']=='admitted' and len(called)==1 and ahead.ready(folder,require_pack=True)
+    assert (root/'campaign.json').read_bytes()==before
+    assert worker.consume(manifest,root,folder,entry,state,remaining=20,cap=20)==admission
+    assert checks==['bundle','memo'] and len(called)==1
+    with pytest.raises(ValueError,match='residual'):worker.consume(manifest,root,folder,entry,state,remaining=11,cap=20)
+    checked['material']={'raw_sha':'changed'}
+    with pytest.raises(ValueError,match='changed'):worker.consume(manifest,root,folder,entry,state,remaining=20,cap=20)
+
+
+def test_worker_defers_partially_reserved_later_same_cell(pending,monkeypatch):
+    manifest,root,folder,entry,state,reservation=pending
+    reservation['reserved_clips']=5
+    state['pending_exports'].insert(0,dict(id='earlier',park=PARKS[0],skateboard=1,reserved_clips=15))
+    monkeypatch.setattr(campaign,'register',lambda *a,**kw:pytest.fail('must defer unstable partial cell reservation'))
+    monkeypatch.setattr(worker,'code_identity',lambda:{'code':'same'})
+    row=worker.pack_reserved(manifest,root,entry,state,reservation)
+    assert row['status']=='defer-to-main'
+    assert worker.consume(manifest,root,folder,entry,state,remaining=8,cap=20) is None

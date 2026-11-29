@@ -137,3 +137,23 @@ def test_background_worker_cap_is_not_inherited_by_physical_callback(setup,monke
     for key in ('TRUESKATE_NATIVE_DECODE_THREADS','TRUESKATE_SWSCALE_THREADS','OMP_NUM_THREADS','OPENBLAS_NUM_THREADS'):
         assert launches[0][1][key]=='1'
     assert 'env' not in physical[0] and os.environ.get('TRUESKATE_NATIVE_DECODE_THREADS')==old
+
+
+def test_single_offline_worker_publishes_then_packs_only_named_reserved_raw(setup,monkeypatch):
+    args,rows,_=setup
+    folder=captured(args,'r0');ledger(args,recordings={'r0':'awaiting ordered independent admission'},pending=['r0'])
+    from xr2_timed_paths import export_game_labels
+    import campaign_worker_registration as registration
+    calls=[]
+    monkeypatch.setattr(ahead.os,'nice',lambda *_:None)
+    def publish(raw,*a):
+        calls.append(('publish',raw.name));proof(raw);return {'status':'passed'}
+    def pack(manifest,root,entry,state,reservation):
+        calls.append(('pack',entry['id']));assert reservation['id']==entry['id']
+        save(root/entry['id']/registration.RECEIPT,dict(status='admitted'))
+        (args.state_dir/'STOP').touch();return {'status':'admitted'}
+    monkeypatch.setattr(export_game_labels,'publish',publish)
+    monkeypatch.setattr(registration,'pack_reserved',pack)
+    ahead.offline_worker(args.manifest,args.out,args.state_dir,args.receiver,time.time()+60,15,'test',pack_pending=True)
+    assert calls==[('publish','r0'),('pack','r0')]
+    assert load(args.out/'campaign.json')['recordings']['r0']=='awaiting ordered independent admission'

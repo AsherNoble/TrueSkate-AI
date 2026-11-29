@@ -1,0 +1,99 @@
+"""Ordinary offline registration of a bounded pending raw by the single worker.
+
+The worker performs full current label verification and RGB pack, writes
+the exact ordinary admission, never edits campaign.json. The main callback
+validates that same receipt and exact current evidence before counting clips.
+"""
+from pathlib import Path
+
+from collect_timed_pico_capture import file_hash,load,save
+from campaign_admitted_resume import (snapshot,write,verify_bundle_identity,code_identity)
+
+SCHEMA='recursive-pending-worker-registration-v1'
+RECEIPT='worker-registration.json'
+
+
+def resolved_entry(manifest,row):
+    result=dict(row)
+    for key in ('plan','park_reference','deck_reference','display_cadence_qualification'):
+        if result.get(key):result[key]=str((manifest.parent/result[key]).resolve())
+    return result
+
+
+def options(state,entry,remaining):
+    from run_timed_pico_campaign import recording_clip_cap,overlap_policy,CONTINUOUS_CLIP_CAPS
+    cap=recording_clip_cap(state,entry)
+    result=dict(smoke=False,remaining=remaining)
+    if cap!=3:result['clips_per_recording']=cap
+    if state.get('repeat_short_windows') or cap in CONTINUOUS_CLIP_CAPS:result['repeat_short_windows']=True
+    if state.get('selected_only_pack'):result['selected_only_pack']=True
+    if state.get('frame_transform'):result['frame_transform']=state['frame_transform']
+    overlap=overlap_policy(state,entry)
+    if overlap:result['overlap_strides']=overlap['strides']
+    return result
+
+
+def pack_reserved(manifest,root,entry,state,reservation):
+    from run_timed_pico_campaign import register,recording_clip_cap
+    folder=root/entry['id'];marker=folder/RECEIPT
+    if marker.exists():return load(marker)
+    identity=file_hash(manifest);rid=entry['id']
+    key=(entry['park'],entry['skateboard'])
+    cap=recording_clip_cap(state,entry)
+    pending=state.get('pending_exports',[])
+    if (state['manifest_sha256']!=identity or state['recordings'].get(rid)!='awaiting ordered independent admission'
+            or reservation not in pending or reservation['id']!=rid
+            or (reservation['park'],reservation['skateboard'])!=key
+            or type(reservation['reserved_clips']) is not int or not 1<=reservation['reserved_clips']<=cap
+            or load(folder/'capture.json')['status']!='captured'):
+        raise ValueError('worker pack requires exact named completed pending reservation')
+    amount=reservation['reserved_clips'];opts=options(state,entry,amount)
+    row=dict(schema=SCHEMA,manifest_sha256=identity,entry=entry,reservation=reservation,options=opts,
+             capture_sha256=file_hash(folder/'capture.json'),worker_code=code_identity(),
+             worker_module_sha256=file_hash(Path(__file__)))
+    # A preceding same-cell reservation may later yield less than expected,
+    # making more of this movie eligible. Do not freeze a small membership
+    # prematurely. The ordinary main callback handles it after actual count.
+    earlier=pending[:pending.index(reservation)]
+    if (rid in state.get('post_smoke_reanalyses',{}) or
+            amount<cap and any((r['park'],r['skateboard'])==key for r in earlier)):
+        row.update(status='defer-to-main')
+    else:
+        result=register(folder,entry,**opts)
+        if result['status']=='admitted':
+            checked=snapshot(folder,entry,result)
+            row.update(status='admitted',admission_sha256=file_hash(folder/'admission.json'),material=checked['material'])
+        elif result['status']=='no admitted episodes':
+            # Main cheaply reproduces the empty chooser; no packed data.
+            row.update(status='defer-to-main')
+        else:raise ValueError('unexpected worker registration result')
+    if file_hash(folder/'capture.json')!=row['capture_sha256']:
+        raise ValueError('completed raw changed during worker registration')
+    save(marker,row)
+    return row
+
+
+def consume(manifest,root,folder,entry,state,*,remaining,cap):
+    marker=folder/RECEIPT
+    if not marker.is_file():return None
+    row=load(marker);reservation=row['reservation'];rid=entry['id']
+    amount=reservation['reserved_clips']
+    if (row.get('schema')!=SCHEMA or row['manifest_sha256']!=file_hash(manifest) or row['entry']!=entry
+            or row['worker_code']!=code_identity() or row['worker_module_sha256']!=file_hash(Path(__file__))
+            or row['capture_sha256']!=file_hash(folder/'capture.json')
+            or reservation['id']!=rid or (reservation['park'],reservation['skateboard'])!=(entry['park'],entry['skateboard'])
+            or not 1<=amount<=cap or row['options']!=options(state,entry,amount)):
+        raise ValueError('offline worker registration differs from exact current source or policy')
+    if row['status']=='defer-to-main':return None
+    if row['status']!='admitted':raise ValueError('unknown offline worker registration status')
+    admission=load(folder/'admission.json')
+    if (state['recordings'].get(rid) not in ('awaiting ordered independent admission','admitted')
+            or admission.get('schema')!='pico-timed-capture-admission-v1' or admission.get('status')!='admitted'
+            or admission.get('id')!=rid or file_hash(folder/'admission.json')!=row['admission_sha256']
+            or not 1<=len(admission['episodes'])<=min(amount,remaining)):
+        raise ValueError('offline worker admission exceeds actual residual or differs')
+    checked=snapshot(folder,entry,admission)
+    if checked['material']!=row['material']:raise ValueError('offline worker raw/packed evidence changed before quota admission')
+    verify_bundle_identity(folder,entry,admission)
+    write(root,folder,entry,admission,checked=checked)
+    return admission

@@ -148,9 +148,6 @@ def bootstrap(root,folder,entry,state,*,remaining,cap):
         if promoted and promoted['id']==rid:
             promotion=promoted;break
     if not bound and not promotion:return None
-    from trueskate_ai.model1.timed_dataset import load_bundle,episode_selection
-    from trueskate_ai.collection.skateboards import condition
-    import numpy as np
     admission=load(folder/'admission.json')
     if (admission.get('schema')!='pico-timed-capture-admission-v1' or admission.get('status')!='admitted'
             or admission.get('id')!=rid or not 1<=len(admission['episodes'])<=cap
@@ -166,6 +163,17 @@ def bootstrap(root,folder,entry,state,*,remaining,cap):
           or checked['material']!=promotion['target_proof']['material']
           or checked['material']['source_plan_sha256']!=promotion['source_plan_sha256']):
         raise ValueError('promoted continuous smoke source binding differs')
+    verify_bundle_identity(folder,entry,admission)
+    write(root,folder,entry,admission,checked=checked)
+    return admission
+
+
+def verify_bundle_identity(folder,entry,admission):
+    """Recheck exact ordinary registered bundle/labels/PTS without native movie decode."""
+    from trueskate_ai.model1.timed_dataset import load_bundle,episode_selection
+    from trueskate_ai.collection.skateboards import condition
+    import numpy as np
+    rid=entry['id']
     identity,records=load_bundle(folder/'admitted-bundle'/'bundle.json')
     if len(records)!=1 or identity!=admission['bundle_digest']:
         raise ValueError('previously admitted immutable bundle differs')
@@ -176,5 +184,4 @@ def bootstrap(root,folder,entry,state,*,remaining,cap):
             or any(admission[k]!=labels['source'][k] for k in ('video_sha256','receipts_sha256','clock_evidence_sha256'))
             or not np.array_equal(pts,np.rint(np.asarray(load(folder/'native_pts.json'))*1e6))):
         raise ValueError('previously admitted immutable bundle membership differs')
-    write(root,folder,entry,admission,checked=checked)
-    return admission
+    return identity

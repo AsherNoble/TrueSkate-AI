@@ -475,6 +475,9 @@ def run(args):
     if pending_limit and (receivers or not quota_targets):
         raise ValueError('capture-ahead needs explicit quotas and external, not rig-local, export')
     pending=[]
+    worker_pack=bool(getattr(args,'pending_worker_pack',False))
+    if worker_pack and (pending_limit!=2 or not smoke_passed or not quota_targets):
+        raise ValueError('worker pack requires bounded post-smoke external pending route')
     cross_cell=bool(getattr(args,'pending_cross_cell',False))
     if cross_cell and (pending_limit!=2 or not smoke_passed or not quota_targets):
         raise ValueError('cross-cell capture-ahead requires exactly two bounded post-smoke external reservations')
@@ -632,6 +635,9 @@ def run(args):
                 # reserved capacity. Register in manifest order on resume.
                 return reserve_pending()
             ready=export_pending(folder,receivers)
+            if (worker_pack and ready is True and state['recordings'].get(rid)!='admitted'
+                    and not (folder/'worker-registration.json').is_file()):
+                return reserve_pending()
             if ready is not True:
                 state['recordings'][rid]=('withheld independent timing evidence' if ready is False
                                          else 'awaiting independent timing evidence and execution labels')
@@ -662,6 +668,9 @@ def run(args):
                     admission=resume_read(args.out,folder,entry,remaining=options.get('remaining'),cap=entry_cap)
                     if admission is None:
                         admission=resume_bootstrap(args.out,folder,entry,state,remaining=options.get('remaining'),cap=entry_cap)
+                if admission is None and worker_pack and state['recordings'].get(rid)!='admitted':
+                    from campaign_worker_registration import consume
+                    admission=consume(args.manifest,args.out,folder,entry,state,remaining=remaining,cap=entry_cap)
                 if admission is not None:
                     selection=admission.get('episode_selection')
                     if (selection is not None)!=(overlap is not None) or selection and selection['stride_frames'] not in overlap['strides']:
@@ -840,6 +849,7 @@ def main():
     p.add_argument('--pending-exports',type=int,choices=range(1,5),default=0,metavar='1..4',
                    help='after admitted smoke, reserve bounded same-condition captures for an external CPU worker; never count pending clips')
     p.add_argument('--plan-preflight-cache',type=Path,help='exact local source preflight memo; actual dispatch still independently checks plan')
+    p.add_argument('--pending-worker-pack',action='store_true',help='wait for exact ordinary registration from the bounded offline worker')
     p.add_argument('--pending-cross-cell',action='store_true',help='with two external export reservations, allow one later cell only when earlier residual is fully reserved')
     p.add_argument('--prior-pilot-smoke',type=Path,nargs=2,metavar=('PILOT_MANIFEST','PILOT_ROOT'),
                    help='carry only a completed exact recursive pilot smoke into its 550-clip bulk')
