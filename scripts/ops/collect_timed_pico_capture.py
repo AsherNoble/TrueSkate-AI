@@ -130,11 +130,12 @@ def verify_plan(plan):
     return sched.forecast_windows(paths, duration_ms,profile)
 
 
-def native_timeline(movie, ffprobe):
+def native_timeline(movie, ffprobe, *, include_codec=False):
     """Decode every video frame; retain its integer native presentation timestamp."""
+    entries='frame=pts,best_effort_timestamp,width,height:stream=time_base,nb_frames,width,height'
+    if include_codec:entries+=',codec_name'
     result = subprocess.run([ffprobe, '-v','error','-err_detect','explode','-threads','4','-select_streams','v:0',
-        '-show_frames','-show_streams','-show_entries',
-        'frame=pts,best_effort_timestamp,width,height:stream=time_base,nb_frames,width,height',
+        '-show_frames','-show_streams','-show_entries',entries,
         # Four decoder threads reduce post-stop latency on the Intel rig. This
         # is still a full strict decode, not a packet/metadata frame count.
         '-of','json',str(movie)], check=True, capture_output=True, text=True, timeout=600)
@@ -154,7 +155,8 @@ def native_timeline(movie, ffprobe):
     pts = [float(t*scale) for t in ticks]
     if scale <= 0:
         raise ValueError('invalid movie clock time base')
-    return dict(width=stream['width'],height=stream['height'],time_base=str(scale),pts=ticks), pts
+    return dict(width=stream['width'],height=stream['height'],time_base=str(scale),pts=ticks,
+                **({'codec_name':stream.get('codec_name')} if include_codec else {})), pts
 
 
 def validate_duration(pts, min_seconds):
@@ -683,7 +685,8 @@ def finish_recording(out, phone, service, ffprobe, minimum_seconds, event, attac
             raise ValueError('partial phone export retained; attachment preserved')
         temp.replace(movie)
         save(proof,dict(uuid=uid,bytes=exported['bytes'],sha256=file_hash(movie)))
-    timeline, pts = native_timeline(movie,ffprobe)
+    expected_codec=record.get('requested_native_codec')
+    timeline,pts=native_timeline(movie,ffprobe,include_codec=True) if expected_codec else native_timeline(movie,ffprobe)
     save(out/'native-clock.json',timeline)
     save(out/'native_pts.json',pts)
     # A complete decoded backup is retained even if the shorter or sparse recording
@@ -707,6 +710,10 @@ def finish_recording(out, phone, service, ffprobe, minimum_seconds, event, attac
         raise ValueError('owned recording still present after exact-file removal')
     save(out/'cleanup.json',cleanup)
     event('verified-export', uuid=uid, frames=len(pts))
+    if expected_codec and timeline.get('codec_name')!=expected_codec:
+        # Keep complete decoded backup and exact cleanup even if it is the
+        # wrong codec; it cannot become a successful capture or admission.
+        raise ValueError('recorded native codec differs from requested codec')
     return validate_duration(pts,minimum_seconds)
 
 
@@ -812,7 +819,8 @@ def _run_capture(args, rsd, event, resources):
             unique = {str(uuid.UUID(x)) for x in candidates}
             if unique != {expected}:
                 raise ValueError('cannot identify a unique attachment from the interrupted start')
-            save(out/'recording.json',dict(uuid=expected,reconciled=True))
+            save(out/'recording.json',dict(uuid=expected,reconciled=True,
+                **({'requested_native_codec':intent['requested_native_codec']} if intent.get('requested_native_codec') else {})))
         return finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
     prior_cadence=cadence_options(args)
     plan=capture_plan(args.plan,cadence=bool(prior_cadence))
@@ -934,8 +942,10 @@ def _run_capture(args, rsd, event, resources):
         start = time.monotonic()
         if replaykit and start > latest_start:
             raise RuntimeError('insufficient time left in the one-minute ReplayKit stream before native start')
-        save(out/'start-intent.json',dict(monotonic_s=start,attachment_directory=args.attachment_directory))
-        recording = start_recording(phone,60,event,'timed-native')
+        codec=getattr(args,'native_codec',None)
+        save(out/'start-intent.json',dict(monotonic_s=start,attachment_directory=args.attachment_directory,
+             **({'requested_native_codec':codec} if codec else {})))
+        recording = start_recording(phone,60,event,'timed-native',**({'native_codec':codec} if codec else {}))
         save(out/'recording.json',recording)
         stop_deadline = min(start+58.5, source_limit) if replaykit else start+58.5
         # At the first stock run the scene passed 3 s after recorder start and the
@@ -944,6 +954,8 @@ def _run_capture(args, rsd, event, resources):
         latest_dispatch = stop_deadline-plan['duration_ms']/1000-reserved_seconds
         with ExitStack() as recorder:
             expired = recorder.enter_context(recorder_deadline(out,phone,stop_deadline,event))
+            if recording.get('native_codec_mismatch'):
+                raise RuntimeError('WDA recorder did not confirm the requested native codec; no dispatch')
             if recording.get('recovered_start') or args.pause_file.exists():
                 raise RuntimeError('reconciled start or operator pause; no dispatch')
             if prior_cadence:
@@ -1067,6 +1079,8 @@ def _run_capture(args, rsd, event, resources):
     shot.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
     verify_gameplay(shot,**idle_navigation_options(args))
     metadata = {}
+    if recording.get('requested_native_codec'):
+        metadata['native_codec']=recording['requested_native_codec']
     if prior_cadence:
         save(out/cadence.MANIFEST,dict(schema='xr2-stock-display-cadence-v1',run=marks.run,
              recording_uuid=recording['uuid'],moving_diagnostic=qualification,prelude='cadence-prelude',
@@ -1129,6 +1143,7 @@ def main():
     parser.add_argument('--deck-reference',type=Path)
     parser.add_argument('--pause-file',type=Path)
     parser.add_argument('--ffprobe',default=shutil.which('ffprobe') or '/usr/local/bin/ffprobe')
+    parser.add_argument('--native-codec',choices=('hevc',),help='explicit 60 Hz HEVC recorder request; verify actual native codec before admission')
     args = parser.parse_args()
     try:
         cadence_options(args)

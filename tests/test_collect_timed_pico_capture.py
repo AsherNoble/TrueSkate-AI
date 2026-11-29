@@ -352,7 +352,7 @@ def test_automatic_export_never_dispatches_past_withheld_first_recording(tmp_pat
 
 def test_native_timeline_uses_four_decoder_threads_without_relaxing_frame_checks(tmp_path,monkeypatch):
     movie=tmp_path/'native.mp4'
-    decoded=dict(streams=[dict(time_base='1/600',nb_frames='3',width=1656,height=3584)],
+    decoded=dict(streams=[dict(time_base='1/600',nb_frames='3',width=1656,height=3584,codec_name='hevc')],
                  frames=[dict(pts=t,width=1656,height=3584) for t in (100,110,120)])
     def probe(argv,**kwargs):
         assert argv[0]=='ffprobe' and argv[-1]==str(movie)
@@ -365,6 +365,8 @@ def test_native_timeline_uses_four_decoder_threads_without_relaxing_frame_checks
     info,times=capture.native_timeline(movie,'ffprobe')
     assert info['pts']==[100,110,120]
     assert times==pytest.approx([100/600,110/600,120/600])
+    assert 'codec_name' not in info
+    assert capture.native_timeline(movie,'ffprobe',include_codec=True)[0]['codec_name']=='hevc'
     decoded['frames'].pop()
     with pytest.raises(ValueError,match='frame count'):
         capture.native_timeline(movie,'ffprobe')
@@ -775,3 +777,29 @@ def test_explicit_short_reset_uses_owned_selector_idle_guard():
         sleep=lambda duration:actions.append(duration))
     capture.short_reset_press(subject)
     assert actions==['idle',('phone/session/owned/wda/touchAndHold',{'x':207,'y':50,'duration':.05},8),.5]
+
+
+@pytest.mark.parametrize('actual',['hevc','h264',None])
+def test_explicit_hevc_native_file_codec_verified_after_strict_backup_and_cleanup(recorded,monkeypatch,actual):
+    out,uid=recorded
+    capture.save(out/'recording.json',dict(uuid=uid,codec=1,requested_native_codec='hevc'))
+    monkeypatch.setattr(capture,'http',lambda *a,**k:{'value':None})
+    actions=[]
+    def service(script,*args):
+        if script=='pull_phone_file.py':
+            actions.append('pull');Path(args[-1]).write_bytes(b'original native movie');return {'bytes':21}
+        assert args==('--uuid',uid.upper(),'--saved-file')
+        assert actions[-1]=='strict-decode'
+        actions.append('exact-cleanup');return {'remaining_uuids':[]}
+    def timeline(movie,ffprobe,*,include_codec=False):
+        assert include_codec is True and actions==['pull']
+        actions.append('strict-decode');return dict(codec_name=actual,pts=list(range(61))),[i/60 for i in range(61)]
+    monkeypatch.setattr(capture,'native_timeline',timeline)
+    if actual=='hevc':
+        assert capture.finish_recording(out,'phone',service,'ffprobe',0,silence)['frames']==61
+    else:
+        with pytest.raises(ValueError,match='recorded native codec differs'):
+            capture.finish_recording(out,'phone',service,'ffprobe',0,silence)
+    assert actions==['pull','strict-decode','exact-cleanup']
+    assert capture.load(out/'native-clock.json')['codec_name']==actual
+    assert capture.load(out/'cleanup.json')['remaining_uuids']==[]

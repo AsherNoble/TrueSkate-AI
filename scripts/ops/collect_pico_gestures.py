@@ -88,13 +88,18 @@ def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigatio
                 **({"idle_navigation_allowed":True} if allow_idle_navigation else {}))
 
 
-def start_recording(phone, fps, event, name):
+def start_recording(phone, fps, event, name, *, native_codec=None):
     url = phone + '/wda/video'
+    if native_codec not in (None,'hevc'):
+        raise ValueError('unsupported native recorder codec')
+    payload={'fps':fps}
+    if native_codec=='hevc':
+        payload['codec']=1  # existing WDA API: 0 H.264, 1 HEVC
     if http(url)['value'] is not None:
         raise RuntimeError("recorder already active")
     event('start-intent', name=name)
     try:
-        recording = http(url + '/start', {'fps': fps})['value']
+        recording = http(url + '/start', payload)['value']
         uuid.UUID(recording['uuid'])
     except Exception:
         event('start-failure', name=name)
@@ -103,6 +108,12 @@ def start_recording(phone, fps, event, name):
             raise
         uuid.UUID(recording['uuid'])
         recording = dict(recording, recovered_start=True)
+    if native_codec is not None:
+        # Return the exact owned UUID even if WDA reports the wrong codec;
+        # the caller must persist it and stop/clean rather than lose ownership.
+        recording=dict(recording,requested_native_codec=native_codec)
+        if type(recording.get('codec')) is not int or recording['codec']!=payload['codec']:
+            recording['native_codec_mismatch']=True
     event('start-confirmed', name=name, uuid=recording['uuid'])
     return recording
 
