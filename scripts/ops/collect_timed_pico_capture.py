@@ -231,37 +231,56 @@ def reuse_receipt(selector, previous, proof, kind):
 
 def prepare_scene_selection(args, selector, qualification_sha256):
     """Reuse only the independently checked park/board within exclusive state.
-    One reset outside the recorder is permitted at the qualified XR reset point;
-    a moved viewpoint or changed grip that still fails its check forces the full
-    fixed route, rather than admitting a new unverified reference.
+
+    Selecting a park that is already loaded does not necessarily restore its
+    saved start. Permit one guarded reset outside the recorder, then require
+    the original independent scenery reference before taking a new grip image.
+    A failed reset never changes the reference or its matching thresholds.
     """
+    reset_used=False
+    def checked_park(label,receipt=None):
+        nonlocal reset_used
+        if selector.current()['park']!=args.park:
+            raise ValueError('qualified park state differs before reset')
+        if receipt is None:
+            receipt=selector.shot(label)
+        def check(candidate,*,guard=False):
+            shot=selector.out.parent/candidate['path']
+            # Never tap reset from an unknown overlay. Post-reset transient
+            # frames get only a bounded observation window, never more taps.
+            if guard:
+                verify_gameplay(shot)
+            try:
+                verify_workshop(shot,args.park_reference,closed_door=args.park in ('Workshop','The Workshop'))
+            except ValueError:
+                return False
+            return True
+        if check(receipt,guard=True):
+            return receipt
+        if reset_used:
+            return None
+        reset_used=True
+        selector.execute([['tap',207,50]])  # documented reset, outside any recorder
+        for _ in range(6):
+            receipt=selector.shot(label+'-after-reset')
+            if check(receipt):
+                return receipt
+            selector.sleep(.5)
+        verify_gameplay(selector.out.parent/receipt['path'])
+        return None
+
     reuse=reusable_selection(args,selector,qualification_sha256)
     park_receipt=board_receipt=None
     if reuse:
         previous,scene,proof=reuse
         same_reference=scene['park']['reference_sha256']==file_hash(args.park_reference)
         if scene['park']['park']==args.park and same_reference:
-            shot=selector.out.parent/selector.shot('reuse-park-start')['path']
-            # Never tap reset from an unknown overlay.
-            verify_gameplay(shot)
-            try:
-                verify_workshop(shot,args.park_reference,closed_door=args.park in ('Workshop','The Workshop'))
-            except ValueError:
-                selector.execute([['tap',207,50]])  # documented reset, outside any recorder
-                for _ in range(6):
-                    shot=selector.out.parent/selector.shot('reuse-after-reset')['path']
-                    try:
-                        verify_workshop(shot,args.park_reference,closed_door=args.park in ('Workshop','The Workshop'))
-                        break
-                    except ValueError:
-                        selector.sleep(.5)
-                else:
-                    verify_gameplay(shot)  # fail closed if reset entered a menu
-                    shot=None
-            if shot is not None:
+            if checked_park('reuse-park-start') is not None:
                 park_receipt=reuse_receipt(selector,previous,proof,'park')
     if park_receipt is None:
         park_receipt=selector.select('park',args.park)
+        if checked_park('fixed-park-start') is None:
+            raise ValueError('settled park reference failed after fixed selection and guarded reset')
     if reuse and scene['skateboard']['id']==args.skateboard:
         shot=selector.out.parent/selector.shot('reuse-board-check')['path']
         try:
@@ -275,9 +294,14 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         board_receipt=selector.select('skateboard',args.skateboard)
     selection=dict(profile_sha256=selector.identity,qualification_sha256=qualification_sha256,
                    park=park_receipt,skateboard=board_receipt)
-    selection['park_retained']=selector.verify_game('park',args.park)
+    retained=selector.verify_game('park',args.park)
+    selection['park_retained']=checked_park('retained-park',retained)
+    if selection['park_retained'] is None:
+        raise ValueError('settled park reference failed after skateboard selection')
+    # The fresh grip reference must follow an independently matched park view.
     selection['skateboard_retained']=selector.verify_game('skateboard',args.skateboard)
     return selection
+
 
 
 

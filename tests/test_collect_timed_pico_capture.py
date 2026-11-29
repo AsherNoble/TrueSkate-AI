@@ -302,7 +302,7 @@ def test_reuses_only_verified_same_condition_receipts_after_one_reset(tmp_path, 
         def select(self,*a): pytest.fail('unnecessary menu route')
         def verify_game(self,kind,target):return self.shot('retained-'+kind)
     def park_check(shot,reference,**kw):
-        if 'start' in str(shot):
+        if Path(shot).name.endswith('-start.png'):
             raise ValueError('moved camera')
     monkeypatch.setattr(capture,'verify_gameplay',lambda *a:None)
     monkeypatch.setattr(capture,'verify_workshop',park_check)
@@ -445,3 +445,75 @@ def test_external_export_window_does_not_bypass_smoke(tmp_path,monkeypatch):
     args=SimpleNamespace(manifest=manifest,out=root,minutes=10,max_captures=10,admission_only=False,pending_exports=4)
     campaign.run(args)
     assert capture.load(root/'campaign.json')['pending_exports']==[]
+
+
+@pytest.mark.parametrize('settles',[True,False])
+def test_full_fixed_route_permits_only_one_verified_reset_before_fresh_grip(tmp_path,monkeypatch,settles):
+    park='Skatepark: Inbound'
+    shots=tmp_path/'scene-selection'
+    shots.mkdir()
+    events=[]
+    reset=False
+    class Selector:
+        identity='profile'
+        out=shots
+        def current(self):
+            return dict(park=park,skateboard=0)
+        def shot(self,label):
+            path=shots/(label+'.png')
+            path.write_bytes(label.encode())
+            return dict(path=str(path.relative_to(tmp_path)),sha256=capture.file_hash(path))
+        def sleep(self,_): pass
+        def execute(self,a):
+            nonlocal reset
+            assert a==[['tap',207,50]]
+            assert not reset
+            reset=True
+            events.append('reset')
+        def select(self,kind,target):
+            events.append('select-'+kind)
+            return dict(kind=kind,target=target)
+        def verify_game(self,kind,target):
+            events.append('retained-'+kind)
+            return self.shot('retained-'+kind)
+    monkeypatch.setattr(capture,'verify_gameplay',lambda *a:events.append('gameplay'))
+    def park_check(shot,reference,**kw):
+        assert reference==tmp_path/'park.png'
+        if not reset or not settles:
+            raise ValueError('moved camera')
+        events.append('matched-original-reference')
+    monkeypatch.setattr(capture,'verify_workshop',park_check)
+    args=SimpleNamespace(park=park,skateboard=0,park_reference=tmp_path/'park.png')
+    if settles:
+        proof=capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert proof['skateboard_retained']['path'].endswith('retained-skateboard.png')
+        assert events.index('gameplay')<events.index('reset')<events.index('matched-original-reference')
+        assert events.index('matched-original-reference')<events.index('select-skateboard')<events.index('retained-skateboard')
+    else:
+        with pytest.raises(ValueError,match='park reference failed'):
+            capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert events.count('reset')==1
+        assert 'select-skateboard' not in events and 'retained-skateboard' not in events
+
+
+def test_full_fixed_route_never_resets_from_an_overlay(tmp_path,monkeypatch):
+    park='Skatepark: Inbound'
+    shots=tmp_path/'scene-selection'
+    shots.mkdir()
+    class Selector:
+        identity='profile'
+        out=shots
+        def select(self,kind,target):
+            return dict(kind=kind,target=target)
+        def current(self):
+            return dict(park=park,skateboard=0)
+        def shot(self,label):
+            return dict(path='scene-selection/menu.png')
+        def execute(self,a):
+            pytest.fail('reset tapped from unknown overlay')
+    def overlay(*a):
+        raise ValueError('menu or editor visible')
+    monkeypatch.setattr(capture,'verify_gameplay',overlay)
+    args=SimpleNamespace(park=park,skateboard=0,park_reference=tmp_path/'park.png')
+    with pytest.raises(ValueError,match='menu or editor'):
+        capture.prepare_scene_selection(args,Selector(),'qualification')
