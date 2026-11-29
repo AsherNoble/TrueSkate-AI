@@ -145,7 +145,7 @@ def first_attempted(root,manifest,rows,state):
     return max(attempt)+1
 
 
-def requested_rows(plans,rows_path,first,*,minimum=2):
+def requested_rows(plans,rows_path,first,*,minimum=2,expected_step=sched.timed.STEP_US):
     if plans:
         proposals=[dict(id=path.stem,plan=str(path.resolve())) for path in plans]
         base=Path.cwd()
@@ -160,8 +160,8 @@ def requested_rows(plans,rows_path,first,*,minimum=2):
         path=(base/proposed['plan']).resolve()
         plan=load(path);verify_plan(plan)
         if (plan.get('timing_profile')!=PROFILE or plan['duration_ms']!=sched.COMPACT_DURATION_MS
-                or sched.timed.physical_step(plan,require_version=True)!=sched.timed.STEP_US):
-            raise ValueError('new smoke row is not an explicit asymmetric 42s 2ms physical source')
+                or sched.timed.physical_step(plan,require_version=True)!=expected_step):
+            raise ValueError(f'new smoke row is not an explicit asymmetric 42s {expected_step//1000}ms physical source')
         # Reuse exactly the qualified first cell and reference; free-form
         # requested rows cannot silently alter park/board or qualification.
         row=dict(first,id=proposed['id'],plan=str(path))

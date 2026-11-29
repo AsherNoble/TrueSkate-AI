@@ -2,7 +2,7 @@
 """Explicitly extend a current unfinished recursive park/skateboard quota cell.
 
 All existing manifest rows, raw captures, admitted receipts, quota/fault caps
-and dispositions remain immutable. Fresh asymmetric 2ms IDs are appended to
+and dispositions remain immutable. Fresh asymmetric IDs at the existing physical cadence are appended to
 the selected cell before the next cell. An audited manifest/ledger migration
 rebinds an already proven composite or carried smoke without changing its data.
 """
@@ -129,7 +129,9 @@ def extend(manifest,root,out,park,slot,*,plans=None,rows_path=None,other_index=N
     key=(park,slot)
     target_rows=[r for r in prior_rows if (r['park'],r['skateboard'])==key]
     if key not in goal or not target_rows:raise ValueError('target cell absent from authorized manifest')
-    fresh=requested_rows(plans,rows_path,target_rows[0],minimum=1)
+    epoch=old.get('physical_epoch')
+    from trueskate_ai.control import pico_timed_path as timed
+    fresh=requested_rows(plans,rows_path,target_rows[0],minimum=1,expected_step=5000 if epoch else timed.STEP_US)
     ids=[r['id'] for r in fresh]
     if state['manifest_sha256']!=old_sha:
         if not out.is_file():raise ValueError('campaign already bound to another manifest')
@@ -148,6 +150,9 @@ def extend(manifest,root,out,park,slot,*,plans=None,rows_path=None,other_index=N
             campaign_progress(out,root,goal)
             save(audit/'migration.json',dict(receipt,status='committed'))
         elif receipt['status']!='committed':raise ValueError('unknown extension transaction state')
+        if epoch:
+            from physical_profile_epoch import validate_epoch
+            validate_epoch(out,root,state)
         return row
     progress=campaign_progress(manifest,root,goal)
     if not progress['smoke'] or progress['stop'] or progress['complete']:
@@ -159,6 +164,15 @@ def extend(manifest,root,out,park,slot,*,plans=None,rows_path=None,other_index=N
     old_ids={r['id'] for r in prior_rows}
     if len(set(ids))!=len(ids) or old_ids&set(ids) or any((root/rid).exists() for rid in ids):
         raise ValueError('fresh extension ID overlaps old manifest or retained physical evidence')
+    if epoch:
+        from physical_profile_epoch import validate_epoch
+        positive=validate_epoch(manifest,root,state)
+        qualifier=positive['qualification']
+        if any(r['id']==qualifier['stock_smoke_id'] or load(Path(r['plan']))['seed']==qualifier['stock_seed'] for r in fresh):
+            raise ValueError('isolated physical qualification recording/source cannot enter the campaign')
+        existing_splits={load(Path(r['plan']))['split'] for r in target_rows}
+        if any(load(Path(r['plan']))['split'] not in existing_splits for r in fresh):
+            raise ValueError('fresh physical epoch extension changes existing cell split assignments')
     insert=max(i for i,r in enumerate(prior_rows) if (r['park'],r['skateboard'])==key)+1
     result=dict(old,recordings=old['recordings'][:insert]+fresh+old['recordings'][insert:])
     new_bytes=serialized(result);new_sha=sha(new_bytes)
@@ -181,15 +195,21 @@ def extend(manifest,root,out,park,slot,*,plans=None,rows_path=None,other_index=N
              new_plan_sha256={r['id']:file_hash(Path(r['plan'])) for r in fresh},other_pool=other_receipt,
              old_attempts_sha256=file_hash(audit/'old-attempts.json'),audit_dir=str(audit.relative_to(root)),
              composite_rebinding=composite,prior_carry_rebinding=carry)
+    if epoch:
+        row['physical_epoch_extension']=True
+        from physical_profile_epoch import extend_epoch_binding
+        new_state['physical_epoch']=extend_epoch_binding(positive,row)
     new_state.setdefault('manifest_migrations',[]).append(row)
     after_bytes=serialized(new_state);retain(audit/'campaign-after.json',after_bytes)
     receipt=dict(schema=SCHEMA,status='prepared',migration=row,ledger_before_sha256=sha(before_bytes),ledger_after_sha256=sha(after_bytes))
     retain(audit/'migration.json',serialized(receipt))
+    if epoch:
+        validate_epoch(out,root,new_state)
     if ledger.read_bytes()!=before_bytes:raise ValueError('campaign ledger changed during locked extension')
     save(ledger,new_state)
     if ledger.read_bytes()!=after_bytes:raise RuntimeError('extension ledger bytes differ')
     final=campaign_progress(out,root,goal)
-    if final['clips']!=progress['clips'] or final['smoke']!=progress['smoke']:
+    if final['clips']!=progress['clips'] or final['smoke']!=progress['smoke'] or final['stop']!=progress['stop']:
         raise RuntimeError('extension changed actual quota or smoke')
     save(audit/'migration.json',dict(receipt,status='committed'))
     return row

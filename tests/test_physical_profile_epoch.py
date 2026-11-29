@@ -134,3 +134,57 @@ def test_qualification_must_bind_all_layouts_and_ordinary_stock_admission(tmp_pa
     all_profiles[(0,1)]=profile((0,1))
     save(raw/'admission.json',dict(schema='pico-timed-capture-admission-v1',status='withheld',id='isolated',episodes=[]))
     with pytest.raises(ValueError,match='no actual ordinary independently admitted'):epoch.qualification(summary)
+
+
+def test_same_epoch_spare_extensions_preserve_all_old_sources_and_faults(established,monkeypatch):
+    import extend_recursive_cell_manifest as extension
+    manifest,root,out,fresh,rows=established
+    summary=out.parent/'summary.json';summary.touch()
+    qualifier=dict(summary=str(summary),receiver=str(out.parent/'receiver'),stock_smoke_id='isolated',stock_seed=-1)
+    monkeypatch.setattr(migration,'qualification',lambda *a,**kw:qualifier)
+    monkeypatch.setattr(epoch,'qualification',lambda *a,**kw:qualifier)
+    monkeypatch.setattr(migration,'other_pool',lambda *a:([],{'kind':'bulk-index','sha256':'fixture','count':0}))
+    migration.migrate(manifest,root,out,out.parent/'5ms',summary)
+    initial=load(root/'campaign.json');initial_manifest=out.read_bytes()
+    # One failed attempt in the new 5ms epoch remains physically counted.
+    first=next(r for r in load(out)['recordings'] if r['skateboard']==1)
+    recovery=root/first['id']/'retry-recovery';recovery.mkdir(parents=True)
+    proof=recovery/'proof.json';save(proof,dict(status='clean-failed-capture'))
+    initial['recordings'][first['id']]='failed capture; recovered clean; permanently withheld'
+    initial['capture_failures'][first['id']]=dict(proof_sha256=file_hash(proof))
+    save(root/'campaign.json',initial)
+    last=out
+    for i,p in enumerate(fresh):
+        path=out.parent/f'new-5ms-{i}.json';save(path,migration.retimed_plan(p))
+        next_version=out.parent/f'pilot-v{3+i}.json'
+        row=extension.extend(last,root,next_version,PARKS[0],1,plans=[path])
+        state=load(root/'campaign.json');new=load(next_version)
+        previous=load(last)
+        assert [x for x in new['recordings'] if x['id']!=path.stem]==previous['recordings']
+        assert new['physical_epoch']==previous['physical_epoch']
+        assert state['capture_failures']==initial['capture_failures'] and state['retry_clean_faults']==2
+        assert state['quota_progress']==initial['quota_progress']
+        assert state['physical_epoch']['qualification']==initial['physical_epoch']['qualification']
+        assert state['physical_epoch']['descriptor']==initial['physical_epoch']['descriptor']
+        assert len(state['physical_epoch']['extensions'])==i+1
+        assert epoch.validate_epoch(next_version,root,state)==state['physical_epoch']
+        assert campaign_progress(next_version,root,quotas(pilot_quotas()))['clips']==9
+        assert extension.extend(last,root,next_version,PARKS[0],1,plans=[path])==row
+        last=next_version
+    assert out.read_bytes()==initial_manifest
+    state=load(root/'campaign.json')
+    # The earlier 5ms failure is not reset by source-only extension.
+    failed_new=next(r for r in load(last)['recordings'] if r['id']=='new-5ms-0')
+    recovery=root/failed_new['id']/'retry-recovery';recovery.mkdir(parents=True)
+    proof2=recovery/'proof.json';save(proof2,dict(status='clean-failed-capture'))
+    state['recordings'][failed_new['id']]='failed capture; recovered clean; permanently withheld'
+    state['capture_failures'][failed_new['id']]=dict(proof_sha256=file_hash(proof2))
+    save(root/'campaign.json',state)
+    assert campaign_progress(last,root,quotas(pilot_quotas()))['stop']=='consecutive hardware fault cap'
+    changed=dict(state,capture_failures={})
+    with pytest.raises(ValueError,match='cannot erase prior hardware faults'):
+        epoch.validate_epoch(last,root,changed)
+    old_audit=root/state['physical_epoch']['extensions'][0]['audit_dir']
+    (old_audit/'manifest-before.json').write_bytes(b'{}')
+    with pytest.raises(ValueError,match='retained audit differs'):
+        epoch.validate_epoch(last,root,state)

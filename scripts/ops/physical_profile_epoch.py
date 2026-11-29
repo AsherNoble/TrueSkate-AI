@@ -75,6 +75,87 @@ def qualification(summary_path,*,deep=True):
         delivered_tracks=delivered,supported_tracks=supported,stock_material=material)
 
 
+def extend_epoch_binding(previous,row):
+    """Append fresh source bindings without creating a new hardware epoch."""
+    if (row.get('physical_epoch_extension') is not True
+            or previous['manifest_sha256']!=row['old_manifest_sha256']
+            or set(row['new_plan_sha256'])!=set(row['new_ids'])
+            or len(row['new_ids'])!=len(set(row['new_ids']))
+            or set(row['new_ids'])&(set(previous['retimed_plan_sha256'])|set(previous['descriptor']['historical_ids']))):
+        raise ValueError('invalid same-epoch append-only physical source extension')
+    return dict(previous,manifest_sha256=row['new_manifest_sha256'],
+        retimed_plan_sha256=previous['retimed_plan_sha256']|row['new_plan_sha256'],
+        extensions=[*previous.get('extensions',[]),row])
+
+
+def _validate_epoch_extensions(root,proof,state):
+    """Reproduce the exact original epoch and every subsequent append transaction."""
+    origin=root/proof['audit_dir'];receipt=load(origin/'migration.json')
+    if (receipt['schema']!=SCHEMA or receipt['status']!='committed'
+            or file_hash(origin/'campaign-after.json')!=receipt['ledger_after_sha256']):
+        raise ValueError('retained original physical epoch transaction differs')
+    current=load(origin/'campaign-after.json')['physical_epoch']
+    if current.get('extensions') or current['manifest_sha256']!=file_hash(origin/'manifest-after.json'):
+        raise ValueError('invalid original physical epoch binding')
+    original_hash=current['manifest_sha256']
+    for row in proof['extensions']:
+        audit=root/row['audit_dir']
+        if not audit.resolve().is_relative_to(root):
+            raise ValueError('physical epoch extension audit escapes run root')
+        receipt=load(audit/'migration.json')
+        if (receipt['schema']!='recursive-cell-manifest-extension-v1'
+                or receipt['status'] not in ('prepared','committed') or receipt['migration']!=row
+                or row not in state.get('manifest_migrations',[])
+                or file_hash(audit/'manifest-before.json')!=row['old_manifest_sha256']
+                or file_hash(audit/'manifest-after.json')!=row['new_manifest_sha256']
+                or file_hash(audit/'old-attempts.json')!=row['old_attempts_sha256']
+                or file_hash(audit/'campaign-before.json')!=receipt['ledger_before_sha256']
+                or file_hash(audit/'campaign-after.json')!=receipt['ledger_after_sha256']):
+            raise ValueError('same physical epoch extension retained audit differs')
+        before,after=load(audit/'manifest-before.json'),load(audit/'manifest-after.json')
+        old_rows=before['recordings'];new_rows=after['recordings'];ids=set(row['new_ids'])
+        cell=(row['park'],row['skateboard'])
+        cell_rows=[i for i,r in enumerate(old_rows) if (r['park'],r['skateboard'])==cell]
+        pos=max(cell_rows)+1
+        fresh=new_rows[pos:pos+len(ids)]
+        if (after!=dict(before,recordings=old_rows[:pos]+fresh+old_rows[pos:])
+                or [r['id'] for r in fresh]!=row['new_ids'] or any((r['park'],r['skateboard'])!=cell for r in fresh)
+                or any(r['id'] in ids for r in old_rows)
+                or any({k:v for k,v in r.items() if k not in ('plan','id')}!=
+                    {k:v for k,v in old_rows[cell_rows[0]].items() if k not in ('plan','id')} for r in fresh)):
+            raise ValueError('same physical epoch extension changed existing rows or quota/condition')
+        previous=load(audit/'campaign-before.json');updated=load(audit/'campaign-after.json')
+        next_proof=extend_epoch_binding(current,row)
+        changing={'manifest_sha256','physical_epoch','manifest_migrations','composite_smoke','prior_pilot_smoke'}
+        if (previous['physical_epoch']!=current or updated['physical_epoch']!=next_proof
+                or previous['manifest_sha256']!=row['old_manifest_sha256'] or updated['manifest_sha256']!=row['new_manifest_sha256']
+                or updated['manifest_migrations']!=[*previous.get('manifest_migrations',[]),row]
+                or {k:v for k,v in previous.items() if k not in changing}!={k:v for k,v in updated.items() if k not in changing}):
+            raise ValueError('same physical epoch extension changed dispositions, quota, or fault boundary')
+        for field,mutable in (('prior_pilot_smoke',{'bulk_manifest_sha256','bulk_plan_sha256'}),
+                              ('composite_smoke',{'manifest_sha256','audit_dir'})):
+            old_binding,new_binding=previous.get(field),updated.get(field)
+            if ((old_binding is None)!=(new_binding is None)
+                    or old_binding is not None and {k:v for k,v in old_binding.items() if k not in mutable}!=
+                    {k:v for k,v in new_binding.items() if k not in mutable}):
+                raise ValueError('same physical epoch extension changed prior smoke material')
+            if field=='prior_pilot_smoke' and old_binding and any(
+                    new_binding['bulk_plan_sha256'].get(rid)!=digest for rid,digest in old_binding['bulk_plan_sha256'].items()):
+                raise ValueError('same physical epoch extension changed prior carried source hashes')
+        # The 5ms epoch did not change. All previously counted 5ms failures
+        # remain counted, including those that predate this source extension.
+        for rid,failure in previous.get('capture_failures',{}).items():
+            if (state.get('capture_failures',{}).get(rid)!=failure
+                    or file_hash(root/rid/'retry-recovery'/'proof.json')!=failure['proof_sha256']):
+                raise ValueError('same physical epoch extension cannot erase prior hardware faults')
+        if previous.get('retry_clean_faults') is not None and state.get('retry_clean_faults')!=previous['retry_clean_faults']:
+            raise ValueError('same physical epoch extension cannot change previous hardware fault cap')
+        current=next_proof
+    if current!=proof or any(state.get(k)!=updated.get(k) for k in ('prior_pilot_smoke','composite_smoke')):
+        raise ValueError('same physical epoch extension chain does not reproduce current proof and carried smoke')
+    return original_hash
+
+
 def validate_epoch(manifest,root,state):
     """Rehash immutable qualification, manifest and historical fault boundary."""
     manifest,root=Path(manifest).resolve(),Path(root).resolve();source=load(manifest)
@@ -88,8 +169,10 @@ def validate_epoch(manifest,root,state):
     if qualification(Path(proof['qualification']['summary']),deep=False)!=proof['qualification']:
         raise ValueError('positive physical epoch qualification evidence changed')
     audit=root/proof['audit_dir']
-    if (not audit.resolve().is_relative_to(root) or file_hash(audit/'manifest-before.json')!=descriptor['source_manifest_sha256']
-            or file_hash(audit/'manifest-after.json')!=proof['manifest_sha256'] or file_hash(audit/'campaign-before.json')!=descriptor['ledger_before_sha256']
+    if not audit.resolve().is_relative_to(root):raise ValueError('physical epoch audit escapes run root')
+    original_hash=_validate_epoch_extensions(root,proof,state) if proof.get('extensions') else proof['manifest_sha256']
+    if (file_hash(audit/'manifest-before.json')!=descriptor['source_manifest_sha256']
+            or file_hash(audit/'manifest-after.json')!=original_hash or file_hash(audit/'campaign-before.json')!=descriptor['ledger_before_sha256']
             or load(audit/'qualification.json')!=proof['qualification']
             or file_hash(audit/'old-attempts.json')!=descriptor['old_attempts_sha256']):
         raise ValueError('physical epoch retained transaction evidence differs')
