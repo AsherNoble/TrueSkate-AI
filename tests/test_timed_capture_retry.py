@@ -181,3 +181,78 @@ def test_four_clip_pending_reserves_only_remaining_after_three_clip_smoke(tmp_pa
     assert state['quota_progress'][0]['clips']==3
     assert attempted==['r1','r2']
     assert [r['reserved_clips'] for r in state['pending_exports']]==[4,1]
+
+
+def test_incomplete_independent_smoke_keeps_partial_until_new_full_smoke(tmp_path,monkeypatch):
+    out=tmp_path/'campaign'; out.mkdir()
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=0,clips=8)]))
+    rows=[dict(id=f'r{i}',park=PARK,skateboard=0,plan=f'{i}.json',park_reference='park.png') for i in range(5)]
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:None)
+    monkeypatch.setattr(campaign,'export_pending',lambda folder,*a:folder.name!='r0')
+    monkeypatch.setattr(campaign,'smoke_source_binding',lambda folder:{'clock':folder.name})
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    monkeypatch.setattr(campaign,'choose_episodes',lambda *args,**kw:[[15,300],[400,120]])
+    attempted=[]; registered=[]
+    def execute(cmd,check):
+        folder=Path(cmd[cmd.index('--out')+1]); folder.mkdir()
+        attempted.append(folder.name)
+        capture.save(folder/'capture.json',dict(status='captured'))
+        capture.save(folder/'clock-evidence.json',dict(status='withheld' if folder.name=='r0' else 'passed'))
+        capture.save(folder/'native_pts.json',[]); capture.save(folder/'labels.json',{})
+    monkeypatch.setattr(campaign.subprocess,'run',execute)
+    def register(folder,entry,*,smoke,remaining):
+        registered.append((entry['id'],smoke,remaining))
+        if entry['id']=='r1' and smoke:
+            raise campaign.InsufficientSmokeCoverage('no 600')
+        return dict(status='admitted',episodes=[1,2] if entry['id']=='r1' else [1,2,3][:remaining])
+    monkeypatch.setattr(campaign,'register',register)
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=2,admission_only=False,
+        smoke_attempts=3,receiver=['local'],phone_ip='phone',port='serial',tunnel_python='device-python',
+        selector_profile='profile',selector_qualification='report',selector_state='state',rig_owner='owner',
+        rsd=None,touch_anchors=False,frame_witnesses=False,marker_helper=None,
+        runner=None,cleanup_python=None,attachment_directory=None)
+    campaign.run(args)
+    state=capture.load(out/'campaign.json')
+    assert attempted==['r0','r1'] and registered==[('r1',True,8)]
+    assert 'quota_progress' not in state and not any(v=='admitted' for v in state['recordings'].values())
+    assert state['incomplete_smoke']['r1']['eligible_episodes']==[[15,300],[400,120]]
+    campaign.run(args)
+    state=capture.load(out/'campaign.json')
+    assert attempted==['r0','r1','r2','r3']
+    assert registered==[('r1',True,8),('r2',True,8),('r1',False,5),('r3',False,3)]
+    assert state['recordings']['r0']=='incomplete smoke; quality evidence only'
+    assert state['recordings']['r1']=='admitted'
+    assert state['quota_progress'][0]['clips']==8
+    # A resumed process rechecks evidence and reconstructs the same quota,
+    # never actuating any of those five IDs a second time.
+    campaign.run(args)
+    assert attempted==['r0','r1','r2','r3']
+    assert capture.load(out/'campaign.json')['quota_progress'][0]['clips']==8
+
+
+def test_incomplete_smoke_attempt_cap_survives_resume(tmp_path,monkeypatch):
+    out=tmp_path/'campaign'; out.mkdir()
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=0,clips=8)]))
+    rows=[dict(id=f'r{i}',park=PARK,skateboard=0,plan=f'{i}.json',park_reference='park.png') for i in range(4)]
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:None)
+    monkeypatch.setattr(campaign,'export_pending',lambda *a:False)
+    monkeypatch.setattr(campaign,'smoke_source_binding',lambda folder:{'clock':folder.name})
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    attempted=[]
+    def execute(cmd,check):
+        folder=Path(cmd[cmd.index('--out')+1]); folder.mkdir(); attempted.append(folder.name)
+        capture.save(folder/'capture.json',dict(status='captured'))
+        capture.save(folder/'clock-evidence.json',dict(status='withheld'))
+    monkeypatch.setattr(campaign.subprocess,'run',execute)
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=10,admission_only=False,
+        smoke_attempts=2,receiver=['local'],phone_ip='phone',port='serial',tunnel_python='device-python',
+        selector_profile='profile',selector_qualification='report',selector_state='state',rig_owner='owner',
+        rsd=None,touch_anchors=False,frame_witnesses=False,marker_helper=None,
+        runner=None,cleanup_python=None,attachment_directory=None)
+    campaign.run(args); campaign.run(args)
+    assert attempted==['r0','r1']
+    assert len(capture.load(out/'campaign.json')['incomplete_smoke'])==2

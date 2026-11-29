@@ -16,6 +16,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import uuid
 
 from collect_timed_pico_capture import cadence_options, capture_plan, file_hash, load, save, verify_plan
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
@@ -70,13 +71,22 @@ def read_campaign(manifest):
     return out
 
 
+class InsufficientSmokeCoverage(ValueError):
+    """Independent evidence is good but the first three episode lengths do not fit."""
+
+
 def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3):
     from itertools import combinations
     from trueskate_ai.model1.timed_dataset import select_episodes
     if clips_per_recording not in (3,4):
         raise ValueError('expected three or four clips per recording')
     if smoke:
-        return select_episodes(pts,labels,{600:1,300:1,120:1})
+        try:
+            return select_episodes(pts,labels,{600:1,300:1,120:1})
+        except ValueError as exc:
+            if 'cannot supply all requested' in str(exc) or 'too few native frames' in str(exc):
+                raise InsufficientSmokeCoverage(str(exc)) from exc
+            raise
     limit=min(clips_per_recording,remaining if remaining is not None else clips_per_recording)
     options=[]
     if limit==4:
@@ -163,7 +173,7 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3):
     if len(episodes)>clips_per_recording:
         raise ValueError('admitted episodes exceed the configured per-recording cap')
     if smoke and (len(episodes)!=3 or {n for _,n in episodes}!={120,300,600}):
-        raise ValueError('smoke must admit real native 120-, 300- and 600-frame episodes')
+        raise InsufficientSmokeCoverage('smoke must admit real native 120-, 300- and 600-frame episodes')
     result=dict(schema='pico-timed-capture-admission-v1',status='admitted',id=entry['id'],
                 video_sha256=proof['sha256'],receipts_sha256=receipts_hash,clock_evidence_sha256=clock_hash,
                 labels_sha256=labels_hash,bundle_digest=digest,episodes=episodes)
@@ -193,6 +203,30 @@ def export_pending(folder, receivers):
         if proof['status']!='passed':
             return False
     return True
+
+
+def smoke_source_binding(folder):
+    """A rejected smoke acquisition must have finished and cleaned its exact recorder."""
+    if load(folder/'capture.json')['status']!='captured':
+        raise ValueError('initial failed smoke was not a completed acquisition')
+    export=load(folder/'export.json')
+    if (uuid.UUID(export['uuid'])!=uuid.UUID(load(folder/'recording.json')['uuid']) or
+            export['bytes']!=(folder/'native.mp4').stat().st_size or
+            export['sha256']!=file_hash(folder/'native.mp4') or load(folder/'cleanup.json')['remaining_uuids']):
+        raise ValueError('initial failed smoke has unverified recording export or cleanup')
+    for stage in ('preflight','postflight'):
+        if load(folder/f'clock-{stage}.json')['summary']['status']!='passed':
+            raise ValueError('initial failed smoke lacks successful disarmed clock probes')
+    clock=load(folder/'clock-evidence.json')
+    if (clock['status'] not in ('passed','withheld') or clock['video_sha256']!=export['sha256'] or
+            clock['receipts_sha256']!=file_hash(folder/'receipts.json')):
+        raise ValueError('initial failed smoke timing report differs from source')
+    files=['capture.json','export.json','cleanup.json','recording.json','clock-evidence.json','receipts.json']
+    if clock['status']=='passed':
+        files.append('labels.json')
+    elif (folder/'labels.json').exists():
+        raise ValueError('withheld initial smoke conflicts with labels')
+    return {name:file_hash(folder/name) for name in files}
 
 
 def row_cadence(args, entry):
@@ -229,6 +263,17 @@ def run(args):
         save(ledger,state)
     failures=state.setdefault('capture_failures',{}) if retry_limit or 'capture_failures' in state else {}
     smoke_passed=False
+    requested_smoke_cap=getattr(args,'smoke_attempts',0)
+    smoke_cap=state.get('smoke_attempts_cap',requested_smoke_cap)
+    if requested_smoke_cap and requested_smoke_cap!=smoke_cap:
+        raise ValueError('cannot alter established initial smoke attempt cap on resume')
+    if smoke_cap:
+        state['smoke_attempts_cap']=smoke_cap
+        if not quota_targets:
+            raise ValueError('bounded smoke replacement requires explicit recursive quotas')
+        save(ledger,state)
+    smoke_records=state.setdefault('incomplete_smoke',{}) if smoke_cap else {}
+    deferred=[]
     requested_clips=getattr(args,'clips_per_recording',None)
     clips_per_recording=state.get('clips_per_recording',requested_clips or 3)
     if requested_clips is not None and requested_clips!=clips_per_recording:
@@ -281,6 +326,32 @@ def run(args):
             if retry_limit and consecutive_faults>=retry_limit:
                 return
             continue
+        if rid in smoke_records:
+            saved=smoke_records[rid]
+            if smoke_source_binding(folder)!=saved['source_sha256']:
+                raise RuntimeError('previous incomplete smoke source differs')
+            deferred.append((entry,folder,saved))
+            last_capture=folder
+            consecutive_faults=0
+            if len(deferred)>=smoke_cap:
+                return
+            continue
+
+        def defer_smoke(reason):
+            if not smoke_cap or not smoke or not key:
+                return False
+            binding=smoke_source_binding(folder)
+            candidates=[]
+            if load(folder/'clock-evidence.json')['status']=='passed':
+                candidates=choose_episodes(load(folder/'native_pts.json'),load(folder/'labels.json'),
+                    smoke=False,remaining=remaining,clips_per_recording=clips_per_recording)
+            saved=dict(reason=reason,source_sha256=binding,eligible_episodes=candidates)
+            smoke_records[rid]=saved
+            deferred.append((entry,folder,saved))
+            state['recordings'][rid]='independently evaluated; awaiting three-length smoke'
+            save(ledger,state)
+            return len(deferred)<smoke_cap
+
         if key and remaining == 0:
             if folder.exists():
                 raise RuntimeError('unexpected capture after quota was filled')
@@ -305,13 +376,20 @@ def run(args):
                 # The first recording must pass the existing smoke. An explicit
                 # automatic-export campaign may continue past later withheld
                 # recordings, but they contribute no clips and no labels.
+                if ready is False and smoke and smoke_cap:
+                    return defer_smoke('independent timing withheld')
                 if pending_limit and ready is None and not smoke:
                     return reserve_pending()
                 return bool(ready is False and (receivers or pending_limit) and not smoke)
             options={'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}
             if key:
                 options['remaining']=remaining
-            admission=register(folder,entry,smoke=smoke,**options)
+            try:
+                admission=register(folder,entry,smoke=smoke,**options)
+            except InsufficientSmokeCoverage:
+                if not smoke or not smoke_cap:
+                    raise
+                return defer_smoke('no complete three-length smoke')
             state['recordings'][rid]=admission['status']
             if smoke:
                 smoke_passed=(admission['status']=='admitted')
@@ -320,6 +398,23 @@ def run(args):
                     return False
             if key and admission['status']=='admitted':
                 progress[key] += len(admission['episodes'])
+                if smoke:
+                    # Only after a real three-length smoke passes can earlier
+                    # independently valid partial episodes contribute. Recheck
+                    # each old recording using the ordinary admission path.
+                    for old,old_folder,saved in deferred:
+                        old_key=(old['park'],old['skateboard'])
+                        if old_key!=key:
+                            raise RuntimeError('initial smoke replacement crossed a quota cell')
+                        available=quota_targets[key]-progress[key]
+                        if not saved['eligible_episodes'] or not available:
+                            state['recordings'][old['id']]='incomplete smoke; quality evidence only'
+                            continue
+                        promoted=register(old_folder,old,smoke=False,remaining=available,
+                            **({'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}))
+                        state['recordings'][old['id']]=promoted['status']
+                        if promoted['status']=='admitted':
+                            progress[key]+=len(promoted['episodes'])
                 state['quota_progress'] = [dict(park=p,skateboard=b,clips=n) for (p,b),n in progress.items()]
             save(ledger,state)
             return True
@@ -435,6 +530,8 @@ def main():
     p.add_argument('--receiver', action='append', type=Path, help='auto-export independent labels from this calibrated receiver (repeatable)')
     p.add_argument('--pending-exports',type=int,choices=range(1,5),default=0,metavar='1..4',
                    help='after admitted smoke, reserve bounded same-condition captures for an external CPU worker; never count pending clips')
+    p.add_argument('--smoke-attempts',type=int,choices=range(2,7),default=0,metavar='2..6',
+                   help='bounded fresh IDs for complete but inadequate initial recordings; never admit before a three-length smoke')
     p.add_argument('--clips-per-recording',type=int,choices=(3,4),
                    help='opt in to fourth 120-frame episode if independent coverage permits; smoke stays exactly three')
     p.add_argument('--retry-clean-faults',type=int,choices=(2,3),default=0,
