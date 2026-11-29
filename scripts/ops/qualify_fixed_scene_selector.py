@@ -33,7 +33,8 @@ def run(args):
     identity = profile_digest(profile)
     available = set(read_profile(profile)['parks'])
     required = required_cases()
-    accessible = {c for c in required if c[0]=='skateboard' or {c[1],c[2]} <= available}
+    accessible = {c for c in required if (args.kind is None or c[0] == args.kind)
+                  and (c[0]=='skateboard' or {c[1],c[2]} <= available)}
     report_path = out/'qualification.json'
     report = json.loads(report_path.read_text()) if report_path.exists() else dict(
         profile_sha256=identity, transitions=[], integration=[], setups=[])
@@ -81,7 +82,7 @@ def run(args):
             done={tuple(r['case']) for r in report['transitions'] if r['command_completed']}
             pending=accessible-done
             integrated={(tuple(r['order']),r['park'],r['skateboard']) for r in report['integration'] if r['command_completed']}
-            integrations=[c for c in INTEGRATION_CASES if c[1] in available and c not in integrated]
+            integrations=[c for c in INTEGRATION_CASES if args.kind is None and c[1] in available and c not in integrated]
             if not pending and not integrations:
                 break
             if args.max_cases is not None and completed>=args.max_cases:
@@ -119,7 +120,7 @@ def run(args):
                         record('transitions',dict(case=list(case)),transition)
                     else:
                         integrated={(tuple(r['order']),r['park'],r['skateboard']) for r in report['integration'] if r['command_completed']}
-                        integrations=[c for c in INTEGRATION_CASES if c[1] in available and c not in integrated]
+                        integrations=[c for c in INTEGRATION_CASES if args.kind is None and c[1] in available and c not in integrated]
                         if not integrations:
                             break
                         order,park,board=integrations[0]
@@ -148,6 +149,7 @@ def main():
     for name in ('phone-ip','tunnel-python','runner','device-id-file','port','owner','deadline'):
         p.add_argument('--'+name,required=True)
     p.add_argument('--max-cases',type=int)
+    p.add_argument('--kind',choices=('park','skateboard'),help='bounded single-kind smoke pass')
     args=p.parse_args();args.rsd=None
     run(args)
 
