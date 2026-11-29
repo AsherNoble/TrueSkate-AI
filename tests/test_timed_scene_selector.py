@@ -113,3 +113,11 @@ def test_reduced_random_policy_covers_every_pair_once_and_half_twice():
     assert Counter(counts.values())=={1:31,2:30}
     assert cases==required_cases(profile)
     assert cases <= required_cases({})
+
+
+def test_agreeing_ocr_can_locate_a_low_contrast_card(monkeypatch):
+    s=object.__new__(Selector)
+    monkeypatch.setattr(s,'frame',lambda _: 'frame')
+    monkeypatch.setattr(s,'visual_number',lambda *args: (None,.53))
+    monkeypatch.setattr(s,'read_text',lambda _,fast=False: [label('03',136 if fast else 134,267,164,289)])
+    assert s.number_position('shot',3,373)==((132,265),'frame')

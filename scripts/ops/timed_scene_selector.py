@@ -309,10 +309,20 @@ class Selector:
     def number_position(self, path, slot, carousel_y):
         frame=self.frame(path)
         pos,score=self.visual_number(frame,slot,carousel_y)
-        if pos is not None or score<.60:
+        if pos is not None:
             return pos,frame
-        # Resolve visually similar or weak numerals with exact visible text.
+        # Both Vision modes can read a numeral whose contrast differs from
+        # the saved glyph. Require agreement on its identity and position.
+        quick=labels(self.read_text(path,fast=True),f'{slot:02d}',y0=160,y1=500)
+        if not quick and score<.60:
+            return None,frame
         rows=self.read_text(path)
+        exact=labels(rows,f'{slot:02d}',y0=160,y1=500)
+        if len(quick)==len(exact)==1:
+            x,y,_,_=bounds(exact[0]);qx,qy,_,_=bounds(quick[0])
+            if abs(x-qx)<=6 and abs(y-qy)<=6:
+                return (round(x)-2,round(y)-2),frame
+        # Resolve visually similar or weak numerals with exact visible text.
         found=labels(rows,f'{slot:02d}',y0=160,y1=500)
         if len(found)==1:
             x0,y0,_,_=bounds(found[0])
