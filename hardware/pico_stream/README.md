@@ -80,6 +80,17 @@ last down slot. Other reports use the source position halfway through the
 slot, rounded to the nearest HID unit with ties to even. Distinct contacts on
 one finger require a separating up report. A stationary single-slot tap is
 representable. Geometry, freshness and deadlines are checked before execution.
+The opt-in build flag `-DPICO_STREAM_OMIT_NEUTRAL_REPEATS=1` omits
+only local timed-plan ZOH repetitions of a successfully completed zero-contact
+HID report. It preserves all admitted first/last window reports, every
+moving or held down report, every lift and its first subsequent empty report,
+and all safety release obligations. The next admitted action reports aggregate
+omitted slots; actual USB tokens and success/failure receipts stay contiguous.
+Watchdog, underrun, source freshness, completion timeout, and the 2 ms grid plus
+500 µs physical lateness cap are unchanged. The default is disabled. This
+candidate still requires receiver and real USB-load testing; it does not make
+active-state USB host stalls safe.
+
 Delivery keeps 2 ms minimum spacing from an actual submission. A bounded
 32 µs timer check before the next timed action reduces cumulative scheduling
 error. A missed action still faults at the configured lateness cap. Actual

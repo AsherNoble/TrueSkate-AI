@@ -231,3 +231,58 @@ def test_telemetry_delay_before_reserve_preserves_watchdog_and_timed_contacts(
         assert 90_000 <= port.resume_write_at - port.sources[10] < 100_000
     finally:
         port.close()
+
+
+@pytest.fixture(scope='module')
+def neutral_repeat_omission_binary(tmp_path_factory):
+    """Compile the opt-in candidate against real Runtime/firmware and stub USB."""
+    import shutil
+    root=Path(__file__).resolve().parents[1]
+    binary=tmp_path_factory.mktemp('pico-neutral-omission')/'runtime'
+    build=subprocess.run([shutil.which('c++'),'-std=c++17','-Wall','-Wextra','-Werror',
+        '-pedantic','-DPICO_STREAM_OMIT_NEUTRAL_REPEATS=1',
+        '-DPICO_STREAM_DISTINCT_INACTIVE_IDS=1',
+        '-I',str(root/'tests/fixtures/pico_usb_stubs'),'-I',str(root),
+        str(root/'tests/fixtures/pico_policy_loop.cpp'),'-o',str(binary)],
+        capture_output=True,text=True)
+    assert build.returncode==0, build.stderr
+    return binary
+
+
+def test_opt_in_neutral_omission_preserves_shipping_player_and_label_checks(
+        policy_loop_binary, neutral_repeat_omission_binary, monkeypatch, tmp_path):
+    from xr2_timed_paths.export_game_labels import source_contacts
+
+    script=Path(__file__).resolve().parents[1]/'scripts/ops/play_pico_kickflip.py'
+    spec=importlib.util.spec_from_file_location('pico_neutral_omission_player_test',script)
+    player=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(player)
+    results=[]
+    for binary,label in ((policy_loop_binary,'baseline'),(neutral_repeat_omission_binary,'omit')):
+        port=SimulatedPort(binary)
+        try:
+            monkeypatch.setattr(player,'time',port)
+            monkeypatch.setattr(player,'os',port)
+            path=tmp_path/f'{label}-neutral.json'
+            neutral=player.run(port,trajectory='timed',neutral_seconds=1,evidence_path=path)
+            assert neutral['status']=='passed' and neutral['submitted']==neutral['completed']
+            assert neutral['timed_receipt_check']['matched']
+            assert not neutral['down_reports']
+            results.append(neutral['submitted'])
+        finally:
+            port.close()
+    assert results[1] < results[0]/5
+
+    port=SimulatedPort(neutral_repeat_omission_binary)
+    try:
+        monkeypatch.setattr(player,'time',port)
+        monkeypatch.setattr(player,'os',port)
+        path=tmp_path/'routine.json'
+        result=player.run(port,trajectory='timed',phase_ms=4,evidence_path=path)
+        assert result['status']=='passed' and result['submitted']==result['completed']
+        saved=json.loads(path.read_text())
+        contacts=source_contacts(saved,dict(gestures=player.routine_gestures(4)))
+        assert len(contacts)==6 and len(saved['raw_lifts'])==6
+        assert result['timed_receipt_check']['expected']>500
+    finally:
+        port.close()
