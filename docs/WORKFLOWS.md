@@ -428,7 +428,9 @@ from these commands; use the session's approved campaign budget and finite bound
 
 `config/skateboards.json` contains the seven immutable XR2 equipment slots.
 New timed campaign rows use integer `skateboard` and canonical `park` names,
-plus their separate settled-view `skateboard_reference` and `park_reference`.
+plus a settled-view `park_reference`. The selector generates a fresh per-recording
+skateboard reference immediately after confirming the equipped slot, so natural
+wear does not require another catalogue entry.
 The campaign has a top-level `quotas` list in park order, then ascending slot,
 with entries `{ "park": "The Workshop", "skateboard": 0, "clips": 8 }`.
 Plan enough distinct seeds within each quota block. Admission (rather than
@@ -439,7 +441,7 @@ The full campaign must explicitly supply its approved quotas.
 The menu-only selector uses the Mac's native Vision OCR and the observed XR2
 layout. Compile `scripts/ops/selector_ocr.swift` with `swiftc` on the rig. A
 private `xr2-selector-v1` profile includes `ocr_binary`, `nav_reference`,
-`play_reference`, and a `parks` mapping of the five exact park names to
+`play_reference`, `me_reference`, `customize_reference`, and a `parks` mapping of the five exact park names to
 independently identified settled screenshots. All references are relative to
 the profile folder. The route first homes scrolling, then verifies the visible
 numbered card with SELECT/SELECTED or the named park with its PLAY triangle.

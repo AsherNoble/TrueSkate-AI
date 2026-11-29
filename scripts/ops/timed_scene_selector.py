@@ -72,7 +72,7 @@ def read_profile(path):
     data = json.loads(path.read_text())
     if data.get('schema') != 'xr2-selector-v1' or set(data['parks']) != set(PARKS):
         raise ValueError('expected all five measured XR2 park references')
-    for value in [*data['parks'].values(),data['nav_reference'],data['play_reference']]:
+    for value in [*data['parks'].values(), *(data[key] for key in ('nav_reference','play_reference','me_reference','customize_reference'))]:
         ref = (path.parent / value).resolve()
         if not ref.is_relative_to(path.parent) or not ref.is_file():
             raise ValueError('missing park reference')
@@ -85,8 +85,8 @@ def profile_digest(path):
     digest = hashlib.sha256(path.read_bytes())
     for name in PARKS:
         digest.update((path.parent/data['parks'][name]).read_bytes())
-    digest.update((path.parent/data['nav_reference']).read_bytes())
-    digest.update((path.parent/data['play_reference']).read_bytes())
+    for key in ('nav_reference','play_reference','me_reference','customize_reference'):
+        digest.update((path.parent/data[key]).read_bytes())
     digest.update(Path(data['ocr_binary']).read_bytes())
     for name in ('timed_scene_selector.py', 'selector_ocr.swift'):
         digest.update(Path(__file__).with_name(name).read_bytes())
@@ -226,21 +226,39 @@ class Selector:
         selector_gameplay(path, rows, self.path.parent/self.profile['nav_reference'])
         label = 'ME' if kind=='skateboard' else 'SKATEPARKS'
         self.tap((41,849) if kind=='skateboard' else (124,849))
-        self.wait(lambda r: True if labels(r,label,y0=70,y1=135) else None,'menu-header')
+        reference = 'me_reference' if kind=='skateboard' else 'play_reference'
+        for _ in range(6):
+            path=self.shot('menu-header')
+            if self.patch_match(path,reference,(10,86,220,125)):
+                return
+            time.sleep(.4)
+        raise RuntimeError(f'could not verify {label} menu header')
+
+    def patch_match(self, path, reference_key, rect):
+        a,b=(cv2.resize(cv2.imread(str(p),cv2.IMREAD_GRAYSCALE),(WIDTH,HEIGHT))
+             for p in (path,self.path.parent/self.profile[reference_key]))
+        x0,y0,x1,y1=rect
+        return cv2.matchTemplate(a[y0:y1,x0:x1],b[y0:y1,x0:x1],cv2.TM_CCOEFF_NORMED)[0,0]>.87
 
     def board_scroll_home(self, perturb):
         # First expose the Customize row vertically. Drive to the top then
         # use the same upward drag demonstrated on XR2.
         for _ in range(4):
-            _,rows=self.screen('me-vertical')
-            if labels(rows,'Park Objectives',y0=180,y1=290):
+            path=self.shot('me-vertical')
+            if self.patch_match(path,'me_reference',(55,224,240,265)):
                 break
             self.drag((205,260),(205,620))
         else:
             raise RuntimeError('ME page did not reach vertical home')
         self.drag((205,600),(205,210),.5)
-        _,row=self.wait(lambda r: one(r,'Customize',y0=150,y1=350) if labels(r,'Customize',y0=150,y1=350) else None,'customize')
-        y=centre(row)[1]+160
+        path=self.shot('customize')
+        frame=cv2.resize(cv2.imread(str(path),cv2.IMREAD_GRAYSCALE),(WIDTH,HEIGHT))
+        known=cv2.resize(cv2.imread(str(self.path.parent/self.profile['customize_reference']),cv2.IMREAD_GRAYSCALE),(WIDTH,HEIGHT))
+        template=known[197:233,60:190]
+        _,score,_,(_,dy)=cv2.minMaxLoc(cv2.matchTemplate(frame[135:350,50:205],template,cv2.TM_CCOEFF_NORMED))
+        if score<.86:
+            raise RuntimeError('Customize row could not be identified')
+        y=135+dy+18+160
         if not 350<=y<=600:
             raise RuntimeError('Customize carousel is not fully exposed')
         for _ in range(perturb*2):

@@ -45,9 +45,9 @@ def read_campaign(manifest):
             raise ValueError('missing park or unmatched named deck reference')
         if 'skateboard' in row:
             validate_slot(row['skateboard'])
-            if row['park'] not in PARKS or not row.get('skateboard_reference') or row.get('deck'):
-                raise ValueError('new capture requires a supported park and skateboard reference')
-        for key in ('plan','park_reference','deck_reference','skateboard_reference'):
+            if row['park'] not in PARKS or row.get('deck') or not row.get('park_reference'):
+                raise ValueError('new capture requires a supported park and integer skateboard')
+        for key in ('plan','park_reference','deck_reference'):
             if row.get(key):
                 row[key]=str((manifest.parent/row[key]).resolve())
         plan = load(Path(row['plan']))
@@ -61,6 +61,8 @@ def read_campaign(manifest):
                 raise ValueError('human source family leaks across capture splits')
         out.append(row)
     if any('skateboard' in row for row in out):
+        if not all('skateboard' in row for row in out):
+            raise ValueError('new and legacy capture rows must use separate campaigns')
         targets = quotas(source['quotas'])
         keys = [(row['park'], row['skateboard']) for row in out]
         if list(dict.fromkeys(keys)) != list(targets) or keys != sorted(keys, key=list(targets).index):
@@ -89,8 +91,8 @@ def register(out, entry, *, smoke, remaining=None):
         raise ValueError('park or deck does not match campaign configuration')
     if (scene['park']['screenshot_sha256'] != file_hash(out/'before.png')
             or scene['park']['reference_sha256'] != file_hash(Path(entry['park_reference']))
-            or (entry.get(board_key+'_reference') and
-                scene[board_key].get('reference_sha256') != file_hash(Path(entry[board_key+'_reference'])))):
+            or (board_key == 'deck' and entry.get('deck_reference') and
+                scene[board_key].get('reference_sha256') != file_hash(Path(entry['deck_reference'])))):
         raise ValueError('scene reference changed since capture')
     if board_key == 'skateboard':
         verify_selection(out,scene,entry['park'],expected_board)
@@ -225,7 +227,7 @@ def run(args):
             from timed_scene_selector import qualified_profile
             qualified_profile(args.selector_profile, args.selector_qualification)
             command.extend(('--selector-profile',str(args.selector_profile),'--selector-qualification',str(args.selector_qualification),'--rig-owner',args.rig_owner))
-            command.extend(('--skateboard',str(entry['skateboard']),'--skateboard-reference',entry['skateboard_reference']))
+            command.extend(('--skateboard',str(entry['skateboard'])))
         elif entry.get('deck'):
             command.extend(('--deck',entry['deck'],'--deck-reference',entry['deck_reference']))
         if args.rsd: command.extend(('--rsd',*args.rsd))

@@ -155,7 +155,9 @@ def coverage(recordings, selected):
                     complete[seq["origin"]] += 1
         admitted_sequences[name] = {key: sorted(gids) for key,gids in included.items() if gids}
     return dict(episodes=dict(totals), target=TARGET, split_episodes=dict(split_counts),
-                park_skateboard_episodes=dict(skateboards), park_deck_episodes=dict(parks), summed_first_to_last_frame_seconds=seconds,
+                park_skateboard_episodes=[dict(park=park, skateboard=slot, clips=n)
+                                         for park, boards in skateboards.items() for slot,n in boards.items()],
+                park_deck_episodes=dict(parks), summed_first_to_last_frame_seconds=seconds,
                 sequences_with_admitted_contacts=origin, fully_admitted_sequences=complete,
                 admitted_contacts_by_origin=contact_counts,
                 human_derived_fraction=origin["human-derived"]/max(1,sum(origin.values())),
@@ -184,7 +186,7 @@ def assemble(campaigns, out, *, full=False):
     report = coverage(recordings, selected)
     if explicit:
         report['target'] = [dict(park=p, skateboard=b, clips=n) for (p,b),n in explicit.items()]
-        actual = {(p,b):n for p,boards in report['park_skateboard_episodes'].items() for b,n in boards.items()}
+        actual = {(row['park'],row['skateboard']):row['clips'] for row in report['park_skateboard_episodes']}
         if any(n > explicit.get(k,0) for k,n in actual.items()):
             raise ValueError('admitted corpus exceeds explicit park/skateboard quotas')
     if not {"train", "validation"} <= set(report["split_episodes"]):

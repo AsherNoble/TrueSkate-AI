@@ -68,4 +68,7 @@ def verify_selection(folder, scene, park, slot):
             shot = (root/evidence['path']).resolve()
             if not shot.is_relative_to(root) or hashlib.sha256(shot.read_bytes()).hexdigest() != evidence['sha256']:
                 raise ValueError('selection screenshot differs or is missing')
+    if (selection['skateboard_retained']['sha256'] != scene['skateboard']['reference_sha256']
+            or hashlib.sha256((root/'skateboard-reference.png').read_bytes()).hexdigest() != scene['skateboard']['reference_sha256']):
+        raise ValueError('gameplay skateboard reference differs from the verified selection')
     return selection

@@ -466,6 +466,8 @@ def _run_capture(args, rsd, event, resources):
                          skateboard=selector.select('skateboard', args.skateboard))
         selection['park_retained'] = selector.verify_game('park', args.park)
         selection['skateboard_retained'] = selector.verify_game('skateboard', args.skateboard)
+        # A fresh, menu-verified grip reference follows natural wear and lighting.
+        args.skateboard_reference = out / selection['skateboard_retained']['path']
         save(out/'scene-selection.json', selection)
     verified = None
     for _ in range(8):
@@ -707,7 +709,6 @@ def main():
     parser.add_argument('--selector-qualification', type=Path)
     parser.add_argument('--rig-owner')
     parser.add_argument('--skateboard', type=int, choices=range(7))
-    parser.add_argument('--skateboard-reference', type=Path)
     parser.add_argument('--deck')
     parser.add_argument('--deck-reference',type=Path)
     parser.add_argument('--pause-file',type=Path)
@@ -722,7 +723,6 @@ def main():
         parser.error('--recover needs an existing run')
     if not args.recover and (not args.plan or not args.port or not args.park_reference
                              or bool(args.deck_reference)!=bool(args.deck)
-                             or (args.skateboard is not None) != bool(args.skateboard_reference)
                              or (args.skateboard is not None and args.deck is not None)):
         parser.error('capture requires plan, port, park reference and paired optional deck name/reference')
     if (args.touch_anchors or args.frame_witnesses) and (args.recover or not args.marker_helper):
