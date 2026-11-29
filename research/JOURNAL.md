@@ -5,6 +5,24 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-30 — Unique display phase rechecked three complete Inbound recordings (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** reanalyzed original native movies and physical display traces after four strict 2 ms acquisitions. Required matching foreground evidence, one unique timing phase and held-out checks.
+- **Result** 05030 had 21 candidate offsets (6 out of scope, 14 contradicted, one surviving), 05002 had 108 (60, 47, one); mapping plus trace errors were 1.145 and 1.159 ms. Rig supported 300/120 and 120 frames; bidirectional offline 05024 moved from 840 fresh frames/four contacts to 2,842/ten.
+- **Decision** no 600-frame smoke or registered new training clips yet. Use independently proven phases only. Requalify other parks under the same timing limits. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
+
+## 2026-11-30 — Asymmetric smoke schedule and strict split provenance (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** moved complete sequences into 14.0- and 7.9-second intervals within the existing 42-second plan, retaining all 18 calibration gestures; audited all 396 original proposals and source families.
+- **Result** all 396 nominal 2 ms plans support mixed lengths. Twelve fresh rows were added to the bounded manifest, with original attempted plans unchanged. Source identity checks distinguish historical partition from the one assigned to recursive descendants.
+- **Decision** keep symmetric default and use explicit asymmetric profile for new smoke candidates only. No change to actual contact, timing, frame or episode admission. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
+
+## 2026-11-30 — Verified idle navigation and reset marker recovery (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** compared GB's settled scenery and navigation scores before/during an acknowledged push; reproduced the lost Session Marker after a park change.
+- **Result** GB scenery correlations 0.99988–0.99998; navigation disappeared during motion and returned while stopped. A short reset without marker could select a different waypoint, breaking the original scenery check.
+- **Decision** allow verified idle navigation in protected recursive gameplay only, keep other menu exclusions; deterministically set/confirm marker and permit one guarded alternate park reload. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
+
 ## 2026-11-30 — Inbound 2 ms delivery recovered; longest clip still unavailable (M1-RECURSIVE-PILOT-20261129)
 
 - **Ran** authorized bounded 600-clip campaign (20 per park/skateboard cell, no review; train after full corpus). Tested neutral-repeat omission at 2 ms before and after XR2 brightness was lowered.
@@ -166,21 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** two onset detectors on three saved XR2 Workshop recordings, with agent-marked starts, no-touch windows and six sweeps held out of the clock fit.
 - **Result** background-relative glow hit 26/26 visual intervals versus 5/26 for orange, with zero alarms in 13 controls for both. Held-out camera crossing midpoint error fell from 31 to 5 ms median. The Nov 18/26 schedules offered only five/four geometrically eligible tracks after common holdouts at the measured offsets. Eight must agree.
 - **Decision** use background-relative onset as the experimental seed. Add isolated straight calibration sweeps across the proposed schedule and check their geometry offline before a bounded phone smoke. [Validation](experiments/TRAIL-DETECTOR-20261127.md)
-
-## 2026-11-26 — Pico smoke timing depends on movement at touch-down
-
-- **Ran** — Read the current scene-policy campaign and compared first-visible trail frames with returned Pico transitions for isolated touches on November 18 and 26.
-- **Result** — Touches remaining within 12 logical pixels for the first 50 ms showed glow a median 52.6 and 52.8 ms later than touches that moved outside that circle. The November 26 smoke delivered every report. A fast-motion starting estimate still yielded only three agreeing moving gestures, below eight required.
-- **Decision** — Use the paired optical/native recordings to validate an observable timing reference before another capture. Keep the XR1 replay as a benchmark. [Pipeline update](experiments/PIPELINE-READINESS-20261124.md#november-26-update-from-codexscene-policy)
-
-## 2026-11-26 — Pico delivery restored, Workshop smoke stopped at onset alignment (PICO-CAMPAIGN-20261125)
-
-- **Ran** batch-0002 after the replug. Eight disarmed pings passed with clock progress, then XR2 recorded 46 Workshop gestures across 3,319 frames in 55.48 s.
-- **Result** all 23,682 submitted reports completed. The detector found 38 onsets, four bright enough for the initial timing fit (eight required). Zero episodes reached length admission.
-- **Decision** keep collection paused. Within 84 ms, 30/38 onsets reached the brightness threshold, but selecting by peak brightness left 20.9 ms timing spread across 13 retained onsets (15 ms limit). Inspect early and late trails against receipts. Evidence is in the rig campaign folder PICO-EPISODES-20261118-run2/batch-0002 and its diagnostics.
-
-## 2026-11-26 — WDA trust restored, Pico link silent in the Workshop smoke (PICO-CAMPAIGN-20261125)
-
-- **Ran** the directly signed XR2 runner in Workshop with one bounded recording, followed by a disarmed 1 Mbaud Debug Probe check.
-- **Result** the routine timed out. Export recovered 74,055,090 bytes and 3,708 frames over 61.86 s. No usable gesture receipts or episodes. The enumerated probe returned zero bytes to HELLO.
-- **Decision** restore the Pico link before further capture. Isolated collection now checks the disarmed link before recorder start and requests stop before the failure backoff.
