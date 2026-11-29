@@ -8,8 +8,8 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-11-29 — Fixed-coordinate selectors (M1-RECURSIVE-PILOT-20261129)
 
 - **Ran** replaced OCR/template navigation with manually calibrated fixed XR2 taps, swipes and waits; exercised all six boards and four visible parks.
-- **Result** 10/10 initial transitions manually confirmed, with gameplay retained. Workshop still absent; 13 transition cases and one combined check depend on it.
-- **Decision** run the remaining 68 accessible cases and three combined checks on the rig within the two-hour window. The prior 59 visual-selector passes do not qualify this version. Collection stays paused.
+- **Result** 78/78 accessible transitions (55 board, 23 park; 52 ordered pairs), 14 source setups and 3/3 combined checks manually confirmed. Median 42.5 s board, 60.6 s park. Pico disarmed postflight passed. Finished 10:03 UTC, within two hours.
+- **Decision** fixed routes replace visual selection. Workshop absent: 13 transition cases and one combined check outstanding; full campaign correctly blocked. Collection stays paused.
 
 ## 2026-11-29 — Selector qualification shortened and detached (M1-RECURSIVE-PILOT-20261129)
 
