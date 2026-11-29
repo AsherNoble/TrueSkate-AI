@@ -443,13 +443,16 @@ The menu-only selector uses the Mac's native Vision OCR and the observed XR2
 layout. Compile `scripts/ops/selector_ocr.swift` with `swiftc` on the rig. A
 private `xr2-selector-v1` profile includes `ocr_binary`, `nav_reference`,
 `play_reference`, `me_reference`, `customize_reference`,
-`current_location_reference`, and a `parks` mapping of the five exact names
+`current_location_reference`, `board_selected_reference`, `board_number_refs`
+(measured number-glyph crops), and a `parks` mapping of the five exact names
 to independently identified settled screenshots. `filter_refs` maps the
 installed and uninstalled filter states to their screenshots. Optional `park_cards` entries
 carry a measured title-image crop (`image`, `rect`) for faster visual search.
 All references are relative to
 the profile folder. The route first homes scrolling, then verifies the visible
-numbered card with SELECT/SELECTED or the named park with its PLAY triangle.
+numbered card with measured black numeral and SELECT/EDIT/SELECTED
+control templates (OCR disambiguates similar numerals), or the named park
+with its PLAY triangle.
 If the camera view has moved, the park selector can independently re-open
 the homed list and match its explicit Current Location marker.
 Run `scripts/ops/timed_scene_selector.py --phone ... --profile ... --out ...

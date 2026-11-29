@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from trueskate_ai.collection.skateboards import catalogue, condition, pilot_quotas, quotas, validate_slot
-from scripts.ops.timed_scene_selector import matrix, park_button, slot_card
+from scripts.ops.timed_scene_selector import Selector, matrix, park_button
 
 
 def label(text, x0, y0, x1, y1):
@@ -32,16 +32,17 @@ def test_all_directed_transitions_including_self_repeated_three_times():
     assert sum(c[0]=='park' for c in cases) == 75
 
 
-def test_slot_select_never_confuses_the_neighbour_or_edit_button():
-    rows = [label('00',5,262,35,289), label('01',238,262,263,289),
-            label('SELECTED',145,255,215,272), label('EDIT',92,650,134,673),
-            label('SELECT',310,650,378,673)]
-    assert slot_card(rows,0) == {'selected':True,'point':None}
-    assert slot_card(rows,1) is None  # Selected marker would be clipped.
-    shifted = [label('01',110,262,135,289), label('SELECT',182,650,250,673)]
-    assert slot_card(shifted,1) == {'selected':False,'point':(216,662)}
-    assert slot_card(rows,2) is None
-    assert slot_card(rows+[label('00',40,300,70,325)],0) is None
+def test_slot_visual_controls_refuse_clipped_and_ambiguous_cards(monkeypatch):
+    s=object.__new__(Selector)
+    s.select_template='select';s.edit_template='edit';s.banner_template='banner'
+    scores={'select':.4,'edit':.96,'banner':.90}
+    monkeypatch.setattr(s,'control_score',lambda frame,template,x,y: scores[template])
+    assert s.board_state(None,(60,263)) == {'selected':True,'point':None}
+    assert s.board_state(None,(236,263)) is None
+    scores.update(select=.95,edit=.5,banner=.2)
+    assert s.board_state(None,(60,263)) == {'selected':False,'point':(168,662)}
+    scores.update(edit=.92)
+    assert s.board_state(None,(60,263)) is None
 
 
 def test_park_title_selects_the_play_button_not_the_trash_or_historic_event():

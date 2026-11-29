@@ -77,9 +77,12 @@ def read_profile(path):
     data = json.loads(path.read_text())
     if data.get('schema') != 'xr2-selector-v1' or set(data['parks']) != set(PARKS):
         raise ValueError('expected all five measured XR2 park references')
+    if set(data['board_number_refs']) != {str(slot) for slot in ALL_SLOTS}:
+        raise ValueError('expected measured references for all seven visible number labels')
     for value in [*data['parks'].values(), *(data[key] for key in ('nav_reference','play_reference','me_reference','customize_reference','current_location_reference')),
                   *data.get('filter_refs', {}).values(),
-                  *(card['image'] for card in data.get('park_cards', {}).values())]:
+                  *(card['image'] for card in data.get('park_cards', {}).values()),
+                  *(card['image'] for card in data['board_number_refs'].values()),data['board_selected_reference']]:
         ref = (path.parent / value).resolve()
         if not ref.is_relative_to(path.parent) or not ref.is_file():
             raise ValueError('missing park reference')
@@ -98,6 +101,9 @@ def profile_digest(path):
         digest.update((path.parent/value).read_bytes())
     for name,card in sorted(data.get('park_cards', {}).items()):
         digest.update((path.parent/card['image']).read_bytes())
+    for key,card in sorted(data['board_number_refs'].items()):
+        digest.update((path.parent/card['image']).read_bytes())
+    digest.update((path.parent/data['board_selected_reference']).read_bytes())
     digest.update(Path(data['ocr_binary']).read_bytes())
     for name in ('timed_scene_selector.py', 'selector_ocr.swift'):
         digest.update(Path(__file__).with_name(name).read_bytes())
@@ -129,36 +135,6 @@ def labels(rows, text, *, y0=0, y1=HEIGHT):
     return [r for r in rows if r['text'] == text and y0 <= centre(r)[1] < y1]
 
 
-def one(rows, text, **limits):
-    found = labels(rows,text,**limits)
-    if len(found) != 1:
-        raise ValueError(f'expected one visible {text!r} label')
-    return found[0]
-
-
-def slot_card(rows, slot):
-    """Return the numbered card only when label, action and geometry agree."""
-    found = labels(rows,f'{validate_slot(slot):02d}',y0=164,y1=730)
-    if len(found) != 1:
-        return None
-    x0,y0,_,y1 = bounds(found[0])
-    left = x0-6
-    # The selected banner sits at the far right. Never equip a clipped card.
-    if left < -8 or left+224 > WIDTH-2:
-        return None
-    # The visible card is 224 points wide. Require a distinct action on its
-    # bottom edge or its green selected header, never the EDIT button.
-    selected = [r for r in labels(rows,'SELECTED') if left+115 < centre(r)[0] < left+224
-                and abs(centre(r)[1]-y0) < 24]
-    buttons = [r for r in labels(rows,'SELECT') if left+70 < centre(r)[0] < left+155
-               and 360 < centre(r)[1]-y1 < 410 and centre(r)[1] < 795]
-    if len(selected)==1 and not buttons:
-        return dict(selected=True, point=None)
-    if len(buttons)==1 and not selected:
-        return dict(selected=False, point=centre(buttons[0]))
-    return None
-
-
 def park_button(rows, park):
     # Park card title begins near the left edge; its play control is at the
     # bottom right. Exclude historic-event tiles and clipped controls.
@@ -178,6 +154,15 @@ class Selector:
         self.out = Path(out)
         self.out.mkdir(parents=True, exist_ok=False)
         self.counter = 0
+        self.number_templates = {}
+        for slot,ref in self.profile['board_number_refs'].items():
+            frame=self.frame(self.path.parent/ref['image'])
+            x0,y0,x1,y1=ref['rect']
+            self.number_templates[int(slot)]=self.dark_glyphs(frame[y0:y1,x0:x1])
+        self.select_template=self.frame(self.path.parent/self.profile['customize_reference'])[640:684,50:174]
+        selected=self.frame(self.path.parent/self.profile['board_selected_reference'])
+        self.edit_template=selected[640:684,50:174]
+        self.banner_template=selected[254:274,145:218]
         self.guard()
         self.session = wda_session_id(phone, request, session)
         self.base = phone + '/session/' + self.session
@@ -211,15 +196,6 @@ class Selector:
         rows = json.loads(subprocess.check_output(command,timeout=20))
         return rows
 
-    def wait(self, predicate, label, timeout=12):
-        deadline = time.monotonic()+timeout
-        while time.monotonic() < deadline:
-            path, rows = self.screen(label)
-            if (value := predicate(rows)) is not None:
-                return path, value
-            time.sleep(.25)
-        raise RuntimeError(f'could not verify {label}')
-
     def tap(self, point):
         self.check_idle()
         x,y=point
@@ -251,9 +227,66 @@ class Selector:
         x0,y0,x1,y1=rect
         return cv2.matchTemplate(a[y0:y1,x0:x1],b[y0:y1,x0:x1],cv2.TM_CCOEFF_NORMED)[0,0]>.87
 
+    @staticmethod
+    def frame(path):
+        return cv2.resize(cv2.imread(str(path)),(WIDTH,HEIGHT))
+
+    @staticmethod
+    def dark_glyphs(frame):
+        gray=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
+        return cv2.inRange(gray,0,65)
+
+    def visual_number(self, frame, slot, carousel_y):
+        top=max(140,carousel_y-140);bottom=min(600,carousel_y-55)
+        search=self.dark_glyphs(frame[top:bottom])
+        template=self.number_templates[slot]
+        scores=cv2.matchTemplate(search,template,cv2.TM_CCOEFF_NORMED)
+        _,score,_,(x,y)=cv2.minMaxLoc(scores)
+        competitors=[]
+        for other,pattern in self.number_templates.items():
+            if other==slot:
+                continue
+            x0,y0=max(0,x-8),max(0,y-6)
+            region=search[y0:y+pattern.shape[0]+6,x0:x+pattern.shape[1]+8]
+            if region.shape[0]>=pattern.shape[0] and region.shape[1]>=pattern.shape[1]:
+                competitors.append(cv2.minMaxLoc(cv2.matchTemplate(region,pattern,cv2.TM_CCOEFF_NORMED))[1])
+        accepted=score>=.83 and score-max(competitors,default=0)>=.055
+        return ((x,top+y) if accepted else None),score
+
+    @staticmethod
+    def control_score(frame, template, x, y):
+        h,w=template.shape[:2]
+        region=frame[max(0,y-12):min(HEIGHT,y+h+12),max(0,x-12):min(WIDTH,x+w+12)]
+        if region.shape[0]<h or region.shape[1]<w:
+            return 0.
+        return cv2.minMaxLoc(cv2.matchTemplate(region,template,cv2.TM_CCOEFF_NORMED))[1]
+
+    def board_state(self, frame, pos):
+        x,y=pos;left=x-4
+        if left < -8 or left+224>WIDTH-2:
+            return None
+        select=self.control_score(frame,self.select_template,left+50,y+377)
+        edit=self.control_score(frame,self.edit_template,left+50,y+377)
+        banner=self.control_score(frame,self.banner_template,left+145,y-9)
+        if edit>=.89 and banner>=.83 and select<.80:
+            return dict(selected=True,point=None)
+        if select>=.88 and edit<.80 and banner<.70:
+            return dict(selected=False,point=(left+112,y+399))
+        return None
+
+    def number_position(self, path, slot, carousel_y):
+        frame=self.frame(path)
+        pos,score=self.visual_number(frame,slot,carousel_y)
+        if pos is None and score>.73:
+            # A similar numeral can have a high correlation. Require OCR to
+            # disambiguate it when the visual margin is insufficient.
+            rows=self.read_text(path)
+            found=labels(rows,f'{slot:02d}',y0=160,y1=500)
+            if len(found)==1:
+                x0,y0,_,_=bounds(found[0]);pos=(round(x0)-2,round(y0)-2)
+        return pos,frame
+
     def board_scroll_home(self, perturb):
-        # First expose the Customize row vertically. Drive to the top then
-        # use the same upward drag demonstrated on XR2.
         for _ in range(4):
             path=self.shot('me-vertical')
             if self.patch_match(path,'me_reference',(55,224,240,265)):
@@ -279,31 +312,40 @@ class Selector:
             self.drag((60,y),(365,y))
         for _ in range(12):
             self.drag((60,y),(365,y))
-            _,rows=self.screen('board-home')
-            zero=labels(rows,'00',y0=160,y1=500)
-            if len(zero)==1 and bounds(zero[0])[0] < 14:
-                # Verify the leftmost label again once scrolling settles.
-                _,rows=self.screen('board-home-confirm')
-                zero=labels(rows,'00',y0=160,y1=500)
-                if len(zero)==1 and bounds(zero[0])[0] < 14:
+            pos,_=self.number_position(self.shot('board-home'),0,y)
+            if pos is not None and pos[0]<=8:
+                pos,_=self.number_position(self.shot('board-home-confirm'),0,y)
+                if pos is not None and pos[0]<=8:
                     return y
         raise RuntimeError('numbered carousel failed to home to slot 00')
 
     def find_card(self, slot, y):
         for _ in range(18):
-            path,rows=self.screen('board-target')
-            card=slot_card(rows,slot)
-            if card is not None:
-                return path,card
-            # Use a larger fixed drag only when the target remains more than
-            # one card beyond every visible slot. Close in with short steps.
-            visible = [int(r['text']) for r in rows if r['text'] in {f'{n:02d}' for n in ALL_SLOTS}
-                       and 160 <= centre(r)[1] <= 500]
-            if visible and slot > max(visible)+1:
-                self.drag((360,y),(60,y),.55)
-            else:
-                self.drag((300,y),(180,y),.55)
-        raise RuntimeError(f'skateboard {slot:02d} action could not be verified')
+            path=self.shot('board-target')
+            pos,frame=self.number_position(path,slot,y)
+            if pos is None:
+                self.drag((330,y),(170,y),.55)
+                continue
+            left=pos[0]-4
+            if left+224>WIDTH-2:
+                distance=min(160,max(50,left+224-WIDTH+18))
+                self.drag((300,y),(300-distance,y),.55)
+                continue
+            if left < -8:
+                self.drag((140,y),(220,y),.55)
+                continue
+            for _ in range(3):
+                if (card:=self.board_state(frame,pos)) is not None:
+                    return path,card
+                # Do not scroll past an identified card when its action is
+                # unreadable. Wait in place for the controls to settle.
+                time.sleep(.35)
+                path=self.shot('board-action-confirm')
+                pos,frame=self.number_position(path,slot,y)
+                if pos is None:
+                    break
+            raise RuntimeError(f'skateboard {slot:02d} card found but action could not be verified')
+        raise RuntimeError(f'skateboard {slot:02d} card could not be located')
 
     def evidence(self, path):
         return dict(path=str(Path(path).relative_to(self.out.parent)),
@@ -317,7 +359,14 @@ class Selector:
             if not equip:
                 raise RuntimeError('expected skateboard is not selected')
             self.tap(card['point'])
-            path,_=self.wait(lambda r: True if (c:=slot_card(r,slot)) and c['selected'] else None,'board-selected')
+            for _ in range(5):
+                path=self.shot('board-selected')
+                pos,frame=self.number_position(path,slot,y)
+                if pos is not None and (selected:=self.board_state(frame,pos)) and selected['selected']:
+                    break
+                time.sleep(.35)
+            else:
+                raise RuntimeError(f'skateboard {slot:02d} selected marker not verified')
         self.tap((26,40))
         game=self.wait_game()
         return dict(kind='skateboard',target=slot,selected=self.evidence(path),gameplay=self.evidence(game))
@@ -426,15 +475,13 @@ class Selector:
             return None
         return (335+dx+12, top+dy+12)
 
-    def wait_game(self, park=None):
+    def wait_game(self):
         deadline=time.monotonic()+25
         last_error='no gameplay image'
         while time.monotonic()<deadline:
             image,rows=self.screen('loaded-game',fast=True)
             try:
                 selector_gameplay(image,rows,self.path.parent/self.profile['nav_reference'])
-                if park:
-                    park_scenery(image,self.path.parent/self.profile['parks'][park])
             except ValueError as exc:
                 last_error=str(exc)
                 time.sleep(.5)
