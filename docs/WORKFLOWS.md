@@ -68,6 +68,23 @@ Resume only the same run, width and exact bundle: specify `--resume` and the
 new total `--epochs`. For a larger corpus or recursive v2, use a new run name
 and bundle hash. Repeating the same job file returns its original launch ID.
 
+For the authorized 600-clip recursive campaign, the rig-local handoff can
+wait on the exact admission quotas without making any Modal calls. It assembles
+with `--full`, checks the original and compact bundles, uploads once, then
+runs the bounded two-epoch benchmark and feasible additional epochs on the
+same validation-selected run. Supply the approved shared ledger and an absolute
+UTC deadline. The output directory holds logs, job IDs, verified checkpoints
+and `handoff.json`; use the identical command to reconcile after restart.
+A missing receipt after an interrupted launch is ambiguous and stops rather
+than risking another paid job. A fresh run name is required.
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/train_recursive_after_capture.py \
+  --campaign "$CAMPAIGN_MANIFEST" "$CAMPAIGN_OUT" \
+  --out "$HANDOFF_OUT" --run "$RUN_NAME" --ledger "$SHARED_BUDGET_LEDGER" \
+  --budget 19.99 --deadline "$APPROVED_UTC_DEADLINE" --wait
+```
+
 Only score the chosen checkpoint on the untouched test split once. Fetch
 `best.pt` and run locally with the compact bundle (never test the original copy
 as a second score). If a pilot has no held-out test split, use validation only.
