@@ -233,3 +233,47 @@ def test_stock_witness_replays_native_movie_and_every_fresh_physical_swap(tmp_pa
         cadence.verify_stock(tmp_path,5000)
     with pytest.raises(ValueError,match='does not reproduce'):
         export.verify_export(tmp_path)
+
+
+def test_positive_stock_witness_cache_reuses_decode_only_and_rechecks_everything_else(tmp_path,monkeypatch):
+    from xr2_timed_paths.frame_witness import stock_cache
+    raw=tmp_path/'raw'; raw.mkdir()
+    cache_dir=tmp_path/'trusted-cache'
+    monkeypatch.setenv(stock_cache.ENV,str(cache_dir))
+    trace,change_at=recording(raw)
+    receiver=independent_touch_fixture(raw,monkeypatch)
+    original=cadence.verify_stock
+    decodes=[]
+    def tracked(folder,max_time_us):
+        decodes.append(folder)
+        return original(folder,max_time_us)
+    monkeypatch.setattr(cadence,'verify_stock',tracked)
+    assert export.publish(raw,receiver,5000,.02)['status']=='passed'
+    assert decodes==[raw]
+    cache,=cache_dir.glob('*.json')
+    assert cache.stat().st_mode&0o077==0
+    proof=(raw/'clock-evidence.json').read_bytes(); labels=(raw/'labels.json').read_bytes()
+    assert export.serialize(export.verify_export(raw))==labels
+    assert decodes==[raw]  # publish already witnessed all exact pixels and PTS
+    assert (raw/'clock-evidence.json').read_bytes()==proof
+    # Receiver bytes are deliberately not in the frame-only memo. Full fresh
+    # receiver/label verification must still detect this changed source.
+    phone=receiver/'phone.jsonl'; old=phone.read_bytes(); phone.write_bytes(b'changed receiver')
+    with pytest.raises(ValueError,match='does not reproduce'):
+        export.verify_export(raw)
+    assert decodes==[raw]
+    phone.write_bytes(old)
+    # Unchanged outputs are still reproduced, but code/library identity change
+    # forces real independent witness decoding instead of trusting old data.
+    identity=cadence._diagnostic_code_identity()
+    monkeypatch.setattr(cadence,'_diagnostic_code_identity',lambda:dict(identity,decoder_version='changed'))
+    assert export.serialize(export.verify_export(raw))==labels
+    assert decodes==[raw,raw]
+    # Tamper an ordinary fresh physical swap; raw content changes invalidate
+    # the cache before the original witness gate catches the forged repeat.
+    data=bytearray(trace.read_bytes()); event=list(display_events.EVENT.unpack_from(data,change_at))
+    event[1]-=1; event[6]=REPEAT
+    display_events.EVENT.pack_into(data,change_at,*event); trace.write_bytes(data)
+    with pytest.raises(ValueError,match='does not reproduce'):
+        export.verify_export(raw)
+    assert decodes==[raw,raw,raw]

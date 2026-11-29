@@ -320,7 +320,7 @@ def combine_profiles(captures):
     return combined
 
 
-def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=()):
+def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),*,_verified_stock_witness=None):
     if not 0<max_time_us<=5000 or not 0<max_xy<=.02:
         raise ValueError('clock or spatial error budget exceeds admission limits')
     if any((folder/p).is_dir() for p in ('broadcast','switch-instruments')) and not all((folder/name).is_file() for name in
@@ -346,7 +346,8 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=())
         if source_mode==cadence.SOURCE:
             if any((folder/p).exists() for p in (MANIFEST,'broadcast','frame-witnesses.json')):
                 raise ValueError('conflicting stock frame witness sources')
-            witness=cadence.verify_stock(folder,max_time_us)
+            witness=(cadence.verify_stock(folder,max_time_us) if _verified_stock_witness is None
+                     else _verified_stock_witness)
         elif (folder/cadence.MANIFEST).exists() or (folder/'switch-instruments').exists():
             raise ValueError('missing or conflicting stock display witness source')
         elif source_mode == SOURCE:
@@ -433,14 +434,24 @@ def verify_export(folder):
     if saved.get('status') != 'passed':
         raise ValueError('cannot reproduce admission from withheld clock evidence')
     additional=[(folder/path).resolve() for path in saved.get('additional_receivers',[])]
-    proof,labels=compute(folder,(folder/saved['receiver']).resolve(),saved['max_time_us'],saved['max_position_error'],additional)
+    from .frame_witness import stock_cache
+    cache=stock_cache.context(folder,saved['max_time_us'])
+    witness=stock_cache.read(cache,saved.get('witness'))
+    proof,labels=compute(folder,(folder/saved['receiver']).resolve(),saved['max_time_us'],saved['max_position_error'],additional,
+                         _verified_stock_witness=witness)
     if (not labels or (folder/'clock-evidence.json').read_bytes()!=serialize(proof) or
             (folder/'labels.json').read_bytes()!=serialize(labels)):
         raise ValueError('export does not reproduce independently verified game evidence')
+    if witness is not None and not stock_cache.unchanged(cache):
+        raise ValueError('stock frame witness source changed during cached verification')
+    if witness is None:
+        stock_cache.write(cache,proof.get('witness'))
     return labels
 
 
 def publish(folder,receiver,max_time_us,max_xy,additional_receivers=()):
+    from .frame_witness import stock_cache
+    cache=stock_cache.context(folder,max_time_us)
     proof,labels=compute(folder,receiver,max_time_us,max_xy,additional_receivers)
     names=[('clock-evidence.json',proof)]+([('labels.json',labels)] if labels else [])
     with (folder/'.clock-export.lock').open('a') as lock, tempfile.TemporaryDirectory(dir=folder) as work:
@@ -459,6 +470,8 @@ def publish(folder,receiver,max_time_us,max_xy,additional_receivers=()):
         # labels write if the process stopped between these two atomic renames.
         for name,_ in reversed(names):
             (Path(work)/name).replace(folder/name)
+    if proof['status']=='passed':
+        stock_cache.write(cache,proof.get('witness'))
     return proof
 
 
