@@ -263,6 +263,19 @@ def test_recursive_timed_teacher_train_resume_and_preflight(synthetic_recursive_
     assert info["chosen_epoch"]==chosen["epoch"] and info["epochs"]==2
     assert info["bundle"]==preflight["bundle"]
     assert len(info["epoch_seconds"])==2
+    # Recursive inference is runnable on a fresh video without spending GPU.
+    import cv2
+    from trueskate_ai.model1.timed_training import export_video
+    video=manifest.parent/"held-out-synthetic.mp4"
+    writer=cv2.VideoWriter(str(video),cv2.VideoWriter_fourcc(*"mp4v"),60,(64,144))
+    assert writer.isOpened()
+    for i in range(120):
+        writer.write(np.full((144,64,3),i,np.uint8))
+    writer.release()
+    exported=export_video(out/"best.pt",video,"cpu")
+    assert exported["source"]["kind"]=="model1-prediction"
+    assert exported["source"]["training_bundle"]==preflight["bundle"]
+    assert exported["roles_known"]==[False,False]
     with pytest.raises(ValueError,match="resume bundle"):
         train(manifest,out,epochs=3,width=4,device="cpu",resume=True)
 
@@ -284,3 +297,63 @@ def test_timed_job_reuse_does_not_reserve_or_relaunch_another_job(tmp_path):
     with pytest.raises(ValueError,match="different timed launch"):
         execute(args)
     assert not ledger.exists()
+
+
+def test_compact_bundle_preserves_admitted_pixels_times_labels_and_windows(synthetic_recursive_bundle):
+    from copy import deepcopy
+    from trueskate_ai.model1.timed_training import bundle_preflight
+    from trueskate_ai.model1.timed_dataset import compact_bundle
+
+    manifest=synthetic_recursive_bundle
+    data=json.loads(manifest.read_text())
+    row=data["recordings"][0]
+    row["episodes"]=[[10,120],[220,120]]
+    # Unused gaps include deliberately different frames and native timestamp
+    # representations. The admitted slices must be identical, not recomputed.
+    frames=np.zeros((360,288,128,3),dtype=np.uint8)
+    for i in range(len(frames)):
+        frames[i,:,:,1]=i%255
+    raw_times=np.arange(len(frames))/60
+    np.save(manifest.parent/row["frames"],frames)
+    np.save(manifest.parent/row["pts"],raw_times)
+    lp=manifest.parent/row["labels"]
+    original=json.loads(lp.read_text())
+    original["valid_intervals_us"]=[[0,6000000]]
+    events=[]
+    for delta in (500000,4000000):
+        for c in deepcopy(original["contacts"]):
+            c["down_us"]+=delta
+            c["up_us"]+=delta
+            for sample in c["samples"]:
+                sample[0]+=delta
+            events.append(c)
+    original["contacts"]=events
+    lp.write_text(json.dumps(original))
+    manifest.write_text(json.dumps(data))
+
+    source_identity,sources=load_bundle(manifest)
+    preflight=bundle_preflight(manifest)
+    out=manifest.parent/"compacted"
+    result=compact_bundle(manifest,out)
+    assert result["compact_of"]==source_identity and result["compact_bytes"]<result["source_bytes"]
+    identity,records=load_bundle(out/"bundle.json")
+    assert identity==result["bundle"] and identity!=source_identity
+    rewritten=records[0][0]
+    assert rewritten["source_episodes"]==row["episodes"]
+    assert rewritten["episodes"]==[[0,120],[120,120]]
+    assert rewritten["source_member_sha256"]["labels"]==hashlib.sha256(lp.read_bytes()).hexdigest()
+    assert (out/rewritten["labels"]).read_bytes()==lp.read_bytes()
+    assert np.array_equal(np.load(out/rewritten["frames"]), np.concatenate([frames[10:130],frames[220:340]]))
+    assert np.array_equal(np.load(out/rewritten["pts"]), np.concatenate([raw_times[10:130],raw_times[220:340]]))
+    assert bundle_preflight(out/"bundle.json")["splits"]==preflight["splits"]
+    for split in ("train","validation","test"):
+        raw,packed=TimedWindows(sources,split),TimedWindows(records,split)
+        assert len(raw)==len(packed)
+        for i in range(len(raw)):
+            assert all(torch.equal(raw[i][key],packed[i][key]) for key in raw[i])
+    assert load_bundle(manifest)[0]==source_identity
+    with pytest.raises(ValueError,match="original admitted"):
+        compact_bundle(out/"bundle.json",manifest.parent/"recursive-compaction")
+    (manifest.parent/"timed-test-exposure.json").touch()
+    with pytest.raises(ValueError,match="already exposed"):
+        compact_bundle(manifest,manifest.parent/"after-test")

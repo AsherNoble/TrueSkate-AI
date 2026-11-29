@@ -25,6 +25,58 @@ to test a refactor. `--help` on each entrypoint describes its existing flags.
 | Corpus preview/progress | Supported | `scripts/train_dashboard.py` |
 | Pi/Pico UART inventory | Read-only preparation; no port opens/settings changes | `scripts/ops/pico_pi_preflight.py` ([bench guide](PI_PICO_BENCH.md)) |
 
+## Train the recursive timed Model 1
+
+Run from the session worktree with the main checkout's virtual environment,
+with `PYTHONPATH=src:scripts/ops`. Use a newly assembled admitted bundle, not
+the historical Model 1 corpus. Keep the original bundle and raw rig evidence
+for review. The compact training copy retains only exact admitted frame slices
+and native PTS, with original frame indices, labels and parent digest preserved.
+
+```bash
+"$PYTHON" scripts/model1/timed_teacher.py check "$bundle/bundle.json" --width 12 --require-trainable
+"$PYTHON" scripts/model1/timed_teacher.py compact "$bundle/bundle.json" --out "$compact"
+"$PYTHON" scripts/model1/timed_teacher.py check "$compact/bundle.json" --width 12 --require-trainable
+"$PYTHON" scripts/model1/train_trick_modal.py upload --timed-bundle "$compact"
+```
+
+Set `bundle_hash` to the compact copy's returned hash. Each run is launched only
+on explicit budget approval. The three-track teacher uses width 12 (97,723
+parameters), AdamW (learning rate 0.001, weight decay 0.01), one 120-frame
+window per batch, and 2 ms contact queries. Checkpoints are chosen by validation
+strict F1, then event F1. Each completed epoch commits `best.pt`, `latest.pt`
+and `validation.json` to the existing models volume.
+
+```bash
+"$PYTHON" scripts/model1/train_trick_modal.py train --timed \
+    --bundle-hash "$bundle_hash" --run "$run" --base-channels 12 --epochs 2 \
+    --approved-budget-usd 19.99 --max-seconds 4500 \
+    --budget-ledger "$ledger" --job-file "$job"
+"$MODAL" volume get trueskate-models "pico-timed-model1/$run" "$fetched"
+"$PYTHON" scripts/model1/train_trick_modal.py summary --run-dir "$fetched"
+```
+
+The benchmark's 4,500-second cap reserves $1.90 under the current L4 + four CPU
++ 16 GiB rate of $1.115712/h, including $0.50 launch allowance. For the
+24-hour/$20 campaign, 36,000 seconds of main training reserves $11.66 and
+14,400 seconds of subsequent refinement reserves $4.97: $18.53 combined,
+leaving $1.46 in the shared $19.99 ledger. Reduce caps when measured epoch
+throughput or the credit deadline requires it. The benchmark should stop
+after two epochs; use the measured seconds/epoch to choose the main target.
+Launch each distinct reservation with a new job file, but the same ledger.
+Resume only the same run, width and exact bundle: specify `--resume` and the
+new total `--epochs`. For a larger corpus or recursive v2, use a new run name
+and bundle hash. Repeating the same job file returns its original launch ID.
+
+Only score the chosen checkpoint on the untouched test split once. Fetch
+`best.pt` and run locally with the compact bundle (never test the original copy
+as a second score). If a pilot has no held-out test split, use validation only.
+
+```bash
+"$PYTHON" scripts/model1/timed_teacher.py test-once "$compact/bundle.json" \
+    --checkpoint "$fetched/best.pt" --device cpu
+```
+
 ## Replay a timed Model 1 prediction from human footage
 
 Export the validation-selected timed checkpoint over the human recording manifest.

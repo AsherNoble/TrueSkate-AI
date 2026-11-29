@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from trueskate_ai.model1.timed_dataset import load_bundle,pack
+from trueskate_ai.model1.timed_dataset import compact_bundle,load_bundle,pack
 from trueskate_ai.model1.timed_training import bundle_preflight, evaluate, export_video, file_hash, load_model, train
 
 
@@ -17,6 +17,9 @@ def main(argv=None):
     package=sub.add_parser("pack")
     package.add_argument("--sources",required=True,type=Path)
     package.add_argument("--out",required=True,type=Path)
+    compact=sub.add_parser("compact",help="copy only already-admitted episodes to a training-only bundle")
+    compact.add_argument("manifest",type=Path)
+    compact.add_argument("--out",required=True,type=Path)
     fit=sub.add_parser("train")
     fit.add_argument("manifest",type=Path)
     fit.add_argument("--out",type=Path,required=True)
@@ -40,6 +43,8 @@ def main(argv=None):
     args=p.parse_args(argv)
     if args.action=="pack":
         print(json.dumps({"bundle":pack(args.sources,args.out)}))
+    elif args.action=="compact":
+        print(json.dumps(compact_bundle(args.manifest,args.out),indent=2))
     elif args.action=="train":
         train(args.manifest,args.out,epochs=args.epochs,width=args.width,device=args.device,resume=args.resume)
     elif args.action=="check":

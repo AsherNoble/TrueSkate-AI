@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -98,6 +99,77 @@ def load_bundle(manifest, *, member_hashes=None):
         if member_hashes is not None:
             member_hashes[name] = hashes
     return digest.hexdigest(),records
+
+
+def compact_bundle(manifest, out):
+    """Copy precisely the admitted frame slices into a separate training-only bundle.
+
+    The source remains untouched for review. Native timestamps and label bytes
+    stay unchanged; only packed frame indices move. Source identity, original
+    episode indices and original file hashes stay with every compact row.
+    """
+    manifest, out = Path(manifest).resolve(), Path(out).resolve()
+    if out.exists():
+        raise FileExistsError(out)
+    data = json.loads(manifest.read_text())
+    if (manifest.parent/"timed-test-exposure.json").exists():
+        raise ValueError("original bundle already exposed its test split")
+    if "compact_of" in data:
+        raise ValueError("compact an original admitted bundle, not another compact bundle")
+    source_hashes = {}
+    source_identity, records = load_bundle(manifest, member_hashes=source_hashes)
+    root = manifest.parent
+    source_bytes = manifest.stat().st_size
+    if any("skateboard" in row for row, _, _, _ in records):
+        source_bytes += (root/"skateboards.json").stat().st_size
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as staging:
+        dest = Path(staging)/"bundle"
+        dest.mkdir()
+        rows = []
+        for ordinal, (row, frames, _, _) in enumerate(records):
+            directory = dest/f"{ordinal:06d}"
+            directory.mkdir()
+            raw_times = np.load(root/row["pts"], mmap_mode="r", allow_pickle=False)
+            count = sum(length for _, length in row["episodes"])
+            short_frames = np.lib.format.open_memmap(directory/"frames.npy", mode="w+",
+                dtype=frames.dtype, shape=(count,*FRAME_SHAPE))
+            short_times = np.lib.format.open_memmap(directory/"pts.npy", mode="w+",
+                dtype=raw_times.dtype, shape=(count,))
+            offset, episodes = 0, []
+            for start, length in row["episodes"]:
+                short_frames[offset:offset+length] = frames[start:start+length]
+                short_times[offset:offset+length] = raw_times[start:start+length]
+                episodes.append([offset,length])
+                offset += length
+            short_frames.flush(); short_times.flush()
+            for (start,length), (offset,_) in zip(row["episodes"], episodes):
+                if (not np.array_equal(short_frames[offset:offset+length], frames[start:start+length])
+                        or not np.array_equal(short_times[offset:offset+length], raw_times[start:start+length])):
+                    raise ValueError("compact bundle changed original admitted pixels or times")
+            del short_frames, short_times
+            shutil.copyfile(root/row["labels"],directory/"labels.json")
+            rewritten = dict(row, episodes=episodes, source_episodes=row["episodes"],
+                             source_member_sha256=source_hashes[row["id"]])
+            for key, name in (("frames","frames.npy"),("pts","pts.npy"),("labels","labels.json")):
+                source_bytes += (root/row[key]).stat().st_size
+                rewritten[key] = str((directory/name).relative_to(dest))
+            rewritten["member_sha256"] = {key:file_hash(dest/rewritten[key]) for key in ("frames","pts","labels")}
+            if rewritten["member_sha256"]["labels"] != source_hashes[row["id"]]["labels"]:
+                raise ValueError("compact bundle changed source labels")
+            rows.append(rewritten)
+        if any("skateboard" in row for row in rows):
+            shutil.copyfile(root/"skateboards.json",dest/"skateboards.json")
+        index = dest/"bundle.json"
+        index.write_text(json.dumps(dict(data, compact_of=source_identity, recordings=rows),indent=2))
+        identity, compact = load_bundle(index)
+        if len(compact)!=len(records):
+            raise ValueError("compact bundle changed recording membership")
+        compact_bytes = sum(path.stat().st_size for path in dest.rglob("*") if path.is_file())
+        dest.rename(out)
+    return dict(bundle=identity, compact_of=source_identity, recordings=len(rows),
+                episodes=sum(len(row["episodes"]) for row in rows),
+                source_bytes=source_bytes, compact_bytes=compact_bytes)
 
 
 def _verify_capture(folder):
