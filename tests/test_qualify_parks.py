@@ -186,6 +186,30 @@ def test_idle_allowance_still_requires_independent_scenery_and_blocks_other_over
             verify_gameplay(shot,allow_idle_navigation=True)
 
 
+def test_recursive_park_accepts_only_common_one_pixel_scenery_shift(tmp_path):
+    from PIL import Image
+    import numpy as np
+    from collect_pico_gestures import verify_workshop
+
+    rng = np.random.default_rng(10134)
+    raw = np.full((896, 414, 3), 100, dtype=np.uint8)
+    raw[110:380] = rng.integers(40, 200, size=(270, 414, 1), dtype=np.uint8)
+    ref = tmp_path/'reference.png'
+    Image.fromarray(raw).save(ref)
+    assert 'scenery_translation' not in verify_workshop(ref, ref, allow_idle_navigation=True)
+    shifted = tmp_path/'shifted.png'
+    Image.fromarray(np.roll(raw, -1, axis=1)).save(shifted)
+    proof = verify_workshop(shifted, ref, allow_idle_navigation=True)
+    assert proof['scenery_translation']['offset_xy'] == [-1, 0]
+    assert min(proof['scenery_translation']['correlations']) >= .95
+    with pytest.raises(ValueError, match='scenery unverified'):
+        verify_workshop(shifted, ref)
+    farther = tmp_path/'farther.png'
+    Image.fromarray(np.roll(raw, -2, axis=1)).save(farther)
+    with pytest.raises(ValueError, match='scenery unverified'):
+        verify_workshop(farther, ref, allow_idle_navigation=True)
+
+
 @pytest.mark.parametrize('park',[q.PARKS_TO_QUALIFY[0],q.PARKS_TO_QUALIFY[1]])
 @pytest.mark.parametrize('outcome',['success','wrong-scenery','overlay'])
 def test_diagnostic_same_park_reset_fallback_has_one_guarded_alternate(tmp_path,monkeypatch,park,outcome):

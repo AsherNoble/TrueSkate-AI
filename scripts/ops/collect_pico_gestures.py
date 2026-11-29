@@ -77,15 +77,38 @@ def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigatio
         regions = ((70,125,190,235), (225,125,380,235),
                    (70,235,190,365), (225,235,380,365))
     a, b = scenery(image), scenery(reference)
-    for left, top, right, bottom in regions:
-        live, known = a[top:bottom, left:right], b[top:bottom, left:right]
-        if min(live.std(), known.std()) < 8 or cv2.matchTemplate(
-                live, known, cv2.TM_CCOEFF_NORMED)[0, 0] < .80:
+
+    def scores(dx, dy):
+        values = []
+        for left, top, right, bottom in regions:
+            live = a[top+dy:bottom+dy, left+dx:right+dx]
+            known = b[top:bottom, left:right]
+            if min(live.std(), known.std()) < 8:
+                return []
+            values.append(float(cv2.matchTemplate(live, known, cv2.TM_CCOEFF_NORMED)[0, 0]))
+        return values
+
+    direct = scores(0, 0)
+    translated = None
+    if not direct or min(direct) < .80:
+        # The qualified GB start can render one logical pixel to the left
+        # after setting its marker. Require ONE common translation across
+        # all four landmarks, with substantially stronger correlations than
+        # the ordinary fixed-position check; no arbitrary camera matching.
+        if allow_idle_navigation and not closed_door:
+            candidates = [(dx, dy, scores(dx, dy)) for dx in (-1, 0, 1)
+                          for dy in (-1, 0, 1) if (dx, dy) != (0, 0)]
+            good = [(dx, dy, v) for dx, dy, v in candidates if v and min(v) >= .95]
+            if len(good) == 1:
+                dx, dy, values = good[0]
+                translated = dict(offset_xy=[dx, dy], correlations=values)
+        if translated is None:
             raise ValueError("Workshop scenery unverified")
     return dict(park="Workshop", screenshot=image.name,
                 screenshot_sha256=screenshot_hash,
                 reference_sha256=hashlib.sha256(reference.read_bytes()).hexdigest(),
-                **({"idle_navigation_allowed":True} if allow_idle_navigation else {}))
+                **({"idle_navigation_allowed":True} if allow_idle_navigation else {}),
+                **({"scenery_translation":translated} if translated is not None else {}))
 
 
 def start_recording(phone, fps, event, name, *, native_codec=None):
