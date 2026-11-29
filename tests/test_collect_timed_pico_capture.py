@@ -657,13 +657,22 @@ def test_session_marker_reset_menu_requires_both_exact_fixed_glyphs(tmp_path):
     with pytest.raises(ValueError,match='text not verified'):
         capture.verify_reset_menu(menu)
     assert len(capture.verify_reset_menu(menu,header_only=True))==1
+    for index,((x0,y0,x1,y1),(w,h),bits) in enumerate((*capture.RESET_GLYPHS,capture.RESET_ENABLED_GLYPH)):
+        glyph=np.unpackbits(np.frombuffer(bytes.fromhex(bits),dtype=np.uint8))[:w*h].reshape(h,w)
+        mask=cv2.resize(glyph,(x1-x0,y1-y0),interpolation=cv2.INTER_NEAREST)>0
+        mask=cv2.resize(glyph,(x1-x0,y1-y0),interpolation=cv2.INTER_NEAREST_EXACT)>0
+        frame[y0:y1,x0:x1][mask]=155 if index==1 else 255
+    Image.fromarray(frame).save(menu)
+    assert len(capture.verify_reset_menu(menu,already_set=True))==3
+    with pytest.raises(ValueError,match='text not verified'):
+        capture.verify_reset_menu(menu)
     frame[:]=100
     Image.fromarray(frame).save(menu)
     with pytest.raises(ValueError,match='red header'):
         capture.verify_reset_menu(menu)
 
 
-@pytest.mark.parametrize('stage',['success','already-closed','unknown-menu','bad-final'])
+@pytest.mark.parametrize('stage',['success','already-closed','already-set','unknown-menu','bad-final'])
 def test_fixed_session_marker_only_uses_verified_idle_menu_and_scene(tmp_path,monkeypatch,stage):
     actions=[]
     park='Skatepark: Inbound'
@@ -679,8 +688,11 @@ def test_fixed_session_marker_only_uses_verified_idle_menu_and_scene(tmp_path,mo
         def sleep(self,_):pass
         def shot(self,label):return dict(path='scene-selection/'+label+'.png')
         def execute(self,a):actions.append(a)
-    def verify_reset(path,*,header_only=False):
-        assert header_only is ('after-set' in path.name)
+    def verify_reset(path,*,header_only=False,already_set=False):
+        if stage=='already-set':
+            if not (header_only or already_set):raise ValueError('disabled Set')
+        else:
+            assert header_only is ('after-set' in path.name)
         if stage=='unknown-menu' or (stage=='already-closed' and 'after-set' in path.name):
             raise ValueError('unknown menu')
         return [[1.,1.],[1.,1.]]
@@ -699,10 +711,11 @@ def test_fixed_session_marker_only_uses_verified_idle_menu_and_scene(tmp_path,mo
     else:
         result=capture.set_session_marker(args,Selector(),before)
         assert result['after']['path'].endswith('session-marker-gameplay.png')
-        assert result['close']==([26,40] if stage=='success' else None)
+        assert result['close']==([26,40] if stage in ('success','already-set') else None)
+        assert result['already_set'] is (stage=='already-set')
     assert actions[:3]==['verified:start.png','guard','hold']
-    assert actions.count([['tap',150,168]])==(0 if stage=='unknown-menu' else 1)
-    assert actions.count([['tap',26,40]])==(1 if stage in ('success','bad-final') else 0)
+    assert actions.count([['tap',150,168]])==(0 if stage in ('unknown-menu','already-set') else 1)
+    assert actions.count([['tap',26,40]])==(1 if stage in ('success','already-set','bad-final') else 0)
 
 
 @pytest.mark.parametrize('reload_works',[True,False])
