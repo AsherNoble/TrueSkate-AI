@@ -110,3 +110,37 @@ def test_only_hub_and_only_one_dismissal(tmp_path,monkeypatch,hazard):
         settled_gameplay_receipt(selector,'overlay',dict(path='selector/overlay.png'),
                                  allow_hub_dismissal=True,verify=reject)
     assert actions==([[['tap',350,750]]] if hazard=='persistent' else [])
+
+
+@pytest.mark.parametrize('initial_hub',[False,True])
+def test_reset_hub_uses_same_single_dismissal_budget(tmp_path,monkeypatch,initial_hub):
+    from PIL import Image
+    park=q.PARKS_TO_QUALIFY[0]
+    selector,actions=mock_selector(tmp_path,park)
+    selector.out.mkdir()
+    game=Image.new('RGB',(414,896),(100,100,100))
+    hub=game.copy()
+    hub.paste((15,15,15),(0,806,414,896))
+    for x in range(0,400,83):
+        hub.paste((180,180,180),(x+20,830,x+60,860))
+    (hub if initial_hub else game).save(selector.out/'diagnostic-start.png')
+    game.save(selector.out/'diagnostic-start-after-hub-dismissal.png')
+    hub.save(selector.out/'diagnostic-start-after-reset.png')
+    game.save(selector.out/'diagnostic-start-after-reset-after-hub-dismissal.png')
+    scenes=[]
+    def scene(path,reference,*,closed_door):
+        q.verify_gameplay(path)
+        scenes.append(path.name)
+        if 'after-reset' not in path.name:
+            raise ValueError('wrong scenery')
+        return {}
+    monkeypatch.setattr(q,'verify_workshop',scene)
+    if initial_hub:
+        with pytest.raises(ValueError,match='failed independent scenery'):
+            q.select_start(selector,park,Path('ref'))
+        assert actions==[[['tap',350,750]],[['tap',207,50]]]
+        assert scenes==['diagnostic-start-after-hub-dismissal.png']
+    else:
+        q.select_start(selector,park,Path('ref'))
+        assert actions==[[['tap',207,50]],[['tap',350,750]]]
+        assert scenes==['diagnostic-start.png','diagnostic-start-after-reset-after-hub-dismissal.png']

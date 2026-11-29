@@ -277,7 +277,7 @@ def reuse_receipt(selector, previous, proof, kind):
                 previous_selection_sha256=file_hash(previous/'scene-selection.json'))
 
 
-def settled_gameplay_receipt(selector, label, receipt, *, allow_hub_dismissal, verify=None):
+def settled_gameplay_receipt(selector, label, receipt, *, allow_hub_dismissal, verify=None, allow_transient=False):
     """Dismiss a positively identified idle hub once, outside any recorder.
 
     The fixed selector checks foreground, idle recorder and reservation before
@@ -292,11 +292,15 @@ def settled_gameplay_receipt(selector, label, receipt, *, allow_hub_dismissal, v
         return receipt,False
     except ValueError:
         if not allow_hub_dismissal or not shot.is_file():
+            if allow_transient:
+                return None,False
             raise
         red,teal=menu.menu_bar_score(shot)
         if (menu.hub_nav_score(shot)[0]<4 or
                 (red>menu.RED_THRESH and teal>menu.TEAL_THRESH) or
                 menu.is_editor_frame(shot) or menu.is_bolt_modal_frame(shot)):
+            if allow_transient:
+                return None,False
             raise
     # Fixed XR point outside the bottom navigation and protected controls.
     selector.execute([['tap',350,750]])
@@ -331,8 +335,8 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         hub_dismissed=hub_dismissed or dismissed
         def check(candidate,*,guard=False):
             shot=selector.out.parent/candidate['path']
-            # Never tap reset from an unknown overlay. Post-reset transient
-            # frames get only a bounded observation window, never more taps.
+            # Never tap reset from an unknown overlay. The only eligible
+            # post-reset action is the same one-use, positive hub dismissal.
             if guard:
                 verify_gameplay(shot)
             try:
@@ -348,8 +352,13 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         selector.execute([['tap',207,50]])  # documented reset, outside any recorder
         for _ in range(6):
             receipt=selector.shot(label+'-after-reset')
-            if check(receipt):
-                return receipt
+            settled,dismissed=settled_gameplay_receipt(selector,label+'-after-reset',receipt,
+                allow_hub_dismissal=not hub_dismissed,allow_transient=True)
+            hub_dismissed=hub_dismissed or dismissed
+            if settled is not None:
+                receipt=settled
+                if check(receipt):
+                    return receipt
             selector.sleep(.5)
         verify_gameplay(selector.out.parent/receipt['path'])
         return None

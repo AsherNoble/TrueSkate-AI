@@ -48,11 +48,16 @@ def select_start(selector, park, reference):
         selected=selector.select('park',park)
     else:
         selected=selector.verify_game('park',park)
+    hub_dismissed=False
     def checked(label, *, guard=False):
+        nonlocal hub_dismissed
         receipt=selector.shot(label)
-        if guard:
-            receipt,_=settled_gameplay_receipt(selector,label,receipt,
-                allow_hub_dismissal=True,verify=verify_gameplay)
+        receipt,dismissed=settled_gameplay_receipt(selector,label,receipt,
+            allow_hub_dismissal=not hub_dismissed,verify=verify_gameplay,
+            allow_transient=not guard)
+        hub_dismissed=hub_dismissed or dismissed
+        if receipt is None:
+            return None
         path=selector.out.parent/receipt['path']
         try:
             proof=verify_workshop(path,reference,closed_door=False)
