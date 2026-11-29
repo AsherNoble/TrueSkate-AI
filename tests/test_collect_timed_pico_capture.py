@@ -517,3 +517,56 @@ def test_full_fixed_route_never_resets_from_an_overlay(tmp_path,monkeypatch):
     args=SimpleNamespace(park=park,skateboard=0,park_reference=tmp_path/'park.png')
     with pytest.raises(ValueError,match='menu or editor'):
         capture.prepare_scene_selection(args,Selector(),'qualification')
+
+
+@pytest.mark.parametrize('failure',[None,'foreign','foreground','deadline','pause','overlay','viewport','second'])
+def test_nonworkshop_cadence_reset_is_owned_bounded_and_unlabelled(tmp_path,monkeypatch,failure):
+    import threading
+    uid=str(uuid.uuid4())
+    reference=tmp_path/'reference.png'
+    reference.write_bytes(b'independent park reference')
+    args=SimpleNamespace(out=tmp_path,park='Skatepark: Inbound',park_reference=reference,pause_file=tmp_path/'PAUSE')
+    if failure=='pause':
+        args.pause_file.touch()
+    if failure=='second':
+        (tmp_path/'cadence-reset-intent.json').touch()
+    if failure=='overlay':
+        def non_game(_):raise ValueError('menu or editor')
+        monkeypatch.setattr(capture,'verify_gameplay',non_game)
+    else:
+        monkeypatch.setattr(capture,'verify_gameplay',lambda _:None)
+    def moved(*args,**kwargs):raise ValueError('scene not at saved start')
+    monkeypatch.setattr(capture,'verify_workshop',moved)
+    requests=[]
+    def http(url,payload=None,timeout=0):
+        assert 0<timeout<=2.
+        requests.append((url,payload))
+        if url.endswith('/wda/video'):
+            return dict(value=dict(uuid=str(uuid.uuid4()) if failure=='foreign' else uid))
+        if url.endswith('/wda/activeAppInfo'):
+            return dict(value=dict(bundleId='other' if failure=='foreground' else capture.GAME))
+        if url.endswith('/screenshot'):
+            return dict(value='c2hvdA==')
+        if url.endswith('/window/rect'):
+            return dict(value=dict(width=375 if failure=='viewport' else 414,height=896))
+        if url.endswith('/wda/tap'):
+            assert payload==dict(x=207,y=50)
+            assert capture.load(tmp_path/'cadence-reset-intent.json')['unlabelled'] is True
+            return dict(value=None)
+        pytest.fail('unexpected request')
+    monkeypatch.setattr(capture,'http',http)
+    events=[]
+    def event(kind,**fields):events.append((kind,fields))
+    deadline=capture.time.monotonic()+(1 if failure=='deadline' else 10)
+    if failure:
+        with pytest.raises((ValueError,RuntimeError)):
+            capture.restore_cadence_dispatch_start(args,'phone','base',dict(uuid=uid),deadline,threading.Event(),event)
+        assert not any(path.endswith('/wda/tap') for path,_ in requests)
+    else:
+        selected=[]
+        capture.restore_cadence_dispatch_start(args,'phone','base',dict(uuid=uid),deadline,threading.Event(),event,
+                                               assert_selection=lambda:selected.append(True))
+        assert len([path for path,_ in requests if path.endswith('/wda/tap')])==1
+        assert [kind for kind,_ in events]==['cadence-reset-intent','cadence-reset-acknowledged']
+        assert selected and events[0][1]['reference_sha256']==capture.file_hash(reference)
+        assert not (tmp_path/'labels.json').exists() and not (tmp_path/'before-dispatch.png').exists()

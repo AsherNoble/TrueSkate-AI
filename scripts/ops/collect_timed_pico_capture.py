@@ -311,6 +311,68 @@ def skateboard_options(args):
     return {"skateboard": args.skateboard, "skateboard_reference": args.skateboard_reference}
 
 
+def cadence_dispatch_guard(args,phone,recording,deadline,expired,*,minimum=0.,assert_selection=None):
+    """Bound every pre-dispatch request by the owned recorder and time budget."""
+    def budget():
+        remaining=deadline-time.monotonic()
+        if expired.is_set() or args.pause_file.exists() or remaining<=minimum:
+            raise RuntimeError('cadence reset lost native time budget or operator pause')
+        return remaining
+    if assert_selection is not None:
+        assert_selection()
+    active=http(phone+'/wda/video',timeout=min(2.,budget()))['value']
+    if (not active or uuid.UUID(active['uuid'])!=uuid.UUID(recording['uuid'])
+            or recording.get('recovered_start')):
+        raise RuntimeError('cadence reset lost its owned active recorder')
+    if http(phone+'/wda/activeAppInfo',timeout=min(2.,budget()))['value']['bundleId']!=GAME:
+        raise RuntimeError('cadence reset lost True Skate foreground')
+    return budget()
+
+
+def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,event,*,assert_selection=None):
+    """At most one unlabelled reset, after opening bookends and before dispatch.
+
+    The rolling diagnostic push can move a board off the saved start on a
+    non-Workshop park. Never change the independently identified reference.
+    The ordinary verify_dispatched_scene() still has to pass before any labels.
+    """
+    def guard(minimum=0.):
+        return cadence_dispatch_guard(args,phone,recording,deadline,expired,
+                                      minimum=minimum,assert_selection=assert_selection)
+    remaining=guard(2.)
+    shot=args.out/'cadence-reset-before.png'
+    shot.write_bytes(base64.b64decode(http(phone+'/screenshot',timeout=min(2.,remaining))['value'],validate=True))
+    verify_gameplay(shot)
+    try:
+        verify_workshop(shot,args.park_reference,closed_door=False)
+    except ValueError:
+        pass
+    else:
+        guard()
+        event('cadence-reset-not-needed',recording_uuid=recording['uuid'],screenshot_sha256=file_hash(shot))
+        return
+    rect=http(base+'/window/rect',timeout=min(1.,guard(1.)))['value']
+    if (rect['width'],rect['height'])!=(414,896):
+        raise RuntimeError('cadence reset requires independently qualified XR portrait viewport')
+    # Check again immediately before the only possible tap. A lost response
+    # or failed settled reference cannot trigger a second reset.
+    remaining=guard(1.)
+    intent=dict(recording_uuid=recording['uuid'],park=args.park,
+                reference_sha256=file_hash(args.park_reference),screenshot_sha256=file_hash(shot),
+                coordinate=[207,50],unlabelled=True)
+    if (args.out/'cadence-reset-intent.json').exists():
+        raise RuntimeError('cadence reset already attempted')
+    save(args.out/'cadence-reset-intent.json',intent)
+    event('cadence-reset-intent',**intent)
+    remaining=deadline-time.monotonic()
+    if expired.is_set() or args.pause_file.exists() or remaining<=1.:
+        raise RuntimeError('cadence reset lost native time budget or operator pause')
+    http(base+'/wda/tap',dict(x=207,y=50),timeout=min(2.,remaining))
+    guard()
+    event('cadence-reset-acknowledged',recording_uuid=recording['uuid'])
+
+
+
 def verify_dispatched_scene(args, phone, deadline, event):
     """Allow the iOS app switch animation to settle within the existing dispatch budget."""
     image = args.out/'before-dispatch.png'
@@ -691,7 +753,19 @@ def _run_capture(args, rsd, event, resources):
                 event('game-activation-settled')
                 if prior_cadence:
                     event('game-reentry-foreground',recording_uuid=recording['uuid'])
+                    if args.park not in ('Workshop','The Workshop'):
+                        assert_selection=None
+                        if selection:
+                            def assert_selection():
+                                selection_guard()
+                                state=selector.current()
+                                if (state['park'],state['skateboard'])!=(args.park,args.skateboard):
+                                    raise RuntimeError('qualified scene selection changed before dispatch')
+                        restore_cadence_dispatch_start(args,phone,base,recording,latest_dispatch,expired,event,
+                                                       assert_selection=assert_selection)
                 verified['before_dispatch'] = verify_dispatched_scene(args,phone,latest_dispatch,event)
+                if prior_cadence and args.park not in ('Workshop','The Workshop'):
+                    cadence_dispatch_guard(args,phone,recording,latest_dispatch,expired,assert_selection=assert_selection)
                 save(out/'scene.json',verified)
             if http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME:
                 raise RuntimeError('game lost foreground before motion')
