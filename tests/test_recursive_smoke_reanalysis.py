@@ -116,3 +116,37 @@ def test_reanalysis_refuses_any_already_admitted_campaign(setup):
     manifest,root,raw,_=setup
     state=load(root/'campaign.json');state['recordings']['other']='admitted';save(root/'campaign.json',state)
     with pytest.raises(ValueError,match='already admitted'):run(setup)
+
+
+def test_existing_positive_proof_can_increase_repeated_short_eligibility_without_byte_changes(setup,monkeypatch):
+    manifest,root,raw,_=setup
+    old_proof=load(raw/'clock-evidence.json');old_labels=load(raw/'labels.json')
+    (raw/'clock-evidence.json').write_bytes(reanalysis.export.serialize(old_proof))
+    (raw/'labels.json').write_bytes(reanalysis.export.serialize(old_labels))
+    state=load(root/'campaign.json');state['incomplete_smoke']['r0']['source_sha256']=smoke_source_binding(raw);save(root/'campaign.json',state)
+    before=reanalysis.snapshot(raw)
+    def compute(stage,*args):
+        assert (stage/cadence.MANIFEST).read_bytes()==before[cadence.MANIFEST]
+        return old_proof,old_labels
+    monkeypatch.setattr(reanalysis.export,'compute',compute)
+    def episodes(pts,labels,*,smoke,repeat_short_windows=False,**kw):
+        if smoke:raise InsufficientSmokeCoverage('no 600')
+        return [[10,300],[400,120],[600,120]] if repeat_short_windows else [[10,120]]
+    monkeypatch.setattr(reanalysis,'choose_episodes',episodes)
+    result,=reanalysis.reanalyze(manifest,root,reanalysis.EXISTING_PROFILE,repeat_short=True)
+    assert result['new_eligible']==3 and reanalysis.snapshot(raw)==before
+    saved=load(root/'campaign.json')['incomplete_smoke']['r0']
+    assert saved['eligibility_profile']==reanalysis.REPEAT_PROFILE and saved['eligible_episodes']==[[10,300],[400,120],[600,120]]
+    assert saved['source_sha256']==smoke_source_binding(raw)
+
+
+def test_bidirectional_profile_can_be_independently_reanalysed(setup,monkeypatch):
+    manifest,root,raw,options=setup
+    old_proof=load(raw/'clock-evidence.json')
+    def compute(stage,*args):
+        assert load(stage/cadence.MANIFEST)['alignment_profile']==cadence.BIDIRECTIONAL_PROFILE
+        return dict(old_proof,reanalysed=True),dict(eligible=options['eligible'],full=False)
+    monkeypatch.setattr(reanalysis.export,'compute',compute)
+    result,=reanalysis.reanalyze(manifest,root,cadence.BIDIRECTIONAL_PROFILE,repeat_short=True)
+    assert result['new_eligible']==2
+    assert load(raw/cadence.MANIFEST)['alignment_profile']==cadence.BIDIRECTIONAL_PROFILE

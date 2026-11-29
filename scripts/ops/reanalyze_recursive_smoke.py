@@ -24,6 +24,8 @@ from xr2_timed_paths.frame_witness import cadence
 from trueskate_ai.collection.skateboards import quotas
 
 SCHEMA='recursive-smoke-reanalysis-v1'
+EXISTING_PROFILE='existing-proof'
+REPEAT_PROFILE='repeat-short-v1'
 MUTABLE=(cadence.MANIFEST,'labels.json','clock-evidence.json')  # clock proof published last
 
 
@@ -126,7 +128,7 @@ def receiver_path(raw,stage,path):
     return stage/source.relative_to(raw) if source.is_relative_to(raw) else source
 
 
-def qualify_candidate(raw,root,old_proof,profile,remaining,clip_cap):
+def qualify_candidate(raw,root,old_proof,profile,remaining,clip_cap,repeat_short=False):
     """Compute from untouched source bytes with only new derived witness profile."""
     before=physical_fingerprint(raw)
     with tempfile.TemporaryDirectory(prefix='.smoke-reanalysis-stage-',dir=root) as name:
@@ -134,8 +136,13 @@ def qualify_candidate(raw,root,old_proof,profile,remaining,clip_cap):
         shutil.copytree(raw,stage,copy_function=os.link,dirs_exist_ok=True,
             ignore=lambda directory,names: set(MUTABLE)|{'.clock-export.lock'} if Path(directory)==raw else set())
         manifest=load(raw/cadence.MANIFEST)
-        if manifest.get('alignment_profile')==profile:return dict(status='unchanged',reason='profile already installed')
-        save(stage/cadence.MANIFEST,dict(manifest,alignment_profile=profile))
+        same_profile=profile==EXISTING_PROFILE or manifest.get('alignment_profile')==profile
+        if same_profile:
+            if not repeat_short:return dict(status='unchanged',reason='profile already installed')
+            if old_proof['status']!='passed':return dict(status='unchanged',reason='existing proof is not positive')
+            (stage/cadence.MANIFEST).write_bytes((raw/cadence.MANIFEST).read_bytes())
+        else:
+            save(stage/cadence.MANIFEST,dict(manifest,alignment_profile=profile))
         if physical_fingerprint(stage)!=before:raise ValueError('staged raw evidence differs before compute')
         receiver=receiver_path(raw,stage,old_proof['receiver'])
         additional=[receiver_path(raw,stage,p) for p in old_proof.get('additional_receivers',[])]
@@ -153,10 +160,13 @@ def qualify_candidate(raw,root,old_proof,profile,remaining,clip_cap):
         for key in ('receiver_raw_sha256','additional_receiver_raw_sha256'):
             if key in old_proof and proof.get(key)!=old_proof[key]:
                 raise ValueError('original calibrated receiver bytes changed')
-        (stage/'clock-evidence.json').write_bytes(export.serialize(proof))
-        (stage/'labels.json').write_bytes(export.serialize(labels))
+        proof_bytes,label_bytes=export.serialize(proof),export.serialize(labels)
+        if same_profile and (proof_bytes!=(raw/'clock-evidence.json').read_bytes() or label_bytes!=(raw/'labels.json').read_bytes()):
+            return dict(status='unchanged',reason='existing positive proof did not reproduce byte-identically')
+        (stage/'clock-evidence.json').write_bytes(proof_bytes)
+        (stage/'labels.json').write_bytes(label_bytes)
         pts=load(stage/'native_pts.json')
-        candidates=choose_episodes(pts,labels,smoke=False,remaining=remaining,clips_per_recording=clip_cap)
+        candidates=choose_episodes(pts,labels,smoke=False,remaining=remaining,clips_per_recording=clip_cap,repeat_short_windows=repeat_short)
         try:
             full=choose_episodes(pts,labels,smoke=True)
         except InsufficientSmokeCoverage:
@@ -165,14 +175,18 @@ def qualify_candidate(raw,root,old_proof,profile,remaining,clip_cap):
                     source_sha256=smoke_source_binding(stage),eligible_episodes=candidates,full_smoke=full)
 
 
-def reanalyze(manifest,root,profile,ids=None):
+def reanalyze(manifest,root,profile,ids=None,*,repeat_short=False):
     manifest,root=Path(manifest).resolve(),Path(root).resolve()
-    if profile!=cadence.ABSOLUTE_PROFILE:raise ValueError('unsupported explicit reanalysis profile')
+    if (profile not in (cadence.ABSOLUTE_PROFILE,cadence.BIDIRECTIONAL_PROFILE,EXISTING_PROFILE)
+            or (profile==EXISTING_PROFILE and not repeat_short)):
+        raise ValueError('unsupported explicit reanalysis profile')
     ledger=root/'campaign.json'
     if load(ledger)['manifest_sha256']!=file_hash(manifest):raise ValueError('campaign ledger has another manifest version')
     recover_pending(root)
     rows=read_campaign(manifest); remaining=quotas(load(manifest)['quotas'])
     state=load(ledger);check_unadmitted(root,state)
+    if repeat_short and state.get('clips_per_recording')!=4:
+        raise ValueError('repeat-short reanalysis requires existing four-clip cap')
     if any((root/row['id']/'admission.json').exists() for row in rows):
         raise ValueError('same-raw reanalysis found admission evidence in a manifest row')
     partial=state.get('incomplete_smoke',{})
@@ -198,10 +212,11 @@ def reanalyze(manifest,root,profile,ids=None):
         old_count=len(prior['eligible_episodes'])
         if old_proof['status']=='passed':
             old_candidates=choose_episodes(load(raw/'native_pts.json'),load(raw/'labels.json'),smoke=False,
-                    remaining=remaining[row['park'],row['skateboard']],clips_per_recording=state.get('clips_per_recording',3))
+                    remaining=remaining[row['park'],row['skateboard']],clips_per_recording=state.get('clips_per_recording',3),
+                    repeat_short_windows=prior.get('eligibility_profile')==REPEAT_PROFILE)
             old_count=max(old_count,len(old_candidates))
         print('reanalysing',rid,flush=True)
-        candidate=qualify_candidate(raw,root,old_proof,profile,remaining[row['park'],row['skateboard']],state.get('clips_per_recording',3))
+        candidate=qualify_candidate(raw,root,old_proof,profile,remaining[row['park'],row['skateboard']],state.get('clips_per_recording',3),repeat_short)
         if candidate['status']!='passed':
             report.append(dict(id=rid,status='unchanged',reason=candidate['reason'],previous_eligible=old_count));continue
         count=len(candidate['eligible_episodes'])
@@ -213,7 +228,8 @@ def reanalyze(manifest,root,profile,ids=None):
         use_smoke=bool(candidate['full_smoke']) and not reconsidered
         record=dict(schema=SCHEMA,id=rid,alignment_profile=profile,previous_eligible=old_count,new_eligible=count,
                     reconsidered_smoke=use_smoke,previous_source_sha256=prior['source_sha256'],new_source_sha256=candidate['source_sha256'],
-                    old_clock_sha256=old_hash,new_clock_sha256=new_hash,audit_dir=str(audit.relative_to(root)))
+                    old_clock_sha256=old_hash,new_clock_sha256=new_hash,audit_dir=str(audit.relative_to(root)),
+                    eligibility_profile=REPEAT_PROFILE if repeat_short else 'historical-distinct-fallback')
         new_state=deepcopy(state)
         new_state.setdefault('smoke_reanalyses',[]).append(record)
         if use_smoke:
@@ -222,7 +238,8 @@ def reanalyze(manifest,root,profile,ids=None):
             reconsidered=True
         else:
             new_state['incomplete_smoke'][rid]=dict(prior,source_sha256=candidate['source_sha256'],
-                                                    eligible_episodes=candidate['eligible_episodes'])
+                                                    eligible_episodes=candidate['eligible_episodes'],
+                                                    eligibility_profile=REPEAT_PROFILE if repeat_short else 'historical-distinct-fallback')
         after['campaign.json']=serialized(new_state)
         for side,values in (('before',before),('after',after)):
             for name,content in values.items():
@@ -239,12 +256,13 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--manifest',type=Path,required=True)
     p.add_argument('--run-root',type=Path,required=True)
-    p.add_argument('--profile',choices=(cadence.ABSOLUTE_PROFILE,),required=True)
+    p.add_argument('--profile',choices=(cadence.ABSOLUTE_PROFILE,cadence.BIDIRECTIONAL_PROFILE,EXISTING_PROFILE),required=True)
+    p.add_argument('--repeat-short-windows',action='store_true',help='audit additional exact short clips; existing-proof requires byte-identical labels and proof')
     p.add_argument('--id',action='append',help='repeat for specific incomplete smoke IDs; default all')
     args=p.parse_args();os.umask(0o077)
     with (args.run_root/'campaign.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        report=reanalyze(args.manifest,args.run_root,args.profile,args.id)
+        report=reanalyze(args.manifest,args.run_root,args.profile,args.id,repeat_short=args.repeat_short_windows)
     print(json.dumps(report,indent=2))
 
 

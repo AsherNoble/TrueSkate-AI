@@ -364,8 +364,9 @@ def run(args):
                 if not key or not remaining or not saved['eligible_episodes']:
                     state['recordings'][rid]='incomplete smoke; quality evidence only'
                 else:
-                    promoted=register(folder,entry,smoke=False,remaining=remaining,
-                        **({'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}))
+                    options={'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}
+                    if saved.get('eligibility_profile')=='repeat-short-v1':options['repeat_short_windows']=True
+                    promoted=register(folder,entry,smoke=False,remaining=remaining,**options)
                     state['recordings'][rid]=promoted['status']
                     if promoted['status']=='admitted':
                         progress[key]+=len(promoted['episodes'])
@@ -451,8 +452,9 @@ def run(args):
                         if not saved['eligible_episodes'] or not available:
                             state['recordings'][old['id']]='incomplete smoke; quality evidence only'
                             continue
-                        promoted=register(old_folder,old,smoke=False,remaining=available,
-                            **({'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}))
+                        options={'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}
+                        if saved.get('eligibility_profile')=='repeat-short-v1':options['repeat_short_windows']=True
+                        promoted=register(old_folder,old,smoke=False,remaining=available,**options)
                         state['recordings'][old['id']]=promoted['status']
                         if promoted['status']=='admitted':
                             progress[key]+=len(promoted['episodes'])
