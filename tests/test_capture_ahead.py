@@ -1,0 +1,115 @@
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+import time
+
+import pytest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+import run_timed_pico_capture_ahead as ahead
+import supervise_recursive_bulk as supervisor
+from collect_timed_pico_capture import file_hash,load,save
+from trueskate_ai.collection.skateboards import PARKS
+
+
+@pytest.fixture
+def setup(tmp_path,monkeypatch):
+    root=tmp_path/'runs';root.mkdir();control=tmp_path/'control';control.mkdir();receiver=tmp_path/'receiver';receiver.mkdir()
+    manifest=tmp_path/'manifest.json';rows=[dict(id=n,park=PARKS[0],skateboard=0) for n in ('r0','r1','r2')]
+    save(manifest,dict(recordings=rows,quotas=[dict(park=PARKS[0],skateboard=0,clips=2)]))
+    monkeypatch.setattr(ahead,'smoke_ready',lambda *a:{(PARKS[0],0):2})
+    monkeypatch.setattr(supervisor,'campaign_progress',lambda *a:dict(complete=True,clips=2))
+    worker_calls=[]
+    class Worker:
+        def __init__(self,cmd,**kwargs):
+            worker_calls.append(cmd)
+            token=cmd[cmd.index('--worker-token')+1]
+            save(control/'worker-status.json',dict(status='running',worker_token=token))
+        def poll(self):return None
+        def wait(self,timeout):return 0
+        def terminate(self):pytest.fail('offline worker should end cleanly in fixture')
+    monkeypatch.setattr(ahead.subprocess,'Popen',Worker)
+    args=SimpleNamespace(out=root,manifest=manifest,state_dir=control,receiver=[receiver],campaign_args=['--','--touch-anchors'],
+                         minutes=100,max_new_captures=2,max_invocations=10,nice=15)
+    return args,rows,worker_calls
+
+
+def ledger(args,*,recordings,pending=(),faults=None):
+    save(args.out/'campaign.json',dict(manifest_sha256=file_hash(args.manifest),recordings=recordings,
+          pending_exports=[dict(id=x,park=PARKS[0],skateboard=0,reserved_clips=1) for x in pending],capture_failures=faults or {}))
+
+
+def captured(args,rid):
+    folder=args.out/rid;folder.mkdir();save(folder/'capture.json',dict(status='captured'))
+    return folder
+
+
+def proof(folder):
+    save(folder/'labels.json',{});save(folder/'clock-evidence.json',dict(status='passed'))
+
+
+def test_capture_ahead_two_ordered_pending_then_offline_admission_at_attempt_cap(setup,monkeypatch):
+    args,rows,worker=setup;calls=[]
+    def execute(cmd,**kwargs):
+        calls.append(cmd)
+        assert '--receiver' not in cmd and cmd[cmd.index('--pending-exports')+1]=='2' and cmd[cmd.index('--max-captures')+1]=='1'
+        if len(calls)==1:
+            captured(args,'r0');ledger(args,recordings={'r0':'awaiting ordered independent admission'},pending=['r0'])
+        elif len(calls)==2:
+            assert not ahead.ready(args.out/'r0')  # actual overlap, first worker still processing
+            captured(args,'r1');ledger(args,recordings={'r0':'awaiting ordered independent admission','r1':'awaiting ordered independent admission'},pending=['r0','r1'])
+        else:
+            assert '--admission-only' in cmd
+            for rid in ('r0','r1'):
+                save(args.out/rid/'admission.json',dict(episodes=[[0,120]]))
+            ledger(args,recordings={'r0':'admitted','r1':'admitted'})
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(ahead.subprocess,'run',execute)
+    def wait(_):
+        for rid in ('r0','r1'):proof(args.out/rid)
+    monkeypatch.setattr(ahead.time,'sleep',wait)
+    result=ahead.supervise(args)
+    assert result['status']=='complete' and result['attempts']==2 and len(calls)==3
+    assert len(worker)==1 and '--offline-worker' in worker[0] and worker[0][worker[0].index('--nice')+1]=='15'
+    assert (args.state_dir/'STOP').exists()
+
+
+def test_capture_ahead_stops_after_first_physical_fault_without_new_attempt(setup,monkeypatch):
+    args,rows,worker=setup;calls=[]
+    def execute(cmd,**kwargs):
+        calls.append(cmd);captured(args,'r0')
+        ledger(args,recordings={'r0':'failed capture'},faults={'r0':{'proof':True}})
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(ahead.subprocess,'run',execute)
+    result=ahead.supervise(args)
+    assert result['status']=='blocked' and 'hardware fault' in result['reason'] and len(calls)==1
+
+
+def test_capture_ahead_no_progress_does_not_spin(setup,monkeypatch):
+    args,rows,worker=setup;calls=[]
+    monkeypatch.setattr(ahead.subprocess,'run',lambda cmd,**kwargs:calls.append(cmd) or SimpleNamespace(returncode=0))
+    result=ahead.supervise(args)
+    assert result['status']=='blocked' and 'no actual' in result['reason'] and len(calls)==1
+
+
+def test_offline_worker_only_publishes_named_completed_raw(setup,monkeypatch):
+    args,rows,_=setup
+    captured(args,'r0');(args.out/'r1').mkdir();captured(args,'unknown')
+    from xr2_timed_paths import export_game_labels
+    calls=[];niceness=[]
+    def publish(folder,receiver,max_time,max_xy,other):
+        calls.append(folder.name);proof(folder);(args.state_dir/'STOP').touch()
+        return {'status':'passed'}
+    monkeypatch.setattr(export_game_labels,'publish',publish)
+    monkeypatch.setattr(ahead.os,'nice',lambda n:niceness.append(n))
+    ahead.offline_worker(args.manifest,args.out,args.state_dir,args.receiver,time.time()+30,15,'new-token')
+    assert calls==['r0'] and niceness==[15] and ahead.ready(args.out/'r0')
+    assert not (args.out/'unknown'/'clock-evidence.json').exists() and not (args.out/'r1'/'clock-evidence.json').exists()
+
+
+def test_capture_ahead_refuses_unreconciled_partial_recorder_before_motion(setup,monkeypatch):
+    args,rows,worker=setup
+    (args.out/'r0').mkdir();save(args.out/'r0'/'start-intent.json',{})
+    monkeypatch.setattr(ahead.subprocess,'run',lambda *a,**kw:pytest.fail('ambiguous raw allowed a new physical run'))
+    with pytest.raises(RuntimeError,match='unreconciled partial'):
+        ahead.supervise(args)
