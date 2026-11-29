@@ -120,7 +120,12 @@ def child(args, log, deadline):
     left = deadline-time.time()
     if left<=0:
         raise TimeoutError('absolute handoff deadline expired')
-    env = dict(os.environ, PYTHONPATH=f'{ROOT}/src:{OPS}')
+    # The frozen worktree's code wins, but rig-local dependency directories
+    # (PyAV and selector packages) remain importable in every child stage.
+    paths = [str(ROOT/'src'),str(OPS)]
+    if os.environ.get('PYTHONPATH'):
+        paths.append(os.environ['PYTHONPATH'])
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(paths))
     with log.open('wb') as out, log.with_suffix('.stderr.log').open('wb') as err:
         result = subprocess.run([sys.executable,*map(str,args)],cwd=ROOT,env=env,
                                 stdout=out,stderr=err,timeout=left)

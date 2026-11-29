@@ -197,3 +197,16 @@ def test_unknown_launch_never_retried(tmp_path):
     with pytest.raises(RuntimeError,match='ambiguous launch'):
         handoff.run(a,client_factory=lambda:FakeJob(events),run_child=driver)
     assert events.count('start')==1 and events.count('train')==0
+
+def test_child_preserves_dependency_path_and_authoritative_cwd(tmp_path,monkeypatch):
+    import os
+    deps=tmp_path/'deps'
+    deps.mkdir()
+    (deps/'rig_only_module.py').write_text('value = "available"\n')
+    monkeypatch.setenv('PYTHONPATH',str(deps))
+    result=handoff.child(['-c','import os,json,rig_only_module; print(json.dumps(dict('
+        'cwd=os.getcwd(), path=os.environ["PYTHONPATH"], dep=rig_only_module.value)))'],
+        tmp_path/'child.json',time.time()+10)
+    assert Path(result['cwd'])==handoff.ROOT
+    assert result['path'].split(os.pathsep)==[str(handoff.ROOT/'src'),str(handoff.OPS),str(deps)]
+    assert result['dep']=='available'
