@@ -157,3 +157,56 @@ def test_single_offline_worker_publishes_then_packs_only_named_reserved_raw(setu
     ahead.offline_worker(args.manifest,args.out,args.state_dir,args.receiver,time.time()+60,15,'test',pack_pending=True)
     assert calls==[('publish','r0'),('pack','r0')]
     assert load(args.out/'campaign.json')['recordings']['r0']=='awaiting ordered independent admission'
+
+
+def test_deferred_native_snapshot_accepts_only_explicit_known_acquisition(setup,monkeypatch):
+    args,rows,_=setup;folder=args.out/'r0';folder.mkdir()
+    save(folder/'raw-acquisition.json',dict(status='stopped'))
+    import collect_timed_pico_capture as collector
+    monkeypatch.setattr(collector,'validate_raw_acquisition',lambda raw:load(raw/'raw-acquisition.json'),raising=False)
+    ledger(args,recordings={'r0':'awaiting ordered independent admission'},pending=['r0'])
+    with pytest.raises(ValueError,match='deferred raw'):
+        ahead.snapshot(args.manifest,args.out,rows)
+    snap=ahead.snapshot(args.manifest,args.out,rows,allow_deferred=True)
+    assert snap['folders']=={'r0'} and not snap['head_ready'] and snap['clips']==0
+
+
+def test_single_idle_predispatch_fault_requires_exact_recovery_and_retains_cap(setup,monkeypatch):
+    args,rows,worker=setup;calls=[]
+    def execute(cmd,**kwargs):
+        calls.append(cmd)
+        rid=f'r{len(calls)-1}';folder=args.out/rid;folder.mkdir()
+        events=folder/'events.jsonl';events.write_text('{"event":"stopped"}\n')
+        recovery=folder/'retry-recovery';recovery.mkdir()
+        proof_path=recovery/'proof.json';save(proof_path,dict(status='clean-failed-capture',recording_uuid=None,events_sha256=file_hash(events)))
+        current=load(args.out/'campaign.json') if (args.out/'campaign.json').exists() else dict(recordings={},capture_failures={})
+        current['recordings'][rid]='failed capture; recovered clean; permanently withheld'
+        current['capture_failures'][rid]=dict(proof_sha256=file_hash(proof_path))
+        current.update(manifest_sha256=file_hash(args.manifest),pending_exports=[],retry_clean_faults=2)
+        save(args.out/'campaign.json',current)
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(ahead.subprocess,'run',execute)
+    result=ahead.supervise(args)
+    assert len(calls)==2 and result['reason']=='consecutive hardware fault cap'
+
+
+def test_worker_prioritizes_deferred_native_before_label_and_pack(setup,monkeypatch):
+    import types,sys
+    import collect_timed_pico_capture as collector
+    from xr2_timed_paths import export_game_labels
+    args,rows,_=setup
+    folder=args.out/'r0';folder.mkdir();save(folder/'raw-acquisition.json',dict(recording_uuid='known',status='raw-acquired'))
+    save(folder/'plan.json',dict(trajectory_version='timed-vertices-midpoint-nearest-v2'))
+    ledger(args,recordings={'r0':'awaiting ordered independent admission'},pending=['r0'])
+    monkeypatch.setattr(collector,'validate_raw_acquisition',lambda f:load(f/'raw-acquisition.json'),raising=False)
+    monkeypatch.setattr(ahead.os,'nice',lambda *_:None)
+    calls=[]
+    def finalize(raw,config):
+        calls.append('native');save(raw/'capture.json',dict(status='captured'));return dict(status='captured')
+    monkeypatch.setitem(sys.modules,'finalize_deferred_native',types.SimpleNamespace(finalize=finalize))
+    def publish(raw,*_):
+        calls.append('label');proof(raw);(args.state_dir/'STOP').touch();return dict(status='passed')
+    monkeypatch.setattr(export_game_labels,'publish',publish)
+    ahead.offline_worker(args.manifest,args.out,args.state_dir,args.receiver,time.time()+60,15,'test',native_config={'rsd':['a','b']})
+    assert calls==['native','label']
+    assert load(args.out/'campaign.json')['recordings']['r0']=='awaiting ordered independent admission'

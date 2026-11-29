@@ -107,8 +107,12 @@ def smoke_material(folder,entry,admission,*,expected_step=timed.STEP_US):
         evidence=[selection[kind]['selected'],selection[kind]['gameplay'],selection[kind+'_retained']]
         evidence += [row['location'] for row in list(evidence) if 'location' in row]
         names.update(row['path'] for row in evidence)
-    if load(folder/'cleanup.json')['remaining_uuids']:
-        raise ValueError('prior pilot recorder cleanup not proven')
+    from campaign_deferred_cleanup import verify_capture_cleanup
+    finalized=verify_capture_cleanup(folder)
+    if (folder/'raw-acquisition.json').is_file():
+        names.update(('raw-acquisition.json','native-finalization.json'))
+        names.update(finalized['evidence'])
+        names.update(load(folder/'raw-acquisition.json')['raw_sha256'])
     bundle=load(folder/'admitted-bundle'/'bundle.json')
     if any('skateboard' in row for row in bundle['recordings']):names.add('admitted-bundle/skateboards.json')
     record,=bundle['recordings']

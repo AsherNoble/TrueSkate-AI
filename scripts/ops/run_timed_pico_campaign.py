@@ -212,8 +212,10 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
         if load(out/f'clock-{stage}.json')['summary']['status']!='passed':
             raise ValueError('missing successful board clock probe')
     proof = load(out/'export.json')
-    if proof['sha256'] != file_hash(out/'native.mp4') or load(out/'cleanup.json').get('remaining_uuids'):
+    if not (out/'raw-acquisition.json').is_file() and proof['sha256'] != file_hash(out/'native.mp4'):
         raise ValueError('native export or exact cleanup is unverified')
+    from campaign_deferred_cleanup import verify_capture_cleanup
+    verify_capture_cleanup(out)
     receipts_hash = file_hash(out/'receipts.json')
     clock_hash = file_hash(out/'clock-evidence.json')
     labels = load(out/'labels.json')
@@ -313,8 +315,10 @@ def smoke_source_binding(folder):
     export=load(folder/'export.json')
     if (uuid.UUID(export['uuid'])!=uuid.UUID(load(folder/'recording.json')['uuid']) or
             export['bytes']!=(folder/'native.mp4').stat().st_size or
-            export['sha256']!=file_hash(folder/'native.mp4') or load(folder/'cleanup.json')['remaining_uuids']):
+            not (folder/'raw-acquisition.json').is_file() and export['sha256']!=file_hash(folder/'native.mp4')):
         raise ValueError('initial failed smoke has unverified recording export or cleanup')
+    from campaign_deferred_cleanup import verify_capture_cleanup
+    verify_capture_cleanup(folder)
     for stage in ('preflight','postflight'):
         if load(folder/f'clock-{stage}.json')['summary']['status']!='passed':
             raise ValueError('initial failed smoke lacks successful disarmed clock probes')
@@ -323,6 +327,7 @@ def smoke_source_binding(folder):
             clock['receipts_sha256']!=file_hash(folder/'receipts.json')):
         raise ValueError('initial failed smoke timing report differs from source')
     files=['capture.json','export.json','cleanup.json','recording.json','clock-evidence.json','receipts.json']
+    if (folder/'raw-acquisition.json').exists():files.extend(('raw-acquisition.json','native-finalization.json'))
     if clock['status']=='passed':
         files.append('labels.json')
     elif (folder/'labels.json').exists():
@@ -340,6 +345,21 @@ def row_cadence(args, entry):
         return cadence_options(options)
     return cadence_options(args)
 
+
+
+def physical_completion(folder,*,allow_deferred=False):
+    """Only an independently completed capture or exact durable stopped raw."""
+    capture=folder/'capture.json'
+    if capture.is_file():
+        if load(capture).get('status')!='captured':raise ValueError('incomplete physical capture receipt')
+        return 'captured'
+    acquisition=folder/'raw-acquisition.json'
+    if acquisition.is_file():
+        if not allow_deferred:raise ValueError('deferred raw needs its explicit bounded native export route')
+        from collect_timed_pico_capture import validate_raw_acquisition
+        validate_raw_acquisition(folder)
+        return 'deferred'
+    return None
 
 
 FINAL_NON_ADMITTED={'no admitted episodes','withheld independent timing evidence',
@@ -522,6 +542,9 @@ def run(args):
     if pending_limit and (receivers or not quota_targets):
         raise ValueError('capture-ahead needs explicit quotas and external, not rig-local, export')
     pending=[]
+    deferred_native=bool(getattr(args,'defer_native_export',False))
+    if deferred_native and (pending_limit!=2 or not smoke_passed or not quota_targets):
+        raise ValueError('deferred native export requires exactly two bounded post-smoke external reservations')
     worker_pack=bool(getattr(args,'pending_worker_pack',False))
     if worker_pack and (pending_limit!=2 or not smoke_passed or not quota_targets):
         raise ValueError('worker pack requires bounded post-smoke external pending route')
@@ -540,7 +563,7 @@ def run(args):
             rid=saved['id'];entry=rows[row_order[rid]];key=(entry['park'],entry['skateboard'])
             if ((saved['park'],saved['skateboard'])!=key or type(saved['reserved_clips']) is not int
                     or not 1<=saved['reserved_clips']<=recording_clip_cap(state,entry)
-                    or load(args.out/rid/'capture.json')['status']!='captured'
+                    or physical_completion(args.out/rid,allow_deferred=deferred_native) is None
                     or state['recordings'].get(rid)!='awaiting ordered independent admission'):
                 raise ValueError('saved cross-cell pending reservation is not a completed named raw capture')
             unseen[rid]=saved
@@ -770,10 +793,18 @@ def run(args):
                 state['quota_progress'] = [dict(park=p,skateboard=b,clips=n) for (p,b),n in progress.items()]
             save(ledger,state)
             return True
-        if (folder/'capture.json').is_file():
+        completed_raw=physical_completion(folder,allow_deferred=deferred_native) if folder.exists() else None
+        if completed_raw=='captured':
             if not admit_capture():
                 if smoke or key:
                     return
+            continue
+        if completed_raw=='deferred':
+            # It is a known stopped physical acquisition, NOT an admitted
+            # native movie. The external worker owns fetch/decode/cleanup.
+            consecutive_faults=0
+            last_capture=folder
+            reserve_pending()
             continue
         def recover_clean_fault():
             nonlocal consecutive_faults,last_capture
@@ -857,11 +888,20 @@ def run(args):
                     raise ValueError('connection-only retry source or archived evidence changed')
                 # Network failure happened before all motion. Re-establish
                 # the exact deterministic full park and board selection.
-            elif last_capture is not None:
+            elif last_capture is not None and ((last_capture/'capture.json').is_file() or deferred_native):
                 command.extend(('--previous-selection',str(last_capture)))
         elif entry.get('deck'):
             command.extend(('--deck',entry['deck'],'--deck-reference',entry['deck_reference']))
         if args.rsd: command.extend(('--rsd',*args.rsd))
+        if deferred_native:
+            if not prior:raise ValueError('deferred native route requires qualified stock cadence')
+            outstanding=[]
+            for saved in [*pending,*unseen.values()]:
+                raw=args.out/saved['id']
+                if physical_completion(raw,allow_deferred=True)=='deferred':outstanding.append(raw)
+            if len(outstanding)>1:return
+            command.append('--defer-native-export')
+            if outstanding:command.extend(('--previous-raw-acquisition',str(outstanding[0])))
         if getattr(args,'native_codec',None):command.extend(('--native-codec',args.native_codec))
         if args.touch_anchors: command.append('--touch-anchors')
         if args.frame_witnesses: command.append('--frame-witnesses')
@@ -892,7 +932,11 @@ def run(args):
         save(ledger,state)
         # Optional autonomous export uses exactly the ordinary independent
         # timing exporter. It never substitutes an expectation for a receipt.
-        if receivers or pending_limit:
+        if deferred_native and physical_completion(folder,allow_deferred=True)=='deferred':
+            consecutive_faults=0
+            last_capture=folder
+            reserve_pending()
+        elif receivers or pending_limit:
             if not admit_capture():
                 return
         elif smoke or key:
@@ -913,6 +957,7 @@ def main():
     p.add_argument('--pending-exports',type=int,choices=range(1,5),default=0,metavar='1..4',
                    help='after admitted smoke, reserve bounded same-condition captures for an external CPU worker; never count pending clips')
     p.add_argument('--plan-preflight-cache',type=Path,help='exact local source preflight memo; actual dispatch still independently checks plan')
+    p.add_argument('--defer-native-export',action='store_true',help='bounded external worker owns exact stopped native attachment retrieval and cleanup')
     p.add_argument('--pending-worker-pack',action='store_true',help='wait for exact ordinary registration from the bounded offline worker')
     p.add_argument('--pending-cross-cell',action='store_true',help='with two external export reservations, allow one later cell only when earlier residual is fully reserved')
     p.add_argument('--prior-pilot-smoke',type=Path,nargs=2,metavar=('PILOT_MANIFEST','PILOT_ROOT'),

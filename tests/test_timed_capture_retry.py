@@ -512,3 +512,37 @@ def test_worker_pack_does_not_queue_historical_finalized_positive_empty(tmp_path
     state=capture.load(out/'campaign.json')
     assert checked==['old-empty'] and state['quota_progress'][0]['clips']==3
     assert state['recordings']=={'old-empty':'no admitted episodes','genuine':'admitted'} and state['pending_exports']==[]
+
+
+def test_deferred_native_reserves_known_raw_and_passes_only_one_previous_attachment(tmp_path,monkeypatch):
+    import qualify_composite_pilot_smoke as composite
+    out=tmp_path/'campaign';out.mkdir();manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=0,clips=3),dict(park=PARK,skateboard=1,clips=3),dict(park=PARK,skateboard=2,clips=3)]))
+    rows=[dict(id=f'r{i}',park=PARK,skateboard=i,plan='plan.json',park_reference='park.png') for i in range(3)]
+    capture.save(out/'campaign.json',dict(manifest_sha256=capture.file_hash(manifest),recordings={},
+        composite_smoke=dict(clips=0,recordings=[])))
+    monkeypatch.setattr(composite,'validate_composite',lambda *a,**kw:None)
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:Path('qualified'))
+    monkeypatch.setattr(campaign,'capture_plan',lambda *a,**kw:None)
+    monkeypatch.setattr(capture,'validate_raw_acquisition',lambda folder:capture.load(folder/'raw-acquisition.json'),raising=False)
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    monkeypatch.setattr(campaign,'register',lambda *a,**kw:pytest.fail('native pending is not an admission'))
+    attempts=[]
+    def execute(cmd,check):
+        folder=Path(cmd[cmd.index('--out')+1]);folder.mkdir()
+        capture.save(folder/'raw-acquisition.json',dict(uuid=folder.name,status='stopped'))
+        attempts.append(cmd)
+    monkeypatch.setattr(campaign.subprocess,'run',execute)
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=1,admission_only=False,
+        pending_exports=2,pending_cross_cell=True,defer_native_export=True,receiver=None,
+        phone_ip='phone',port='serial',tunnel_python='device-python',selector_profile='profile',
+        selector_qualification='report',selector_state='state',rig_owner='owner',rsd=None,touch_anchors=True,
+        frame_witnesses=False,marker_helper='helper',runner=None,cleanup_python=None,attachment_directory='Attachments')
+    campaign.run(args);campaign.run(args);campaign.run(args)
+    assert len(attempts)==2 and '--defer-native-export' in attempts[0]
+    assert '--previous-raw-acquisition' not in attempts[0]
+    assert Path(attempts[1][attempts[1].index('--previous-raw-acquisition')+1])==out/'r0'
+    pending=capture.load(out/'campaign.json')['pending_exports']
+    assert [r['id'] for r in pending]==['r0','r1']
+    assert not (out/'r2').exists()

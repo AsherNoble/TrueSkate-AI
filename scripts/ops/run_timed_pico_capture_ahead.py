@@ -24,7 +24,7 @@ from build_recursive_pico_campaign import targets
 HERE=Path(__file__).resolve().parent
 SCHEMA='timed-pico-capture-ahead-v1'
 FINAL={'admitted','withheld independent timing evidence','no admitted episodes','incomplete smoke; quality evidence only'}
-CONTROLLED={'--manifest','--out','--receiver','--minutes','--max-captures','--pending-exports','--admission-only','--pending-worker-pack'}
+CONTROLLED={'--manifest','--out','--receiver','--minutes','--max-captures','--pending-exports','--admission-only','--pending-worker-pack','--defer-native-export'}
 
 
 def rows_for(manifest):
@@ -47,7 +47,7 @@ def ready(folder,require_pack=False):
     raise ValueError('unknown independent clock proof status')
 
 
-def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,poll=.8,pack_pending=False):
+def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,poll=.8,pack_pending=False,native_config=None):
     from xr2_timed_paths.export_game_labels import publish
     os.nice(nice_level)
     cap=os.environ.get('TRUESKATE_CAPTURE_AHEAD_WORKER_THREADS')
@@ -65,11 +65,29 @@ def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,pol
             while time.time()<deadline and not (control/'STOP').exists() and not (root/'PAUSE').exists():
                 if file_hash(manifest)!=identity:raise ValueError('worker manifest changed')
                 chosen=None
-                ledger=load(root/'campaign.json') if pack_pending and (root/'campaign.json').exists() else {}
-                if pack_pending and ledger and ledger['manifest_sha256']!=identity:
+                ledger=load(root/'campaign.json') if (pack_pending or native_config) and (root/'campaign.json').exists() else {}
+                if (pack_pending or native_config) and ledger and ledger['manifest_sha256']!=identity:
                     raise ValueError('worker packing ledger manifest changed')
                 reservations={r['id']:r for r in ledger.get('pending_exports',[])}
-                for row in rows:
+                if native_config:
+                    # Acquisition fetch/decode/cleanup always takes priority
+                    # over labels/packing once a known stopped UUID is queued.
+                    from run_timed_pico_campaign import physical_completion
+                    acquisitions=[]
+                    for row in rows:
+                        rid=row['id'];folder=root/rid
+                        if rid in reservations and physical_completion(folder,allow_deferred=True)=='deferred':
+                            receipt=load(folder/'raw-acquisition.json')
+                            acquisitions.append((rid,folder,row,receipt))
+                    if acquisitions:
+                        if len(acquisitions)>2:raise ValueError('too many known deferred native acquisitions')
+                        ids={r[3]['recording_uuid'] for r in acquisitions}
+                        # Physical predecessor order can differ from manifest
+                        # order when an earlier quota needs a later replay.
+                        first=[r for r in acquisitions if (r[3].get('previous_raw') or {}).get('recording_uuid') not in ids]
+                        if len(first)!=1:raise ValueError('deferred native predecessor chain is ambiguous')
+                        rid,folder,row,_=first[0];chosen=(rid,folder,row,'native')
+                for row in rows if chosen is None else ():
                     rid=row['id'];folder=root/rid;cap=folder/'capture.json'
                     if not cap.is_file():continue
                     if load(cap).get('status')!='captured':raise ValueError('worker saw non-completed capture receipt')
@@ -84,6 +102,15 @@ def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,pol
                     time.sleep(poll);continue
                 rid,folder,row,action=chosen
                 status['active_id']=rid;status['active_action']=action;save(state_path,status)
+                if action=='native':
+                    before=file_hash(folder/'raw-acquisition.json')
+                    from finalize_deferred_native import finalize
+                    result=finalize(folder,native_config)
+                    if (file_hash(folder/'raw-acquisition.json')!=before or result.get('status')!='captured'
+                            or load(folder/'capture.json').get('status')!='captured'):
+                        raise ValueError('exact deferred native export did not finalize completed raw')
+                    status['processed'][rid]='captured';status.pop('active_id',None);status.pop('active_action',None)
+                    save(state_path,status);continue
                 before=file_hash(folder/'capture.json')
                 if action=='publish':
                     from run_timed_pico_campaign import matching_receivers
@@ -100,7 +127,7 @@ def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,pol
             status.update(status='fault',reason=str(exc));save(state_path,status);raise
 
 
-def snapshot(manifest,root,rows,require_pack=False):
+def snapshot(manifest,root,rows,require_pack=False,allow_deferred=False):
     path=root/'campaign.json'
     state=load(path) if path.exists() else dict(recordings={})
     if path.exists() and state['manifest_sha256']!=file_hash(manifest):raise ValueError('campaign manifest changed')
@@ -109,11 +136,13 @@ def snapshot(manifest,root,rows,require_pack=False):
     pending=state.get('pending_exports',[])
     if len(pending)>2 or len({r['id'] for r in pending})!=len(pending) or not {r['id'] for r in pending}<=ids:
         raise ValueError('pending capture reservation differs from bounded manifest')
+    from run_timed_pico_campaign import physical_completion
     for row in pending:
-        cap=root/row['id']/'capture.json'
-        if not cap.is_file() or load(cap).get('status')!='captured':raise ValueError('pending reservation has no complete physical capture')
+        if physical_completion(root/row['id'],allow_deferred=allow_deferred) is None:
+            raise ValueError('pending reservation has no complete physical capture/acquisition')
     folders={rid for rid in ids if (root/rid).exists()}
-    unresolved=[rid for rid in folders if not (root/rid/'capture.json').is_file() and rid not in state.get('capture_failures',{})]
+    unresolved=[rid for rid in folders if physical_completion(root/rid,allow_deferred=allow_deferred) is None
+                and rid not in state.get('capture_failures',{})]
     if unresolved:raise RuntimeError('unreconciled partial physical capture; no capture-ahead: '+','.join(sorted(unresolved)))
     admitted={rid for rid,value in state['recordings'].items() if value=='admitted'}
     clips=sum(len(load(root/rid/'admission.json')['episodes']) for rid in admitted)
@@ -129,6 +158,48 @@ def forward_args(values):
     if any(value.split('=',1)[0] in CONTROLLED for value in values):
         raise ValueError('capture-ahead wrapper owns manifest, root, receiver, deadline, reservation and attempt caps')
     return values
+
+
+def native_options(forward):
+    parser=argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--phone-ip',required=True);parser.add_argument('--tunnel-python',required=True)
+    parser.add_argument('--rig-owner',required=True)
+    parser.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'),required=True)
+    parser.add_argument('--cleanup-python');parser.add_argument('--rsd',nargs=2,required=True)
+    args,_=parser.parse_known_args(forward)
+    return {k:v for k,v in vars(args).items() if v is not None}
+
+
+def independently_recovered_predispatch(root,state,ids):
+    from collect_timed_pico_capture import file_hash
+    for rid in ids:
+        folder=root/rid;path=folder/'retry-recovery'/'proof.json'
+        if not path.is_file() or file_hash(path)!=state['capture_failures'][rid]['proof_sha256']:
+            return False
+        proof=load(path);events=folder/'events.jsonl'
+        if (proof.get('status')!='clean-failed-capture'
+                or any((folder/name).exists() for name in ('receipts.json','raw-acquisition.json','capture.json'))
+                or not events.is_file() or file_hash(events)!=proof.get('events_sha256')
+                or any(json.loads(line).get('event')=='player-started' for line in events.read_text().splitlines() if line.strip())):
+            return False
+        if proof.get('recording_uuid') is not None:
+            cleanup=folder/'cleanup.json'
+            if not cleanup.is_file() or load(cleanup)['remaining_uuids']:return False
+        elif any((folder/name).exists() for name in ('start-intent.json','recording.json')):
+            return False
+    return bool(ids)
+
+
+def consecutive_fault_cap(root,rows,state):
+    cap=state.get('retry_clean_faults')
+    if not cap:return False
+    old=set(state.get('physical_epoch',{}).get('descriptor',{}).get('prior_failure_sha256',{}))
+    count=0
+    for row in rows:
+        rid=row['id']
+        if rid in state.get('capture_failures',{}) and rid not in old:count+=1
+        elif (root/rid/'capture.json').is_file():count=0
+    return count>=cap
 
 
 def smoke_ready(manifest,root,forward):
@@ -181,6 +252,9 @@ def supervise(args):
     worker_threads=getattr(args,'worker_threads',None)
     if worker_threads is not None:config['worker_threads']=worker_threads
     worker_pack=bool(getattr(args,'worker_pack',False))
+    native=bool(getattr(args,'defer_native_export',False))
+    native_config=native_options(forward) if native else None
+    if native:config['defer_native_export']=True
     if worker_pack:
         config['worker_pack']=True
         # Repair only proven historical finalized empty rows before the
@@ -211,6 +285,11 @@ def supervise(args):
                 '--out',str(root),'--state-dir',str(control),'--deadline-epoch-s',str(deadline),'--nice',str(args.nice),'--worker-token',token]
     for p in receivers:worker_cmd.extend(('--receiver',str(p)))
     if worker_pack:worker_cmd.append('--worker-pack')
+    if native:
+        config_path=control/'native-export-config.json'
+        if config_path.is_file() and load(config_path)!=native_config:raise ValueError('deferred native worker config changed')
+        if not config_path.exists():save(config_path,native_config)
+        worker_cmd.extend(('--native-export-config',str(config_path)))
     env=None
     if worker_threads is not None:
         env=dict(os.environ)
@@ -233,7 +312,7 @@ def supervise(args):
             while True:
                 if (root/'PAUSE').exists() or time.time()>=deadline:return stop('deadline or operator pause')
                 worker_alive(worker,control)
-                before=snapshot(manifest,root,rows,require_pack=worker_pack)
+                before=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native)
                 if before['clips']==sum(expected.values()):
                     exact=campaign_progress(manifest,root,expected)
                     if not exact['complete']:raise ValueError('campaign quota does not reproduce')
@@ -251,20 +330,28 @@ def supervise(args):
                 if minutes<=0:return stop('deadline')
                 command=[sys.executable,str(HERE/'run_timed_pico_campaign.py'),'--manifest',str(manifest),
                     '--out',str(root),'--pending-exports','2','--max-captures','1','--minutes',str(minutes),*forward]
+                if native:command.append('--defer-native-export')
                 if worker_pack:command.append('--pending-worker-pack')
                 if remaining<=0:command.append('--admission-only')
                 serial=len(state['invocations'])+1
+                worker_busy=bool(load(control/'worker-status.json').get('active_id') or
+                                 any(r['id'] not in before['ready'] for r in before['pending']))
                 invocation=dict(status='running',number=serial,before_clips=before['clips'],started_epoch_s=time.time())
                 state['invocations'].append(invocation);save(state_path,state)
                 with (control/f'campaign-{serial:04d}.log').open('xb') as campaign_log:
                     code=subprocess.run(command,stdin=subprocess.DEVNULL,stdout=campaign_log,stderr=subprocess.STDOUT).returncode
-                after=snapshot(manifest,root,rows,require_pack=worker_pack)
+                after=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native)
                 new=set(after['folders'])-set(before['folders'])
                 state['attempts']+=len(new)
                 invocation.update(status='returned',returncode=code,new_capture_ids=sorted(new),after_clips=after['clips'])
                 save(state_path,state);first=False
                 if code:return stop(f'physical campaign callback failed ({code})',blocked=True)
-                if after['faults']-before['faults']:return stop('new hardware fault during concurrent offline export',blocked=True)
+                new_faults=after['faults']-before['faults']
+                if new_faults:
+                    if worker_busy or not independently_recovered_predispatch(root,after['state'],new_faults):
+                        return stop('new hardware fault during concurrent offline export or dispatch',blocked=True)
+                    if consecutive_fault_cap(root,rows,after['state']):
+                        return stop('consecutive hardware fault cap',blocked=True)
                 if len(new)>1 or state['attempts']>args.max_new_captures:raise ValueError('physical attempt cap exceeded')
                 if after['clips']<before['clips']:raise ValueError('admitted quota progress regressed')
                 advanced=bool(new or after['clips']>before['clips'] or after['finalized']-before['finalized'])
@@ -292,6 +379,8 @@ def main():
     p.add_argument('--max-new-captures',type=int,default=1)
     p.add_argument('--max-invocations',type=int)
     p.add_argument('--nice',type=int,default=15)
+    p.add_argument('--defer-native-export',action='store_true',help='single worker fetch/decode exact stopped prior attachment while next physical runs')
+    p.add_argument('--native-export-config',type=Path,help=argparse.SUPPRESS)
     p.add_argument('--worker-pack',action='store_true',help='single offline worker also performs ordinary exact reserved registration/packing')
     p.add_argument('--worker-threads',type=int,choices=(1,2,3,4),help='explicit bounded background decoder/BLAS/OpenCV threads; physical runner unchanged')
     p.add_argument('--offline-worker',action='store_true',help=argparse.SUPPRESS)
@@ -303,7 +392,8 @@ def main():
     if not 1<=a.nice<=19:p.error('offline worker needs positive low priority')
     if a.offline_worker:
         if not a.deadline_epoch_s or not a.worker_token:p.error('offline worker requires absolute deadline and fresh token')
-        offline_worker(a.manifest.resolve(),a.out.resolve(),a.state_dir.resolve(),[x.resolve() for x in a.receiver],a.deadline_epoch_s,a.nice,a.worker_token,pack_pending=a.worker_pack)
+        offline_worker(a.manifest.resolve(),a.out.resolve(),a.state_dir.resolve(),[x.resolve() for x in a.receiver],a.deadline_epoch_s,a.nice,a.worker_token,pack_pending=a.worker_pack,
+                       native_config=load(a.native_export_config) if a.native_export_config else None)
         return
     if not 0<a.minutes<=1440 or not 1<=a.max_new_captures<=10000:p.error('expected finite deadline and capture cap')
     a.max_invocations=a.max_invocations or a.max_new_captures*3+5

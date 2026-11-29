@@ -48,6 +48,9 @@ def registered(folder, entry, plan):
             or admission.get("status") != "admitted" or admission.get("id") != entry["id"]
             or read(folder / "plan.json") != expected_plan):
         raise ValueError(f"registration or source plan differs for {entry['id']}")
+    if (folder/'raw-acquisition.json').is_file():
+        from campaign_deferred_cleanup import verify_capture_cleanup
+        verify_capture_cleanup(folder)
     labels = verify_export(folder)
     saved = folder / "admitted-bundle"
     hashes = {}
