@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-29 — Fixed-coordinate selectors (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** replaced OCR/template navigation with manually calibrated fixed XR2 taps, swipes and waits; exercised all six boards and four visible parks.
+- **Result** 10/10 initial transitions manually confirmed, with gameplay retained. Workshop still absent; 13 transition cases and one combined check depend on it.
+- **Decision** run the remaining 68 accessible cases and three combined checks on the rig within the two-hour window. The prior 59 visual-selector passes do not qualify this version. Collection stays paused.
+
 ## 2026-11-29 — Selector qualification shortened and detached (M1-RECURSIVE-PILOT-20261129)
 
 - **Ran** tested all 36 active skateboard pairs once, then 14 repeat cases; renewed the developer connection between bounded sessions.
@@ -179,8 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Result** — Plan-07 landed once on XR1/ESP32. Epoch 46 regenerated all six WDA requests of landed human 023 exactly. Two Model 2 checkpoints can represent that path exactly. On XR2, Model 1 recovered median flick span of 77% and plan-08 failed three reviewed episodes.
 - **Decision** — Propose three XR1 WDA controls interleaved with three unchanged 023 attempts. If 023 repeats, learn when to select it. Diagnose the Pico policy and stopped data campaign independently. [Pipeline plan](experiments/PIPELINE-READINESS-20261124.md)
 
-## 2026-11-19 — XR2 recording cleanup verified with exact-file removal
-
-- **Ran:** recovered and hashed four old recordings, reset XR2 testmanagerd, added an exact-UUID file-service fallback for exported recordings.
-- **Result:** XCTest returned success while leaving the new file. The fallback removed it. Two gesture-free captures, 5.2 and 1.2 seconds, were exported and each verified zero attachments after cleanup.
-- **Decision:** use the isolated release with the cleanup fix for a bounded Pico smoke after reconnection. Full-length frame admission remains to be verified.
