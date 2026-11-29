@@ -191,3 +191,24 @@ def test_board_profiles_constrain_human_and_procedural_training(profile, layouts
     human['finger'] = 1 - human['finger']
     with pytest.raises(ValueError, match='unverified'):
         verify_plan(plan)
+
+
+def test_reviewed_only_missing_varied_test_parent_uses_explicit_routine_fallback():
+    rows = [r for r in parents() if r['source_class'] == 'kickflip_routine']
+    for row in rows:
+        row['split'] = 'test'
+        row['roles'] = ['index', 'middle']
+        row['role_details'] = [dict(role_source='manual', geometry_status='as_proposed') for _ in range(2)]
+    with pytest.raises(ValueError, match='no varied human parents'):
+        sched.make_schedule(7, 'test', rows, human_percent=50, reviewed_only=True)
+    plan = sched.make_schedule(7, 'test', rows, human_percent=50, reviewed_only=True,
+                               contact_profile='two-active', allow_reviewed_routine_fallback=True)
+    human = [s for s in plan['sequences'] if s['origin'] == 'human-derived']
+    assert len(human) == 5
+    assert all(s['split'] == 'test' and s['source_class'] == 'kickflip_routine' for s in human)
+    assert sorted(s['source_outcome'] for s in human) == ['failed'] + ['nominal-success']*4
+    assert plan['human_mix_fallback'] == 'no-reviewed-varied-parent-in-split'
+    assert plan['five_seed_human_mix'] == {'varied':0.,'failed':.20,'nominal-success':.80}
+    assert all(g['role'] in ('index','middle') for g in plan['gestures'] if g['role_source'] == 'manual')
+    with pytest.raises(ValueError, match='reviewed-only'):
+        sched.make_schedule(7, 'test', rows, allow_reviewed_routine_fallback=True)

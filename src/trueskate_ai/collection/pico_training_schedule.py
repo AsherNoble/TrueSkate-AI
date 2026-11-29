@@ -309,7 +309,8 @@ def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections, contac
     raise ValueError(f'unable to construct {kind}/{config} after preflight: {dict(rejections)}')
 
 
-def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False, contact_profile='all'):
+def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False, contact_profile='all',
+                  allow_reviewed_routine_fallback=False):
     if split not in ('train','validation','test') or any(p['split'] != split for p in parents):
         raise ValueError('parent split mismatch')
     if human_percent not in (20, 50):
@@ -318,6 +319,10 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
         raise ValueError('unknown contact profile')
     if reviewed_only:
         parents = reviewed_parents(parents)
+    fallback = (allow_reviewed_routine_fallback and reviewed_only and human_percent == 50
+                and not any(p.get('source_class') == 'varied_play' for p in parents))
+    if allow_reviewed_routine_fallback and not (reviewed_only and human_percent == 50):
+        raise ValueError('routine fallback requires the reviewed-only 50:50 schedule')
     weights = CONTACT_PROFILES[contact_profile]
     rng = random.Random(f'pico-training-v2/{split}/{seed}')
     traces = calibration()
@@ -344,6 +349,12 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
                     ('human-derived', 'varied', 2500)],
                  [('procedural', layout, 2000) for layout in layouts[2:]]
                  + [('human-derived', routines[1], 5000), ('human-derived', 'varied', 3000)]]
+        if fallback:
+            # Do not assign unreviewed roles or borrow from another split when a
+            # held-out split has no reviewed varied-play parent. Fill its short
+            # slots with complete, reviewed successful routines instead.
+            banks = [[(kind, 'nominal-success' if kind == 'human-derived' and config == 'varied'
+                       else config, width) for kind, config, width in bank] for bank in banks]
         rng.shuffle(banks)
         outcomes = [config for bank in banks for kind, config, _ in bank if kind == 'human-derived']
     for recipes, (left, right) in zip(banks, TRAINING_INTERVALS):
@@ -369,7 +380,10 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
         random_family_weights=FAMILIES, random_layout_weights=weights, human_variant_weights=VARIANT_MIX,
         **({'reviewed_only': True} if reviewed_only else {}),
         **({'contact_profile': contact_profile} if contact_profile != 'all' else {}),
-        requested_human_slots=outcomes, five_seed_human_mix={'varied':.60,'failed':.20,'nominal-success':.20},
+        requested_human_slots=outcomes,
+        five_seed_human_mix=({'varied':0.,'failed':.20,'nominal-success':.80} if fallback
+                             else {'varied':.60,'failed':.20,'nominal-success':.20}),
+        **({'human_mix_fallback': 'no-reviewed-varied-parent-in-split'} if fallback else {}),
         realized_human_sources=[dict(source=s['source_id'],source_class=s['source_class'],outcome=s['source_outcome'],
             source_group=s.get('source_episode_id'),original_indices=s['source_gesture_indices'])
             for s in sequences if s['origin']=='human-derived'],
