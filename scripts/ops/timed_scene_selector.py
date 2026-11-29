@@ -16,7 +16,7 @@ from collect_timed_pico_capture import save, board_port
 from bench_pico_disarmed_link import run as check_board
 from record_pico_kickflips import GAME, http
 from xr2_touch_timeline.capture_utils import wda_session_id
-from trueskate_ai.collection.skateboards import PARKS, SLOTS, validate_slot
+from trueskate_ai.collection.skateboards import PARKS, SLOTS, ALL_SLOTS, validate_slot
 
 LEASE = Path('/Users/training-server/trueskate-ai-runtime/tmp/RIG-BUSY-curved-recording')
 INTEGRATION_CASES = ((('park','skateboard'), PARKS[1], 2), (('skateboard','park'), PARKS[2], 4),
@@ -42,16 +42,21 @@ def selector_gameplay(path, rows, nav_reference):
 def park_scenery(image, reference):
     a,b=(cv2.resize(cv2.imread(str(p),cv2.IMREAD_GRAYSCALE),(WIDTH,HEIGHT)) for p in (image,reference))
     # Use scenery above the board and below the toolbar, including both sides.
-    regions = [(a[y:y+72,x:x+90], b[y:y+72,x:x+90])
-               for y in (90,162,234) for x in (55,145,235,325)]
-    strongest = sorted(regions, key=lambda pair: pair[1].std(), reverse=True)[:4]
-    for live,known in strongest:
-        if min(live.std(),known.std())<8 or cv2.matchTemplate(live,known,cv2.TM_CCOEFF_NORMED)[0,0]<.8:
+    regions = [(x,y,b[y:y+72,x:x+90]) for y in (90,162,234) for x in (55,145,235)]
+    strongest = sorted(regions, key=lambda patch: patch[2].std(), reverse=True)[:4]
+    offsets = []
+    for x,y,known in strongest:
+        search=a[y-24:y+96,x-24:x+114]
+        _,score,_,(dx,dy)=cv2.minMaxLoc(cv2.matchTemplate(search,known,cv2.TM_CCOEFF_NORMED))
+        if known.std()<8 or score<.85:
             raise ValueError('park scenery mismatch')
+        offsets.append((dx,dy))
+    if any(max(values)-min(values)>6 for values in zip(*offsets)):
+        raise ValueError('park landmarks disagree on camera displacement')
 
 
-def matrix():
-    for kind, items in (('skateboard', SLOTS), ('park', PARKS)):
+def matrix(parks=PARKS):
+    for kind, items in (('skateboard', SLOTS), ('park', parks)):
         # An Euler circuit visits each directed pair once, including self loops.
         # The verified destination becomes the next source without extra switches.
         edges = {item: list(reversed(items)) for item in items}
@@ -73,6 +78,7 @@ def read_profile(path):
     if data.get('schema') != 'xr2-selector-v1' or set(data['parks']) != set(PARKS):
         raise ValueError('expected all five measured XR2 park references')
     for value in [*data['parks'].values(), *(data[key] for key in ('nav_reference','play_reference','me_reference','customize_reference')),
+                  *data.get('filter_refs', {}).values(),
                   *(card['image'] for card in data.get('park_cards', {}).values())]:
         ref = (path.parent / value).resolve()
         if not ref.is_relative_to(path.parent) or not ref.is_file():
@@ -88,6 +94,8 @@ def profile_digest(path):
         digest.update((path.parent/data['parks'][name]).read_bytes())
     for key in ('nav_reference','play_reference','me_reference','customize_reference'):
         digest.update((path.parent/data[key]).read_bytes())
+    for key,value in sorted(data.get('filter_refs', {}).items()):
+        digest.update((path.parent/value).read_bytes())
     for name,card in sorted(data.get('park_cards', {}).items()):
         digest.update((path.parent/card['image']).read_bytes())
     digest.update(Path(data['ocr_binary']).read_bytes())
@@ -98,11 +106,11 @@ def profile_digest(path):
 
 def qualified_profile(path, report):
     data = json.loads(Path(report).read_text())
-    expected = [list(case) for case in matrix()]
+    expected = set(matrix())
     if (data.get('profile_sha256') != profile_digest(path)
-            or [row['case'] for row in data['transitions'] if row['passed']] != expected
+            or {tuple(row['case']) for row in data['transitions'] if row['passed']} != expected
             or len(data['transitions']) != len(expected)
-            or [(tuple(r['order']),r['park'],r['skateboard']) for r in data['integration'] if r['passed']] != list(INTEGRATION_CASES)
+            or {(tuple(r['order']),r['park'],r['skateboard']) for r in data['integration'] if r['passed']} != set(INTEGRATION_CASES)
             or len(data['integration']) != len(INTEGRATION_CASES)):
         raise ValueError('selector profile lacks complete successful transition qualification')
 
@@ -239,7 +247,7 @@ class Selector:
 
     def patch_match(self, path, reference_key, rect):
         a,b=(cv2.resize(cv2.imread(str(p),cv2.IMREAD_GRAYSCALE),(WIDTH,HEIGHT))
-             for p in (path,self.path.parent/self.profile[reference_key]))
+             for p in (path,self.path.parent/(self.profile.get(reference_key) or self.profile['filter_refs'][reference_key])))
         x0,y0,x1,y1=rect
         return cv2.matchTemplate(a[y0:y1,x0:x1],b[y0:y1,x0:x1],cv2.TM_CCOEFF_NORMED)[0,0]>.87
 
@@ -264,8 +272,11 @@ class Selector:
         y=135+dy+18+160
         if not 350<=y<=600:
             raise RuntimeError('Customize carousel is not fully exposed')
-        for _ in range(perturb*2):
+        if perturb == 1:
             self.drag((360,y),(60,y))
+        elif perturb == 2:
+            self.drag((60,y),(365,y))
+            self.drag((60,y),(365,y))
         for _ in range(12):
             self.drag((60,y),(365,y))
             _,rows=self.screen('board-home')
@@ -284,8 +295,14 @@ class Selector:
             card=slot_card(rows,slot)
             if card is not None:
                 return path,card
-            # Move left by less than a card width so a target cannot be skipped.
-            self.drag((300,y),(180,y),.55)
+            # Use a larger fixed drag only when the target remains more than
+            # one card beyond every visible slot. Close in with short steps.
+            visible = [int(r['text']) for r in rows if r['text'] in {f'{n:02d}' for n in ALL_SLOTS}
+                       and 160 <= centre(r)[1] <= 500]
+            if visible and slot > max(visible)+1:
+                self.drag((360,y),(60,y),.55)
+            else:
+                self.drag((300,y),(180,y),.55)
         raise RuntimeError(f'skateboard {slot:02d} action could not be verified')
 
     def evidence(self, path):
@@ -307,17 +324,29 @@ class Selector:
 
     def park_home(self, perturb):
         self.open_menu('park')
-        _,rows=self.screen('park-tabs')
-        self.tap(centre(one(rows,'All',y0=128,y1=190)))
-        for _ in range(perturb*2):
+        self.tap((52,154))
+        filter_rect=(266,94,400,121)
+        for _ in range(4):
+            path=self.shot('park-filter')
+            if self.patch_match(path,'play_reference',filter_rect):
+                break
+            if not any(self.patch_match(path,key,filter_rect) for key in self.profile.get('filter_refs', {})):
+                raise RuntimeError('unrecognized skatepark filter')
+            self.tap((334,105))
+        else:
+            raise RuntimeError('could not restore SHOW: ALL')
+        if not self.patch_match(path,'play_reference',(0,132,103,175)):
+            raise RuntimeError('All park tab not selected')
+        if perturb==1:
             self.drag((205,730),(205,350))
+        elif perturb==2:
+            self.drag((205,220),(205,760),.35)
+            self.drag((205,220),(205,760),.35)
         for _ in range(24):
-            self.drag((205,300),(205,740),.5)
-            _,rows=self.screen('park-home',fast=True)
-            home=[r for r in labels(rows,'SLS 2025 Paris',y0=300,y1=390) if bounds(r)[0]<42]
-            if len(home)==1:
-                _,rows=self.screen('park-home-confirm',fast=True)
-                if len([r for r in labels(rows,'SLS 2025 Paris',y0=300,y1=390) if bounds(r)[0]<42])==1:
+            self.drag((205,220),(205,760),.35)
+            path=self.shot('park-home')
+            if self.patch_match(path,'play_reference',(18,332,190,365)):
+                if self.patch_match(self.shot('park-home-confirm'),'play_reference',(18,332,190,365)):
                     return
         raise RuntimeError('installed park list did not reach its measured first card')
 
@@ -372,17 +401,19 @@ class Selector:
 
     def wait_game(self, park=None):
         deadline=time.monotonic()+25
+        last_error='no gameplay image'
         while time.monotonic()<deadline:
             image,rows=self.screen('loaded-game',fast=True)
             try:
                 selector_gameplay(image,rows,self.path.parent/self.profile['nav_reference'])
                 if park:
                     park_scenery(image,self.path.parent/self.profile['parks'][park])
-            except ValueError:
+            except ValueError as exc:
+                last_error=str(exc)
                 time.sleep(.5)
                 continue
             return image
-        raise RuntimeError('selected gameplay scene did not verify')
+        raise RuntimeError('selected gameplay scene did not verify: '+last_error)
 
     def select(self, kind, item, *, perturb=0):
         if kind=='skateboard':
@@ -397,17 +428,28 @@ class Selector:
         return self.evidence(self.wait_game(target))
 
 
-def qualify(selector, report_path):
-    report=dict(profile_sha256=profile_digest(selector.path),transitions=[],integration=[])
+def qualify(selector, report_path, *, parks=PARKS):
+    identity=profile_digest(selector.path)
+    report = json.loads(report_path.read_text()) if report_path.exists() else dict(profile_sha256=identity,transitions=[],integration=[])
+    if report['profile_sha256']!=identity or any(not row['passed'] for row in report['transitions']+report['integration']):
+        raise ValueError('qualification changed or failed; start a new run')
     save(report_path,report)
+    complete={tuple(row['case']) for row in report['transitions']}
     previous_kind=None
     previous_destination=None
-    for case in matrix():
+    for case in matrix(parks):
+        if case in complete:
+            continue
         kind,source,target,repeat=case
-        other,fixed=('park',PARKS[0]) if kind=='skateboard' else ('skateboard',0)
+        other,fixed=('park',PARKS[1]) if kind=='skateboard' else ('skateboard',0)
         if kind!=previous_kind:
-            selector.select(other,fixed)
+            try:
+                selector.verify_game(other,fixed)
+            except (ValueError,RuntimeError):
+                selector.select(other,fixed)
             previous_kind=kind
+            previous_destination=None
+        if previous_destination is None or previous_destination['target']!=source:
             previous_destination=selector.select(kind,source)
         start=time.monotonic()
         row=dict(case=list(case),passed=False)
@@ -426,8 +468,9 @@ def qualify(selector, report_path):
             row['seconds']=time.monotonic()-start
             report['transitions'].append(row)
             save(report_path,report)
-    for order,park,board in ((('park','skateboard'),PARKS[1],2), (('skateboard','park'),PARKS[2],4),
-                             (('park','skateboard'),PARKS[3],6), (('skateboard','park'),PARKS[0],0)):
+    for order,park,board in INTEGRATION_CASES:
+        if park not in parks or any(tuple(r['order'])==order and r['park']==park and r['skateboard']==board for r in report['integration']):
+            continue
         row=dict(order=order,park=park,skateboard=board,passed=False)
         try:
             desired=dict(park=park,skateboard=board)
