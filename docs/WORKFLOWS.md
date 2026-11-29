@@ -469,6 +469,100 @@ not thinned. The Model 1 query period remains 2 ms; labels use completed USB
 report coordinates and estimated phone sample times. Until this profile
 passes fresh receiver and stock-game measurements, use 2 ms.
 
+### Qualify the optional 5 ms phone build (only if the 2 ms booking fails)
+
+Prepare separately from every admitted 2 ms run. The preflight tool preserves
+original plan bytes and source splits, rejects incompatible plans rather than
+coalescing vertices, and generates the approved 17-contact, 15-second moving
+pairs receiver plus an optional reviewed-motion helper and four-tap anchor:
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/prepare_pico_5ms_qualification.py prepare \
+  --stock-directory "$FRESH_COMPACT_2MS_PLANS" --out "$FALLBACK_PREP"
+```
+
+Use the same verified RP2350/Pico 2 target, Arduino-Pico 4.4.4 and TinyUSB
+settings as the working 2 ms phone image. The board is **not** the older
+RP2040 Pico target used in the historical Mac-only bench. Confirm the prior
+build's FQBN and core on the collection Mac before selecting its existing
+`rp2040:rp2040:rpipico2:usbstack=tinyusb` target. Build in a new directory:
+
+```bash
+FLAGS='-DPICO_STREAM_CDC_TELEMETRY=0 -DPICO_STREAM_ADMISSION_BENCH=0 -DPICO_STREAM_UART_BAUD=1000000 -DPICO_STREAM_OPTICAL_MARKER=1 -DPICO_STREAM_DISTINCT_INACTIVE_IDS=1 -DPICO_STREAM_OMIT_NEUTRAL_REPEATS=1 -DPICO_STREAM_REPORT_STEP_US=5000'
+arduino-cli compile --fqbn 'rp2040:rp2040:rpipico2:usbstack=tinyusb' \
+  --build-property "compiler.cpp.extra_flags=$FLAGS" \
+  --output-dir "$FRESH_BUILD" hardware/pico_stream
+```
+
+Do not enable Mac-only CDC or admission-bench telemetry on the phone. Preserve
+the 500 µs physical lateness cap, source freshness, watchdog and all receipt
+checks. Keep the previously verified **full 4 MiB original flash image** and
+its digest; if the 2 ms candidate remains active, also retain its exact full
+readback. Use the same exclusive rig reservation, verified RP2350 SWD target,
+OpenOCD binary and configuration from the last successful physical transaction
+(no Debug Probe update). Confirm disarmed clock/phone accessory and idle
+recorder before installing or restoring. For the approved target only, the
+existing OpenOCD command prefix is the CMSIS-DAP interface, RP2350 target and
+1,000 kHz adapter speed. Its commands are:
+
+```text
+init; reset halt; flash read_bank 0 {FULL_READBACK.bin} 0 0x400000; reset run; shutdown
+program {FRESH_BUILD/pico_stream.ino.bin} 0x10000000 verify reset exit
+program {ORIGINAL_FULL_4MIB.bin} 0x10000000 verify reset exit
+```
+
+The first is a read-only-flash backup (with a target reset); the second
+installs the explicitly authorized candidate; the last is rollback. Do not
+execute them as a contiguous command: qualify between installation and
+rollback. Before either write, verify the saved original is exactly 4,194,304 bytes
+and matches its previously measured SHA-256. Before installation, confirm the
+current full readback matches its own expected image (which can be the 2 ms
+candidate, not the original). After rollback,
+independently read all 4 MiB again and compare byte-for-byte with the original;
+then confirm both the phone accessory and eight advancing disarmed clock
+replies. Always restore using the saved full original, not just a candidate
+binary's prefix. If the target/port/backup identity changes, stop.
+
+After the candidate boots, verify the phone accessory and eight advancing
+1 Mbaud disarmed clock exchanges. Run three bounded all-up 10-second trials
+through the existing GUI launcher with separate output paths:
+
+```bash
+"$PYTHON" scripts/ops/play_pico_kickflip.py --trajectory timed --report-step-us 5000 \
+  --neutral-seconds 10 --port "$PORT" --baud 1000000 --evidence-output "$NEUTRAL_RECEIPTS"
+```
+
+Each must pass, with all reports submitted/completed, no down reports or raw
+lifts and exact timed receipt verification. Use another disarmed clock check
+after each. Next run the fresh signed native helper (one bounded reservation):
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/xr2_touch_timeline/run_helper_pilot.py \
+  --out "$FRESH_RECEIVER" --plan "$FALLBACK_PREP/receiver-moving-pairs-5ms.json" \
+  --run "$UNIQUE_RUN" --path-mode timed --qualification --helper "$HELPER_BUNDLE" \
+  --port "$PORT" --phone-ip "$PHONE_IP" --rsd "$RSD_HOST" "$RSD_PORT" \
+  --tunnel-python "$TUNNEL_PYTHON" --cleanup-python "$CLEANUP_PYTHON" \
+  --scene-ops "$PWD/scripts/ops" --attachment-directory "$ATTACHMENTS" --pause-file "$PAUSE_FILE"
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/prepare_pico_5ms_qualification.py check-receiver "$FRESH_RECEIVER"
+```
+
+This must independently establish actual USB changes and lifts, all matched
+UIKit samples, normalized geometry and direct-clock movement bounds for all
+six permitted one- or two-active-contact layouts. Do not test triples, which
+have not been qualified on XR2. A passing helper is not yet accepted game
+data. Start only a fresh, bounded native stock smoke with one retimed 5 ms
+plan, the normal display-witness qualification and touch anchors enabled.
+The collector creates both own-boot four-tap anchor plans at 5 ms. Export
+with **only fresh 5 ms receiver evidence**, the usual 5 ms/2% admission
+bounds and all native-frame and source-split checks. Retain the actual USB
+completion timestamps, not the authored sample grid: Model 1's output
+query spacing remains 2 ms. Require the normal smoke and clip admission
+before bulk fallback. A new 5 ms camera/game setup cannot retroactively
+qualify an existing 2 ms recording; preserve previous campaign IDs, raw
+files and receiver references separately rather than relabelling them.
+
+
+
 After capture, set `CAMPAIGN_OUT` to the original campaign directory, `CAMPAIGN_MANIFEST` to its input manifest and `EVIDENCE_ROOT` to the directory containing the four signed-helper receiver runs. Rebuild the timed labels from the first recording and register its episodes offline.
 
 ```bash
