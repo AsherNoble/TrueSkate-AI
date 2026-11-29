@@ -77,7 +77,7 @@ def read_profile(path):
     data = json.loads(path.read_text())
     if data.get('schema') != 'xr2-selector-v1' or set(data['parks']) != set(PARKS):
         raise ValueError('expected all five measured XR2 park references')
-    for value in [*data['parks'].values(), *(data[key] for key in ('nav_reference','play_reference','me_reference','customize_reference')),
+    for value in [*data['parks'].values(), *(data[key] for key in ('nav_reference','play_reference','me_reference','customize_reference','current_location_reference')),
                   *data.get('filter_refs', {}).values(),
                   *(card['image'] for card in data.get('park_cards', {}).values())]:
         ref = (path.parent / value).resolve()
@@ -92,7 +92,7 @@ def profile_digest(path):
     digest = hashlib.sha256(path.read_bytes())
     for name in PARKS:
         digest.update((path.parent/data['parks'][name]).read_bytes())
-    for key in ('nav_reference','play_reference','me_reference','customize_reference'):
+    for key in ('nav_reference','play_reference','me_reference','customize_reference','current_location_reference'):
         digest.update((path.parent/data[key]).read_bytes())
     for key,value in sorted(data.get('filter_refs', {}).items()):
         digest.update((path.parent/value).read_bytes())
@@ -350,24 +350,51 @@ class Selector:
                     return
         raise RuntimeError('installed park list did not reach its measured first card')
 
-    def park(self, name, perturb):
-        self.park_home(perturb)
+    def find_park_card(self, name, *, current=False):
         for _ in range(36):
-            path=self.shot('park-target')
+            path=self.shot('park-current' if current else 'park-target')
             if name in self.profile.get('park_cards', {}):
                 point=self.park_title_point(path,name)
             else:
                 rows=self.read_text(path,fast=True)
-                # Unknown cards are used during initial discovery only.
                 point=park_button(self.read_text(path),name) if any(name.lower() in r['text'].lower() for r in rows) else None
             if point is not None:
-                point=self.red_play(path,point)
-            if point is not None:
-                self.tap(point)
-                game=self.wait_game(name)
-                return dict(kind='park',target=name,selected=self.evidence(path),gameplay=self.evidence(game))
+                if current and self.current_location(path,point):
+                    return path,None
+                if not current and (play:=self.red_play(path,point)) is not None:
+                    return path,play
             self.drag((205,715),(205,420),.55)
-        raise RuntimeError(f'park play button could not be verified: {name}')
+        raise RuntimeError(f'park card could not be verified: {name}')
+
+    def park(self, name, perturb):
+        self.park_home(perturb)
+        path,point=self.find_park_card(name)
+        self.tap(point)
+        game=self.verify_park(name)
+        return dict(kind='park',target=name,selected=self.evidence(path),gameplay=game)
+
+    def current_location(self, path, point):
+        frame,known=(cv2.resize(cv2.imread(str(p),cv2.IMREAD_GRAYSCALE),(WIDTH,HEIGHT))
+                     for p in (path,self.path.parent/self.profile['current_location_reference']))
+        template=known[545:568,19:125]
+        y=point[1]
+        search=frame[max(180,y-110):y-52,10:150]
+        if search.shape[0]<template.shape[0]:
+            return False
+        return cv2.minMaxLoc(cv2.matchTemplate(search,template,cv2.TM_CCOEFF_NORMED))[1]>.85
+
+    def verify_park(self, name):
+        game=self.wait_game()
+        try:
+            park_scenery(game,self.path.parent/self.profile['parks'][name])
+            return self.evidence(game)|dict(verification='scenery')
+        except ValueError:
+            # The game's explicit Current Location indicator resolves genuine
+            # camera movement without accepting a different park on pixels alone.
+            self.park_home(0)
+            location,_=self.find_park_card(name,current=True)
+            self.tap((26,40))
+            return self.evidence(self.wait_game())|dict(verification='current location',location=self.evidence(location))
 
     def park_title_point(self, path, name):
         card=self.profile['park_cards'][name]
@@ -425,7 +452,7 @@ class Selector:
     def verify_game(self, kind, target):
         if kind=='skateboard':
             return self.board(validate_slot(target),0,equip=False)['gameplay']
-        return self.evidence(self.wait_game(target))
+        return self.verify_park(target)
 
 
 def qualify(selector, report_path, *, parks=PARKS):

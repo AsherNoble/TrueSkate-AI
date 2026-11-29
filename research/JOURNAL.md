@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-29 — Six active skateboard slots and four park routes (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** homed the numbered board carousel, equipped each slot, and loaded four requested parks through the homed All list. Compared selection receipts with actual gameplay and verified the park-filter cycle.
+- **Result** all six active slots and four park scenes mapped. Slot 05 differed from the iPhone 11 description. Workshop was absent from the observed All and Installed lists; its actual name still needs a selectable route.
+- **Decision** operator excluded slot 05. Train with integer skateboard provenance; require 183 ordered menu transitions and four combined checks before a new campaign. Collection remains paused. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#equipment-and-park-menu-preparation)
+
 ## 2026-11-29 — Debug Probe v2.3.1 restored communication (M1-RECURSIVE-PILOT-20261129)
 
 - **Ran** backed up and updated the Mac-facing Debug Probe. Checked SWD, disarmed clock replies and XR2's attached USB accessory, then ran zero-contact USB tests with the timed Pico image.
@@ -179,7 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Result:** first recording returned 3,320 frames with all 23,680 Pico reports delivered. The exact-UUID deletion returned success but left all four attachments listed. Supervisor stopped capture. No training launched.
 - **Decision:** preserve the recording and run offline admission. Confirm the documented XR2 attachment recovery before restarting the campaign.
 
-## 2026-11-17 — Separate actual input from the trail response (`INPUT-TRACE-BOUNDARIES-20261117`)
-- **Ran:** operator clarification and existing label-convention audit; no device run or data changes.
-- **Result:** executor delivery, input-to-visible response and clock mapping are distinct. Pico USB completion is not game input receipt; trail-fitted alignment cannot independently establish actual-input synchronisation.
-- **Decision:** retain old labels/conventions; measure explicitly named input boundaries before any correction. Prepared a bounded check of physical contact timing and trail visibility with occlusion refusal, pending operator approval/readiness. [Scope](experiments/INPUT-TRACE-BOUNDARIES-20261117.md).

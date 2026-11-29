@@ -67,7 +67,9 @@ def verify_selection(folder, scene, park, slot):
         if row['target'] != target or row['kind'] != kind:
             raise ValueError('selection target differs from capture condition')
         retained = selection[kind+'_retained']
-        for evidence in (row['selected'], row['gameplay'], retained):
+        screenshots = [row['selected'], row['gameplay'], retained]
+        screenshots.extend(e['location'] for e in list(screenshots) if 'location' in e)
+        for evidence in screenshots:
             shot = (root/evidence['path']).resolve()
             if not shot.is_relative_to(root) or hashlib.sha256(shot.read_bytes()).hexdigest() != evidence['sha256']:
                 raise ValueError('selection screenshot differs or is missing')
