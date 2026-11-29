@@ -212,6 +212,14 @@ def run(args):
     count=0
     last_capture=None
     receivers=getattr(args,'receiver',None)
+    pending_limit=getattr(args,'pending_exports',0)
+    if pending_limit and (receivers or not quota_targets):
+        raise ValueError('capture-ahead needs explicit quotas and external, not rig-local, export')
+    pending=[]
+    if pending_limit or 'pending_exports' in state:
+        # This is a reservation of possible clips, never an admission count.
+        state['pending_exports']=[]
+        save(ledger,state)
     deadline=time.monotonic()+60*args.minutes
     for index,entry in enumerate(rows):
         rid=entry['id']
@@ -219,6 +227,23 @@ def run(args):
         smoke=index==0
         key = (entry['park'], entry['skateboard']) if 'skateboard' in entry else None
         remaining = quota_targets[key] - progress[key] if key else None
+        if pending and key!=(pending[0]['park'],pending[0]['skateboard']):
+            # Stop at the cell boundary until actual admitted counts are known.
+            if folder.exists():
+                raise RuntimeError('later quota has a capture while prior quota admission is pending')
+            return
+
+        def reserve_pending():
+            # The ordinary register() can admit at most three disjoint lengths.
+            reserved=min(3,remaining-sum(row['reserved_clips'] for row in pending))
+            if reserved<=0:
+                raise RuntimeError('existing captures exceed the unadmitted quota reservation')
+            result=dict(id=rid,park=key[0],skateboard=key[1],reserved_clips=reserved)
+            pending.append(result)
+            state['pending_exports']=pending
+            state['recordings'][rid]='awaiting ordered independent admission'
+            save(ledger,state)
+            return True
         if key and remaining == 0:
             if folder.exists():
                 raise RuntimeError('unexpected capture after quota was filled')
@@ -230,6 +255,10 @@ def run(args):
             if load(folder/'capture.json').get('status')!='captured':
                 raise ValueError('acquisition did not finish successfully')
             last_capture=folder
+            if pending_limit and pending:
+                # Do not let later exports consume an earlier pending capture's
+                # reserved capacity. Register in manifest order on resume.
+                return reserve_pending()
             ready=export_pending(folder,receivers)
             if ready is not True:
                 state['recordings'][rid]=('withheld independent timing evidence' if ready is False
@@ -238,7 +267,9 @@ def run(args):
                 # The first recording must pass the existing smoke. An explicit
                 # automatic-export campaign may continue past later withheld
                 # recordings, but they contribute no clips and no labels.
-                return bool(ready is False and receivers and not smoke)
+                if pending_limit and ready is None and not smoke:
+                    return reserve_pending()
+                return bool(ready is False and (receivers or pending_limit) and not smoke)
             admission=register(folder,entry,smoke=smoke,remaining=remaining) if key else register(folder,entry,smoke=smoke)
             state['recordings'][rid]=admission['status']
             if key and admission['status']=='admitted':
@@ -254,6 +285,8 @@ def run(args):
         if folder.exists():
             raise RuntimeError(f'{rid} has partial capture evidence; recover exact UUID before continuing')
         if args.admission_only or count>=args.max_captures or time.monotonic()+65>deadline or (args.out/'PAUSE').exists():
+            return
+        if pending and (len(pending)>=pending_limit or sum(row['reserved_clips'] for row in pending)>=remaining):
             return
         if key and any(progress[earlier] < quota_targets[earlier] for earlier in list(quota_targets)[:list(quota_targets).index(key)]):
             raise RuntimeError('previous park/skateboard quota has not been filled; add more plans before advancing')
@@ -295,7 +328,7 @@ def run(args):
         save(ledger,state)
         # Optional autonomous export uses exactly the ordinary independent
         # timing exporter. It never substitutes an expectation for a receipt.
-        if receivers:
+        if receivers or pending_limit:
             if not admit_capture():
                 return
         elif smoke or key:
@@ -313,6 +346,8 @@ def main():
     p.add_argument('--max-captures',default=1,type=int)
     p.add_argument('--minutes',default=4.,type=float)
     p.add_argument('--receiver', action='append', type=Path, help='auto-export independent labels from this calibrated receiver (repeatable)')
+    p.add_argument('--pending-exports',type=int,choices=range(1,5),default=0,metavar='1..4',
+                   help='after admitted smoke, reserve bounded same-condition captures for an external CPU worker; never count pending clips')
     p.add_argument('--admission-only',action='store_true',help='offline; never opens a connection')
     p.add_argument('--phone-ip')
     p.add_argument('--port')
@@ -339,6 +374,8 @@ def main():
         p.error(str(exc))
     if args.receiver and not all(path.is_dir() for path in args.receiver):
         p.error('automatic export needs existing calibrated receiver folders')
+    if args.pending_exports and args.receiver:
+        p.error('capture-ahead is for an external CPU worker, not concurrent rig-local decoding')
     if not args.admission_only and not all((args.phone_ip,args.port,args.tunnel_python)):
         p.error('physical capture requires a phone IP, Pico UART and tunnel Python')
     if (args.touch_anchors or args.frame_witnesses) and not args.marker_helper:

@@ -367,3 +367,81 @@ def test_native_timeline_uses_four_decoder_threads_without_relaxing_frame_checks
     decoded['frames'].append(dict(pts=110,width=1656,height=3584))
     with pytest.raises(ValueError,match='native PTS'):
         capture.native_timeline(movie,'ffprobe')
+
+
+def test_external_export_window_reserves_only_remaining_same_cell_quota_and_keeps_order(tmp_path,monkeypatch):
+    import run_timed_pico_campaign as campaign
+    import fixed_scene_selector
+    park='Skatepark: Inbound'
+    root=tmp_path/'runs'
+    root.mkdir()
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=park,skateboard=0,clips=8),
+                                          dict(park=park,skateboard=1,clips=3)]))
+    def row(n,slot):
+        return dict(id=f'r{n}',park=park,skateboard=slot,plan=f'{n}.json',park_reference='p.png')
+    rows=[row(n,0) for n in range(5)]+[row(5,1)]
+    monkeypatch.setattr(campaign,'read_campaign',lambda p:rows)
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:None)
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    def ready(folder):
+        capture.save(folder/'clock-evidence.json',dict(status='passed'))
+        capture.save(folder/'labels.json',{})
+    first=root/'r0'
+    first.mkdir()
+    capture.save(first/'capture.json',dict(status='captured'))
+    ready(first)
+    registered=[]
+    def register(folder,entry,*,smoke,remaining):
+        registered.append(entry['id'])
+        assert smoke==(entry['id']=='r0')
+        return dict(status='admitted',episodes=[[i*120,120] for i in range(min(3,remaining))])
+    monkeypatch.setattr(campaign,'register',register)
+    captured=[]
+    def actuate(cmd,check):
+        path=Path(cmd[cmd.index('--out')+1])
+        path.mkdir()
+        capture.save(path/'capture.json',dict(status='captured'))
+        captured.append(path.name)
+    monkeypatch.setattr(campaign.subprocess,'run',actuate)
+    args=SimpleNamespace(out=root,manifest=manifest,minutes=100,max_captures=10,admission_only=False,
+        pending_exports=4,receiver=None,phone_ip='phone',port='serial',tunnel_python='device-python',
+        selector_profile='profile',selector_qualification='report',selector_state='state',rig_owner='owner',
+        rsd=None,touch_anchors=False,frame_witnesses=False,marker_helper=None,
+        runner=None,cleanup_python=None,attachment_directory=None)
+    # The admitted smoke consumes three of the eight target clips. Exactly five
+    # possible clips remain, reserved in two further physical recordings.
+    campaign.run(args)
+    state=capture.load(root/'campaign.json')
+    assert captured==['r1','r2'] and registered==['r0']
+    assert [r['reserved_clips'] for r in state['pending_exports']]==[3,2]
+    assert state['quota_progress'][0]['clips']==3
+    # An out-of-order CPU worker cannot consume r1's reservation.
+    ready(root/'r2')
+    campaign.run(args)
+    assert registered==['r0','r0'] and captured==['r1','r2']
+    # Once both are ready, ordinary ordered registration consumes exactly the
+    # quota. No further captures for slot 0; slot 1 becomes eligible.
+    ready(root/'r1')
+    campaign.run(args)
+    assert registered[-3:]==['r0','r1','r2']
+    assert captured==['r1','r2','r5']
+    state=capture.load(root/'campaign.json')
+    assert state['quota_progress'][0]['clips']==8
+    assert state['pending_exports']==[dict(id='r5',park=park,skateboard=1,reserved_clips=3)]
+
+
+def test_external_export_window_does_not_bypass_smoke(tmp_path,monkeypatch):
+    import run_timed_pico_campaign as campaign
+    park='Skatepark: Inbound'
+    root=tmp_path/'runs'
+    smoke=root/'one'
+    smoke.mkdir(parents=True)
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=park,skateboard=0,clips=8)]))
+    capture.save(smoke/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(campaign,'read_campaign',lambda p:[dict(id=n,park=park,skateboard=0) for n in ('one','two')])
+    monkeypatch.setattr(campaign.subprocess,'run',lambda *a,**kw:pytest.fail('a new recording was dispatched'))
+    args=SimpleNamespace(manifest=manifest,out=root,minutes=10,max_captures=10,admission_only=False,pending_exports=4)
+    campaign.run(args)
+    assert capture.load(root/'campaign.json')['pending_exports']==[]
