@@ -133,6 +133,28 @@ def qualification(attempt_root,park,reference):
     return row[park],dict(qualification_sha256=file_hash(folder/'qualification.json'),cleanup=clean)
 
 
+def prequalified_input(path,park,row,reference,cache,qualify):
+    """Independent replay of an already captured, exactly cleaned diagnostic."""
+    if set(row)!={'park_reference','display_cadence_qualification'}:
+        raise ValueError('prequalified park input must identify a single reference and raw diagnostic')
+    resolved={k:str((path.parent/v).resolve()) for k,v in row.items()}
+    if Path(resolved['park_reference'])!=reference:
+        raise ValueError('prequalified park reference differs from the configured independent reference')
+    raw=Path(resolved['display_cadence_qualification'])
+    clean=exact_cleanup(raw)
+    if clean['kind']!='exact-owned-export-clean':
+        raise ValueError('prequalified moving diagnostic has no completed exact native export')
+    proof=qualify(raw,park=park,reference=reference,cache_dir=cache)
+    if (proof['park']!=park or proof['reference_sha256']!=file_hash(reference)
+            or uuid.UUID(proof['recording_uuid'])!=uuid.UUID(clean['recording_uuid'])
+            or proof['display_sha256']!=file_hash(raw/'switch-instruments'/'display.ktrace')
+            or proof['hitches']<2 or proof['matched_frames']<4):
+        raise ValueError('prequalified moving diagnostic does not bind the requested park, recording and trace')
+    if (raw/'qualification.json').exists() and load(raw/'qualification.json')!=proof:
+        raise ValueError('stored positive diagnostic qualification differs from independent recheck')
+    return resolved,dict(qualification=proof,cleanup=clean,source=resolved)
+
+
 def render(template,values,required):
     if (not isinstance(template,list) or not template or any(not isinstance(x,str) or not x for x in template)
             or any(not any('{'+k+'}' in x for x in template) for k in required)):
@@ -228,6 +250,17 @@ class Supervisor:
         result={PARKS[0]:entry}
         refs_path=self.path('references')
         refs=load(refs_path)
+        prior_inputs_path=self.path('prequalified_park_inputs') if 'prequalified_park_inputs' in self.config else None
+        prior_inputs=load(prior_inputs_path) if prior_inputs_path else {}
+        if not isinstance(prior_inputs,dict) or not set(prior_inputs)<=set(PARKS[1:]):
+            raise ValueError('prequalified inputs must be a subset of the four remaining parks')
+        paths=[(prior_inputs_path.parent/row['display_cadence_qualification']).resolve() for row in prior_inputs.values()]
+        if len(set(paths))!=len(paths) or raw in paths:
+            raise ValueError('one raw moving diagnostic cannot qualify two park inputs')
+        prequalified=self.state.setdefault('prequalified_parks',{})
+        if not set(prequalified)<=set(prior_inputs):
+            raise ValueError('previously verified prequalified park input disappeared')
+        seen={str(uuid.UUID(qualified['recording_uuid']))} if 'recording_uuid' in qualified else set()
         for park in PARKS[1:]:
             row=refs[park]; ref=(refs_path.parent/(row['park_reference'] if isinstance(row,dict) else row)).resolve()
             if not ref.is_file(): raise ValueError('missing independently identified park reference: '+park)
@@ -253,7 +286,26 @@ class Supervisor:
                 raw_attempt=attempt/f'park-{PARKS.index(park):02d}'
                 if exact_cleanup(raw_attempt)!=history['cleanup']:
                     raise ValueError('failed diagnostic cleanup evidence changed')
-            if found: continue
+            if found:
+                uid=str(uuid.UUID(proof['cleanup']['recording_uuid']))
+                if uid in seen:raise ValueError('moving diagnostic recording UUID reused between parks')
+                seen.add(uid)
+                if park in prior_inputs:
+                    supplied=(prior_inputs_path.parent/prior_inputs[park]['display_cadence_qualification']).resolve()
+                    if Path(result[park]['display_cadence_qualification']).resolve()!=supplied:
+                        raise ValueError('prequalified input differs from already completed supervisor diagnostic')
+                continue
+            if park in prior_inputs:
+                resolved,proof=prequalified_input(prior_inputs_path,park,prior_inputs[park],ref,cache,qualify_diagnostic)
+                uid=str(uuid.UUID(proof['qualification']['recording_uuid']))
+                if uid in seen:raise ValueError('prequalified diagnostic recording UUID reused between parks')
+                seen.add(uid)
+                if park in prequalified and prequalified[park]!=proof:
+                    raise ValueError('previously independently verified prequalified diagnostic changed')
+                prequalified[park]=proof
+                self.store(status='qualifying-parks',active_park=park)
+                result[park]=resolved
+                continue
             while len(attempts)<=self.retry:
                 minutes=min(60,self.minutes(5))
                 if not minutes: return None
@@ -269,6 +321,9 @@ class Supervisor:
                 saved['returncode']=code
                 if code==0:
                     resolved,proof=qualification(attempt,park,ref)
+                    uid=str(uuid.UUID(proof['cleanup']['recording_uuid']))
+                    if uid in seen:raise ValueError('moving diagnostic recording UUID reused between parks')
+                    seen.add(uid)
                     saved.update(status='passed',proof=proof);self.store()
                     result[park]=resolved;found=True;break
                 raw_attempt=attempt/f'park-{PARKS.index(park):02d}'

@@ -161,3 +161,34 @@ def test_diagnostic_retry_requires_exact_cleanup_directory_and_uuid(tmp_path):
     intent=load(folder/'cleanup-intent.json'); intent['directory']='Attachments'; save(folder/'cleanup-intent.json',intent)
     with pytest.raises(ValueError,match='cleanup not verified'):
         supervisor.exact_cleanup(folder)
+
+
+def test_supervisor_uses_already_cleaned_prequalified_park_without_physical_callback(setup,monkeypatch):
+    config,refs,path=setup
+    from xr2_timed_paths.frame_witness import cadence
+    prequalified={}
+    for park in PARKS[1:]:
+        attempt=path.parent/f'existing-{PARKS.index(park)}'
+        clean_diagnostic(attempt,park,Path(refs[park]))
+        raw=attempt/f'park-{PARKS.index(park):02d}'
+        prequalified[park]=dict(park_reference=refs[park],display_cadence_qualification=str(raw))
+    prior=path.parent/'prequalified.json';save(prior,prequalified)
+    config['prequalified_park_inputs']=str(prior)
+    checked=[]
+    def qualify(raw,*,park,reference,cache_dir):
+        checked.append(park)
+        if park==PARKS[0]:return dict(park=park,hitches=2)
+        return load(raw/'qualification.json')
+    monkeypatch.setattr(cadence,'qualify_diagnostic',qualify)
+    monkeypatch.setattr(supervisor,'callback',lambda *a:pytest.fail('already qualified park was physically recaptured'))
+    manager=supervisor.Supervisor(config,path)
+    inputs=manager.park_inputs()
+    assert list(inputs)==list(PARKS) and checked==list(PARKS)
+    assert set(manager.state['prequalified_parks'])==set(PARKS[1:])
+    assert all(not rows for rows in manager.state['diagnostics'].values())
+    # The stored external source is independently checked again on resume.
+    assert supervisor.Supervisor(config,path).park_inputs()==inputs
+    raw=Path(prequalified[PARKS[1]]['display_cadence_qualification'])
+    save(raw/'cleanup.json',dict(remaining_uuids=['unreconciled']))
+    with pytest.raises(ValueError,match='cleanup not verified'):
+        supervisor.Supervisor(config,path).park_inputs()
