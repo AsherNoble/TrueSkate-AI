@@ -408,3 +408,37 @@ def test_repeated_episode_quota_finds_non_descending_feasible_order(monkeypatch)
     valid.remove((1020,120))
     with pytest.raises(ValueError,match='cannot supply all requested'):
         select_episodes(t,labels(),quotas)
+
+
+def test_repeated_short_options_share_exact_oracle_checks_and_maximize_short_yield(monkeypatch):
+    from trueskate_ai.model1 import timed_dataset
+    import sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+    from run_timed_pico_campaign import repeat_short_options
+    valid={(0,300),(0,120),(120,120),(240,120),(360,120)}
+    calls=[]
+    def admissible(t,lab,a,n):
+        calls.append((a,n));return (a,n) in valid
+    monkeypatch.setattr(timed_dataset,'oracle_episode',admissible)
+    chosen=timed_dataset.select_episode_options(np.arange(600)/60,labels(),repeat_short_options(4))
+    assert chosen==[[0,120],[120,120],[240,120],[360,120]]
+    assert len(calls)==len(set(calls))
+    valid.add((0,600));calls.clear()
+    # A qualified long clip is explicitly preferred over a higher count of
+    # short clips, but never overlaps them or exceeds the requested quota.
+    chosen=timed_dataset.select_episode_options(np.arange(600)/60,labels(),repeat_short_options(4))
+    assert chosen==[[0,600]]
+    assert len(calls)==len(set(calls))
+
+
+def test_repeated_short_ties_favor_mixed_lengths(monkeypatch):
+    from trueskate_ai.model1 import timed_dataset
+    import sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+    from run_timed_pico_campaign import repeat_short_options
+    valid={(0,300),(300,300),(0,120),(120,120),(300,120)}
+    monkeypatch.setattr(timed_dataset,'oracle_episode',lambda t,lab,a,n:(a,n) in valid)
+    chosen=timed_dataset.select_episode_options(np.arange(700)/60,labels(),repeat_short_options(2))
+    assert {n for _,n in chosen}=={120,300} and len(chosen)==2

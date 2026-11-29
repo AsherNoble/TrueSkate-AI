@@ -304,3 +304,16 @@ def test_reconsidered_same_raw_smoke_promotes_later_already_evaluated_rows(tmp_p
     assert state['quota_progress'][0]['clips']==5 and state['recordings']['r1']=='admitted'
     campaign.run(args)
     assert admitted==[('r0',True,5),('r1',False,2),('r0',True,5),('r1',False,2)]
+
+
+def test_repeat_short_flag_does_not_change_initial_or_deferred_smoke_choice(monkeypatch):
+    from trueskate_ai.model1 import timed_dataset
+    normal=[]; repeated=[]
+    monkeypatch.setattr(timed_dataset,'select_episodes',lambda pts,labels,q:normal.append(q) or [[0,120],[120,300],[420,600]])
+    monkeypatch.setattr(timed_dataset,'select_episode_options',lambda pts,labels,options:repeated.append(options) or [[0,120],[120,120]])
+    assert len(campaign.choose_episodes([],{},smoke=True,clips_per_recording=4,repeat_short_windows=True))==3
+    assert normal==[{600:1,300:1,120:1}] and not repeated
+    campaign.choose_episodes([],{},smoke=False,remaining=2,clips_per_recording=4,repeat_short_windows=True)
+    assert repeated and max(sum(q.values()) for q in repeated[0])==2
+    assert {600:1} in repeated[0] and {120:2} in repeated[0]
+    assert repeated[0].index({600:1})<repeated[0].index({120:2})

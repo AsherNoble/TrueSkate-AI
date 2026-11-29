@@ -316,26 +316,15 @@ def oracle_episode(t,labels,a,n):
                 all(on<=1 and off<=1 and xy<1e-6 for on,off,xy in errs))
 
 
-def select_episodes(pts_seconds,labels,quotas):
-    """Choose nonoverlapping complete lessons, including repeated clip lengths."""
+def _episode_solver(pts_seconds,labels):
+    """Shared exact oracle cache across alternative finite quota requests."""
     from functools import lru_cache
     from itertools import permutations
     validate_labels(labels)
     pts=np.asarray(pts_seconds,float)
     if pts.ndim!=1 or len(pts)<2 or not np.isfinite(pts).all() or np.any(np.diff(pts)<=0):
         raise ValueError("invalid native timestamps for episode selection")
-    if not quotas or any(n not in (120,300,600) or type(k) is not int or k<0 for n,k in quotas.items()):
-        raise ValueError("invalid timed episode quotas")
     t=np.rint(pts*1e6).astype(np.int64)
-    requested=[n for n,k in sorted(quotas.items(),reverse=True) for _ in range(k)]
-    if not requested:
-        return []
-    if sum(requested)>len(pts):
-        raise ValueError("too few native frames for nonoverlapping episode quotas")
-    # For any fixed order the earliest admissible end leaves the most room
-    # after it. Keep historical <=3 choice order exactly (the smoke selection
-    # is already reviewed), and solve larger repeated quotas by DP over count
-    # vectors instead of imposing descending lengths or enumerating n! orders.
     cache={}
     def first_episode(n,first):
         for a in range(first,len(t)-n+1):
@@ -346,45 +335,61 @@ def select_episodes(pts_seconds,labels,quotas):
                 return a,n
         return None
 
-    if len(requested)<=3:
-        for order in dict.fromkeys(permutations(requested)):
-            first=0
-            picked=[]
-            for n in order:
-                episode=first_episode(n,first)
-                if episode is None:
-                    break
-                a,n=episode
-                picked.append([a,n])
-                first=a+n
-            if len(picked)==len(order):
-                return picked
-    else:
-        lengths=(600,300,120)
-        @lru_cache(None)
-        def best(counts):
-            if not any(counts):
-                return ()
-            candidates=[]
-            for i,n in enumerate(lengths):
-                if not counts[i]:
-                    continue
-                previous=list(counts)
-                previous[i]-=1
-                prefix=best(tuple(previous))
-                if prefix is None:
-                    continue
-                first=sum(prefix[-1]) if prefix else 0
-                episode=first_episode(n,first)
-                if episode is not None:
-                    candidates.append(prefix+(episode,))
-            # For this multiset, retaining the earliest feasible ending
-            # dominates every later ending for any possible following lesson.
-            return min(candidates,key=lambda x:sum(x[-1])) if candidates else None
-        picked=best(tuple(quotas.get(n,0) for n in lengths))
-        if picked is not None:
-            return [list(ep) for ep in picked]
-    raise ValueError("source cannot supply all requested complete, independently timed episodes")
+    lengths=(600,300,120)
+    @lru_cache(None)
+    def best(counts):
+        if not any(counts):
+            return ()
+        candidates=[]
+        for i,n in enumerate(lengths):
+            if not counts[i]:continue
+            previous=list(counts);previous[i]-=1
+            prefix=best(tuple(previous))
+            if prefix is None:continue
+            first=sum(prefix[-1]) if prefix else 0
+            episode=first_episode(n,first)
+            if episode is not None:candidates.append(prefix+(episode,))
+        # Earliest feasible ending dominates any later ending for remaining
+        # clips of this multiset.
+        return min(candidates,key=lambda x:sum(x[-1])) if candidates else None
+
+    def select(quotas):
+        if not quotas or any(n not in lengths or type(k) is not int or k<0 for n,k in quotas.items()):
+            raise ValueError("invalid timed episode quotas")
+        requested=[n for n,k in sorted(quotas.items(),reverse=True) for _ in range(k)]
+        if not requested:return []
+        if sum(requested)>len(pts):
+            raise ValueError("too few native frames for nonoverlapping episode quotas")
+        # Preserve the original <=3 preference/order, especially exact
+        # historical smoke receipts. Four or more use the exact count DP.
+        if len(requested)<=3:
+            for order in dict.fromkeys(permutations(requested)):
+                first=0;picked=[]
+                for n in order:
+                    episode=first_episode(n,first)
+                    if episode is None:break
+                    a,n=episode;picked.append([a,n]);first=a+n
+                if len(picked)==len(order):return picked
+        else:
+            picked=best(tuple(quotas.get(n,0) for n in lengths))
+            if picked is not None:return [list(ep) for ep in picked]
+        raise ValueError("source cannot supply all requested complete, independently timed episodes")
+    return select
+
+
+def select_episodes(pts_seconds,labels,quotas):
+    """Choose nonoverlapping complete lessons, including repeated clip lengths."""
+    return _episode_solver(pts_seconds,labels)(quotas)
+
+
+def select_episode_options(pts_seconds,labels,options):
+    """First exact feasible quota option, sharing unchanged per-episode checks."""
+    select=_episode_solver(pts_seconds,labels)
+    for quotas in options:
+        try:return select(quotas)
+        except ValueError as exc:
+            if 'cannot supply all requested' not in str(exc) and 'too few native frames' not in str(exc):raise
+    return []
 
 
 class TimedWindows(Dataset):

@@ -75,7 +75,23 @@ class InsufficientSmokeCoverage(ValueError):
     """Independent evidence is good but the first three episode lengths do not fit."""
 
 
-def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3):
+def repeat_short_options(limit):
+    """Prefer the original 4-clip mix, then any 600, then most valid mixed short clips."""
+    options=[]
+    if limit==4:options.append({600:1,300:1,120:2})
+    for long in (1,0):
+        for count in range(limit,max(1,long)-1,-1):
+            other=count-long
+            if other<0:continue
+            pairs=[(middle,other-middle) for middle in range(other+1)]
+            pairs.sort(key=lambda pair:(-(pair[0]>0 and pair[1]>0),-pair[0]))
+            for middle,short in pairs:
+                quota={n:k for n,k in ((600,long),(300,middle),(120,short)) if k}
+                if quota and quota not in options:options.append(quota)
+    return options
+
+
+def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repeat_short_windows=False):
     from itertools import combinations
     from trueskate_ai.model1.timed_dataset import select_episodes
     if clips_per_recording not in (3,4):
@@ -88,6 +104,10 @@ def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3):
                 raise InsufficientSmokeCoverage(str(exc)) from exc
             raise
     limit=min(clips_per_recording,remaining if remaining is not None else clips_per_recording)
+    if repeat_short_windows:
+        if clips_per_recording!=4:raise ValueError('repeated short windows require explicit four-clip cap')
+        from trueskate_ai.model1.timed_dataset import select_episode_options
+        return select_episode_options(pts,labels,repeat_short_options(limit))
     options=[]
     if limit==4:
         options.append({600:1,300:1,120:2})
@@ -102,7 +122,7 @@ def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3):
     return []
 
 
-def register(out, entry, *, smoke, remaining=None, clips_per_recording=3):
+def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_short_windows=False):
     """Rebuild/check a one-recording actual bundle from its physical evidence."""
     from trueskate_ai.model1.timed_dataset import load_bundle, pack
     capture = load(out/'capture.json')
@@ -160,7 +180,7 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3):
         pts = load(out/'native_pts.json')
         # Every selected clip must pass the unchanged independent admission.
         episodes=choose_episodes(pts,labels,smoke=smoke,remaining=remaining,
-                                 clips_per_recording=clips_per_recording)
+                                 clips_per_recording=clips_per_recording,repeat_short_windows=repeat_short_windows)
         if not episodes:
             return dict(status='no admitted episodes',id=entry['id'])
         row=dict(id=entry['id'],group=entry['id'],split=capture['split'],park=entry['park'],
@@ -279,6 +299,10 @@ def run(args):
     if requested_clips is not None and requested_clips!=clips_per_recording:
         raise ValueError('cannot alter an established per-recording cap on resume')
     state['clips_per_recording']=clips_per_recording
+    repeat_short=bool(state.get('repeat_short_windows') or getattr(args,'repeat_short_windows',False))
+    if repeat_short:
+        if clips_per_recording!=4:raise ValueError('repeated short windows require explicit four-clip cap')
+        state['repeat_short_windows']=True
     save(ledger,state)
     last_capture=None
     receivers=getattr(args,'receiver',None)
@@ -398,6 +422,7 @@ def run(args):
                     return reserve_pending()
                 return bool(ready is False and (receivers or pending_limit) and not smoke)
             options={'clips_per_recording':clips_per_recording} if clips_per_recording!=3 else {}
+            if repeat_short and not smoke:options['repeat_short_windows']=True
             if key:
                 options['remaining']=remaining
             try:
@@ -562,6 +587,8 @@ def main():
                    help='bounded fresh IDs for complete but inadequate initial recordings; never admit before a three-length smoke')
     p.add_argument('--clips-per-recording',type=int,choices=(3,4),
                    help='opt in to fourth 120-frame episode if independent coverage permits; smoke stays exactly three')
+    p.add_argument('--repeat-short-windows',action='store_true',
+                   help='after exact smoke, permit repeated independently valid 120/300 clips under four-clip cap')
     p.add_argument('--retry-clean-faults',type=int,choices=(2,3),default=0,
                    help='stop after this many consecutive failed acquisitions; retry only with fresh clean recorder/board/scene proof')
     p.add_argument('--admission-only',action='store_true',help='offline; never opens a connection')
