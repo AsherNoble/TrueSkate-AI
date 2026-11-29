@@ -6,7 +6,7 @@ import json
 CATALOGUE = Path(__file__).resolve().parents[3] / 'config' / 'skateboards.json'
 ALL_SLOTS = tuple(range(7))
 SLOTS = (0, 1, 2, 3, 4, 6)
-PARKS = ('The Workshop', 'Skateboard GB 2024', 'SLS 2016 Super Crown',
+PARKS = ('Skatepark: Inbound', 'Skateboard GB 2024', 'SLS 2016 Super Crown',
          'SLS 2016 Newark', 'SLS 2013: Super Crown')
 
 

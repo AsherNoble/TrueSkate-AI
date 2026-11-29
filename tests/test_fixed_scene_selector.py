@@ -75,3 +75,11 @@ def test_reduced_matrix_and_strict_new_qualification(profile,tmp_path):
     data=json.loads(report.read_text());data['transitions'][0]['passed']=None
     report.write_text(json.dumps(data))
     with pytest.raises(ValueError):fixed.qualified_profile(profile,report)
+
+
+def test_inbound_replaces_workshop_in_collection_lineup():
+    from trueskate_ai.collection.skateboards import pilot_quotas
+    assert PARKS == ('Skatepark: Inbound', 'Skateboard GB 2024', 'SLS 2016 Super Crown',
+                     'SLS 2016 Newark', 'SLS 2013: Super Crown')
+    assert {row['park'] for row in pilot_quotas()} == {'Skatepark: Inbound'}
+    assert sum(row['clips'] for row in pilot_quotas()) == 50
