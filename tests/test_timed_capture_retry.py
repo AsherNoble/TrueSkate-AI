@@ -362,3 +362,57 @@ def test_retry_reset_uses_exact_header_close_and_bounded_short_presses(tmp_path,
     else:
         assert recovery.prove_and_restore(args,folder,service,{})['status']=='clean-failed-capture'
         assert actions==(['close','short-press'] if case=='exact-menu' else ['short-press']*3)
+
+
+@pytest.mark.parametrize('have_spare',[True,False])
+def test_cross_cell_pending_revisits_earlier_deficit_and_keeps_later_raw(tmp_path,monkeypatch,have_spare):
+    import qualify_composite_pilot_smoke as composite
+    out=tmp_path/'campaign';out.mkdir();manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=0,clips=20),dict(park=PARK,skateboard=1,clips=20)]))
+    plan=tmp_path/'continuous.json';capture.save(plan,dict(timing_profile=campaign.CONTINUOUS_PROFILE))
+    rows=[dict(id=rid,park=PARK,skateboard=slot,plan=str(plan),park_reference='park.png')
+          for rid,slot in [('first',0),('spare',0),('later',1),('later-spare',1)] if have_spare or rid!='spare']
+    state=dict(manifest_sha256=capture.file_hash(manifest),recordings={},
+        composite_smoke=dict(clips=0,recordings=[]),clips_per_recording=4,continuous_clips_per_recording=12,
+        continuous_overlap_selection=dict(strides=[60,30,15],cap=20,historical_ids=[]))
+    capture.save(out/'campaign.json',state)
+    monkeypatch.setattr(composite,'validate_composite',lambda *a,**kw:None)
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:None)
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    actual={};attempted=[];admitted=[]
+    monkeypatch.setattr(campaign,'export_pending',lambda folder,*a:True if folder.name in actual else None)
+    def execute(cmd,check):
+        folder=Path(cmd[cmd.index('--out')+1]);folder.mkdir();attempted.append(folder.name)
+        capture.save(folder/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(campaign.subprocess,'run',execute)
+    def register(folder,entry,*,smoke,remaining,**kw):
+        assert not smoke and kw['clips_per_recording']==20 and kw['overlap_strides']==[60,30,15]
+        count=min(actual[entry['id']],remaining);admitted.append((entry['id'],count))
+        return dict(status='admitted',episodes=[[i*15,120] for i in range(count)])
+    monkeypatch.setattr(campaign,'register',register)
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=1,admission_only=False,
+        pending_exports=2,pending_cross_cell=True,receiver=None,phone_ip='phone',port='serial',tunnel_python='device-python',
+        selector_profile='profile',selector_qualification='report',selector_state='state',rig_owner='owner',
+        rsd=None,touch_anchors=False,frame_witnesses=False,marker_helper=None,
+        runner=None,cleanup_python=None,attachment_directory=None)
+    def pending():
+        return [(r['id'],r['reserved_clips']) for r in capture.load(out/'campaign.json')['pending_exports']]
+    campaign.run(args)
+    assert attempted==['first'] and pending()==[('first',20)]
+    campaign.run(args)
+    assert attempted==['first','later'] and pending()==[('first',20),('later',20)]
+    actual.update(first=12,later=20)
+    campaign.run(args)
+    if not have_spare:
+        assert attempted==['first','later'] and pending()==[('later',20)] and admitted==[('first',12)]
+        assert [q['clips'] for q in capture.load(out/'campaign.json')['quota_progress']]==[12,0]
+        return
+    assert attempted==['first','later','spare']
+    assert pending()==[('spare',8),('later',20)] and admitted==[('first',12)]
+    actual['spare']=8
+    campaign.run(args)
+    assert admitted==[('first',12),('first',12),('spare',8),('later',20)]
+    assert attempted==['first','later','spare'] and not pending()
+    final=capture.load(out/'campaign.json')
+    assert [q['clips'] for q in final['quota_progress']]==[20,20]

@@ -465,9 +465,35 @@ def run(args):
     if pending_limit and (receivers or not quota_targets):
         raise ValueError('capture-ahead needs explicit quotas and external, not rig-local, export')
     pending=[]
+    cross_cell=bool(getattr(args,'pending_cross_cell',False))
+    if cross_cell and (pending_limit!=2 or not smoke_passed or not quota_targets):
+        raise ValueError('cross-cell capture-ahead requires exactly two bounded post-smoke external reservations')
+    previous_pending=state.get('pending_exports',[])
+    row_order={r['id']:i for i,r in enumerate(rows)}
+    unseen={}
+    if cross_cell:
+        if len(previous_pending)>pending_limit or len({r['id'] for r in previous_pending})!=len(previous_pending):
+            raise ValueError('saved cross-cell pending reservation limit differs')
+        for saved in previous_pending:
+            rid=saved['id'];entry=rows[row_order[rid]];key=(entry['park'],entry['skateboard'])
+            if ((saved['park'],saved['skateboard'])!=key or type(saved['reserved_clips']) is not int
+                    or not 1<=saved['reserved_clips']<=recording_clip_cap(state,entry)
+                    or load(args.out/rid/'capture.json')['status']!='captured'
+                    or state['recordings'].get(rid)!='awaiting ordered independent admission'):
+                raise ValueError('saved cross-cell pending reservation is not a completed named raw capture')
+            unseen[rid]=saved
+    elif len({(r['park'],r['skateboard']) for r in previous_pending})>1:
+        raise ValueError('settle existing cross-cell reservations using the same bounded capture-ahead policy')
+
+    def persist_pending():
+        # Unvisited later raw remains reserved during an earlier-cell deficit.
+        state['pending_exports']=sorted([*pending,*unseen.values()],key=lambda r:row_order[r['id']])
+
+    def reserved_for(key):
+        return sum(r['reserved_clips'] for r in pending if (r['park'],r['skateboard'])==key)
+
     if pending_limit or 'pending_exports' in state:
-        # This is a reservation of possible clips, never an admission count.
-        state['pending_exports']=[]
+        persist_pending()
         save(ledger,state)
     deadline=time.monotonic()+60*args.minutes
     for index,entry in enumerate(rows):
@@ -491,22 +517,32 @@ def run(args):
             # older deferred rows can consume this cell's remaining quota.
             last_capture=folder;consecutive_faults=0
             continue
-        if pending and key!=(pending[0]['park'],pending[0]['skateboard']):
+        if pending and key!=(pending[0]['park'],pending[0]['skateboard']) and not cross_cell:
             # Stop at the cell boundary until actual admitted counts are known.
             if folder.exists():
                 raise RuntimeError('later quota has a capture while prior quota admission is pending')
             return
+        if cross_cell and key:
+            earlier=list(quota_targets)[:list(quota_targets).index(key)]
+            if any(progress[cell]+reserved_for(cell)<quota_targets[cell] for cell in earlier):
+                # A preceding cell ran out of eligible clips/spares. Leave
+                # every completed later recording reserved, not admitted.
+                return
+            if rid in unseen:
+                unseen.pop(rid);persist_pending();save(ledger,state)
 
         def reserve_pending():
             # The first smoke never reaches this branch. Reserve all possible
             # later clips, not just the three historically distinct lengths.
             row_cap=post_saved['max_eligible_clips'] if post_saved else entry_cap
-            reserved=min(row_cap,remaining-sum(row['reserved_clips'] for row in pending))
+            reserved=min(row_cap,remaining-(reserved_for(key) if cross_cell else sum(row['reserved_clips'] for row in pending)))
             if reserved<=0:
                 raise RuntimeError('existing captures exceed the unadmitted quota reservation')
             result=dict(id=rid,park=key[0],skateboard=key[1],reserved_clips=reserved)
+            if cross_cell and len(pending)+len(unseen)>=pending_limit:
+                raise RuntimeError('completed raw exceeds global two-capture pending limit')
             pending.append(result)
-            state['pending_exports']=pending
+            persist_pending()
             state['recordings'][rid]='awaiting ordered independent admission'
             save(ledger,state)
             return True
@@ -710,12 +746,20 @@ def run(args):
             if consecutive_faults>=retry_limit:
                 return
             continue
+        if cross_cell and key and reserved_for(key)>=remaining:
+            # This spare is not quota-filled yet: earlier proof may come up
+            # short. Skip untouched rows provisionally without recording a
+            # permanent disposition, and move to the next condition once.
+            continue
         if args.admission_only or count>=args.max_captures or time.monotonic()+65>deadline or (args.out/'PAUSE').exists():
             return
-        if pending and (len(pending)>=pending_limit or sum(row['reserved_clips'] for row in pending)>=remaining):
-            return
-        if key and any(progress[earlier] < quota_targets[earlier] for earlier in list(quota_targets)[:list(quota_targets).index(key)]):
-            raise RuntimeError('previous park/skateboard quota has not been filled; add more plans before advancing')
+        if cross_cell:
+            if len(pending)+len(unseen)>=pending_limit:return
+        else:
+            if pending and (len(pending)>=pending_limit or sum(row['reserved_clips'] for row in pending)>=remaining):
+                return
+            if key and any(progress[earlier] < quota_targets[earlier] for earlier in list(quota_targets)[:list(quota_targets).index(key)]):
+                raise RuntimeError('previous park/skateboard quota has not been filled; add more plans before advancing')
         prior=row_cadence(args,entry)
         if prior:
             capture_plan(Path(entry['plan']),cadence=True)
@@ -785,6 +829,7 @@ def main():
     p.add_argument('--receiver', action='append', type=Path, help='auto-export independent labels from this calibrated receiver (repeatable)')
     p.add_argument('--pending-exports',type=int,choices=range(1,5),default=0,metavar='1..4',
                    help='after admitted smoke, reserve bounded same-condition captures for an external CPU worker; never count pending clips')
+    p.add_argument('--pending-cross-cell',action='store_true',help='with two external export reservations, allow one later cell only when earlier residual is fully reserved')
     p.add_argument('--prior-pilot-smoke',type=Path,nargs=2,metavar=('PILOT_MANIFEST','PILOT_ROOT'),
                    help='carry only a completed exact recursive pilot smoke into its 550-clip bulk')
     p.add_argument('--smoke-attempts',type=int,choices=range(2,7),default=0,metavar='2..6',
