@@ -81,6 +81,33 @@ def record_coast(args, phone, marks, recording, receiver, deadline, *, coast_pus
         raise RuntimeError('game coast ended outside the original recording')
     save(args.out/'game-coast.json',output)
 
+def coast_idle_navigation_proof(folder,uid,park,reference_sha256=None):
+    """Permit only the qualified recursive park's known idle navigation overlay."""
+    import json
+    from trueskate_ai.collection.skateboards import PARKS
+    from collect_pico_gestures import verify_gameplay
+    from ..frame_witness.cadence import check_prelude
+    from probe_xr2_frame_witness import workshop_push
+    if park not in PARKS:
+        raise ValueError('idle coast navigation requires a known recursive park')
+    intent_path=folder/'push-intent.json'
+    reply_path=folder/'push-response.json'
+    intent=json.loads(intent_path.read_text())
+    scene=intent['scene']['park']
+    ref=scene.get('reference_sha256')
+    if (scene.get('idle_navigation_allowed') is not True or intent.get('gesture')!=workshop_push()
+            or not isinstance(ref,str) or len(ref)!=64
+            or (reference_sha256 is not None and ref!=reference_sha256)):
+        raise ValueError('idle coast navigation lacks the verified protected prelude')
+    shot=check_prelude(folder,uuid.UUID(str(uid)),park=park,reference_sha256=ref)
+    screenshot_hash=verify_gameplay(shot,allow_idle_navigation=True)
+    if screenshot_hash!=scene['screenshot_sha256']:
+        raise ValueError('idle coast prelude screenshot changed')
+    return dict(park=park,reference_sha256=ref,prelude_screenshot_sha256=screenshot_hash,
+                prelude_intent_sha256=hashlib.sha256(intent_path.read_bytes()).hexdigest(),
+                prelude_response_sha256=hashlib.sha256(reply_path.read_bytes()).hexdigest())
+
+
 def verify_diagnostic_pushes(folder,evidence):
     """Recheck exact optional coast excursions from raw intent, screenshot and response."""
     if 'diagnostic_pushes' not in evidence:
@@ -104,6 +131,12 @@ def verify_diagnostic_pushes(folder,evidence):
         response=json.loads((path/'push-response.json').read_text())
         shot=path/'before-push.png'
         gesture=intent['gesture']
+        idle=intent.get('idle_navigation_provenance')
+        if idle is not None:
+            actual=coast_idle_navigation_proof(folder,evidence['recording_uuid'],idle['park'],idle['reference_sha256'])
+            if idle!=actual:
+                raise ValueError('idle diagnostic coast prelude provenance differs')
+        navigation={'allow_idle_navigation':True} if idle is not None else {}
         stamp=[row['callback_start_host_s'],intent['screenshot_begin_host_s'],
               intent['screenshot_end_host_s'],intent['dispatch_host_s'],response['host_s'],
               row['callback_end_host_s']]
@@ -113,7 +146,7 @@ def verify_diagnostic_pushes(folder,evidence):
                 or any(uuid.UUID(v['recording_uuid'])!=uuid.UUID(evidence['recording_uuid']) or v['ordinal']!=i
                        for v in (intent,response)) or response.get('acknowledged') is not True
                 or gesture!=workshop_push() or not all(segment_is_safe(a,b) for a,b in zip(gesture['points'],gesture['points'][1:]))
-                or verify_gameplay(shot)!=intent['screenshot_sha256']):
+                or verify_gameplay(shot,**navigation)!=intent['screenshot_sha256']):
             raise ValueError('unverified diagnostic-only coast push')
         with Image.open(shot) as image:
             if abs(image.width/image.height-414/896)>.02:

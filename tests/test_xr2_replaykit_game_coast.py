@@ -104,10 +104,22 @@ def test_coast_push_guard_exact_uuid_and_intent(tmp_path,monkeypatch,correct_uui
             probe.coast_push(args,'phone',{'uuid':uid},expired,1,12.)
         assert not sent and not (tmp_path/'coast-push-01'/'push-intent.json').exists()
 
-def test_offline_coast_receipt_checks_both_known_pushes_and_screen_bytes(tmp_path,monkeypatch):
+@pytest.mark.parametrize('idle_navigation',[False,True])
+def test_offline_coast_receipt_checks_both_known_pushes_and_screen_bytes(tmp_path,monkeypatch,idle_navigation):
     from PIL import Image
     from probe_xr2_frame_witness import workshop_push
     uid=str(uuid.uuid4())
+    monkeypatch.setattr('collect_pico_gestures.verify_gameplay',lambda p,**k:hashlib.sha256(p.read_bytes()).hexdigest())
+    proof=None
+    if idle_navigation:
+        shot=tmp_path/'before-dispatch.png'
+        Image.new('RGB',(414,896)).save(shot)
+        h=hashlib.sha256(shot.read_bytes()).hexdigest()
+        (tmp_path/'push-intent.json').write_text(json.dumps(dict(recording_uuid=uid,gesture=workshop_push(),
+            scene={'park':dict(park='Skateboard GB 2024',idle_navigation_allowed=True,
+                               screenshot_sha256=h,reference_sha256=h)})))
+        (tmp_path/'push-response.json').write_text(json.dumps(dict(recording_uuid=uid,acknowledged=True)))
+        proof=coast.coast_idle_navigation_proof(tmp_path,uid,'Skateboard GB 2024',h)
     rows=[]
     for ordinal,offset in enumerate((3.,7.),1):
         folder=tmp_path/f'coast-push-{ordinal:02d}';folder.mkdir()
@@ -117,15 +129,69 @@ def test_offline_coast_receipt_checks_both_known_pushes_and_screen_bytes(tmp_pat
         started=10+offset
         (folder/'push-intent.json').write_text(json.dumps(dict(recording_uuid=uid,ordinal=ordinal,
             gesture=workshop_push(),screenshot_sha256=h,screenshot_begin_host_s=started+.1,
-            screenshot_end_host_s=started+.2,dispatch_host_s=started+.3)))
+            screenshot_end_host_s=started+.2,dispatch_host_s=started+.3,
+            **({'idle_navigation_provenance':proof} if proof else {}))))
         (folder/'push-response.json').write_text(json.dumps(dict(recording_uuid=uid,ordinal=ordinal,
             acknowledged=True,host_s=started+.5)))
         rows.append(dict(ordinal=ordinal,folder=folder.name,target_offset_s=offset,
                          callback_start_host_s=started,callback_end_host_s=started+.6))
     evidence=dict(coast_seconds=12,recording_uuid=uid,opening={'host_end_s':10},
                   closing={'host_begin_s':22.1},diagnostic_pushes=rows)
-    monkeypatch.setattr('collect_pico_gestures.verify_gameplay',lambda p:hashlib.sha256(p.read_bytes()).hexdigest())
     coast.verify_diagnostic_pushes(tmp_path,evidence)
+    if proof:
+        prior=tmp_path/'push-response.json'
+        raw=prior.read_text()
+        prior.write_text(raw+' ')
+        with pytest.raises(ValueError,match='provenance differs'):
+            coast.verify_diagnostic_pushes(tmp_path,evidence)
+        prior.write_text(raw)
     Image.new('RGB',(414,896),(30,30,30)).save(tmp_path/'coast-push-02'/'before-push.png')
     with pytest.raises(ValueError,match='unverified diagnostic'):
         coast.verify_diagnostic_pushes(tmp_path,evidence)
+
+
+def test_idle_coast_navigation_is_bound_to_exact_verified_prelude(tmp_path,monkeypatch):
+    import base64,io
+    from PIL import Image
+    import probe_xr2_frame_witness as probe
+    uid=str(uuid.uuid4()); park='Skateboard GB 2024'; now=[10.]
+    sent=[]; approvals=[]
+    stream=io.BytesIO()
+    Image.new('RGB',(414,896),(30,60,90)).save(stream,format='PNG')
+    image=stream.getvalue()
+    (tmp_path/'before-dispatch.png').write_bytes(image)
+    reference=tmp_path/'reference.png';reference.write_bytes(image)
+    h=hashlib.sha256(image).hexdigest()
+    prelude=dict(recording_uuid=uid,gesture=probe.workshop_push(),scene={'park':dict(
+        park=park,idle_navigation_allowed=True,screenshot_sha256=h,reference_sha256=h)})
+    (tmp_path/'push-intent.json').write_text(json.dumps(prelude))
+    (tmp_path/'push-response.json').write_text(json.dumps(dict(recording_uuid=uid,acknowledged=True)))
+    def verify(path,*,allow_idle_navigation=False):
+        approvals.append(allow_idle_navigation)
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    def http(url,*a,timeout):
+        now[0]+=.05
+        if url.endswith('/wda/video'):
+            return {'value':{'uuid':uid}}
+        if url.endswith('/wda/activeAppInfo'):
+            return {'value':{'bundleId':coast.GAME}}
+        if url.endswith('/screenshot'):
+            return {'value':base64.b64encode(image).decode()}
+        assert a[0]==probe.workshop_push()['payload']
+        sent.append(url);return {'value':None}
+    monkeypatch.setattr(probe,'http',http)
+    monkeypatch.setattr(probe,'time',SimpleNamespace(monotonic=lambda:now[0]))
+    monkeypatch.setattr('collect_pico_gestures.verify_gameplay',verify)
+    args=SimpleNamespace(method='rolling-reentry',coast_pushes=True,absolute_display_phase=True,
+        game_coast_seconds=12,out=tmp_path,pause_file=tmp_path/'PAUSE',park=park,one_workshop_push=reference)
+    expired=SimpleNamespace(is_set=lambda:False)
+    probe.coast_push(args,'phone',{'uuid':uid},expired,1,12.)
+    saved=json.loads((tmp_path/'coast-push-01'/'push-intent.json').read_text())
+    provenance=coast.coast_idle_navigation_proof(tmp_path,uid,park,h)
+    assert saved['idle_navigation_provenance']==provenance
+    assert approvals and all(approvals) and len(sent)==1
+    prelude['recording_uuid']=str(uuid.uuid4())
+    (tmp_path/'push-intent.json').write_text(json.dumps(prelude))
+    with pytest.raises(ValueError,match='guarded park warm-up'):
+        probe.coast_push(args,'phone',{'uuid':uid},expired,2,12.)
+    assert len(sent)==1

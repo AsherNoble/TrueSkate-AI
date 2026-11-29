@@ -4,6 +4,7 @@ import argparse
 import fcntl
 from functools import cache
 import json
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -89,6 +90,14 @@ def coast_push(args,phone,recording,expired,ordinal,deadline):
             raise RuntimeError('coast push lost exact active UUID or game foreground')
         budget()
     guard()
+    idle=None
+    park=getattr(args,'park','Workshop')
+    if park in PARKS:
+        from xr2_timed_paths.replaykit.game_coast import coast_idle_navigation_proof
+        reference=args.one_workshop_push
+        if not reference or not reference.is_file():
+            raise ValueError('idle coast navigation needs the original qualified park reference')
+        idle=coast_idle_navigation_proof(args.out,uid,park,hashlib.sha256(reference.read_bytes()).hexdigest())
     begin=time.monotonic()
     shot=folder/'before-push.png'
     shot.write_bytes(base64.b64decode(http(phone+'/screenshot',timeout=budget())['value'],validate=True))
@@ -97,10 +106,13 @@ def coast_push(args,phone,recording,expired,ordinal,deadline):
         width,height=image.size
         if abs(width/height-414/896)>.02:
             raise ValueError('unexpected viewport for coast push')
-    shot_hash=verify_gameplay(shot)
+    navigation={'allow_idle_navigation':True} if idle is not None else {}
+    shot_hash=verify_gameplay(shot,**navigation)
     guard()
     intent=dict(recording_uuid=uid,ordinal=ordinal,gesture=gesture,screenshot_sha256=shot_hash,
                 screenshot_begin_host_s=begin,screenshot_end_host_s=received,dispatch_host_s=time.monotonic())
+    if idle is not None:
+        intent['idle_navigation_provenance']=idle
     with (folder/'push-intent.json').open('x') as f:
         json.dump(intent,f,allow_nan=False)
     response=http(phone+'/wda/perform_trick_gestures',gesture['payload'],timeout=budget())
