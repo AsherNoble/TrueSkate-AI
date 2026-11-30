@@ -686,3 +686,47 @@ def test_later_worker_receipt_stays_reserved_until_actual_admission(tmp_path,mon
     state=capture.load(ledger)
     assert attempted==['early'] and [r['id'] for r in state['pending_exports']]==['early']
     assert state['recordings']['later']=='admitted' and [q['clips'] for q in state['quota_progress']]==[0,20]
+
+
+def test_deferred_failed_capture_accepts_only_exact_finalized_prior_sibling(tmp_path,monkeypatch):
+    import finalize_deferred_native as finalizer
+    folder=tmp_path/'failed';folder.mkdir()
+    prior=tmp_path/'prior';prior.mkdir()
+    uid,old=(str(uuid.uuid4()).upper() for _ in range(2))
+    directory='tmp/Attachments';owner='owner'
+    receipt=dict(recording_uuid=old,rig_owner=owner,attachment_directory=directory)
+    baseline=dict(locations=[directory],remaining_uuids=[old])
+    cleanup=dict(baseline,asked=1)
+    export=dict(sha256='native hash')
+    capture.save(folder/'start-intent.json',dict(attachment_directory=directory))
+    capture.save(folder/'attachments-at-start.json',baseline)
+    capture.save(folder/'cleanup-intent.json',dict(uuid=uid,directory=directory,sha256=export['sha256']))
+    capture.save(prior/'raw-acquisition.json',receipt)
+    capture.save(prior/'native-finalization.json',dict(recording_uuid=old))
+    capture.save(prior/'cleanup.json',dict(remaining_uuids=[]))
+    monkeypatch.setattr(recovery,'validate_raw_acquisition',lambda p:capture.load(p/'raw-acquisition.json'))
+    monkeypatch.setattr(recovery,'previous_cleanup_verified',lambda *a:True)
+    monkeypatch.setattr(finalizer,'verify_deferred_finalization',lambda p:capture.load(p/'native-finalization.json'))
+    def check(**kwargs):
+        return recovery.deferred_failure_predecessor(folder,uid,export,baseline,cleanup,
+                                     rig_owner=kwargs.get('owner',owner),attachment_directory=directory)
+    assert check()==dict(folder='prior',recording_uuid=old,raw_sha256=capture.file_hash(prior/'raw-acquisition.json'),
+                         finalization_sha256=capture.file_hash(prior/'native-finalization.json'))
+    with pytest.raises(ValueError,match='final cleanup'):
+        check(owner='other')
+    capture.save(prior/'cleanup.json',dict(remaining_uuids=[str(uuid.uuid4())]))
+    with pytest.raises(ValueError,match='final cleanup'):
+        check()
+    capture.save(prior/'cleanup.json',dict(remaining_uuids=[]))
+    cleanup['remaining_uuids']=[uid]
+    with pytest.raises(ValueError,match='sole predecessor'):
+        check()
+    cleanup['remaining_uuids']=[old]
+    capture.save(folder/'attachments-at-start.json',dict(locations=[directory],remaining_uuids=[]))
+    with pytest.raises(ValueError,match='sole predecessor'):
+        check()
+    capture.save(folder/'attachments-at-start.json',baseline)
+    other=tmp_path/'duplicate';other.mkdir()
+    capture.save(other/'raw-acquisition.json',receipt)
+    with pytest.raises(ValueError,match='exactly one'):
+        check()
