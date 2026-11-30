@@ -96,13 +96,25 @@ def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigatio
         # landmarks, with stronger correlations than the ordinary direct
         # check; this verifies park identity, not an exact camera position.
         if allow_idle_navigation and not closed_door:
-            candidates = [(dx, dy, scores(dx, dy)) for dx in range(-3, 4)
-                          for dy in range(-3, 4) if (dx, dy) != (0, 0)]
-            good = [(dx, dy, v) for dx, dy, v in candidates if v and min(v) >= .90]
-            if good:
-                dx, dy, values = max(good, key=lambda row: (min(row[2]),
-                    -abs(row[0])-abs(row[1]), -row[0], -row[1]))
-                translated = dict(offset_xy=[dx, dy], correlations=values)
+            import numpy as np
+            # The collection waypoint can drift by several logical pixels.
+            # Evaluate all offsets at once, retaining the same common-offset
+            # requirement rather than independently matching each landmark.
+            radius = 24
+            maps = []
+            for left, top, right, bottom in regions:
+                known = b[top:bottom, left:right]
+                if known.std() < 8:
+                    break
+                search = a[top-radius:bottom+radius, left-radius:right+radius]
+                maps.append(cv2.matchTemplate(search, known, cv2.TM_CCOEFF_NORMED))
+            if len(maps) == len(regions):
+                agreement = np.min(np.stack(maps), axis=0)
+                iy, ix = np.unravel_index(int(np.argmax(agreement)), agreement.shape)
+                dx, dy = int(ix)-radius, int(iy)-radius
+                values = scores(dx, dy)
+                if values and min(values) >= .90:
+                    translated = dict(offset_xy=[dx, dy], correlations=values)
         if translated is None:
             raise ValueError("Workshop scenery unverified")
     return dict(park="Workshop", screenshot=image.name,

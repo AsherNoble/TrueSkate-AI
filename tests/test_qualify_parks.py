@@ -205,7 +205,7 @@ def test_recursive_park_accepts_only_bounded_common_scenery_shift(tmp_path):
     with pytest.raises(ValueError, match='scenery unverified'):
         verify_workshop(shifted, ref)
     farther = tmp_path/'farther.png'
-    Image.fromarray(np.roll(raw, -4, axis=1)).save(farther)
+    Image.fromarray(np.roll(raw, -25, axis=1)).save(farther)
     with pytest.raises(ValueError, match='scenery unverified'):
         verify_workshop(farther, ref, allow_idle_navigation=True)
 
