@@ -554,6 +554,9 @@ def run(args):
     if worker_pack and (not 2<=pending_limit<=24 or not smoke_passed or not quota_targets):
         raise ValueError('worker pack requires bounded post-smoke external pending route')
     cross_cell=bool(getattr(args,'pending_cross_cell',False))
+    defer_exhausted=bool(getattr(args,'defer_exhausted_cells',False))
+    if defer_exhausted and (not smoke_passed or not quota_targets or pending_limit and not cross_cell):
+        raise ValueError('exhausted-cell continuation requires established exact quotas and cross-cell pending order')
     if cross_cell and (not 2<=pending_limit<=24 or not smoke_passed or not quota_targets):
         raise ValueError('cross-cell capture-ahead requires bounded post-smoke external reservations')
     if pending_limit>4 and not cross_cell:raise ValueError('large proof backlog requires explicit cross-cell reservation route')
@@ -582,6 +585,30 @@ def run(args):
 
     def reserved_for(key):
         return sum(r['reserved_clips'] for r in pending if (r['park'],r['skateboard'])==key)
+
+    cell_rows={key:[r['id'] for r in rows if (r.get('park'),r.get('skateboard'))==key] for key in quota_targets}
+    def exhausted(key):
+        reserved_ids={r['id'] for r in [*pending,*unseen.values()]}
+        return all(rid in reserved_ids or rid in failures or state['recordings'].get(rid) in FINAL_NON_ADMITTED
+                   or state['recordings'].get(rid) in ('admitted','quota filled')
+                   for rid in cell_rows[key])
+    def permit_prior_deficits(key,*,include_reservations):
+        earlier=list(quota_targets)[:list(quota_targets).index(key)]
+        gaps=[cell for cell in earlier if progress[cell]+(reserved_for(cell) if include_reservations else 0)<quota_targets[cell]]
+        if not gaps:return True
+        if not defer_exhausted or any(not exhausted(cell) for cell in gaps):return False
+        # This is a live deficit record, not an admission nor a permanently
+        # skipped condition. Fresh manifest spares will be visited in their
+        # original cell on every subsequent run.
+        known={(r['park'],r['skateboard']):r for r in state.get('deferred_cells',[])}
+        for cell in gaps:
+            known[cell]=dict(park=cell[0],skateboard=cell[1],actual_clips=progress[cell],
+                reserved_clips=reserved_for(cell),target_clips=quota_targets[cell],
+                exhausted_source_ids=cell_rows[cell])
+        updated=[known[k] for k in quota_targets if k in known]
+        if updated!=state.get('deferred_cells'):
+            state['deferred_cells']=updated;save(ledger,state)
+        return True
 
     if pending_limit or 'pending_exports' in state:
         persist_pending()
@@ -614,10 +641,12 @@ def run(args):
                 raise RuntimeError('later quota has a capture while prior quota admission is pending')
             return
         if cross_cell and key:
-            earlier=list(quota_targets)[:list(quota_targets).index(key)]
-            if any(progress[cell]+reserved_for(cell)<quota_targets[cell] for cell in earlier):
-                # A preceding cell ran out of eligible clips/spares. Leave
-                # every completed later recording reserved, not admitted.
+            existing_known=rid in failures or (folder/'capture.json').is_file() or (folder/'raw-acquisition.json').is_file()
+            if not (defer_exhausted and existing_known) and not permit_prior_deficits(key,include_reservations=True):
+                # Never actuate a later unstarted source while a prior cell
+                # still has untouched eligible rows. But scan past it to
+                # already-acquired later raw for independent per-cell admission.
+                if defer_exhausted:continue
                 return
             if rid in unseen:
                 unseen.pop(rid);persist_pending();save(ledger,state)
@@ -711,7 +740,8 @@ def run(args):
             last_capture=folder
             consecutive_faults=0
             disposition=state['recordings'].get(rid)
-            if pending_limit and pending:
+            ordered_pending=any((r['park'],r['skateboard'])==key for r in pending) if defer_exhausted else bool(pending)
+            if pending_limit and ordered_pending:
                 # A historical terminal non-admission is not a new raw
                 # reservation. Never overwrite an actual prior admission.
                 if disposition in FINAL_NON_ADMITTED:return True
@@ -733,7 +763,7 @@ def run(args):
                     return defer_smoke('independent timing withheld')
                 if pending_limit and ready is None and not smoke:
                     return reserve_pending()
-                return bool(ready is False and (receivers or pending_limit) and not smoke)
+                return bool(ready is False and (receivers or pending_limit or defer_exhausted) and not smoke)
             options={'clips_per_recording':entry_cap} if entry_cap!=3 else {}
             if (repeat_short or entry_cap in CONTINUOUS_CLIP_CAPS) and not smoke:options['repeat_short_windows']=True
             overlap=overlap_policy(state,entry)
@@ -776,6 +806,8 @@ def run(args):
                     return False
             if key and admission['status']=='admitted':
                 progress[key] += len(admission['episodes'])
+                if defer_exhausted and progress[key]==quota_targets[key] and state.get('deferred_cells'):
+                    state['deferred_cells']=[r for r in state['deferred_cells'] if (r['park'],r['skateboard'])!=key]
                 if smoke:
                     # Only after a real three-length smoke passes can earlier
                     # independently valid partial episodes contribute. Recheck
@@ -802,8 +834,8 @@ def run(args):
         completed_raw=physical_completion(folder,allow_deferred=deferred_native) if folder.exists() else None
         if completed_raw=='captured':
             if not admit_capture():
-                if smoke or key:
-                    return
+                if defer_exhausted and not smoke:continue
+                if smoke or key:return
             continue
         if completed_raw=='deferred':
             # It is a known stopped physical acquisition, NOT an admitted
@@ -863,13 +895,16 @@ def run(args):
             # permanent disposition, and move to the next condition once.
             continue
         if args.admission_only or count>=args.max_captures or time.monotonic()+65>deadline or (args.out/'PAUSE').exists():
+            if defer_exhausted:continue
             return
         if cross_cell:
-            if len(pending)+len(unseen)>=pending_limit:return
+            if len(pending)+len(unseen)>=pending_limit:
+                if defer_exhausted:continue
+                return
         else:
             if pending and (len(pending)>=pending_limit or sum(row['reserved_clips'] for row in pending)>=remaining):
                 return
-            if key and any(progress[earlier] < quota_targets[earlier] for earlier in list(quota_targets)[:list(quota_targets).index(key)]):
+            if key and not permit_prior_deficits(key,include_reservations=False):
                 raise RuntimeError('previous park/skateboard quota has not been filled; add more plans before advancing')
         prior=row_cadence(args,entry)
         if prior:
@@ -905,7 +940,9 @@ def run(args):
             for saved in [*pending,*unseen.values()]:
                 raw=args.out/saved['id']
                 if physical_completion(raw,allow_deferred=True)=='deferred':outstanding.append(raw)
-            if len(outstanding)>1:return
+            if len(outstanding)>1:
+                if defer_exhausted:continue
+                return
             command.append('--defer-native-export')
             if outstanding:command.extend(('--previous-raw-acquisition',str(outstanding[0])))
         if getattr(args,'native_codec',None):command.extend(('--native-codec',args.native_codec))
@@ -965,6 +1002,7 @@ def main():
     p.add_argument('--plan-preflight-cache',type=Path,help='exact local source preflight memo; actual dispatch still independently checks plan')
     p.add_argument('--defer-native-export',action='store_true',help='bounded external worker owns exact stopped native attachment retrieval and cleanup')
     p.add_argument('--pending-worker-pack',action='store_true',help='wait for exact ordinary registration from the bounded offline worker')
+    p.add_argument('--defer-exhausted-cells',action='store_true',help='continue later cells only when every source in a deficient prior cell is terminal or pending')
     p.add_argument('--pending-cross-cell',action='store_true',help='with two external export reservations, allow one later cell only when earlier residual is fully reserved')
     p.add_argument('--prior-pilot-smoke',type=Path,nargs=2,metavar=('PILOT_MANIFEST','PILOT_ROOT'),
                    help='carry only a completed exact recursive pilot smoke into its 550-clip bulk')

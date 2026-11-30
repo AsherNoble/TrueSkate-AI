@@ -128,17 +128,23 @@ def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,pol
             status.update(status='fault',reason=str(exc));save(state_path,status);raise
 
 
-def snapshot(manifest,root,rows,require_pack=False,allow_deferred=False,max_pending=2):
+def snapshot(manifest,root,rows,require_pack=False,allow_deferred=False,max_pending=2,per_cell_order=False):
     path=root/'campaign.json'
     state=load(path) if path.exists() else dict(recordings={})
     if path.exists() and state['manifest_sha256']!=file_hash(manifest):raise ValueError('campaign manifest changed')
-    ids={r['id'] for r in rows}
+    ids={r['id'] for r in rows};by_id={r['id']:r for r in rows};order={r['id']:i for i,r in enumerate(rows)}
     if not set(state['recordings'])<=ids:raise ValueError('campaign ledger contains unknown recording')
     pending=state.get('pending_exports',[])
     if len(pending)>max_pending or len({r['id'] for r in pending})!=len(pending) or not {r['id'] for r in pending}<=ids:
         raise ValueError('pending capture reservation differs from bounded manifest')
+    if [order[r['id']] for r in pending]!=sorted(order[r['id']] for r in pending):
+        raise ValueError('pending reservation order differs from finite manifest')
     from run_timed_pico_campaign import physical_completion
     for row in pending:
+        entry=by_id[row['id']]
+        if ((row['park'],row['skateboard'])!=(entry['park'],entry['skateboard'])
+                or type(row['reserved_clips']) is not int or row['reserved_clips']<=0):
+            raise ValueError('pending reservation condition or count differs from named manifest row')
         if physical_completion(root/row['id'],allow_deferred=allow_deferred) is None:
             raise ValueError('pending reservation has no complete physical capture/acquisition')
     folders={rid for rid in ids if (root/rid).exists()}
@@ -149,9 +155,14 @@ def snapshot(manifest,root,rows,require_pack=False,allow_deferred=False,max_pend
     if unresolved:raise RuntimeError('unreconciled partial physical capture; no capture-ahead: '+','.join(sorted(unresolved)))
     admitted={rid for rid,value in state['recordings'].items() if value=='admitted'}
     clips=sum(len(load(root/rid/'admission.json')['episodes']) for rid in admitted)
+    ready_ids={row['id'] for row in pending if ready(root/row['id'],require_pack=require_pack)}
+    if per_cell_order:
+        first={}
+        for row in pending:first.setdefault((row['park'],row['skateboard']),row['id'])
+        heads=set(first.values())&ready_ids
+    else:heads={pending[0]['id']} & ready_ids if pending else set()
     return dict(state=state,folders=folders,pending=pending,native_pending=native_pending,
-                ready={row['id'] for row in pending if ready(root/row['id'],require_pack=require_pack)},clips=clips,
-                head_ready=bool(pending and ready(root/pending[0]['id'],require_pack=require_pack)),
+                ready=ready_ids,ready_heads=heads,clips=clips,head_ready=bool(heads),
                 finalized={rid for rid,value in state['recordings'].items() if value in FINAL},
                 faults=set(state.get('capture_failures',{})))
 
@@ -261,6 +272,7 @@ def supervise(args):
     receivers=[p.resolve() for p in args.receiver]
     if not receivers or not all(p.is_dir() for p in receivers):raise ValueError('existing calibrated receiver required')
     forward=forward_args(args.campaign_args)
+    per_cell_order='--defer-exhausted-cells' in forward
     expected=smoke_ready(manifest,root,forward)
     ledger=load(root/'campaign.json') if (root/'campaign.json').exists() else {}
     if ledger.get('physical_epoch'):
@@ -355,7 +367,7 @@ def supervise(args):
                         # while the parent-owned RSD context is still live.
                         while time.time()<deadline+drain_seconds:
                             worker_alive(worker,control)
-                            now=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native,max_pending=backlog)
+                            now=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native,max_pending=backlog,per_cell_order=per_cell_order)
                             if not now['native_pending']:return stop('physical deadline; native attachments drained')
                             if (root/'PAUSE').exists():return stop('operator pause during native drain')
                             time.sleep(1.)
@@ -363,7 +375,7 @@ def supervise(args):
                     return stop('deadline or operator pause')
                 worker_alive(worker,control)
                 if split:attached_label_worker(label_control,label_token,identity,backlog)
-                before=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native,max_pending=backlog)
+                before=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native,max_pending=backlog,per_cell_order=per_cell_order)
                 if before['clips']==sum(expected.values()):
                     exact=campaign_progress(manifest,root,expected)
                     if not exact['complete']:raise ValueError('campaign quota does not reproduce')
@@ -406,7 +418,7 @@ def supervise(args):
                 state['invocations'].append(invocation);save(state_path,state)
                 with (control/f'campaign-{serial:04d}.log').open('xb') as campaign_log:
                     code=subprocess.run(command,stdin=subprocess.DEVNULL,stdout=campaign_log,stderr=subprocess.STDOUT).returncode
-                after=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native,max_pending=backlog)
+                after=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native,max_pending=backlog,per_cell_order=per_cell_order)
                 new=set(after['folders'])-set(before['folders'])
                 state['attempts']+=len(new)
                 invocation.update(status='returned',returncode=code,new_capture_ids=sorted(new),after_clips=after['clips'])
@@ -421,7 +433,7 @@ def supervise(args):
                 if len(new)>1 or state['attempts']>args.max_new_captures:raise ValueError('physical attempt cap exceeded')
                 if after['clips']<before['clips']:raise ValueError('admitted quota progress regressed')
                 advanced=bool(new or after['clips']>before['clips'] or after['finalized']-before['finalized'])
-                if not advanced and after['head_ready'] and before['head_ready'] and after['pending'][0]['id']==before['pending'][0]['id']:
+                if not advanced and after['ready_heads'] & before['ready_heads']:
                     return stop('ready independent proof made no actual admission/disposition progress',blocked=True)
                 if not advanced and not after['pending']:
                     return stop('no actual capture or admission progress',blocked=True)

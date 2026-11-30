@@ -555,3 +555,74 @@ def test_deferred_native_reserves_known_raw_and_passes_only_one_previous_attachm
         campaign.run(args)
         assert len(attempts)==3 and Path(attempts[-1][attempts[-1].index('--previous-raw-acquisition')+1])==out/'r1'
         assert [r['id'] for r in capture.load(out/'campaign.json')['pending_exports']]==['r0','r1','r2']
+
+
+def test_exhausted_cell_continues_later_and_fresh_spare_can_fill_earlier(tmp_path,monkeypatch):
+    import qualify_composite_pilot_smoke as composite
+    out=tmp_path/'campaign';out.mkdir();manifest=tmp_path/'manifest.json'
+    goals=[dict(park=PARK,skateboard=0,clips=3),dict(park=PARK,skateboard=1,clips=3)]
+    capture.save(manifest,dict(quotas=goals))
+    rows=[dict(id='old-empty',park=PARK,skateboard=0,plan='old.json',park_reference='park.png'),
+          dict(id='later',park=PARK,skateboard=1,plan='later.json',park_reference='park.png')]
+    (out/'old-empty').mkdir();capture.save(out/'old-empty'/'capture.json',dict(status='captured'))
+    capture.save(out/'campaign.json',dict(manifest_sha256=capture.file_hash(manifest),
+        recordings={'old-empty':'withheld independent timing evidence'},composite_smoke=dict(clips=0,recordings=[])))
+    monkeypatch.setattr(composite,'validate_composite',lambda *a,**kw:None)
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'export_pending',lambda folder,*a:folder.name!='old-empty')
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:None)
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    attempted=[]
+    def execute(cmd,check):
+        folder=Path(cmd[cmd.index('--out')+1]);folder.mkdir();attempted.append(folder.name)
+        capture.save(folder/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(campaign.subprocess,'run',execute)
+    monkeypatch.setattr(campaign,'register',lambda *a,**kw:dict(status='admitted',episodes=[[0,120],[120,300],[420,600]]))
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=1,admission_only=False,
+        defer_exhausted_cells=True,pending_exports=2,pending_cross_cell=True,receiver=None,
+        phone_ip='phone',port='serial',tunnel_python='device-python',selector_profile='profile',
+        selector_qualification='report',selector_state='state',rig_owner='owner',rsd=None,touch_anchors=False,
+        frame_witnesses=False,marker_helper=None,runner=None,cleanup_python=None,attachment_directory=None)
+    campaign.run(args)
+    state=capture.load(out/'campaign.json')
+    assert attempted==['later'] and [q['clips'] for q in state['quota_progress']]==[0,3]
+    assert state['deferred_cells']==[dict(park=PARK,skateboard=0,actual_clips=0,reserved_clips=0,target_clips=3,
+                                          exhausted_source_ids=['old-empty'])]
+    # A subsequent audited manifest extension adds a fresh source to the
+    # earlier cell. Its existing later actual admission remains untouched.
+    rows.insert(1,dict(id='fresh',park=PARK,skateboard=0,plan='fresh.json',park_reference='park.png'))
+    capture.save(manifest,dict(quotas=goals,new_version=True));state['manifest_sha256']=capture.file_hash(manifest)
+    capture.save(out/'campaign.json',state)
+    campaign.run(args)
+    state=capture.load(out/'campaign.json')
+    assert attempted==['later','fresh'] and [q['clips'] for q in state['quota_progress']]==[3,3]
+    assert state['deferred_cells']==[] and state['recordings']['later']=='admitted'
+
+
+def test_later_cell_ready_proof_admits_even_if_earlier_pending_has_fresh_spare(tmp_path,monkeypatch):
+    import qualify_composite_pilot_smoke as composite
+    out=tmp_path/'campaign';out.mkdir();manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=0,clips=5),dict(park=PARK,skateboard=1,clips=3)]))
+    rows=[dict(id=rid,park=PARK,skateboard=slot,plan='plan.json',park_reference='park.png')
+          for rid,slot in [('early',0),('spare',0),('later',1)]]
+    for rid in ('early','later'):
+        folder=out/rid;folder.mkdir();capture.save(folder/'capture.json',dict(status='captured'))
+    capture.save(out/'campaign.json',dict(manifest_sha256=capture.file_hash(manifest),
+        recordings={rid:'awaiting ordered independent admission' for rid in ('early','later')},
+        pending_exports=[dict(id='early',park=PARK,skateboard=0,reserved_clips=3),
+                         dict(id='later',park=PARK,skateboard=1,reserved_clips=3)],
+        composite_smoke=dict(clips=0,recordings=[])))
+    monkeypatch.setattr(composite,'validate_composite',lambda *a,**kw:None)
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'export_pending',lambda folder,*a:True if folder.name=='later' else None)
+    monkeypatch.setattr(campaign.subprocess,'run',lambda *a,**kw:pytest.fail('admission-only must not start fresh spare'))
+    checked=[]
+    def register(folder,entry,**kw):
+        checked.append(entry['id']);return dict(status='admitted',episodes=[[0,120],[120,300],[420,600]])
+    monkeypatch.setattr(campaign,'register',register)
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=1,admission_only=True,
+        defer_exhausted_cells=True,pending_exports=2,pending_cross_cell=True,receiver=None)
+    campaign.run(args)
+    state=capture.load(out/'campaign.json')
+    assert checked==['later'] and [q['clips'] for q in state['quota_progress']]==[0,3]
+    assert [r['id'] for r in state['pending_exports']]==['early'] and not (out/'spare').exists()

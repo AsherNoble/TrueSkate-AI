@@ -243,3 +243,16 @@ def test_split_native_and_persistent_label_backlog_advances_without_head_proof(s
     assert not (args.label_worker_control/'STOP').exists()
     snap=ahead.snapshot(args.manifest,args.out,rows,require_pack=True,allow_deferred=True,max_pending=24)
     assert len(snap['pending'])==3 and not snap['native_pending'] and not snap['head_ready']
+
+
+def test_per_cell_ready_heads_do_not_wait_for_unrelated_earlier_proof(setup):
+    args,rows,_=setup
+    for rid in ('r0','r1','r2'):captured(args,rid)
+    for rid in ('r1','r2'):proof(args.out/rid)
+    rows[-1]['skateboard']=1
+    ledger(args,recordings={rid:'awaiting ordered independent admission' for rid in ('r0','r1','r2')},pending=['r0','r1','r2'])
+    state=load(args.out/'campaign.json')
+    state['pending_exports'][-1]['skateboard']=1;save(args.out/'campaign.json',state)
+    old=ahead.snapshot(args.manifest,args.out,rows,max_pending=24)
+    new=ahead.snapshot(args.manifest,args.out,rows,max_pending=24,per_cell_order=True)
+    assert not old['head_ready'] and new['ready_heads']=={'r2'}
