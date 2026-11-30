@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-11-30 — Independent recording and proof queues; Inbound 120/120 (M1-RECURSIVE-PILOT-20261129)
+
+- **Ran** completed Inbound quotas, collected three new GB takes while native transfer/strict timing proof ran independently; audited two earlier timing failures against physical display holds.
+- **Result** 120/600 ledger clips. GB 10005 passed and packed 20 overlapping clips awaiting ledger admission. GB 10042, 10130, 10124 rejected on genuine marker/phase evidence, not a looser gate; last raw 10102 stopped safely but tunnel expired before exact cleanup.
+- **Decision** preserve the 5 ms/2% gate, separate proof backlog from on-phone attachment cap, use two-take batches and strict decode checkpoints, continue later cells after exhausting prior sources. No training/spend.
+
 ## 2026-11-30 — Continuous stock, HEVC and overlapping windows passed; 96 total (M1-RECURSIVE-PILOT-20261129)
 
 - **Ran** 10094 continuous stock without obsolete in-game sweeps, compared 13.1 s H.264/HEVC clips, and used the operator-approved 60-frame overlap stride on two HEVC recordings.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** recorded the opening and closing marker periods from the running picker on XR2, using ReplayKit alone.
 - **Result** the rig received 2,691 source video samples and missed 885 packets. On 165 held-out marker changes the maximum difference from the phone’s logged presentation was 0.011 ms.
 - **Decision** record one guarded Workshop push through ReplayKit and the native recorder together. Require independent agreement on moving game frames before using this clock for training labels. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
-
-## 2026-11-28 — Fresh XR2 control starts the recorder, source ends before markers (XR2-INVERSE-CORPUS-20261128)
-
-- **Ran** opened a fresh control connection after the broadcast began and exported the short native recording.
-- **Result** The 82 source frames ended 1.395 seconds before the helper relaunched. All 19 native frames showed marker 201 beneath an iOS broadcast error. No gesture ran.
-- **Decision** keep the picker process alive for markers and test it first with ReplayKit alone. Check changing source markers on both sides of native recorder startup before sending any gesture. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
