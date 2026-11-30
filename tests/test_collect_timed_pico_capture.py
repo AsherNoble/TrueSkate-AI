@@ -354,9 +354,11 @@ def test_native_timeline_uses_four_decoder_threads_without_relaxing_frame_checks
     movie=tmp_path/'native.mp4'
     decoded=dict(streams=[dict(time_base='1/600',nb_frames='3',width=1656,height=3584,codec_name='hevc')],
                  frames=[dict(pts=t,width=1656,height=3584) for t in (100,110,120)])
+    monkeypatch.delenv('TRUESKATE_NATIVE_DECODE_THREADS',raising=False)
+    expected_threads=['4']
     def probe(argv,**kwargs):
         assert argv[0]=='ffprobe' and argv[-1]==str(movie)
-        assert argv[argv.index('-threads')+1]=='4'
+        assert argv[argv.index('-threads')+1]==expected_threads[0]
         assert argv[argv.index('-err_detect')+1]=='explode'
         assert '-show_frames' in argv and '-show_streams' in argv
         assert kwargs['check'] and kwargs['capture_output']
@@ -367,6 +369,12 @@ def test_native_timeline_uses_four_decoder_threads_without_relaxing_frame_checks
     assert times==pytest.approx([100/600,110/600,120/600])
     assert 'codec_name' not in info
     assert capture.native_timeline(movie,'ffprobe',include_codec=True)[0]['codec_name']=='hevc'
+    monkeypatch.setenv('TRUESKATE_NATIVE_DECODE_THREADS','1');expected_threads[0]='1'
+    assert capture.native_timeline(movie,'ffprobe')[0]['pts']==[100,110,120]
+    monkeypatch.setenv('TRUESKATE_NATIVE_DECODE_THREADS','8')
+    with pytest.raises(ValueError,match='threads'):
+        capture.native_timeline(movie,'ffprobe')
+    monkeypatch.setenv('TRUESKATE_NATIVE_DECODE_THREADS','1')
     decoded['frames'].pop()
     with pytest.raises(ValueError,match='frame count'):
         capture.native_timeline(movie,'ffprobe')
@@ -887,7 +895,8 @@ def test_export_stopped_recording_never_stops_wda(recorded,monkeypatch):
     out,uid=recorded
     active=[]
     monkeypatch.setattr(capture,'http',lambda *a,**kw:pytest.fail('export may not contact WDA'))
-    monkeypatch.setattr(capture,'native_timeline',lambda *a:({'pts':list(range(61))},[i/60 for i in range(61)]))
+    monkeypatch.setattr(capture,'native_timeline',lambda *a:(
+        dict(pts=list(range(61)),time_base='1/60',width=1656,height=3584),[i/60 for i in range(61)]))
     @contextmanager
     def guard():
         active.append(True)
@@ -903,3 +912,34 @@ def test_export_stopped_recording_never_stops_wda(recorded,monkeypatch):
         return dict(remaining_uuids=[uid])
     result=capture.export_stopped_recording(out,service,'ffprobe',0,silence,'Attachments',cleanup_guard=guard)
     assert result['frames']==61 and not active and (out/'cleanup.json').is_file()
+
+
+
+def test_deferred_resume_reuses_only_exact_completed_native_decode(recorded,monkeypatch):
+    from contextlib import contextmanager
+    out,uid=recorded;decoded=[]
+    def decode(*a):
+        decoded.append(True)
+        return dict(pts=list(range(61)),time_base='1/60',width=1656,height=3584),[i/60 for i in range(61)]
+    monkeypatch.setattr(capture,'native_timeline',decode)
+    pending=['expired']
+    @contextmanager
+    def guard():
+        if pending:raise TimeoutError(pending.pop())
+        yield
+    def service(name,*args):
+        if name=='pull_phone_file.py':
+            Path(args[-1]).write_bytes(b'complete movie')
+            return dict(bytes=14)
+        if args:return dict(asked=1,remaining_uuids=[])
+        return dict(remaining_uuids=[uid])
+    with pytest.raises(TimeoutError):
+        capture.export_stopped_recording(out,service,'ffprobe',0,silence,'Attachments',cleanup_guard=guard)
+    assert len(decoded)==1 and (out/capture.NATIVE_DECODE_RECEIPT).is_file() and not (out/'cleanup.json').exists()
+    result=capture.export_stopped_recording(out,service,'ffprobe',0,silence,'Attachments',cleanup_guard=guard)
+    assert result['frames']==61 and len(decoded)==1
+    saved=capture.load(out/'native-clock.json');saved['width']+=1
+    capture.save(out/'native-clock.json',saved)
+    with pytest.raises(ValueError,match='checkpoint differs'):
+        capture.export_stopped_recording(out,service,'ffprobe',0,silence,'Attachments',cleanup_guard=guard)
+    assert len(decoded)==1

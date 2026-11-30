@@ -134,10 +134,13 @@ def native_timeline(movie, ffprobe, *, include_codec=False):
     """Decode every video frame; retain its integer native presentation timestamp."""
     entries='frame=pts,best_effort_timestamp,width,height:stream=time_base,nb_frames,width,height'
     if include_codec:entries+=',codec_name'
-    result = subprocess.run([ffprobe, '-v','error','-err_detect','explode','-threads','4','-select_streams','v:0',
+    threads=os.environ.get('TRUESKATE_NATIVE_DECODE_THREADS','4')
+    if threads not in ('1','2','3','4'):
+        raise ValueError('native decode threads must be in 1..4')
+    result = subprocess.run([ffprobe, '-v','error','-err_detect','explode','-threads',threads,'-select_streams','v:0',
         '-show_frames','-show_streams','-show_entries',entries,
-        # Four decoder threads reduce post-stop latency on the Intel rig. This
-        # is still a full strict decode, not a packet/metadata frame count.
+        # Default four threads, but a concurrent worker may use fewer. This is
+        # still a full strict decode, not a packet/metadata frame count.
         '-of','json',str(movie)], check=True, capture_output=True, text=True, timeout=600)
     if result.stderr.strip():
         raise ValueError('native decoder reported a damaged frame')
@@ -673,6 +676,43 @@ def finish_recording(out, phone, service, ffprobe, minimum_seconds, event, attac
     return export_stopped_recording(out,service,ffprobe,minimum_seconds,event,attachment_directory)
 
 
+NATIVE_DECODE_RECEIPT='native-decode.json'
+
+
+def native_decode_material(out,uid):
+    """Reproduce strict decode identity from the exact saved native export."""
+    exp=load(out/'export.json')
+    timeline=load(out/'native-clock.json');pts=load(out/'native_pts.json')
+    ticks=timeline['pts'];scale=Fraction(timeline['time_base'])
+    movie=out/'native.mp4'
+    if (exp['uuid']!=uid or movie.stat().st_size!=exp['bytes'] or file_hash(movie)!=exp['sha256']
+            or len(ticks)<2 or scale<=0
+            or any(type(t) is not int for t in ticks) or any(a>=b for a,b in zip(ticks,ticks[1:]))
+            or pts!=[float(t*scale) for t in ticks]
+            or any(type(timeline[k]) is not int or timeline[k]<=0 for k in ('width','height'))):
+        raise ValueError('strict native decode checkpoint has inconsistent clock or dimensions')
+    return dict(schema='strict-native-full-decode-v1',recording_uuid=uid,
+                movie_sha256=exp['sha256'],movie_bytes=exp['bytes'],
+                evidence={name:file_hash(out/name) for name in
+                          ('recording.json','export.json','native-clock.json','native_pts.json')},
+                frames=len(pts))
+
+
+def decoded_native(out,uid,ffprobe,expected_codec,*,checkpoint=False):
+    """Resume a completed full decode only if its durable exact export binding matches."""
+    proof=out/NATIVE_DECODE_RECEIPT
+    if proof.is_file():
+        if load(proof)!=native_decode_material(out,uid):
+            raise ValueError('strict native decode checkpoint differs from saved evidence')
+        return load(out/'native-clock.json'),load(out/'native_pts.json')
+    timeline,pts=native_timeline(out/'native.mp4',ffprobe,include_codec=True) if expected_codec else native_timeline(out/'native.mp4',ffprobe)
+    save(out/'native-clock.json',timeline)
+    save(out/'native_pts.json',pts)
+    if checkpoint:
+        save(proof,native_decode_material(out,uid))
+    return timeline,pts
+
+
 def export_stopped_recording(out,service,ffprobe,minimum_seconds,event,attachment_directory=None,*,cleanup_guard=None):
     """Fully decode a saved stopped UUID before exact deletion; never call WDA stop."""
     record = load(out/'recording.json')
@@ -692,9 +732,7 @@ def export_stopped_recording(out,service,ffprobe,minimum_seconds,event,attachmen
         temp.replace(movie)
         save(proof,dict(uuid=uid,bytes=exported['bytes'],sha256=file_hash(movie)))
     expected_codec=record.get('requested_native_codec')
-    timeline,pts=native_timeline(movie,ffprobe,include_codec=True) if expected_codec else native_timeline(movie,ffprobe)
-    save(out/'native-clock.json',timeline)
-    save(out/'native_pts.json',pts)
+    timeline,pts=decoded_native(out,uid,ffprobe,expected_codec,checkpoint=cleanup_guard is not None)
     # A complete decoded backup is retained even if the shorter or sparse recording
     # later fails scientific admission. Never remove another recording.
     with cleanup_guard() if cleanup_guard else nullcontext():
