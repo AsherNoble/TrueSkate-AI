@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Audit a recovered stock-prelude software false-negative, never replay raw.
 
-Only the exact missing idle-navigation propagation failure can be excluded
-from the consecutive physical fault counter. Ordinary scene, motion, native
-cleanup and immutable failed-capture receipts remain required.
+Only an exact reproduced idle-navigation propagation failure or archived
+scenery-matcher false negative can be excluded from the consecutive physical
+fault counter. Ordinary scene, motion, native cleanup and immutable
+failed-capture receipts remain required.
 """
 import argparse
+import ast
 from copy import deepcopy
 import fcntl
+import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -24,8 +28,10 @@ from recover_timed_capture_retry import failed_capture_evidence
 from trueskate_ai.collection.skateboards import PARKS
 
 SCHEMA='recursive-idle-navigation-predispatch-software-fault-v1'
+GEOMETRY_SCHEMA='recursive-scene-geometry-predispatch-software-fault-v1'
 ERROR='settled stock scene did not match before the motion dispatch deadline'
 REJECTION='menu or editor visible'
+GEOMETRY_REJECTION='Workshop scenery unverified'
 DISPOSITION='failed capture; recovered clean; permanently withheld'
 
 
@@ -64,7 +70,27 @@ def prove_fixed_propagation(park):
     return {str(Path(module.__file__).name):file_hash(Path(module.__file__)) for module in (stock_capture,probe)}
 
 
-def failed_material(root,row,state,profile,qualification):
+def archived_matcher(path,expected_sha):
+    """Run only the pure archived verification function, never its live CLI."""
+    path=Path(path)
+    if path.name!='collect_pico_gestures.py' or file_hash(path)!=expected_sha:
+        raise ValueError('archived scenery matcher bytes differ')
+    data=path.read_bytes()
+    if hashlib.sha256(data).hexdigest()!=expected_sha:raise ValueError('archived matcher changed during read')
+    tree=ast.parse(data)
+    functions={node.name:node for node in tree.body if isinstance(node,ast.FunctionDef)}
+    current=ast.parse(inspect.getsource(verify_gameplay)).body[0]
+    if (ast.dump(functions['verify_gameplay'],include_attributes=False)!=ast.dump(current,include_attributes=False)
+            or functions['verify_workshop'].decorator_list):
+        raise ValueError('archived scenery matcher uses a different gameplay guard')
+    namespace=dict(verify_gameplay=verify_gameplay,hashlib=hashlib)
+    # The named function belongs to the explicitly selected archived local
+    # deployment; no module-level/live control code is executed.
+    exec(compile(ast.Module(body=[functions['verify_workshop']],type_ignores=[]),str(path),'exec'),namespace)
+    return namespace['verify_workshop'],data
+
+
+def failed_material(root,row,state,profile,qualification,*,old_match=None,rig_owner=None,attachment_directory=None):
     rid=row['id'];folder=root/rid;park,slot=row['park'],row['skateboard']
     fault=state['capture_failures'].get(rid)
     proof_path=folder/'retry-recovery'/'proof.json'
@@ -73,7 +99,9 @@ def failed_material(root,row,state,profile,qualification):
                                                        'admitted-bundle','receipts.json','player.json',
                                                        'cadence-prelude/push-intent.json','cadence-prelude/push-response.json'))):
         raise ValueError('not an exact clean recovered predispatch failure without gameplay dispatch')
-    proof=load(proof_path);identity=failed_capture_evidence(folder,park,slot,profile,qualification)
+    proof=load(proof_path)
+    deferred_options=dict(rig_owner=rig_owner,attachment_directory=attachment_directory) if old_match else {}
+    identity=failed_capture_evidence(folder,park,slot,profile,qualification,**deferred_options)
     if (proof.get('status')!='clean-failed-capture' or any(proof.get(k)!=v for k,v in identity.items())
             or identity.get('idle_navigation_allowed') is not True):
         raise ValueError('recovered physical/scene evidence does not reproduce')
@@ -86,8 +114,9 @@ def failed_material(root,row,state,profile,qualification):
                                      'cadence-reset-intent','cadence-reset-acknowledged') for e in events)):
         raise ValueError('failure is not the exact stock prelude menu-guard rejection')
     rejects=[e for e in events if e.get('event')=='prelude-dispatch-scene']
-    if not rejects or any(e.get('verified') is not False or e.get('error')!=REJECTION for e in rejects):
-        raise ValueError('prelude rejection was not exclusively the old default menu guard')
+    expected_rejection=GEOMETRY_REJECTION if old_match else REJECTION
+    if not rejects or any(e.get('verified') is not False or e.get('error')!=expected_rejection for e in rejects):
+        raise ValueError('prelude rejection was not exclusively the specified old software guard')
     reference=folder/'park-reference.png';board=folder/'skateboard-reference.png'
     if (file_hash(reference)!=file_hash(Path(row['park_reference']))
             or scene['park']['reference_sha256']!=file_hash(reference)
@@ -98,15 +127,23 @@ def failed_material(root,row,state,profile,qualification):
         name=e['screenshot']
         if Path(name).name!=name:raise ValueError('invalid rejected screenshot path')
         image=folder/'cadence-prelude'/name;screens[name]=file_hash(image)
-        try:verify_gameplay(image)
+        try:
+            if old_match:old_match(image,reference,closed_door=False,allow_idle_navigation=True)
+            else:verify_gameplay(image)
         except ValueError as exc:
-            if str(exc)!=REJECTION:raise ValueError('saved rejection does not reproduce old menu guard') from exc
-        else:raise ValueError('saved rejection no longer reproduces old menu guard')
+            if str(exc)!=expected_rejection:raise ValueError('saved rejection does not reproduce specified old software guard') from exc
+        else:raise ValueError('saved rejection no longer reproduces specified old software guard')
         try:
             corrected=validate_scene(image,reference,park,None,None,skateboard=slot,
                                      skateboard_reference=board,allow_idle_navigation=True)
         except ValueError:
+            if old_match:raise ValueError('old geometry rejection does not pass current full park and skateboard guard')
             continue
+        if old_match:
+            geometry=corrected['park'].get('scenery_translation',{})
+            correlations=geometry.get('correlations',[])
+            if len(correlations)!=4 or min(correlations)<.90:
+                raise ValueError('corrected geometry lacks four strong distributed landmarks')
         positive.append(dict(screenshot=name,scene=corrected))
     if not positive:raise ValueError('no rejected screenshot passes ordinary corrected park and board scene guard')
     return dict(id=rid,park=park,skateboard=slot,old_fault=fault,identity=identity,
@@ -122,7 +159,8 @@ def validated_software_faults(root,state):
         if not path.is_relative_to(root) or file_hash(path)!=record['receipt_sha256']:
             raise ValueError('software predispatch correction receipt changed')
         proof=load(path);folder=root/rid;material=proof['material']
-        if (proof.get('schema')!=SCHEMA or material['id']!=rid
+        geometry=proof.get('schema')==GEOMETRY_SCHEMA
+        if (proof.get('schema') not in (SCHEMA,GEOMETRY_SCHEMA) or material['id']!=rid
                 or not material.get('corrected_scene') or not proof.get('corrected_code_sha256')
                 or file_hash(path.parent/'campaign-before.json')!=proof['ledger_before_sha256']
                 or state['capture_failures'].get(rid)!=material['old_fault']
@@ -133,14 +171,28 @@ def validated_software_faults(root,state):
                 or file_hash(folder/'park-reference.png')!=material['park_reference_sha256']
                 or file_hash(folder/'skateboard-reference.png')!=material['skateboard_reference_sha256']
                 or any(file_hash(folder/'cadence-prelude'/name)!=digest for name,digest in material['screenshots'].items())
-                or any((folder/name).exists() for name in ('capture.json','raw-acquisition.json','admission.json','receipts.json',
+                or any((folder/name).exists() for name in ('capture.json','raw-acquisition.json','admission.json','receipts.json','player.json','admitted-bundle',
                                                           'cadence-prelude/push-intent.json','cadence-prelude/push-response.json'))):
             raise ValueError('corrected software predispatch source evidence changed')
+        if geometry:
+            if (file_hash(path.parent/'archived-scene-matcher.py')!=proof['archived_scene_matcher_sha256']
+                    or len(material['corrected_scene'])!=len(material['screenshots'])
+                    or any(len(r['scene']['park']['scenery_translation']['correlations'])!=4
+                           or min(r['scene']['park']['scenery_translation']['correlations'])<.90
+                           for r in material['corrected_scene'])):
+                raise ValueError('archived scenery matcher or corrected geometry evidence changed')
+            predecessor=material['identity'].get('deferred_predecessor')
+            if predecessor:
+                prior=(root/predecessor['folder']).resolve()
+                if (prior.parent!=root or file_hash(prior/'raw-acquisition.json')!=predecessor['raw_sha256']
+                        or file_hash(prior/'native-finalization.json')!=predecessor['finalization_sha256']):
+                    raise ValueError('corrected software fault predecessor evidence changed')
         result.add(rid)
     return result
 
 
-def classify(manifest,root,ids,profile,qualification):
+def classify(manifest,root,ids,profile,qualification,*,archived_scene_matcher=None,archived_scene_matcher_sha256=None,
+             rig_owner=None,attachment_directory=None):
     manifest,root=Path(manifest).resolve(),Path(root).resolve();ledger=root/'campaign.json'
     before=ledger.read_bytes();state=json.loads(before)
     if state['manifest_sha256']!=file_hash(manifest):raise ValueError('campaign manifest does not match ledger')
@@ -148,16 +200,25 @@ def classify(manifest,root,ids,profile,qualification):
           for r in load(manifest)['recordings']}
     if not ids or len(set(ids))!=len(ids) or not set(ids)<=set(rows):raise ValueError('explicit distinct failed recording IDs required')
     existing=validated_software_faults(root,state)
+    if bool(archived_scene_matcher)!=bool(archived_scene_matcher_sha256):raise ValueError('explicit archived matcher path and SHA are both required')
+    old_match,archived_bytes=archived_matcher(archived_scene_matcher,archived_scene_matcher_sha256) if archived_scene_matcher else (None,None)
     updated=deepcopy(state);created=[]
     for rid in ids:
         if rid in existing:continue
-        material=failed_material(root,rows[rid],state,profile,qualification)
+        material=failed_material(root,rows[rid],state,profile,qualification,old_match=old_match,
+                                 rig_owner=rig_owner,attachment_directory=attachment_directory)
         fixed=prove_fixed_propagation(material['park'])
-        proof=dict(schema=SCHEMA,manifest_sha256=file_hash(manifest),ledger_before_sha256=sha(before),
+        if old_match:
+            import collect_pico_gestures,collect_timed_pico_capture
+            fixed.update({Path(m.__file__).name:file_hash(Path(m.__file__)) for m in (collect_pico_gestures,collect_timed_pico_capture)})
+        proof=dict(schema=GEOMETRY_SCHEMA if old_match else SCHEMA,manifest_sha256=file_hash(manifest),ledger_before_sha256=sha(before),
                    profile_sha256=file_hash(Path(profile)),qualification_sha256=file_hash(Path(qualification)),
                    corrected_code_sha256=fixed,material=material)
         audit=root/'software-predispatch-corrections'/f'{rid}-{sha(before)[:12]}'
         retain(audit/'campaign-before.json',before)
+        if old_match:
+            proof['archived_scene_matcher_sha256']=archived_scene_matcher_sha256
+            retain(audit/'archived-scene-matcher.py',archived_bytes)
         receipt=audit/'proof.json';retain(receipt,serialized(proof))
         updated.setdefault('software_predispatch_failures',{})[rid]=dict(receipt=str(receipt.relative_to(root)),receipt_sha256=file_hash(receipt))
         created.append(rid)
@@ -171,10 +232,14 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for field in ('manifest','run-root','selector-profile','selector-qualification'):p.add_argument('--'+field,type=Path,required=True)
     p.add_argument('--id',action='append',required=True)
+    p.add_argument('--archived-scene-matcher',type=Path);p.add_argument('--archived-scene-matcher-sha256')
+    p.add_argument('--rig-owner');p.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
     a=p.parse_args();os.umask(0o077)
     with (a.run_root/'campaign.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        result=classify(a.manifest,a.run_root,a.id,a.selector_profile,a.selector_qualification)
+        result=classify(a.manifest,a.run_root,a.id,a.selector_profile,a.selector_qualification,
+            archived_scene_matcher=a.archived_scene_matcher,archived_scene_matcher_sha256=a.archived_scene_matcher_sha256,
+            rig_owner=a.rig_owner,attachment_directory=a.attachment_directory)
     print(json.dumps(result,indent=2))
 
 
