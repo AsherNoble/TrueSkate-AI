@@ -262,3 +262,19 @@ def test_scenery_coherent_one_pixel_local_drift_only(tmp_path,monkeypatch):
     assert proof['max_local_drift_pixels']==1 and min(proof['correlations'])>=.90
     shifted(live,[(-7,0),(-7,1),(-3,0),(-6,0)])
     with pytest.raises(ValueError,match='scenery unverified'):verify_workshop(live,known,allow_idle_navigation=True)
+
+
+def test_scenery_subpixel_refinement_keeps_coherent_geometry(tmp_path,monkeypatch):
+    import numpy as np,cv2
+    from PIL import Image
+    from collect_pico_gestures import verify_workshop
+    import collect_pico_gestures as scenery
+    monkeypatch.setattr(scenery,'verify_gameplay',lambda path,**kw:'checked')
+    rng=np.random.default_rng(2323);ref=rng.integers(0,256,(896,414),dtype=np.uint8)
+    # Mildly coherent texture rather than isolated one-pixel white noise.
+    ref=cv2.GaussianBlur(ref,(3,3),.7)
+    known=tmp_path/'known.png';Image.fromarray(ref).save(known)
+    live=tmp_path/'subpixel.png';Image.fromarray(cv2.warpAffine(ref,np.float32([[1,0,-6.5],[0,1,.5]]),(414,896))).save(live)
+    proof=verify_workshop(live,known,allow_idle_navigation=True)['scenery_translation']
+    assert min(proof['correlations'])>=.90
+    assert abs(proof['offset_xy'][0]+6.5)<=1 and abs(proof['offset_xy'][1]-.5)<=1

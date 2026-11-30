@@ -135,6 +135,29 @@ def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigatio
                         translated=dict(offset_xy=[int(cx)-radius,int(cy)-radius],
                                         correlations=correlations,landmark_offsets_xy=offsets,
                                         max_local_drift_pixels=1)
+                    else:
+                        # A fractional camera shift can make every integer
+                        # position fall short despite a genuine match. Refine
+                        # the four independent integer peaks locally, then
+                        # require one shared translation with <=1 px residual
+                        # per landmark and the unchanged .90 threshold.
+                        offsets, correlations = [], []
+                        for (left,top,right,bottom),m in zip(regions,maps):
+                            _,_,_,(ix,iy)=cv2.minMaxLoc(m)
+                            best=(-1.0,None)
+                            for qx in range(-3,4):
+                                for qy in range(-3,4):
+                                    dx,dy=ix-radius+qx/4,iy-radius+qy/4
+                                    if max(abs(dx),abs(dy))>radius:continue
+                                    live=cv2.getRectSubPix(a,(right-left,bottom-top),((left+right-1)/2+dx,(top+bottom-1)/2+dy))
+                                    value=float(cv2.matchTemplate(live,b[top:bottom,left:right],cv2.TM_CCOEFF_NORMED)[0,0])
+                                    if value>best[0]:best=(value,[dx,dy])
+                            correlations.append(best[0]);offsets.append(best[1])
+                        spread=np.ptp(np.array(offsets),axis=0)
+                        if min(correlations)>=.90 and max(spread)<=2:
+                            center=(np.min(offsets,axis=0)+np.max(offsets,axis=0))/2
+                            translated=dict(offset_xy=center.tolist(),correlations=correlations,
+                                            landmark_offsets_xy=offsets,max_local_drift_pixels=1,subpixel_step=.25)
         if translated is None:
             raise ValueError("Workshop scenery unverified")
     return dict(park="Workshop", screenshot=image.name,
