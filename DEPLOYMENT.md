@@ -28,10 +28,13 @@ See [autostart investigation](research/history/COLLECTION_AUTOSTART_20260909.md)
 | `com.trueskate.appium.xr1`, `.xr2` | Private Appium with XR control ownership discovery |
 | `com.trueskate.control` | Private XR control web service on loopback 8401 |
 | `com.trueskate.dashboard` | Corpus preview and progress on port 8400 |
+| `com.trueskate.keepawake` | Persistent per-login AC/idle system sleep prevention; independent of collection |
 | `com.trueskate.collect.xr1`, `.xr2` | Experimental mixed SLS collection, when enabled |
 | `com.trueskate.watchdog.xr1`, `.xr2` | Fleet incident/recovery monitoring |
 | `com.trueskate.autooffload`, `.storageguard` | Configured storage/offload operations |
 | root `com.trueskate.remotexpc-tunnel` | Recording attachment cleanup prerequisite |
+
+The user-approved keep-awake LaunchAgent runs `/usr/bin/caffeinate -i -s` with `RunAtLoad` and `KeepAlive`. Install its template in the rig user’s `~/Library/LaunchAgents` and bootstrap it in the GUI user domain. Verify `launchctl print gui/501/com.trueskate.keepawake` and `pmset -g assertions`; the service must own both system and idle sleep prevention assertions. This is not a collection job and must not enable collection. The November 30 outage also produced repeated GPU restarts, a WindowServer watchdog timeout and an Intel integrated-GPU firmware panic; sleep prevention cannot prevent such a kernel crash.
 
 XR1 uses WDA 8100/Appium 4723; XR2 uses 8103/4726. Confirm USB and WDA health
 before collecting. The tunnel daemon must be reachable before recording.
