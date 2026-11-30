@@ -943,3 +943,20 @@ def test_deferred_resume_reuses_only_exact_completed_native_decode(recorded,monk
     with pytest.raises(ValueError,match='checkpoint differs'):
         capture.export_stopped_recording(out,service,'ffprobe',0,silence,'Attachments',cleanup_guard=guard)
     assert len(decoded)==1
+
+
+def test_bookends_cold_game_activation_waits_only_outside_recording(tmp_path,monkeypatch):
+    from xr2_timed_paths import workshop_bookends as wb
+    obj=wb.Bookends('phone','wda','com.trueskate.research.touchtimeline',tmp_path,None)
+    calls=[]
+    monkeypatch.setattr(wb,'http',lambda url,*a,**kw: calls.append(url) or {'value':None})
+    monkeypatch.setattr(wb,'wait_for_foreground',lambda current,expected,timeout: calls.append((expected,timeout)))
+    obj.activate(wb.GAME)
+    assert calls==[obj.phone+'/wda/video',obj.base+'/wda/apps/activate',(wb.GAME,10)]
+    calls.clear();obj.launched=True
+    obj.activate(wb.GAME)
+    assert calls==[obj.base+'/wda/apps/activate',(wb.GAME,3)]
+    obj.launched=False
+    monkeypatch.setattr(wb,'http',lambda *a,**kw:{'value':{'uuid':'active'}})
+    with pytest.raises(RuntimeError,match='idle recorder'):
+        obj.activate(wb.GAME)
