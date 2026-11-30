@@ -278,3 +278,19 @@ def test_scenery_subpixel_refinement_keeps_coherent_geometry(tmp_path,monkeypatc
     proof=verify_workshop(live,known,allow_idle_navigation=True)['scenery_translation']
     assert min(proof['correlations'])>=.90
     assert abs(proof['offset_xy'][0]+6.5)<=1 and abs(proof['offset_xy'][1]-.5)<=1
+
+
+def test_scenery_projective_registration_is_bounded_and_all_landmarks_match(tmp_path,monkeypatch):
+    import numpy as np,cv2
+    from PIL import Image
+    from collect_pico_gestures import verify_workshop
+    import collect_pico_gestures as scenery
+    monkeypatch.setattr(scenery,'verify_gameplay',lambda path,**kw:'checked')
+    rng=np.random.default_rng(827);ref=rng.integers(0,256,(896,414),dtype=np.uint8);ref=cv2.GaussianBlur(ref,(5,5),1.2)
+    known=tmp_path/'known.png';Image.fromarray(ref).save(known)
+    matrix=np.float32([[1.03,.025,-18],[.012,1.015,-4],[.00008,.00001,1]])
+    live=tmp_path/'warped.png';Image.fromarray(cv2.warpPerspective(ref,matrix,(414,896))).save(live)
+    proof=verify_workshop(live,known,allow_idle_navigation=True)['scenery_translation']
+    assert min(proof['correlations'])>=.90 and 'homography' in proof
+    unrelated=tmp_path/'unrelated.png';Image.fromarray(rng.integers(0,256,ref.shape,dtype=np.uint8)).save(unrelated)
+    with pytest.raises(ValueError,match='scenery unverified'):verify_workshop(unrelated,known,allow_idle_navigation=True)

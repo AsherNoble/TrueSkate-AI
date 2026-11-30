@@ -158,6 +158,39 @@ def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigatio
                             center=(np.min(offsets,axis=0)+np.max(offsets,axis=0))/2
                             translated=dict(offset_xy=center.tolist(),correlations=correlations,
                                             landmark_offsets_xy=offsets,max_local_drift_pixels=1,subpixel_step=.25)
+                if translated is None:
+                    # Camera yaw changes perspective, not just translation.
+                    # Fit one deterministic projective map over the four
+                    # distributed, non-UI landmarks. Disallow large warps,
+                    # foldovers and stretching; each original landmark still
+                    # has to independently match at the stricter .90 gate.
+                    mask=np.zeros(a.shape,dtype=np.uint8)
+                    points=[]
+                    for l,t,r,bottom in regions:
+                        mask[t:bottom,l:r]=255
+                        points.extend(((l,t),(r,t),(r,bottom),(l,bottom)))
+                    matrix=np.eye(3,dtype=np.float32);matrix[0,2]=dx;matrix[1,2]=dy
+                    try:
+                        quality,matrix=cv2.findTransformECC(b,a,matrix,cv2.MOTION_HOMOGRAPHY,
+                            (cv2.TERM_CRITERIA_EPS|cv2.TERM_CRITERIA_COUNT,80,1e-5),mask,5)
+                        pts=np.array(points,dtype=np.float32).reshape(-1,1,2)
+                        warped=cv2.perspectiveTransform(pts,matrix).reshape(-1,2)
+                        original=pts.reshape(-1,2)
+                        bounded=np.isfinite(warped).all() and np.max(np.abs(warped-original))<=radius
+                        for j in range(0,len(points),4):
+                            v=warped[j:j+4];o=original[j:j+4]
+                            edges=np.roll(v,-1,axis=0)-v;oe=np.roll(o,-1,axis=0)-o
+                            ratios=np.linalg.norm(edges,axis=1)/np.linalg.norm(oe,axis=1)
+                            turns=edges[:,0]*np.roll(edges,-1,axis=0)[:,1]-edges[:,1]*np.roll(edges,-1,axis=0)[:,0]
+                            bounded=bounded and bool(np.all(turns>0) and np.all((ratios>=.88)&(ratios<=1.12)))
+                        if bounded and quality>=.90:
+                            aligned=cv2.warpPerspective(a,matrix,(414,896),flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP)
+                            values=[float(cv2.matchTemplate(aligned[t:bottom,l:r],b[t:bottom,l:r],cv2.TM_CCOEFF_NORMED)[0,0]) for l,t,r,bottom in regions]
+                            if min(values)>=.90:
+                                translated=dict(homography=matrix.tolist(),correlations=values,
+                                    ecc=float(quality),maximum_landmark_displacement=float(np.max(np.abs(warped-original))))
+                    except cv2.error:
+                        pass
         if translated is None:
             raise ValueError("Workshop scenery unverified")
     return dict(park="Workshop", screenshot=image.name,
