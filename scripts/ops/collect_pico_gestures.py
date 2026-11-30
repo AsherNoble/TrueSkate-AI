@@ -115,6 +115,26 @@ def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigatio
                 values = scores(dx, dy)
                 if values and min(values) >= .90:
                     translated = dict(offset_xy=[dx, dy], correlations=values)
+                else:
+                    # A small perspective change can move different-depth
+                    # landmarks by one pixel around a shared translation.
+                    # All four still need >=.90 and their offsets must lie
+                    # inside the same 3x3 cell (not an independent search).
+                    neighborhood = np.ones((3, 3), dtype=np.uint8)
+                    tolerant = np.min(np.stack([cv2.dilate(m, neighborhood) for m in maps]), axis=0)
+                    cy, cx = np.unravel_index(int(np.argmax(tolerant)), tolerant.shape)
+                    offsets, correlations = [], []
+                    for m in maps:
+                        y0,y1=max(0,cy-1),min(m.shape[0],cy+2)
+                        x0,x1=max(0,cx-1),min(m.shape[1],cx+2)
+                        local=m[y0:y1,x0:x1]
+                        py,px=np.unravel_index(int(np.argmax(local)),local.shape)
+                        ox,oy=int(x0+px)-radius,int(y0+py)-radius
+                        offsets.append([ox,oy]);correlations.append(float(local[py,px]))
+                    if min(correlations)>=.90:
+                        translated=dict(offset_xy=[int(cx)-radius,int(cy)-radius],
+                                        correlations=correlations,landmark_offsets_xy=offsets,
+                                        max_local_drift_pixels=1)
         if translated is None:
             raise ValueError("Workshop scenery unverified")
     return dict(park="Workshop", screenshot=image.name,

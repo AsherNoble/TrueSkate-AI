@@ -242,3 +242,23 @@ def test_diagnostic_same_park_reset_fallback_has_one_guarded_alternate(tmp_path,
     if outcome!='overlay':expected.extend([('park',alternate),('park',park)])
     if outcome=='wrong-scenery':expected.extend([[['press',207,50,.05]]]*4)
     assert actions==expected
+
+
+def test_scenery_coherent_one_pixel_local_drift_only(tmp_path,monkeypatch):
+    import numpy as np
+    from PIL import Image
+    from collect_pico_gestures import verify_workshop
+    import collect_pico_gestures as scenery
+    monkeypatch.setattr(scenery,'verify_gameplay',lambda path,**kw:'checked')
+    rng=np.random.default_rng(765);ref=rng.integers(0,256,(896,414),dtype=np.uint8)
+    regions=((70,125,190,235),(225,125,380,235),(70,235,190,365),(225,235,380,365))
+    known=tmp_path/'known.png';Image.fromarray(ref).save(known)
+    def shifted(path,offsets):
+        frame=rng.integers(0,256,ref.shape,dtype=np.uint8)
+        for (l,t,r,b),(dx,dy) in zip(regions,offsets):frame[t+dy:b+dy,l+dx:r+dx]=ref[t:b,l:r]
+        Image.fromarray(frame).save(path)
+    live=tmp_path/'live.png';shifted(live,[(-7,0),(-7,1),(-5,0),(-6,0)])
+    proof=verify_workshop(live,known,allow_idle_navigation=True)['scenery_translation']
+    assert proof['max_local_drift_pixels']==1 and min(proof['correlations'])>=.90
+    shifted(live,[(-7,0),(-7,1),(-3,0),(-6,0)])
+    with pytest.raises(ValueError,match='scenery unverified'):verify_workshop(live,known,allow_idle_navigation=True)
