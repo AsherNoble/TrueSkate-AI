@@ -626,3 +626,63 @@ def test_later_cell_ready_proof_admits_even_if_earlier_pending_has_fresh_spare(t
     state=capture.load(out/'campaign.json')
     assert checked==['later'] and [q['clips'] for q in state['quota_progress']]==[0,3]
     assert [r['id'] for r in state['pending_exports']]==['early'] and not (out/'spare').exists()
+
+
+@pytest.mark.parametrize('lost_previous_reservation',[False,True])
+def test_later_worker_receipt_stays_reserved_until_actual_admission(tmp_path,monkeypatch,lost_previous_reservation):
+    import qualify_composite_pilot_smoke as composite
+    import campaign_worker_registration as worker
+    out=tmp_path/'campaign';out.mkdir();manifest=tmp_path/'manifest.json';plan=tmp_path/'plan.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=0,clips=20),dict(park=PARK,skateboard=1,clips=20)]))
+    capture.save(plan,dict(timing_profile=campaign.CONTINUOUS_PROFILE))
+    rows=[dict(id=rid,park=PARK,skateboard=slot,plan=str(plan),park_reference='park.png')
+          for rid,slot in [('early',0),('later',1)]]
+    folder=out/'later';folder.mkdir();capture.save(folder/'capture.json',dict(status='captured'))
+    capture.save(folder/'worker-registration.json',{})
+    ledger=out/'campaign.json'
+    capture.save(ledger,dict(manifest_sha256=capture.file_hash(manifest),
+        recordings={'later':'awaiting ordered independent admission'},
+        pending_exports=[dict(id='later',park=PARK,skateboard=1,reserved_clips=20)],
+        continuous_clips_per_recording=12,continuous_overlap_selection=dict(strides=[60,30,15],cap=20,historical_ids=[]),
+        composite_smoke=dict(clips=0,recordings=[])))
+    monkeypatch.setattr(composite,'validate_composite',lambda *a,**kw:None)
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'export_pending',lambda *a:True)
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:Path('qualified'))
+    monkeypatch.setattr(campaign,'capture_plan',lambda *a,**kw:None)
+    monkeypatch.setattr(capture,'validate_raw_acquisition',lambda folder:capture.load(folder/'raw-acquisition.json'))
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    monkeypatch.setattr(campaign,'register',lambda *a,**kw:pytest.fail('ready worker receipt should not need repacking'))
+    attempted=[]
+    def execute(cmd,check):
+        folder=Path(cmd[cmd.index('--out')+1]);folder.mkdir();attempted.append(folder.name)
+        capture.save(folder/'raw-acquisition.json',dict(uuid=folder.name,status='stopped'))
+    monkeypatch.setattr(campaign.subprocess,'run',execute)
+    def interrupt_consume(*a,**kw):
+        state=capture.load(ledger)
+        assert [r['id'] for r in state['pending_exports']]==['early','later']
+        assert state['recordings']['later']=='awaiting ordered independent admission'
+        raise RuntimeError('simulated interruption during worker receipt verification')
+    monkeypatch.setattr(worker,'consume',interrupt_consume)
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=1,admission_only=False,
+        pending_exports=24,pending_cross_cell=True,defer_native_export=True,pending_worker_pack=True,
+        defer_exhausted_cells=True,receiver=None,phone_ip='phone',port='serial',tunnel_python='device-python',
+        selector_profile='profile',selector_qualification='report',selector_state='state',rig_owner='owner',
+        rsd=None,touch_anchors=True,frame_witnesses=False,marker_helper='helper',runner=None,
+        cleanup_python=None,attachment_directory='Attachments')
+    with pytest.raises(RuntimeError,match='simulated interruption'):
+        campaign.run(args)
+    state=capture.load(ledger)
+    assert attempted==['early'] and [r['id'] for r in state['pending_exports']]==['early','later']
+    if lost_previous_reservation:
+        # Older runners could persist precisely this intermediate state.
+        # The completed named raw + worker receipt remains independently
+        # consumable, without another physical execution.
+        state['pending_exports'].pop();capture.save(ledger,state)
+    monkeypatch.setattr(worker,'consume',lambda *a,**kw:dict(status='admitted',
+        episodes=[[60*i,120] for i in range(20)],episode_selection=dict(stride_frames=60)))
+    args.admission_only=True
+    campaign.run(args)
+    state=capture.load(ledger)
+    assert attempted==['early'] and [r['id'] for r in state['pending_exports']]==['early']
+    assert state['recordings']['later']=='admitted' and [q['clips'] for q in state['quota_progress']]==[0,20]

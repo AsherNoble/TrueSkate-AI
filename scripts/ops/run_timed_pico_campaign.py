@@ -616,6 +616,7 @@ def run(args):
     deadline=time.monotonic()+60*args.minutes
     for index,entry in enumerate(rows):
         rid=entry['id']
+        visited_reservation=None
         folder=args.out/rid
         smoke=not smoke_passed
         key = (entry['park'], entry['skateboard']) if 'skateboard' in entry else None
@@ -648,8 +649,11 @@ def run(args):
                 # already-acquired later raw for independent per-cell admission.
                 if defer_exhausted:continue
                 return
-            if rid in unseen:
-                unseen.pop(rid);persist_pending();save(ledger,state)
+            # Remove from the in-memory unvisited set for local capacity
+            # accounting, but leave the durable reservation visible to the
+            # workers until its replacement or terminal disposition commits.
+            # A crash during receipt verification must not orphan this row.
+            visited_reservation=unseen.pop(rid,None)
 
         def reserve_pending():
             # The first smoke never reaches this branch. Reserve all possible
@@ -753,16 +757,17 @@ def run(args):
                     and not (folder/'worker-registration.json').is_file()):
                 return reserve_pending()
             if ready is not True:
+                if pending_limit and ready is None and not smoke:
+                    return reserve_pending()
                 state['recordings'][rid]=('withheld independent timing evidence' if ready is False
                                          else 'awaiting independent timing evidence and execution labels')
+                if visited_reservation is not None:persist_pending()
                 save(ledger,state)
                 # The first recording must pass the existing smoke. An explicit
                 # automatic-export campaign may continue past later withheld
                 # recordings, but they contribute no clips and no labels.
                 if ready is False and smoke and smoke_cap:
                     return defer_smoke('independent timing withheld')
-                if pending_limit and ready is None and not smoke:
-                    return reserve_pending()
                 return bool(ready is False and (receivers or pending_limit or defer_exhausted) and not smoke)
             options={'clips_per_recording':entry_cap} if entry_cap!=3 else {}
             if (repeat_short or entry_cap in CONTINUOUS_CLIP_CAPS) and not smoke:options['repeat_short_windows']=True
@@ -829,6 +834,7 @@ def run(args):
                         if promoted['status']=='admitted':
                             progress[key]+=len(promoted['episodes'])
                 state['quota_progress'] = [dict(park=p,skateboard=b,clips=n) for (p,b),n in progress.items()]
+            if visited_reservation is not None:persist_pending()
             save(ledger,state)
             return True
         completed_raw=physical_completion(folder,allow_deferred=deferred_native) if folder.exists() else None
