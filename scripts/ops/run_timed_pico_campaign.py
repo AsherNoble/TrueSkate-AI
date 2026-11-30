@@ -546,14 +546,17 @@ def run(args):
         raise ValueError('capture-ahead needs explicit quotas and external, not rig-local, export')
     pending=[]
     deferred_native=bool(getattr(args,'defer_native_export',False))
-    if deferred_native and (pending_limit!=2 or not smoke_passed or not quota_targets):
-        raise ValueError('deferred native export requires exactly two bounded post-smoke external reservations')
+    if deferred_native and (not 2<=pending_limit<=24 or not smoke_passed or not quota_targets):
+        raise ValueError('deferred native export requires bounded post-smoke external raw/proof reservations')
+    if pending_limit>4 and not deferred_native:
+        raise ValueError('large proof backlog requires separate exact deferred native stage')
     worker_pack=bool(getattr(args,'pending_worker_pack',False))
-    if worker_pack and (pending_limit!=2 or not smoke_passed or not quota_targets):
+    if worker_pack and (not 2<=pending_limit<=24 or not smoke_passed or not quota_targets):
         raise ValueError('worker pack requires bounded post-smoke external pending route')
     cross_cell=bool(getattr(args,'pending_cross_cell',False))
-    if cross_cell and (pending_limit!=2 or not smoke_passed or not quota_targets):
-        raise ValueError('cross-cell capture-ahead requires exactly two bounded post-smoke external reservations')
+    if cross_cell and (not 2<=pending_limit<=24 or not smoke_passed or not quota_targets):
+        raise ValueError('cross-cell capture-ahead requires bounded post-smoke external reservations')
+    if pending_limit>4 and not cross_cell:raise ValueError('large proof backlog requires explicit cross-cell reservation route')
     if worker_pack and reconcile_historical_empty_pending(args.out,rows,state,args.manifest):
         save(ledger,state)
     previous_pending=state.get('pending_exports',[])
@@ -630,7 +633,7 @@ def run(args):
             if state['recordings'].get(rid)=='admitted' or state['recordings'].get(rid) in FINAL_NON_ADMITTED:
                 raise RuntimeError('finalized recording cannot become a pending reservation')
             if cross_cell and len(pending)+len(unseen)>=pending_limit:
-                raise RuntimeError('completed raw exceeds global two-capture pending limit')
+                raise RuntimeError('completed raw exceeds configured global pending proof backlog')
             pending.append(result)
             persist_pending()
             state['recordings'][rid]='awaiting ordered independent admission'
@@ -957,7 +960,7 @@ def main():
     p.add_argument('--max-captures',default=1,type=int)
     p.add_argument('--minutes',default=4.,type=float)
     p.add_argument('--receiver', action='append', type=Path, help='auto-export independent labels from this calibrated receiver (repeatable)')
-    p.add_argument('--pending-exports',type=int,choices=range(1,5),default=0,metavar='1..4',
+    p.add_argument('--pending-exports',type=int,choices=range(1,25),default=0,metavar='1..24',
                    help='after admitted smoke, reserve bounded same-condition captures for an external CPU worker; never count pending clips')
     p.add_argument('--plan-preflight-cache',type=Path,help='exact local source preflight memo; actual dispatch still independently checks plan')
     p.add_argument('--defer-native-export',action='store_true',help='bounded external worker owns exact stopped native attachment retrieval and cleanup')

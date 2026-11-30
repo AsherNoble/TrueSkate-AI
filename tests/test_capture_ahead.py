@@ -210,3 +210,36 @@ def test_worker_prioritizes_deferred_native_before_label_and_pack(setup,monkeypa
     ahead.offline_worker(args.manifest,args.out,args.state_dir,args.receiver,time.time()+60,15,'test',native_config={'rsd':['a','b']})
     assert calls==['native','label']
     assert load(args.out/'campaign.json')['recordings']['r0']=='awaiting ordered independent admission'
+
+
+def test_split_native_and_persistent_label_backlog_advances_without_head_proof(setup,monkeypatch):
+    import collect_timed_pico_capture as collector
+    args,rows,worker=setup
+    args.max_new_captures=3;args.worker_pack=True;args.defer_native_export=True;args.proof_backlog=24
+    args.label_worker_control=args.out.parent/'persistent-label';args.label_worker_control.mkdir()
+    args.label_worker_token='stable-label-token';args.native_drain_seconds=120
+    save(args.label_worker_control/'worker-status.json',dict(status='running',worker_token=args.label_worker_token,
+         manifest_sha256=file_hash(args.manifest),active_id='r0',proof_backlog=24))
+    args.campaign_args=['--','--touch-anchors','--phone-ip','phone','--tunnel-python','python',
+        '--rig-owner','owner','--attachment-directory','Attachments','--rsd','address','port','--pending-cross-cell']
+    monkeypatch.setattr(collector,'validate_raw_acquisition',lambda f:load(f/'raw-acquisition.json'),raising=False)
+    calls=[]
+    def execute(cmd,**kwargs):
+        index=len(calls);rid=f'r{index}';calls.append(cmd)
+        assert cmd[cmd.index('--pending-exports')+1]=='24' and '--defer-native-export' in cmd and '--pending-worker-pack' in cmd
+        folder=args.out/rid;folder.mkdir();save(folder/'raw-acquisition.json',dict(recording_uuid=rid))
+        if index:
+            save(args.out/f'r{index-1}'/'capture.json',dict(status='captured'))
+        ledger(args,recordings={f'r{i}':'awaiting ordered independent admission' for i in range(index+1)},
+               pending=[f'r{i}' for i in range(index+1)])
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(ahead.subprocess,'run',execute)
+    def sleep(_):
+        if len(calls)==3:save(args.out/'r2'/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(ahead.time,'sleep',sleep)
+    result=ahead.supervise(args)
+    assert result['reason']=='physical attempt cap; native attachments drained' and len(calls)==3
+    assert len(worker)==1 and '--native-only' in worker[0] and '--worker-pack' not in worker[0]
+    assert not (args.label_worker_control/'STOP').exists()
+    snap=ahead.snapshot(args.manifest,args.out,rows,require_pack=True,allow_deferred=True,max_pending=24)
+    assert len(snap['pending'])==3 and not snap['native_pending'] and not snap['head_ready']

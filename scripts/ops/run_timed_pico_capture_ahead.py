@@ -47,8 +47,9 @@ def ready(folder,require_pack=False):
     raise ValueError('unknown independent clock proof status')
 
 
-def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,poll=.8,pack_pending=False,native_config=None):
+def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,poll=.8,pack_pending=False,native_config=None,native_only=False):
     from xr2_timed_paths.export_game_labels import publish
+    if native_only and not native_config:raise ValueError('native-only worker requires exact shared RSD configuration')
     os.nice(nice_level)
     cap=os.environ.get('TRUESKATE_CAPTURE_AHEAD_WORKER_THREADS')
     if cap is not None:
@@ -87,7 +88,7 @@ def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,pol
                         first=[r for r in acquisitions if (r[3].get('previous_raw') or {}).get('recording_uuid') not in ids]
                         if len(first)!=1:raise ValueError('deferred native predecessor chain is ambiguous')
                         rid,folder,row,_=first[0];chosen=(rid,folder,row,'native')
-                for row in rows if chosen is None else ():
+                for row in rows if chosen is None and not native_only else ():
                     rid=row['id'];folder=root/rid;cap=folder/'capture.json'
                     if not cap.is_file():continue
                     if load(cap).get('status')!='captured':raise ValueError('worker saw non-completed capture receipt')
@@ -127,26 +128,28 @@ def offline_worker(manifest,root,control,receivers,deadline,nice_level,token,pol
             status.update(status='fault',reason=str(exc));save(state_path,status);raise
 
 
-def snapshot(manifest,root,rows,require_pack=False,allow_deferred=False):
+def snapshot(manifest,root,rows,require_pack=False,allow_deferred=False,max_pending=2):
     path=root/'campaign.json'
     state=load(path) if path.exists() else dict(recordings={})
     if path.exists() and state['manifest_sha256']!=file_hash(manifest):raise ValueError('campaign manifest changed')
     ids={r['id'] for r in rows}
     if not set(state['recordings'])<=ids:raise ValueError('campaign ledger contains unknown recording')
     pending=state.get('pending_exports',[])
-    if len(pending)>2 or len({r['id'] for r in pending})!=len(pending) or not {r['id'] for r in pending}<=ids:
+    if len(pending)>max_pending or len({r['id'] for r in pending})!=len(pending) or not {r['id'] for r in pending}<=ids:
         raise ValueError('pending capture reservation differs from bounded manifest')
     from run_timed_pico_campaign import physical_completion
     for row in pending:
         if physical_completion(root/row['id'],allow_deferred=allow_deferred) is None:
             raise ValueError('pending reservation has no complete physical capture/acquisition')
     folders={rid for rid in ids if (root/rid).exists()}
-    unresolved=[rid for rid in folders if physical_completion(root/rid,allow_deferred=allow_deferred) is None
-                and rid not in state.get('capture_failures',{})]
+    stages={rid:physical_completion(root/rid,allow_deferred=allow_deferred) for rid in folders}
+    native_pending={rid for rid,stage in stages.items() if stage=='deferred'}
+    if len(native_pending)>2:raise RuntimeError('more than two exact known stopped native acquisitions')
+    unresolved=[rid for rid,stage in stages.items() if stage is None and rid not in state.get('capture_failures',{})]
     if unresolved:raise RuntimeError('unreconciled partial physical capture; no capture-ahead: '+','.join(sorted(unresolved)))
     admitted={rid for rid,value in state['recordings'].items() if value=='admitted'}
     clips=sum(len(load(root/rid/'admission.json')['episodes']) for rid in admitted)
-    return dict(state=state,folders=folders,pending=pending,
+    return dict(state=state,folders=folders,pending=pending,native_pending=native_pending,
                 ready={row['id'] for row in pending if ready(root/row['id'],require_pack=require_pack)},clips=clips,
                 head_ready=bool(pending and ready(root/pending[0]['id'],require_pack=require_pack)),
                 finalized={rid for rid,value in state['recordings'].items() if value in FINAL},
@@ -234,6 +237,23 @@ def worker_alive(worker,control):
     if path.exists() and load(path).get('status')=='fault':raise RuntimeError('offline label worker reported a fault')
 
 
+def attached_label_worker(control,token,identity,backlog):
+    status=load(control/'worker-status.json')
+    if (status.get('status')!='running' or status.get('worker_token')!=token
+            or status.get('manifest_sha256')!=identity or status.get('proof_backlog')!=backlog):
+        raise RuntimeError('persistent offline label worker identity or state differs')
+    pid=status.get('pid')
+    if pid is not None:
+        try:os.kill(pid,0)
+        except OSError as exc:raise RuntimeError('persistent offline label worker exited') from exc
+    return status
+
+
+def progress_signature(snapshot):
+    return (frozenset(snapshot['folders']),tuple((r['id'],r['reserved_clips']) for r in snapshot['pending']),
+            frozenset(snapshot['native_pending']),frozenset(snapshot['ready']),snapshot['clips'],frozenset(snapshot['faults']))
+
+
 def supervise(args):
     from supervise_recursive_bulk import campaign_progress
     root,manifest,control=args.out.resolve(),args.manifest.resolve(),args.state_dir.resolve()
@@ -256,7 +276,20 @@ def supervise(args):
     if worker_threads is not None:config['worker_threads']=worker_threads
     worker_pack=bool(getattr(args,'worker_pack',False))
     native=bool(getattr(args,'defer_native_export',False))
+    backlog=getattr(args,'proof_backlog',2);label_control=getattr(args,'label_worker_control',None)
+    label_token=getattr(args,'label_worker_token',None)
+    split=label_control is not None or label_token is not None
+    if split:
+        if not native or not worker_pack or label_control is None or not label_token:
+            raise ValueError('persistent label worker requires deferred native and exact worker pack')
+        label_control=Path(label_control).resolve()
+        if label_control==control:raise ValueError('persistent label worker needs separate control directory')
+        attached_label_worker(label_control,label_token,identity,backlog)
+    if not 2<=backlog<=24 or backlog>2 and not split:
+        raise ValueError('large proof backlog requires separately persistent label/pack worker')
     native_config=native_options(forward) if native else None
+    drain_seconds=getattr(args,'native_drain_seconds',120) if split else 0
+    if split:config.update(proof_backlog=backlog,label_worker_control=str(label_control),label_worker_token=label_token,native_drain_seconds=drain_seconds)
     if native:config['defer_native_export']=True
     if worker_pack:
         config['worker_pack']=True
@@ -285,9 +318,10 @@ def supervise(args):
     if time.time()>=deadline or (root/'PAUSE').exists():return stop('deadline or operator pause')
     token=uuid.uuid4().hex
     worker_cmd=[sys.executable,str(Path(__file__).resolve()),'--offline-worker','--manifest',str(manifest),
-                '--out',str(root),'--state-dir',str(control),'--deadline-epoch-s',str(deadline),'--nice',str(args.nice),'--worker-token',token]
+                '--out',str(root),'--state-dir',str(control),'--deadline-epoch-s',str(deadline+drain_seconds),'--nice',str(args.nice),'--worker-token',token]
     for p in receivers:worker_cmd.extend(('--receiver',str(p)))
-    if worker_pack:worker_cmd.append('--worker-pack')
+    if worker_pack and not split:worker_cmd.append('--worker-pack')
+    if split:worker_cmd.append('--native-only')
     if native:
         config_path=control/'native-export-config.json'
         if config_path.is_file() and load(config_path)!=native_config:raise ValueError('deferred native worker config changed')
@@ -311,20 +345,48 @@ def supervise(args):
                 worker_alive(worker,control)
                 if time.monotonic()>until:raise RuntimeError('offline worker did not start')
                 time.sleep(.1)
-            advanced=False;first=True
+            advanced=False;first=True;last_callback=None
             while True:
-                if (root/'PAUSE').exists() or time.time()>=deadline:return stop('deadline or operator pause')
+                if (root/'PAUSE').exists():return stop('operator pause')
+                if time.time()>=deadline:
+                    if split:
+                        # No more physical attempts. Preserve the independent
+                        # label worker and drain exact stopped native UUIDs
+                        # while the parent-owned RSD context is still live.
+                        while time.time()<deadline+drain_seconds:
+                            worker_alive(worker,control)
+                            now=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native,max_pending=backlog)
+                            if not now['native_pending']:return stop('physical deadline; native attachments drained')
+                            if (root/'PAUSE').exists():return stop('operator pause during native drain')
+                            time.sleep(1.)
+                        return stop('physical deadline; known native attachments still deferred',blocked=True)
+                    return stop('deadline or operator pause')
                 worker_alive(worker,control)
-                before=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native)
+                if split:attached_label_worker(label_control,label_token,identity,backlog)
+                before=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native,max_pending=backlog)
                 if before['clips']==sum(expected.values()):
                     exact=campaign_progress(manifest,root,expected)
                     if not exact['complete']:raise ValueError('campaign quota does not reproduce')
                     state.update(status='complete',clips=exact['clips']);save(state_path,state);return state
                 if len(state['invocations'])>=args.max_invocations:return stop('bounded callback cap',blocked=True)
                 remaining=args.max_new_captures-state['attempts']
+                if split and remaining<=0:
+                    # Tunnel/physical attempt batch ends as soon as exact
+                    # native attachments are drained. Do not hold the phone
+                    # or kill the independent label worker at a proof backlog.
+                    if not before['native_pending']:return stop('physical attempt cap; native attachments drained')
+                    time.sleep(1.);continue
                 # One additional capture may start while first export runs,
                 # but only after real preceding progress and below two reservations.
-                if before['pending'] and not before['head_ready'] and not (advanced and remaining>0 and len(before['pending'])<2):
+                if split:
+                    signature=progress_signature(before)
+                    capacity=remaining>0 and len(before['pending'])<backlog and len(before['native_pending'])<2
+                    # Native completion is actual progress even if the oldest
+                    # independent label proof remains busy for many recordings.
+                    if before['pending'] and not before['head_ready'] and not (capacity and (first or advanced or signature!=last_callback)):
+                        advanced=False;time.sleep(1.5);continue
+                    last_callback=signature
+                elif before['pending'] and not before['head_ready'] and not (advanced and remaining>0 and len(before['pending'])<2):
                     advanced=False;time.sleep(1.5);continue
                 if remaining<=0 and not before['pending']:return stop('physical attempt cap')
                 if not first and not advanced and not before['head_ready'] and not before['pending']:
@@ -332,18 +394,19 @@ def supervise(args):
                 minutes=min(480.,(deadline-time.time())/60)
                 if minutes<=0:return stop('deadline')
                 command=[sys.executable,str(HERE/'run_timed_pico_campaign.py'),'--manifest',str(manifest),
-                    '--out',str(root),'--pending-exports','2','--max-captures','1','--minutes',str(minutes),*forward]
+                    '--out',str(root),'--pending-exports',str(backlog),'--max-captures','1','--minutes',str(minutes),*forward]
                 if native:command.append('--defer-native-export')
                 if worker_pack:command.append('--pending-worker-pack')
                 if remaining<=0:command.append('--admission-only')
                 serial=len(state['invocations'])+1
                 worker_busy=bool(load(control/'worker-status.json').get('active_id') or
+                                 (split and attached_label_worker(label_control,label_token,identity,backlog).get('active_id')) or
                                  any(r['id'] not in before['ready'] for r in before['pending']))
                 invocation=dict(status='running',number=serial,before_clips=before['clips'],started_epoch_s=time.time())
                 state['invocations'].append(invocation);save(state_path,state)
                 with (control/f'campaign-{serial:04d}.log').open('xb') as campaign_log:
                     code=subprocess.run(command,stdin=subprocess.DEVNULL,stdout=campaign_log,stderr=subprocess.STDOUT).returncode
-                after=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native)
+                after=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native,max_pending=backlog)
                 new=set(after['folders'])-set(before['folders'])
                 state['attempts']+=len(new)
                 invocation.update(status='returned',returncode=code,new_capture_ids=sorted(new),after_clips=after['clips'])
@@ -384,6 +447,11 @@ def main():
     p.add_argument('--nice',type=int,default=15)
     p.add_argument('--defer-native-export',action='store_true',help='single worker fetch/decode exact stopped prior attachment while next physical runs')
     p.add_argument('--native-export-config',type=Path,help=argparse.SUPPRESS)
+    p.add_argument('--native-only',action='store_true',help=argparse.SUPPRESS)
+    p.add_argument('--proof-backlog',type=int,choices=range(2,25),default=2,help='bounded native-finalized proof reservation backlog')
+    p.add_argument('--label-worker-control',type=Path,help='persistent label worker control, independent of RSD batch')
+    p.add_argument('--label-worker-token',help='exact persistent label worker token')
+    p.add_argument('--native-drain-seconds',type=int,choices=range(30,181),default=120,help='bounded exact native cleanup after physical deadline')
     p.add_argument('--worker-pack',action='store_true',help='single offline worker also performs ordinary exact reserved registration/packing')
     p.add_argument('--worker-threads',type=int,choices=(1,2,3,4),help='explicit bounded background decoder/BLAS/OpenCV threads; physical runner unchanged')
     p.add_argument('--offline-worker',action='store_true',help=argparse.SUPPRESS)
@@ -396,7 +464,7 @@ def main():
     if a.offline_worker:
         if not a.deadline_epoch_s or not a.worker_token:p.error('offline worker requires absolute deadline and fresh token')
         offline_worker(a.manifest.resolve(),a.out.resolve(),a.state_dir.resolve(),[x.resolve() for x in a.receiver],a.deadline_epoch_s,a.nice,a.worker_token,pack_pending=a.worker_pack,
-                       native_config=load(a.native_export_config) if a.native_export_config else None)
+                       native_config=load(a.native_export_config) if a.native_export_config else None,native_only=a.native_only)
         return
     if not 0<a.minutes<=1440 or not 1<=a.max_new_captures<=10000:p.error('expected finite deadline and capture cap')
     a.max_invocations=a.max_invocations or a.max_new_captures*3+5
