@@ -55,7 +55,7 @@ def verify_gameplay(image, *, allow_idle_navigation=False):
     return hashlib.sha256(image.read_bytes()).hexdigest()
 
 
-def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigation=False):
+def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigation=False, allow_geometry_fallback=True):
     """Match four distributed scenery regions in an independently identified reference view."""
     import cv2
     screenshot_hash = verify_gameplay(image,allow_idle_navigation=True) if allow_idle_navigation else verify_gameplay(image)
@@ -95,7 +95,7 @@ def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigatio
         # after menu changes. Require ONE common translation across all four
         # landmarks, with stronger correlations than the ordinary direct
         # check; this verifies park identity, not an exact camera position.
-        if allow_idle_navigation and not closed_door:
+        if allow_idle_navigation and not closed_door and allow_geometry_fallback:
             import numpy as np
             # The collection waypoint can drift by several logical pixels.
             # Evaluate all offsets at once, retaining the same common-offset

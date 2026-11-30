@@ -563,7 +563,10 @@ def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,ev
     idle=idle_navigation_options(args)
     verify_gameplay(shot,**idle)
     try:
-        verify_workshop(shot,args.park_reference,closed_door=False,**idle)
+        # The diagnostic push normally changes the view. Avoid expensive
+        # geometry recovery before the known safe one-time reset; the full
+        # independent scene matcher still runs after it and before motion.
+        verify_workshop(shot,args.park_reference,closed_door=False,allow_geometry_fallback=False,**idle)
     except ValueError:
         pass
     else:
