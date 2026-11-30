@@ -99,3 +99,37 @@ def test_bootstrap_any_terminal_admitted_row_exact_current_bundle_not_pending(tm
     monkeypatch.setattr(timed_dataset,'load_bundle',lambda *a:('e'*64,[(packed,None,np.array([0,20_000]),labels)]))
     with pytest.raises(ValueError,match='immutable bundle differs'):
         memo.bootstrap(root,folder,entry,state,remaining=1,cap=4)
+
+
+def test_legacy_relocated_release_reuses_only_identical_offline_admission(tmp_path):
+    import copy
+    from xr2_timed_paths.frame_witness import cadence
+    from xr2_timed_paths import workshop_bookends
+    archived=tmp_path/'release-previous'
+    paths=memo._code_paths();current_root=paths['campaign_admitted_resume.py'].parents[2]
+    old_files={}
+    for name,src in paths.items():
+        dst=archived/src.relative_to(current_root);dst.parent.mkdir(parents=True,exist_ok=True)
+        data=src.read_text()
+        if name=='run_timed_pico_campaign.py':data=data.replace('def run(args):','def run(args):\n    previous_scheduler = True')
+        if name=='campaign_admitted_resume.py':data=data.replace('def code_identity():','def code_identity():\n    previous_cache = True')
+        dst.write_text(data);old_files[str(dst)]=file_hash(dst)
+    old_witness=copy.deepcopy(cadence._diagnostic_code_identity())
+    old_bookends=archived/Path(workshop_bookends.__file__).resolve().relative_to(current_root)
+    old_bookends.parent.mkdir(parents=True,exist_ok=True)
+    old_bookends.write_text(Path(workshop_bookends.__file__).read_text().replace('def activate(self, app):','def activate(self, app):\n        previous_foreground_timeout = 3'))
+    old_witness['sources'][workshop_bookends.__name__]=file_hash(old_bookends)
+    saved=dict(files=old_files,witness_code=old_witness)
+    assert memo.code_matches(saved)
+    # A new receipt can also relocate without accessing its old release.
+    assert memo.code_matches(dict(memo.code_identity(),release_root='/not-present'))
+    old_runner=archived/paths['run_timed_pico_campaign.py'].relative_to(current_root)
+    original=old_runner.read_text()
+    old_runner.write_text(original.replace('capture = load(out/\'capture.json\')','capture = {}',1))
+    assert not memo.code_matches(saved)  # archived source tampered
+    saved['files'][str(old_runner)]=file_hash(old_runner)
+    assert not memo.code_matches(saved)  # relevant logic genuinely changed
+    old_runner.write_text(original);saved['files'][str(old_runner)]=file_hash(old_runner)
+    old_bookends.write_text(old_bookends.read_text().replace('def lifecycle_windows(path, run):','def lifecycle_windows(path, run):\n    previous_label_semantics = True'))
+    saved['witness_code']['sources'][workshop_bookends.__name__]=file_hash(old_bookends)
+    assert not memo.code_matches(saved)

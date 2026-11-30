@@ -8,6 +8,8 @@ was hashed at cache creation; changed local file identities trigger ordinary
 full verification. Final corpus assembly always independently re-verifies.
 """
 from functools import lru_cache
+import ast
+import hashlib
 import os
 from pathlib import Path
 import stat
@@ -19,9 +21,32 @@ from trueskate_ai.control import pico_timed_path as timed
 SCHEMA='recursive-admitted-resume-v1'
 
 
-@lru_cache(maxsize=1)
-def code_identity():
-    from xr2_timed_paths.frame_witness import cadence
+def semantic_hash(path, *, omit_functions=(), omit_methods=(), only_functions=None):
+    tree=ast.parse(Path(path).read_text())
+    if only_functions is not None:
+        functions=[node for node in tree.body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name in only_functions]
+        if {node.name for node in functions}!=set(only_functions):raise ValueError('missing semantic comparison function')
+        names={node.id for fn in functions for node in ast.walk(fn) if isinstance(node,ast.Name)}
+        # Relevant imported aliases and constants are part of the code
+        # projection too; adding unrelated consumer imports is harmless.
+        bindings=[]
+        for node in tree.body:
+            if isinstance(node,(ast.Import,ast.ImportFrom)):
+                node.names=[alias for alias in node.names if (alias.asname or alias.name.split('.')[0]) in names]
+                if node.names:bindings.append(node)
+            elif isinstance(node,(ast.Assign,ast.AnnAssign)):
+                targets=node.targets if isinstance(node,ast.Assign) else [node.target]
+                if any(isinstance(target,ast.Name) and target.id in names for target in targets):bindings.append(node)
+        tree.body=[*bindings,*functions]
+    tree.body=[node for node in tree.body if not isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) or node.name not in omit_functions]
+    for node in tree.body:
+        if isinstance(node,ast.ClassDef):
+            node.body=[member for member in node.body if not isinstance(member,(ast.FunctionDef,ast.AsyncFunctionDef))
+                       or (node.name,member.name) not in omit_methods]
+    return hashlib.sha256(ast.dump(tree,include_attributes=False).encode()).hexdigest()
+
+
+def _code_paths():
     from xr2_timed_paths import export_game_labels, direct_touch_clock, analyze
     from trueskate_ai.model1 import timed_dataset
     from trueskate_ai.collection import skateboards
@@ -29,7 +54,70 @@ def code_identity():
     files=[Path(__file__),Path(__file__).with_name('run_timed_pico_campaign.py'),
            Path(__file__).with_name('prior_pilot_smoke.py'),
            *(Path(m.__file__) for m in (export_game_labels,direct_touch_clock,analyze,timed_dataset,skateboards,pico_timed_path))]
-    return dict(witness_code=cadence._diagnostic_code_identity(),files={str(p.resolve()):file_hash(p) for p in files})
+    return {p.name:p.resolve() for p in files}
+
+
+def _semantic_file(name,path):
+    if name=='run_timed_pico_campaign.py':
+        # The scheduling loop and CLI do not run in the worker's register().
+        return semantic_hash(path,omit_functions=('run','main'))
+    if name=='campaign_admitted_resume.py':
+        # Keep snapshot, exact material and bundle identity verification;
+        # ignore cache persistence/lookup machinery and its own fingerprint.
+        return semantic_hash(path,only_functions=('snapshot','verify_bundle_identity','signature'))
+    return file_hash(path)
+
+
+@lru_cache(maxsize=1)
+def code_identity():
+    from xr2_timed_paths.frame_witness import cadence
+    from xr2_timed_paths import workshop_bookends
+    witness=cadence._diagnostic_code_identity()
+    # Bookends.activate performs live phone switching only. Independent
+    # reconstruction uses lifecycle_windows, not that acquisition method.
+    witness['sources'][workshop_bookends.__name__]=semantic_hash(Path(workshop_bookends.__file__),
+        omit_methods=(('Bookends','activate'),))
+    return dict(profile='admission-semantic-v1',release_root=str(Path(__file__).resolve().parents[2]),witness_code=witness,
+                files={name:_semantic_file(name,p) for name,p in _code_paths().items()})
+
+
+def _legacy_root(saved):
+    paths={Path(p).name:Path(p) for p in saved['files'] if Path(p).is_absolute()}
+    memo=paths['campaign_admitted_resume.py'];root=memo.parents[2]
+    if memo!=root/'scripts'/'ops'/'campaign_admitted_resume.py':raise ValueError('unexpected archived release layout')
+    return root,paths
+
+
+def code_matches(saved,current=None):
+    if current is None:current=code_identity()
+    if saved==current:return True
+    if saved.get('profile')==current.get('profile')=='admission-semantic-v1':
+        return {k:v for k,v in saved.items() if k!='release_root'}=={k:v for k,v in current.items() if k!='release_root'}
+    if saved.get('profile') or current.get('profile')!='admission-semantic-v1':return False
+    # Legacy worker/cache receipts recorded actual whole-file hashes keyed
+    # by release path. Verify archived bytes before comparing only the
+    # expressly enumerated non-admission differences. No archive, no reuse.
+    try:
+        root,paths=_legacy_root(saved)
+        present=_code_paths()
+        if set(paths)!=set(present) or len(paths)!=len(saved['files']):return False
+        for name,old in paths.items():
+            current_path=present[name];current_root=present['campaign_admitted_resume.py'].parents[2]
+            if old!=root/current_path.relative_to(current_root):return False
+            expected=saved['files'][str(old)]
+            if expected==file_hash(current_path):continue
+            if file_hash(old)!=expected or _semantic_file(name,old)!=current['files'][name]:return False
+        from xr2_timed_paths.frame_witness import cadence
+        from xr2_timed_paths import workshop_bookends
+        witness=cadence._diagnostic_code_identity()
+        old_witness=saved['witness_code'];module=workshop_bookends.__name__
+        old_source=old_witness['sources'][module]
+        if old_source!=witness['sources'][module]:
+            old=root/'scripts'/'ops'/'xr2_timed_paths'/'workshop_bookends.py'
+            if file_hash(old)!=old_source or semantic_hash(old,omit_methods=(('Bookends','activate'),))!=current['witness_code']['sources'][module]:return False
+            witness['sources'][module]=old_source
+        return old_witness==witness
+    except (OSError,ValueError,KeyError,TypeError,SyntaxError):return False
 
 
 def trusted(path,kind):
@@ -75,7 +163,7 @@ def read(root,folder,entry,*,remaining,cap):
         path=location(root,entry['id'])
         if not path.is_file() or not trusted(path,stat.S_ISREG):return None
         row=load(path)
-        if (row['schema']!=SCHEMA or row['entry']!=entry or row['code']!=code_identity()
+        if (row['schema']!=SCHEMA or row['entry']!=entry or not code_matches(row['code'])
                 or not row.get('stat') or set(row['files'])!=set(row['stat'])
                 or row['stat']!={p:signature(Path(p)) for p in row['stat']}):
             return None

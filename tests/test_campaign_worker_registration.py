@@ -80,3 +80,30 @@ def test_completed_worker_receipt_code_update_falls_back_to_full_ordinary_check(
     monkeypatch.setattr(worker,'verify_bundle_identity',lambda *a:pytest.fail('stale memo must fall back to ordinary register'))
     assert worker.consume(manifest,root,folder,entry,state,remaining=20,cap=20) is None
     assert load(folder/'admission.json')==receipt
+
+
+def test_worker_registration_relocates_without_redecode_when_packing_is_same(pending,monkeypatch,tmp_path):
+    manifest,root,folder,entry,state,reservation=pending
+    old_root=tmp_path/'old-release';old_module=old_root/'scripts'/'ops'/Path(worker.__file__).name
+    old_module.parent.mkdir(parents=True)
+    old_source=Path(worker.__file__).read_text().replace('    marker=folder/RECEIPT\n','    previous_consumer = True\n    marker=folder/RECEIPT\n')
+    old_module.write_text(old_source)
+    new_identity=dict(profile='admission-semantic-v1',release_root='/new-release',files={},witness_code={})
+    old_identity=dict(new_identity,release_root=str(old_root))
+    receipt=dict(schema='pico-timed-capture-admission-v1',id='next',status='admitted',episodes=[[0,120]])
+    def register(raw,*a,**kw):
+        save(raw/'admission.json',receipt);return receipt
+    monkeypatch.setattr(campaign,'register',register)
+    monkeypatch.setattr(worker,'snapshot',lambda *a:dict(material={'raw':'exact'}))
+    monkeypatch.setattr(worker,'code_identity',lambda:old_identity)
+    row=worker.pack_reserved(manifest,root,entry,state,reservation)
+    row['worker_module_sha256']=file_hash(old_module);save(folder/worker.RECEIPT,row)
+    monkeypatch.setattr(worker,'code_identity',lambda:new_identity)
+    checks=[]
+    monkeypatch.setattr(worker,'verify_bundle_identity',lambda *a:checks.append('bundle'))
+    monkeypatch.setattr(worker,'write',lambda *a,**kw:checks.append('memo'))
+    assert worker.consume(manifest,root,folder,entry,state,remaining=20,cap=20)==receipt
+    assert checks==['bundle','memo']
+    old_module.write_text(old_source.replace('amount=reservation[\'reserved_clips\'];opts=options(state,entry,amount)','amount=1;opts=options(state,entry,amount)'))
+    row['worker_module_sha256']=file_hash(old_module);save(folder/worker.RECEIPT,row)
+    assert worker.consume(manifest,root,folder,entry,state,remaining=20,cap=20) is None

@@ -7,7 +7,8 @@ validates that same receipt and exact current evidence before counting clips.
 from pathlib import Path
 
 from collect_timed_pico_capture import file_hash,load,save
-from campaign_admitted_resume import (snapshot,write,verify_bundle_identity,code_identity)
+from campaign_admitted_resume import (snapshot,write,verify_bundle_identity,code_identity,
+                                      code_matches,semantic_hash,_legacy_root)
 
 SCHEMA='recursive-pending-worker-registration-v1'
 RECEIPT='worker-registration.json'
@@ -73,6 +74,20 @@ def pack_reserved(manifest,root,entry,state,reservation):
     return row
 
 
+def worker_module_matches(row):
+    current=Path(__file__).resolve();expected=row['worker_module_sha256']
+    if expected==file_hash(current):return True
+    try:
+        code=row['worker_code']
+        old_root=Path(code['release_root']) if code.get('profile')=='admission-semantic-v1' else _legacy_root(code)[0]
+        old=old_root/'scripts'/'ops'/current.name
+        # Only packing and policy selection need match. Consumption now
+        # positively re-checks exact material and bundle identity itself.
+        functions=('resolved_entry','options','pack_reserved')
+        return (file_hash(old)==expected and semantic_hash(old,only_functions=functions)==semantic_hash(current,only_functions=functions))
+    except (OSError,ValueError,KeyError,TypeError,SyntaxError):return False
+
+
 def consume(manifest,root,folder,entry,state,*,remaining,cap):
     marker=folder/RECEIPT
     if not marker.is_file():return None
@@ -91,7 +106,7 @@ def consume(manifest,root,folder,entry,state,*,remaining,cap):
             or admission.get('id')!=rid or file_hash(folder/'admission.json')!=row['admission_sha256']
             or not 1<=len(admission['episodes'])<=min(amount,remaining)):
         raise ValueError('offline worker admission exceeds actual residual or differs')
-    if row['worker_code']!=code_identity() or row['worker_module_sha256']!=file_hash(Path(__file__)):
+    if not code_matches(row['worker_code'],code_identity()) or not worker_module_matches(row):
         # A completed ordinary worker registration survives a code update.
         # Do not trust the stale memo as a current proof: the main caller
         # falls back to full ordinary verify_export+existing bundle check,
