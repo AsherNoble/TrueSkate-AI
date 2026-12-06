@@ -2,8 +2,8 @@
 from collections import defaultdict
 import numpy as np
 
-from trueskate_ai.model1.trick.contract import Gesture
-from trueskate_ai.model1.trick.sampling import POP, FLICK, PUSH, CATCH
+from trueskate_ai.idm.trick.contract import Gesture
+from trueskate_ai.idm.trick.sampling import POP, FLICK, PUSH, CATCH
 from trueskate_ai.data.control_hitboxes import segment_is_safe
 from .native_analysis import measure, summary
 

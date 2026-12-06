@@ -3,7 +3,7 @@ import json
 import numpy as np
 import torch
 
-from trueskate_ai.model2.plan_policy import PlanConfig, PlanPolicy, load, load_any, plan_loss, plan_targets, save
+from trueskate_ai.policy.plan_policy import PlanConfig, PlanPolicy, load, load_any, plan_loss, plan_targets, save
 
 
 def small(**kw):
@@ -64,7 +64,7 @@ def test_generate_continues_after_the_committed_prefix():
 
 
 def test_player_plans_after_the_committed_frames(tmp_path):
-    from trueskate_ai.model2.chunk_player import FRAME_S, Player
+    from trueskate_ai.policy.chunk_player import FRAME_S, Player
     m = PlanPolicy(PlanConfig(width=32, layers=1, heads=2, dropout=0., chunk=3, bins=16, horizon=24)).eval()
     save(m, tmp_path/'p.pt', lag=4)
     model, meta = load_any(tmp_path/'p.pt')
@@ -75,7 +75,7 @@ def test_player_plans_after_the_committed_frames(tmp_path):
 
 
 def test_training_runs_and_keeps_best_and_last(tmp_path):
-    from trueskate_ai.model2.plan_training import train
+    from trueskate_ai.policy.plan_training import train
     d = tmp_path/'ds'; d.mkdir(); rows = []
     for i, split in enumerate(['train', 'train', 'validation']):
         np.savez(d/f'c{i}.npz', frames=np.random.randint(0, 255, (60, 64, 32, 3), np.uint8), times=np.arange(60)/60,
@@ -109,7 +109,7 @@ def test_outcome_input_changes_the_context_and_live_play_asks_for_landed():
 
 
 def test_training_mixes_landed_and_failed_clips(tmp_path):
-    from trueskate_ai.model2.plan_training import train
+    from trueskate_ai.policy.plan_training import train
     d = tmp_path/'ds'; d.mkdir(); rows = []
     for i, (split, outcome) in enumerate([('train', 'landed'), ('train', 'failed'), ('validation', 'landed')]):
         np.savez(d/f'c{i}.npz', frames=np.random.randint(0, 255, (60, 64, 32, 3), np.uint8), times=np.arange(60)/60,
@@ -122,8 +122,8 @@ def test_training_mixes_landed_and_failed_clips(tmp_path):
 
 
 def test_blank_hides_whole_chunks_of_frames_but_not_touches(tmp_path):
-    from trueskate_ai.model2.chunk_training import load_clips
-    from trueskate_ai.model2.plan_training import batch, train
+    from trueskate_ai.policy.chunk_training import load_clips
+    from trueskate_ai.policy.plan_training import batch, train
     d = tmp_path/'ds'; d.mkdir(); rows = []
     for i, split in enumerate(['train', 'validation']):
         np.savez(d/f'c{i}.npz', frames=np.full((60, 64, 32, 3), 200, np.uint8), times=np.arange(60)/60, states=touch(20, 30))
@@ -140,7 +140,7 @@ def test_blank_hides_whole_chunks_of_frames_but_not_touches(tmp_path):
 
 
 def test_training_resumes_after_an_interruption(tmp_path):
-    from trueskate_ai.model2.plan_training import train
+    from trueskate_ai.policy.plan_training import train
     d = tmp_path/'ds'; d.mkdir(); rows = []
     for i, split in enumerate(['train', 'train', 'validation']):
         np.savez(d/f'c{i}.npz', frames=np.random.randint(0, 255, (60, 64, 32, 3), np.uint8), times=np.arange(60)/60,
@@ -186,7 +186,7 @@ def test_live_plans_stop_after_max_steps():
 
 
 def test_motion_moves_a_held_finger_from_its_previous_position():
-    from trueskate_ai.model2.plan_policy import MOTION_RANGE, decode_plan
+    from trueskate_ai.policy.plan_policy import MOTION_RANGE, decode_plan
     m = small(motion=True)
     cfg = m.cfg; n = 3+4*cfg.bins
     raw = torch.full((1, n+4*cfg.motion_bins+1), -20.)
@@ -203,7 +203,7 @@ def test_motion_moves_a_held_finger_from_its_previous_position():
 
 
 def test_motion_training_and_generation_run(tmp_path):
-    from trueskate_ai.model2.plan_training import train
+    from trueskate_ai.policy.plan_training import train
     d = tmp_path/'ds'; d.mkdir(); rows = []
     for i, split in enumerate(['train', 'train', 'validation']):
         np.savez(d/f'c{i}.npz', frames=np.random.randint(0, 255, (60, 64, 32, 3), np.uint8), times=np.arange(60)/60,
@@ -219,7 +219,7 @@ def test_motion_training_and_generation_run(tmp_path):
 
 
 def test_flow_targets_follow_the_committed_frames_and_fill_lifted_positions():
-    from trueskate_ai.model2.plan_policy import fill_lifted, flow_targets
+    from trueskate_ai.policy.plan_policy import fill_lifted, flow_targets
     s = touch(20, 30)
     s[40:50, :3] = [1., .2, .8]                                   # a second touch elsewhere
     filled = fill_lifted(s)
@@ -248,7 +248,7 @@ def test_flow_plan_is_written_at_once_without_its_previous_answer():
 
 
 def test_flow_training_loads_and_plays(tmp_path):
-    from trueskate_ai.model2.plan_training import train
+    from trueskate_ai.policy.plan_training import train
     d = tmp_path/'ds'; d.mkdir(); rows = []
     for i, split in enumerate(['train', 'train', 'validation']):
         np.savez(d/f'c{i}.npz', frames=np.random.randint(0, 255, (60, 64, 32, 3), np.uint8), times=np.arange(60)/60,
@@ -264,7 +264,7 @@ def test_flow_training_loads_and_plays(tmp_path):
 
 
 def test_player_plays_a_flow_plan():
-    from trueskate_ai.model2.chunk_player import FRAME_S, PLAN_AHEAD, Player
+    from trueskate_ai.policy.chunk_player import FRAME_S, PLAN_AHEAD, Player
     m = PlanPolicy(PlanConfig(width=32, layers=1, heads=2, dropout=0., chunk=3, bins=16, flow=16, flow_layers=1)).eval()
     p = Player(m, 4, seed=1)
     for c in range(3):
@@ -273,7 +273,7 @@ def test_player_plays_a_flow_plan():
 
 
 def test_relative_flow_plans_a_held_finger_as_offsets_from_where_it_is():
-    from trueskate_ai.model2.plan_policy import from_flow, to_flow
+    from trueskate_ai.policy.plan_policy import from_flow, to_flow
     m = small(flow=8, flow_relative=True)
     prefix = torch.zeros(2, 5, 7); prefix[0, -1, :3] = torch.tensor([1., .7, .2])   # held in clip 0, lifted in 1
     target = torch.rand(2, 8, 7)
@@ -286,7 +286,7 @@ def test_relative_flow_plans_a_held_finger_as_offsets_from_where_it_is():
 
 
 def test_player_continues_a_flow_plan_from_its_shifted_noise():
-    from trueskate_ai.model2.chunk_player import FRAME_S, Player
+    from trueskate_ai.policy.chunk_player import FRAME_S, Player
     m = PlanPolicy(PlanConfig(width=32, layers=1, heads=2, dropout=0., chunk=3, bins=16, flow=16, flow_layers=1)).eval()
     frames = lambda c: [(1.+(3*c+i)*FRAME_S, 3*c+i, np.zeros((448, 207, 3), np.uint8)) for i in range(3)]
     shared, fresh = Player(m, 4, seed=1), Player(m, 4, seed=1, keep_tau=None)

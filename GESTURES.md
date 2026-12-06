@@ -7,8 +7,9 @@ Single source of truth for gesture structure, coordinate conventions, device geo
 ## Terminology
 
 These definitions bind code, docs and messages. Records written before 2026-10-16 may use
-the old words in [Stop using](#stop-using); read them through that list.
-`tests/test_terminology.py` checks the current docs and the trick, kickflip, Model 2 and
+the old words in [Stop using](#stop-using); read them through that list. Records written
+before 2026-12-06 call the IDM "Model 1" and the policy "Model 2".
+`tests/test_terminology.py` checks the current docs and the trick, kickflip, policy and
 HID pointer code against it.
 
 ### Positions and paths
@@ -38,7 +39,7 @@ The kind depends only on the path, never on speed.
 
 | Term | Meaning |
 |---|---|
-| **linear gesture** | Exactly one segment, and it moves. Linear Model 1 reads these. |
+| **linear gesture** | Exactly one segment, and it moves. Linear IDM reads these. |
 | **curved gesture** | Two or more segments; any of them may be a pause. Still one gesture: its straight parts are segments, not linear gestures. |
 | **stationary gesture** | A gesture that never moves: one point, or only pauses. A **tap** lasts under 150 ms; a **hold** lasts 150 ms or more. |
 | **simultaneous gestures** | Two or more gestures whose touch-down-to-lift spans overlap. They are sent together in one request. Examples: a **die-five marker** (five simultaneous taps on a die's five spots) and a spin flick (a flick plus a hold on the rotate button by a second finger). |
@@ -50,7 +51,7 @@ The kind depends only on the path, never on speed.
 | **gesture sequence** | Sequential gestures in order, with the gap before each one. |
 | **gap** | Time from one gesture's lift to the next gesture's touch-down. A negative gap means the two overlap, which makes them simultaneous. |
 | **gesture recipe** | A gesture sequence stored as `{"gestures": [...], "delays": [...]}`; each `delays` entry is a gap ([Gesture Recipe](#gesture-recipe)). Trick libraries and kickflip candidates use it. |
-| **gesture parameters** | The shared flat float vector used by collection, recipe replay and Model 2 (17 elements for two gestures without spin). Decoded into a gesture recipe for execution. |
+| **gesture parameters** | The shared flat float vector used by collection, recipe replay and the policy (17 elements for two gestures without spin). Decoded into a gesture recipe for execution. |
 | **gesture family** | The sampler category of a training gesture: push, pop, flick or catch (shaped like that part of a kickflip), or random. |
 | **trick** | A True Skate move made by a gesture sequence. A kickflip is push, pop, flick, catch. |
 | **landed** | The operator's verdict that the intended trick completed and the board landed wheels-down. |
@@ -62,7 +63,7 @@ The kind depends only on the path, never on speed.
 |---|---|
 | **request** | One call to WDA that performs gestures: a W3C `perform()` or a `perform_trick_gestures` call. One request per sequential gesture ([hard rule](#one-request-per-gesture-hard-rule)). |
 | **recording** | One XCTest screen recording, one minute long. |
-| **clip** | A window of a recording used for training: 120 frames (2 s at 60 fps) for curved and trick Model 1, 32 frames for linear Model 1. |
+| **clip** | A window of a recording used for training: 120 frames (2 s at 60 fps) for curved and trick IDM, 32 frames for linear IDM. |
 | **label** | The commanded gestures attached to a clip, in clip time. |
 | **trail** | The line True Skate draws under a moving finger. |
 | **visible onset** | The first frame that shows a gesture's trail. Never a synonym for touch-down. |
@@ -93,6 +94,13 @@ See [measurement boundaries and proposed check](research/experiments/INPUT-TRACE
 | **timing error** | Predicted minus labelled touch-down; likewise for lift. |
 | **passes at X** | Both timing errors within 2 frames (33 ms) and the worst-point error at most X. |
 
+### Models
+
+| Term | Meaning |
+|---|---|
+| **IDM** (inverse dynamics model) | Formerly Model 1. Reads a clip, looking at frames both before and after each moment, and returns the gestures that produced it. Labels expert play offline. Variants: linear, curved, trick, hold, heatmap, temporal. Code: `trueskate_ai.idm`, `scripts/idm`. |
+| **policy** | Formerly Model 2. Trained by behavioural cloning on IDM-labelled play. Sees only past frames and its own past gestures, and chooses the next gestures live. Variants: scene, chunked, planning, sequence. Code: `trueskate_ai.policy`, `scripts/policy`. |
+
 ### Stop using
 
 | Don't write | Write |
@@ -107,6 +115,7 @@ See [measurement boundaries and proposed check](research/experiments/INPUT-TRACE
 | linear (of speed) | constant speed |
 | run (the gestures of one clip) | gesture sequence |
 | kink | bend |
+| Model 1, Model 2 | IDM, policy. Experiment IDs such as `M1-…` and `MODEL2-…` keep their names. |
 | action (a touch) | gesture. "Action" stays for RL policy output and external API names such as W3C actions. |
 
 ### Legacy names
@@ -118,15 +127,18 @@ working. Each means what the last column says.
 |---|---|---|
 | `strokes`, `stroke`, `GESTURE_EVENT = "stroke"`, `stroke_timing`, `stroke_visible_onsets_s`, `stroke_visible_lags_s`, `stroke_visible_lag_s`, `sent_strokes`, `planned_strokes`, `strokes_sent`, `strokes_dropped`, `stroke_families`, `stroke_ms`, `labelled_strokes`, `predicted_strokes`, `extra_strokes`, `pieces` | `model1_trick_v1` plans, executions, admitted clips, manifests, summaries and results | gestures; one gesture (index, or execution event kind); gesture timing; segments |
 | `run`, `runs`, `sample_run` | `model1_trick_v1` | one clip's gesture sequence |
-| `strokes`; `stroke_dim`, `stroke_embed`, `stroke_pos`, `stroke_head` | Model 2 `clip.json`; Model 2 checkpoints saved before 2026-10-16, loaded through `upgrade_legacy_checkpoint` | gestures; the gesture size and the policy's gesture layers |
+| `strokes`; `stroke_dim`, `stroke_embed`, `stroke_pos`, `stroke_head` | policy `clip.json`; policy checkpoints saved before 2026-10-16, loaded through `upgrade_legacy_checkpoint` | gestures; the gesture size and the policy's gesture layers |
 | `strokes` | HID pointer schedule records | the schedule's gestures |
-| `onset_*`, `release_*`; the `contact` signal | trick Model 1 results; its per-frame outputs | touch-down; lift; touching |
+| `onset_*`, `release_*`; the `contact` signal | trick IDM results; its per-frame outputs | touch-down; lift; touching |
 | `contacts` | kickflip candidates | the kickflip's gestures |
 | `waypoints` | trick libraries, SLS `meta.json`, WDA's `perform_trick_gestures` payload | points |
 | `delays` | gesture recipes | gaps |
 | `press`, `press_slot`, `release_us` | HID pointer schedules | touch-down |
 | `segment` in `collect_sls_xctest.py`, `collection/xctest_capture.py` and the linear collector scripts | linear collection code | recording |
-| `TimedWaypoints`, `build_curved_drag`, `curved_drag_with_spin_hold`, `trace` in linear Model 1 code | `sim/`, `model1/linear`, `model1/temporal` | timed points; a gesture; trail |
+| `TimedWaypoints`, `build_curved_drag`, `curved_drag_with_spin_hold`, `trace` in linear IDM code | `sim/`, `idm/linear`, `idm/temporal` | timed points; a gesture; trail |
+| `model1_*` and `model2_*` saved names: `model1_trick_v1`, `model1_curved_v1`, `model1_cohort`, `model1_experiment`, `model1_trainable`, `model1_strict_linear`, `model1_subset`, `model1_sequential_shards`, `model1_shards_*`, `model1_limit_usd`, `model2_usable`, `model2_reserved_usd`, `model1-prediction`, `model1-inferred`, the `model1` key in `scene_labels_v1` and Pico seed records, flags `model1_four_segment_fit_inadequate`, `short_clip_padded_model1_context`, `outside_model1_50_600ms_training`; bundle kinds `pico-model1-bundle`, `pico-timed-model1-bundle-v1`, `trick-model1-dataset`, `trick-model1-bundle` | schemas, manifests, labels, flags, campaign ledgers and bundles saved before 2026-12-06 | the IDM (`model1`) or the policy (`model2`) |
+| `trueskate-trick-model1`, `trueskate-curved-model1-v1`, `trueskate-model1-good13100-20260927`, `trick-model1-v0`; `data/curved-model1-v1` | Modal volumes and apps; rig data folders | IDM storage |
+| `research/protocols/model1_*.md`, experiment IDs `M1-*`, `MODEL1-*`, `MODEL2-*` | research records | IDM; policy |
 | File names such as `extract_demo_strokes.py`, `align_xctest_traces.py`, `train_trace_extractor.py` | `scripts/` | kept so records' links work |
 
 ---
@@ -279,7 +291,7 @@ The spin block is appended **after** the delays, so the vector length becomes `8
 
 ### `spin_flick` (SLS corpus sample kind)
 
-The SLS collector's Model-1-trainable spin form (`gesture_sampling.sample_spin_flick`, drawn inside the `--spin-frac` slice alongside nslot-`spin`): two simultaneous gestures, a single-finger curved flick plus a hold on the spin button by a second finger — executed via `curved_drag_with_spin_hold()` (`sim/touch_actions.py`) in one W3C payload, **no push**, so every touch in the frames is label-accounted. Unlike the recipe spin block's schedule-fraction `t_start`/`t_end`, the hold window is stored in **absolute seconds from the flick touch-down** and OUTLASTS the flick (real spin play holds the button through the rotation). Sample `meta.json` fields:
+The SLS collector's IDM-trainable spin form (`gesture_sampling.sample_spin_flick`, drawn inside the `--spin-frac` slice alongside nslot-`spin`): two simultaneous gestures, a single-finger curved flick plus a hold on the spin button by a second finger — executed via `curved_drag_with_spin_hold()` (`sim/touch_actions.py`) in one W3C payload, **no push**, so every touch in the frames is label-accounted. Unlike the recipe spin block's schedule-fraction `t_start`/`t_end`, the hold window is stored in **absolute seconds from the flick touch-down** and OUTLASTS the flick (real spin play holds the button through the rotation). Sample `meta.json` fields:
 
 - flick fields as usual: `waypoints` (legacy key: always 3 points), `duration`, `easing_power`
 - `spin_active: true`
@@ -289,9 +301,9 @@ The SLS collector's Model-1-trainable spin form (`gesture_sampling.sample_spin_f
 
 Params-vector kinds (`spin`, and `nslot`/`recipe` carrying a spin block) emit the same decoded `spin_active`/`spin_hold_start_s`/`spin_hold_end_s`/`payload_total_s` meta fields (nominal, pre-stagger schedule) so no consumer re-derives from the raw trailing block.
 
-### Basic Model 1 hold experiment
+### Basic IDM hold experiment
 
-The additive basic Model 1 experiment intentionally does **not** use the general gesture schema. Its only learning target is a single stationary hold:
+The additive basic IDM experiment intentionally does **not** use the general gesture schema. Its only learning target is a single stationary hold:
 
 ```json
 {"point": [0.42, 0.65], "hold_duration_s": 0.80}
@@ -299,7 +311,7 @@ The additive basic Model 1 experiment intentionally does **not** use the general
 
 `point` is normalized screen position and `hold_duration_s` is constrained to `[0.30, 1.50]`. Its corpus loader admits only `gesture_distribution: "hold"`, one non-spin finger, accepted tap-calibration provenance, and no `.menu` marker. Known-position taps can be recorded as timing controls but are never model examples. The regression interface returns `{x, y, dur}` in those native units.
 
-### Basic Model 1 linear experiment
+### Basic IDM linear experiment
 
 The linear collection target is one constant-speed linear gesture (two points) with
 normalised start/end coordinates and duration. Each one-minute recording is
@@ -307,7 +319,7 @@ bracketed by two 50 ms timing-control taps at the exact screen centre
 `[0.5, 0.5]`. Both controls are separate WDA requests and carry
 `calibration_control: true` plus `calibration_role: "start"` or `"end"`.
 They remain in the raw manifest for timing provenance; the aligner never emits
-them as Model 1 samples. Their first visible frames define an affine mapping
+them as IDM samples. Their first visible frames define an affine mapping
 from the instrumented WDA `submitted_to_ios.monotonic_s` clock to video time.
 No unlabelled reset may occur during the recording; the canonical wrapper resets
 and settles the board before recording begins.
@@ -413,7 +425,7 @@ Push constants are defined in `src/trueskate_ai/sim/gestures.py`. Both replay (`
 
 ### Timed-point execution audit
 
-The curved Model 1 collection schema `model1_curved_v1` uses a stricter subset:
+The curved IDM collection schema `model1_curved_v1` uses a stricter subset:
 2–11 timed points (1–10 segments), each segment at least 100 ms, total
 300–1200 ms, one gesture. Exact integer-coordinate commands define
 the labels; ideal arc geometry is separate. See the
@@ -475,10 +487,10 @@ points on an XR. A pilot measurement floor determines whether it is measurable.
 
 ### Scene-policy sequence (`scene_sequence_v1`)
 
-`model2/scene/sequence.py` adds a variable-length list of gestures, each with integer
+`policy/scene/sequence.py` adds a variable-length list of gestures, each with integer
 `onset_ms` relative to the first touch, normalized `points` and increasing integer
 `times_ms` starting at zero. Each path retains `TimedWaypoints`' 2–15-point capacity,
-including repeated points for holds/pauses; Model 1's training duration limits do
+including repeated points for holds/pauses; IDM's training duration limits do
 not constrain this interface. Nominal onsets may overlap. This sprint's WDA adapter
 serializes them and records any lateness; simultaneous spin remains outside scope.
 
@@ -496,7 +508,7 @@ retries. See [the runnable workflow](docs/SCENE_POLICY.md).
 
 ### Scene-policy timed plan (`scene_plan_v1`)
 
-`model2/scene/plan.py` wraps an optional existing `scene_sequence_v1` with
+`policy/scene/plan.py` wraps an optional existing `scene_sequence_v1` with
 `delay_ms`. A gesture-bearing plan starts within500ms of the last actual model
 input frame; its entire sequence follows. A null sequence means500ms of observed
 no-touch time and sends no gesture. Initial delay leaves the screen untouched;

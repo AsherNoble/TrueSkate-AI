@@ -8,10 +8,10 @@ import numpy as np
 import pytest
 
 from test_finger_review_playback import eventually, isolated_review, moving_source
-from trueskate_ai.model1 import timed_review
-from trueskate_ai.model1.timed_contacts import SCHEMA, SPIN_XY
-from trueskate_ai.model1.timed_dataset import BUNDLE_SCHEMA, FRAME_SHAPE, file_hash, load_bundle
-from trueskate_ai.model1.trick import review
+from trueskate_ai.idm import timed_review
+from trueskate_ai.idm.timed_contacts import SCHEMA, SPIN_XY
+from trueskate_ai.idm.timed_dataset import BUNDLE_SCHEMA, FRAME_SHAPE, file_hash, load_bundle
+from trueskate_ai.idm.trick import review
 
 
 def capture(folder):
@@ -125,7 +125,7 @@ def test_native_timed_review_space_step_and_export(tmp_path):
 
 def test_integer_skateboard_is_provenance_only_and_visible_in_review(tmp_path):
     from trueskate_ai.collection.skateboards import CATALOGUE
-    from trueskate_ai.model1.timed_dataset import TimedWindows
+    from trueskate_ai.idm.timed_dataset import TimedWindows
     folder = capture(tmp_path/'capture')
     bundle = folder/'admitted-bundle'
     manifest = bundle/'bundle.json'

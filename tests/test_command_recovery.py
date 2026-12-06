@@ -7,12 +7,12 @@ import numpy as np
 import pytest
 import torch
 
-from test_trick_model1 import meta_for, logits_for, Synthetic
-from trueskate_ai.model1.trick import dataset, training
-from trueskate_ai.model1.trick.campaign import (Benchmark, Ledger, PARKS, sessions, admit_quota, size_corpus)
-from trueskate_ai.model1.trick.decoder import decode
-from trueskate_ai.model1.trick.model import TrickModel, initialize_endpoints, loss_function
-from trueskate_ai.model1.trick.ownership import lease, device_resource
+from test_trick_idm import meta_for, logits_for, Synthetic
+from trueskate_ai.idm.trick import dataset, training
+from trueskate_ai.idm.trick.campaign import (Benchmark, Ledger, PARKS, sessions, admit_quota, size_corpus)
+from trueskate_ai.idm.trick.decoder import decode
+from trueskate_ai.idm.trick.model import TrickModel, initialize_endpoints, loss_function
+from trueskate_ai.idm.trick.ownership import lease, device_resource
 from trueskate_ai.research.short_delivery.diagnostic import patterns, requests, bind, analyze
 from trueskate_ai.research.short_delivery.native_analysis import measure, read_batches
 
@@ -76,7 +76,7 @@ def test_endpoint_resume_restores_optimizer_rng_and_accumulation(tmp_path):
 
 
 def test_historical_pico_checkpoint_keeps_its_independent_endpoint_head(tmp_path):
-    from trueskate_ai.model1.trick.model import PicoModel
+    from trueskate_ai.idm.trick.model import PicoModel
 
     pico = PicoModel(base_channels=4)
     payload = dict(config=dict(target_version="complete-source-v1", recipe=dict(base_channels=4)),
@@ -189,7 +189,7 @@ def test_sparse_hold_native_coalescing_and_cancellation():
 
 
 def test_teacher_stitching_cache_and_legacy_default(tmp_path):
-    from trueskate_ai.model2.scene import labelling as teacher
+    from trueskate_ai.policy.scene import labelling as teacher
     values = dict(xy=np.ones((120,2))*.5, contact=np.full(120,-6.),down=np.full(120,-6.),up=np.full(120,-6.),
                   down_xy=np.ones((120,2))*.4,up_xy=np.ones((120,2))*.6)
     joined = teacher.join_windows([(0,values),(60,values)],180)
@@ -267,8 +267,8 @@ def test_video_diagnostic_lifecycle_sends_twenty_and_cleans_owned_session(tmp_pa
 
 
 def test_campaign_sampler_has_requested_mixture_and_legal_fast_commands():
-    from trueskate_ai.model1.trick.campaign import sample_campaign_run
-    from trueskate_ai.model1.trick.contract import Gesture
+    from trueskate_ai.idm.trick.campaign import sample_campaign_run
+    from trueskate_ai.idm.trick.contract import Gesture
     counts={}
     for i in range(80):
         run=sample_campaign_run(i)
@@ -282,7 +282,7 @@ def test_campaign_sampler_has_requested_mixture_and_legal_fast_commands():
 
 
 def test_freeze_campaign_preserves_assigned_whole_sessions_and_reports_shortfall(tmp_path,monkeypatch):
-    from trueskate_ai.model1.trick import campaign
+    from trueskate_ai.idm.trick import campaign
     root=tmp_path/'corpus';root.mkdir()
     plan=[dict(s,root=s['session']) for s in campaign.sessions(2000)]
     rows=[]
@@ -306,7 +306,7 @@ def test_freeze_campaign_preserves_assigned_whole_sessions_and_reports_shortfall
 
 
 def test_rig_budget_unknown_attempts_remain_charged(tmp_path):
-    from trueskate_ai.model1.trick.campaign import RigLedger
+    from trueskate_ai.idm.trick.campaign import RigLedger
     rig=RigLedger(tmp_path/'rig.json')
     rig.reserve('unknown','iPhone_XR',28000)
     with pytest.raises(ValueError,match='eight'):
@@ -317,7 +317,7 @@ def test_rig_budget_unknown_attempts_remain_charged(tmp_path):
 
 
 def test_new_selection_keeps_legacy_default_and_exposes_only_new_test_once(tmp_path,monkeypatch):
-    from trueskate_ai.model1.trick import selection
+    from trueskate_ai.idm.trick import selection
     old=tmp_path/'legacy.pt';new=tmp_path/'candidate.pt'
     torch.save(dict(model={}),old)
     torch.save(dict(config=dict(identity=dict(bundle='new-bundle')),model={}),new)
@@ -343,15 +343,15 @@ def test_new_selection_keeps_legacy_default_and_exposes_only_new_test_once(tmp_p
 
 
 def test_stream_packing_keeps_unconfirmed_arrays_and_resumes_after_upload(tmp_path,monkeypatch):
-    from trueskate_ai.model1.trick import stream_bundle as stream
-    from trueskate_ai.model1.curved.contract import digest
+    from trueskate_ai.idm.trick import stream_bundle as stream
+    from trueskate_ai.idm.curved.contract import digest
     calls=[]
     def pack(root,out,row,size):
         calls.append(row['id'])
         frame='frames/'+row['id']+'.npz';meta='meta/'+row['id']+'.json'
         (out/frame).write_bytes(row['id'].encode());(out/meta).write_text('{}')
         return dict(frames=frame,meta=meta,frames_sha256=file_sha256(out/frame))
-    from trueskate_ai.model1.curved.capture import file_sha256
+    from trueskate_ai.idm.curved.capture import file_sha256
     monkeypatch.setattr(stream,'_pack_one',pack)
     rows=[dict(id=str(i),meta_sha256='meta'+str(i),media_sha256='video'+str(i),
                root='session',recording='m0001',run=i,split='train') for i in range(3)]
@@ -373,8 +373,8 @@ def test_stream_packing_keeps_unconfirmed_arrays_and_resumes_after_upload(tmp_pa
 
 
 def test_bounded_encoding_preserves_native_frames_and_exact_encoded_bytes(tmp_path):
-    from trueskate_ai.model1.trick.admission import encode_clips
-    from trueskate_ai.model1.curved.capture import file_sha256,probe_pts
+    from trueskate_ai.idm.trick.admission import encode_clips
+    from trueskate_ai.idm.curved.capture import file_sha256,probe_pts
     import subprocess
     original=tmp_path/'source.mp4'
     subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=32x64:r=60','-frames:v','180',
@@ -388,8 +388,8 @@ def test_bounded_encoding_preserves_native_frames_and_exact_encoded_bytes(tmp_pa
 
 
 def test_endpoint_teacher_labels_use_validation_chosen_fit_tolerance():
-    from trueskate_ai.model2.scene import labelling
-    from trueskate_ai.model1.trick.decoder import ENDPOINT_FIT_TOLERANCE, FIT_TOLERANCE
+    from trueskate_ai.policy.scene import labelling
+    from trueskate_ai.idm.trick.decoder import ENDPOINT_FIT_TOLERANCE, FIT_TOLERANCE
     times = np.arange(120)/60
     xy = np.tile([.5, .5], (120, 1)); xy[30:36, 0] = .3 + .04*np.arange(6)
     xy[30:36, 1] = .5 + .015*np.array([0, 1, -1, 1, -1, 0])  # wiggle between the two tolerances
@@ -403,7 +403,7 @@ def test_endpoint_teacher_labels_use_validation_chosen_fit_tolerance():
 
 
 def test_workshop_extension_sessions_follow_the_base_layout_with_unique_runs():
-    from trueskate_ai.model1.trick.campaign import extension_sessions, sessions
+    from trueskate_ai.idm.trick.campaign import extension_sessions, sessions
     base = sessions(2600)
     extra = extension_sessions('The Workshop', len(base))
     assert len(extra) == 40 and {s['park'] for s in extra} == {'The Workshop'}

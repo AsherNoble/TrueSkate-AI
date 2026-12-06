@@ -2,9 +2,9 @@ import json
 from types import SimpleNamespace
 import numpy as np
 import pytest
-from trueskate_ai.model2.scene.replay import load_replay, action_record
-from trueskate_ai.model2.scene.plan import Plan
-from trueskate_ai.model2.scene.sequence import Sequence, Gesture
+from trueskate_ai.policy.scene.replay import load_replay, action_record
+from trueskate_ai.policy.scene.plan import Plan
+from trueskate_ai.policy.scene.sequence import Sequence, Gesture
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
 
 
@@ -27,7 +27,7 @@ def test_replay_contract_preserves_complete_plan_and_legacy():
 
 
 def test_comparison_allowance_is_separate_and_never_resets_old_ledger(tmp_path):
-    from trueskate_ai.model2.scene.session import time_allowance
+    from trueskate_ai.policy.scene.session import time_allowance
     t=[0.]
     for _ in range(2):
         with time_allowance(tmp_path,cap_s=240,clock=lambda:t[0]):t[0]+=2
@@ -41,8 +41,8 @@ def test_comparison_allowance_is_separate_and_never_resets_old_ledger(tmp_path):
 
 @pytest.mark.parametrize('paired',[False,True])
 def test_timed_replay_live_dispatch_reset_evidence_and_health(tmp_path,monkeypatch,paired):
-    from trueskate_ai.model2.scene import live as runner
-    from trueskate_ai.model1.trick import live as rig
+    from trueskate_ai.policy.scene import live as runner
+    from trueskate_ai.idm.trick import live as rig
     from trueskate_ai.sim import device
     from trueskate_ai.collection import wda_action_timing as timing, xctest_capture as capture, gameplay_filter
     from contextlib import nullcontext
@@ -139,7 +139,7 @@ def test_timed_replay_live_dispatch_reset_evidence_and_health(tmp_path,monkeypat
 @pytest.mark.parametrize('stale',[False,True])
 def test_one_shot_timed_plan_records_delay_and_rejects_stale_before_touch(tmp_path,stale):
     from test_attempt import Clock,Recorder,Timing
-    from trueskate_ai.model2.scene.attempt import record_attempt
+    from trueskate_ai.policy.scene.attempt import record_attempt
     c=Clock();calls=[];plan=Plan(321,sequence())
     def choose(out):
         return plan,c.t-(.251 if stale else .1),action_record(plan)
@@ -162,7 +162,7 @@ def test_one_shot_timed_plan_records_delay_and_rejects_stale_before_touch(tmp_pa
 
 def test_pair_executes_both_unchanged_plans_once_with_independent_resets(tmp_path):
     from test_attempt import Clock
-    from trueskate_ai.model2.scene.replay import ReplayPair,play_pair_arm
+    from trueskate_ai.policy.scene.replay import ReplayPair,play_pair_arm
     targets=(Plan(321,sequence()),Plan(136,sequence()))
     pair=load_replay(dict(provenance='raw',arms=[dict(plan=p.to_dict()) for p in targets]))
     assert isinstance(pair,ReplayPair) and pair.arms==targets
@@ -187,7 +187,7 @@ def test_pair_executes_both_unchanged_plans_once_with_independent_resets(tmp_pat
 
 
 def test_additional_twenty_minutes_uses_fresh_ledger_and_enforces_cap(tmp_path):
-    from trueskate_ai.model2.scene.session import time_allowance
+    from trueskate_ai.policy.scene.session import time_allowance
     t=[0.]
     for _ in range(13):
         with time_allowance(tmp_path,cap_s=1200,clock=lambda:t[0]):t[0]+=1
@@ -201,7 +201,7 @@ def test_additional_twenty_minutes_uses_fresh_ledger_and_enforces_cap(tmp_path):
 
 def test_live_candidate_override_preserves_default_sampler_and_checks_probabilities(monkeypatch):
     import torch
-    from trueskate_ai.model2.scene.live import select_candidate
+    from trueskate_ai.policy.scene.live import select_candidate
     calls=[]
     def draw(p,n):calls.append((p.clone(),n));return torch.tensor([2])
     monkeypatch.setattr(torch,'multinomial',draw)
@@ -217,7 +217,7 @@ def test_live_candidate_override_preserves_default_sampler_and_checks_probabilit
 
 def test_temperature_explores_whole_candidates_without_forcing_or_changing_default(monkeypatch):
     import torch
-    from trueskate_ai.model2.scene.live import select_candidate,sampling_distribution
+    from trueskate_ai.policy.scene.live import select_candidate,sampling_distribution
     p=torch.tensor([.56,.015,.036,.026,.157,.036,.157,.013]);p=p/p.sum()
     assert sampling_distribution(p) is p
     q=sampling_distribution(p,4.)

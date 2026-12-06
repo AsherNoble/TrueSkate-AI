@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import torch
 
-from trueskate_ai.model2.scene.policy import (
+from trueskate_ai.policy.scene.policy import (
     ACTION_CHECKPOINT_SCHEMA,
     Config,
     Policy,
@@ -14,8 +14,8 @@ from trueskate_ai.model2.scene.policy import (
     sample_action,
     save_checkpoint,
 )
-from trueskate_ai.model2.scene.sequence import Gesture, Sequence
-from trueskate_ai.model2.scene.training import BalancedActWaitSampler, _optimizer
+from trueskate_ai.policy.scene.sequence import Gesture, Sequence
+from trueskate_ai.policy.scene.training import BalancedActWaitSampler, _optimizer
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
 
 

@@ -5,7 +5,7 @@ the orange finger-trace; we capture COLOR screen frames timestamped during each
 drag. Offline, `data/touch_labels.label_frames` turns each frame's timestamp
 into the instantaneous ground-truth touch position. This is the corpus that
 (a) measures the hand-tuned trace_extractor's true positional error and
-(b) trains Model 1 (the learned trace extractor) — the unblocking step for the
+(b) trains IDM (the learned trace extractor) — the unblocking step for the
 vision-grounded sequence leap. See research/ARCHIVE.md (ARCH-001).
 
 IMPORTANT vs. the RL FrameRecorder: that one decodes grayscale 210x455 (no
@@ -43,7 +43,7 @@ from trueskate_ai.sim.gestures import scale_to_device  # noqa: E402
 from trueskate_ai.sim.touch_actions import curved_drag, reset_position  # noqa: E402
 from trueskate_ai.collection.color_recorder import TimestampedColorRecorder  # noqa: E402
 
-# Park selection (collect domain-diverse data so Model 1 generalises across the
+# Park selection (collect domain-diverse data so IDM generalises across the
 # parks the expert clips span). Nav: bottom SKATEPARKS tab -> "All" tab -> the
 # park row. Row y-positions are for the three INSTALLED parks in their list order
 # (position-dependent; re-check with a screenshot if the installed set changes).

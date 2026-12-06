@@ -28,8 +28,8 @@ def main():
     p.add_argument('--minutes',type=int,default=3)
     p.add_argument('--devices',nargs='+',choices=('iPhone_XR','iPhone_XR2'),default=['iPhone_XR','iPhone_XR2'])
     args=p.parse_args()
-    from trueskate_ai.model1.trick.live import require_rig
-    from trueskate_ai.model1.trick.ownership import lease
+    from trueskate_ai.idm.trick.live import require_rig
+    from trueskate_ai.idm.trick.ownership import lease
     from trueskate_ai.research.short_delivery.helper import dispatch,retrieve
     from trueskate_ai.research.short_delivery.video import capture
     require_rig()
@@ -49,7 +49,7 @@ def main():
     args.root.mkdir(parents=True,exist_ok=False)
     processes=[]; streams=[]
     began=time.monotonic()
-    from trueskate_ai.model1.trick.campaign import RigLedger
+    from trueskate_ai.idm.trick.campaign import RigLedger
     rig=RigLedger(args.rig_ledger or args.root.parent/'rig-budget.json')
     cap=1800 if args.mode=='helper' else 600 if args.mode=='pilot' else 300
     for phone,_ in targets: rig.reserve(args.root.name+'-'+phone,phone,cap)
@@ -77,10 +77,10 @@ def main():
                                 env_file=args.env_file,appium_port=port)
                     if args.mode=='pilot':
                         def pilot(root,device,parent,token,env_file,appium_port):
-                            from trueskate_ai.model1.trick.ownership import device_resource
-                            from trueskate_ai.model1.trick.live import collect
-                            from trueskate_ai.model1.trick.schedule import plan_minute
-                            from trueskate_ai.model1.trick.campaign import sample_campaign_run
+                            from trueskate_ai.idm.trick.ownership import device_resource
+                            from trueskate_ai.idm.trick.live import collect
+                            from trueskate_ai.idm.trick.schedule import plan_minute
+                            from trueskate_ai.idm.trick.campaign import sample_campaign_run
                             # Explicit measured revisions; never rebuild the healthy unversioned XR2 WDA.
                             revision='ae50404aac12d9f8c41f6c3fa8776e97975eaef5' if device=='iPhone_XR' else 'unversioned'
                             with device_resource(parent,token,device):

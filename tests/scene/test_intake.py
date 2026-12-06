@@ -2,7 +2,7 @@ import json
 
 import numpy as np
 
-from trueskate_ai.model2.scene import intake
+from trueskate_ai.policy.scene import intake
 
 
 def test_incremental_import_preserves_old_rows_and_only_probes_missing_durations(tmp_path, monkeypatch):

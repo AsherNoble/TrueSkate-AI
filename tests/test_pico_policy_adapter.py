@@ -4,8 +4,8 @@ import pytest
 
 from trueskate_ai.control.live_touch import SPIN_POINT
 from trueskate_ai.control.pico_protocol import decode, encode
-from trueskate_ai.model2.execution_trace import HistoryEstimate, NEUTRAL
-from trueskate_ai.model2.pico_adapter import LatePlan, SessionTiming, policy_knots, policy_state, prepare_plan
+from trueskate_ai.policy.execution_trace import HistoryEstimate, NEUTRAL
+from trueskate_ai.policy.pico_adapter import LatePlan, SessionTiming, policy_knots, policy_state, prepare_plan
 from test_execution_trace import calibration, observation
 
 

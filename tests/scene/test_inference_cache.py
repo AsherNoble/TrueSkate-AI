@@ -1,6 +1,6 @@
 from pathlib import Path
 import numpy as np
-from trueskate_ai.model2.scene import labelling as m
+from trueskate_ai.policy.scene import labelling as m
 
 
 def test_resume_cache_reuses_only_matching_source_checkpoint_and_pts(tmp_path,monkeypatch):

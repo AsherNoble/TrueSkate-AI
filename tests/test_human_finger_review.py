@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from trueskate_ai.model1.curved.capture import file_sha256
-from trueskate_ai.model2.scene.finger_review import Review
+from trueskate_ai.idm.curved.capture import file_sha256
+from trueskate_ai.policy.scene.finger_review import Review
 
 
 def source(root, name):
@@ -77,7 +77,7 @@ def test_kickflip_roles_follow_geometry_keep_manual_and_flag_extras(tmp_path):
     review.edit('undo', dict(revision=1))
     assert review.state()['roles']['f']['0'] == 'middle'
     assert json.loads((out / 'role-assignments.json').read_text())['recordings'][0]['gestures'][0]['role_source'] == 'operator_rule'
-    from trueskate_ai.model2.scene.finger_rules import kickflip_roles
+    from trueskate_ai.policy.scene.finger_rules import kickflip_roles
     close, notes = kickflip_roles(dict(record, gestures=record['gestures'][:5]))
     assert len(close) == 5 and notes == ['no catch extracted']
     same_count = list(record['gestures'][:6])

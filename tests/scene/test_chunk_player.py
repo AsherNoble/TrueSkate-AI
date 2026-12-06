@@ -3,9 +3,9 @@ import torch
 
 import pytest
 
-from trueskate_ai.model2.chunk_player import FRAME_S, UP, Player, Timeline, binarize, to_fingers
-from trueskate_ai.model2.chunk_policy import ChunkPolicy, Config
-from trueskate_ai.model2.touch_dataset import CHUNK
+from trueskate_ai.policy.chunk_player import FRAME_S, UP, Player, Timeline, binarize, to_fingers
+from trueskate_ai.policy.chunk_policy import ChunkPolicy, Config
+from trueskate_ai.policy.touch_dataset import CHUNK
 
 
 def test_timeline_replaces_from_the_new_plan_and_lifts_after_it_ends():
@@ -97,8 +97,8 @@ def test_timeline_lookups_at_summed_frame_times_get_that_frame():
 def test_reset_check_looks_again_before_stopping(monkeypatch):
     import importlib.util
     from pathlib import Path
-    from trueskate_ai.model2 import live_guard
-    path = Path(__file__).parents[2]/'scripts/model2/play_chunk_live.py'
+    from trueskate_ai.policy import live_guard
+    path = Path(__file__).parents[2]/'scripts/policy/play_chunk_live.py'
     spec = importlib.util.spec_from_file_location('play_chunk_live', path); live = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(live)
     seen = iter([False, False, True])
@@ -112,7 +112,7 @@ def test_reset_check_looks_again_before_stopping(monkeypatch):
 def test_unconfirmed_reset_climbs_the_recovery_ladder(monkeypatch):
     import importlib.util
     from pathlib import Path
-    path = Path(__file__).parents[2]/'scripts/model2/play_chunk_live.py'
+    path = Path(__file__).parents[2]/'scripts/policy/play_chunk_live.py'
     spec = importlib.util.spec_from_file_location('play_chunk_live', path); live = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(live)
 
@@ -139,7 +139,7 @@ def test_unconfirmed_reset_climbs_the_recovery_ladder(monkeypatch):
 def test_dead_input_recovery_tries_each_step_until_a_test_tap_glows():
     import importlib.util
     from pathlib import Path
-    path = Path(__file__).parents[2]/'scripts/model2/play_chunk_live.py'
+    path = Path(__file__).parents[2]/'scripts/policy/play_chunk_live.py'
     spec = importlib.util.spec_from_file_location('play_chunk_live', path); live = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(live)
     glowing = np.zeros((40, 40, 3), np.uint8); glowing[:10, :10] = (255, 120, 0)   # True Skate's orange touch glow
@@ -164,7 +164,7 @@ def test_dead_input_recovery_tries_each_step_until_a_test_tap_glows():
 def test_play_waits_for_the_view_to_settle_after_a_reset():
     import importlib.util
     from pathlib import Path
-    path = Path(__file__).parents[2]/'scripts/model2/play_chunk_live.py'
+    path = Path(__file__).parents[2]/'scripts/policy/play_chunk_live.py'
     spec = importlib.util.spec_from_file_location('play_chunk_live', path); live = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(live)
     clock = dict(t=0.)

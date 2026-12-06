@@ -135,7 +135,7 @@ def test_retry_recovery_fresh_idle_and_exact_scene_before_state_restore(tmp_path
 
 
 def test_optional_four_episodes_preserve_smoke_quota_and_fallback(monkeypatch):
-    from trueskate_ai.model1 import timed_dataset
+    from trueskate_ai.idm import timed_dataset
     called=[]
     def select(pts,labels,quota):
         called.append(quota)
@@ -307,7 +307,7 @@ def test_reconsidered_same_raw_smoke_promotes_later_already_evaluated_rows(tmp_p
 
 
 def test_repeat_short_flag_does_not_change_initial_or_deferred_smoke_choice(monkeypatch):
-    from trueskate_ai.model1 import timed_dataset
+    from trueskate_ai.idm import timed_dataset
     normal=[]; repeated=[]
     monkeypatch.setattr(timed_dataset,'select_episodes',lambda pts,labels,q:normal.append(q) or [[0,120],[120,300],[420,600]])
     monkeypatch.setattr(timed_dataset,'select_episode_options',lambda pts,labels,options:repeated.append(options) or [[0,120],[120,120]])

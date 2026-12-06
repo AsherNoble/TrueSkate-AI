@@ -43,7 +43,7 @@ def used_families(coverage, training_bundle=None):
         raise ValueError('need an assembled corpus coverage report with actual source plans')
     training_identity = data['bundle_sha256']
     if training_bundle is not None:
-        from trueskate_ai.model1.timed_dataset import load_bundle
+        from trueskate_ai.idm.timed_dataset import load_bundle
         training_identity, rows = load_bundle(training_bundle)
         bundle = read(training_bundle)
         if (training_identity != data['bundle_sha256'] and

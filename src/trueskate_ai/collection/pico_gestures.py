@@ -1,4 +1,4 @@
-"""Random gestures for Pico-played Model 1 data: 60 Hz touch states and their labels.
+"""Random gestures for Pico-played IDM data: 60 Hz touch states and their labels.
 
 Each gesture comes from one of several families, each its own random model, so the mix
 covers both the shapes already collected and much more varied ones:
@@ -10,7 +10,7 @@ covers both the shapes already collected and much more varied ones:
 - hold: a still touch, or a still touch then a move, of 300-1500 ms;
 - pause: straight segments with a still stop between them.
 
-About one gesture in ten has a second finger down at the same time (Model 1 leaves those
+About one gesture in ten has a second finger down at the same time (IDM leaves those
 out for now). Every position stays inside BOX, inside the operator-approved usable region.
 """
 from __future__ import annotations
@@ -19,8 +19,8 @@ import math
 
 from trueskate_ai.data.control_hitboxes import segment_is_safe
 from trueskate_ai.control import pico_protocol as motion
-from trueskate_ai.model2.execution_trace import NEUTRAL
-from trueskate_ai.model2.pico_adapter import policy_knots
+from trueskate_ai.policy.execution_trace import NEUTRAL
+from trueskate_ai.policy.pico_adapter import policy_knots
 
 BOX = (.14, .14, .96, .88)                      # x0, y0, x1, y1, normalised to the screen
 DURATION_MS = (20., 1500.)                      # over every family

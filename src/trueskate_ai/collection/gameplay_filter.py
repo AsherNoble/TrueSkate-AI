@@ -54,7 +54,7 @@ _HUB_MIN_CELLS = 4
 # Bolt Challenges center modal ("COMPLETE THE STREAKS" dialog). A random gesture
 # opens it and, being a CENTER dialog, it is invisible to the bottom-bar menu
 # detector, so it lingers and contaminates whole collection runs — leaking into
-# Model 1 training with garbage labels.  The modal is a static light panel filling
+# IDM training with garbage labels.  The modal is a static light panel filling
 # the frame's central band, so the near-white fraction there is cleanly bimodal:
 # validated clean gameplay ~=0.00 (12 samples, 4 sessions <=0.016) vs a modal-stuck
 # session ~=0.61 (every frame).  See memory bolt-challenges-modal-contamination.
@@ -265,7 +265,7 @@ def is_bolt_modal_frame(img) -> bool:
     """True if the Bolt Challenges 'Complete the Streaks' modal covers gameplay.
 
     A center dialog the bottom-bar ``is_menu_frame`` cannot see; use both to
-    exclude non-gameplay frames from collection and from Model 1 training.
+    exclude non-gameplay frames from collection and from IDM training.
     """
     return bolt_modal_score(img) > BOLT_MODAL_THRESH
 

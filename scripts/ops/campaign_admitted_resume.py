@@ -48,7 +48,7 @@ def semantic_hash(path, *, omit_functions=(), omit_methods=(), only_functions=No
 
 def _code_paths():
     from xr2_timed_paths import export_game_labels, direct_touch_clock, analyze
-    from trueskate_ai.model1 import timed_dataset
+    from trueskate_ai.idm import timed_dataset
     from trueskate_ai.collection import skateboards
     from trueskate_ai.control import pico_timed_path
     files=[Path(__file__),Path(__file__).with_name('run_timed_pico_campaign.py'),
@@ -259,7 +259,7 @@ def bootstrap(root,folder,entry,state,*,remaining,cap):
 
 def verify_bundle_identity(folder,entry,admission):
     """Recheck exact ordinary registered bundle/labels/PTS without native movie decode."""
-    from trueskate_ai.model1.timed_dataset import load_bundle,episode_selection
+    from trueskate_ai.idm.timed_dataset import load_bundle,episode_selection
     from trueskate_ai.collection.skateboards import condition
     import numpy as np
     rid=entry['id']

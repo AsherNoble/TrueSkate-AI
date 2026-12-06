@@ -113,7 +113,7 @@ def test_exports_pilot_record_with_native_pts_and_evidence(tmp_path, monkeypatch
     assert (out / record["capture"]["source_sample_path"]).is_file()
     assert (out / record["capture"]["timing_evidence_path"]).is_file()
     assert (out / record["capture"]["source_meta_path"]).is_file()
-    assert not list(out.rglob("meta.json")), "export must not enter Model 1 corpus discovery"
+    assert not list(out.rglob("meta.json")), "export must not enter IDM corpus discovery"
     assert record["provenance"]["source_corpus_sample"] == relative
     assert json.loads((out / "index.json").read_text())["trials"] == [
         f"trials/{record['trial_id']}.json"]
@@ -138,7 +138,7 @@ def test_fails_closed_without_native_mov_or_provable_pts(tmp_path, monkeypatch):
     assert not out.exists()
 
 
-def test_h1_export_accepts_qualified_short_tail_path_outside_model1_range(tmp_path, monkeypatch):
+def test_h1_export_accepts_qualified_short_tail_path_outside_idm_range(tmp_path, monkeypatch):
     root, relative = _fixture(tmp_path, monkeypatch)
     sample = root / relative
     meta = json.loads((sample / "meta.json").read_text())

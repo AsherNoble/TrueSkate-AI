@@ -15,7 +15,7 @@ from test_pico_training_schedule import parents
 from test_pico_timed_path import renderer, render_window
 from trueskate_ai.collection import pico_training_schedule as sched
 from trueskate_ai.control import pico_timed_path as timed
-from trueskate_ai.model1.timed_contacts import SCHEMA, SPIN_XY
+from trueskate_ai.idm.timed_contacts import SCHEMA, SPIN_XY
 
 
 def contact(track, down, duration, positions):

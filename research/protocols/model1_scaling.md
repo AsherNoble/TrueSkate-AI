@@ -1,4 +1,4 @@
-# Model 1 linear scaling protocol
+# IDM linear scaling protocol
 
 Certify-mode procedure, written 2026-09-04. Explore-mode runs may deviate from
 it if they say how in one line; they still select checkpoints on validation and
@@ -8,7 +8,7 @@ leave the test split alone. Nothing here authorises collection or Modal spend.
 
 - Directory order is never an experimental split.
 - Freeze training, validation, challenge, and certification cohorts with
-  `scripts/data/build_model1_scaling_manifests.py cohort`.
+  `scripts/data/build_idm_scaling_manifests.py cohort`.
 - Holdout cohorts require device, park, session, date, accepted calibration,
   clean contamination markers, and exact-command uniqueness.
 - Build the training ladder with the `subsets` command. It produces one stable,
@@ -37,7 +37,7 @@ leave the test split alone. Nothing here authorises collection or Modal spend.
 
 ## Storage and execution
 
-- Pack each sealed experiment with `scripts/data/build_model1_shards.py`.
+- Pack each sealed experiment with `scripts/data/build_idm_shards.py`.
 - Shards preserve original H.264/PNG bytes and are bounded by sample count and
   bytes. Modal verifies each archive, stages it to ephemeral SSD, then runs the
   ordinary loader. Directory-backed and staged-shard tensors must match.
@@ -85,7 +85,7 @@ approval request: each rung gets a fresh estimate and explicit approval.
 Reproduce with:
 
 ```bash
-PYTHONPATH=src:. .venv/bin/python scripts/model1/estimate_model1_scaling_cost.py
+PYTHONPATH=src:. .venv/bin/python scripts/idm/estimate_idm_scaling_cost.py
 ```
 
 ## Certification

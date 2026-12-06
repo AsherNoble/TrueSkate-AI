@@ -20,7 +20,7 @@ import numpy as np
 
 from trueskate_ai.collection.pico_training_schedule import SCHEMA as SCHEDULE
 from trueskate_ai.control.pico_timed_path import VERSION, physical_step, STEP_US, verify_retimed_source
-from trueskate_ai.model1.timed_contacts import SCHEMA, validate_labels
+from trueskate_ai.idm.timed_contacts import SCHEMA, validate_labels
 from .acquisition_clock import digest, load
 from .analyze import PHONE_XY_TOLERANCE, analyze_trace, completed, contacts, delta_ms, expected, phone_contacts
 from .clock_envelope import fit, phone_exchanges, read_lines, usb_exchanges

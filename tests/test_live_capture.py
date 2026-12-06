@@ -2,7 +2,7 @@ import io
 
 import numpy as np
 
-from trueskate_ai.model2.live_capture import HEADER, CaptureReader, StuckMonitor
+from trueskate_ai.policy.live_capture import HEADER, CaptureReader, StuckMonitor
 
 
 def packet(t_ns, index, rgb):

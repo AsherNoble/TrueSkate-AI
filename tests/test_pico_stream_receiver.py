@@ -7,8 +7,8 @@ import subprocess
 import pytest
 
 from trueskate_ai.control.pico_protocol import Command, Knot, Type, decode, encode
-from trueskate_ai.model2.execution_trace import Completion, Fault, NEUTRAL, ReceiptLedger, Submission
-from trueskate_ai.model2.pico_adapter import SessionTiming, prepare_plan
+from trueskate_ai.policy.execution_trace import Completion, Fault, NEUTRAL, ReceiptLedger, Submission
+from trueskate_ai.policy.pico_adapter import SessionTiming, prepare_plan
 from test_execution_trace import calibration, observation
 
 ROOT = Path(__file__).resolve().parents[1]

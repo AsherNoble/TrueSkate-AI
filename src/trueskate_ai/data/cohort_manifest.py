@@ -1,4 +1,4 @@
-"""Portable, content-addressed manifests for Model 1 corpus cohorts.
+"""Portable, content-addressed manifests for IDM corpus cohorts.
 
 Directory discovery is useful while collecting, but it is not an experimental
 split: adding one directory can silently move samples between train and

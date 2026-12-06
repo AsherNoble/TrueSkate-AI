@@ -1,5 +1,5 @@
 #!/bin/bash
-# mvp_collect.sh — per-segment collector loop for basic Model 1 holds.
+# mvp_collect.sh — per-segment collector loop for basic IDM holds.
 #
 # WHY ONE SEGMENT PER PROCESS. This is a bounded MVP pilot: every segment has its own
 # manifest, a calibration report, and a contained failure surface. An earlier theory

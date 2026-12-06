@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from trueskate_ai.model2.scene import finger_historical as historical
-from trueskate_ai.model2.scene.finger_review import Review, plan_targets
+from trueskate_ai.policy.scene import finger_historical as historical
+from trueskate_ai.policy.scene.finger_review import Review, plan_targets
 
 
 def history(root, monkeypatch):

@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from trueskate_ai.collection.die_five_calibration import detect_die_five_onset,die_five_points
 from trueskate_ai.collection.wda_action_timing import validate_action_timing_report
-from trueskate_ai.model1.curved.capture import probe_pts
+from trueskate_ai.idm.curved.capture import probe_pts
 from trueskate_ai.research.audit_calibration import fit_markers
 from trueskate_ai.research.audit_video import _decode_source_frames
 

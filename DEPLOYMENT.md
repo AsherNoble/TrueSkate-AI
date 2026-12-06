@@ -75,7 +75,7 @@ you release. Heavy or timing-critical work also holds
    actually loaded that revision. Verify dashboard and collector output.
 
 Old entrypoint paths remain compatibility launchers. Canonical paths live under
-`scripts/collection`, `scripts/model1` and `scripts/model2`. Most legacy shell
+`scripts/collection`, `scripts/idm` and `scripts/policy`. Most legacy shell
 wrappers still expect the stable rig root; do not launch them from a staging
 worktree and assume they select that worktree. Invoke the Python collector
 directly for staging checks.

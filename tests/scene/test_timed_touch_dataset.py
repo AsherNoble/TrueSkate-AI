@@ -4,11 +4,11 @@ import cv2
 import numpy as np
 import pytest
 
-from trueskate_ai.model1.timed_contacts import SCHEMA, SPIN_XY, query_targets, validate_labels
-from trueskate_ai.model2.chunk_training import batch, load_clips
-from trueskate_ai.model2.plan_policy import PlanConfig
-from trueskate_ai.model2.plan_training import batch as rolling_batch
-from trueskate_ai.model2.touch_dataset import build, clip_states
+from trueskate_ai.idm.timed_contacts import SCHEMA, SPIN_XY, query_targets, validate_labels
+from trueskate_ai.policy.chunk_training import batch, load_clips
+from trueskate_ai.policy.plan_policy import PlanConfig
+from trueskate_ai.policy.plan_training import batch as rolling_batch
+from trueskate_ai.policy.touch_dataset import build, clip_states
 
 
 def contact(track, down, up, xy):
@@ -35,7 +35,7 @@ def test_reversed_start_three_contacts_and_invisible_pulse_survive():
         validate_labels(labels)
 
 
-def test_model2_import_reaches_real_minibatch(tmp_path):
+def test_policy_import_reaches_real_minibatch(tmp_path):
     video = tmp_path / "a.mp4"
     writer = cv2.VideoWriter(str(video),cv2.VideoWriter_fourcc(*"mp4v"),60,(60,130))
     for i in range(42):
@@ -78,7 +78,7 @@ def test_model2_import_reaches_real_minibatch(tmp_path):
 
 
 def test_minibatch_support_gap_between_frames_splits_clips(tmp_path):
-    from trueskate_ai.model2.chunk_training import _timed_spans
+    from trueskate_ai.policy.chunk_training import _timed_spans
     labels=labelled()
     labels["valid_intervals_us"]=[[0,50_000],[55_000,1_000_000]]
     path=tmp_path/"a.json"

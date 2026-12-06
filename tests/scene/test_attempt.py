@@ -3,8 +3,8 @@ import json
 from pathlib import Path
 import numpy as np
 import pytest
-from trueskate_ai.model2.scene.attempt import record_attempt
-from trueskate_ai.model2.scene.sequence import Sequence,Gesture
+from trueskate_ai.policy.scene.attempt import record_attempt
+from trueskate_ai.policy.scene.sequence import Sequence,Gesture
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
 
 
@@ -63,7 +63,7 @@ def test_one_arm_one_prediction_recording_cap_and_no_retry(tmp_path,mode):
 
 
 def test_diagnostic_appium_routing_keeps_xr1_identity_and_wda_ports():
-    from trueskate_ai.model2.scene.live import xr1_config
+    from trueskate_ai.policy.scene.live import xr1_config
     original=xr1_config()
     routed=xr1_config(4725)
     assert original['appium_port']==4723 and routed['appium_port']==4725

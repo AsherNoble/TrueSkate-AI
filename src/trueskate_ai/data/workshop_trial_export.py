@@ -128,7 +128,7 @@ def _prepare(source_root: Path, sample: Path, *, run_id: str,
     if any((sample / marker).exists() for marker in (".menu", ".editor", ".trace_mismatch")):
         raise ValueError("source sample has gameplay or trace contamination marker")
     if source_scope == "model1_strict_linear":
-        from trueskate_ai.model1.linear.dataset import _valid_meta
+        from trueskate_ai.idm.linear.dataset import _valid_meta
         reason = _valid_meta(sample, meta)
         if reason is not None:
             raise ValueError(f"sample fails strict linear admission: {sample} ({reason})")

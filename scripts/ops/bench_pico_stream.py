@@ -19,7 +19,7 @@ import time
 from trueskate_ai.control import pico_link_protocol as link
 from trueskate_ai.control import pico_protocol as motion
 from trueskate_ai.control.pico_transport import HostSession
-from trueskate_ai.model2.execution_trace import Completion, Fault, Submission
+from trueskate_ai.policy.execution_trace import Completion, Fault, Submission
 
 
 def require_all_up_outcome(host, *, admitted, cancelled):

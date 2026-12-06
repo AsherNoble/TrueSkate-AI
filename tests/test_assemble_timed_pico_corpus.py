@@ -7,8 +7,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts/ops"))
 import assemble_timed_pico_corpus as corpus
-from trueskate_ai.model1.timed_contacts import SCHEMA
-from trueskate_ai.model1.timed_dataset import BUNDLE_SCHEMA, TimedWindows, file_hash, load_bundle
+from trueskate_ai.idm.timed_contacts import SCHEMA
+from trueskate_ai.idm.timed_dataset import BUNDLE_SCHEMA, TimedWindows, file_hash, load_bundle
 
 
 def write(path, value):

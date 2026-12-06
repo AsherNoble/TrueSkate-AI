@@ -1,7 +1,7 @@
 import torch
 
-from trueskate_ai.model2.chunk_policy import ChunkPolicy, Config, decode, load, loss, save
-from trueskate_ai.model2.touch_dataset import CHUNK, STATE_DIM
+from trueskate_ai.policy.chunk_policy import ChunkPolicy, Config, decode, load, loss, save
+from trueskate_ai.policy.touch_dataset import CHUNK, STATE_DIM
 
 
 def small():
@@ -51,7 +51,7 @@ def test_checkpoint_round_trip(tmp_path):
 def test_training_runs_and_selects_on_validation(tmp_path):
     import json
     import numpy as np
-    from trueskate_ai.model2.chunk_training import train
+    from trueskate_ai.policy.chunk_training import train
     d = tmp_path/'ds'; d.mkdir()
     rows = []
     for i, split in enumerate(['train', 'train', 'validation']):
@@ -67,7 +67,7 @@ def test_training_runs_and_selects_on_validation(tmp_path):
 
 def test_still_start_holds_the_board_before_the_first_touch():
     import numpy as np
-    from trueskate_ai.model2.chunk_training import STILL_FRAMES, still_start
+    from trueskate_ai.policy.chunk_training import STILL_FRAMES, still_start
     frames = np.arange(40, dtype=np.uint8)[:, None, None, None].repeat(2, 1)
     states = np.zeros((40, 7), np.float32); states[20:25, 0] = 1
     for seed in range(8):
@@ -78,14 +78,14 @@ def test_still_start_holds_the_board_before_the_first_touch():
 
 
 def test_lr_ends_at_zero_and_time_cap_counts_as_progress():
-    from trueskate_ai.model2.chunk_training import lr_factor
+    from trueskate_ai.policy.chunk_training import lr_factor
     assert lr_factor(0) < .1 and lr_factor(.1) == 1 and lr_factor(1.) == 0 and lr_factor(1.5) == 0
 
 
 def test_training_with_augmentations_runs(tmp_path):
     import json
     import numpy as np
-    from trueskate_ai.model2.chunk_training import train
+    from trueskate_ai.policy.chunk_training import train
     d = tmp_path/'ds'; d.mkdir()
     rows = []
     for i, split in enumerate(['train', 'train', 'validation']):
@@ -100,7 +100,7 @@ def test_training_with_augmentations_runs(tmp_path):
 
 
 def test_binned_positions_commit_to_one_place_instead_of_averaging():
-    from trueskate_ai.model2.chunk_policy import decode
+    from trueskate_ai.policy.chunk_policy import decode
     bins = 16
     raw = torch.full((3+4*bins,), -20.)
     raw[3+2] = raw[3+13] = 5.; raw[3+13] += .1        # finger 0 x: two alternatives, cell 13 slightly ahead
@@ -109,13 +109,13 @@ def test_binned_positions_commit_to_one_place_instead_of_averaging():
 
 
 def test_soft_targets_peak_on_the_true_cell():
-    from trueskate_ai.model2.chunk_policy import soft_targets
+    from trueskate_ai.policy.chunk_policy import soft_targets
     t = soft_targets(torch.tensor([.265]), 100)[0]
     assert int(t.argmax()) == 26 and abs(float(t.sum())-1) < 1e-5
 
 
 def test_three_frame_binned_model_trains_and_loads(tmp_path):
-    from trueskate_ai.model2.chunk_policy import ChunkPolicy, Config, load, save
+    from trueskate_ai.policy.chunk_policy import ChunkPolicy, Config, load, save
     cfg = Config(width=32, layers=1, heads=2, dropout=0., chunk=3, bins=32)
     model = ChunkPolicy(cfg)
     frames = torch.rand(1, 4, 3, 3, 224, 104); states = torch.zeros(1, 4, 3, 7)
@@ -132,7 +132,7 @@ def test_three_frame_binned_model_trains_and_loads(tmp_path):
 
 def test_checkpoints_from_before_chunk_and_bins_still_load(tmp_path):
     from dataclasses import asdict
-    from trueskate_ai.model2.chunk_policy import ChunkPolicy, Config, load
+    from trueskate_ai.policy.chunk_policy import ChunkPolicy, Config, load
     model = ChunkPolicy(Config(width=32, layers=1, heads=2))
     old = {k: v for k, v in asdict(model.cfg).items() if k not in ('chunk', 'bins')}
     torch.save(dict(config=old, state=model.state_dict(), meta={}), tmp_path/'old.pt')
@@ -141,7 +141,7 @@ def test_checkpoints_from_before_chunk_and_bins_still_load(tmp_path):
 
 
 def test_binned_models_are_selected_on_decoded_touches_not_loss():
-    from trueskate_ai.model2.chunk_training import selection
+    from trueskate_ai.policy.chunk_training import selection
     early = dict(loss=3.5, down_f1=.56, xy_error=.106)
     late = dict(loss=4.3, down_f1=.70, xy_error=.096)
     assert selection(late, 128) > selection(early, 128)

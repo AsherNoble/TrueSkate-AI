@@ -3,7 +3,7 @@
 Walks sample dirs (``<root>/<session>/<park>/sample_*/`` — ``meta.json`` plus
 optional ``.menu``/``.editor`` contamination markers) and aggregates what a
 training-readiness call needs: kind mix, spin coverage, park/device balance,
-contamination per kind, flick start-position coverage, Model-1/Model-2
+contamination per kind, flick start-position coverage, IDM/policy
 trainable subsets, and collection rate.
 
 STDLIB-ONLY by design: the identical module runs on the rig, the laptop, and
@@ -26,8 +26,8 @@ _X_MIN, _X_MAX = 0.12, 1.0
 _Y_MIN, _Y_MAX = 0.12, 0.88
 GRID = 8
 
-# Model 1 (trace extractor) trains on single-touch samples only: flicks, plus
-# spin_flicks (drag + labelled spin-button hold). Everything clean feeds Model 2.
+# IDM (trace extractor) trains on single-touch samples only: flicks, plus
+# spin_flicks (drag + labelled spin-button hold). Everything clean feeds the policy.
 _M1_KINDS = ("flick", "spin_flick")
 
 _SESSION_RE = re.compile(r"^(?P<device>.+?)_(?P<ts>\d{8}_\d{6})$")
@@ -257,9 +257,9 @@ def summarize(stats: dict) -> str:
         f"| meta missing/bad {t.get('no_meta', 0) + t.get('bad_meta', 0):,}",
         f"kinds (clean): {_top(stats['kinds_clean'], 8)}",
         f"spin-active (clean): {stats['spin_clean_total']:,} ({_top(stats['spin_clean_by_kind'], 5)})",
-        f"Model 1 trainable (clean flick+spin_flick): {stats['model1_trainable']['total']:,} "
+        f"IDM trainable (clean flick+spin_flick): {stats['model1_trainable']['total']:,} "
         f"[spin_flick: {stats['model1_trainable']['spin']:,}]",
-        f"Model 2 usable (all clean): {stats['model2_usable']:,}",
+        f"policy usable (all clean): {stats['model2_usable']:,}",
         f"devices (clean): {_top(stats['per_device_clean'], 4)}",
         f"parks (clean): {_top(stats['per_park_clean'], 6)}",
         f"flick start coverage: {stats['flick_start_grid_occupied']} grid cells occupied",

@@ -16,17 +16,17 @@ from trueskate_ai.data.gesture_sampling import (
     BASIC_LINEAR_MIN_S,
     sample_basic_linear_mixture,
 )
-from trueskate_ai.model1.linear.dataset import (
+from trueskate_ai.idm.linear.dataset import (
     BasicLinearClipDataset,
     split_by_command,
     split_by_segment,
 )
-from trueskate_ai.model1.linear.regressor import BasicLinearRegressor
-from trueskate_ai.model1.linear.training import (
+from trueskate_ai.idm.linear.regressor import BasicLinearRegressor
+from trueskate_ai.idm.linear.training import (
     basic_linear_endpoint_map_loss, basic_linear_trajectory_map_loss, basic_linear_loss, basic_linear_metrics,
     basic_linear_recovery_records, passes_basic_linear_acceptance, RECOVERY_ENDPOINT_TOLERANCE,
 )
-from scripts.model1.train_basic_linear_regressor import _IndexedSubset, split_with_fresh_command_holdout
+from scripts.idm.train_basic_linear_regressor import _IndexedSubset, split_with_fresh_command_holdout
 
 
 def _write_sample(root: Path, segment: str, name: str, *, kind: str = "linear",
@@ -163,7 +163,7 @@ def test_linear_regressor_returns_native_bounded_quintuplets():
 
 def test_train_records_preclip_gradient_norms_only_when_clipping_is_enabled(tmp_path, monkeypatch):
     """Gradient clipping must be measurable, while the control remains unchanged."""
-    import scripts.model1.train_basic_linear_regressor as trainer
+    import scripts.idm.train_basic_linear_regressor as trainer
 
     for index in range(12):
         _write_sample(tmp_path, f"segment_{index}", f"sample_{index}",
@@ -187,7 +187,7 @@ def test_train_records_preclip_gradient_norms_only_when_clipping_is_enabled(tmp_
 
 def test_train_resumes_from_an_atomic_epoch_checkpoint(tmp_path, monkeypatch):
     """A timeout after epoch N must resume at N+1, not discard the run."""
-    import scripts.model1.train_basic_linear_regressor as trainer
+    import scripts.idm.train_basic_linear_regressor as trainer
 
     for index in range(12):
         _write_sample(tmp_path, f"segment_{index}", f"sample_{index}",
@@ -224,7 +224,7 @@ def test_train_resumes_from_an_atomic_epoch_checkpoint(tmp_path, monkeypatch):
 
 
 def test_train_budget_guard_stops_after_committed_epoch_and_final_snapshot_finalises(tmp_path, monkeypatch):
-    import scripts.model1.train_basic_linear_regressor as trainer
+    import scripts.idm.train_basic_linear_regressor as trainer
 
     for index in range(12):
         _write_sample(tmp_path, f"segment_{index}", f"sample_{index}",
@@ -261,7 +261,7 @@ def test_train_budget_guard_stops_after_committed_epoch_and_final_snapshot_final
 
 
 def test_budget_projection_ignores_one_slow_epoch():
-    import scripts.model1.train_basic_linear_regressor as trainer
+    import scripts.idm.train_basic_linear_regressor as trainer
 
     # Epoch 1 decodes (slow); epoch 13 stalled.  The old last-epoch projection
     # gave 0.37 h + 27 x 287 s = 2.52 h and falsely tripped a 2 h cap.
@@ -273,7 +273,7 @@ def test_budget_projection_ignores_one_slow_epoch():
     assert trainer.projected_run_seconds([500.0, 100.0, 300.0], 4) == pytest.approx(900.0 + 200.0)
 
 def test_lr_for_epoch_cosine_decays_and_constant_is_unchanged():
-    import scripts.model1.train_basic_linear_regressor as trainer
+    import scripts.idm.train_basic_linear_regressor as trainer
 
     values = [trainer.lr_for_epoch(1e-3, epoch, 40, "cosine") for epoch in range(1, 41)]
     assert values[0] == pytest.approx(1e-3)
@@ -285,7 +285,7 @@ def test_lr_for_epoch_cosine_decays_and_constant_is_unchanged():
 
 
 def test_cosine_schedule_is_recorded_applied_and_bound_to_resume(tmp_path, monkeypatch):
-    import scripts.model1.train_basic_linear_regressor as trainer
+    import scripts.idm.train_basic_linear_regressor as trainer
 
     for index in range(12):
         _write_sample(tmp_path, f"segment_{index}", f"sample_{index}",
@@ -317,14 +317,14 @@ def test_cosine_schedule_is_recorded_applied_and_bound_to_resume(tmp_path, monke
 
 
 def test_modal_wrapper_forwards_lr_schedule():
-    source = Path("scripts/model1/train_basic_linear_modal.py").read_text()
+    source = Path("scripts/idm/train_basic_linear_modal.py").read_text()
     train_body = source[source.index("def train_remote("):source.index("def train_remote_cpu(")]
     main_body = source[source.index("def main("):]
     assert 'lr_schedule: str = "constant"' in train_body and "lr_schedule=lr_schedule," in train_body
     assert 'lr_schedule: str = "constant"' in main_body and "lr_schedule=lr_schedule," in main_body
 
 def test_modal_training_persists_each_epoch_and_has_timeout_margin():
-    source = Path("scripts/model1/train_basic_linear_modal.py").read_text()
+    source = Path("scripts/idm/train_basic_linear_modal.py").read_text()
     train_body = source[source.index("def train_remote("):source.index("def train_remote_cpu(")]
     assert "timeout=24 * 3600" in source
     assert "resume_path=resume_checkpoint" in train_body
@@ -568,7 +568,7 @@ def test_linear_dataset_decodes_only_selected_video_frames(monkeypatch, tmp_path
         calls.append(count)
         return [np.full((20, 12, 3), index, np.uint8) for index in range(count)]
 
-    monkeypatch.setattr("trueskate_ai.model1.linear.dataset._decode_even_frames", fake_decode)
+    monkeypatch.setattr("trueskate_ai.idm.linear.dataset._decode_even_frames", fake_decode)
     dataset = BasicLinearClipDataset(tmp_path, sequence_length=4, image_height=20, image_width=12)
     assert dataset[0]["frames"].shape == (4, 3, 20, 12)
     assert calls == [4]
@@ -601,12 +601,12 @@ def test_selected_video_decode_falls_back_when_random_seek_is_unreliable(monkeyp
 
 
 def test_modal_linear_training_reserves_cache_headroom():
-    source = Path("scripts/model1/train_basic_linear_modal.py").read_text()
+    source = Path("scripts/idm/train_basic_linear_modal.py").read_text()
     assert 'gpu="any", timeout=3 * 3600, memory=16384' in source
 
 
 def test_modal_linear_cpu_fallback_is_separate_and_labelled():
-    source = Path("scripts/model1/train_basic_linear_modal.py").read_text()
+    source = Path("scripts/idm/train_basic_linear_modal.py").read_text()
     assert "def train_remote_cpu(" in source
     assert 'execution_hardware"] = "cpu"' in source
     assert "cpu=8.0" in source
@@ -706,7 +706,7 @@ def test_zero_irls_iterations_is_plain_least_squares():
 
 def test_linear_trainer_exposes_line_fit_and_resolution_controls():
     result = subprocess.run(
-        [sys.executable, "scripts/model1/train_basic_linear_regressor.py", "--help"],
+        [sys.executable, "scripts/idm/train_basic_linear_regressor.py", "--help"],
         capture_output=True, text=True, check=True,
     )
     for flag in ("--line-fit", "--irls-iterations", "--huber-delta", "--image-width", "--image-height"):
@@ -717,7 +717,7 @@ def test_line_fit_requires_supervised_trajectory_evidence():
     # The fit reads endpoints off the contact map, so an unsupervised map would
     # make the run silently meaningless rather than merely worse.
     result = subprocess.run(
-        [sys.executable, "scripts/model1/train_basic_linear_regressor.py",
+        [sys.executable, "scripts/idm/train_basic_linear_regressor.py",
          "--data", "/nonexistent", "--line-fit"],
         capture_output=True, text=True,
     )
@@ -742,7 +742,7 @@ def test_recovery_records_carry_predicted_and_target_pairs():
 def _modal_linear_module():
     import importlib.util
     spec = importlib.util.spec_from_file_location(
-        "_modal_linear", Path("scripts/model1/train_basic_linear_modal.py"),
+        "_modal_linear", Path("scripts/idm/train_basic_linear_modal.py"),
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -775,7 +775,7 @@ def test_checkpoint_evaluation_honours_the_trained_dataset_shape():
     # that skips the helper leaves the count unchanged and passes.  Check the
     # property instead -- every dataset construction inside a Modal function must
     # take its shape from the helper.
-    source = Path("scripts/model1/train_basic_linear_modal.py").read_text()
+    source = Path("scripts/idm/train_basic_linear_modal.py").read_text()
     blocks = source.split("@app.function")[1:]
     constructions = 0
     for block in blocks:
@@ -853,7 +853,7 @@ def test_checkpoint_evaluation_honours_the_trained_dataset_shape():
     assert module._require_two_knots({"knots": 2}, "x") == {"knots": 2}
 
 def test_modal_linear_entry_points_expose_the_line_fit_decoder():
-    source = Path("scripts/model1/train_basic_linear_modal.py").read_text()
+    source = Path("scripts/idm/train_basic_linear_modal.py").read_text()
     assert source.count("line_fit=line_fit") == 3
     assert 'line_fit=bool(payload.get("line_fit", False))' in source
 
@@ -863,7 +863,7 @@ def test_bias_correction_evaluator_takes_its_split_from_the_checkpoint():
     # re-derived "test" set can quietly contain trained-on commands -- inflating
     # baseline and corrected numbers together, which the paired test cannot
     # reveal.  Split identity must come from the payload, not from arguments.
-    source = Path("scripts/model1/train_basic_linear_modal.py").read_text()
+    source = Path("scripts/idm/train_basic_linear_modal.py").read_text()
     body = source[source.index("def evaluate_bias_correction("):]
     body = body[:body.index("@app.local_entrypoint()")]
     assert 'payload.get("split_seed")' in body
@@ -887,7 +887,7 @@ def test_training_payload_records_the_whole_validation_curve_not_just_its_argmax
     """
     import ast
 
-    source = Path("scripts/model1/train_basic_linear_regressor.py").read_text()
+    source = Path("scripts/idm/train_basic_linear_regressor.py").read_text()
     tree = ast.parse(source)
     train_fn = next(node for node in ast.walk(tree)
                     if isinstance(node, ast.FunctionDef) and node.name == "train")
@@ -967,7 +967,7 @@ def test_seed_matches_shared_weights_across_arms_that_differ_only_in_optional_mo
     assert torch.equal(baseline_rng, variant_rng), (
         "optional modules must not advance the global RNG differently between arms")
 
-    source = Path("scripts/model1/train_basic_linear_regressor.py").read_text()
+    source = Path("scripts/idm/train_basic_linear_regressor.py").read_text()
     assert "generator=shuffle_generator" in source, (
         "the training DataLoader must take an explicit seed-derived generator")
 
@@ -991,7 +991,7 @@ def test_sequential_decode_returns_every_stored_frame_in_order(tmp_path):
 
 
 def test_validation_ensemble_never_loads_test_and_fixes_equal_weights():
-    source = Path("scripts/model1/train_basic_linear_modal.py").read_text()
+    source = Path("scripts/idm/train_basic_linear_modal.py").read_text()
     body = source[source.index("def evaluate_ensemble_validation("):]
     body = body[:body.index("\n@app.")]
     assert 'manifest_partition="validation"' in body
@@ -1016,6 +1016,6 @@ def test_shard_cache_budget_scales_with_decode_resolution():
     assert module.shard_cache_bytes(15_000, 128, 288) > module.SHARD_CACHE_MAX_BYTES
     # ... and admits the M1-EXPAND experiment (18,394 + 2 x 1,965) at 64x144.
     assert module.shard_cache_bytes(22_324, 64, 144) <= module.SHARD_CACHE_MAX_BYTES
-    source = Path("scripts/model1/train_basic_linear_modal.py").read_text()
+    source = Path("scripts/idm/train_basic_linear_modal.py").read_text()
     assert "SHARD_CACHE_MAX_SAMPLES" not in source
     assert "shard_cache_bytes(shard_count, image_width, image_height)" in source

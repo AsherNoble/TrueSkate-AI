@@ -44,7 +44,7 @@ def _shard_fingerprint(payload: Mapping[str, Any]) -> str:
 
 def validate_shard_manifest(payload: Mapping[str, Any]) -> None:
     if payload.get("kind") != "model1_sequential_shards":
-        raise ValueError("not a Model 1 sequential-shard manifest")
+        raise ValueError("not an IDM sequential-shard manifest")
     if int(payload.get("schema_version", -1)) != SHARD_SCHEMA_VERSION:
         raise ValueError("unsupported sequential-shard schema")
     if not isinstance(payload.get("experiment_manifest"), str):

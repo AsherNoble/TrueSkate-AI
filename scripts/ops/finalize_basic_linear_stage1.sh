@@ -21,7 +21,7 @@ strict_count() {
 import json
 import sys
 from pathlib import Path
-from trueskate_ai.model1.linear.dataset import discover_basic_linear_samples
+from trueskate_ai.idm.linear.dataset import discover_basic_linear_samples
 
 root, device = Path(sys.argv[1]), sys.argv[2]
 samples, _stats = discover_basic_linear_samples(root)
@@ -34,7 +34,7 @@ notify() {
   PYTHONPATH=src .venv/bin/python - "$1" "$2" <<'PY'
 import sys
 from trueskate_ai.utils.notify import notify
-notify(sys.argv[1], title="TrueSkate Model 1 Stage 1", priority="high", tags=[sys.argv[2]])
+notify(sys.argv[1], title="TrueSkate IDM Stage 1", priority="high", tags=[sys.argv[2]])
 PY
 }
 

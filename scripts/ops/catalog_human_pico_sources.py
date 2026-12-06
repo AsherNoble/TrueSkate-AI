@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""List original human demonstrations that have complete Model 1 source files."""
+"""List original human demonstrations that have complete IDM source files."""
 import argparse
 from collections import Counter
 import json

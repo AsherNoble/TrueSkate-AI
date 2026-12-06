@@ -2,8 +2,8 @@ import json
 import numpy as np
 import pytest
 from test_data import corpus
-from trueskate_ai.model2.scene.data import recordings,build_dataset,EpisodeDataset,write_json
-from trueskate_ai.model2.scene.boundaries import template,prepare_review,edit_partition,effective_episodes,required_review_recordings
+from trueskate_ai.policy.scene.data import recordings,build_dataset,EpisodeDataset,write_json
+from trueskate_ai.policy.scene.boundaries import template,prepare_review,edit_partition,effective_episodes,required_review_recordings
 
 
 def test_append_preserves_prior_split_and_ids(corpus,tmp_path):
@@ -85,8 +85,8 @@ def test_required_review_cannot_be_bypassed_and_provenance_retained(corpus):
 
 
 def test_gated_training_reload_and_validation_gate_report(corpus,tmp_path):
-    from trueskate_ai.model2.scene.training import fit
-    from trueskate_ai.model2.scene.policy import load_checkpoint
+    from trueskate_ai.policy.scene.training import fit
+    from trueskate_ai.policy.scene.policy import load_checkpoint
     _,raw,review=corpus
     report=json.loads(review.read_text());report['gameplay_ranges']=[dict(recording=str(i),start_s=0,end_s=2.9,reviewer_provenance='human') for i in range(3)]
     write_json(review,report)
@@ -103,7 +103,7 @@ def test_v2_review_server_edits_then_exports_without_erasing_old_rows(corpus,tmp
     import socket,threading,time
     from urllib.request import urlopen,Request
     from urllib.error import URLError,HTTPError
-    from trueskate_ai.model2.scene.review import serve
+    from trueskate_ai.policy.scene.review import serve
     raw,prior=boundary_fixture(corpus)
     raw_path=tmp_path/'boundary-raw.json';write_json(raw_path,raw)
     prior_path=tmp_path/'prior.json';write_json(prior_path,prior)
@@ -158,7 +158,7 @@ def test_historical_one_export_waiver_is_retained_without_waiving_new_exports(co
 
 def test_operator_authorized_raw_labels_keep_unreviewed_status_and_bad_verdicts(corpus):
     from copy import deepcopy
-    from trueskate_ai.model2.scene.data import validate_review,chosen_episode
+    from trueskate_ai.policy.scene.data import validate_review,chosen_episode
     raw,prior=boundary_fixture(corpus)
     report=template(raw,prior)
     report['episodes'][0].update(verdict='',boundaries_checked=False,reviewer_provenance='unchecked')
@@ -186,7 +186,7 @@ def test_operator_authorization_export_preserves_unreviewed_rows(corpus):
     from urllib.request import urlopen,Request
     from urllib.error import URLError
     from pathlib import Path
-    from trueskate_ai.model2.scene.review import serve
+    from trueskate_ai.policy.scene.review import serve
     _,raw_path,_=corpus
     raw,_=boundary_fixture(corpus);write_json(raw_path,raw)
     policy=dict(allow_unreviewed_raw=True,reason='Operator explicitly approved unchecked raw labels')
@@ -208,7 +208,7 @@ def test_operator_authorization_export_preserves_unreviewed_rows(corpus):
     assert saved['episodes']==before
     assert saved['raw_label_authorization']=={**policy,'recording_ids':[r['id'] for r in raw['recordings']]}
     effective,normalized=prepare_review(raw,saved)
-    from trueskate_ai.model2.scene.data import validate_review
+    from trueskate_ai.policy.scene.data import validate_review
     validate_review(effective,normalized)
     assert all(row['reviewer']=='unchecked' for row in normalized['episodes'])
 

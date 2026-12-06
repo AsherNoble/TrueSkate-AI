@@ -7,7 +7,7 @@ import pytest
 
 def test_execution_warnings_show_overlong_groups_without_changing_raw():
     from copy import deepcopy
-    from trueskate_ai.model2.scene.review import execution_warnings
+    from trueskate_ai.policy.scene.review import execution_warnings
     sequence={'schema':'scene_sequence_v1','gestures':[
         {'onset_ms':0,'points':[[.5,.5],[.6,.6]],'times_ms':[0,100]},
         {'onset_ms':21000,'points':[[.5,.5],[.6,.6]],'times_ms':[0,100]}]}
@@ -26,7 +26,7 @@ def test_execution_warnings_show_overlong_groups_without_changing_raw():
 def test_invalid_correction_cannot_export_or_leave_episode():
     node=shutil.which('node')
     if not node:pytest.skip('node is needed to exercise browser review JavaScript')
-    page=(Path(__file__).parents[2]/'src/trueskate_ai/model2/scene/review.html').read_text()
+    page=(Path(__file__).parents[2]/'src/trueskate_ai/policy/scene/review.html').read_text()
     script=page.split('<script>')[1].split('</script>')[0].split('(async()=>{data=')[0]
     harness="""
 const assert=require('node:assert/strict');
@@ -58,7 +58,7 @@ open(1);assert.equal(index,0);
 def test_review_confirmation_validates_inputs_persists_and_resets_after_edit():
     node=shutil.which('node')
     if not node:pytest.skip('node is needed to exercise browser review JavaScript')
-    page=(Path(__file__).parents[2]/'src/trueskate_ai/model2/scene/review.html').read_text()
+    page=(Path(__file__).parents[2]/'src/trueskate_ai/policy/scene/review.html').read_text()
     script=page.split('<script>')[1].split('</script>')[0].split('(async()=>{data=')[0]
     harness="""
 const assert=require('node:assert/strict');
@@ -117,7 +117,7 @@ global.fetch=async(url,options)=>{exportedPayload=JSON.parse(options.body);retur
 def test_video_playback_uses_presented_media_time_and_jpegs_only_for_paused_steps():
     node=shutil.which('node')
     if not node:pytest.skip('node is needed to exercise browser review JavaScript')
-    page=(Path(__file__).parents[2]/'src/trueskate_ai/model2/scene/review.html').read_text()
+    page=(Path(__file__).parents[2]/'src/trueskate_ai/policy/scene/review.html').read_text()
     script=page.split('<script>')[1].split('</script>')[0].split('(async()=>{data=')[0]
     harness="""
 const assert=require('node:assert/strict');

@@ -3,15 +3,15 @@ import numpy as np
 import pytest
 import torch
 from test_data import corpus
-from trueskate_ai.model2.scene.plan import Plan,compile_plan
-from trueskate_ai.model2.scene.sequence import Sequence,Gesture
+from trueskate_ai.policy.scene.plan import Plan,compile_plan
+from trueskate_ai.policy.scene.sequence import Sequence,Gesture
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
-from trueskate_ai.model2.scene.policy import (Config,Policy,encode,initialize_from_sequences,
+from trueskate_ai.policy.scene.policy import (Config,Policy,encode,initialize_from_sequences,
     component_log_prob,joint_loss,decode_candidate,sample,save_checkpoint,load_checkpoint)
-from trueskate_ai.model2.scene.execution import execute_plan
-from trueskate_ai.model2.scene.session import Controller
-from trueskate_ai.model2.scene.timed_data import select_target
-from trueskate_ai.model2.scene.data import build_dataset,EpisodeDataset,write_json,validate_dataset
+from trueskate_ai.policy.scene.execution import execute_plan
+from trueskate_ai.policy.scene.session import Controller
+from trueskate_ai.policy.scene.timed_data import select_target
+from trueskate_ai.policy.scene.data import build_dataset,EpisodeDataset,write_json,validate_dataset
 
 
 def sequence(x=.5):
@@ -124,7 +124,7 @@ def test_plan_failures_stop_without_retry(mode):
 
 
 def test_pause_only_no_touch_and_new_observation_after_horizon(tmp_path):
-    from trueskate_ai.model2.scene.session import Controller
+    from trueskate_ai.policy.scene.session import Controller
     c=Clock(0);choices=[];calls=[]
     def choose(d):
         received=c.t;choices.append(received);c.t+=.2
@@ -136,7 +136,7 @@ def test_pause_only_no_touch_and_new_observation_after_horizon(tmp_path):
 
 
 def test_v3_dataset_actual_frame_anchor_horizon_bad_proposals_and_training(corpus,tmp_path):
-    from trueskate_ai.model2.scene.training import fit
+    from trueskate_ai.policy.scene.training import fit
     _,raw_path,review_path=corpus
     review=json.loads(review_path.read_text())
     review['gameplay_ranges']=[dict(recording=str(i),start_s=0.,end_s=2.9,reviewer_provenance='agent') for i in range(3)]
@@ -169,7 +169,7 @@ def test_no_clean_ranges_fails_before_training(corpus,tmp_path):
 
 
 def test_continuous_optimizer_includes_initial_delay():
-    from trueskate_ai.model2.scene.training import _optimizer
+    from trueskate_ai.policy.scene.training import _optimizer
     model=Policy(cfg())
     optimizer=_optimizer(model,3e-5)
     continuous={id(p) for group in optimizer.param_groups if group['lr']==3e-5 for p in group['params']}
@@ -179,8 +179,8 @@ def test_continuous_optimizer_includes_initial_delay():
 
 
 def test_stream_health_distinguishes_fresh_stream_from_old_model_input(monkeypatch):
-    from trueskate_ai.model2.scene.stream import Stream
-    import trueskate_ai.model2.scene.stream as module
+    from trueskate_ai.policy.scene.stream import Stream
+    import trueskate_ai.policy.scene.stream as module
     monkeypatch.setattr(module.time,'monotonic',lambda:10.)
     stream=Stream()
     stream.begin_plan(9.9)
@@ -244,11 +244,11 @@ def test_input_guarded_plan_skips_only_the_acceptance_guard(delay,guards):
 
 
 def test_session_compiles_each_plan_once(tmp_path,monkeypatch):
-    from trueskate_ai.model2.scene import session,execution
+    from trueskate_ai.policy.scene import session,execution
     count=[]
     def counted(*a,**k):count.append(1);return compile_plan(*a,**k)
     for module in (session,execution):monkeypatch.setattr(module,'compile_plan',counted,raising=False)
-    monkeypatch.setattr('trueskate_ai.model2.scene.plan.compile_plan',counted)
+    monkeypatch.setattr('trueskate_ai.policy.scene.plan.compile_plan',counted)
     c=Clock(0);guards=[]
     def choose(d):
         received=c.t;c.t+=.1

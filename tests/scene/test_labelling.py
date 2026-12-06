@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
-from trueskate_ai.model2.scene.labelling import join_windows, window_starts, decode_recording, assemble_episodes
-from trueskate_ai.model2.scene.observation import sample_indices
+from trueskate_ai.policy.scene.labelling import join_windows, window_starts, decode_recording, assemble_episodes
+from trueskate_ai.policy.scene.observation import sample_indices
 
 
 def test_seams_choose_all_signals_together_and_original_timestamps():
@@ -68,8 +68,8 @@ def test_short_clip_windows_emit_only_native_frames():
 
 def test_short_clip_inference_pads_context_not_emitted_frames(tmp_path,monkeypatch):
     import cv2,torch
-    from trueskate_ai.model2.scene.labelling import infer_video
-    from trueskate_ai.model1.trick import model as trick_model
+    from trueskate_ai.policy.scene.labelling import infer_video
+    from trueskate_ai.idm.trick import model as trick_model
     path=tmp_path/'short.mp4'
     writer=cv2.VideoWriter(str(path),cv2.VideoWriter_fourcc(*'mp4v'),60,(32,64))
     for i in range(110):writer.write(np.full((64,32,3),i,np.uint8))
@@ -94,12 +94,12 @@ def test_short_clip_inference_pads_context_not_emitted_frames(tmp_path,monkeypat
 def test_native_video_gap_limit_handles_float_roundoff_without_accepting_real_overrun(monkeypatch,gap,accepted):
     import json
     from types import SimpleNamespace
-    from trueskate_ai.model2.scene.labelling import video_times
+    from trueskate_ai.policy.scene.labelling import video_times
     start=3.718333
     times=[start-.016667,start,start+gap,start+gap+.016667]
     # The exactly50ms ffprobe decimal gap subtracts to .050000000000000266.
     stdout=json.dumps({'frames':[{'best_effort_timestamp_time':f'{t:.6f}'} for t in times]})
-    monkeypatch.setattr('trueskate_ai.model2.scene.labelling.subprocess.run',lambda *a,**k:SimpleNamespace(stdout=stdout))
+    monkeypatch.setattr('trueskate_ai.policy.scene.labelling.subprocess.run',lambda *a,**k:SimpleNamespace(stdout=stdout))
     if accepted:
         np.testing.assert_allclose(video_times('synthetic.mov'),times)
     else:

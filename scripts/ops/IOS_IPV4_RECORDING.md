@@ -117,7 +117,7 @@ is separate from a successful CoreDevice handshake. Keep the phone awake; a
 `events.jsonl` provides progress; `report.json` records each case, failure and
 cleanup result. Native recording lifecycle, cadence/calibration and Pico mouse
 acceptance are separate conclusions. The hover firmware cannot establish click
-semantics, a programmable gesture bridge or a 1 ms game-input path. Model 1's
+semantics, a programmable gesture bridge or a 1 ms game-input path. IDM's
 32-frame / 2.3-second input contract is unchanged.
 
 Offline verification from the isolated worktree:

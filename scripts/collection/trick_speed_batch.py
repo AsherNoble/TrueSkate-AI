@@ -1,4 +1,4 @@
-"""Trick-speed Model 1 batch on XR1 (explore mode): record, admit, spot-check, summarize.
+"""Trick-speed IDM batch on XR1 (explore mode): record, admit, spot-check, summarize.
 
 `run` records on the rig and holds the shared busy lock; every other step runs on the
 laptop against the fetched run directory. See research/protocols/trick_speed_batch.md.
@@ -14,8 +14,8 @@ import sys
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'src'))
 
-from trueskate_ai.model1.trick import admission, live, review
-from trueskate_ai.model1.trick.contract import EXPERIMENT
+from trueskate_ai.idm.trick import admission, live, review
+from trueskate_ai.idm.trick.contract import EXPERIMENT
 
 # The rig's shared "recording in progress" flag (RIG-BOARD): other sessions avoid heavy work while it exists.
 BUSY_LOCK = Path('/Users/training-server/trueskate-ai-runtime/tmp/RIG-BUSY-curved-recording')

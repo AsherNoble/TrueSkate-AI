@@ -12,7 +12,7 @@ OPS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(OPS))
 from xr2_timed_paths.clock_envelope import fit, phone_exchanges, read_lines, usb_exchanges
 from xr2_timed_paths.schedule import RUNS
-from trueskate_ai.model2.execution_trace import receiver_slot_us
+from trueskate_ai.policy.execution_trace import receiver_slot_us
 
 # Screen rounding up to half one logical point on each axis (XR2 is 414 x 896).
 PHONE_XY_TOLERANCE = math.hypot(.5 / 414, .5 / 896)

@@ -11,11 +11,11 @@ import pytest
 from trueskate_ai.collection.tap_timing_calibration import TwoAnchorTimingFit
 from trueskate_ai.collection.wda_action_timing import BOUNDARIES
 from trueskate_ai.data.control_hitboxes import segment_is_safe
-from trueskate_ai.model1.curved.capture import probe_pts
-from trueskate_ai.model1.curved.contract import save_json
-from trueskate_ai.model1.trick import admission, recording, schedule
-from trueskate_ai.model1.trick.contract import FAMILIES, MAX_GESTURES, MIN_SEGMENT_MS, Gesture
-from trueskate_ai.model1.trick.sampling import KICKFLIP_RUNS, MAX_GAP_MS, _split, sample_run
+from trueskate_ai.idm.curved.capture import probe_pts
+from trueskate_ai.idm.curved.contract import save_json
+from trueskate_ai.idm.trick import admission, recording, schedule
+from trueskate_ai.idm.trick.contract import FAMILIES, MAX_GESTURES, MIN_SEGMENT_MS, Gesture
+from trueskate_ai.idm.trick.sampling import KICKFLIP_RUNS, MAX_GAP_MS, _split, sample_run
 from trueskate_ai.research.curved_audit import marker_payload, reset_payload
 
 # The approved candidate_19 pop and flick (KICKFLIP-REPEATABILITY-20261009).

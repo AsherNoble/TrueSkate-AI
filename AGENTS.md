@@ -8,12 +8,13 @@ directly; `.github/copilot-instructions.md` forwards here. Do not add a
 
 Behavioural cloning is authoritative. Read `research/SYSTEM_MAP.md` first, then
 the short `research/JOURNAL.md`. Deadline: by 2026-11-20, a working version of
-the whole project, even a crap one. Model 1 labels expert play offline, Model 2
+the whole project, even a crap one. The IDM (inverse dynamics model,
+formerly Model 1) labels expert play offline, the policy (formerly Model 2)
 plays live from screen frames, and its gestures run through WDA or the robotic
 hand. The hand is built in the hardware repo and takes the same gestures through
-a WDA-shaped API. Near-term target: a rough curved Model 1 MVP and the first
-end-to-end kickflip in Workshop. Linear Model 1 is the current trained model;
-hold, heatmap and temporal variants remain runnable experiments. Model 2 is
+a WDA-shaped API. Near-term target: a rough curved IDM MVP and the first
+end-to-end kickflip in Workshop. Linear IDM is the current trained model;
+hold, heatmap and temporal variants remain runnable experiments. The policy is
 unfinished and on the critical path. PPO/CMA-ES implementations are retired in
 tagged history.
 
@@ -29,11 +30,11 @@ the arXiv preprint or another public claim.
 - **Certify:** the existing rigour (frozen protocol, blinded human judgement,
   untouched test data, pass rule stated in advance, red-team review, retained
   evidence). If you think something needs it, ask. Never escalate on your own.
-- **North star:** the intended trick lands when a predicted gesture or Model 2
+- **North star:** the intended trick lands when a predicted gesture or the policy
   runs on the phone, through WDA or the robotic hand, with the whole project
-  working, even roughly, by 2026-11-20. Model 1 recovery % is a proxy. Every
+  working, even roughly, by 2026-11-20. IDM recovery % is a proxy. Every
   proposal names the link in the SYSTEM_MAP chain it unblocks and how that
-  moves toward the north star. Near-term target: a rough curved Model 1 MVP, even a bad one, because
+  moves toward the north star. Near-term target: a rough curved IDM MVP, even a bad one, because
   the end-to-end loop is blocked on it.
 - **Thin slice:** one trick (kickflip), one park (Workshop), end to end, before
   widening. Don't polish a component past what the next link needs.
@@ -87,11 +88,11 @@ scripts need none).
 - `README.md`: architecture; `docs/WORKFLOWS.md`: runnable commands.
 - `GESTURES.md`: authoritative gesture, bounds, timing and schema contracts.
 - Human-review pages build on the curved audit review UI
-  (`src/trueskate_ai/model1/curved/review.py`, `review.html`): a temporary
+  (`src/trueskate_ai/idm/curved/review.py`, `review.html`): a temporary
   local server, native frames and keyboard-first controls. Run the server as a
   background job. Export saves the checked report in the run folder and stops
   the server, so the job's end tells the agent where the report is (see
-  `src/trueskate_ai/model1/trick/review.py`). No one-off static pages.
+  `src/trueskate_ai/idm/trick/review.py`). No one-off static pages.
 - `DEPLOYMENT.md`: rig operation, compatibility launchers and rollback.
 - `.venv` in the main checkout is the only virtual environment. Run
   `python -m pytest` from your worktree's root with that `.venv`'s Python;

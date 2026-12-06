@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 import pytest
 
-from trueskate_ai.model2.scene import review
+from trueskate_ai.policy.scene import review
 
 
 def synthetic_video(path):

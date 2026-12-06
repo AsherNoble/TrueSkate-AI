@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from trueskate_ai.model2.scene import labelling as m
+from trueskate_ai.policy.scene import labelling as m
 
 
 def _probe_result(times):

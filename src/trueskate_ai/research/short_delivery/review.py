@@ -3,9 +3,9 @@ import json
 from pathlib import Path
 import subprocess
 import numpy as np
-from trueskate_ai.model1.curved.capture import probe_pts,file_sha256,source_time_base
-from trueskate_ai.model1.curved.contract import digest,save_json
-from trueskate_ai.model1.trick.review import serve
+from trueskate_ai.idm.curved.capture import probe_pts,file_sha256,source_time_base
+from trueskate_ai.idm.curved.contract import digest,save_json
+from trueskate_ai.idm.trick.review import serve
 from trueskate_ai.collection.tap_timing_calibration import TwoAnchorTimingFit
 from .diagnostic import patterns
 

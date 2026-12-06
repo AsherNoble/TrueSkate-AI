@@ -1,7 +1,7 @@
 import torch
 import pytest
-from trueskate_ai.model2.scene.policy import Config, Policy, encode, component_log_prob, joint_loss, decode_candidate, sample, save_checkpoint, load_checkpoint
-from trueskate_ai.model2.scene.sequence import Sequence, Gesture
+from trueskate_ai.policy.scene.policy import Config, Policy, encode, component_log_prob, joint_loss, decode_candidate, sample, save_checkpoint, load_checkpoint
+from trueskate_ai.policy.scene.sequence import Sequence, Gesture
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
 
 
@@ -104,7 +104,7 @@ def test_train_ambiguous_scene_heads_without_averaging():
 
 
 def test_cpu_runtime_fusion_preserves_predictions_and_portable_checkpoint(tmp_path):
-    from trueskate_ai.model2.scene.runtime import prepare_cpu_inference
+    from trueskate_ai.policy.scene.runtime import prepare_cpu_inference
     torch.manual_seed(42)
     model=Policy(Config(3,4,width=64,layers=1)).eval()
     frames=torch.rand(1,6,3,448,207)

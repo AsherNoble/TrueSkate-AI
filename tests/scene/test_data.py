@@ -3,8 +3,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from trueskate_ai.model2.scene.data import recordings, build_dataset, EpisodeDataset, validate_dataset, write_json
-from trueskate_ai.model2.scene.sequence import Sequence, Gesture
+from trueskate_ai.policy.scene.data import recordings, build_dataset, EpisodeDataset, validate_dataset, write_json
+from trueskate_ai.policy.scene.sequence import Sequence, Gesture
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
 
 
@@ -105,8 +105,8 @@ def test_missing_review_and_future_cache_rejected(corpus,tmp_path):
 
 
 def test_one_epoch_training_diagnostics_and_reload(corpus,tmp_path):
-    from trueskate_ai.model2.scene.training import fit
-    from trueskate_ai.model2.scene.policy import load_checkpoint
+    from trueskate_ai.policy.scene.training import fit
+    from trueskate_ai.policy.scene.policy import load_checkpoint
     _,raw,review=corpus
     build_dataset(raw,review,tmp_path/'data')
     history,report=fit(tmp_path/'data'/'dataset.json',tmp_path/'training',epochs=1,max_seconds=60)
@@ -121,7 +121,7 @@ def test_review_server_native_frames_checked_export_and_shutdown(corpus,tmp_path
     import socket,threading,time
     from urllib.request import urlopen,Request
     from urllib.error import URLError,HTTPError
-    from trueskate_ai.model2.scene.review import serve
+    from trueskate_ai.policy.scene.review import serve
     _,raw,review=corpus
     with socket.socket() as probe:
         probe.bind(('127.0.0.1',0));port=probe.getsockname()[1]
@@ -171,7 +171,7 @@ def test_reviewed_warnings_do_not_silently_veto_raw_examples(corpus,tmp_path):
 
 
 def test_action_review_and_training_do_not_require_demonstration_outcomes(corpus,tmp_path):
-    from trueskate_ai.model2.scene.data import validate_review
+    from trueskate_ai.policy.scene.data import validate_review
     _,raw,review=corpus
     value=json.loads(review.read_text())
     legacy=validate_review(json.loads(raw.read_text()),value)

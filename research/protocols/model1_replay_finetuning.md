@@ -1,4 +1,4 @@
-# Model 1 replay fine-tuning — discussion note, 2026-10-09
+# IDM replay fine-tuning — discussion note, 2026-10-09
 
 Proposed follow-on to known-gesture training; implementation and optimizer are
 not settled. This records a possible build, not authorization to collect or train.
@@ -9,10 +9,10 @@ not settled. This records a possible build, not authorization to collect or trai
   timing change the visible motion even when the named trick is the same, so do
   not assume different gestures are interchangeable for video matching.
 - **Replay loop:** generate a gesture sequence, execute it through Appium from a
-  waypoint, and collect its reference video. Model 1 predicts gestures from that
+  waypoint, and collect its reference video. IDM predicts gestures from that
   video; reset to the same waypoint, execute the prediction through the same
   setup, and automatically grade replay/reference differences. This can improve
-  Model 1 directly; Model 2 is not required. Begin within the current single-drag
+  IDM directly; the policy is not required. Begin within the current single-drag
   MVP scope before extending to sequences.
 - **Training mechanism:** the real game/Appium is not differentiable, so a scalar
   grade alone cannot supply ordinary backpropagation. One candidate is to execute
@@ -36,7 +36,7 @@ not settled. This records a possible build, not authorization to collect or trai
   inference and delivery delay; Pico's report interval is not reaction latency.
   Repeated replay grades must distinguish improvements from lucky executions;
   exact video reproduction may have a noise floor even when reliable play is possible.
-- **Practical direction:** consider a useful, imperfect curved Model 1 followed by
+- **Practical direction:** consider a useful, imperfect curved IDM followed by
   replay refinement rather than making perfect hardware timing a prerequisite.
   Reliable repeatability and grading still need validation. Consistent execution
   bias may be compensable; intrinsic unpredictable variation cannot be learned

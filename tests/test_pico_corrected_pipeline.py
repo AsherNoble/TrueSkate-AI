@@ -9,8 +9,8 @@ import pytest
 from trueskate_ai.collection import pico_gestures as pg, pico_motion_alignment as ma
 from trueskate_ai.collection.pico_trajectory import reconstruct, VERSION, SAMPLER, METHOD
 from trueskate_ai.control.pico_timed_path import VERSION as TIMED_VERSION
-from trueskate_ai.model2.execution_trace import Submission, receiver_slot_us
-from trueskate_ai.model1 import pico_clips as pc
+from trueskate_ai.policy.execution_trace import Submission, receiver_slot_us
+from trueskate_ai.idm import pico_clips as pc
 
 
 def production_meta(gestures, seconds=2.5, reset=False):
@@ -180,7 +180,7 @@ def test_bundle_content_and_admission_guards(tmp_path,problem):
 
 
 def test_checkpoint_resume_binds_corrected_bundle_identity(tmp_path):
-    from trueskate_ai.model1.trick.training import Recipe, train
+    from trueskate_ai.idm.trick.training import Recipe, train
     root=write_bundle(tmp_path/'store');p=root/'bundle.json';index=json.loads(p.read_text())
     second=dict(index['recordings'][0],recording='other',split='validation',labels='labels/other.npz')
     with np.load(root/'labels/r.npz') as d:payload={k:d[k] for k in d.files}
@@ -236,7 +236,7 @@ def test_rendered_speed_change_bias_reproduction_is_excluded(v0,v1):
 def test_normal_bundle_builder_decodes_exact_counts_and_rejects_source_markers(tmp_path):
     import importlib.util
     import subprocess
-    path=Path(__file__).resolve().parents[1]/'scripts/model1/build_pico_bundle.py'
+    path=Path(__file__).resolve().parents[1]/'scripts/idm/build_pico_bundle.py'
     spec=importlib.util.spec_from_file_location('corrected_pico_builder',path)
     builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
     store=write_bundle(tmp_path/'fixture')
@@ -258,7 +258,7 @@ def test_normal_bundle_builder_decodes_exact_counts_and_rejects_source_markers(t
 
 def test_upload_rejects_unversioned_bundle_before_any_cloud_import(tmp_path):
     import importlib.util
-    path=Path(__file__).resolve().parents[1]/'scripts/model1/train_trick_modal.py'
+    path=Path(__file__).resolve().parents[1]/'scripts/idm/train_trick_modal.py'
     spec=importlib.util.spec_from_file_location('pico_upload_contract',path)
     wrapper=importlib.util.module_from_spec(spec);spec.loader.exec_module(wrapper)
     (tmp_path/'bundle.json').write_text(json.dumps(dict(kind=pc.KIND,recordings=[])))
@@ -316,7 +316,7 @@ def test_separate_plans_without_an_executed_lift_are_ambiguous():
 def test_review_export_preserves_native_times_and_training_coordinates(tmp_path,monkeypatch):
     import importlib.util
     import sys
-    path=Path(__file__).resolve().parents[1]/'scripts/model1/pico_review_clips.py'
+    path=Path(__file__).resolve().parents[1]/'scripts/idm/pico_review_clips.py'
     spec=importlib.util.spec_from_file_location('corrected_pico_review',path)
     reviewer=importlib.util.module_from_spec(spec);spec.loader.exec_module(reviewer)
     store=write_bundle(tmp_path/'fixture');source=tmp_path/'soak';source.mkdir()

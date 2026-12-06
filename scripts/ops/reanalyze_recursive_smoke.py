@@ -212,7 +212,7 @@ def reanalyze(manifest,root,profile,ids=None,*,repeat_short=False):
         prior=state['incomplete_smoke'][rid]; raw=root/rid
         if (raw/'admission.json').exists() or smoke_source_binding(raw)!=prior['source_sha256']:
             raise ValueError('prior incomplete smoke raw binding differs: '+rid)
-        from trueskate_ai.model1.pico_clips import MARKERS
+        from trueskate_ai.idm.pico_clips import MARKERS
         if any((raw/marker).exists() or (raw/'native.mp4').with_suffix(marker).exists()
                or (raw/'labels.json').with_suffix(marker).exists() for marker in MARKERS):
             raise ValueError('reanalysis cannot qualify contaminated source evidence: '+rid)

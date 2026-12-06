@@ -1,4 +1,4 @@
-"""Synthetic Model2-shaped decisions through actual C++ Runtime/profile/receipts.
+"""Synthetic policy-shaped decisions through actual C++ Runtime/profile/receipts.
 
 No checkpoint, holdout, serial port, phone, hardware timing or learned-policy claim.
 """
@@ -11,8 +11,8 @@ import pytest
 from trueskate_ai.control import pico_link_protocol as link
 from trueskate_ai.control import pico_protocol as motion
 from trueskate_ai.control.pico_transport import HostSession
-from trueskate_ai.model2.execution_trace import Calibration, Fault, NEUTRAL, Observation, freeze_state
-from trueskate_ai.model2.pico_adapter import SessionTiming, policy_state, prepare_plan
+from trueskate_ai.policy.execution_trace import Calibration, Fault, NEUTRAL, Observation, freeze_state
+from trueskate_ai.policy.pico_adapter import SessionTiming, policy_state, prepare_plan
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -208,7 +208,7 @@ def test_replanning_preserves_frozen_prefix_and_receipt_backed_history(loop):
     assert loop.host.armed and not loop.host.failed
     actual={event.action_us: freeze_state(tuple((c.down,c.x,c.y) for c in event.contacts))
             for event in loop.raw_events if event.kind==link.EventKind.SUBMITTED and not event.repeat}
-    from trueskate_ai.model2.execution_trace import receiver_slot_us
+    from trueskate_ai.policy.execution_trace import receiver_slot_us
     for tick in range(29,41):
         assert actual[receiver_slot_us(loop.context.origin_board_us,tick)]==loop.mirror[tick]
     assert actual[receiver_slot_us(loop.context.origin_board_us,39)][2][0]

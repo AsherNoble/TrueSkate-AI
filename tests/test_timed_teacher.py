@@ -5,10 +5,10 @@ import numpy as np
 import pytest
 import torch
 
-from trueskate_ai.model1.timed_contacts import SCHEMA,SPIN_XY,validate_labels,query_targets
-from trueskate_ai.model1.timed_dataset import BUNDLE_SCHEMA,TimedWindows,load_bundle,pack,query_grid,select_episodes
-from trueskate_ai.model1.timed_teacher import TimedTeacher,decode,loss_function
-from trueskate_ai.model1.timed_training import score_episode
+from trueskate_ai.idm.timed_contacts import SCHEMA,SPIN_XY,validate_labels,query_targets
+from trueskate_ai.idm.timed_dataset import BUNDLE_SCHEMA,TimedWindows,load_bundle,pack,query_grid,select_episodes
+from trueskate_ai.idm.timed_teacher import TimedTeacher,decode,loss_function
+from trueskate_ai.idm.timed_training import score_episode
 
 
 def labels():
@@ -148,7 +148,7 @@ def test_native_pack_binds_three_inputs_and_rejects_failed_clock(tmp_path,monkey
     sm=tmp_path/"sources.json";sm.write_text(json.dumps({"recordings":[row]}))
     dest=tmp_path/"packed"
     verified=[]
-    monkeypatch.setattr("trueskate_ai.model1.timed_dataset._verify_capture",verified.append)
+    monkeypatch.setattr("trueskate_ai.idm.timed_dataset._verify_capture",verified.append)
     assert pack(sm,dest)==load_bundle(dest/"bundle.json")[0]
     assert verified==[tmp_path]
     with pytest.raises(ValueError,match="requires a verified strict native clock"):
@@ -211,7 +211,7 @@ def test_native_pack_binds_three_inputs_and_rejects_failed_clock(tmp_path,monkey
         load_bundle(sparse_manifest)
     # Explicit direct transform writes only the same admitted native indices,
     # and is reproducible by the helper shared with expert movie inference.
-    from trueskate_ai.model1.timed_dataset import DIRECT_FRAME_TRANSFORM,make_frame_transform
+    from trueskate_ai.idm.timed_dataset import DIRECT_FRAME_TRANSFORM,make_frame_transform
     monkeypatch.setattr(native_video,"native_frames",native)
     direct=tmp_path/"direct"
     pack(sm,direct,selected_only=True,frame_transform=DIRECT_FRAME_TRANSFORM)
@@ -267,7 +267,7 @@ def test_selector_keeps_disjoint_episodes_with_real_events_in_each():
 def test_conservative_training_cap_is_shared_across_candidates(tmp_path):
     import sys
     from pathlib import Path
-    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"/"model1"))
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"/"idm"))
     try:
         from train_trick_modal import reserve_timed_budget
         ledger=tmp_path/"reservations.json"
@@ -312,7 +312,7 @@ def test_recursive_bundle_upload_includes_catalogue_and_identity(synthetic_recur
     from types import SimpleNamespace
     import sys
 
-    path=Path(__file__).resolve().parents[1]/"scripts/model1/train_trick_modal.py"
+    path=Path(__file__).resolve().parents[1]/"scripts/idm/train_trick_modal.py"
     spec=importlib.util.spec_from_file_location("timed_upload_contract",path)
     wrapper=importlib.util.module_from_spec(spec);spec.loader.exec_module(wrapper)
     files={}
@@ -336,9 +336,9 @@ def test_recursive_bundle_upload_includes_catalogue_and_identity(synthetic_recur
 
 @pytest.mark.parametrize("direct",[False,True])
 def test_recursive_timed_teacher_train_resume_and_preflight(synthetic_recursive_bundle,direct,monkeypatch):
-    from trueskate_ai.model1.timed_training import bundle_preflight, train, load_model
+    from trueskate_ai.idm.timed_training import bundle_preflight, train, load_model
     manifest=synthetic_recursive_bundle
-    from trueskate_ai.model1.timed_dataset import DIRECT_FRAME_TRANSFORM,LEGACY_FRAME_TRANSFORM,make_frame_transform
+    from trueskate_ai.idm.timed_dataset import DIRECT_FRAME_TRANSFORM,LEGACY_FRAME_TRANSFORM,make_frame_transform
     if direct:
         data=json.loads(manifest.read_text());data["recordings"][0]["frame_transform"]=DIRECT_FRAME_TRANSFORM
         manifest.write_text(json.dumps(data))
@@ -357,21 +357,21 @@ def test_recursive_timed_teacher_train_resume_and_preflight(synthetic_recursive_
     assert chosen["epoch"] in (1,2)
     assert chosen["config"].get("frame_transform",LEGACY_FRAME_TRANSFORM)==(DIRECT_FRAME_TRANSFORM if direct else LEGACY_FRAME_TRANSFORM)
     if direct:assert chosen["config"]["training_frame_transforms"]=={DIRECT_FRAME_TRANSFORM:1}
-    from scripts.model1.train_trick_modal import summary
+    from scripts.idm.train_trick_modal import summary
     info=summary(out)
     assert info["chosen_epoch"]==chosen["epoch"] and info["epochs"]==2
     assert info["bundle"]==preflight["bundle"]
     assert len(info["epoch_seconds"])==2
     # Recursive inference is runnable on a fresh video without spending GPU.
     import cv2
-    from trueskate_ai.model1.timed_training import export_video
+    from trueskate_ai.idm.timed_training import export_video
     video=manifest.parent/"held-out-synthetic.mp4"
     writer=cv2.VideoWriter(str(video),cv2.VideoWriter_fourcc(*"mp4v"),60,(64,144))
     assert writer.isOpened()
     for i in range(120):
         writer.write(np.full((144,64,3),i,np.uint8))
     writer.release()
-    from trueskate_ai.model1 import timed_training
+    from trueskate_ai.idm import timed_training
     used=[]
     def transform(version):
         used.append(version)
@@ -389,7 +389,7 @@ def test_recursive_timed_teacher_train_resume_and_preflight(synthetic_recursive_
 
 def test_timed_job_reuse_does_not_reserve_or_relaunch_another_job(tmp_path):
     from types import SimpleNamespace
-    from scripts.model1.train_trick_modal import execute
+    from scripts.idm.train_trick_modal import execute
     job=tmp_path/"job.json"
     ledger=tmp_path/"ledger.json"
     prior=dict(job_id="fc-offline-fixture",timed_launch=dict(run="original",bundle_hash="1"*64,
@@ -409,8 +409,8 @@ def test_timed_job_reuse_does_not_reserve_or_relaunch_another_job(tmp_path):
 @pytest.mark.parametrize("selected_only",[False,True])
 def test_compact_bundle_preserves_admitted_pixels_times_labels_and_windows(synthetic_recursive_bundle,selected_only):
     from copy import deepcopy
-    from trueskate_ai.model1.timed_training import bundle_preflight
-    from trueskate_ai.model1.timed_dataset import compact_bundle
+    from trueskate_ai.idm.timed_training import bundle_preflight
+    from trueskate_ai.idm.timed_dataset import compact_bundle
 
     manifest=synthetic_recursive_bundle
     data=json.loads(manifest.read_text())
@@ -474,7 +474,7 @@ def test_compact_bundle_preserves_admitted_pixels_times_labels_and_windows(synth
 
 
 def test_repeated_episode_quota_finds_non_descending_feasible_order(monkeypatch):
-    from trueskate_ai.model1 import timed_dataset
+    from trueskate_ai.idm import timed_dataset
     valid={(0,120),(120,600),(720,300),(1020,120)}
     calls=[]
     def admissible(t,lab,a,n):
@@ -491,7 +491,7 @@ def test_repeated_episode_quota_finds_non_descending_feasible_order(monkeypatch)
 
 
 def test_repeated_short_options_share_exact_oracle_checks_and_maximize_short_yield(monkeypatch):
-    from trueskate_ai.model1 import timed_dataset
+    from trueskate_ai.idm import timed_dataset
     import sys
     from pathlib import Path
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
@@ -513,7 +513,7 @@ def test_repeated_short_options_share_exact_oracle_checks_and_maximize_short_yie
 
 
 def test_repeated_short_ties_favor_mixed_lengths(monkeypatch):
-    from trueskate_ai.model1 import timed_dataset
+    from trueskate_ai.idm import timed_dataset
     import sys
     from pathlib import Path
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
@@ -525,7 +525,7 @@ def test_repeated_short_ties_favor_mixed_lengths(monkeypatch):
 
 
 def test_continuous_dense_selection_counts_only_oracle_valid_nonoverlapping_clips(monkeypatch):
-    from trueskate_ai.model1 import timed_dataset
+    from trueskate_ai.idm import timed_dataset
     import sys
     from pathlib import Path
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
@@ -562,7 +562,7 @@ def test_continuous_high_cap_is_bound_to_new_source_profile(tmp_path):
 
 
 def test_native_overlap_policy_uses_widest_sufficient_exact_stride_and_unique_spans(monkeypatch):
-    from trueskate_ai.model1 import timed_dataset as td
+    from trueskate_ai.idm import timed_dataset as td
     # At stride60 only 6 valid; stride30 supplies 12, enough for 10.
     monkeypatch.setattr(td,'oracle_episode',lambda t,lab,a,n:n==120 and a<360 and a%30==0)
     selected,policy=td.choose_overlap_profile(np.arange(480)/60,labels(),10)
@@ -578,7 +578,7 @@ def test_native_overlap_policy_uses_widest_sufficient_exact_stride_and_unique_sp
 
 def test_overlap_membership_compacts_native_union_once_and_legacy_stays_disjoint(synthetic_recursive_bundle):
     from copy import deepcopy
-    from trueskate_ai.model1 import timed_dataset as td
+    from trueskate_ai.idm import timed_dataset as td
     manifest=synthetic_recursive_bundle;data=json.loads(manifest.read_text());row=data['recordings'][0]
     selection=dict(profile=td.OVERLAP_PROFILE,stride_frames=60)
     episodes=[[0,120],[60,120],[120,120],[240,120]]

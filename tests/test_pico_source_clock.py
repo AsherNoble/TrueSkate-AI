@@ -2,8 +2,8 @@
 from dataclasses import replace
 
 from trueskate_ai.control import pico_protocol as motion
-from trueskate_ai.model2.execution_trace import Calibration, NEUTRAL, Observation
-from trueskate_ai.model2.pico_adapter import SessionTiming, prepare_plan
+from trueskate_ai.policy.execution_trace import Calibration, NEUTRAL, Observation
+from trueskate_ai.policy.pico_adapter import SessionTiming, prepare_plan
 from test_pico_transport import feed, handshake, packets, runtime
 
 

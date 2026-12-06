@@ -11,14 +11,14 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ops"))
-sys.path.insert(0, str(ROOT / "scripts/model1"))
+sys.path.insert(0, str(ROOT / "scripts/idm"))
 import collect_pico_gestures as collector
 import pico_campaign_training as cloud
 import run_pico_episode_campaign as campaign
 from trueskate_ai.collection import pico_gestures as pg
 from trueskate_ai.data.control_hitboxes import segment_is_safe
-from trueskate_ai.model1 import pico_clips as pc
-from trueskate_ai.model1.trick import training
+from trueskate_ai.idm import pico_clips as pc
+from trueskate_ai.idm.trick import training
 
 
 @pytest.mark.parametrize("seed", range(440) if os.environ.get("PICO_ALL_SEEDS") == "1" else [3, 13, 14])

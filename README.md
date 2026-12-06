@@ -1,14 +1,14 @@
 # TrueSkate-AI
 
-Behavioural cloning for the iOS game True Skate. Model 1 learns to recover
-touch gestures from gameplay clips; Model 2 learns a gameplay policy from
-expert recordings labelled by Model 1. Collection runs on physical iPhones
+Behavioural cloning for the iOS game True Skate. The inverse dynamics model
+(IDM) learns to recover touch gestures from gameplay clips; the policy learns
+to play from expert recordings labelled by the IDM. Collection runs on physical iPhones
 through Appium/WebDriverAgent and bounded XCTest screen recordings.
 
 **Current work:** the first end-to-end kickflip in Workshop, which needs a rough
-curved Model 1 that can read real trick-speed gestures. Linear Model 1 is the
+curved IDM that can read real trick-speed gestures. Linear IDM is the
 current trained model; hold, heatmap and temporal variants remain runnable
-experiments. Model 2 is implemented but unfinished; this repository does not
+experiments. The policy is implemented but unfinished; this repository does not
 claim an expert gameplay policy. CMA-ES and PPO are retired; their history and
 useful results remain accessible.
 
@@ -47,14 +47,14 @@ libimobiledevice. Device UDIDs and credentials live in the private, gitignored
 |---|---|
 | `collection` | XCTest capture, calibration, contamination guards and colour capture |
 | `data` | Sampling, clip decoding, labels, corpus audits/manifests and shards |
-| `model1` | Hold, heatmap, temporal and linear variants; scaling and certification |
-| `model2` | Gesture tokens, gesture assembly, sequence policy and inference |
+| `idm` | Hold, heatmap, temporal and linear variants; scaling and certification |
+| `policy` | Gesture tokens, gesture assembly, sequence policy and inference |
 | `sim` | Device sessions, normalised gestures and touch execution |
 | `vision` | Shared scene, board and OCR utilities |
 | `monitoring`, `utils` | Monitoring and shared utilities |
 
-Canonical entrypoints are in `scripts/collection`, `scripts/model1`,
-`scripts/model2`, `scripts/data`, `scripts/inspect`, and `scripts/ops`.
+Canonical entrypoints are in `scripts/collection`, `scripts/idm`,
+`scripts/policy`, `scripts/data`, `scripts/inspect`, and `scripts/ops`.
 Old training/cloud/collection script paths are compatibility launchers for
 existing deployment callers. Datasets and checkpoints are external artifacts;
 the archive index explains what Git preserves and what it does not.
