@@ -181,6 +181,7 @@ def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repe
 def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_short_windows=False,selected_only_pack=False,frame_transform=None,overlap_strides=None):
     """Rebuild/check a one-recording actual bundle from its physical evidence."""
     from trueskate_ai.idm.timed_dataset import load_bundle, pack,choose_overlap_profile,episode_selection
+    from trueskate_ai.collection import native_decode_cache
     capture = load(out/'capture.json')
     if capture.get('status') != 'captured':
         raise ValueError('acquisition did not finish successfully')
@@ -251,6 +252,7 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
             episodes=choose_episodes(pts,labels,smoke=smoke,remaining=remaining,
                                      clips_per_recording=clips_per_recording,repeat_short_windows=repeat_short_windows)
         if not episodes:
+            native_decode_cache.discard(out)
             return dict(status='no admitted episodes',id=entry['id'])
         row=dict(id=entry['id'],group=entry['id'],split=capture['split'],park=entry['park'],
                  **{board_key: expected_board},video='native.mp4',receipts='receipts.json',
@@ -276,6 +278,8 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
             raise ValueError("stored admission differs from the original registered capture or packed bytes")
     else:
         save(receipt,result)
+    # Packed and admitted: no later pass reads this recording's recorded decode.
+    native_decode_cache.discard(out)
     return result
 
 

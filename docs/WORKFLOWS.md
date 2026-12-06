@@ -462,6 +462,23 @@ reproduced the actual proof and label bytes while using less process CPU,
 but did not improve single-recording wall time. VideoToolbox was slower
 after exact format normalization and is not enabled.
 
+Without a cache, each recording is decoded four times: ffprobe's strict
+check, the stock witness in publish, the witness again in `verify_export`
+during pack, and the RGB pass. Set `TRUESKATE_NATIVE_DECODE_CACHE` to an
+owner-only scratch directory in the label worker's and campaign's environment
+and publish's single PyAV decode also records each frame's PTS, marker code,
+layout image, screenshot grid and `pyav-area-rgb24-128x288-v1` RGB. Pack's
+`verify_export` then reruns the whole witness and label reconstruction on
+those values, and pack copies the same RGB rows. No frame is decoded again,
+and every check still runs. Each entry, about 650 MB, is bound to the
+movie's SHA-256, the producing code and library versions, and per-array
+digests. Any mismatch is an ordinary miss, which decodes as before. Entries
+are dropped after registration or a withheld proof, and at most four are
+kept. ffprobe remains the one strict pre-cleanup decode: plain PyAV accepted
+three of five byte-flipped HEVC files that `-err_detect explode` refused. The
+cache leaves lazy scope grids (`TRUESKATE_LAZY_SCOPE_GRIDS=1`) and the legacy
+RGB transform unchanged.
+
 The standard physical cadence is 2 ms. An offline-only fallback for a USB host
 stall is a distinct timed firmware build with
 `-DPICO_STREAM_REPORT_STEP_US=5000`. This requires its own receiver
