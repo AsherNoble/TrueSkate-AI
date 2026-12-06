@@ -234,7 +234,7 @@ def test_export_and_pack_recompute_every_same_recording_source_pixel(tmp_path,mo
     monkeypatch.setattr(direct_touch_clock,'score_stock_brackets',lambda _:dict(board_origin_s=1.,
         phone_sample_origin_s=100.0002,slope=1.,supported_board_s=[.8,1.3],worst_absolute_ms=.02,
         anchor_residuals_ms=[0.,.02]))
-    monkeypatch.setattr(export,'receiver_capabilities',lambda *args,direct: {(0,):dict(ok=True,
+    monkeypatch.setattr(export,'receiver_capabilities',lambda *args,direct,expected_report_step_us: {(0,):dict(ok=True,
         max_speed={'0':20},time_us=[-300,300],position_error=.0002,
         direct_motion={'0':dict(max_speed=20.,worst_residual_us=50)})})
     assert export.publish(folder,receiver,5000,.02)['status']=='passed'

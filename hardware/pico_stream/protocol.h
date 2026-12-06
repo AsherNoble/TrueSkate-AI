@@ -2,6 +2,7 @@
 // Motion wire v1 and timed segment replacement v2. No live execution authority.
 // REPLACE189 + reserved CANCEL20 =209 wire bytes <256 usable RX bytes.
 // ACK/STATUS38; RESERVE28. Revision admission belongs to the executor.
+#include "report_profile.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -9,7 +10,7 @@
 namespace pico_stream {
 constexpr uint8_t kVersion = 1;
 constexpr size_t kMaxKnots = 12, kMaxRaw = 187, kMaxEncoded = 188, kMaxWire = 189;
-constexpr uint8_t kTimedVersion = 2, kMaxTimedSegments = 9, kMaxTimedTicks = 6;
+constexpr uint8_t kTimedVersion = kTimedWireVersion, kMaxTimedSegments = 9, kMaxTimedTicks = 6;
 enum class Type : uint8_t { Replace = 1, Cancel = 2, Ack = 3, Status = 4, Reserve = 5, TimedReplace = 6 };
 struct TimedSegment {
     uint8_t flags = 0;  // finger in bits 0..1, first segment bit 2, last bit 3
@@ -85,6 +86,9 @@ inline Error validate(const Command& c) {
                 s.x0 > 10000 || s.y0 > 10000 || s.x1 > 10000 || s.y1 > 10000) return Error::Fields;
         }
     } else if (c.kind == Type::Replace) {
+        // A coarse opt-in image must never reinterpret unversioned legacy
+        // motion at a different cadence.
+        if constexpr (kStepUs != 2000) return Error::Version;
         if (!c.count || c.count > kMaxKnots || c.device_us || c.committed_until || c.stored_until || c.credit || c.flags) return Error::Fields;
         for (size_t i = 0; i < c.count; ++i) {
             if (c.knots[i].mask & ~uint8_t(7)) return Error::Fields;

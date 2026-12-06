@@ -1,12 +1,25 @@
 """Decode each source frame with the PTS attached by the same decoder."""
 import math
+import os
 
 import av
+
+
+def native_decode_threads():
+    raw=os.environ.get('TRUESKATE_NATIVE_DECODE_THREADS','4')
+    if raw not in ('1','2','3','4'):
+        raise ValueError('TRUESKATE_NATIVE_DECODE_THREADS must be 1, 2, 3 or 4')
+    return int(raw)
 
 
 def native_frames(path):
     with av.open(str(path)) as movie:
         stream = movie.streams.video[0]
+        # H.264 native recordings are frame-parallel. Keep a bounded CPU
+        # count on the training Mac; ordering, PTS and corruption checks
+        # remain exactly the same while FFmpeg decodes ahead internally.
+        stream.thread_type = 'AUTO'
+        stream.codec_context.thread_count = native_decode_threads()
         previous = -math.inf
         count = 0
         for frame in movie.decode(stream):
@@ -18,3 +31,24 @@ def native_frames(path):
             yield t, frame
         if count < 2 or (stream.frames and count != stream.frames):
             raise ValueError(f"incomplete native decode: {count} of {stream.frames}, last PTS {previous}")
+
+
+def swscale_threads():
+    """Explicit optional conversion thread cap; the historical automatic path remains default."""
+    raw=os.environ.get('TRUESKATE_SWSCALE_THREADS')
+    if raw is None:
+        return None
+    if raw not in ('1','2','3','4'):
+        raise ValueError('TRUESKATE_SWSCALE_THREADS must be 1, 2, 3 or 4')
+    return int(raw)
+
+
+def make_swscale_reformatter():
+    from av.video.reformatter import VideoReformatter
+    ref=VideoReformatter()
+    threads=swscale_threads()
+    if threads is None:
+        return ref.reformat
+    def reformat(frame,**kwargs):
+        return ref.reformat(frame,threads=threads,**kwargs)
+    return reformat

@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 
 import numpy as np
+from trueskate_ai.collection.skateboards import condition
 
 from .timed_contacts import STEP_US, sample_states
 
@@ -97,7 +98,9 @@ class ContactBreakdown:
                 lo, hi = contact.get(edge+"_interval_us", (stamp, stamp))
                 frame = np.searchsorted(frame_times, lo, side="left")
                 ambiguous.append(lo < hi and frame < len(frame_times) and frame_times[frame] <= hi)
-            strata = [("park", row["park"]), ("deck", row["deck"]), ("speed", speed_band(contact))]
+            identity = condition(row)
+            dimension, value = next(iter(identity.items()))
+            strata = [("park", row["park"]), (dimension, str(value)), ("speed", speed_band(contact))]
             if all(labels["tracks_known"]) and all(labels["roles_known"]):
                 strata.extend(("layout", name) for name in layouts(contact, labels["contacts"]))
             for key in strata:

@@ -4,6 +4,7 @@ import argparse
 import fcntl
 from functools import cache
 import json
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -21,6 +22,7 @@ from xr2_timed_paths.game_witness import verify_game
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.workshop_bookends import Bookends
 from xr2_touch_timeline.capture_utils import event_logger
+from trueskate_ai.collection.skateboards import PARKS
 
 
 @cache
@@ -31,8 +33,9 @@ def workshop_push():
 
 def push_once(args,phone,recording,expires,expired,event,*,before_send=None):
     gesture=workshop_push()
-    scene_args = SimpleNamespace(out=args.out,park='Workshop',park_reference=args.one_workshop_push,
-                                 deck=None,deck_reference=None)
+    scene_args = SimpleNamespace(out=args.out,park=getattr(args, "park", "Workshop"),park_reference=args.one_workshop_push,
+                                 deck=None,deck_reference=None,allow_idle_navigation=((getattr(args,'allow_idle_navigation',False) or
+                                     getattr(args,'method',None)=='rolling-reentry') and getattr(args,'park','Workshop') in PARKS))
     proof = verify_dispatched_scene(scene_args,phone,min(time.monotonic()+4,expires-10),event)
     if before_send is not None:
         proof_ready=time.monotonic()
@@ -60,9 +63,82 @@ def push_once(args,phone,recording,expires,expired,event,*,before_send=None):
     save(args.out/'push-response.json',dict(acknowledged=True,recording_uuid=recording['uuid']))
 
 
+def coast_push(args,phone,recording,expired,ordinal,deadline,*,check=None):
+    """One unlabelled, protected push during an already authenticated diagnostic coast."""
+    from collect_pico_gestures import verify_gameplay
+    from trueskate_ai.data.control_hitboxes import segment_is_safe
+    from PIL import Image
+    import base64
+    if (args.method!='rolling-reentry' or not getattr(args,'coast_pushes',False)
+            or not getattr(args,'absolute_display_phase',False) or args.game_coast_seconds!=12 or ordinal not in (1,2)):
+        raise ValueError('extra coast motion requires the explicit 12-second rolling diagnostic')
+    gesture=workshop_push()
+    if not all(segment_is_safe(a,b) for a,b in zip(gesture['points'],gesture['points'][1:])):
+        raise ValueError('known coast push crosses a protected control')
+    folder=args.out/f'coast-push-{ordinal:02d}'
+    folder.mkdir(mode=0o700)
+    uid=str(uuid.UUID(recording['uuid']))
+    guards=[]
+    def budget(cap=1.):
+        left=deadline-time.monotonic()
+        if left<=0 or expired.is_set() or args.pause_file.exists():
+            raise RuntimeError('coast push lost recording budget or operator pause')
+        return min(cap,left)
+    def guard():
+        active=http(phone+'/wda/video',timeout=budget())['value']
+        if (not active or uuid.UUID(active['uuid'])!=uuid.UUID(uid) or
+                http(phone+'/wda/activeAppInfo',timeout=budget())['value']['bundleId']!=GAME):
+            raise RuntimeError('coast push lost exact active UUID or game foreground')
+        budget()
+        stamp=time.monotonic()
+        guards.append(stamp)
+        if check is not None:
+            check(stamp)
+    guard()
+    idle=None
+    park=getattr(args,'park','Workshop')
+    if park in PARKS:
+        from xr2_timed_paths.replaykit.game_coast import coast_idle_navigation_proof
+        reference=args.one_workshop_push
+        if not reference or not reference.is_file():
+            raise ValueError('idle coast navigation needs the original qualified park reference')
+        idle=coast_idle_navigation_proof(args.out,uid,park,hashlib.sha256(reference.read_bytes()).hexdigest())
+    begin=time.monotonic()
+    shot=folder/'before-push.png'
+    shot.write_bytes(base64.b64decode(http(phone+'/screenshot',timeout=budget())['value'],validate=True))
+    received=time.monotonic()
+    with Image.open(shot) as image:
+        width,height=image.size
+        if abs(width/height-414/896)>.02:
+            raise ValueError('unexpected viewport for coast push')
+    navigation={'allow_idle_navigation':True} if idle is not None else {}
+    shot_hash=verify_gameplay(shot,**navigation)
+    guard()
+    intent=dict(recording_uuid=uid,ordinal=ordinal,gesture=gesture,screenshot_sha256=shot_hash,
+                screenshot_begin_host_s=begin,screenshot_end_host_s=received,dispatch_host_s=time.monotonic(),
+                guard_checks_host_s=list(guards))
+    if idle is not None:
+        intent['idle_navigation_provenance']=idle
+    with (folder/'push-intent.json').open('x') as f:
+        json.dump(intent,f,allow_nan=False)
+    response=http(phone+'/wda/perform_trick_gestures',gesture['payload'],timeout=budget(2.))
+    if response['value'] is not None:
+        raise RuntimeError('unexpected coast push response; never repeat')
+    save(folder/'push-response.json',dict(recording_uuid=uid,ordinal=ordinal,acknowledged=True,
+                                          host_s=time.monotonic()))
+    # Preserve the actual WDA acknowledgement before the independent closing
+    # guard. A failed/ambiguous request is never attempted again in this movie.
+    guard()
+    save(folder/'post-guard.json',dict(recording_uuid=uid,ordinal=ordinal,game=GAME,
+                                      host_s=guards[-1]))
+    return dict(ordinal=ordinal,folder=folder.name,guard_checks_host_s=guards)
+
+
 def motion_evidence(folder):
     if (folder/'push-intent.json').exists():
-        return dict(contacts_commanded=1,transport='WDA',acknowledged=(folder/'push-response.json').exists())
+        intents=[folder/'push-intent.json',*folder.glob('coast-push-*/push-intent.json')]
+        return dict(contacts_commanded=len(intents),transport='WDA',
+                    acknowledged=all((p.parent/'push-response.json').exists() for p in intents))
     return dict(contacts=0)
 
 
@@ -144,6 +220,9 @@ def probe(args, rsd, event):
             if recording:
                 finish_recording(out,phone,service,args.ffprobe,0,event,args.attachment_directory)
     try:
+        if rolling and getattr(args,'absolute_display_phase',False):
+            from xr2_timed_paths.frame_witness.cadence import opt_in_diagnostic_profile
+            opt_in_diagnostic_profile(out)
         return analyze(out,args.method)
     except ModuleNotFoundError as exc:
         if exc.name not in ('av','cv2'):
@@ -152,12 +231,15 @@ def probe(args, rsd, event):
                     missing_module=exc.name,**({} if pip or rolling else dict(device_call_timing_ms=shots.timing(5000))),**motion_evidence(out))
 
 
-def analyze(out,method):
+def analyze(out,method,*,absolute_display_phase=False):
     if method=='rolling-reentry':
-        from xr2_timed_paths.frame_witness.cadence import check_prelude,measure
-        result=measure(out)
+        from xr2_timed_paths.frame_witness.cadence import check_prelude,measure,diagnostic_profile,DIAGNOSTIC_EQUAL_PAIR_PROFILE
+        profile=diagnostic_profile(out,uuid.UUID(load(out/'recording.json')['uuid']))
+        if profile is None and absolute_display_phase:
+            profile=DIAGNOSTIC_EQUAL_PAIR_PROFILE
+        result=measure(out,alignment_profile=profile) if profile else measure(out)
         check_prelude(out,uuid.UUID(result['recording_uuid']))
-        return dict(result,status='matched moving Workshop frames to physical display swaps',
+        return dict(result,status='matched moving game frames to physical display swaps',
                     training_admission=False,**motion_evidence(out))
     if method=='pip-media':
         from xr2_timed_paths.pip_media import analyze
@@ -181,6 +263,8 @@ def main():
     p.add_argument('--method',choices=('instruments','xctest','pip-metal','pip-media','rolling-reentry'),default='instruments',
                    help='the developer service works with the existing WDA runner')
     p.add_argument('--analyze-only',action='store_true',help='verify saved native frames offline')
+    p.add_argument('--absolute-display-phase',action='store_true',help='opt into absolute held-swap phase for rolling diagnostics')
+    p.add_argument('--coast-pushes',action='store_true',help='two additional protected unlabelled pushes in a 12-second rolling coast')
     p.add_argument('--phone-ip')
     p.add_argument('--rsd',nargs=2)
     p.add_argument('--tunnel-python')
@@ -192,7 +276,8 @@ def main():
     p.add_argument('--pip-game-seconds',type=int,choices=range(4,21),default=12,
                    help='bounded observation between independently captured game screenshots')
     p.add_argument('--pip-media-asset',type=Path,help='PipClockVideo.mp4 from the same signed media helper build')
-    p.add_argument('--one-workshop-push',type=Path,metavar='VERIFIED_PARK_REFERENCE',
+    p.add_argument('--park', default='Workshop', help='independently identified park for the reference-guarded push')
+    p.add_argument('--one-workshop-push', '--one-park-push',type=Path,metavar='VERIFIED_PARK_REFERENCE',
                    help='one reference-guarded 130 ms WDA push for an XCTest or PiP diagnostic')
     p.add_argument('--pause-file',type=Path)
     p.add_argument('--game-coast-seconds',type=int,choices=range(4,13),default=8,metavar='4..12',
@@ -201,9 +286,14 @@ def main():
     args = p.parse_args()
     os.umask(0o077)
     args.out = args.out.resolve()
+    if args.coast_pushes and (args.method!='rolling-reentry' or args.game_coast_seconds!=12 or not args.absolute_display_phase):
+        p.error('coast pushes require rolling re-entry, 12-second coast and absolute phase')
     if args.analyze_only:
-        report = analyze(args.out,args.method)
-        save(args.out/'witness-probe.json',report)
+        report = analyze(args.out,args.method,absolute_display_phase=args.absolute_display_phase)
+        report_path=args.out/('witness-probe-absolute.json' if args.absolute_display_phase else 'witness-probe.json')
+        if args.absolute_display_phase and report_path.exists():
+            raise FileExistsError(report_path)
+        save(report_path,report)
         print(json.dumps(report))
         return
     if not args.phone_ip or not args.tunnel_python or not args.marker_helper:
@@ -214,6 +304,11 @@ def main():
         p.error('rolling re-entry requires one reference-guarded Workshop push')
     if args.one_workshop_push and (args.method not in ('xctest','pip-metal','rolling-reentry') or not args.one_workshop_push.is_file()):
         p.error('single push needs a supported method and an existing verified Workshop reference')
+    from trueskate_ai.collection.skateboards import PARKS
+    if args.park not in ('Workshop', 'The Workshop', *PARKS):
+        p.error('park must be an independently identified supported park')
+    if args.park not in ('Workshop', 'The Workshop') and args.method != 'rolling-reentry':
+        p.error('non-Workshop park qualification uses rolling-reentry')
     args.pause_file = args.pause_file or args.out.parent/'PAUSE'
     state = subprocess.check_output(['launchctl','print','system/com.trueskate.remotexpc-tunnel'],text=True)
     if 'state = running' not in state or args.pause_file.exists():

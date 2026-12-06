@@ -60,10 +60,12 @@ def test_prelude_uses_only_its_own_gesture_evidence_and_never_retries(tmp_path,m
     control.mkdir()
     now=time.monotonic()
     cap.save(control/'observer-ready.json',dict(recording_uuid=uid,trace_started_host_s=now-.1))
-    args=SimpleNamespace(out=tmp_path,pause_file=tmp_path/'PAUSE',park_reference=tmp_path/'park.png')
+    args=SimpleNamespace(out=tmp_path,pause_file=tmp_path/'PAUSE',park_reference=tmp_path/'park.png',
+                         park='Skateboard GB 2024',allow_idle_navigation=True)
     observed=[]
     def push(options,phone,recording,deadline,expired,event,*,before_send):
         assert options.out==tmp_path/'cadence-prelude' and options.one_workshop_push==args.park_reference
+        assert options.park==args.park and options.allow_idle_navigation is True
         assert recording['uuid']==uid and deadline<=now+58 and not expired.is_set()
         before_send()
         (options.out/'push-intent.json').touch()
@@ -109,6 +111,7 @@ def test_late_trace_renews_the_workshop_image_before_the_single_push(tmp_path,mo
     events=[]
     monkeypatch.setattr(probe,'time',SimpleNamespace(monotonic=lambda:now[0]))
     def verify(*args):
+        assert args[0].allow_idle_navigation is True
         events.append('scene')
         return dict(park=dict(park='Workshop'))
     monkeypatch.setattr(probe,'verify_dispatched_scene',verify)
@@ -122,7 +125,8 @@ def test_late_trace_renews_the_workshop_image_before_the_single_push(tmp_path,mo
         events.append('push')
         return dict(value=None)
     monkeypatch.setattr(probe,'http',request)
-    args=SimpleNamespace(out=tmp_path,one_workshop_push=tmp_path/'park.png',pause_file=tmp_path/'PAUSE')
+    args=SimpleNamespace(out=tmp_path,one_workshop_push=tmp_path/'park.png',pause_file=tmp_path/'PAUSE',
+                         park='Skateboard GB 2024',allow_idle_navigation=True)
     probe.push_once(args,'phone',dict(uuid=uid),125.,threading.Event(),lambda *a:None,before_send=before_send)
     assert events==['scene','source-ready','scene','source-ready','push']
 

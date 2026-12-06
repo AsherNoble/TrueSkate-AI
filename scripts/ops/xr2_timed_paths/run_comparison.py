@@ -26,7 +26,7 @@ def finish(process):
 
 
 @contextmanager
-def connection(args, out):
+def connection(args, out, *, require_wda=True):
     with ExitStack() as stack:
         if args.rsd:
             address, port = args.rsd
@@ -68,6 +68,11 @@ asyncio.run(run())
 """
         subprocess.run([args.tunnel_python, "-c", verify, address, port, args.device_id_file],
                        check=True, timeout=20)
+        # An exact stopped-attachment export worker must not launch or
+        # otherwise manage WDA while a separate physical owner plays.
+        if not require_wda:
+            yield address,port
+            return
         base = "http://" + args.phone_ip + ":8100"
         def wda_ready():
             try:

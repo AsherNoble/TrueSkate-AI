@@ -119,7 +119,7 @@ def recording(folder, *, dispatch=OPENING+2):
                                            windows=lifecycle_windows(folder/'phone.jsonl',RUN)))
     t_shot = HOST+ticks[dispatch]/60
     park = dict(park='Workshop',screenshot_sha256=cadence.digest(folder/'before-dispatch.png'))
-    save(folder/'scene.json',dict(before_dispatch=dict(park=park)))
+    save(folder/'scene.json',dict(park={'park':'Workshop','reference_sha256':'b'*64},before_dispatch=dict(park=park)))
     log(folder/'events.jsonl',[
         dict(event='start-confirmed',host_s=HOST,uuid=uid),
         dict(event='dispatch-scene',verified=True,request_start_host_s=t_shot-.002,reply_end_host_s=t_shot+.002,
@@ -134,7 +134,7 @@ def recording(folder, *, dispatch=OPENING+2):
     save(folder/'capture.json',dict(status='captured',touch_anchors=True,frame_witness_source=cadence.SOURCE))
     save(folder/cadence.MANIFEST,dict(schema=cadence.SCHEMA,recording_uuid=uid,run=RUN,moving_diagnostic=dict(
         recording_uuid=str(uuid4()),hitches=2,matched_frames=16,display_sha256='a'*64)))
-    prelude_park=dict(park='Workshop',screenshot_sha256=cadence.digest(prelude/'before-dispatch.png'))
+    prelude_park=dict(park='Workshop',reference_sha256='b'*64,screenshot_sha256=cadence.digest(prelude/'before-dispatch.png'))
     save(prelude/'push-intent.json',dict(recording_uuid=uid,scene=dict(park=prelude_park),
                                        gesture=dict(name='push',transport='wda_perform_trick_gestures')))
     save(prelude/'push-response.json',dict(recording_uuid=uid,acknowledged=True))
@@ -161,7 +161,7 @@ def test_rolling_hitches_and_later_dispatch_have_separate_verified_hud_images(tm
 
     original=prelude.read_bytes()
     prelude.write_bytes(training.read_bytes())
-    with pytest.raises(ValueError,match='guarded Workshop warm-up'):
+    with pytest.raises(ValueError,match='guarded park warm-up'):
         cadence.verify_stock(tmp_path,5000)
     prelude.write_bytes(original)
     training.write_bytes(original)
@@ -174,7 +174,7 @@ def independent_touch_fixture(folder,monkeypatch):
     plan,ledger = ledger_fixture()
     save(folder/'plan.json',plan)
     save(folder/'receipts.json',ledger)
-    save(folder/'scene.json',dict(cadence.load(folder/'scene.json'),park={'park':'Workshop'},deck={'id':'example'}))
+    save(folder/'scene.json',dict(cadence.load(folder/'scene.json'),park={'park':'Workshop','reference_sha256':'b'*64},deck={'id':'example'}))
     receiver = folder/'receiver'
     receiver.mkdir()
     clock_files = ('phone-clock.jsonl','clock-preflight.json','clock-preflight.bin','clock-postflight.json','clock-postflight.bin')
@@ -193,7 +193,7 @@ def independent_touch_fixture(folder,monkeypatch):
     monkeypatch.setattr(direct_touch_clock,'score_stock_brackets',lambda _:dict(board_origin_s=1.,
         phone_sample_origin_s=PHONE+1.0002,slope=1.,supported_board_s=[.8,1.3],worst_absolute_ms=.02,
         anchor_residuals_ms=[0.,.02]))
-    monkeypatch.setattr(export,'receiver_capabilities',lambda *args,direct:{(0,):dict(ok=True,max_speed={'0':20},
+    monkeypatch.setattr(export,'receiver_capabilities',lambda *args,direct,expected_report_step_us:{(0,):dict(ok=True,max_speed={'0':20},
         time_us=[-300,300],position_error=.0002,direct_motion={'0':dict(max_speed=20.,worst_residual_us=50)})})
     return receiver
 
@@ -233,3 +233,125 @@ def test_stock_witness_replays_native_movie_and_every_fresh_physical_swap(tmp_pa
         cadence.verify_stock(tmp_path,5000)
     with pytest.raises(ValueError,match='does not reproduce'):
         export.verify_export(tmp_path)
+
+
+def test_positive_stock_witness_cache_reuses_decode_only_and_rechecks_everything_else(tmp_path,monkeypatch):
+    from xr2_timed_paths.frame_witness import stock_cache
+    raw=tmp_path/'raw'; raw.mkdir()
+    cache_dir=tmp_path/'trusted-cache'
+    monkeypatch.setenv(stock_cache.ENV,str(cache_dir))
+    trace,change_at=recording(raw)
+    receiver=independent_touch_fixture(raw,monkeypatch)
+    original=cadence.verify_stock
+    decodes=[]
+    def tracked(folder,max_time_us):
+        decodes.append(folder)
+        return original(folder,max_time_us)
+    monkeypatch.setattr(cadence,'verify_stock',tracked)
+    assert export.publish(raw,receiver,5000,.02)['status']=='passed'
+    assert decodes==[raw]
+    cache,=cache_dir.glob('*.json')
+    assert cache.stat().st_mode&0o077==0
+    proof=(raw/'clock-evidence.json').read_bytes(); labels=(raw/'labels.json').read_bytes()
+    assert export.serialize(export.verify_export(raw))==labels
+    assert decodes==[raw]  # publish already witnessed all exact pixels and PTS
+    assert (raw/'clock-evidence.json').read_bytes()==proof
+    # Receiver bytes are deliberately not in the frame-only memo. Full fresh
+    # receiver/label verification must still detect this changed source.
+    phone=receiver/'phone.jsonl'; old=phone.read_bytes(); phone.write_bytes(b'changed receiver')
+    with pytest.raises(ValueError,match='does not reproduce'):
+        export.verify_export(raw)
+    assert decodes==[raw]
+    phone.write_bytes(old)
+    # Unchanged outputs are still reproduced, but code/library identity change
+    # forces real independent witness decoding instead of trusting old data.
+    identity=cadence._diagnostic_code_identity()
+    monkeypatch.setattr(cadence,'_diagnostic_code_identity',lambda:dict(identity,decoder_version='changed'))
+    assert export.serialize(export.verify_export(raw))==labels
+    assert decodes==[raw,raw]
+    # Tamper an ordinary fresh physical swap; raw content changes invalidate
+    # the cache before the original witness gate catches the forged repeat.
+    data=bytearray(trace.read_bytes()); event=list(display_events.EVENT.unpack_from(data,change_at))
+    event[1]-=1; event[6]=REPEAT
+    display_events.EVENT.pack_into(data,change_at,*event); trace.write_bytes(data)
+    with pytest.raises(ValueError,match='does not reproduce'):
+        export.verify_export(raw)
+    assert decodes==[raw,raw,raw]
+
+
+def test_new_stock_alignment_profile_requires_authenticated_reentry_and_preserves_legacy(tmp_path):
+    recording(tmp_path)
+    legacy=cadence.verify_stock(tmp_path,5000)
+    assert 'alignment_profile' not in legacy['match']
+    manifest=cadence.load(tmp_path/cadence.MANIFEST)
+    save(tmp_path/cadence.MANIFEST,dict(manifest,alignment_profile='unknown'))
+    with pytest.raises(ValueError,match='unsupported stock display alignment profile'):
+        cadence.verify_stock(tmp_path,5000)
+    save(tmp_path/cadence.MANIFEST,dict(manifest,alignment_profile=cadence.BIDIRECTIONAL_PROFILE))
+    with pytest.raises(ValueError,match='missing same-recording game scope evidence'):
+        cadence.verify_stock(tmp_path,5000)
+    events=[json.loads(r) for r in (tmp_path/'events.jsonl').read_text().splitlines()]
+    uid=manifest['recording_uuid']
+    events[1]['host_s']=events[1]['reply_end_host_s']+.001
+    events[1:1]=[dict(event='opening-helper-ready',host_s=HOST+.1,recording_uuid=uid),
+                 dict(event='game-reentry-begin',host_s=HOST+.2,recording_uuid=uid),
+                 dict(event='game-activation-settled',host_s=HOST+.3),
+                 dict(event='game-reentry-foreground',host_s=HOST+.35,recording_uuid=uid)]
+    log(tmp_path/'events.jsonl',events)
+    profiled=cadence.verify_stock(tmp_path,5000)
+    assert profiled['match']['alignment_profile']==cadence.BIDIRECTIONAL_PROFILE
+    assert profiled['game_frames']==legacy['game_frames'] and profiled['regions']==legacy['regions']
+    # Removing the profile restores the historical alignment semantics exactly.
+    save(tmp_path/cadence.MANIFEST,manifest)
+    assert cadence.verify_stock(tmp_path,5000)==legacy
+
+
+@pytest.mark.parametrize('profile',[None,cadence.ABSOLUTE_BOOKENDS_PROFILE])
+def test_lazy_scope_decodes_exact_original_pixels_and_preserves_complete_witness(tmp_path,monkeypatch,profile):
+    recording(tmp_path,dispatch=OPENING+45)
+    manifest=cadence.load(tmp_path/cadence.MANIFEST)
+    if profile:
+        uid=manifest['recording_uuid']
+        events=[json.loads(r) for r in (tmp_path/'events.jsonl').read_text().splitlines()]
+        events[1]['host_s']=events[1]['reply_end_host_s']+.001
+        events[1:1]=[dict(event='opening-helper-ready',host_s=HOST+.1,recording_uuid=uid),
+                     dict(event='game-reentry-begin',host_s=HOST+.2,recording_uuid=uid),
+                     dict(event='game-activation-settled',host_s=HOST+.3),
+                     dict(event='game-reentry-foreground',host_s=HOST+.35,recording_uuid=uid)]
+        log(tmp_path/'events.jsonl',events)
+        save(tmp_path/cadence.MANIFEST,dict(manifest,alignment_profile=profile))
+    eager=cadence.verify_stock(tmp_path,5000)
+    _,pts,small,grids=cadence.read_cadence_movie(tmp_path,5000)
+    monkeypatch.setenv('TRUESKATE_LAZY_SCOPE_GRIDS','1')
+    assert cadence.verify_stock(tmp_path,5000)==eager
+    _,lazy_pts,lazy_small,deferred=cadence.read_cadence_movie(tmp_path,5000)
+    assert np.array_equal(lazy_pts,pts) and np.array_equal(lazy_small,small)
+    mask=np.zeros(len(pts),dtype=bool);mask[[0,11,65]]=True
+    assert not deferred.cache
+    deferred.prefetch([2,11,64])
+    assert np.array_equal(deferred[mask],grids[mask])
+    assert set(deferred.cache)=={0,2,11,64,65}
+    deferred.verify_unchanged()
+    (tmp_path/'native_pts.json').write_text(json.dumps(pts.tolist())+'\n')
+    with pytest.raises(ValueError,match='source changed'):
+        deferred.verify_unchanged()
+
+
+def test_lazy_scope_rejects_changed_decoded_timestamp(tmp_path,monkeypatch):
+    from trueskate_ai.collection import native_video
+    recording(tmp_path)
+    monkeypatch.setenv('TRUESKATE_LAZY_SCOPE_GRIDS','1')
+    _,_,_,deferred=cadence.read_cadence_movie(tmp_path,5000)
+    original=native_video.native_frames
+    def mismatched(path):
+        for i,(t,f) in enumerate(original(path)):
+            yield (t+.01 if i==4 else t),f
+    monkeypatch.setattr(native_video,'native_frames',mismatched)
+    with pytest.raises(ValueError,match='decoded PTS differs'):
+        deferred.prefetch([8])
+    def resized(path):
+        for i,(t,f) in enumerate(original(path)):
+            yield t,SimpleNamespace(height=f.height,width=f.width+1) if i==4 else f
+    monkeypatch.setattr(native_video,'native_frames',resized)
+    with pytest.raises(ValueError,match='native frame size changed'):
+        deferred.prefetch([8])

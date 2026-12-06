@@ -60,6 +60,14 @@ class Clock:
         values = self.h0 + x + self.vertices[:,0] + self.vertices[:,1]*x
         return np.array([values.min()-self.event_pad, values.max()+self.event_pad])
 
+    def bounds_many(self, device):
+        """Exactly the scalar affine vertex operations, broadcast over device times."""
+        x = np.asarray(device)[...,None] - self.d0
+        values = self.h0 + x + self.vertices[:,0] + self.vertices[:,1]*x
+        return np.stack((values.min(axis=-1)-self.event_pad,
+                         values.max(axis=-1)+self.event_pad),axis=-1)
+
+
     def inverse(self, host):
         values = self.d0 + (host - self.h0 - self.vertices[:,0]) / (1+self.vertices[:,1])
         return np.array([values.min(), values.max()])

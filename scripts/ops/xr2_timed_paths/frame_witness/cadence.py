@@ -1,22 +1,36 @@
 """Rebuild a bounded stock-game clock from moving pixels and physical display repeats."""
 from pathlib import Path
 from uuid import UUID
+import hashlib
+import json
+import os
+import stat
+import sys
+import tempfile
 
 import cv2
 import numpy as np
 
 from ..acquisition_clock import digest,load,phone_log
 from ..game_witness import fit_bookends
-from ..replaykit.game_scope import game_frame_bounds
-from .cadence_pixels import associate,layout_matches,scenery_differences
+from ..replaykit.game_scope import CandidateScopeCache,game_frame_bounds
+from .cadence_pixels import (absolute_phase_match,associate,extend_anchored_match,extend_anchored_match_bidirectional,
+                             layout_matches,scenery_differences)
 from .display_events import decode
 
 SOURCE='game-display-cadence'
 MANIFEST='display-cadence-witness.json'
 SCHEMA='xr2-stock-display-cadence-v1'
+BIDIRECTIONAL_PROFILE='stock-anchored-bidirectional-v1'
+ABSOLUTE_PROFILE='stock-absolute-held-swap-phase-v1'
+ABSOLUTE_EQUAL_PAIR_PROFILE='stock-absolute-held-swap-phase-v2'
+ABSOLUTE_BOOKENDS_PROFILE='stock-absolute-held-swap-phase-v3'
+DIAGNOSTIC_ABSOLUTE_PROFILE='diagnostic-absolute-held-swap-phase-v1'
+DIAGNOSTIC_EQUAL_PAIR_PROFILE='diagnostic-absolute-held-swap-phase-v2'
+DIAGNOSTIC_PROFILE_FILE='diagnostic-alignment-profile.json'
 
 
-def physical_recording(folder,uid,windows,budget):
+def physical_recording(folder,uid,windows,budget,*,include_bounds=False):
     d=folder/'switch-instruments'
     status=load(d/'status.json')
     raw=d/'display.ktrace'
@@ -54,6 +68,7 @@ def physical_recording(folder,uid,windows,budget):
     # animation) cannot identify a static on-screen image. Require repeated
     # actual panel swap IDs between the same two rendered game drawables.
     holds=[]
+    hold_bounds={}
     period=float(np.median(np.diff(phys)))
     for i,dt in enumerate(np.diff(phys)):
         steps=round(dt/period)
@@ -66,6 +81,8 @@ def physical_recording(folder,uid,windows,budget):
                 and block[-1]['swap_id']==two['swap_id'] and not block[-1]['repeat']
                 and all(r['repeat'] and r['swap_id']==one['swap_id'] for r in block[1:-1])):
             holds.append(i)
+            if a>0:
+                hold_bounds[i]=(float(stamps[a-1]),float(stamps[b-1]))
     _,log=phone_log(folder)
     checks=[]
     for win in windows:
@@ -79,31 +96,263 @@ def physical_recording(folder,uid,windows,budget):
             raise ValueError('observed helper presentations disagree with physical display clock')
         checks.append(dict(count=len(seen),max_ms=1000*max(differences)))
     hashes={name:digest(d/name) for name in ('display.ktrace','timebase.json','timebase-after.json','graphics-codes.json','status.json')}
-    return phys,holds,trace_error,checks,hashes
+    result=phys,holds,trace_error,checks,hashes
+    return (*result,hold_bounds) if include_bounds else result
 
 
-def read_cadence_movie(folder,max_time_us):
+def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
     """Extract layout images and screenshot grids from the verified marker decode."""
-    from av.video.reformatter import VideoReformatter
+    from trueskate_ai.collection.native_video import make_swscale_reformatter
     small,grids=[],[]
-    layout,full_gray=VideoReformatter(),VideoReformatter()
-    xy=None
+    layout,full_gray=make_swscale_reformatter(),make_swscale_reformatter()
+    lazy=os.environ.get('TRUESKATE_LAZY_SCOPE_GRIDS')=='1'
+    xy=None;source_shape=None
     def observe(frame):
-        nonlocal xy
-        small.append(layout.reformat(frame,width=207,height=448,format='gray',interpolation='AREA').to_ndarray())
-        gray=full_gray.reformat(frame,format='gray').to_ndarray()
+        nonlocal xy,source_shape
+        small.append(layout(frame,width=207,height=448,format='gray',interpolation='AREA').to_ndarray())
+        if lazy:
+            # Screenshot grids are only needed for the exact authenticated
+            # screenshot-request windows of actual possible phases. The
+            # primary decoder still checks every frame/PTS and marker/layout.
+            shape=(frame.height,frame.width)
+            if source_shape is None:source_shape=shape
+            elif source_shape!=shape:raise ValueError('native frame size changed during phase verification')
+            return
+        gray=full_gray(frame,format='gray').to_ndarray()
         if xy is None:
             h,w=gray.shape
             xy=np.ix_((h*(.18+.70*(np.arange(128)+.5)/128)).astype(int),
                       (w*(.08+.84*(np.arange(80)+.5)/80)).astype(int))
         sums=gray[xy].reshape(32,4,20,4).sum(axis=(1,3))
         grids.append(((sums+8)//16).astype(np.uint8).ravel())
-    native,(pts,_,_,_,_)=fit_bookends(folder,max_time_us,observe_frame=observe)
-    return native,pts,np.stack(small),np.stack(grids)
+    native,(pts,_,opening,closing,_)=fit_bookends(folder,max_time_us,observe_frame=observe)
+    result=native,pts,np.stack(small),DeferredScopeGrids(folder,pts,source_shape) if lazy else np.stack(grids)
+    return (*result,(opening,closing)) if include_bookends else result
 
 
-def measure(folder,max_time_us=5000,*,stock=False):
+class DeferredScopeGrids:
+    """Exact selected grayscale grids from a sequential decode, not keyframe seeking.
+
+    The primary native decode already verified every frame timestamp/count.
+    Re-decode only the prefix through the union of potential screenshot
+    windows, applying the original full-gray transform to the selected frames.
+    A newly requested index is decoded from the beginning if absent. No weaker
+    pixel conversion, interpolation, guessed PTS or distributed-frame choice.
+    """
+    def __init__(self,folder,pts,source_shape):
+        self.folder=Path(folder)
+        self.pts=np.asarray(pts,float).copy()
+        self.cache={}
+        self.source_shape=source_shape
+        self.video_hash=load(self.folder/'export.json')['sha256']
+        self.pts_hash=digest(self.folder/'native_pts.json')
+
+    def prefetch(self,indices):
+        from contextlib import closing
+        from trueskate_ai.collection.native_video import native_frames,make_swscale_reformatter
+        missing=set(map(int,indices))-self.cache.keys()
+        if not missing:return
+        if min(missing)<0 or max(missing)>=len(self.pts):
+            raise ValueError('screenshot grid index exceeds verified native frame clock')
+        gray=make_swscale_reformatter()
+        xy=None;last=max(missing)
+        with closing(native_frames(self.folder/'native.mp4')) as frames:
+            for i,(t,frame) in enumerate(frames):
+                if i>=len(self.pts) or abs(t-self.pts[i])>.51e-6:
+                    raise ValueError('original decoded PTS differs from saved clock')
+                if (frame.height,frame.width)!=self.source_shape:
+                    raise ValueError('native frame size changed during phase verification')
+                if i in missing:
+                    image=gray(frame,format='gray').to_ndarray()
+                    if xy is None:
+                        h,w=image.shape
+                        xy=np.ix_((h*(.18+.70*(np.arange(128)+.5)/128)).astype(int),
+                                  (w*(.08+.84*(np.arange(80)+.5)/80)).astype(int))
+                    sums=image[xy].reshape(32,4,20,4).sum(axis=(1,3))
+                    self.cache[i]=((sums+8)//16).astype(np.uint8).ravel()
+                if i==last:break
+        if not missing<=self.cache.keys():
+            raise ValueError('native decode ended before authenticated screenshot window')
+
+    def __getitem__(self,mask):
+        mask=np.asarray(mask)
+        if mask.shape!=self.pts.shape or mask.dtype!=bool:
+            raise ValueError('expected native-frame screenshot selection mask')
+        indices=np.flatnonzero(mask)
+        self.prefetch(indices)
+        return np.stack([self.cache[int(i)] for i in indices]) if len(indices) else np.empty((0,640),np.uint8)
+
+    def verify_unchanged(self):
+        if (digest(self.folder/'native.mp4')!=self.video_hash or
+                digest(self.folder/'native_pts.json')!=self.pts_hash or
+                load(self.folder/'native_pts.json')!=self.pts.tolist()):
+            raise ValueError('native screenshot grid source changed during phase verification')
+
+
+def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
+    """Prefer the historical settled reference, with one authenticated fallback.
+
+    A foreground re-entry toast may temporarily cover the settled toolbar.
+    When it yields zero candidate alignments, use the same recording's
+    pre-dispatch screenshot from the acknowledged reference-guarded push.
+    If neither layout matches a moving diagnostic, its unique raw match
+    remains provisional until the independent native screenshot and clock
+    evidence prove both endpoints of every anchor were in the game coast.
+    Multiple choices still reject. For stock capture, the raw fallback is
+    provisional until game_frame_bounds verifies all anchors between the
+    acknowledged same-recording game re-entry and board disarm.
+    """
+    differences=scenery_differences(small)
+    def against(path):
+        reference=cv2.imread(str(path),cv2.IMREAD_GRAYSCALE)
+        if reference is None:
+            raise ValueError('missing authenticated game layout reference')
+        reference=cv2.resize(reference,(207,448),interpolation=cv2.INTER_AREA)
+        return associate(pts,phys,holds,differences,lambda i:layout_matches(small[i],reference))
+    try:
+        return against(shot)
+    except ValueError as exc:
+        if str(exc)!='expected one distinctive moving-game display alignment, observed 0':
+            raise
+        if stock:
+            if (shot!=folder/'cadence-prelude'/'before-dispatch.png' or (folder/'game-coast.json').exists()):
+                raise
+            raw=associate(pts,phys,holds,differences,lambda _:True)
+            return dict(raw,layout_evidence='authenticated-stock-reentry-anchor-bracket')
+        if shot.name!='game-coast-opening.png':
+            raise
+        pre_dispatch=check_prelude(folder,uid)
+        try:
+            return against(pre_dispatch)
+        except ValueError as alternate:
+            if (str(alternate)!='expected one distinctive moving-game display alignment, observed 0'
+                    or not (folder/'game-coast.json').is_file()):
+                raise
+            # A distinctive fingerprint is necessary but not sufficient:
+            # measure() must validate every anchor with game_frame_bounds.
+            raw=associate(pts,phys,holds,differences,lambda _:True)
+            return dict(raw,layout_evidence='authenticated-coast-anchor-bracket')
+
+
+
+def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,small,grids,max_time_us,*,stock=True,allow_equal_pair=False,allow_single_hold=False):
+    """Scope every feasible clock phase against independent foreground evidence."""
+    from ..clock_envelope import fit,phone_exchanges,read_lines
+    clock=fit(phone_exchanges(folder/'phone-clock.jsonl'))
+    if stock:
+        events=read_lines(folder/'events.jsonl')
+        def event(kind):
+            rows=[r for r in events if r['event']==kind]
+            if len(rows)!=1:
+                raise ValueError('missing unique same-recording foreground event')
+            return rows[0]
+        foreground=event('game-reentry-foreground')
+        if UUID(foreground['recording_uuid'])!=uid:
+            raise ValueError('absolute phase foreground belongs to another recording')
+        start,end=foreground['host_s'],event('board-disarmed')['host_s']
+    else:
+        coast=load(folder/'game-coast.json')
+        if UUID(coast['recording_uuid'])!=uid or coast['run']!=native['run']:
+            raise ValueError('absolute diagnostic belongs to another recording')
+        start,end=coast['opening']['host_begin_s'],coast['closing']['host_begin_s']
+    budget=max_time_us/1e6
+    eligible=set()
+    for j in hold_bounds:
+        a,b=phys[j]-budget,phys[j+1]+budget
+        if (clock.covers(a) and clock.covers(b) and
+                clock.bounds(a)[0]>=start and clock.bounds(b)[1]<=end):
+            eligible.add(j)
+    cache=CandidateScopeCache(folder,native['run'],str(uid),grids)
+    def scope(lo,hi):
+        # The whole component plus the allowed presentation residual must be
+        # considered when excluding an offset using the authenticated screenshot.
+        centre=(lo+hi)/2
+        pad=(hi-lo)/2+budget
+        model=dict(native_origin_s=0.,phone_origin_s=centre,
+                   phone_seconds_per_video_second=1.,heldout_max_absolute_ms=pad*1000)
+        try:
+            return game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,candidate_cache=cache)
+        except ValueError as exc:
+            if str(exc)=='authenticated game screenshot was not seen in the same native recording':
+                return None
+            if str(exc)=='no verified foreground game frames inside measured phone clock support':
+                # No edge safe for contradiction; retain the possible phase.
+                return 0,-1
+            raise
+    prepare=None
+    if isinstance(grids,DeferredScopeGrids):
+        def prepare(components):
+            # First enumerate all possible authenticated screenshot masks.
+            # Do not use any provisional outcome to accept/exclude a phase;
+            # the exact same scope is independently evaluated below using
+            # original native pixels for the union of those masks.
+            cache.collect_only=True
+            try:
+                for lo,hi in components:scope(lo,hi)
+            finally:
+                cache.collect_only=False
+            grids.prefetch(cache.pending_indices)
+    result=absolute_phase_match(pts,phys,hold_bounds,scenery_differences(small),scope,
+                               budget-trace_error,trace_error,eligible_holds=eligible,allow_equal_pair=allow_equal_pair,
+                               allow_single_hold=allow_single_hold,prepare_scope=prepare)
+    cache.verify_unchanged()
+    return dict(result,layout_evidence='authenticated-stock-reentry-anchor-bracket' if stock else
+                'authenticated-coast-anchor-bracket')
+
+
+def check_single_hold_bookends(blocks,offset,physical_checks,native_marker_error_ms,max_time_us,trace_error):
+    """Withhold both helper phases from game fitting; independently check unit-rate transfer."""
+    if len(blocks)!=2 or len(physical_checks)!=2:
+        raise ValueError('single hold requires both independent physical marker blocks')
+    rows=[]
+    for label,block,physical in zip(('opening','closing'),blocks,physical_checks,strict=True):
+        first={}
+        visible_error=0.
+        # A marker may legitimately remain visible two refreshes: check
+        # EVERY decoded observation against its actual presentation span,
+        # not only the first decoded appearance or the nominal frame index.
+        for i,pts,code,shown,following in block:
+            if not np.isfinite([pts,shown,following]).all() or shown>=following:
+                raise ValueError('invalid observed marker visible interval')
+            predicted=pts+offset
+            visible_error=max(visible_error,1000*max(0.,shown-predicted,predicted-following))
+            first.setdefault(code,shown-pts)
+        vals=np.asarray(list(first.values()),float)
+        m,n=len(vals)//3,2*len(vals)//3
+        held=vals[m:n]
+        fitted=np.r_[vals[:m],vals[n:]]
+        if len(fitted)<8 or len(held)<4 or physical['count']<8:
+            raise ValueError('single hold requires separate marker fit and withheld codes in each bookend')
+        anchor=float(np.median(fitted))
+        rows.append(dict(phase=label,fit_codes=len(fitted),heldout_codes=len(held),
+                         all_observed_frames=len(block),unit_rate_offset_s=anchor,
+                         median_minus_game_ms=1000*(anchor-offset),
+                         heldout_game_max_ms=1000*float(max(abs(held-offset))),
+                         heldout_same_bookend_max_ms=1000*float(max(abs(held-anchor))),
+                         visible_interval_max_violation_ms=visible_error,
+                         physical_marker_max_ms=physical['max_ms'],_held=held))
+    for i,row in enumerate(rows):
+        row['opposite_bookend_max_ms']=1000*float(max(abs(row['_held']-rows[1-i]['unit_rate_offset_s'])))
+    for row in rows:
+        del row['_held']
+    measured=max(max(abs(row['median_minus_game_ms']),row['heldout_game_max_ms'],
+                     row['heldout_same_bookend_max_ms'],row['visible_interval_max_violation_ms'],
+                     row['opposite_bookend_max_ms'])+row['physical_marker_max_ms'] for row in rows)
+    # Conservatively add the independently measured marker-model error and
+    # game display trace uncertainty rather than spending the same budget twice.
+    bound=measured+native_marker_error_ms
+    if (not np.isfinite(bound) or native_marker_error_ms<0 or
+            (bound+trace_error*1000)*1000>max_time_us):
+        raise ValueError('single hold marker bookends disagree with the game clock budget')
+    return dict(bookends=rows,measured_max_ms=measured,native_marker_model_error_ms=native_marker_error_ms,
+                bound_before_game_trace_ms=bound)
+
+
+def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     folder=Path(folder)
+    profiles=(BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE) if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
+    if alignment_profile is not None and alignment_profile not in profiles:
+        raise ValueError('unsupported stock display alignment profile')
     uid=UUID(load(folder/'recording.json')['uuid'])
     exp=load(folder/'export.json')
     movie=folder/'native.mp4'
@@ -114,62 +363,290 @@ def measure(folder,max_time_us=5000,*,stock=False):
             raise ValueError('stock recording has conflicting diagnostic foreground evidence')
         # The rolling warm-up and later training dispatch can show different HUD states.
         # game_frame_bounds separately verifies the later screenshot at its request time.
-        shot=check_prelude(folder/'cadence-prelude',uid)
+        scene=load(folder/'scene.json')['park']
+        shot=check_prelude(folder/'cadence-prelude',uid,park=scene['park'],
+                           reference_sha256=scene['reference_sha256'])
     else:
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
-    native,pts,small,grids=read_cadence_movie(folder,max_time_us)
+    if alignment_profile==ABSOLUTE_BOOKENDS_PROFILE:
+        native,pts,small,grids,marker_blocks=read_cadence_movie(folder,max_time_us,include_bookends=True)
+    else:
+        native,pts,small,grids=read_cadence_movie(folder,max_time_us)
     windows=load(folder/'marker-bookends.json')['windows']
-    phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
-    reference=cv2.imread(str(shot),cv2.IMREAD_GRAYSCALE)
-    if reference is None:
-        raise ValueError('missing authenticated game layout reference')
-    reference=cv2.resize(reference,(207,448),interpolation=cv2.INTER_AREA)
-    match=associate(pts,phys,holds,scenery_differences(small),lambda i:layout_matches(small[i],reference))
+    absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
+    if absolute:
+        phys,holds,trace_error,checks,hashes,bounds=physical_recording(folder,uid,windows,max_time_us/1e6,include_bounds=True)
+        match=absolute_stock_match(folder,uid,native,pts,phys,bounds,trace_error,small,grids,max_time_us,stock=stock,
+                                  allow_equal_pair=(alignment_profile in (ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,
+                                                    DIAGNOSTIC_EQUAL_PAIR_PROFILE) and len(holds)==2),
+                                  allow_single_hold=alignment_profile==ABSOLUTE_BOOKENDS_PROFILE and len(holds)==1)
+        if 'single_hold_phase' in match:
+            independent=check_single_hold_bookends(marker_blocks,match['offset_s'],checks,
+                        native['marker_fit']['heldout_max_absolute_ms'],max_time_us,trace_error)
+            match=dict(match,single_hold_bookend_check=independent,
+                       opposite_anchor_ms=independent['bound_before_game_trace_ms'])
+    else:
+        phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
+        match=associate_layout(folder,uid,shot,pts,phys,holds,small,stock=stock)
+    raw_stock=match.get('layout_evidence')=='authenticated-stock-reentry-anchor-bracket'
+    if not absolute and (raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE):
+        # Historical receipts have no profile and retain forward-only raw
+        # extension (or original layout-only matching). Newly captured
+        # explicitly profiled stock records prove both prefix and suffix.
+        remaining=max_time_us/1e6-trace_error
+        if remaining>0 and max(match['max_difference_ms'],match['opposite_anchor_ms'])/1000<=remaining:
+            extend=(extend_anchored_match_bidirectional if alignment_profile==BIDIRECTIONAL_PROFILE
+                    else extend_anchored_match)
+            match=extend(pts,phys,match,remaining)
+    if alignment_profile is not None:
+        match=dict(match,alignment_profile=alignment_profile)
     error=max(match['max_difference_ms'],match['opposite_anchor_ms'])+trace_error*1000
     if error*1000>max_time_us:
         raise ValueError('independent stock game presentation timing exceeded budget')
     a,b=match['first'],match['last']
     model=dict(native_origin_s=float(pts[a]),phone_origin_s=float(pts[a]+match['offset_s']),
                phone_seconds_per_video_second=1.,heldout_max_absolute_ms=error,all_unique_max_absolute_ms=error)
-    lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model)
+    coast_anchors=(match['anchors'] if match.get('layout_evidence')=='authenticated-coast-anchor-bracket' else None)
+    if coast_anchors is not None:
+        options={'coast_anchors':coast_anchors}
+        if absolute:
+            options['anchor_profile']=('equal-elapsed-pair' if 'equal_duration_elapsed_pair' in match
+                                       else 'irregular-spacing')
+        lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,**options)
+    elif raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE:
+        options={'stock_anchors':match['anchors']}
+        if alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE):
+            options['anchor_profile']=('single-hold-bookends' if 'single_hold_bookend_check' in match
+                                       else 'equal-elapsed-pair' if 'equal_duration_elapsed_pair' in match
+                                       else 'irregular-spacing')
+        lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,**options)
+    else:
+        lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model)
     lo,hi=max(lo,a),min(hi,b)
     if lo>=hi:
         raise ValueError('display trace and visually verified foreground game do not overlap')
     # A physically repeated display is represented by a wider movie interval.
     # Keep the existing native-frame continuity rule for downstream Model 1 windows.
-    breaks=np.flatnonzero(np.diff(pts[lo:hi+1])>1.5*match['period_s'])+lo+1
+    indices=np.arange(lo,hi+1)
+    excluded=match.get('excluded_native_frames',[])
+    if excluded:
+        indices=indices[~np.isin(indices,excluded)]
+    breaks=np.flatnonzero((np.diff(indices)!=1)|(np.diff(pts[indices])>1.5*match['period_s'])|
+                         np.isin(indices[1:],match.get('split_before_native_frames',[])))+1
     regions=[]
-    for first,stop in zip([lo,*breaks],[*breaks,hi+1]):
-        if stop-first>=2:
-            regions.append(dict(native_start_s=float(pts[first]),native_end_s=float(pts[stop-1]),
-                presentation_bound_s=error/1000,first_frame=int(first),last_frame=int(stop-1)))
+    for group in np.split(indices,breaks):
+        if len(group)>=2:
+            first,last=int(group[0]),int(group[-1])
+            regions.append(dict(native_start_s=float(pts[first]),native_end_s=float(pts[last]),
+                presentation_bound_s=error/1000,first_frame=first,last_frame=last))
     if not regions:
         raise ValueError('no supported continuous native gameplay interval')
+    if isinstance(grids,DeferredScopeGrids):grids.verify_unchanged()
     longest=max(r['last_frame']-r['first_frame']+1 for r in regions)
     return dict(native,helper_marker_fit=native['marker_fit'],marker_fit=model,method=SOURCE,
-                match=match,matched_frames=b-a+1,game_frames=[lo,hi],regions=regions,
+                match=match,matched_frames=b-a+1-len(excluded),game_frames=[lo,hi],regions=regions,
                 maximum_continuous_frames=longest,available_window_lengths=[n for n in (120,300,600) if n<=longest],
                 native_export_sha256=digest(folder/'export.json'),display_evidence_sha256=hashes,
                 physical_helper_checks=checks,display_max_residual_ms=trace_error*1000)
 
 
-def check_prelude(folder,uid):
+def canonical_park(park):
+    # Historical receipts use Workshop; retain compatibility with the canonical alias.
+    return 'Workshop' if park in ('Workshop', 'The Workshop') else park
+
+
+def check_prelude(folder,uid,*,park=None,reference_sha256=None):
+    from trueskate_ai.collection.skateboards import PARKS
     intent,response=load(folder/'push-intent.json'),load(folder/'push-response.json')
     shot=folder/'before-dispatch.png'
-    park=intent['scene']['park']
+    scene=intent['scene']['park']
+    observed=canonical_park(scene.get('park'))
     if (UUID(intent['recording_uuid'])!=uid or UUID(response['recording_uuid'])!=uid
             or response.get('acknowledged') is not True or intent['gesture'].get('name')!='push'
-            or intent['gesture'].get('transport')!='wda_perform_trick_gestures' or park.get('park')!='Workshop'
-            or park.get('screenshot_sha256')!=digest(shot)):
-        raise ValueError('missing same-recording guarded Workshop warm-up')
+            or intent['gesture'].get('transport')!='wda_perform_trick_gestures'
+            or observed not in ('Workshop', *PARKS)
+            or (park is not None and observed!=canonical_park(park))
+            or (reference_sha256 is not None and scene.get('reference_sha256')!=reference_sha256)
+            or scene.get('screenshot_sha256')!=digest(shot)):
+        raise ValueError('missing same-recording guarded park warm-up')
+    if scene.get('idle_navigation_allowed'):
+        from probe_xr2_frame_witness import workshop_push
+        if observed not in PARKS or intent['gesture']!=workshop_push():
+            raise ValueError('idle navigation requires the known protected diagnostic path')
     return shot
 
 
-def qualify_diagnostic(folder):
-    result=measure(folder)
-    check_prelude(folder,UUID(result['recording_uuid']))
-    return dict(recording_uuid=result['recording_uuid'],hitches=len(result['match']['anchors']),
-                matched_frames=result['matched_frames'],display_sha256=result['display_evidence_sha256']['display.ktrace'])
+def _diagnostic_scene(folder,park,reference):
+    uid=UUID(load(folder/'recording.json')['uuid'])
+    check_prelude(folder,uid,park=park,reference_sha256=digest(reference) if reference is not None else None)
+    scene=load(folder/'push-intent.json')['scene']['park']
+    if reference is not None:
+        from collect_pico_gestures import verify_workshop
+        idle={'allow_idle_navigation':True} if scene.get('idle_navigation_allowed') else {}
+        verify_workshop(folder/'before-dispatch.png',reference,closed_door=canonical_park(scene['park'])=='Workshop',**idle)
+    return uid,scene
+
+
+def diagnostic_profile(folder,uid):
+    """Explicit new profile; historical positive diagnostics retain old semantics."""
+    path=folder/DIAGNOSTIC_PROFILE_FILE
+    if not path.exists():
+        return None
+    row=load(path)
+    if (row.get('schema')!='xr2-diagnostic-alignment-profile-v1' or
+            UUID(row['recording_uuid'])!=uid or row.get('alignment_profile') not in
+            (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)):
+        raise ValueError('invalid or mismatched diagnostic alignment profile')
+    return row['alignment_profile']
+
+
+def opt_in_diagnostic_profile(folder):
+    if (folder/'qualification.json').exists():
+        raise ValueError('already-qualified diagnostic retains its original profile')
+    uid=UUID(load(folder/'recording.json')['uuid'])
+    path=folder/DIAGNOSTIC_PROFILE_FILE
+    with path.open('x') as f:
+        json.dump(dict(schema='xr2-diagnostic-alignment-profile-v1',recording_uuid=str(uid),
+                       alignment_profile=DIAGNOSTIC_EQUAL_PAIR_PROFILE),f)
+        f.write('\n')
+
+
+def _diagnostic_result(folder,uid,scene):
+    profile=diagnostic_profile(folder,uid)
+    result=measure(folder,alignment_profile=profile) if profile else measure(folder)
+    if UUID(result['recording_uuid'])!=uid:
+        raise ValueError('moving diagnostic recording identity changed')
+    proof=dict(recording_uuid=result['recording_uuid'],hitches=len(result['match']['anchors']),
+                matched_frames=result['matched_frames'],display_sha256=result['display_evidence_sha256']['display.ktrace'],
+                park=canonical_park(scene['park']),reference_sha256=scene.get('reference_sha256'))
+    return dict(proof,alignment_profile=profile) if profile else proof
+
+
+def _cache_digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+
+
+def _diagnostic_code_identity():
+    # Hash the actual staged code, not a repository SHA that may not exist on
+    # the rig. Include all local decoder/clock/scene functions used by measure.
+    import av
+    import PIL
+    import collect_pico_gestures
+    import record_pico_kickflips
+    from . import cadence_pixels,display_events
+    from .. import acquisition_clock,clock_envelope,game_witness,workshop_bookends
+    from ..replaykit import game_scope,game_coast
+    from trueskate_ai.collection import native_video,gameplay_filter,skateboards
+    modules=(sys.modules[__name__],cadence_pixels,display_events,acquisition_clock,clock_envelope,
+             game_witness,workshop_bookends,game_scope,game_coast,collect_pico_gestures,record_pico_kickflips,
+             native_video,gameplay_filter,skateboards)
+    return dict(sources={m.__name__:digest(Path(m.__file__)) for m in modules},
+                python=sys.version,opencv=cv2.__version__,numpy=np.__version__,pillow=PIL.__version__,
+                pyav=av.__version__,av_libraries={name:list(version) for name,version in av.library_versions.items()})
+
+
+def _diagnostic_material(folder,reference,scene):
+    # All files consumed by the diagnostic's measure() and acknowledged push.
+    # The phone log is named by the verified bookend manifest.
+    marker=load(folder/'marker-bookends.json')
+    log_name=marker.get('phone_log','phone.jsonl')
+    if not log_name or Path(log_name).name!=log_name:
+        raise ValueError('invalid diagnostic phone-log path')
+    names={'recording.json','export.json','native.mp4','native_pts.json','marker-bookends.json',
+           'push-intent.json','push-response.json','before-dispatch.png','phone-clock.jsonl',log_name}
+    names.update('switch-instruments/'+name for name in
+                 ('display.ktrace','status.json','graphics-codes.json','timebase.json','timebase-after.json'))
+    profile=diagnostic_profile(folder,UUID(load(folder/'recording.json')['uuid']))
+    if profile:
+        names.add(DIAGNOSTIC_PROFILE_FILE)
+    if (folder/'game-coast.json').is_file():
+        names.update(('game-coast.json','game-coast-opening.png','game-coast-closing.png'))
+        pushes=load(folder/'game-coast.json').get('diagnostic_pushes',[])
+        if pushes:
+            names.update(f'coast-push-{i:02d}/{name}' for i in (1,2)
+                         for name in ('push-intent.json','push-response.json','before-push.png'))
+            names.update(f'coast-push-{i:02d}/post-guard.json' for i,row in enumerate(pushes,1)
+                         if 'guard_checks_host_s' in row)
+    else:
+        names.update(('events.jsonl','scene.json'))
+    raw={}
+    for name in sorted(names):
+        path=(folder/name).resolve()
+        if not path.is_relative_to(folder.resolve()) or not path.is_file():
+            raise ValueError('missing or external diagnostic input: '+name)
+        raw[name]=digest(path)
+    return dict(folder=str(folder.resolve()),park=canonical_park(scene['park']),
+                reference_path=str(reference.resolve()),reference_sha256=digest(reference),
+                raw_sha256=raw,code=_diagnostic_code_identity(),alignment_profile=profile)
+
+
+def _cached_result_valid(row,material,uid):
+    result=row.get('result')
+    if (row.get('schema')!='xr2-prior-cadence-cache-v1' or row.get('material')!=material
+            or not isinstance(result,dict) or row.get('result_sha256')!=_cache_digest(result)):
+        return False
+    try:
+        return (UUID(result['recording_uuid'])==uid and result['park']==material['park']
+                and result.get('alignment_profile')==material.get('alignment_profile')
+                and result['reference_sha256']==material['reference_sha256']
+                and result['display_sha256']==material['raw_sha256']['switch-instruments/display.ktrace']
+                and type(result['hitches']) is int and result['hitches']>=2
+                and type(result['matched_frames']) is int and result['matched_frames']>=4)
+    except (KeyError,ValueError,TypeError,AttributeError):
+        return False
+
+
+def qualify_diagnostic(folder,*,park=None,reference=None,cache_dir=None):
+    """Recheck a prior moving diagnostic, optionally reuse only its unchanged positive proof.
+
+    The explicitly chosen cache directory is trusted local operator state, not
+    a portable training-admission receipt. It never caches current stock data.
+    """
+    folder=Path(folder).resolve()
+    uid,scene=_diagnostic_scene(folder,park,reference)
+    if cache_dir is None:
+        return _diagnostic_result(folder,uid,scene)
+    if reference is None or park is None:
+        raise ValueError('diagnostic cache requires explicit park and reference')
+    reference=Path(reference).resolve()
+    cache_dir=Path(cache_dir)
+    cache_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
+    directory=cache_dir.lstat()
+    if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid!=os.geteuid()
+            or directory.st_mode&0o022):
+        raise ValueError('prior diagnostic cache requires a trusted local owner-only-write directory')
+    material=_diagnostic_material(folder,reference,scene)
+    key=_cache_digest([material['folder'],material['park'],material['reference_path']])
+    path=cache_dir/(key+'.json')
+    if path.exists() or path.is_symlink():
+        state=path.lstat()
+        if (not stat.S_ISREG(state.st_mode) or state.st_uid!=os.geteuid() or state.st_mode&0o022):
+            raise ValueError('untrusted prior diagnostic cache file')
+        try:
+            saved=load(path)
+            if _cached_result_valid(saved,material,uid):
+                return saved['result']
+        except (ValueError,TypeError,AttributeError):
+            pass  # Corrupt/incompatible cache is never a positive receipt.
+    result=_diagnostic_result(folder,uid,scene)
+    # A changing input may not become a cached positive qualification.
+    if _diagnostic_material(folder,reference,scene)!=material:
+        raise ValueError('diagnostic evidence changed during raw qualification')
+    record=dict(schema='xr2-prior-cadence-cache-v1',material=material,result=result,
+                result_sha256=_cache_digest(result))
+    if not _cached_result_valid(record,material,uid):
+        raise ValueError('moving diagnostic did not yield a reusable positive result')
+    with tempfile.NamedTemporaryFile(mode='w',dir=cache_dir,delete=False) as stream:
+        staging=Path(stream.name)
+        try:
+            json.dump(record,stream,allow_nan=False)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+            staging.replace(path)
+        finally:
+            staging.unlink(missing_ok=True)
+    return result
 
 
 def verify_stock(folder,max_time_us):
@@ -183,7 +660,14 @@ def verify_stock(folder,max_time_us):
     if (UUID(manifest['recording_uuid'])!=uid or UUID(prior['recording_uuid'])==uid or prior['hitches']<2
             or prior['matched_frames']<4 or len(prior['display_sha256'])!=64):
         raise ValueError('expected a separate positive display-clock diagnostic')
-    result=measure(folder,max_time_us,stock=True)
+    scene=load(folder/'scene.json')['park']
+    if 'park' in prior:
+        if (canonical_park(prior['park'])!=canonical_park(scene['park'])
+                or prior.get('reference_sha256')!=scene['reference_sha256']):
+            raise ValueError('stock display diagnostic park or reference differs')
+    elif canonical_park(scene['park'])!='Workshop':
+        raise ValueError('legacy display diagnostic only qualifies Workshop')
+    result=measure(folder,max_time_us,stock=True,alignment_profile=manifest.get('alignment_profile'))
     if result['run']!=manifest['run'] or result['display_evidence_sha256']['display.ktrace']==prior['display_sha256']:
         raise ValueError('stock display witness identity mismatch')
     return dict(result,witness_sha256=digest(folder/MANIFEST))

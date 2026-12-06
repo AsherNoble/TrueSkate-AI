@@ -1,0 +1,11 @@
+{
+  "skateboards": [
+    {"skateboard": 0, "physics": "TRUE SKATE Legacy Regular Mode", "shape": "street", "glitch_mode": false, "crash_cam": false, "deck": "Aqua, teal, tie-dye background with graffiti", "griptape": "Purple, white, black and blue camouflage pattern", "truck_colour": "silver", "wheel_colour": "white"},
+    {"skateboard": 1, "physics": "TRUE SKATE Legacy Regular Mode", "shape": "street", "glitch_mode": false, "crash_cam": false, "deck": "Neon Abraham Lincoln on half purple, half blue background", "griptape": "", "truck_colour": "blue", "wheel_colour": "pink"},
+    {"skateboard": 2, "physics": "TRUE SKATE Old School Regular", "shape": "old school", "glitch_mode": false, "crash_cam": false, "deck": "True Skate logo on black background", "griptape": "Silver/grey checker-plate", "truck_colour": "silver", "wheel_colour": "orange"},
+    {"skateboard": 3, "physics": "TRUE SKATE Legacy Regular Mode", "shape": "street", "glitch_mode": false, "crash_cam": false, "deck": "Blue, purple, red and yellow curved stripes/lines and patches", "griptape": "Parallel, overlapping/crisscrossing rainbow streaks running from the nose to the tail", "truck_colour": "silver", "wheel_colour": "white"},
+    {"skateboard": 4, "physics": "TRUE SKATE Old School Regular", "shape": "old school", "glitch_mode": false, "crash_cam": false, "deck": "True Skate logo on white background", "griptape": "White text on orange background", "truck_colour": "orange", "wheel_colour": "yellow"},
+    {"skateboard": 5, "enabled": false, "_comment": "Excluded for now: True Skate appears to have a syncing bug between the iPhone 11 and the XR devices.", "physics": "TRUE SKATE Legacy Regular Mode", "shape": "street", "glitch_mode": false, "crash_cam": false, "deck": "Plain white", "griptape": "Plain white", "truck_colour": "black", "wheel_colour": "red"},
+    {"skateboard": 6, "physics": "TRUE SKATE Legacy Regular Mode", "shape": "street", "glitch_mode": false, "crash_cam": false, "deck": "White symbol pattern on orange background", "griptape": "Plain black", "truck_colour": "silver", "wheel_colour": "white"}
+  ]
+}

@@ -43,19 +43,22 @@ def transitions(receipts):
     return rows
 
 
-def verify_gameplay(image):
-    from trueskate_ai.collection.gameplay_filter import is_gameplay_frame, is_editor_frame, is_bolt_modal_frame
+def verify_gameplay(image, *, allow_idle_navigation=False):
+    from trueskate_ai.collection.gameplay_filter import is_menu_frame, is_editor_frame, is_bolt_modal_frame
     from PIL import Image
+    from trueskate_ai.collection.reset_menu import is_reset_menu
+    if is_reset_menu(image):
+        raise ValueError("RESET menu visible")
     with Image.open(image) as shot:
-        if not is_gameplay_frame(shot) or is_editor_frame(shot) or is_bolt_modal_frame(shot):
+        if is_menu_frame(shot,allow_idle_navigation=allow_idle_navigation) or is_editor_frame(shot) or is_bolt_modal_frame(shot):
             raise ValueError("menu or editor visible")
     return hashlib.sha256(image.read_bytes()).hexdigest()
 
 
-def verify_workshop(image, reference, *, closed_door=False):
+def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigation=False, allow_geometry_fallback=True):
     """Match four distributed scenery regions in an independently identified reference view."""
     import cv2
-    screenshot_hash = verify_gameplay(image)
+    screenshot_hash = verify_gameplay(image,allow_idle_navigation=True) if allow_idle_navigation else verify_gameplay(image)
 
     def scenery(path):
         gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
@@ -69,25 +72,146 @@ def verify_workshop(image, reference, *, closed_door=False):
         regions = ((58, 113, 144, 257), (270, 113, 380, 257),
                    (144, 189, 207, 355), (207, 189, 270, 355))
     else:
-        regions = tuple((x, y, x + 155, y + 170) for y in (150, 320) for x in (70, 225))
+        # Four disjoint scenery patches above the board (its nearest tip at
+        # the settled XR view is below y=390). Exclude grip/ground changes.
+        regions = ((70,125,190,235), (225,125,380,235),
+                   (70,235,190,365), (225,235,380,365))
     a, b = scenery(image), scenery(reference)
-    for left, top, right, bottom in regions:
-        live, known = a[top:bottom, left:right], b[top:bottom, left:right]
-        if min(live.std(), known.std()) < 8 or cv2.matchTemplate(
-                live, known, cv2.TM_CCOEFF_NORMED)[0, 0] < .80:
+
+    def scores(dx, dy):
+        values = []
+        for left, top, right, bottom in regions:
+            live = a[top+dy:bottom+dy, left+dx:right+dx]
+            known = b[top:bottom, left:right]
+            if min(live.std(), known.std()) < 8:
+                return []
+            values.append(float(cv2.matchTemplate(live, known, cv2.TM_CCOEFF_NORMED)[0, 0]))
+        return values
+
+    direct = scores(0, 0)
+    translated = None
+    if not direct or min(direct) < .80:
+        # The qualified GB start can render a few logical pixels to the left
+        # after menu changes. Require ONE common translation across all four
+        # landmarks, with stronger correlations than the ordinary direct
+        # check; this verifies park identity, not an exact camera position.
+        if allow_idle_navigation and not closed_door and allow_geometry_fallback:
+            import numpy as np
+            # The collection waypoint can drift by several logical pixels.
+            # Evaluate all offsets at once, retaining the same common-offset
+            # requirement rather than independently matching each landmark.
+            radius = 24
+            maps = []
+            for left, top, right, bottom in regions:
+                known = b[top:bottom, left:right]
+                if known.std() < 8:
+                    break
+                search = a[top-radius:bottom+radius, left-radius:right+radius]
+                maps.append(cv2.matchTemplate(search, known, cv2.TM_CCOEFF_NORMED))
+            if len(maps) == len(regions):
+                agreement = np.min(np.stack(maps), axis=0)
+                iy, ix = np.unravel_index(int(np.argmax(agreement)), agreement.shape)
+                dx, dy = int(ix)-radius, int(iy)-radius
+                values = scores(dx, dy)
+                if values and min(values) >= .90:
+                    translated = dict(offset_xy=[dx, dy], correlations=values)
+                else:
+                    # A small perspective change can move different-depth
+                    # landmarks by one pixel around a shared translation.
+                    # All four still need >=.90 and their offsets must lie
+                    # inside the same 3x3 cell (not an independent search).
+                    neighborhood = np.ones((3, 3), dtype=np.uint8)
+                    tolerant = np.min(np.stack([cv2.dilate(m, neighborhood) for m in maps]), axis=0)
+                    cy, cx = np.unravel_index(int(np.argmax(tolerant)), tolerant.shape)
+                    offsets, correlations = [], []
+                    for m in maps:
+                        y0,y1=max(0,cy-1),min(m.shape[0],cy+2)
+                        x0,x1=max(0,cx-1),min(m.shape[1],cx+2)
+                        local=m[y0:y1,x0:x1]
+                        py,px=np.unravel_index(int(np.argmax(local)),local.shape)
+                        ox,oy=int(x0+px)-radius,int(y0+py)-radius
+                        offsets.append([ox,oy]);correlations.append(float(local[py,px]))
+                    if min(correlations)>=.90:
+                        translated=dict(offset_xy=[int(cx)-radius,int(cy)-radius],
+                                        correlations=correlations,landmark_offsets_xy=offsets,
+                                        max_local_drift_pixels=1)
+                    else:
+                        # A fractional camera shift can make every integer
+                        # position fall short despite a genuine match. Refine
+                        # the four independent integer peaks locally, then
+                        # require one shared translation with <=1 px residual
+                        # per landmark and the unchanged .90 threshold.
+                        offsets, correlations = [], []
+                        for (left,top,right,bottom),m in zip(regions,maps):
+                            _,_,_,(ix,iy)=cv2.minMaxLoc(m)
+                            best=(-1.0,None)
+                            for qx in range(-3,4):
+                                for qy in range(-3,4):
+                                    dx,dy=ix-radius+qx/4,iy-radius+qy/4
+                                    if max(abs(dx),abs(dy))>radius:continue
+                                    live=cv2.getRectSubPix(a,(right-left,bottom-top),((left+right-1)/2+dx,(top+bottom-1)/2+dy))
+                                    value=float(cv2.matchTemplate(live,b[top:bottom,left:right],cv2.TM_CCOEFF_NORMED)[0,0])
+                                    if value>best[0]:best=(value,[dx,dy])
+                            correlations.append(best[0]);offsets.append(best[1])
+                        spread=np.ptp(np.array(offsets),axis=0)
+                        if min(correlations)>=.90 and max(spread)<=2:
+                            center=(np.min(offsets,axis=0)+np.max(offsets,axis=0))/2
+                            translated=dict(offset_xy=center.tolist(),correlations=correlations,
+                                            landmark_offsets_xy=offsets,max_local_drift_pixels=1,subpixel_step=.25)
+                if translated is None:
+                    # Camera yaw changes perspective, not just translation.
+                    # Fit one deterministic projective map over the four
+                    # distributed, non-UI landmarks. Disallow large warps,
+                    # foldovers and stretching; each original landmark still
+                    # has to independently match at the stricter .90 gate.
+                    mask=np.zeros(a.shape,dtype=np.uint8)
+                    points=[]
+                    for l,t,r,bottom in regions:
+                        mask[t:bottom,l:r]=255
+                        points.extend(((l,t),(r,t),(r,bottom),(l,bottom)))
+                    matrix=np.eye(3,dtype=np.float32);matrix[0,2]=dx;matrix[1,2]=dy
+                    try:
+                        quality,matrix=cv2.findTransformECC(b,a,matrix,cv2.MOTION_HOMOGRAPHY,
+                            (cv2.TERM_CRITERIA_EPS|cv2.TERM_CRITERIA_COUNT,80,1e-5),mask,5)
+                        pts=np.array(points,dtype=np.float32).reshape(-1,1,2)
+                        warped=cv2.perspectiveTransform(pts,matrix).reshape(-1,2)
+                        original=pts.reshape(-1,2)
+                        bounded=np.isfinite(warped).all() and np.max(np.abs(warped-original))<=radius
+                        for j in range(0,len(points),4):
+                            v=warped[j:j+4];o=original[j:j+4]
+                            edges=np.roll(v,-1,axis=0)-v;oe=np.roll(o,-1,axis=0)-o
+                            ratios=np.linalg.norm(edges,axis=1)/np.linalg.norm(oe,axis=1)
+                            turns=edges[:,0]*np.roll(edges,-1,axis=0)[:,1]-edges[:,1]*np.roll(edges,-1,axis=0)[:,0]
+                            bounded=bounded and bool(np.all(turns>0) and np.all((ratios>=.88)&(ratios<=1.12)))
+                        if bounded and quality>=.90:
+                            aligned=cv2.warpPerspective(a,matrix,(414,896),flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP)
+                            values=[float(cv2.matchTemplate(aligned[t:bottom,l:r],b[t:bottom,l:r],cv2.TM_CCOEFF_NORMED)[0,0]) for l,t,r,bottom in regions]
+                            if min(values)>=.90:
+                                translated=dict(homography=matrix.tolist(),correlations=values,
+                                    ecc=float(quality),maximum_landmark_displacement=float(np.max(np.abs(warped-original))))
+                    except cv2.error:
+                        pass
+        if translated is None:
             raise ValueError("Workshop scenery unverified")
     return dict(park="Workshop", screenshot=image.name,
                 screenshot_sha256=screenshot_hash,
-                reference_sha256=hashlib.sha256(reference.read_bytes()).hexdigest())
+                reference_sha256=hashlib.sha256(reference.read_bytes()).hexdigest(),
+                **({"idle_navigation_allowed":True} if allow_idle_navigation else {}),
+                **({"scenery_translation":translated} if translated is not None else {}))
 
 
-def start_recording(phone, fps, event, name):
+def start_recording(phone, fps, event, name, *, native_codec=None):
     url = phone + '/wda/video'
+    if native_codec not in (None,'hevc'):
+        raise ValueError('unsupported native recorder codec')
+    payload={'fps':fps}
+    if native_codec=='hevc':
+        payload['codec']=1  # existing WDA API: 0 H.264, 1 HEVC
     if http(url)['value'] is not None:
         raise RuntimeError("recorder already active")
     event('start-intent', name=name)
     try:
-        recording = http(url + '/start', {'fps': fps})['value']
+        recording = http(url + '/start', payload)['value']
         uuid.UUID(recording['uuid'])
     except Exception:
         event('start-failure', name=name)
@@ -96,6 +220,12 @@ def start_recording(phone, fps, event, name):
             raise
         uuid.UUID(recording['uuid'])
         recording = dict(recording, recovered_start=True)
+    if native_codec is not None:
+        # Return the exact owned UUID even if WDA reports the wrong codec;
+        # the caller must persist it and stop/clean rather than lose ownership.
+        recording=dict(recording,requested_native_codec=native_codec)
+        if type(recording.get('codec')) is not int or recording['codec']!=payload['codec']:
+            recording['native_codec_mismatch']=True
     event('start-confirmed', name=name, uuid=recording['uuid'])
     return recording
 

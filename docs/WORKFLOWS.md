@@ -25,6 +25,75 @@ to test a refactor. `--help` on each entrypoint describes its existing flags.
 | Corpus preview/progress | Supported | `scripts/train_dashboard.py` |
 | Pi/Pico UART inventory | Read-only preparation; no port opens/settings changes | `scripts/ops/pico_pi_preflight.py` ([bench guide](PI_PICO_BENCH.md)) |
 
+## Train the recursive timed Model 1
+
+Run from the session worktree with the main checkout's virtual environment,
+with `PYTHONPATH=src:scripts/ops`. Use a newly assembled admitted bundle, not
+the historical Model 1 corpus. Keep the original bundle and raw rig evidence
+for review. The compact training copy retains only exact admitted frame slices
+and native PTS, with original frame indices, labels and parent digest preserved.
+
+```bash
+"$PYTHON" scripts/model1/timed_teacher.py check "$bundle/bundle.json" --width 12 --require-trainable
+"$PYTHON" scripts/model1/timed_teacher.py compact "$bundle/bundle.json" --out "$compact"
+"$PYTHON" scripts/model1/timed_teacher.py check "$compact/bundle.json" --width 12 --require-trainable
+"$PYTHON" scripts/model1/train_trick_modal.py upload --timed-bundle "$compact"
+```
+
+Set `bundle_hash` to the compact copy's returned hash. Each run is launched only
+on explicit budget approval. The three-track teacher uses width 12 (97,723
+parameters), AdamW (learning rate 0.001, weight decay 0.01), one 120-frame
+window per batch, and 2 ms contact queries. Checkpoints are chosen by validation
+strict F1, then event F1. Each completed epoch commits `best.pt`, `latest.pt`
+and `validation.json` to the existing models volume.
+
+```bash
+"$PYTHON" scripts/model1/train_trick_modal.py train --timed \
+    --bundle-hash "$bundle_hash" --run "$run" --base-channels 12 --epochs 2 \
+    --approved-budget-usd 19.99 --max-seconds 4500 \
+    --budget-ledger "$ledger" --job-file "$job"
+"$MODAL" volume get trueskate-models "pico-timed-model1/$run" "$fetched"
+"$PYTHON" scripts/model1/train_trick_modal.py summary --run-dir "$fetched"
+```
+
+The benchmark's 4,500-second cap reserves $1.90 under the current L4 + four CPU
++ 16 GiB rate of $1.115712/h, including $0.50 launch allowance. For the
+24-hour/$20 campaign, 36,000 seconds of main training reserves $11.66 and
+14,400 seconds of subsequent refinement reserves $4.97: $18.53 combined,
+leaving $1.46 in the shared $19.99 ledger. Reduce caps when measured epoch
+throughput or the credit deadline requires it. The benchmark should stop
+after two epochs; use the measured seconds/epoch to choose the main target.
+Launch each distinct reservation with a new job file, but the same ledger.
+Resume only the same run, width and exact bundle: specify `--resume` and the
+new total `--epochs`. For a larger corpus or recursive v2, use a new run name
+and bundle hash. Repeating the same job file returns its original launch ID.
+
+For the authorized 600-clip recursive campaign, the rig-local handoff can
+wait on the exact admission quotas without making any Modal calls. It assembles
+with `--full`, checks the original and compact bundles, uploads once, then
+runs the bounded two-epoch benchmark and feasible additional epochs on the
+same validation-selected run. Supply the approved shared ledger and an absolute
+UTC deadline. The output directory holds logs, job IDs, verified checkpoints
+and `handoff.json`; use the identical command to reconcile after restart.
+A missing receipt after an interrupted launch is ambiguous and stops rather
+than risking another paid job. A fresh run name is required.
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/train_recursive_after_capture.py \
+  --campaign "$CAMPAIGN_MANIFEST" "$CAMPAIGN_OUT" \
+  --out "$HANDOFF_OUT" --run "$RUN_NAME" --ledger "$SHARED_BUDGET_LEDGER" \
+  --budget 19.99 --deadline "$APPROVED_UTC_DEADLINE" --wait
+```
+
+Only score the chosen checkpoint on the untouched test split once. Fetch
+`best.pt` and run locally with the compact bundle (never test the original copy
+as a second score). If a pilot has no held-out test split, use validation only.
+
+```bash
+"$PYTHON" scripts/model1/timed_teacher.py test-once "$compact/bundle.json" \
+    --checkpoint "$fetched/best.pt" --device cpu
+```
+
 ## Replay a timed Model 1 prediction from human footage
 
 Export the validation-selected timed checkpoint over the human recording manifest.
@@ -63,6 +132,44 @@ contact-profile, packet-capacity or fidelity limits fail planning.
 Point the appropriate finite campaign row at the new plan. Predicted contacts
 provide the proposed motion. Training labels come from successful USB completions
 with the usual independent native-video alignment and admission checks.
+
+
+### Batch recursive round on additional original human movies
+
+First extract the used-source identities from the *admitted* v1 corpus, not
+from all planned captures. If training used the compact copy, supply its
+actual training bundle so predictions bind to that checkpoint's data identity.
+This portable report can be moved from the rig to the laptop.
+
+```bash
+python scripts/ops/recursive_teacher_replay.py used \
+    --coverage "$v1/coverage.json" --training-bundle "$compact/bundle.json" --out "$used"
+python scripts/ops/recursive_teacher_replay.py prepare \
+    --evidence-root "$evidence" --used "$used" --out "$human" --train 18 --validation 6
+python scripts/model1/timed_teacher.py export \
+    --recordings "$human" --checkpoint "$best" --out "$predictions"
+python scripts/ops/build_recursive_pico_plans.py --evidence-root "$evidence" --roles "$roles" \
+    --out "$fresh" --start-seed 10000 --pilot-counts 12 3 0 --bulk-counts 0 0 0
+python scripts/ops/recursive_teacher_replay.py propose \
+    --recordings "$human" --export "$predictions/raw.json" \
+    --templates "$fresh/index.json" --out "$v2plans"
+```
+
+Choose the starting seed outside all previous physical attempts. The additional
+movie manifest excludes previously admitted human source families and video
+digests, preserves original splits, prefers varied footage, and never uses
+test footage for adaptation. The batch proposer retains the 50:50 origin mix
+and replaces up to three varied human sequences per template with complete
+native-video prediction excerpts. It rejects infeasible geometry, overlapping
+third contacts, unsupported intervals, capacity or compact-plan failures. A
+prediction's board tracks are execution channels, not verified anatomical
+roles. Accordingly the proposal does not assert `reviewed_only` for the new
+contacts; untouched original sequences retain their verified role provenance.
+The output index and summary describe successful *proposals*, not admitted
+clips. A candidate still needs the ordinary fresh physical capture, independent
+clock evidence and measured USB labels. If all proposals fail, keep the report
+and improve the teacher or select more originals; do not substitute predictions
+as training labels.
 
 ## Offline verification
 
@@ -345,6 +452,127 @@ Start the bounded transaction with a fresh instance of the GUI launcher in the t
 
 The timed player needs the tested Pico firmware. After installing it, wait for XR2 to identify the Pico USB accessory and check eight advancing board-clock replies on the same boot before the neutral-report test. Finish the booking by restoring and verifying the saved firmware. The campaign command itself operates the recorder and player.
 
+The native decoder remains software H.264 with strict original PTS and pixel
+checks. For an isolated CPU-contention benchmark, opt into
+`TRUESKATE_SWSCALE_THREADS=4` in the capture/admission/packing environment.
+This caps the conversion workers, not the physical report cadence. The
+automatic scaler remains the default; verify the exact proof and packed
+pixels on the rig before enabling it. On the laptop the bounded profile
+reproduced the actual proof and label bytes while using less process CPU,
+but did not improve single-recording wall time. VideoToolbox was slower
+after exact format normalization and is not enabled.
+
+The standard physical cadence is 2 ms. An offline-only fallback for a USB host
+stall is a distinct timed firmware build with
+`-DPICO_STREAM_REPORT_STEP_US=5000`. This requires its own receiver
+qualifications and same-boot anchors; do not use the existing 2 ms receiver
+references. To make a separate, explicitly tagged plan without changing
+authored paths, sequence identities or source splits:
+
+```bash
+PYTHONPATH=src:scripts/ops python scripts/ops/retime_physical_plan.py \
+  --plan "$ORIGINAL_PLAN" --out "$NEW_PLAN" --report-step-us 5000
+```
+
+Plans that cannot fit the 5 ms physical grid or packet window are rejected,
+not thinned. The Model 1 query period remains 2 ms; labels use completed USB
+report coordinates and estimated phone sample times. Until this profile
+passes fresh receiver and stock-game measurements, use 2 ms.
+
+### Qualify the optional 5 ms phone build (only if the 2 ms booking fails)
+
+Prepare separately from every admitted 2 ms run. The preflight tool preserves
+original plan bytes and source splits, rejects incompatible plans rather than
+coalescing vertices, and generates the approved 17-contact, 15-second moving
+pairs receiver plus an optional reviewed-motion helper and four-tap anchor:
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/prepare_pico_5ms_qualification.py prepare \
+  --stock-directory "$FRESH_COMPACT_2MS_PLANS" --out "$FALLBACK_PREP"
+```
+
+Use the same verified RP2350/Pico 2 target, Arduino-Pico 4.4.4 and TinyUSB
+settings as the working 2 ms phone image. The board is **not** the older
+RP2040 Pico target used in the historical Mac-only bench. Confirm the prior
+build's FQBN and core on the collection Mac before selecting its existing
+`rp2040:rp2040:rpipico2:usbstack=tinyusb` target. Build in a new directory:
+
+```bash
+FLAGS='-DPICO_STREAM_CDC_TELEMETRY=0 -DPICO_STREAM_ADMISSION_BENCH=0 -DPICO_STREAM_UART_BAUD=1000000 -DPICO_STREAM_OPTICAL_MARKER=1 -DPICO_STREAM_DISTINCT_INACTIVE_IDS=1 -DPICO_STREAM_OMIT_NEUTRAL_REPEATS=1 -DPICO_STREAM_REPORT_STEP_US=5000'
+arduino-cli compile --fqbn 'rp2040:rp2040:rpipico2:usbstack=tinyusb' \
+  --build-property "compiler.cpp.extra_flags=$FLAGS" \
+  --output-dir "$FRESH_BUILD" hardware/pico_stream
+```
+
+Do not enable Mac-only CDC or admission-bench telemetry on the phone. Preserve
+the 500 µs physical lateness cap, source freshness, watchdog and all receipt
+checks. Keep the previously verified **full 4 MiB original flash image** and
+its digest; if the 2 ms candidate remains active, also retain its exact full
+readback. Use the same exclusive rig reservation, verified RP2350 SWD target,
+OpenOCD binary and configuration from the last successful physical transaction
+(no Debug Probe update). Confirm disarmed clock/phone accessory and idle
+recorder before installing or restoring. For the approved target only, the
+existing OpenOCD command prefix is the CMSIS-DAP interface, RP2350 target and
+1,000 kHz adapter speed. Its commands are:
+
+```text
+init; reset halt; flash read_bank 0 {FULL_READBACK.bin} 0 0x400000; reset run; shutdown
+program {FRESH_BUILD/pico_stream.ino.bin} 0x10000000 verify reset exit
+program {ORIGINAL_FULL_4MIB.bin} 0x10000000 verify reset exit
+```
+
+The first is a read-only-flash backup (with a target reset); the second
+installs the explicitly authorized candidate; the last is rollback. Do not
+execute them as a contiguous command: qualify between installation and
+rollback. Before either write, verify the saved original is exactly 4,194,304 bytes
+and matches its previously measured SHA-256. Before installation, confirm the
+current full readback matches its own expected image (which can be the 2 ms
+candidate, not the original). After rollback,
+independently read all 4 MiB again and compare byte-for-byte with the original;
+then confirm both the phone accessory and eight advancing disarmed clock
+replies. Always restore using the saved full original, not just a candidate
+binary's prefix. If the target/port/backup identity changes, stop.
+
+After the candidate boots, verify the phone accessory and eight advancing
+1 Mbaud disarmed clock exchanges. Run three bounded all-up 10-second trials
+through the existing GUI launcher with separate output paths:
+
+```bash
+"$PYTHON" scripts/ops/play_pico_kickflip.py --trajectory timed --report-step-us 5000 \
+  --neutral-seconds 10 --port "$PORT" --baud 1000000 --evidence-output "$NEUTRAL_RECEIPTS"
+```
+
+Each must pass, with all reports submitted/completed, no down reports or raw
+lifts and exact timed receipt verification. Use another disarmed clock check
+after each. Next run the fresh signed native helper (one bounded reservation):
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/xr2_touch_timeline/run_helper_pilot.py \
+  --out "$FRESH_RECEIVER" --plan "$FALLBACK_PREP/receiver-moving-pairs-5ms.json" \
+  --run "$UNIQUE_RUN" --path-mode timed --qualification --helper "$HELPER_BUNDLE" \
+  --port "$PORT" --phone-ip "$PHONE_IP" --rsd "$RSD_HOST" "$RSD_PORT" \
+  --tunnel-python "$TUNNEL_PYTHON" --cleanup-python "$CLEANUP_PYTHON" \
+  --scene-ops "$PWD/scripts/ops" --attachment-directory "$ATTACHMENTS" --pause-file "$PAUSE_FILE"
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/prepare_pico_5ms_qualification.py check-receiver "$FRESH_RECEIVER"
+```
+
+This must independently establish actual USB changes and lifts, all matched
+UIKit samples, normalized geometry and direct-clock movement bounds for all
+six permitted one- or two-active-contact layouts. Do not test triples, which
+have not been qualified on XR2. A passing helper is not yet accepted game
+data. Start only a fresh, bounded native stock smoke with one retimed 5 ms
+plan, the normal display-witness qualification and touch anchors enabled.
+The collector creates both own-boot four-tap anchor plans at 5 ms. Export
+with **only fresh 5 ms receiver evidence**, the usual 5 ms/2% admission
+bounds and all native-frame and source-split checks. Retain the actual USB
+completion timestamps, not the authored sample grid: Model 1's output
+query spacing remains 2 ms. Require the normal smoke and clip admission
+before bulk fallback. A new 5 ms camera/game setup cannot retroactively
+qualify an existing 2 ms recording; preserve previous campaign IDs, raw
+files and receiver references separately rather than relabelling them.
+
+
+
 After capture, set `CAMPAIGN_OUT` to the original campaign directory, `CAMPAIGN_MANIFEST` to its input manifest and `EVIDENCE_ROOT` to the directory containing the four signed-helper receiver runs. Rebuild the timed labels from the first recording and register its episodes offline.
 
 ```bash
@@ -379,6 +607,41 @@ PYTHONPATH=src python scripts/ops/compact_timed_pico_plan.py --plan "$original_p
 ```
 
 Use the new plan path in a separate finite campaign row. The converter moves whole sequences on the 2 ms Pico report grid, keeps the 18 calibration sweeps and checks for disjoint nominal windows of 600, 300 and 120 frames. Physical admission still depends on the recorded clocks, frames and receipts.
+
+If strict physical timing holes prevent the first 600-frame smoke clip, an
+explicit asymmetric profile gives the first training interval 14.0 seconds
+and the second 7.9 seconds while retaining exactly the same 42-second total,
+18 calibration paths, five human-derived and five procedural sequences, and
+all within-sequence gestures. It tries a finite deterministic partition of
+complete chronological sequences, then requires the existing mixed-length
+nominal check. The ordinary symmetric compact profile remains the default.
+
+```bash
+PYTHONPATH=src:scripts/ops python scripts/ops/compact_timed_pico_plan.py \
+  --plan "$original_plan" --out "$asymmetric_plan" --profile compact-42s-asymmetric-smoke
+```
+
+Select the new path only for a new, unattempted campaign row. Never replace an
+attempted row's original plan or identity; if authorized to make a 5 ms plan,
+compact the original 2 ms plan first and use the separate retiming command
+above on the compact output. A larger nominal window is not a guarantee of
+physical admission and changes no timing, contact, frame or episode gate. An explicit continuous stock
+profile instead uses one 40.6-second training interval in the same 42-second
+capture. It omits the 18 old in-game optical calibration sweeps only because
+the stock exporter now independently proves the display clock and phone touch
+time from each recording’s own marker bookends, signed helper taps, board/phone
+exchanges and actual USB receipts. It requires that exact stock route and
+same-run touch anchors; legacy or missing evidence is refused.
+
+```bash
+PYTHONPATH=src:scripts/ops python scripts/ops/compact_timed_pico_plan.py \
+  --plan "$original_plan" --out "$continuous_plan" --profile compact-42s-continuous-stock-v1
+```
+
+The converter preserves every complete reviewed/procedural training sequence,
+all within-sequence timing and geometry, and the 50:50 mix. Retiming for the
+qualified 5 ms physical receiver is a separate explicit step. Use only new
+unattempted recording IDs; existing campaign receipts and labels stay intact.
 
 Run the ordinary `xr2_timed_paths.export_game_labels` command with the calibrated receiver folders. It rechecks the source and native marker fits and matches uniquely identifiable adjacent game frames. It reports each clock difference, observed frame rates and supported native spans. An observed disagreement above the timing limit rejects the recording. A missing packet or missed refresh removes the affected span. Packing repeats the calculations from each stock recording’s original files. The existing contact, timing and path limits still apply. Physical ReplayKit/native coexistence and admission on a complete 52-second XR2 stock run require measurement.
 
@@ -423,3 +686,45 @@ unchanged; this campaign indexes new clips and initializes from the existing MVP
 
 The epoch-46 loader remains Model 2's default. Never infer new rig/cloud authority
 from these commands; use the session's approved campaign budget and finite bounds.
+
+### Recursive Model 1 skateboard and park provenance
+
+`config/skateboards.json` contains the seven immutable XR2 equipment slots; the operator disabled slot 5 owing to
+a suspected iPhone 11–XR sync issue.
+New timed campaign rows use integer `skateboard` and canonical `park` names,
+plus a settled-view `park_reference`. The selector generates a fresh per-recording
+skateboard reference immediately after confirming the equipped slot, so natural
+wear does not require another catalogue entry.
+The campaign has a top-level `quotas` list in park order, then ascending slot,
+with entries `{ "park": "Skatepark: Inbound", "skateboard": 0, "clips": 9 }`.
+Plan enough distinct seeds within each quota block. Admission (rather than
+an attempted recording) advances the count. A completed block skips its unused
+plans. The first 50 have nine clips each for slots 0 and 1 and eight each for slots 2, 3, 4, and 6.
+The full campaign must explicitly supply its approved quotas.
+
+The fixed-coordinate selector uses the calibrated XR2 portrait layout
+in `config/xr2_fixed_selector.json`. The board route homes ME vertically,
+makes six rightward linear gestures to slot 00, then performs the recorded number of
+leftward linear gestures and taps the fixed SELECT position. The park route uses
+Show: All and ten downward linear gestures before its calibrated upward sequence.
+Neither route interprets screenshots. The profile is tied to the current
+menu order and viewport; do not assume it applies to another device.
+Before starting, manually verify the game, Show: All filter, selected
+skateboard and park, and ensure the list is within the calibrated range.
+Seed the exclusive state with `scripts/ops/fixed_scene_selector.py
+--profile ... --state ... --seed-park ... --seed-skateboard ...`.
+A known same-slot transition skips SELECT (which would open EDIT);
+interrupted input invalidates state. Re-seed after external manipulation.
+The bounded rig-local `scripts/ops/qualify_fixed_scene_selector.py` saves
+raw evidence for the 91 agreed directed cases and four combined checks.
+Only manually checked results count as passes; the earlier OCR selector's
+reports do not qualify the new routes. A partial park profile cannot
+authorize collection. The campaign accepts `--selector-profile`,
+`--selector-qualification`, `--selector-state`, and `--rig-owner`.
+Selection artifacts are bound to capture receipts and labels. Historical
+`deck` records retain their meaning. Skateboard metadata is not an input
+to the model.
+
+Menu qualification is distinct from gameplay/timing qualification. Collection
+stays paused until explicitly authorized; all existing recording and timing
+admission gates continue to apply.

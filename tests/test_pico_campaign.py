@@ -271,3 +271,18 @@ def test_crash_during_uuid_reconciliation(tmp_path, monkeypatch):
     assert final == dict(segments=1, start_failures=1, failed_sessions=0)
     assert recovered_state["interrupted"][batch.name]["uuid"] == uid
     assert calls.count("phone/wda/video/stop") == 1 and not any(url.endswith("/start") for url in calls)
+
+
+@pytest.mark.parametrize('returned',[1,0,None])
+def test_opt_in_hevc_request_keeps_exact_owned_uuid_even_on_mismatch(monkeypatch,returned):
+    uid='22222222-1111-4444-8888-000000000001';calls=[];events=[]
+    def request(url,payload=None):
+        calls.append((url,payload))
+        if payload is None:return {'value':None}
+        return {'value':{'uuid':uid,'codec':returned,'fps':60}}
+    monkeypatch.setattr(collector,'http',request)
+    result=collector.start_recording('',60,lambda kind,**kw:events.append(kind),'segment',native_codec='hevc')
+    assert calls==[('/wda/video',None),('/wda/video/start',{'fps':60,'codec':1})]
+    assert result['uuid']==uid and result['requested_native_codec']=='hevc'
+    assert bool(result.get('native_codec_mismatch')) is (returned!=1)
+    assert events==['start-intent','start-confirmed']

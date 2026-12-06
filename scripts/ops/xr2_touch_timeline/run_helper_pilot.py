@@ -79,20 +79,27 @@ def main():
             check_board(port,mode="paced",count=8,output=args.out/("clock-"+stage+".json"),
                         require_clock_progress=True)
         event("board-"+stage)
+    from trueskate_ai.control import pico_timed_path as timed
     plan=json.loads(args.plan.read_text())
+    report_step_us=timed.physical_step(plan)
+    if report_step_us != timed.STEP_US and not (args.qualification or args.phase_anchors):
+        raise ValueError("coarse cadence needs explicit helper qualification or anchors")
     if args.phase_anchors:
         from xr2_timed_paths.touch_anchors import build as anchors
         if args.qualification or args.path_mode!="timed" or not args.helper:
             raise ValueError("clock anchors require timed signed-helper playback without a recorder")
         expected_plan=anchors()
     elif args.qualification:
-        from xr2_timed_paths import contact_order, overlap_motion, reviewed_motion
+        from xr2_timed_paths import contact_order, overlap_motion, reviewed_motion, receiver_speed_tiers
         from xr2_timed_paths.schedule import qualification
         if args.path_mode != "timed" or not args.helper:
             raise ValueError("three-contact qualification requires the signed helper and timed mode")
         plans = {contact_order.PHASE: contact_order.build, reviewed_motion.PHASE: reviewed_motion.build}
         phase = plan.get("phase")
-        expected_plan = (overlap_motion.build(phase) if phase in (overlap_motion.PAIRS, overlap_motion.TRIPLES,
+        if phase in receiver_speed_tiers.PHASES and report_step_us!=receiver_speed_tiers.STEP:
+            raise ValueError('receiver speed tier requires explicit 5 ms physical cadence')
+        expected_plan = (receiver_speed_tiers.build(phase) if phase in receiver_speed_tiers.PHASES else
+                         overlap_motion.build(phase) if phase in (overlap_motion.PAIRS, overlap_motion.TRIPLES,
                                                                   overlap_motion.JOIN, overlap_motion.ZOOM)
                          else plans.get(phase, qualification)())
     elif args.path_mode:
@@ -102,6 +109,8 @@ def main():
         expected_plan = build_comparison(plan["phase_pair"])
     else:
         expected_plan = build()
+    if report_step_us != timed.STEP_US:
+        expected_plan = timed.retime_plan(expected_plan, report_step_us)
     if plan != expected_plan:
         raise ValueError("plan differs from the approved isolated helper schedule")
     knots=tuple(Knot(r[0],tuple(r[1:])) for r in plan.get("scheduled_knots", []))
@@ -245,7 +254,7 @@ def main():
                 try:
                     event("playback-start")
                     if args.path_mode == "timed":
-                        program = dict(timed_gestures=plan["gestures"], timed_duration_ms=plan["seconds"] * 1000)
+                        program = dict(timed_gestures=plan["gestures"], timed_duration_ms=plan["seconds"] * 1000, report_step_us=report_step_us)
                         if args.qualification or args.phase_anchors:
                             program["board_phase_us"] = plan["board_phase_us"]
                     else:

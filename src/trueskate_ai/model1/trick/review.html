@@ -413,7 +413,7 @@ function renderPanel(){
  const n=s.strokes.length;
  $('chips').replaceChildren(...[s.run_kind==='kickflip_shaped'?'Kickflip-shaped':s.run_kind==='mixed'?'Mixed':s.run_kind,
   `${n} gesture${n===1?'':'s'}`,s.board_overlap?'Board fingers overlap':null,s.spin?'Spin':null,
-  s.park,s.deck&&s.deck!=='unidentified'?s.deck:null,s.device,s.quality_status].filter(Boolean).map(text=>{const c=document.createElement('span');c.className='chip';c.textContent=text;return c}));
+  s.park,s.skateboard_description,s.deck&&s.deck!=='unidentified'?s.deck:null,s.device,s.quality_status].filter(Boolean).map(text=>{const c=document.createElement('span');c.className='chip';c.textContent=text;return c}));
  $('touches').replaceChildren(...s.strokes.map((st,k)=>{
   const b=document.createElement('button');b.className='touch';
   const name=document.createElement('span');const dot=document.createElement('span');dot.className='dot';

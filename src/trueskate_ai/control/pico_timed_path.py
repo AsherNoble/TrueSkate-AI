@@ -1,7 +1,9 @@
-"""Compile authored touch paths for the Pico's board-global 2 ms report clock."""
+"""Compile authored touch paths for an explicit Pico physical report grid."""
 from bisect import bisect_left
 from dataclasses import dataclass
 import math
+import hashlib
+import json
 
 from trueskate_ai.control import pico_protocol as wire
 from trueskate_ai.control.live_touch import SPIN_POINT
@@ -10,13 +12,80 @@ from trueskate_ai.model2.execution_trace import receiver_slot_us
 
 VERSION = 'timed-vertices-midpoint-nearest-v2'
 STEP_US = 2000
+VERSION_5MS = 'timed-vertices-midpoint-nearest-v3-5000us'
+PHYSICAL_VERSIONS = {STEP_US: VERSION, 5000: VERSION_5MS}
 FIRST, LAST = 4, 8
 RESET_POINT = (5000, 692)
 SPIN_HID = tuple(round(value * 10000) for value in SPIN_POINT)
 
 
-def _nearest_slot(t):
-    return ((t + STEP_US // 2) // STEP_US) * STEP_US
+def trajectory_version(report_step_us):
+    if type(report_step_us) is not int or report_step_us not in PHYSICAL_VERSIONS:
+        raise ValueError('unsupported physical report cadence')
+    return PHYSICAL_VERSIONS[report_step_us]
+
+
+def physical_step(metadata, *, require_version=False):
+    """Old 2 ms evidence is compatible; coarse evidence must explicitly bind both fields."""
+    step = metadata.get('report_step_us', STEP_US)
+    version = trajectory_version(step)
+    if (require_version or step != STEP_US or 'trajectory_version' in metadata) and metadata.get('trajectory_version') != version:
+        raise ValueError('physical report cadence and trajectory version disagree')
+    return step
+
+
+def retime_plan(plan, report_step_us):
+    """Bind the unchanged authored source to another explicit physical renderer."""
+    if physical_step(plan) != STEP_US:
+        raise ValueError('only original 2 ms plans may be retimed')
+    version = trajectory_version(report_step_us)
+    if report_step_us == STEP_US:
+        return plan
+    phase = plan['board_phase_us']
+    if type(phase) is not int or not 0 <= phase < STEP_US:
+        raise ValueError('retiming requires the original explicit calibrated board phase')
+    duration_ms = plan.get('duration_ms', 1000 * plan.get('seconds', 0))
+    if duration_ms <= 0:
+        raise ValueError('missing plan duration')
+    origin = 1_000_000 + phase
+    path = compile_path(plan['gestures'], origin, allow_reset=plan.get('reset', False),
+                        report_step_us=report_step_us)
+    path.preflight(origin, math.ceil(duration_ms * .06) + 7)
+    digest = hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    result = dict(plan, trajectory_version=version, report_step_us=report_step_us,
+                  source_trajectory_version=VERSION, source_report_step_us=STEP_US,
+                  source_plan_sha256=digest)
+    if 'preflight' in plan:
+        result['preflight'] = dict(plan['preflight'], receipt_step_us=report_step_us)
+    return result
+
+
+def verify_retimed_source(plan):
+    """Check that the new profile's geometry/provenance is bound to its source."""
+    step = physical_step(plan)
+    if step == STEP_US:
+        return
+    if plan.get('source_trajectory_version') != VERSION or plan.get('source_report_step_us') != STEP_US:
+        raise ValueError('fallback plan is not bound to a 2 ms source')
+    original = {key: value for key, value in plan.items() if key not in
+                ('trajectory_version', 'report_step_us', 'source_trajectory_version',
+                 'source_report_step_us', 'source_plan_sha256')}
+    if 'preflight' in original:
+        original['preflight'] = dict(original['preflight'], receipt_step_us=STEP_US)
+    # Historical helper plans omit the explicit default profile;
+    # later training manifests include the trajectory version.
+    for profile in ({}, {'trajectory_version':VERSION},
+                    {'trajectory_version':VERSION, 'report_step_us':STEP_US},
+                    {'report_step_us':STEP_US}):
+        candidate = dict(original, **profile)
+        digest = hashlib.sha256(json.dumps(candidate, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        if digest == plan.get('source_plan_sha256'):
+            return
+    raise ValueError('fallback manifest differs from its original source')
+
+
+def _nearest_slot(t, report_step_us=STEP_US):
+    return ((t + report_step_us // 2) // report_step_us) * report_step_us
 
 
 def _hid(value):
@@ -73,6 +142,7 @@ class Segment:
     end_slot: int
     start_xy: tuple[int, int]
     end_xy: tuple[int, int]
+    report_step_us: int = STEP_US
 
     def relative_to(self, start):
         return wire.TimedSegment(self.flags, self.t0 - start, self.t1 - start,
@@ -83,7 +153,7 @@ class Segment:
             return self.start_xy
         if slot == self.end_slot:
             return self.end_xy
-        elapsed = slot + STEP_US // 2 - self.t0
+        elapsed = slot + self.report_step_us // 2 - self.t0
         duration = self.t1 - self.t0
 
         def axis(start, end):
@@ -101,6 +171,7 @@ class TimedPath:
     end_slots: tuple[tuple[int, ...], ...]
     first_slot_us: int
     lift_slot_us: int
+    report_step_us: int = STEP_US
 
     def _intersecting(self, first, end):
         for spans, ends in zip(self.segments, self.end_slots):
@@ -111,7 +182,7 @@ class TimedPath:
 
     def window(self, first_slot_us, end_slot_us):
         """Sparse original segments for a half-open board-grid window."""
-        if first_slot_us % STEP_US or end_slot_us % STEP_US or end_slot_us <= first_slot_us:
+        if first_slot_us % self.report_step_us or end_slot_us % self.report_step_us or end_slot_us <= first_slot_us:
             raise ValueError('expected a positive, board-aligned window')
         segments = tuple(s.relative_to(first_slot_us)
                          for s in self._intersecting(first_slot_us, end_slot_us))
@@ -120,10 +191,10 @@ class TimedPath:
         return segments
 
     def state_at(self, slot_us):
-        if type(slot_us) is not int or slot_us % STEP_US:
-            raise ValueError('expected an integer 2 ms board slot')
+        if type(slot_us) is not int or slot_us % self.report_step_us:
+            raise ValueError('expected a physical board-grid slot')
         mask, coords = 0, [0] * 6
-        for s in self._intersecting(slot_us, slot_us + STEP_US):
+        for s in self._intersecting(slot_us, slot_us + self.report_step_us):
             finger = s.flags & 3
             mask |= 1 << finger
             coords[2 * finger:2 * finger + 2] = s.xy_at(slot_us)
@@ -131,9 +202,9 @@ class TimedPath:
 
     def packet_window(self, board_origin_us, start_tick):
         """Preserve at least four ticks of coverage for a roughly two-tick refresh."""
-        start = receiver_slot_us(board_origin_us, start_tick)
+        start = receiver_slot_us(board_origin_us, start_tick, quantum_us=self.report_step_us)
         for span in range(wire.MAX_SPAN_TICKS, 3, -1):
-            end = receiver_slot_us(board_origin_us, start_tick + span)
+            end = receiver_slot_us(board_origin_us, start_tick + span, quantum_us=self.report_step_us)
             segments = list(self._intersecting(start, end))
             if len(segments) <= wire.MAX_SEGMENTS:
                 return span, tuple(s.relative_to(start) for s in segments)
@@ -142,41 +213,44 @@ class TimedPath:
     def preflight(self, board_origin_us, duration_ticks):
         """Check every possible reservation phase before granting motion authority."""
         for tick in range(duration_ticks):
-            start = receiver_slot_us(board_origin_us, tick)
-            end = receiver_slot_us(board_origin_us, tick + 4)
+            start = receiver_slot_us(board_origin_us, tick, quantum_us=self.report_step_us)
+            end = receiver_slot_us(board_origin_us, tick + 4, quantum_us=self.report_step_us)
             if sum(1 for _ in self._intersecting(start, end)) > wire.MAX_SEGMENTS:
                 raise ValueError('source density exceeds nine segments in a four-tick window')
 
 
-def bind_gestures(gestures, origin_board_us):
+def bind_gestures(gestures, origin_board_us, *, report_step_us=STEP_US):
+    trajectory_version(report_step_us)
     if type(origin_board_us) is not int or origin_board_us < 0:
         raise ValueError('integer monotonic board-clock origin required')
     groups = [[], [], []]
     intervals = []
     for g in sorted(gestures, key=lambda item: item.times[0]):
         times = [origin_board_us + t for t in g.times]
-        down, up = _nearest_slot(times[0]), _nearest_slot(times[-1])
-        pins = [t // STEP_US * STEP_US for t in times]
-        pins[0], pins[-1] = down, up - STEP_US
-        single_tap = len(pins) == 2 and up - down == STEP_US and g.xy[0] == g.xy[1]
+        down, up = _nearest_slot(times[0], report_step_us), _nearest_slot(times[-1], report_step_us)
+        pins = [t // report_step_us * report_step_us for t in times]
+        pins[0], pins[-1] = down, up - report_step_us
+        single_tap = len(pins) == 2 and up - down == report_step_us and g.xy[0] == g.xy[1]
         if not single_tap and any(a >= b for a, b in zip(pins, pins[1:])):
-            raise ValueError('vertices collide on the 2 ms report grid')
+            raise ValueError('vertices collide on the physical report grid')
         spans = groups[g.finger]
-        if spans and down <= spans[-1].end_slot + STEP_US:
+        if spans and down <= spans[-1].end_slot + report_step_us:
             raise ValueError('same finger needs a separate lift report between gestures')
         for i in range(len(times) - 1):
             flags = g.finger | (FIRST if i == 0 else 0) | (LAST if i == len(times) - 2 else 0)
             spans.append(Segment(flags, times[i], times[i+1], pins[i], pins[i+1],
-                                 g.xy[i], g.xy[i+1]))
+                                 g.xy[i], g.xy[i+1], report_step_us))
         if any(other_end > down and (g.reset or other_reset)
                for _, other_end, other_reset in intervals):
             raise ValueError('reset must be a solitary contact')
         intervals.append((down, up, g.reset))
     return TimedPath(tuple(gestures), tuple(map(tuple, groups)),
                      tuple(tuple(s.end_slot for s in spans) for spans in groups),
-                     min((a for a, _, _ in intervals), default=_nearest_slot(origin_board_us)),
-                     max((b for _, b, _ in intervals), default=_nearest_slot(origin_board_us)))
+                     min((a for a, _, _ in intervals), default=_nearest_slot(origin_board_us, report_step_us)),
+                     max((b for _, b, _ in intervals), default=_nearest_slot(origin_board_us, report_step_us)),
+                     report_step_us)
 
 
-def compile_path(gestures, origin_board_us, *, allow_reset=False):
-    return bind_gestures(prepare_gestures(gestures, allow_reset=allow_reset), origin_board_us)
+def compile_path(gestures, origin_board_us, *, allow_reset=False, report_step_us=STEP_US):
+    return bind_gestures(prepare_gestures(gestures, allow_reset=allow_reset), origin_board_us,
+                         report_step_us=report_step_us)
