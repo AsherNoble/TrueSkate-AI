@@ -38,8 +38,8 @@ def test_screen_rejects_clips_without_two_anchor_calibration():
 
 
 def test_cohort_manifest_records_screen_and_exclusions(tmp_path):
-    from tests.test_model1_scaling_protocol import _linear_sample
-    from trueskate_ai.model1.scaling import build_linear_cohort_manifest
+    from tests.test_idm_scaling_protocol import _linear_sample
+    from trueskate_ai.idm.scaling import build_linear_cohort_manifest
 
     root = tmp_path / "corpus"
     samples = [_linear_sample(root, i, device="iPhone_XR", park="SLS 2015 Los Angeles") for i in range(4)]
@@ -132,8 +132,8 @@ def test_count_passing_corpus_screen_v1_reads_segment_manifests(tmp_path):
 def test_cohort_manifest_applies_frozen_corpus_screen(tmp_path):
     import pytest
 
-    from tests.test_model1_scaling_protocol import _linear_sample
-    from trueskate_ai.model1.scaling import build_linear_cohort_manifest
+    from tests.test_idm_scaling_protocol import _linear_sample
+    from trueskate_ai.idm.scaling import build_linear_cohort_manifest
 
     root = tmp_path / "corpus"
     for i, (rate, start_latency) in enumerate(((1.0002, 0.14), (1.0002, 0.02), (1.0012, 0.14), (1.0, 0.15))):

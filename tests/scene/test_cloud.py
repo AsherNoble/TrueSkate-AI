@@ -4,7 +4,7 @@ import pytest
 
 
 def module():
-    path=Path(__file__).resolve().parents[2]/'scripts/model2/train_scene_modal.py'
+    path=Path(__file__).resolve().parents[2]/'scripts/policy/train_scene_modal.py'
     spec=importlib.util.spec_from_file_location('scene_cloud',path)
     result=importlib.util.module_from_spec(spec);spec.loader.exec_module(result)
     return result

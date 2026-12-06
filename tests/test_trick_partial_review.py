@@ -1,5 +1,5 @@
 import pytest
-from trueskate_ai.model1.trick import review
+from trueskate_ai.idm.trick import review
 
 
 def test_partial_export_preserves_unreviewed_status_and_strict_import(tmp_path, monkeypatch):

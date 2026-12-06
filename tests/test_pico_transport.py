@@ -9,7 +9,7 @@ import pytest
 from trueskate_ai.control import pico_link_protocol as link
 from trueskate_ai.control import pico_protocol as motion
 from trueskate_ai.control.pico_transport import ClockBounds, HostSession
-from trueskate_ai.model2.execution_trace import Completion, Fault, Submission
+from trueskate_ai.policy.execution_trace import Completion, Fault, Submission
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -352,7 +352,7 @@ def test_bench_driver_against_native_runtime_with_partial_writes(runtime,monkeyp
 
 def test_device_late_keeps_pending_status_and_release_receipts(runtime):
     """Actual Runtime wire: Late precedes an in-flight reply and eventual lift."""
-    from trueskate_ai.model2.execution_trace import Calibration
+    from trueskate_ai.policy.execution_trace import Calibration
     plan=motion.Command(motion.Type.REPLACE,12345,1,source_us=1_004_000,start_tick=6,
         expected_revision=1,knots=(motion.Knot(1,(3000,5000,0,0,0,0)),
                                  motion.Knot(0,(0,0,0,0,0,0))))

@@ -2,7 +2,7 @@ from dataclasses import asdict
 
 import torch
 
-from trueskate_ai.model2.scene.policy import (
+from trueskate_ai.policy.scene.policy import (
     Config,
     Policy,
     decode_candidate,
@@ -11,7 +11,7 @@ from trueskate_ai.model2.scene.policy import (
     load_checkpoint,
     save_checkpoint,
 )
-from trueskate_ai.model2.scene.sequence import Gesture, Sequence, compile_sequence
+from trueskate_ai.policy.scene.sequence import Gesture, Sequence, compile_sequence
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
 
 

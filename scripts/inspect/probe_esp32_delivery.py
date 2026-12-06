@@ -212,8 +212,8 @@ def main():
     sys.path.insert(0, str(args.source_root/'src'))
     from trueskate_ai.control.live_touch import LiveTouch
     from trueskate_ai.data.usable_region import path_is_usable
-    from trueskate_ai.model2.live_capture import CaptureReader
-    from trueskate_ai.model2.live_guard import gameplay_visible
+    from trueskate_ai.policy.live_capture import CaptureReader
+    from trueskate_ai.policy.live_guard import gameplay_visible
 
     gesture = json.loads(args.gesture.read_text())
     if not path_is_usable(gesture['points']):

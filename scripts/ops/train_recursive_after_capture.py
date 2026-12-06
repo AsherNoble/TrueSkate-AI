@@ -21,10 +21,10 @@ import time
 from tempfile import TemporaryDirectory
 
 from trueskate_ai.collection.skateboards import PARKS, SLOTS, quotas
-from trueskate_ai.model1.timed_dataset import file_hash
+from trueskate_ai.idm.timed_dataset import file_hash
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL = ROOT/'scripts/model1'
+MODEL = ROOT/'scripts/idm'
 OPS = ROOT/'scripts/ops'
 sys.path.insert(0, str(MODEL))
 from train_trick_modal import hourly_usd, OVERHEAD_USD, save_atomic, MODELS_VOLUME, TIMED_RUNS

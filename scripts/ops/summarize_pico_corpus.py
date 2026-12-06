@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import numpy as np
-from trueskate_ai.model1 import pico_clips as pc
+from trueskate_ai.idm import pico_clips as pc
 from trueskate_ai.collection.pico_trajectory import reconstruct
 
 

@@ -6,8 +6,8 @@ import subprocess
 import time
 import urllib.request
 
-from trueskate_ai.model1.trick import live
-from trueskate_ai.model1.trick.ownership import device_resource
+from trueskate_ai.idm.trick import live
+from trueskate_ai.idm.trick.ownership import device_resource
 from .diagnostic import requests, analyze
 from .native_analysis import read_batches
 

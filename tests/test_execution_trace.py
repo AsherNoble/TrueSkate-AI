@@ -2,7 +2,7 @@ from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
-from trueskate_ai.model2.execution_trace import (
+from trueskate_ai.policy.execution_trace import (
     Calibration, Completion, Fault, NoSubmission, NEUTRAL, Observation, ObservationTrace,
     ReceiptLedger, Submission, decision_trace,
 )

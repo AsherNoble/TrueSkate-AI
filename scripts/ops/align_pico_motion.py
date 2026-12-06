@@ -11,7 +11,7 @@ from trueskate_ai.collection import pico_labels as pl
 from trueskate_ai.collection import pico_motion_alignment as ma
 from trueskate_ai.collection import pico_timing as timing
 from trueskate_ai.collection.pico_trajectory import reconstruct, VERSION, SAMPLER, METHOD
-from trueskate_ai.model1.curved.capture import file_sha256
+from trueskate_ai.idm.curved.capture import file_sha256
 
 
 def align(segment, out, drift, independent_edges=None):
@@ -158,7 +158,7 @@ def _align(segment, out, drift, independent_edges=None):
             target_version='complete-source-v1', decoder_version='pico-path-v1',
             trajectory_version=VERSION, sampler_version=SAMPLER, alignment_method=METHOD,
             source_identity=file_sha256(segment), source_video_identity=file_sha256(video))
-        from trueskate_ai.model1.pico_clips import read_labels
+        from trueskate_ai.idm.pico_clips import read_labels
         read_labels(out/'labels.npz')
     (out/'alignment.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps({k:v for k,v in report.items() if k!='observations'}),flush=True)

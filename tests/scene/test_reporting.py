@@ -1,5 +1,5 @@
-from trueskate_ai.model2.scene.data import write_json
-from trueskate_ai.model2.scene.reporting import summarize
+from trueskate_ai.policy.scene.data import write_json
+from trueskate_ai.policy.scene.reporting import summarize
 
 
 _MISSING = object()

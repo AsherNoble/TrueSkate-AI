@@ -1,7 +1,7 @@
 import pytest
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
-from trueskate_ai.model2.scene.sequence import Gesture, Sequence, direct_payload, compile_sequence
-from trueskate_ai.model2.scene.execution import execute
+from trueskate_ai.policy.scene.sequence import Gesture, Sequence, direct_payload, compile_sequence
+from trueskate_ai.policy.scene.execution import execute
 
 
 def path(points=((.5, .5), (.5, .5), (.6, .6)), times=(0, 70, 170)):
@@ -38,7 +38,7 @@ def test_accept_left_edge_and_bottom_strip(points):
     direct_payload(path(points, (0, 100)))
 
 
-def test_general_capacity_and_duration_not_model1_training_limits():
+def test_general_capacity_and_duration_not_idm_training_limits():
     p = path(tuple((.4+i*.01, .6) for i in range(15)), tuple(i*100 for i in range(15)))
     assert len(direct_payload(p)["gestures"][0]["waypoints"]) == 15
     with pytest.raises(ValueError):

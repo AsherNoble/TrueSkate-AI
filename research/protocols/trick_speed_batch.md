@@ -1,7 +1,7 @@
-# Trick-speed batch: curved Model 1 data at real trick speeds
+# Trick-speed batch: curved IDM data at real trick speeds
 
 Approved by the operator on 2026-10-15 (explore mode). Experiment ID
-`TRICK-SPEED-20261015`. Code: `src/trueskate_ai/model1/trick/`; command line:
+`TRICK-SPEED-20261015`. Code: `src/trueskate_ai/idm/trick/`; command line:
 `scripts/collection/trick_speed_batch.py`. Terms follow
 [GESTURES.md](../../GESTURES.md#terminology); the saved files still use the
 schema's older key names (`strokes`, `runs`).
@@ -9,7 +9,7 @@ schema's older key names (`strokes`, `runs`).
 ## Question and link
 
 Can WDA record clean, correctly labelled gestures at the operator's real trick
-speeds in Workshop, so a curved Model 1 can learn to read the filmed kickflip?
+speeds in Workshop, so a curved IDM can learn to read the filmed kickflip?
 This addresses the speed gap (SYSTEM_MAP blocker 1) and feeds step 4, the rough
 curved MVP.
 

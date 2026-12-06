@@ -5,10 +5,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from trueskate_ai.model1.curved.capture import file_sha256
+from trueskate_ai.idm.curved.capture import file_sha256
 
 spec = importlib.util.spec_from_file_location('pico_realign_review',
-    Path(__file__).resolve().parents[1]/'scripts/model1/pico_realign_review.py')
+    Path(__file__).resolve().parents[1]/'scripts/idm/pico_realign_review.py')
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
@@ -58,7 +58,7 @@ def test_rebuild_refuses_mismatch_before_creating_output(tmp_path,problem):
 
 def test_region_review_uses_complete_paths_and_refuses_unsupported_frames(tmp_path):
     from test_pico_corrected_pipeline import write_bundle
-    from trueskate_ai.model1 import pico_clips as pc
+    from trueskate_ai.idm import pico_clips as pc
     from trueskate_ai.collection import pico_timing as timing
     source,alignment=fixture(tmp_path)
     bundle=write_bundle(tmp_path/'bundle')

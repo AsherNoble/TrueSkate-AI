@@ -1,7 +1,7 @@
 # Pico UART streaming candidate
 
 **Not ready for phone playback.** The successful replay source and production
-Model2 player are preserved. The operator approved the UART/TinyUSB implementation
+policy player are preserved. The operator approved the UART/TinyUSB implementation
 and a bounded all-UP Mac-host bench after the offline block.
 
 The prototype separates observation identity, policy ticks, future admission,
@@ -13,9 +13,9 @@ current160ms live compensation by changing a constant.
   reports, cancellation and explicit last-coordinate lifts; injected USB backend.
 - `receiver.h`: packet→queue binding with bounded byte service, one-credit
   admission, session/revision checks and explicit source-clock wrap handling.
-- `model2/execution_trace.py`: immutable source/decision metadata and receipt
+- `policy/execution_trace.py`: immutable source/decision metadata and receipt
   history, with callback age and receipt knowledge cutoffs (not phone image age).
-- `model2/pico_adapter.py`: offline plan validation and explicit2ms quantization.
+- `policy/pico_adapter.py`: offline plan validation and explicit2ms quantization.
 - `link_protocol.h` / `control/pico_link_protocol.py`: challenge/clock/ARM and events.
 - `runtime.h` / `control/pico_transport.py`: session gate and causal receipt consumer.
 - `usb_backend.h` / `pico_stream.ino`: single-core UART/TinyUSB adapter and XR guard.
@@ -98,7 +98,7 @@ checks. Version 2 timed commands and legacy motion are rejected by this build;
 version 3 commands are rejected by the default 2 ms image. Select fallback
 only explicitly via a newly retimed manifest, never by changing a capture
 threshold. The helper qualification and same-boot touch anchors must use the
-same 5 ms renderer. Model 1 still queries every 2 ms from the actual completed
+same 5 ms renderer. IDM still queries every 2 ms from the actual completed
 report timestamps; it does not invent unexecuted positions.
 
 Delivery keeps 2 ms minimum spacing from an actual submission. A bounded
@@ -149,7 +149,7 @@ The unchanged successful replay sketch is retained as an offline reference from
 commit48f2a9bfea1dff7d8b2716a8e937a6a094525bb8. All1,342 reports (0–2,682,000us)
 match payload, reportID and submission time, including6 presses and6 last-position
 lifts. This covers its gesture routine, not physical USB timing or reset-button use.
-49 existing capture, touch-safety and Model2 checks also pass.
+49 existing capture, touch-safety and policy checks also pass.
 
 Combined checks exercise packet fragmentation/budget, CRC/oversize faults, stale
 sessions/revisions, divergent retries, source expiry, credit violation, busy USB,
@@ -189,7 +189,7 @@ ACK flags: bit0 rejected/error status, bit1 disarmed, bit2 in flight, bit3 lift 
 
 Still required: physical2Mbaud reliability and sustained receipt/service checks,
 route-specific video/effect calibration, clock-drift allowance and controlled phone
-coexistence. Model2 live integration remains held. See the adapter experiment
+coexistence. The policy live integration remains held. See the adapter experiment
 record for actual bench results; builds/offline tests alone are not hardware proof.
 
 Actual Mac-host bench: backups and both uploads verified; wiring is bidirectional.

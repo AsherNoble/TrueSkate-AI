@@ -1,7 +1,7 @@
 import numpy as np
 
-from trueskate_ai.model1.timed_metrics import ContactBreakdown, layouts, overlap_identity
-from trueskate_ai.model1.timed_training import score_episode
+from trueskate_ai.idm.timed_metrics import ContactBreakdown, layouts, overlap_identity
+from trueskate_ai.idm.timed_training import score_episode
 
 
 def contact(k, positions, up=20_000):

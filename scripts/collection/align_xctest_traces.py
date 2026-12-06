@@ -796,7 +796,7 @@ def align_segment(manifest_path: Path, *, pre_s: float, window_s: float, fps: in
             print(f"[align] {manifest_path.name}: could not probe source frame PTS — preserving MOV")
             return 0
         for ev in gestures:
-            # Dedicated controls calibrate the timeline and never become Model 1
+            # Dedicated controls calibrate the timeline and never become IDM
             # examples. Their labels remain in the raw manifest for auditing.
             if ev.get("calibration_control"):
                 continue

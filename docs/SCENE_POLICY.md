@@ -14,12 +14,12 @@ behaviors across clips. Include failures. Keep the touch trail visible. One clip
 attempt is the intended unit: retain about a second before the first gesture of any
 kind, all preparation pushes, the whole attempt and landing/failure context.
 You do not need to supply IDs. Intake assigns each clip an ID and uses it as the
-split group. Model 2 sees six frames over the 167 ms before the first gesture, so
+split group. The policy sees six frames over the 167 ms before the first gesture, so
 the board's starting position and visible momentum are part of the scene it learns
-to respond to. This clip-level split tests behavior across new attempts. A second of lead-in is a useful buffer, not a hard requirement; Model 2 needs
+to respond to. This clip-level split tests behavior across new attempts. A second of lead-in is a useful buffer, not a hard requirement; the policy needs
 about 200 ms of real frames before the first touch. Prefer at least two seconds
-total; shorter clips repeat their last frame only for Model 1 inference context,
-with explicit review flags. Padding never becomes a real timestamp or Model 2 input.
+total; shorter clips repeat their last frame only for IDM inference context,
+with explicit review flags. Padding never becomes a real timestamp or a policy input.
 `single_attempt: true` keeps all predicted gestures in a clip together, without
 automatic idle-gap grouping.
 
@@ -53,9 +53,9 @@ absolute `src` path. Commands below abbreviate that interpreter as `python`; all
 input/output paths should be absolute and bulk output belongs in the evidence folder.
 
 ```sh
-python scripts/model2/scene_policy.py label --recordings /absolute/evidence/recordings.json \
+python scripts/policy/scene_policy.py label --recordings /absolute/evidence/recordings.json \
   --checkpoint /absolute/evidence/epoch-046.pt --out /absolute/evidence/labels --device cpu
-python scripts/model2/scene_policy.py review --raw /absolute/evidence/labels/raw.json --open-browser
+python scripts/policy/scene_policy.py review --raw /absolute/evidence/labels/raw.json --open-browser
 ```
 
 Run `review` as a background job. It prepares full-size H.264 playback copies in `review-videos/` beside the labels, with a versioned `review-video-cache.json`. Every frame count and timestamp is checked against the original. Unchanged copies are reused; paused frame stepping and training still read the originals. It serves native frames in Chrome, timed overlays,
@@ -70,7 +70,7 @@ The labeller joins all raw signals from 120-frame windows, stride 60, before dec
 The furthest-from-edge window wins each frame; ties favour the earlier window. A
 final partial window is padded only for network context; padded frames are never
 emitted. Contact-run boundaries and >1 s idle-gap episode boundaries are review
-proposals. There is no four-gesture episode ceiling. Durations outside Model 1's
+proposals. There is no four-gesture episode ceiling. Durations outside IDM's
 50–600 ms support and inadequate four-segment fits remain flagged, never shortened.
 No detected touches produces an explicit unsupported review item, not a vanished clip.
 Flags remain in coverage. A checked usable verdict admits an unchanged raw prediction
@@ -79,11 +79,11 @@ only if the sequence, path safety and causal observation checks also pass.
 ## Datasets, training and diagnostics
 
 ```sh
-python scripts/model2/scene_policy.py build --raw /absolute/evidence/labels/raw.json \
+python scripts/policy/scene_policy.py build --raw /absolute/evidence/labels/raw.json \
   --review /absolute/evidence/labels/review-TIMESTAMP.json --view raw --out /absolute/evidence/raw-data
-python scripts/model2/scene_policy.py build --raw /absolute/evidence/labels/raw.json \
+python scripts/policy/scene_policy.py build --raw /absolute/evidence/labels/raw.json \
   --review /absolute/evidence/labels/review-TIMESTAMP.json --view assisted --out /absolute/evidence/assisted-data
-python scripts/model2/scene_policy.py train --dataset /absolute/evidence/raw-data/dataset.json \
+python scripts/policy/scene_policy.py train --dataset /absolute/evidence/raw-data/dataset.json \
   --out /absolute/evidence/raw-training --small --epochs 100 --max-seconds 1800
 ```
 
@@ -114,14 +114,14 @@ root for raw and justified corrected-label runs; the wrapper reserves their comb
 worst-case compute allowance plus $0.50/run against US$10, before launching anything:
 
 ```sh
-python scripts/model2/train_scene_modal.py --dataset /absolute/evidence/raw-data/dataset.json \
+python scripts/policy/train_scene_modal.py --dataset /absolute/evidence/raw-data/dataset.json \
   --sprint-root /absolute/evidence/SCENE-POLICY-20261017 --run raw-v2 --small --max-seconds 600
 ```
 
 One L4, four CPUs, 16 GiB, no retries, a hard function timeout, and checkpoint commits
 each epoch. Reservations remain consumed on failure. Cloud storage/image overhead is
 an estimate, not a provider billing cap; check billing before the next run. The first approved raw-label run and reservation are recorded in
-`research/evidence/SCENE-POLICY-20261017/training-summary.json`. Existing Model 1 test splits are never read.
+`research/evidence/SCENE-POLICY-20261017/training-summary.json`. Existing IDM test splits are never read.
 
 ## One manually armed attempt on XR1
 
@@ -132,10 +132,10 @@ The default Appium port is 4723 and must expose session discovery. Use
 this changes neither XR1 identity nor WDA/MJPEG ports:
 
 ```sh
-python scripts/model2/scene_policy.py run --checkpoint /absolute/evidence/best.pt \
+python scripts/policy/scene_policy.py run --checkpoint /absolute/evidence/best.pt \
   --root /absolute/evidence/SCENE-POLICY-20261017/attempts --env-file /absolute/runtime/.env \
   --arm-note 'Manually reset and ready in Workshop' --settings-note 'Current trail/camera settings'
-python scripts/model2/scene_policy.py verify-attempt --attempt /absolute/evidence/SCENE-POLICY-20261017/attempts/learned-01
+python scripts/policy/scene_policy.py verify-attempt --attempt /absolute/evidence/SCENE-POLICY-20261017/attempts/learned-01
 ```
 
 For label replay, replace `--checkpoint` with `--replay FILE`; the JSON contains
@@ -191,7 +191,7 @@ initial multi-trick milestone; heads, losses and trajectories do not.
 
 Reports separate `replay`, `learned`, and legacy `unknown` stages within each label
 provenance. Replay landings test label/executor transfer; only reviewed learned-stage
-landings count toward the Model 2 full-chain milestone. Missing stage is never
+landings count toward the policy's full-chain milestone. Missing stage is never
 assumed to mean learned.
 
 ## Repeating player refinement (v3, 2026-10-18)
@@ -203,16 +203,16 @@ tricks, pushes and pauses. The new policy is built but not yet trained.
 Use a new evidence root for this pass; leave the original sprint ledger/artifacts intact:
 
 ```sh
-python scripts/model2/scene_policy.py import-clips --folder /absolute/new-clips --out /absolute/evidence/SCENE-PLAYER-20261018/intake --previous-recordings /absolute/old-labels/recordings.json
-python scripts/model2/scene_policy.py label --recordings /absolute/evidence/SCENE-PLAYER-20261018/intake/recordings.json --previous-labels /absolute/old-labels/raw.json --checkpoint /absolute/epoch-046.pt --out /absolute/evidence/SCENE-PLAYER-20261018/labels
-python scripts/model2/scene_policy.py review --raw /absolute/evidence/SCENE-PLAYER-20261018/labels/raw.json --sidecar /absolute/old-labels/review.json
-python scripts/model2/scene_policy.py build --raw /absolute/evidence/SCENE-PLAYER-20261018/labels/raw.json --review /absolute/new-review.json --out /absolute/session-data --session-data
-python scripts/model2/train_scene_modal.py --dataset /absolute/session-data/dataset.json --sprint-root /absolute/evidence/SCENE-PLAYER-20261018/cloud --run scaled-01 --small --max-seconds 1800
+python scripts/policy/scene_policy.py import-clips --folder /absolute/new-clips --out /absolute/evidence/SCENE-PLAYER-20261018/intake --previous-recordings /absolute/old-labels/recordings.json
+python scripts/policy/scene_policy.py label --recordings /absolute/evidence/SCENE-PLAYER-20261018/intake/recordings.json --previous-labels /absolute/old-labels/raw.json --checkpoint /absolute/epoch-046.pt --out /absolute/evidence/SCENE-PLAYER-20261018/labels
+python scripts/policy/scene_policy.py review --raw /absolute/evidence/SCENE-PLAYER-20261018/labels/raw.json --sidecar /absolute/old-labels/review.json
+python scripts/policy/scene_policy.py build --raw /absolute/evidence/SCENE-PLAYER-20261018/labels/raw.json --review /absolute/new-review.json --out /absolute/session-data --session-data
+python scripts/policy/train_scene_modal.py --dataset /absolute/session-data/dataset.json --sprint-root /absolute/evidence/SCENE-PLAYER-20261018/cloud --run scaled-01 --small --max-seconds 1800
 ```
 
 Import skips exact duplicate attempts and persists splits. `label --resume` reopens
-an interrupted output with the same manifest/checkpoint; `--cache` can share a Model1
-inference cache between jobs. Prior labels/reviews remain available; Model1 loads once
+an interrupted output with the same manifest/checkpoint; `--cache` can share an IDM
+inference cache between jobs. Prior labels/reviews remain available; the IDM loads once
 for newly inferred clips. Review servers remain temporary; open review pages in Google Chrome.
 
 Review now supports whole-gesture split/merge at native timestamps. Changed groups
@@ -230,9 +230,9 @@ On the rig, use `benchmark --checkpoint /absolute/best.pt` to measure the actual
 selected checkpoint before live deployment. Then invoke one bounded session:
 
 ```sh
-python scripts/model2/scene_policy.py session --checkpoint /absolute/v4-best.pt --root /absolute/evidence/SCENE-PLAYER-20261018/sessions --env-file /absolute/runtime/.env --arm-note 'Workshop ready; bounded session authorized' --settings-note 'Current camera and trail settings'
-python scripts/model2/scene_policy.py verify-attempt --attempt /absolute/session-dir
-python scripts/model2/scene_policy.py trim-session --session-dir /absolute/session-dir
+python scripts/policy/scene_policy.py session --checkpoint /absolute/v4-best.pt --root /absolute/evidence/SCENE-PLAYER-20261018/sessions --env-file /absolute/runtime/.env --arm-note 'Workshop ready; bounded session authorized' --settings-note 'Current camera and trail settings'
+python scripts/policy/scene_policy.py verify-attempt --attempt /absolute/session-dir
+python scripts/policy/scene_policy.py trim-session --session-dir /absolute/session-dir
 ```
 
 The session retains the model and stream, observes again between complete sequences,
@@ -280,12 +280,12 @@ for menus/artifacts and supply a separate `--gameplay-review FILE` with
 explicit `reviewer_provenance='agent'`. This does not assert gesture correctness.
 
 ```sh
-python scripts/model2/scene_policy.py build --raw /absolute/labels/raw.json \
+python scripts/policy/scene_policy.py build --raw /absolute/labels/raw.json \
   --review /absolute/latest-export.json --gameplay-review /absolute/gameplay.json \
   --out /absolute/timed-data --timed-plans
-python scripts/model2/train_scene_modal.py --dataset /absolute/timed-data/dataset.json \
+python scripts/policy/train_scene_modal.py --dataset /absolute/timed-data/dataset.json \
   --sprint-root /absolute/SCENE-PLAYER-20261018/cloud --run timed-01 --max-seconds 1800
-python scripts/model2/scene_policy.py benchmark --checkpoint /absolute/best.pt --out /absolute/benchmark.json
+python scripts/policy/scene_policy.py benchmark --checkpoint /absolute/best.pt --out /absolute/benchmark.json
 ```
 
 The timed trainer fixes width64/layer1, eight heads, seed0, shuffled batch8,
@@ -323,7 +323,7 @@ forces only the head choice. Recordings use stage `learned_diagnostic`, retainin
 the model probabilities and override. They remain separate from ordinary learned
 sampling and cannot silently establish its milestone. The default sampler is unchanged.
 
-The approved local repair is `scripts/model2/repair_scene_local.py --dataset FILE
+The approved local repair is `scripts/policy/repair_scene_local.py --dataset FILE
 --checkpoint FILE --out DIR`. It caches frozen scene features, restores only head4
 from training episode `workshop-attempt-003-plan-00004`, and trains that output
 block plus mixture selection. Other output blocks and encoder remain exact; body

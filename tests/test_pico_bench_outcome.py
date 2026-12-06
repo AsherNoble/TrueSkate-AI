@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from trueskate_ai.model2.execution_trace import Completion, Fault, NEUTRAL, ReceiptLedger, Submission
+from trueskate_ai.policy.execution_trace import Completion, Fault, NEUTRAL, ReceiptLedger, Submission
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = spec_from_file_location("pico_bench_outcome", ROOT / "scripts/ops/bench_pico_stream.py")

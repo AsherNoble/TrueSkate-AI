@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-from trueskate_ai.model2.touch_dataset import CHUNK, build, chunk_targets, clip_states
+from trueskate_ai.policy.touch_dataset import CHUNK, build, chunk_targets, clip_states
 
 
 def test_targets_are_the_chunk_lag_frames_ahead_and_masked_at_the_end():

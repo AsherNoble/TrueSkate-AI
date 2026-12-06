@@ -4,9 +4,9 @@ from copy import deepcopy
 import numpy as np
 import pytest
 
-from trueskate_ai.model1 import timed_training as training
-from trueskate_ai.model1.timed_contacts import SCHEMA
-from trueskate_ai.model1.timed_dataset import TimedWindows,query_grid,episode_union
+from trueskate_ai.idm import timed_training as training
+from trueskate_ai.idm.timed_contacts import SCHEMA
+from trueskate_ai.idm.timed_dataset import TimedWindows,query_grid,episode_union
 
 
 def fixture(split='validation'):

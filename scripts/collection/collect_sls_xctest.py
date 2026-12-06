@@ -138,7 +138,7 @@ def _execute(worker: DeviceSession, g, *, calibration_tap_hold_s: float = 0.0) -
     """Fire one sampled gesture; explicit MVP-2 linear drags are an exception."""
     dw, dh = worker.device_w, worker.device_h
     if g.kind in ("hold", "tap"):
-        # Stationary touch (Model 1 MVP): no path, so nothing to curve. A tap is
+        # Stationary touch (IDM MVP): no path, so nothing to curve. A tap is
         # just a hold of zero length — both render the normal orange mark at the
         # commanded point (measured Stage 0, 2026-07-21).
         x, y = scale_to_device(g.point[0], g.point[1], dw, dh)
@@ -304,10 +304,10 @@ def main() -> None:
                     help="TRUE share [0,1] of fires that are STATIONARY touches — holds "
                          "(long_press, 0.1-1.5s) and taps, split ~80/20. These have an "
                          "unambiguous (x,y) plus a known onset and liftoff, with no "
-                         "direction/speed ambiguity: the Model 1 MVP arm. 1.0 = a pure "
+                         "direction/speed ambiguity: the IDM MVP arm. 1.0 = a pure "
                          "hold/tap run.")
     ap.add_argument("--basic-holds", action="store_true",
-                    help="Collect the additive basic Model-1 experiment: one-finger "
+                    help="Collect the additive basic IDM experiment: one-finger "
                          "holds uniformly 0.30-1.50s plus deterministic calibration taps. "
                          "No drags, multi-touch, or spin holds are emitted. Use with "
                          "--tap-calibrate and --no-reset.")

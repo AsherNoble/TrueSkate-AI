@@ -1,10 +1,10 @@
 import torch
 import pytest
-from trueskate_ai.model2.scene.policy import Config,Policy,encode,decode_candidate,initialize_from_sequences,joint_loss,save_checkpoint,load_checkpoint
-from trueskate_ai.model2.scene.plan import Plan
-from trueskate_ai.model2.scene.sequence import Sequence,Gesture
+from trueskate_ai.policy.scene.policy import Config,Policy,encode,decode_candidate,initialize_from_sequences,joint_loss,save_checkpoint,load_checkpoint
+from trueskate_ai.policy.scene.plan import Plan
+from trueskate_ai.policy.scene.sequence import Sequence,Gesture
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
-from trueskate_ai.model2.scene.local_repair import restore_candidate,repair_optimizer,path_check,cache_features,fit_local_repair
+from trueskate_ai.policy.scene.local_repair import restore_candidate,repair_optimizer,path_check,cache_features,fit_local_repair
 
 
 def plan(x=.4):
@@ -54,7 +54,7 @@ def test_cached_features_preserve_forward_and_target_order():
 
 
 def test_local_repair_selects_validation_checkpoint_and_reload(tmp_path,monkeypatch):
-    import trueskate_ai.model2.scene.local_repair as module
+    import trueskate_ai.policy.scene.local_repair as module
     m=model();initialize_from_sequences(m,[Plan(500),plan(.45)])
     source=tmp_path/'source.pt';save_checkpoint(source,m,epoch=26,validation=100.,provenance={'counts':{'raw':2}})
     monkeypatch.setattr(module,'EpisodeDataset',SyntheticDataset)

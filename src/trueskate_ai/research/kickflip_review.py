@@ -1,7 +1,7 @@
 """Operator review of the kickflip tolerance attempts (laptop): did the skater land a kickflip?
 
 Built on the curved audit review UI, as adapted for the trick-speed spot check
-(model1/trick/review.py and review.html): a temporary 127.0.0.1 server shows each admitted
+(idm/trick/review.py and review.html): a temporary 127.0.0.1 server shows each admitted
 attempt's native frames, from just before the pop to 3 s after the flick, keyboard-first.
 The page names attempts by number only; nothing in it shows or implies the distance.
 Export POSTs the report; the server checks it as `verdicts --report` would, saves it in

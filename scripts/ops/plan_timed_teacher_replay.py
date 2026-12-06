@@ -12,7 +12,7 @@ from collect_timed_pico_capture import file_hash, load, verify_plan
 from trueskate_ai.collection import pico_training_schedule as sched
 from trueskate_ai.control import pico_timed_path as timed
 from trueskate_ai.control.live_touch import SPIN_POINT
-from trueskate_ai.model1.timed_contacts import validate_labels
+from trueskate_ai.idm.timed_contacts import validate_labels
 
 
 MAX_XY_ERROR = .002  # Euclidean distance in normalized screen coordinates.

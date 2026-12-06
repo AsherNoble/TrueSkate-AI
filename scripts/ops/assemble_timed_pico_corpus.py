@@ -17,10 +17,10 @@ import numpy as np
 
 from run_timed_pico_campaign import read_campaign
 from collect_timed_pico_capture import capture_plan
-from trueskate_ai.model1.timed_dataset import (BUNDLE_SCHEMA, file_hash, load_bundle, query_grid,
+from trueskate_ai.idm.timed_dataset import (BUNDLE_SCHEMA, file_hash, load_bundle, query_grid,
                                               episode_selection,episode_union)
-from trueskate_ai.model1.timed_contacts import STEP_US
-from trueskate_ai.model1.timed_metrics import layouts, speed_band
+from trueskate_ai.idm.timed_contacts import STEP_US
+from trueskate_ai.idm.timed_metrics import layouts, speed_band
 from xr2_timed_paths.export_game_labels import verify_export
 from trueskate_ai.collection.skateboards import condition, condition_name, CATALOGUE, PARKS, SLOTS, quotas
 from trueskate_ai.control import pico_timed_path as timed

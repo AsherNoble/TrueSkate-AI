@@ -3,8 +3,8 @@ approved recipe and the kickflip still land?
 
 Every point of `candidate_19`'s pop and flick (KICKFLIP-REPEATABILITY-20261009, 19/19 landed)
 moves a fixed distance in a random direction. Distance is Euclidean in normalized screen
-coordinates (x/414, y/896), the metric of Model 1's 0.03 recovery tolerance
-(`model1/certification.py`, `model1/linear/training.py`). Push and catch are unchanged.
+coordinates (x/414, y/896), the metric of IDM's 0.03 recovery tolerance
+(`idm/certification.py`, `idm/linear/training.py`). Push and catch are unchanged.
 Attempts run through the repeatability runner's execution path and live guards; only its
 approval/review gates and setup cap are skipped. Never training data.
 """
@@ -31,7 +31,7 @@ LEVELS = (0., .02, .05, .1)
 PER_LEVEL = 10
 SEED = 20261015
 MAX_REDRAWS = 1000
-METRIC = 'Euclidean distance in normalized screen coordinates (x/414, y/896), as Model 1 recovery'
+METRIC = 'Euclidean distance in normalized screen coordinates (x/414, y/896), as IDM recovery'
 # Operator review: kickflip_review.py serves each attempt's native frames (the review UI).
 VERDICTS = {'L': 'landed kickflip', 'F': 'not a landed kickflip', 'U': 'unsure'}
 FAILED_STATES = ('technical failure', 'incomplete')

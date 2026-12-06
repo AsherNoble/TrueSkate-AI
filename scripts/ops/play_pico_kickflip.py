@@ -21,8 +21,8 @@ from trueskate_ai.control import pico_link_protocol as link
 from trueskate_ai.control import pico_protocol as motion
 from trueskate_ai.control import pico_timed_path as timed
 from trueskate_ai.control.pico_transport import HostSession
-from trueskate_ai.model2.execution_trace import NEUTRAL, Completion, Fault, Submission
-from trueskate_ai.model2.pico_adapter import policy_knots
+from trueskate_ai.policy.execution_trace import NEUTRAL, Completion, Fault, Submission
+from trueskate_ai.policy.pico_adapter import policy_knots
 
 # (onset ms, waypoint ms, x, y), normalised to the screen: three pushes, pop, flick, catch.
 ROUTINE = (

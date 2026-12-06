@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start the no-reset, calibrated Model-1 linear Stage 1 tranche on both XR phones.
+# Start the no-reset, calibrated IDM linear Stage 1 tranche on both XR phones.
 #
 # Run ONLY on training-server.  It starts no services, reboots no phones, and
 # does not touch Modal.  Each device gets a separate corpus, persisted seed,

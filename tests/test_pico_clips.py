@@ -3,8 +3,8 @@ import json
 import numpy as np
 import pytest
 
-from trueskate_ai.model1 import pico_clips as pc
-from trueskate_ai.model1.trick.decoder import score_clip
+from trueskate_ai.idm import pico_clips as pc
+from trueskate_ai.idm.trick.decoder import score_clip
 
 
 def recording(frames=600):

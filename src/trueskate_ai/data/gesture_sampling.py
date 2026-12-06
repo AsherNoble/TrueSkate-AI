@@ -18,7 +18,7 @@ corpus across visual domains:
              sample_mixture's `spin_frac`.
 - "spin_flick" — a single-finger flick with the spin HOLD guaranteed active and
              OUTLASTING the drag (curved_drag_with_spin_hold — no push, both
-             touches label-accounted). The only spin form Model 1 can train on
+             touches label-accounted). The only spin form IDM can train on
              (meta stays flick-shaped); splits the spin_frac slice with "spin"
              at _SPIN_FLICK_SHARE.
 
@@ -54,7 +54,7 @@ from trueskate_ai.sim.gestures import (
 # Flick START-point sampling region. The orange finger-trace follows the FINGER
 # path anywhere on screen — NOT only on/near the board (verified live: a static
 # push far from the board still renders a full trace). So starts are sampled
-# broadly, near-uniformly over the safe screen bounds, giving Model 1 (a per-frame
+# broadly, near-uniformly over the safe screen bounds, giving IDM (a per-frame
 # touch LOCALIZER) positional coverage with no blind spots. A small inset keeps
 # onsets off the very edge; the global X/Y bounds remain the single source.
 _START_INSET = 0.02
@@ -65,7 +65,7 @@ _FLICK_START_Y = (Y_BOUND_MIN + _START_INSET, Y_BOUND_MAX - _START_INSET)  # ~0.
 # displacement (post-bounds-clip). Edge starts are aimed inward to satisfy it.
 _FLICK_MIN_REACH = 0.15
 
-# Stationary-touch ("static") arm — the Model 1 MVP. Hold durations span short to
+# Stationary-touch ("static") arm — the IDM MVP. Hold durations span short to
 # long so the model sees a wide range of touch lifetimes; the floor is above the
 # ~0.2s a bare tap already renders, so a "hold" is always distinguishable from a tap.
 _HOLD_MIN_S = 0.10
@@ -74,7 +74,7 @@ _HOLD_MAX_S = 1.50
 # the Δ clapperboard; holds carry the timing supervision. Mirrors _SPIN_FLICK_SHARE.
 _TAP_SHARE = 0.20
 
-# Basic-hold Model 1 experiment.  This deliberately has a higher floor than
+# Basic-hold IDM experiment.  This deliberately has a higher floor than
 # the general stationary sampler: below ~0.3s a hold is visually confusable
 # with the renderer's own post-lift orange-mark persistence.
 BASIC_HOLD_MIN_S = 0.30
@@ -83,7 +83,7 @@ BASIC_HOLD_MAX_S = 1.50
 # the aligner can establish timing, but the basic-hold dataset rejects them.
 BASIC_HOLD_CALIBRATION_TAP_SHARE = 0.20
 
-# Basic-linear Model 2 experiment.  These are deliberately *two-point*,
+# Basic-linear policy experiment.  These are deliberately *two-point*,
 # constant-velocity drags, so every path is a finite ``y = mx + c`` segment.
 # The horizontal-reach floor excludes vertical/near-vertical lines, whose slope
 # is ill-conditioned and outside this MVP's stated contract.
@@ -117,8 +117,8 @@ _SPIN_FLICK_HOLD_START = (0.12, 0.35)
 _SPIN_FLICK_HOLD_END_AFTER_DRAG = (0.3, 0.9)   # added to the flick duration
 _SPIN_FLICK_MIN_HOLD_S = 0.4
 
-# Within the spin_frac slice: share drawn as spin_flick (Model-1 trainable,
-# single finger + held button) vs "spin" (nslot + held button, Model-2 fuel).
+# Within the spin_frac slice: share drawn as spin_flick (IDM trainable,
+# single finger + held button) vs "spin" (nslot + held button, policy fuel).
 _SPIN_FLICK_SHARE = 0.5
 
 
@@ -132,9 +132,9 @@ class GestureSample:
     kind in {"nslot","recipe","spin"}: use params/num_gestures/use_spin
     (execute_gesture_params).
     kind == "linear": use exactly two waypoints plus duration (constant-velocity
-    curved_drag).  It is Model 2's finite ``y=mx+c``-segment form.
+    curved_drag).  It is the policy's finite ``y=mx+c``-segment form.
     kind in {"hold","tap"}: use point/hold_duration_s (long_press / tap). These are
-    STATIONARY touches — zero path length. They exist for the Model 1 MVP: a held
+    STATIONARY touches — zero path length. They exist for the IDM MVP: a held
     point has an unambiguous (x, y) and a known onset AND liftoff, so it supervises
     localisation and touch timing without the direction/speed ambiguity a completed
     drag trace carries. Measured on-device (Stage 0): a stationary touch renders the
@@ -242,7 +242,7 @@ def sample_flick(rng: np.random.Generator) -> dict:
     """A flick from a broadly-sampled start point, reaching outward in a random dir.
 
     Start is sampled near-uniformly over the safe screen bounds (_FLICK_START_X/_Y)
-    so Model 1 sees touch onsets everywhere, not just at board center. Every flick
+    so IDM sees touch onsets everywhere, not just at board center. Every flick
     keeps a full trace (>= _FLICK_MIN_REACH); starts near an edge are aimed inward.
     Returns the legacy dict {waypoints, duration, easing_power} so the original
     self-labeled-trace collector can import this verbatim.
@@ -307,7 +307,7 @@ def sample_spin(rng: np.random.Generator, num_gestures: int) -> GestureSample:
 def sample_spin_flick(rng: np.random.Generator) -> GestureSample:
     """A single-finger flick with the spin (rotate) button HELD past the drag.
 
-    The spin form Model 1 can train on: meta stays flick-shaped (waypoints/
+    The spin form IDM can train on: meta stays flick-shaped (waypoints/
     duration/easing_power pass the dataset's flick filter) and the held button
     is carried as an explicit hold window, so the extra finger is a labelled
     touch, never unmodelled noise. Drag-first, spin press joining >=
@@ -351,7 +351,7 @@ def _params_spin_fields(params: list[float], num_gestures: int) -> dict:
 
     Emits spin_active plus the nominal hold window in ABSOLUTE seconds from
     schedule start — the same reference frame spin_flick uses — so stats and
-    Model 2 never re-derive from the raw trailing [gate, t_start, t_end] block.
+    the policy never re-derive from the raw trailing [gate, t_start, t_end] block.
     """
     gate, t0, t1 = (float(v) for v in params[-SPIN_PARAMS:])
     if gate < 0:  # gate-off: spin block present but the hold never fires
@@ -514,7 +514,7 @@ def sample_basic_linear_mixture(
     horizontal reach.  The endpoint construction bounds the absolute slope, so
     the command has a stable finite ``y=mx+c`` representation while retaining
     broad screen coverage.  Taps remain timing clapperboards only and strict
-    Model-2 loaders reject them.
+    The policy loaders reject them.
     """
     if not 0.0 <= tap_fraction < 1.0:
         raise ValueError(f"tap_fraction must be in [0, 1), got {tap_fraction}")
@@ -617,9 +617,9 @@ def sample_mixture(
     whatever fracs sums to. It is the knob to grow the spin-family corpus,
     independent of `use_spin` (which only makes the plain nslot branch
     spin-capable, ~half of those gate-off). The spin slice itself splits
-    _SPIN_FLICK_SHARE spin_flick (Model-1 trainable) / rest nslot-spin.
+    _SPIN_FLICK_SHARE spin_flick (IDM trainable) / rest nslot-spin.
 
-    static_frac is the same kind of true share for STATIONARY touches (the Model 1
+    static_frac is the same kind of true share for STATIONARY touches (the IDM
     MVP arm): it splits _TAP_SHARE taps / rest holds. static_frac=1.0 gives a
     pure hold/tap run, which is what the MVP collection uses.
     """

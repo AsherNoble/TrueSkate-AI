@@ -8,7 +8,7 @@ import json
 from trueskate_ai.control import pico_protocol as wire
 from trueskate_ai.control.live_touch import SPIN_POINT
 from trueskate_ai.data.usable_region import path_is_usable
-from trueskate_ai.model2.execution_trace import receiver_slot_us
+from trueskate_ai.policy.execution_trace import receiver_slot_us
 
 VERSION = 'timed-vertices-midpoint-nearest-v2'
 STEP_US = 2000

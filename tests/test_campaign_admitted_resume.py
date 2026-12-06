@@ -41,7 +41,7 @@ def test_fast_resume_only_exact_locally_unchanged_ordinary_registration(tmp_path
 
 
 def test_bootstrap_reuses_exact_committed_admission_without_redecoding(tmp_path,monkeypatch):
-    from trueskate_ai.model1 import timed_dataset
+    from trueskate_ai.idm import timed_dataset
     import numpy as np
     root=tmp_path/'campaign';root.mkdir();folder=root/'recording';folder.mkdir()
     source=tmp_path/'source.json';save(source,dict(split='train',trajectory_version=timed.VERSION))
@@ -75,7 +75,7 @@ def test_bootstrap_reuses_exact_committed_admission_without_redecoding(tmp_path,
 
 
 def test_bootstrap_any_terminal_admitted_row_exact_current_bundle_not_pending(tmp_path,monkeypatch):
-    from trueskate_ai.model1 import timed_dataset
+    from trueskate_ai.idm import timed_dataset
     import numpy as np
     root=tmp_path/'campaign';root.mkdir();folder=root/'newer';folder.mkdir()
     source=tmp_path/'plan.json';save(source,dict(split='train',trajectory_version=timed.VERSION))

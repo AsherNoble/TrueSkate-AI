@@ -1,9 +1,9 @@
 import json
 import pytest
-from trueskate_ai.model2.scene.session import Controller
-from trueskate_ai.model2.scene.sequence import Sequence,Gesture
+from trueskate_ai.policy.scene.session import Controller
+from trueskate_ai.policy.scene.sequence import Sequence,Gesture
 from trueskate_ai.sim.timed_waypoints import TimedWaypoints
-from trueskate_ai.model2.scene.attempt import record_attempt
+from trueskate_ai.policy.scene.attempt import record_attempt
 from test_attempt import Clock,Recorder,Timing
 
 
@@ -61,7 +61,7 @@ def test_late_selected_sequence_is_not_resampled_or_executed(tmp_path):
 
 
 def test_absolute_execution_deadline_includes_guard():
-    from trueskate_ai.model2.scene.execution import execute
+    from trueskate_ai.policy.scene.execution import execute
     c=Clock();calls=[]
     def guard():c.t=2
     with pytest.raises(TimeoutError):execute(seq(),submit=lambda *a:calls.append(a),frame_received_s=2,stream_error=lambda:None,guard=guard,clock=c.now,sleep=c.sleep,deadline_s=1)
@@ -69,8 +69,8 @@ def test_absolute_execution_deadline_includes_guard():
 
 
 def test_session_time_reservations_include_failed_calls_and_overruns(tmp_path):
-    from trueskate_ai.model2.scene.session import time_allowance
-    from trueskate_ai.model2.scene.data import write_json
+    from trueskate_ai.policy.scene.session import time_allowance
+    from trueskate_ai.policy.scene.data import write_json
     c=Clock()
     write_json(tmp_path/'session-time-budget.json',dict(cap_s=1800.,reservations=[dict(charged_s=1620.)]))
     with pytest.raises(RuntimeError):
@@ -86,7 +86,7 @@ def test_session_time_reservations_include_failed_calls_and_overruns(tmp_path):
 
 
 def test_timed_reservation_includes_holds_overlaps_and_serialized_returns():
-    from trueskate_ai.model2.scene.plan import Plan,execution_reservation_s
+    from trueskate_ai.policy.scene.plan import Plan,execution_reservation_s
     s=Sequence((Gesture(0,TimedWaypoints(((.5,.5),(.5,.5)),(0,200))),
                 Gesture(50,TimedWaypoints(((.5,.5),(.6,.6)),(0,100)))))
     assert execution_reservation_s(Plan(100,s))==pytest.approx(1.4)
@@ -96,7 +96,7 @@ def test_timed_reservation_includes_holds_overlaps_and_serialized_returns():
 
 
 def test_short_timed_plans_use_windows_without_shifting_calibration(tmp_path):
-    from trueskate_ai.model2.scene.plan import Plan
+    from trueskate_ai.policy.scene.plan import Plan
     c=Clock();touches=[];markers=[]
     def choose(directory):return Plan(0,seq()),c.t,{}
     def submit(payload,timeout):touches.append((c.t,payload));c.t+=.4;return {'value':None}
@@ -111,7 +111,7 @@ def test_short_timed_plans_use_windows_without_shifting_calibration(tmp_path):
 
 
 def test_slow_return_still_aborts_at_absolute_window_deadline(tmp_path):
-    from trueskate_ai.model2.scene.plan import Plan
+    from trueskate_ai.policy.scene.plan import Plan
     c=Clock();c.t=20;calls=[]
     def submit(payload,timeout):calls.append(timeout);c.t+=8;return {'value':None}
     controller=Controller(lambda d:(Plan(0,seq()),c.t,{}),submit,lambda:None,lambda *a:None,lambda:None,clock=c.now,sleep=c.sleep)

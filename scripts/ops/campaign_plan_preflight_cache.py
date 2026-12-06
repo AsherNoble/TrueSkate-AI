@@ -24,7 +24,7 @@ SCHEMA='recursive-plan-preflight-cache-v1'
 def code_identity():
     from trueskate_ai.collection import pico_training_schedule,pico_gestures
     from trueskate_ai.control import pico_timed_path,pico_protocol,live_touch
-    from trueskate_ai.model2 import execution_trace,pico_adapter
+    from trueskate_ai.policy import execution_trace,pico_adapter
     from trueskate_ai.data import control_hitboxes,usable_region
     modules=(pico_training_schedule,pico_gestures,pico_timed_path,pico_protocol,live_touch,
              execution_trace,pico_adapter,control_hitboxes,usable_region)

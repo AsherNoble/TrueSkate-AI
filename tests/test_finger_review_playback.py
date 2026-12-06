@@ -14,8 +14,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from trueskate_ai.model1.curved.capture import file_sha256
-from trueskate_ai.model2.scene.finger_review import Review, server
+from trueskate_ai.idm.curved.capture import file_sha256
+from trueskate_ai.policy.scene.finger_review import Review, server
 
 
 FPS = 60

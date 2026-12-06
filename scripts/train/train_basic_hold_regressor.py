@@ -1,7 +1,7 @@
-"""Compatibility launcher; use scripts/model1/train_basic_hold_regressor.py."""
+"""Compatibility launcher; use scripts/idm/train_basic_hold_regressor.py."""
 from pathlib import Path
 import sys
 
-_target = Path(__file__).resolve().parents[2] / 'scripts/model1/train_basic_hold_regressor.py'
+_target = Path(__file__).resolve().parents[2] / 'scripts/idm/train_basic_hold_regressor.py'
 __file__ = str(_target)
 exec(compile(_target.read_bytes(), str(_target), "exec"), globals())

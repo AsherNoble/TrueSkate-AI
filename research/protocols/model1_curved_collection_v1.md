@@ -1,4 +1,4 @@
-# Curved Model 1 — bounded collection, audit and training
+# Curved IDM — bounded collection, audit and training
 
 Agreed 2026-10-11. Implementation is additive and awaiting live qualification.
 This supersedes the provisional sampling, duration and 15-point choices in
@@ -136,7 +136,7 @@ viewer to be stopped once its path has been returned.
 
 ## Training and evaluation
 
-Use the separate `model1.curved` model and checkpoint schema. The network takes
+Use the separate `idm.curved` model and checkpoint schema. The network takes
 RGB plus consecutive-frame difference, a c16 CNN and temporal mixer, then
 predicts framewise spatial heatmaps and learned contact boundaries. It receives
 actual frame times and frame intervals. There is no privileged early onset.

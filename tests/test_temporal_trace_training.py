@@ -3,9 +3,9 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from trueskate_ai.model1.temporal import training as trace_training
-from trueskate_ai.model1.temporal.predictor import TemporalTraceState
-from trueskate_ai.model1.temporal.training import (
+from trueskate_ai.idm.temporal import training as trace_training
+from trueskate_ai.idm.temporal.predictor import TemporalTraceState
+from trueskate_ai.idm.temporal.training import (
     BalancedTemporalTraceLoss,
     TeacherForcingSchedule,
     autoregressive_trace_rollout,

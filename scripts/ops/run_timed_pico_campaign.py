@@ -145,7 +145,7 @@ def recording_clip_cap(state,entry):
 
 def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repeat_short_windows=False):
     from itertools import combinations
-    from trueskate_ai.model1.timed_dataset import select_episodes
+    from trueskate_ai.idm.timed_dataset import select_episodes
     if clips_per_recording not in (3,4,*CONTINUOUS_CLIP_CAPS):
         raise ValueError('expected explicit historical or continuous clip cap')
     if smoke:
@@ -158,11 +158,11 @@ def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repe
     limit=min(clips_per_recording,remaining if remaining is not None else clips_per_recording)
     if clips_per_recording in CONTINUOUS_CLIP_CAPS:
         if not repeat_short_windows:raise ValueError('continuous clip cap requires dense nonoverlapping selection')
-        from trueskate_ai.model1.timed_dataset import select_episode_options
+        from trueskate_ai.idm.timed_dataset import select_episode_options
         return select_episode_options(pts,labels,dense_episode_options(limit,len(pts)))
     if repeat_short_windows:
         if clips_per_recording!=4:raise ValueError('repeated short windows require explicit four-clip cap')
-        from trueskate_ai.model1.timed_dataset import select_episode_options
+        from trueskate_ai.idm.timed_dataset import select_episode_options
         return select_episode_options(pts,labels,repeat_short_options(limit))
     options=[]
     if limit==4:
@@ -180,7 +180,7 @@ def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repe
 
 def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_short_windows=False,selected_only_pack=False,frame_transform=None,overlap_strides=None):
     """Rebuild/check a one-recording actual bundle from its physical evidence."""
-    from trueskate_ai.model1.timed_dataset import load_bundle, pack,choose_overlap_profile,episode_selection
+    from trueskate_ai.idm.timed_dataset import load_bundle, pack,choose_overlap_profile,episode_selection
     capture = load(out/'capture.json')
     if capture.get('status') != 'captured':
         raise ValueError('acquisition did not finish successfully')

@@ -1,6 +1,6 @@
 # Preloaded USB curve pilot
 
-Bounded XR2 diagnostic for the return to curved Model 1 work. It admits no
+Bounded XR2 diagnostic for the return to curved IDM work. It admits no
 training examples. Workload: one gain recording and two six-gesture recordings,
 each 60 seconds. No automatic retries or replacements. Collection stays off.
 
@@ -195,5 +195,5 @@ audit. No pilot outcome authorizes bulk collection or training. A failure does
 not establish jitter as the cause: inspect compilation, directional gain, board
 timing, alignment and visibility separately. All media, stats and prepared firmware
 stay under `tmp`; compact eventual results attach to HID-USB-20261006. The usual
-five-touch Model 1 calibration requirements are unchanged: the operator approved
+five-touch IDM calibration requirements are unchanged: the operator approved
 Pico-only controls for this diagnostic only.

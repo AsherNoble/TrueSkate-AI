@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from trueskate_ai.model2.touch_states import touch_states
+from trueskate_ai.policy.touch_states import touch_states
 
 
 def g(onset,points,times):return dict(onset_s=onset,points=points,times_ms=times)

@@ -2,7 +2,7 @@
 from copy import deepcopy
 import numpy as np
 from . import pico_gestures as pg
-from trueskate_ai.model2.execution_trace import receiver_slot_us
+from trueskate_ai.policy.execution_trace import receiver_slot_us
 
 VERSION = 'scheduled-60hz-receiver-2ms-v1'
 SAMPLER = 'checked-continuous-contact-v1'

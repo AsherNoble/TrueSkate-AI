@@ -59,8 +59,8 @@ def main():
     p.add_argument('--admit-jobs',type=int,choices=(1,2),default=2)
     p.add_argument('--existing-batch')
     args=p.parse_args()
-    from trueskate_ai.model1.trick.campaign import COLLECTION_PARKS as PARKS
-    from trueskate_ai.model1.trick.admission import _admit_one
+    from trueskate_ai.idm.trick.campaign import COLLECTION_PARKS as PARKS
+    from trueskate_ai.idm.trick.admission import _admit_one
     if args.park not in PARKS or not 1<=args.max_batches<=20 or not args.evidence.is_absolute():
         p.error('exact approved park, absolute evidence and 1–20 finite batches required')
     args.evidence.mkdir(parents=True,exist_ok=True)
@@ -108,7 +108,7 @@ def main():
                      retrieval_s=retrieval_s,return_s=return_s,total_wall_s=time.monotonic()-began)
         (args.evidence/(batch+'-processing.json')).write_text(json.dumps(summary,indent=2))
         # Settle phone-active capture + transfers; off-rig admission is separately visible in total wall time.
-        remote_python(f"import json;from pathlib import Path;from trueskate_ai.model1.trick.campaign import RigLedger;root=Path({str(REMOTE)!r});status=json.loads((root/'batches'/{batch!r}/'status.json').read_text());seconds=status['active_capture_s']+{retrieval_s+return_s!r};ledger=RigLedger(root/'rig-budget.json');phones=sorted({{s['device'] for s in status['targets']}});[(ledger.settle({batch!r}+'-'+p,seconds,receipt={str(args.evidence/(batch+'-processing.json'))!r})) for p in phones];print(json.dumps({{'active_seconds_charged_each':seconds}}))",stage=args.stage)
+        remote_python(f"import json;from pathlib import Path;from trueskate_ai.idm.trick.campaign import RigLedger;root=Path({str(REMOTE)!r});status=json.loads((root/'batches'/{batch!r}/'status.json').read_text());seconds=status['active_capture_s']+{retrieval_s+return_s!r};ledger=RigLedger(root/'rig-budget.json');phones=sorted({{s['device'] for s in status['targets']}});[(ledger.settle({batch!r}+'-'+p,seconds,receipt={str(args.evidence/(batch+'-processing.json'))!r})) for p in phones];print(json.dumps({{'active_seconds_charged_each':seconds}}))",stage=args.stage)
         print(json.dumps(summary),flush=True)
         if failed:raise RuntimeError('recording admission failed; diagnose retained originals before continuing')
     print('FINITE_BATCH_LIMIT_REACHED',args.park,flush=True)

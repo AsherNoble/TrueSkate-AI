@@ -15,7 +15,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from trueskate_ai.model1.linear.dataset import discover_basic_linear_samples
+from trueskate_ai.idm.linear.dataset import discover_basic_linear_samples
 from trueskate_ai.utils.notify import notify
 
 

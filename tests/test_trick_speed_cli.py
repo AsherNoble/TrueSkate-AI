@@ -9,10 +9,10 @@ import sys
 
 import pytest
 
-from trueskate_ai.model1.curved.capture import file_sha256
-from trueskate_ai.model1.curved.contract import save_json
-from trueskate_ai.model1.trick import live, review
-from trueskate_ai.model1.trick.contract import Gesture
+from trueskate_ai.idm.curved.capture import file_sha256
+from trueskate_ai.idm.curved.contract import save_json
+from trueskate_ai.idm.trick import live, review
+from trueskate_ai.idm.trick.contract import Gesture
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO/"scripts/collection/trick_speed_batch.py"

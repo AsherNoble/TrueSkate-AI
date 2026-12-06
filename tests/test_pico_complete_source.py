@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
-from trueskate_ai.model1 import pico_clips as pc
-from trueskate_ai.model1.pico_decoder import decode, simplify
+from trueskate_ai.idm import pico_clips as pc
+from trueskate_ai.idm.pico_decoder import decode, simplify
 from trueskate_ai.collection import pico_motion_alignment as ma
 from test_pico_corrected_pipeline import production_meta, observations
 

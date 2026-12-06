@@ -81,7 +81,7 @@ def campaign_progress(manifest,root,expected):
             raise ValueError('campaign admission has no positive independent clock: '+rid)
         episodes=receipt['episodes']
         from run_timed_pico_campaign import recording_clip_cap,overlap_policy
-        from trueskate_ai.model1.timed_dataset import episode_selection,validate_episode_spans
+        from trueskate_ai.idm.timed_dataset import episode_selection,validate_episode_spans
         cap=recording_clip_cap(state,row) if state.get('continuous_clips_per_recording') is not None or state.get('continuous_overlap_selection') else 4
         policy=overlap_policy(state,row)
         selection=episode_selection(receipt)

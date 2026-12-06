@@ -6,7 +6,7 @@ import pytest
 
 from trueskate_ai.control import pico_protocol as wire
 from trueskate_ai.control.pico_timed_path import SPIN_HID, STEP_US, compile_path
-from trueskate_ai.model2.execution_trace import receiver_slot_us
+from trueskate_ai.policy.execution_trace import receiver_slot_us
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -102,7 +102,7 @@ def test_player_knows_phase_reset_and_lifts():
     path = compile_path(gs, 0, allow_reset=True)
     assert path.state_at(100000).mask == 0 and path.state_at(5612000).mask == 1
 
-    from trueskate_ai.model2.execution_trace import Submission
+    from trueskate_ai.policy.execution_trace import Submission
     tap = compile_path([gesture([0, 6], [.5, .55])], 0)
     def receipt(t, state):
         return Submission(1, t // STEP_US + 1, t + 1, (state, (False, 0, 0), (False, 0, 0)))
@@ -135,7 +135,7 @@ def test_5ms_cpp_matches_exact_python_renderer_and_wire_profile(tmp_path, render
 def test_retime_preserves_source_geometry_and_model_query_grid():
     import numpy as np
     from trueskate_ai.control import pico_timed_path as timed
-    from trueskate_ai.model1.timed_contacts import STEP_US as QUERY_US, SCHEMA, query_targets, validate_labels
+    from trueskate_ai.idm.timed_contacts import STEP_US as QUERY_US, SCHEMA, query_targets, validate_labels
     original = dict(board_phase_us=942, seconds=1, gestures=[
         gesture([0, 30, 50], [.5,.6,.7], onset=100)], split='train',
         preflight=dict(receipt_step_us=2000))

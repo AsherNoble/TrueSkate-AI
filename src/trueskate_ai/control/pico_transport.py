@@ -8,7 +8,7 @@ import secrets
 
 from trueskate_ai.control import pico_protocol as motion
 from trueskate_ai.control import pico_link_protocol as link
-from trueskate_ai.model2.execution_trace import (
+from trueskate_ai.policy.execution_trace import (
     Completion, Fault, NoSubmission, ReceiptLedger, Submission,
 )
 

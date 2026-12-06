@@ -1,4 +1,4 @@
-"""Composite Model 1's predicted gesture onto a clip's own frames, as video.
+"""Composite IDM's predicted gesture onto a clip's own frames, as video.
 
 Aggregate recovery says how often a prediction lands inside tolerance; it says
 nothing about how the rest go wrong.  A static predicted line is no better: it
@@ -38,9 +38,9 @@ if str(_ROOT / "src") not in sys.path:
 
 from trueskate_ai.data.clip_frames import _decode_even_frames, _decode_frames  # noqa: E402
 from trueskate_ai.data.touch_labels import label_frames  # noqa: E402
-from trueskate_ai.model1.linear.dataset import BasicLinearClipDataset  # noqa: E402
-from trueskate_ai.model1.linear.regressor import BasicLinearRegressor  # noqa: E402
-from trueskate_ai.model1.linear.training import (  # noqa: E402
+from trueskate_ai.idm.linear.dataset import BasicLinearClipDataset  # noqa: E402
+from trueskate_ai.idm.linear.regressor import BasicLinearRegressor  # noqa: E402
+from trueskate_ai.idm.linear.training import (  # noqa: E402
     RECOVERY_DURATION_TOLERANCE_S, RECOVERY_ENDPOINT_TOLERANCE,
 )
 
@@ -58,7 +58,7 @@ _FONT = cv2.FONT_HERSHEY_SIMPLEX
 def _model_from_payload(payload: dict) -> BasicLinearRegressor:
     """Rebuild a checkpoint's recorded inference architecture.
 
-    Mirrors ``scripts/model1/train_basic_linear_modal.py::_model_from_payload``.
+    Mirrors ``scripts/idm/train_basic_linear_modal.py::_model_from_payload``.
     It is duplicated rather than imported because that module builds Modal app
     objects at import time; an offline inspection tool must not need Modal.
     """

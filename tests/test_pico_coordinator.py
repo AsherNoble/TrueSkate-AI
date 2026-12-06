@@ -4,8 +4,8 @@ from dataclasses import replace
 import pytest
 
 from trueskate_ai.control import pico_protocol as motion
-from trueskate_ai.model2.execution_trace import Fault, NEUTRAL, Observation
-from trueskate_ai.model2.pico_coordinator import PicoCoordinator
+from trueskate_ai.policy.execution_trace import Fault, NEUTRAL, Observation
+from trueskate_ai.policy.pico_coordinator import PicoCoordinator
 from test_pico_policy_loop import NativeLoop, planned_rows, policy_loop_binary  # noqa: F401
 
 
@@ -211,11 +211,11 @@ def test_source_contract_checks_across_chunk_boundary(coordinated,mode):
 
 def test_device_four_ms_admission_guard_is_budgeted_locally(coordinated):
     loop=coordinated;loop.warmup();inputs=loop.begin(18)
-    from trueskate_ai.model2.execution_trace import receiver_slot_us
+    from trueskate_ai.policy.execution_trace import receiver_slot_us
     slot=receiver_slot_us(loop.context.origin_board_us,29)
     # <4ms device headroom but source age still <75ms; choose zero effect delay
     # for this narrow pure-adapter test so the lease is not the limiting factor.
-    from trueskate_ai.model2.pico_adapter import prepare_plan,SessionTiming,LatePlan
+    from trueskate_ai.policy.pico_adapter import prepare_plan,SessionTiming,LatePlan
     cal=replace(loop.cal,delay_us=0)
     timing=SessionTiming(loop.host.session,loop.context.policy_epoch_ns,cal,(0,0))
     obs=inputs.observations[-1]
@@ -254,8 +254,8 @@ def test_full_receipt_ledger_cannot_prevent_cancel(coordinated):
 def test_learned_planner_receives_receipt_states_and_committed_prefix(coordinated,monkeypatch):
     import numpy as np
     import torch
-    from trueskate_ai.model2.plan_policy import PlanConfig,PlanPolicy
-    from trueskate_ai.model2.pico_planner import ReceiptPlanner
+    from trueskate_ai.policy.plan_policy import PlanConfig,PlanPolicy
+    from trueskate_ai.policy.pico_planner import ReceiptPlanner
     loop=coordinated;loop.warmup();inputs=loop.begin(18)
     model=PlanPolicy(PlanConfig(width=32,layers=1,heads=2,dropout=0.,image_hw=(64,32),
         chunk=3,flow=12,flow_steps=2)).eval()

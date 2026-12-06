@@ -1,7 +1,7 @@
 import numpy as np
 import cv2
 
-from trueskate_ai.model2.live_guard import GRID, REFERENCE, ROWS, gameplay_visible, hud_score
+from trueskate_ai.policy.live_guard import GRID, REFERENCE, ROWS, gameplay_visible, hud_score
 
 
 def frame_with_hud(background=35, icon=110):

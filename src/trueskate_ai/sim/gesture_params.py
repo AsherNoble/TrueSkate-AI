@@ -1,7 +1,7 @@
 """Shared gesture parameterization: bounds, decode, and execution.
 
 Bridges a flat numpy parameter vector to gesture execution on device.
-Collectors, recipe replay and Model 2 share this representation.
+Collectors, recipe replay and the policy share this representation.
 The number of gestures (N) is inferred from the vector layout.
 
 Parameter layout for N gestures (vector length 8N + (N-1) = 9N - 1):
@@ -221,7 +221,7 @@ def execute_gesture_params(
             Required for spin to fire; when None, an enabled spin block is a no-op.
         static_push: fire the board-propelling static push before the gestures.
             True for CMA-ES single-trick eval (reset+push+trick). A streaming
-            policy (Model 2 receding-horizon) sets False so it does not inject a
+            policy (the policy's receding horizon) sets False so it does not inject a
             push before every predicted stroke.
     """
     from trueskate_ai.sim.touch_actions import execute_n_slot_gestures  # noqa: PLC0415

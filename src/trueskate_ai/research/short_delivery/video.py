@@ -12,9 +12,9 @@ import subprocess
 import time
 import urllib.request
 
-from trueskate_ai.model1.trick import live
-from trueskate_ai.model1.trick.ownership import device_resource
-from trueskate_ai.model1.trick.schedule import CONTROL_SLOTS, RESET_SLOTS
+from trueskate_ai.idm.trick import live
+from trueskate_ai.idm.trick.ownership import device_resource
+from trueskate_ai.idm.trick.schedule import CONTROL_SLOTS, RESET_SLOTS
 from trueskate_ai.research.audit_execution import deadline_sleep
 from .diagnostic import patterns
 

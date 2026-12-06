@@ -9,35 +9,35 @@ to test a refactor. `--help` on each entrypoint describes its existing flags.
 | XCTest mixed/hold/linear collection | Supported; linear is current | `scripts/collection/collect_sls_xctest.py` |
 | Offline segment alignment | Supported | `scripts/collection/align_xctest_traces.py` |
 | MJPEG self-labelled capture | Experimental | `scripts/collection/collect_self_labeled_traces.py` |
-| Linear training | Current | `scripts/model1/train_basic_linear_regressor.py` |
-| Curved collection, qualification and training | Implemented; live qualification pending | `scripts/collection/curved_model1.py`, `scripts/model1/train_curved_model1.py` ([operations](CURVED_MODEL1.md)) |
-| Hold training | Experimental | `scripts/model1/train_basic_hold_regressor.py` |
-| Per-frame heatmap training | Experimental | `scripts/model1/train_trace_extractor.py` |
-| Recurrent temporal training | Experimental | `scripts/model1/train_temporal_trace_extractor.py` |
-| Expert clip labelling | Experimental | `scripts/model2/build_bc_clips.py` |
-| Sequence-policy training | Unfinished research | `scripts/model2/train_sequence_model.py` |
-| Device policy replay | Experimental; controls phone | `scripts/model2/run_sequence_policy.py` |
+| Linear training | Current | `scripts/idm/train_basic_linear_regressor.py` |
+| Curved collection, qualification and training | Implemented; live qualification pending | `scripts/collection/curved_idm.py`, `scripts/idm/train_curved_idm.py` ([operations](CURVED_IDM.md)) |
+| Hold training | Experimental | `scripts/idm/train_basic_hold_regressor.py` |
+| Per-frame heatmap training | Experimental | `scripts/idm/train_trace_extractor.py` |
+| Recurrent temporal training | Experimental | `scripts/idm/train_temporal_trace_extractor.py` |
+| Expert clip labelling | Experimental | `scripts/policy/build_bc_clips.py` |
+| Sequence-policy training | Unfinished research | `scripts/policy/train_sequence_model.py` |
+| Device policy replay | Experimental; controls phone | `scripts/policy/run_sequence_policy.py` |
 | Private XR menu control | Standalone; session discovery required | `scripts/control/serve.py` ([guide](XR_CONTROL.md)) |
 | Kickflip repeatability | Bounded diagnostic; operator review before 20 repeats | `scripts/collection/probe_kickflip_repeatability.py` ([procedure](../research/experiments/KICKFLIP-REPEATABILITY-20261009.md)) |
 | Kickflip position tolerance | Explore diagnostic; 40 jittered attempts on XR1, operator verdicts | `scripts/collection/probe_kickflip_tolerance.py` (`prepare`, `run` on the rig, then `admit`, `review`, `verdicts`, `report` on the laptop) |
 | Trick-speed batch (XR1, Workshop) | Explore; each rig run needs operator authorization | `scripts/collection/trick_speed_batch.py` ([protocol](../research/protocols/trick_speed_batch.md)) |
-| Trick Model 1 MVP v0 (1–4 fast gestures per clip) | Explore; each Modal run needs an approved budget | `scripts/model1/train_trick_modal.py` (freeze, pack, upload, train, test once) |
+| Trick IDM MVP v0 (1–4 fast gestures per clip) | Explore; each Modal run needs an approved budget | `scripts/idm/train_trick_modal.py` (freeze, pack, upload, train, test once) |
 | Corpus preview/progress | Supported | `scripts/train_dashboard.py` |
 | Pi/Pico UART inventory | Read-only preparation; no port opens/settings changes | `scripts/ops/pico_pi_preflight.py` ([bench guide](PI_PICO_BENCH.md)) |
 
-## Train the recursive timed Model 1
+## Train the recursive timed IDM
 
 Run from the session worktree with the main checkout's virtual environment,
 with `PYTHONPATH=src:scripts/ops`. Use a newly assembled admitted bundle, not
-the historical Model 1 corpus. Keep the original bundle and raw rig evidence
+the historical IDM corpus. Keep the original bundle and raw rig evidence
 for review. The compact training copy retains only exact admitted frame slices
 and native PTS, with original frame indices, labels and parent digest preserved.
 
 ```bash
-"$PYTHON" scripts/model1/timed_teacher.py check "$bundle/bundle.json" --width 12 --require-trainable
-"$PYTHON" scripts/model1/timed_teacher.py compact "$bundle/bundle.json" --out "$compact"
-"$PYTHON" scripts/model1/timed_teacher.py check "$compact/bundle.json" --width 12 --require-trainable
-"$PYTHON" scripts/model1/train_trick_modal.py upload --timed-bundle "$compact"
+"$PYTHON" scripts/idm/timed_teacher.py check "$bundle/bundle.json" --width 12 --require-trainable
+"$PYTHON" scripts/idm/timed_teacher.py compact "$bundle/bundle.json" --out "$compact"
+"$PYTHON" scripts/idm/timed_teacher.py check "$compact/bundle.json" --width 12 --require-trainable
+"$PYTHON" scripts/idm/train_trick_modal.py upload --timed-bundle "$compact"
 ```
 
 Set `bundle_hash` to the compact copy's returned hash. Each run is launched only
@@ -48,12 +48,12 @@ strict F1, then event F1. Each completed epoch commits `best.pt`, `latest.pt`
 and `validation.json` to the existing models volume.
 
 ```bash
-"$PYTHON" scripts/model1/train_trick_modal.py train --timed \
+"$PYTHON" scripts/idm/train_trick_modal.py train --timed \
     --bundle-hash "$bundle_hash" --run "$run" --base-channels 12 --epochs 2 \
     --approved-budget-usd 19.99 --max-seconds 4500 \
     --budget-ledger "$ledger" --job-file "$job"
 "$MODAL" volume get trueskate-models "pico-timed-model1/$run" "$fetched"
-"$PYTHON" scripts/model1/train_trick_modal.py summary --run-dir "$fetched"
+"$PYTHON" scripts/idm/train_trick_modal.py summary --run-dir "$fetched"
 ```
 
 The benchmark's 4,500-second cap reserves $1.90 under the current L4 + four CPU
@@ -90,18 +90,18 @@ Only score the chosen checkpoint on the untouched test split once. Fetch
 as a second score). If a pilot has no held-out test split, use validation only.
 
 ```bash
-"$PYTHON" scripts/model1/timed_teacher.py test-once "$compact/bundle.json" \
+"$PYTHON" scripts/idm/timed_teacher.py test-once "$compact/bundle.json" \
     --checkpoint "$fetched/best.pt" --device cpu
 ```
 
-## Replay a timed Model 1 prediction from human footage
+## Replay a timed IDM prediction from human footage
 
 Export the validation-selected timed checkpoint over the human recording manifest.
 Use that same manifest and its original source split for the replay. Source times
 are integer microseconds on the original video's native presentation clock.
 
 ```bash
-python scripts/model1/timed_teacher.py export --recordings "$recordings" --checkpoint "$best" --out "$predictions"
+python scripts/idm/timed_teacher.py export --recordings "$recordings" --checkpoint "$best" --out "$predictions"
 jq -r '.sequences[] | select(.source_class=="varied_play") | .sequence_id' "$plan"
 jq '.contacts | to_entries[] | [.key,.value.track,.value.down_us,.value.up_us]' "$predictions/$recording.timed-contacts.json"
 args=(--plan "$plan" --recordings "$recordings" --export "$predictions/raw.json"
@@ -146,7 +146,7 @@ python scripts/ops/recursive_teacher_replay.py used \
     --coverage "$v1/coverage.json" --training-bundle "$compact/bundle.json" --out "$used"
 python scripts/ops/recursive_teacher_replay.py prepare \
     --evidence-root "$evidence" --used "$used" --out "$human" --train 18 --validation 6
-python scripts/model1/timed_teacher.py export \
+python scripts/idm/timed_teacher.py export \
     --recordings "$human" --checkpoint "$best" --out "$predictions"
 python scripts/ops/build_recursive_pico_plans.py --evidence-root "$evidence" --roles "$roles" \
     --out "$fresh" --start-seed 10000 --pilot-counts 12 3 0 --bulk-counts 0 0 0
@@ -175,8 +175,8 @@ as training labels.
 
 ```bash
 python -m pytest -q
-python scripts/model1/train_trace_extractor.py --smoke
-python scripts/model2/train_sequence_model.py --help
+python scripts/idm/train_trace_extractor.py --smoke
+python scripts/policy/train_sequence_model.py --help
 python scripts/ops/check_archive.py --base origin/main
 python scripts/ops/check_public_safety.py --base origin/main
 ```
@@ -184,7 +184,7 @@ python scripts/ops/check_public_safety.py --base origin/main
 For real training, use the relevant trainer's `--help` and provide the existing
 corpus and output path. Cloud wrappers (`train_basic_hold_modal.py`,
 `train_basic_linear_modal.py`, `train_trace_extractor_modal.py`) now live beside
-the Model 1 trainers; they retain their Modal app/volume names. Running Modal
+the IDM trainers; they retain their Modal app/volume names. Running Modal
 jobs is a separate paid action, not an installation or smoke requirement.
 
 ## Current collection
@@ -371,11 +371,11 @@ and failure details before disconnecting. No recorder-start or stop retries occu
 
 ## Scene-driven Workshop policy
 
-The new versioned integration lives under `model2/scene`; the September fixed-token
+The new versioned integration lives under `policy/scene`; the September fixed-token
 commands above remain legacy paths. See [the scene-policy workflow](SCENE_POLICY.md)
-for recording import, Model 1 windows, native-frame review, raw/assisted datasets,
+for recording import, IDM windows, native-frame review, raw/assisted datasets,
 whole-sequence training, bounded Modal spend and one manually armed XR1 attempt.
-Run `python scripts/model2/scene_policy.py --help` for the command inventory.
+Run `python scripts/policy/scene_policy.py --help` for the command inventory.
 
 ## Corrected Pico labels and training bundles
 
@@ -390,7 +390,7 @@ source videos:
 
 ```sh
 PYTHONPATH=src <main-venv-python> scripts/ops/label_pico_recordings.py /absolute/copied/soak-1 --out /absolute/new-candidate --jobs 4 --drift-ppm -23.2 --independent-edges-root /absolute/native-edge-evidence
-PYTHONPATH=src <main-venv-python> scripts/model1/build_pico_bundle.py /absolute/new-candidate/labels/soak-1 --out /absolute/new-bundle --jobs 4
+PYTHONPATH=src <main-venv-python> scripts/idm/build_pico_bundle.py /absolute/new-candidate/labels/soak-1 --out /absolute/new-bundle --jobs 4
 ```
 
 Use the existing pooled drift. The automatic fitter prefers one region; at most two
@@ -410,7 +410,7 @@ checkpoint resume verify that identity. Old labels and bundles remain ordinary
 readable JSON/NumPy files for inspection; corrected training rejects them. This
 workflow performs no collection, phone actions, upload or paid training.
 
-`scripts/model1/pico_review_clips.py` reads the corrected label roots, checks source
+`scripts/idm/pico_review_clips.py` reads the corrected label roots, checks source
 video identity and uses the same contact-aware admission and unrounded frame times
 as training. `--legacy-inspection` explicitly permits old labels for review only.
 Review exports remain separate from the versioned Pico training bundle.
@@ -475,7 +475,7 @@ PYTHONPATH=src:scripts/ops python scripts/ops/retime_physical_plan.py \
 ```
 
 Plans that cannot fit the 5 ms physical grid or packet window are rejected,
-not thinned. The Model 1 query period remains 2 ms; labels use completed USB
+not thinned. The IDM query period remains 2 ms; labels use completed USB
 report coordinates and estimated phone sample times. Until this profile
 passes fresh receiver and stock-game measurements, use 2 ms.
 
@@ -565,7 +565,7 @@ plan, the normal display-witness qualification and touch anchors enabled.
 The collector creates both own-boot four-tap anchor plans at 5 ms. Export
 with **only fresh 5 ms receiver evidence**, the usual 5 ms/2% admission
 bounds and all native-frame and source-split checks. Retain the actual USB
-completion timestamps, not the authored sample grid: Model 1's output
+completion timestamps, not the authored sample grid: IDM's output
 query spacing remains 2 ms. Require the normal smoke and clip admission
 before bulk fallback. A new 5 ms camera/game setup cannot retroactively
 qualify an existing 2 ms recording; preserve previous campaign IDs, raw
@@ -584,7 +584,7 @@ python scripts/ops/run_timed_pico_campaign.py --manifest "$CAMPAIGN_MANIFEST" \
   --out "$CAMPAIGN_OUT" --admission-only
 ```
 
-A successful registration writes `reviewed-train-044/admission.json` with the three episode ranges. Its Model 1 loader input is `reviewed-train-044/admitted-bundle/bundle.json`. Copy the complete admitted bundle to use the same bytes on another machine. To reproduce admission from raw evidence on that machine, run both commands there. On the first Pico recording, the laptop and training Mac recovered identical training targets, frame times and episodes. Rounding in the clock fit and differences in the decoded RGB arrays gave the two bundles different digests.
+A successful registration writes `reviewed-train-044/admission.json` with the three episode ranges. Its IDM loader input is `reviewed-train-044/admitted-bundle/bundle.json`. Copy the complete admitted bundle to use the same bytes on another machine. To reproduce admission from raw evidence on that machine, run both commands there. On the first Pico recording, the laptop and training Mac recovered identical training targets, frame times and episodes. Rounding in the clock fit and differences in the decoded RGB arrays gave the two bundles different digests.
 
 ## Time a stock Pico recording with ReplayKit
 
@@ -645,7 +645,7 @@ unattempted recording IDs; existing campaign receipts and labels stay intact.
 
 Run the ordinary `xr2_timed_paths.export_game_labels` command with the calibrated receiver folders. It rechecks the source and native marker fits and matches uniquely identifiable adjacent game frames. It reports each clock difference, observed frame rates and supported native spans. An observed disagreement above the timing limit rejects the recording. A missing packet or missed refresh removes the affected span. Packing repeats the calculations from each stock recording’s original files. The existing contact, timing and path limits still apply. Physical ReplayKit/native coexistence and admission on a complete 52-second XR2 stock run require measurement.
 
-## Model 1 command recovery campaign (Explore)
+## IDM command recovery campaign (Explore)
 
 Current bounds and measured results are in
 [the campaign record](../research/experiments/M1-COMMAND-RECOVERY-20261027.md).
@@ -657,7 +657,7 @@ unchanged; this campaign indexes new clips and initializes from the existing MVP
   with a new `--root`, operator `--ready-note` for Inbound, and the verified helper
   receipt for helper/retrieval. It uses temporary loopback Appium transports and
   existing WDA. Never rebuild a healthy WDA to run it.
-- Before capture: `scripts/model1/command_corpus.py plan --total 2600
+- Before capture: `scripts/idm/command_corpus.py plan --total 2600
   --settings-note 'operator-confirmed settings' --out RUN/assignment.json`.
   This refuses to overwrite session assignments. `size --help` quotes measured
   throughput, RAM, compute and remaining per-phone allowance.
@@ -666,28 +666,28 @@ unchanged; this campaign indexes new clips and initializes from the existing MVP
   --stage /absolute/staged/source --source-commit REV --max-batches 12`.
   It closes owned phone sessions, admits on the laptop, verifies returned clips,
   and bounds the unverified backlog. Original videos stay on the rig.
-- Index only completed equal quotas: `scripts/model1/command_corpus.py freeze
+- Index only completed equal quotas: `scripts/idm/command_corpus.py freeze
   --corpus RUN/corpus --assignment RUN/assignment.json --out RUN/manifest.json`.
   A shortfall writes a quota report and refuses the training index; surplus and
   rejections remain outside the selected rows.
-- Stream selected frames: `scripts/model1/stream_command_bundle.py --corpus
+- Stream selected frames: `scripts/idm/stream_command_bundle.py --corpus
   RUN/corpus --assignment RUN/assignment.json --out RUN/bundle-staging`.
   Repeat after more completed sessions. Finalize with `--manifest RUN/manifest.json
   --ledger RUN/costs.json`; only uploaded disposable arrays are removed locally.
-- `scripts/model1/train_command_recovery_modal.py --help` requires the aggregate
+- `scripts/idm/train_command_recovery_modal.py --help` requires the aggregate
   ledger, both delivery checks, complete calibrated game review, an explicit runtime
   cap and the initialization checkpoint's models-volume path. It selects on new
   validation and consumes only the selected model's new test split once. A diagnosed
   resume uses `--resume` and a new charged attempt ID with the identical source/recipe.
-- `scripts/model2/compare_command_teachers.py --legacy OLD --endpoint-teacher NEW
+- `scripts/policy/compare_command_teachers.py --legacy OLD --endpoint-teacher NEW
   --sources EXPERT.mp4 --out RUN/relabel-comparison` explicitly loads the validated
   new teacher. `--diagnostic-candidate` permits comparison of an unadopted candidate
-  without approving it for Model 2. Both modes preserve existing labels/reviews.
+  without approving it for the policy. Both modes preserve existing labels/reviews.
 
-The epoch-46 loader remains Model 2's default. Never infer new rig/cloud authority
+The epoch-46 loader remains the policy's default. Never infer new rig/cloud authority
 from these commands; use the session's approved campaign budget and finite bounds.
 
-### Recursive Model 1 skateboard and park provenance
+### Recursive IDM skateboard and park provenance
 
 `config/skateboards.json` contains the seven immutable XR2 equipment slots; the operator disabled slot 5 owing to
 a suspected iPhone 11–XR sync issue.

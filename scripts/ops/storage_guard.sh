@@ -18,7 +18,7 @@
 #                  cannot alternate LOW/clear alerts
 #   MODAL_MAX_GB   warn when Modal volume usage > this (default 950 of the 1024 free-tier TiB)
 #   MODAL_VOLUME   Modal volume name (default trueskate-model1-good13100-20260927,
-#                  the current Model 1 corpus; trueskate-corpus was deleted)
+#                  the current IDM corpus; trueskate-corpus was deleted)
 set -u
 
 REPO=/Users/training-server/trueskate-ai

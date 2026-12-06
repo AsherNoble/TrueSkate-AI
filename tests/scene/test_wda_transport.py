@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from trueskate_ai.model2.scene.wda_transport import direct_submit
+from trueskate_ai.policy.scene.wda_transport import direct_submit
 
 
 @pytest.fixture
@@ -177,7 +177,7 @@ def test_direct_submit_only_accepts_loopback_http_root(base):
 
 
 def test_session_status_get_is_bounded_and_uses_no_body():
-    from trueskate_ai.model2.scene.wda_transport import direct_get
+    from trueskate_ai.policy.scene.wda_transport import direct_get
     from http.server import BaseHTTPRequestHandler
     class GetHandler(BaseHTTPRequestHandler):
         def do_GET(self):

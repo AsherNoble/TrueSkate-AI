@@ -35,7 +35,7 @@ def test_parallel_native_decoder_preserves_exact_pts_and_pixels(tmp_path):
 def test_bounded_swscale_is_explicit_and_preserves_derived_pixels(monkeypatch):
     av=pytest.importorskip('av')
     from trueskate_ai.collection.native_video import make_swscale_reformatter,swscale_threads
-    from trueskate_ai.model1.timed_dataset import DIRECT_FRAME_TRANSFORM,make_frame_transform
+    from trueskate_ai.idm.timed_dataset import DIRECT_FRAME_TRANSFORM,make_frame_transform
     rng=np.random.default_rng(903)
     frame=av.VideoFrame.from_ndarray(rng.integers(0,256,size=(896,414,3),dtype=np.uint8),
                                      format='rgb24').reformat(format='yuvj420p')

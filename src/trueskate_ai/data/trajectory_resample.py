@@ -1,7 +1,7 @@
 """Resample an executed gesture command to positions at evenly-spaced times.
 
 This is the keystone of the MVP-3 representation. Instead of predicting semantic
-waypoints plus an easing power, Model 1 predicts *where the finger was* at K
+waypoints plus an easing power, IDM predicts *where the finger was* at K
 fixed fractions of the gesture. That choice is what lets one architecture cover a
 straight drag, a basic curve, and eventually a Z: only K changes.
 

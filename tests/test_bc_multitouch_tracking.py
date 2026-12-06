@@ -3,16 +3,16 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from scripts.model2.build_bc_clips import (
+from scripts.policy.build_bc_clips import (
     TouchPeak,
     extract_touch_peaks,
     heatmaps_to_touch_tracks,
     touch_tracks_to_gestures,
 )
-from trueskate_ai.model2.tokens import gestures_to_param_vector
-from trueskate_ai.model2.dataset import group_overlapping_gestures
+from trueskate_ai.policy.tokens import gestures_to_param_vector
+from trueskate_ai.policy.dataset import group_overlapping_gestures
 from trueskate_ai.sim.gesture_params import unpack_gesture_params
-from trueskate_ai.model1.heatmap.peaks import (
+from trueskate_ai.idm.heatmap.peaks import (
     TouchPeak as CanonicalTouchPeak,
     extract_touch_peaks as canonical_extract_touch_peaks,
 )

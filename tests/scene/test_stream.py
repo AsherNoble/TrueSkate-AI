@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
-from trueskate_ai.model2.scene.stream import Stream
-from trueskate_ai.model2.scene.observation import prepare,sample_indices
+from trueskate_ai.policy.scene.stream import Stream
+from trueskate_ai.policy.scene.observation import prepare,sample_indices
 
 
 def test_live_snapshot_uses_same_sampler_and_rgb_conversion():
@@ -21,7 +21,7 @@ def test_live_snapshot_uses_same_sampler_and_rgb_conversion():
 @pytest.mark.parametrize('learned', [True, False])
 def test_runtime_warmup_precedes_fresh_input_acquisition_without_consuming_scene(learned):
     import torch
-    from trueskate_ai.model2.scene.live import acquire_observation
+    from trueskate_ai.policy.scene.live import acquire_observation
     events=[];observation=object()
     class Source:
         def wait_snapshot(self, timeout, *, fresh):
@@ -118,7 +118,7 @@ def test_fresh_acquisition_timeout_and_transport_error_never_use_old_valid_input
 
 
 def test_preparation_matches_cached_contiguous_layout_without_changing_rgb_values():
-    from trueskate_ai.model2.frame_prep import prep_frame_rgb
+    from trueskate_ai.policy.frame_prep import prep_frame_rgb
     source=np.arange(17*9*3,dtype=np.uint8).reshape(17,9,3)
     frames=[source.copy() for _ in range(6)]
     expected=np.stack([prep_frame_rgb(f,448,207).transpose(2,0,1) for f in frames])
@@ -128,7 +128,7 @@ def test_preparation_matches_cached_contiguous_layout_without_changing_rgb_value
 
 
 def test_plan_health_ignores_recovered_setup_gap_but_retains_inference_and_execution_gaps(monkeypatch):
-    import trueskate_ai.model2.scene.stream as module
+    import trueskate_ai.policy.scene.stream as module
     monkeypatch.setattr(module.time,'monotonic',lambda:10.)
     stream=Stream();frame=np.zeros((16,8,3),np.uint8);stream.frames.extend([(9.5,frame),(9.8,frame),(9.99,frame)])
     stream.last_gap=(9.5,9.8);stream.freshness_error='live stream interrupted'

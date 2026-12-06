@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 import pytest
 
-from trueskate_ai.model2.scene.review_frame_batches import NativeFrameBatches
+from trueskate_ai.policy.scene.review_frame_batches import NativeFrameBatches
 
 
 @pytest.fixture(scope="module")

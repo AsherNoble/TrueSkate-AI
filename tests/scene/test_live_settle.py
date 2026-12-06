@@ -8,7 +8,7 @@ import pytest
 
 
 spec = importlib.util.spec_from_file_location(
-    'live_settle_test', Path(__file__).resolve().parents[2]/'scripts/model2/play_chunk_live.py')
+    'live_settle_test', Path(__file__).resolve().parents[2]/'scripts/policy/play_chunk_live.py')
 live = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(live)
 

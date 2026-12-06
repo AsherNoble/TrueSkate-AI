@@ -86,7 +86,7 @@ def reanalyze(manifest,root,profile,ids,*,repeat_short=False):
         stock_capture(raw,timed.physical_step(load(raw/'plan.json'),require_version=True))
         old=load(raw/'clock-evidence.json')
         if old['status']!='withheld' or (raw/'labels.json').exists():raise ValueError('target has conflicting withheld proof')
-        from trueskate_ai.model1.pico_clips import MARKERS
+        from trueskate_ai.idm.pico_clips import MARKERS
         if any((raw/m).exists() or (raw/'native.mp4').with_suffix(m).exists() for m in MARKERS):
             raise ValueError('withheld target has contamination marker')
         remaining=current_capacity(manifest,root,state,row)

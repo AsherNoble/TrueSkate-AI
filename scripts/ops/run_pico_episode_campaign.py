@@ -15,10 +15,10 @@ from align_pico_motion import align
 from label_pico_recordings import passed
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts/model1"))
+sys.path.insert(0, str(ROOT / "scripts/idm"))
 from build_pico_bundle import EPISODE_QUOTA, episode_entry
 from train_trick_modal import upload_pico
-from trueskate_ai.model1.pico_clips import KIND, SPLITS, VERSION, read_labels, source_labels, validate_bundle
+from trueskate_ai.idm.pico_clips import KIND, SPLITS, VERSION, read_labels, source_labels, validate_bundle
 
 
 def save(path, value):

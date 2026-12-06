@@ -1,4 +1,4 @@
-# Model 1 MVP 2.0 — arbitrary single-drag recovery
+# IDM MVP 2.0 — arbitrary single-drag recovery
 
 **Historical design record.** The agreed 2026-10-11
 [collection → audit → training protocol](model1_curved_collection_v1.md)
@@ -13,9 +13,9 @@ collection/training launch or a frozen workload. Explore mode applies
 
 The MVP succeeds when the intended trick lands (the AGENTS.md north star). The
 operator's practical test is an expert demonstration of a single trick, the
-kickflip first, followed by Model 1 gesture inference and execution of the
+kickflip first, followed by IDM gesture inference and execution of the
 inferred gestures in the Workshop. Score whether the intended trick is
-reproduced; Model 2 is not required. Retain positional accuracy and human
+reproduced; the policy is not required. Retain positional accuracy and human
 overlay review alongside this end-to-end outcome so failures can be diagnosed.
 
 Use demonstrations whose strokes are single-finger and sequential, such as the
@@ -98,7 +98,7 @@ and measure ||p_pred(t_f) - p_target(t_f)||_2. The operator requests the closest
 practical equivalent to the linear model's accepted error, with perfection
 deferred if the MVP works. The current linear scorer uses normalized Euclidean
 position tolerance **0.03** and absolute duration tolerance **0.10 s**
-(`model1/linear/training.py`). Reuse these as provisional MVP tolerances until
+(`idm/linear/training.py`). Reuse these as provisional MVP tolerances until
 the outcome-tolerance test (AGENTS.md, "Precision from outcomes") gives a
 measured bound, applying position comparisons along the whole path, including
 endpoints, rather than only to start/end. Report per-frame distributions and

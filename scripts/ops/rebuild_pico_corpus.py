@@ -9,8 +9,8 @@ import shutil
 
 from align_pico_motion import align
 from label_pico_recordings import passed
-from trueskate_ai.model1 import pico_clips as pc
-from trueskate_ai.model1.curved.capture import file_sha256
+from trueskate_ai.idm import pico_clips as pc
+from trueskate_ai.idm.curved.capture import file_sha256
 
 
 def one(job):

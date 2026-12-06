@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from trueskate_ai.model2.scene.finger_visible import RECORDING, display_gestures
+from trueskate_ai.policy.scene.finger_visible import RECORDING, display_gestures
 
 
 def source():

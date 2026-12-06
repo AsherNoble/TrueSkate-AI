@@ -426,7 +426,7 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     if lo>=hi:
         raise ValueError('display trace and visually verified foreground game do not overlap')
     # A physically repeated display is represented by a wider movie interval.
-    # Keep the existing native-frame continuity rule for downstream Model 1 windows.
+    # Keep the existing native-frame continuity rule for downstream IDM windows.
     indices=np.arange(lo,hi+1)
     excluded=match.get('excluded_native_frames',[])
     if excluded:

@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from trueskate_ai.collection import pico_timing as t
-from trueskate_ai.model1 import pico_clips as pc
+from trueskate_ai.idm import pico_clips as pc
 from test_pico_corrected_pipeline import observations, production_meta, write_bundle
 
 

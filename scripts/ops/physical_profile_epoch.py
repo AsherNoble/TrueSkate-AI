@@ -1,7 +1,7 @@
 """Exact positive physical qualification for an explicit 5 ms collection epoch.
 
 No hardware operations. The ordinary game-frame/USB/touch/episode contracts
-remain unchanged and Model 1's query grid remains 2 ms.
+remain unchanged and IDM's query grid remains 2 ms.
 """
 from pathlib import Path
 import math

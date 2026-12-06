@@ -6,7 +6,7 @@ import subprocess
 import numpy as np
 import pytest
 
-from trueskate_ai.model2.scene import review_video
+from trueskate_ai.policy.scene import review_video
 
 
 def _fixture(tmp_path):

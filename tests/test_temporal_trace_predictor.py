@@ -1,6 +1,6 @@
 import torch
 
-from trueskate_ai.model1.temporal.predictor import (
+from trueskate_ai.idm.temporal.predictor import (
     TemporalTracePredictor,
     TemporalTraceState,
 )

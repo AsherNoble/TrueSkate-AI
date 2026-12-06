@@ -15,7 +15,7 @@ from test_timed_teacher_replay import campaign, contact
 from test_pico_training_schedule import parents
 from trueskate_ai.collection import pico_training_schedule as sched
 from trueskate_ai.control import pico_timed_path as timed
-from trueskate_ai.model1.timed_contacts import SPIN_XY
+from trueskate_ai.idm.timed_contacts import SPIN_XY
 
 
 def reviewed_template(seed=17):
@@ -124,7 +124,7 @@ def test_propose_binds_checkpoint_used_bundle_and_fresh_seed(campaign,tmp_path):
 
 
 def test_used_report_accepts_only_same_corpus_compact_lineage(tmp_path,monkeypatch):
-    from trueskate_ai.model1 import timed_dataset
+    from trueskate_ai.idm import timed_dataset
     plan=reviewed_template()
     path=tmp_path/'plan.json';path.write_text(json.dumps(plan))
     coverage=tmp_path/'coverage.json';coverage.write_text(json.dumps(dict(bundle_sha256='raw',

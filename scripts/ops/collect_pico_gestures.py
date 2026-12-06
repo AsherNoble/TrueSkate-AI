@@ -26,7 +26,7 @@ from record_pico_kickflips import GAME, http, phone_session  # noqa: E402
 
 from trueskate_ai.collection import pico_gestures  # noqa: E402
 from trueskate_ai.collection.pico_trajectory import VERSION
-from trueskate_ai.model2.execution_trace import Submission  # noqa: E402
+from trueskate_ai.policy.execution_trace import Submission  # noqa: E402
 
 HERE = Path(__file__).parent
 

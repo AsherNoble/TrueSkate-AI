@@ -90,7 +90,7 @@ accepted_total() {
 import json
 import sys
 from pathlib import Path
-from trueskate_ai.model1.linear.dataset import discover_basic_linear_samples
+from trueskate_ai.idm.linear.dataset import discover_basic_linear_samples
 
 root, device, baseline, screen = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]), sys.argv[4]
 samples, _ = discover_basic_linear_samples(root)
