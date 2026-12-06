@@ -6,6 +6,7 @@ from pathlib import Path
 from .curved.contract import digest, save_json
 from .timed_contacts import sample_states
 from .timed_dataset import file_hash, load_bundle
+from trueskate_ai.collection.skateboards import condition, catalogue
 from .trick import review
 from trueskate_ai.model2.scene.review_frame_batches import BATCH_SIZE, NativeFrameBatches
 
@@ -24,7 +25,7 @@ def gesture_origins(folder, source):
     return {gesture: seq["origin"] for seq in sequences for gesture in seq["gesture_ids"]}
 
 
-def episode_sample(row, labels, pts_us, start, length, origins):
+def episode_sample(row, labels, pts_us, start, length, origins, boards=None):
     times = pts_us[start:start + length]
     strokes = []
     for contact in labels["contacts"]:
@@ -44,7 +45,11 @@ def episode_sample(row, labels, pts_us, start, length, origins):
     board_overlap = any(a["track"] == 0 and b["track"] == 1
                         and max(a["onset_s"],b["onset_s"]) < min(a["release_s"],b["release_s"])
                         for a in strokes for b in strokes)
-    return dict(recording=row["id"], run=start, park=row["park"], deck=row["deck"], clock_rate=1.,
+    metadata = condition(row)
+    if metadata.get("skateboard") is not None:
+        board = (boards if boards is not None else catalogue())[metadata["skateboard"]]
+        metadata["skateboard_description"] = f"Slot {board['skateboard']:02d} · {board['shape']} · {board['deck']}"
+    return dict(recording=row["id"], run=start, park=row["park"], **metadata, clock_rate=1.,
                 board_overlap=board_overlap, spin=any(s["track"] == 2 for s in strokes),
                 run_kind="Timed Pico", frame_times_s=(times/1e6).tolist(), strokes=strokes,
                 frame_states=sample_states(labels,times).tolist())
@@ -72,10 +77,11 @@ def prepare(captures, out, count):
             raise ValueError("review requires distinct recordings matching their admitted movies")
         seen.add(movie_id)
         origins = gesture_origins(folder, labels["source"])
+        boards = catalogue(folder/"admitted-bundle"/"skateboards.json") if "skateboard" in row else None
         for start, length in row["episodes"]:
             number = len(samples) + 1
             code = f"{number:02d}"
-            sample = episode_sample(row, labels, times, start, length, origins)
+            sample = episode_sample(row, labels, times, start, length, origins, boards)
             samples.append(dict(sample, id=number, code=code))
             sources[number] = dict(video=movie, times=sample["frame_times_s"], first_pts=times[0]/1e6)
             clips.append(dict(code=code, recording=row["id"], run=start, frames=length,

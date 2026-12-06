@@ -3,6 +3,7 @@
 // actions to the 2ms board grid (ceiling, recorded by host), drains receipts, and
 // supplies protected-control validation. States use zero-order hold, not curves.
 #pragma once
+#include "report_profile.h"
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -12,7 +13,6 @@
 namespace pico_stream {
 constexpr std::size_t kContacts = 3, kQueueCapacity = 32, kEventCapacity = 128;
 constexpr std::size_t kTimedQueueCapacity = 128; // at most 256 ms at full density
-constexpr std::uint64_t kStepUs = 2000;
 constexpr std::uint8_t kReportId = 1;
 struct Contact { bool down = false; std::uint16_t x = 0, y = 0; };
 using State = std::array<Contact, kContacts>;
@@ -49,6 +49,7 @@ struct Config {
   std::uint64_t watchdog_us = 100000;
   std::uint64_t source_age_us = 75000;
   std::uint64_t completion_timeout_us = 20000;
+  bool omit_neutral_repeats = false; // opt-in for timed plans only
 };
 // Pure, bounded callback; nullptr deliberately rejects every DOWN plan.
 using Validator = bool (*)(const State& retained_predecessor, const Action&, void*);
@@ -100,6 +101,7 @@ class Executor {
     session_ = session; revision_ = 1; frozen_ = now;
     fault_ = Fault::None; armed_ = true; count_ = 0; started_ = false;
     predicted_ = submitted_ = completed_ = State{};
+    completed_pure_neutral_ = false;
     callback_error_.store(false, std::memory_order_release);
     last_now_ = now; fresh_us_ = now; next_try_us_ = now;
     emit(EventKind::Armed, now);
@@ -238,6 +240,15 @@ class Executor {
     if (!count_ || (!started_ && now < queued_action(0).timestamp_us)) return;
     if (now < queued_action(0).timestamp_us) {
       if (now < next_repeat_us_) return;
+      // A completed lift report still carries contact records (tip up, in
+      // range). Preserve its first following genuinely empty HID report.
+      // Only duplicate all-up timed HOLDs may then be omitted; never consume
+      // an admitted action or manufacture a USB token/completion. Leave the
+      // repeat deadline anchored so the due-action branch reports the actual
+      // elapsed omitted slots, even if the queued suffix is replaced.
+      if (config_.omit_neutral_repeats && queued_action(0).timed &&
+          completed_pure_neutral_ && !release_pending_ && !any_down(submitted_) &&
+          !any_down(completed_) && !any_down(last_maybe_down_)) return;
       // Reserve spacing for the next admitted obligation. A late repeated HOLD
       // must never occupy the endpoint opportunity needed by its LIFT.
       if (queued_action(0).timestamp_us-now < config_.report_period_us) {
@@ -384,6 +395,7 @@ class Executor {
     }
     if (success) {
       completed_ = pending_state_;
+      completed_pure_neutral_ = pending_pure_neutral_;
       last_maybe_down_ = completed_;
       emit(EventKind::Complete, receipt_time, Fault::None, token, pending_release_, pending_action_us_, completed_, pending_repeat_, 0, time_known);
       if (!any_down(completed_)) release_pending_ = false;
@@ -427,6 +439,7 @@ class Executor {
     pending_token_ = token; pending_state_ = state; pending_release_ = release; pending_repeat_ = repeat;
     pending_action_us_ = action; pending_started_us_ = now; submitting_ = true; timeout_reported_ = false;
     const Report report = make_report(state);
+    pending_pure_neutral_ = report[18] == 0;
     expected_token_.store(token, std::memory_order_release);
     emit(EventKind::SubmitStarted, now, Fault::None, token, release, action, state, repeat);
     const SubmitResult result = backend.try_submit(token, report);
@@ -474,6 +487,7 @@ class Executor {
   std::uint32_t next_token_=0, pending_token_=0;
   bool armed_=false, outstanding_=false, submitting_=false, release_pending_=false;
   bool pending_release_=false, pending_repeat_=false, started_=false, timeout_reported_=false;
+  bool pending_pure_neutral_=false, completed_pure_neutral_=false;
   Fault fault_=Fault::None;
   std::uint64_t mailbox_completed_at_us_ = std::numeric_limits<std::uint64_t>::max();
   std::atomic<std::uint32_t> expected_token_{0}, mailbox_{0};

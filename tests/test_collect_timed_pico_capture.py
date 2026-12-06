@@ -258,3 +258,705 @@ def test_witness_capture_refuses_an_ordinary_runner_before_recorder_or_motion(tm
     with pytest.raises(RuntimeError,match='route is unavailable'):
         capture.run_capture(args,('device','port'),silence)
     assert not (tmp_path/'start-intent.json').exists()
+
+
+def test_reuses_only_verified_same_condition_receipts_after_one_reset(tmp_path, monkeypatch):
+    import shutil
+    park='Skatepark: Inbound'
+    old=tmp_path/'old'
+    out=tmp_path/'new'
+    shots=out/'scene-selection'
+    old.mkdir()
+    shots.mkdir(parents=True)
+    def receipt(name):
+        path=old/name
+        path.write_bytes(name.encode())
+        return dict(path=name,sha256=capture.file_hash(path))
+    selection=dict(profile_sha256='profile',qualification_sha256='qualification',
+                   park=dict(kind='park',target=park,selected=receipt('park-selected.png'),gameplay=receipt('park-game.png')),
+                   skateboard=dict(kind='skateboard',target=0,selected=receipt('board-selected.png'),gameplay=receipt('board-game.png')),
+                   park_retained=receipt('park-retained.png'),skateboard_retained=receipt('board-retained.png'))
+    shutil.copyfile(old/'board-retained.png',old/'skateboard-reference.png')
+    reference=receipt('park-reference.png')
+    before=receipt('before.png')
+    capture.save(old/'scene-selection.json',selection)
+    scene=dict(park=dict(park=park,reference_sha256=reference['sha256'],screenshot_sha256=before['sha256']),
+               skateboard=dict(id=0,reference_sha256=selection['skateboard_retained']['sha256']),
+               selection_sha256=capture.file_hash(old/'scene-selection.json'))
+    capture.save(old/'scene.json',scene)
+    capture.save(old/'capture.json',dict(status='captured'))
+    calls=[]
+    class Selector:
+        identity='profile'
+        def __init__(self):
+            self.out=shots
+        def current(self):
+            return dict(park=park,skateboard=0)
+        def shot(self,label):
+            path=shots/(label+'.png')
+            path.write_bytes(label.encode())
+            return dict(path=str(path.relative_to(out)),sha256=capture.file_hash(path))
+        def sleep(self,_): pass
+        def execute(self,a):
+            calls.append(a)
+        def select(self,*a): pytest.fail('unnecessary menu route')
+        def verify_game(self,kind,target):return self.shot('retained-'+kind)
+    def park_check(shot,reference,**kw):
+        if Path(shot).name.endswith('-start.png'):
+            raise ValueError('moved camera')
+    monkeypatch.setattr(capture,'short_reset_press',lambda s:s.execute([['press',207,50,.05]]))
+    monkeypatch.setattr(capture,'verify_gameplay',lambda *a:None)
+    monkeypatch.setattr(capture,'verify_workshop',park_check)
+    def check(shot,reference,park,deck_reference,deck,*,skateboard,skateboard_reference):
+        assert skateboard==0 and skateboard_reference==old/'skateboard-reference.png'
+    monkeypatch.setattr(capture,'validate_scene',check)
+    args=SimpleNamespace(park=park,skateboard=0,park_reference=old/'park-reference.png',previous_selection=old)
+    result=capture.prepare_scene_selection(args,Selector(),'qualification')
+    assert calls==[[['press',207,50,.05]]]
+    for kind in ('park','skateboard'):
+        assert result[kind]['selected']['sha256']==selection[kind]['selected']['sha256']
+        assert result[kind]['gameplay']['sha256']==selection[kind]['gameplay']['sha256']
+        assert result[kind]['previous_selection_sha256']==scene['selection_sha256']
+    assert result['skateboard_retained']['path']!=selection['skateboard_retained']['path']
+    (old/'board-selected.png').write_bytes(b'tampered')
+    with pytest.raises(ValueError,match='selection screenshot differs'):
+        capture.prepare_scene_selection(args,Selector(),'qualification')
+
+
+def test_automatic_export_never_dispatches_past_withheld_first_recording(tmp_path,monkeypatch):
+    import run_timed_pico_campaign as campaign
+    from xr2_timed_paths import export_game_labels
+    root=tmp_path/'runs'
+    first=root/'one'
+    first.mkdir(parents=True)
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,{'recordings':[]})
+    capture.save(first/'capture.json',dict(status='captured'))
+    cadence=dict(trajectory_version=capture.sched.timed.VERSION)
+    capture.save(first/'plan.json',cadence)
+    (tmp_path/'receiver').mkdir();capture.save(tmp_path/'receiver'/'plan.json',cadence)
+    monkeypatch.setattr(campaign,'read_campaign',lambda _: [dict(id='one'),dict(id='two')])
+    called=[]
+    def withhold(folder,*args):
+        called.append(folder)
+        capture.save(folder/'clock-evidence.json',dict(status='withheld'))
+        return {'status':'withheld'}
+    monkeypatch.setattr(export_game_labels,'publish',withhold)
+    monkeypatch.setattr(campaign.subprocess,'run',lambda *a,**kw:pytest.fail('new motion after withheld smoke'))
+    monkeypatch.setattr(campaign,'register',lambda *a,**kw:pytest.fail('withheld recording admitted'))
+    args=SimpleNamespace(out=root,manifest=manifest,minutes=10,max_captures=2,admission_only=False,receiver=[tmp_path/'receiver'])
+    campaign.run(args)
+    assert called==[first] and not (first/'labels.json').exists()
+    assert capture.load(root/'campaign.json')['recordings']['one']=='withheld independent timing evidence'
+
+
+def test_native_timeline_uses_four_decoder_threads_without_relaxing_frame_checks(tmp_path,monkeypatch):
+    movie=tmp_path/'native.mp4'
+    decoded=dict(streams=[dict(time_base='1/600',nb_frames='3',width=1656,height=3584,codec_name='hevc')],
+                 frames=[dict(pts=t,width=1656,height=3584) for t in (100,110,120)])
+    monkeypatch.delenv('TRUESKATE_NATIVE_DECODE_THREADS',raising=False)
+    expected_threads=['4']
+    def probe(argv,**kwargs):
+        assert argv[0]=='ffprobe' and argv[-1]==str(movie)
+        assert argv[argv.index('-threads')+1]==expected_threads[0]
+        assert argv[argv.index('-err_detect')+1]=='explode'
+        assert '-show_frames' in argv and '-show_streams' in argv
+        assert kwargs['check'] and kwargs['capture_output']
+        return SimpleNamespace(stdout=json.dumps(decoded),stderr='')
+    monkeypatch.setattr(capture.subprocess,'run',probe)
+    info,times=capture.native_timeline(movie,'ffprobe')
+    assert info['pts']==[100,110,120]
+    assert times==pytest.approx([100/600,110/600,120/600])
+    assert 'codec_name' not in info
+    assert capture.native_timeline(movie,'ffprobe',include_codec=True)[0]['codec_name']=='hevc'
+    monkeypatch.setenv('TRUESKATE_NATIVE_DECODE_THREADS','1');expected_threads[0]='1'
+    assert capture.native_timeline(movie,'ffprobe')[0]['pts']==[100,110,120]
+    monkeypatch.setenv('TRUESKATE_NATIVE_DECODE_THREADS','8')
+    with pytest.raises(ValueError,match='threads'):
+        capture.native_timeline(movie,'ffprobe')
+    monkeypatch.setenv('TRUESKATE_NATIVE_DECODE_THREADS','1')
+    decoded['frames'].pop()
+    with pytest.raises(ValueError,match='frame count'):
+        capture.native_timeline(movie,'ffprobe')
+    decoded['frames'].append(dict(pts=110,width=1656,height=3584))
+    with pytest.raises(ValueError,match='native PTS'):
+        capture.native_timeline(movie,'ffprobe')
+
+
+def test_external_export_window_reserves_only_remaining_same_cell_quota_and_keeps_order(tmp_path,monkeypatch):
+    import run_timed_pico_campaign as campaign
+    import fixed_scene_selector
+    park='Skatepark: Inbound'
+    root=tmp_path/'runs'
+    root.mkdir()
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=park,skateboard=0,clips=8),
+                                          dict(park=park,skateboard=1,clips=3)]))
+    def row(n,slot):
+        return dict(id=f'r{n}',park=park,skateboard=slot,plan=f'{n}.json',park_reference='p.png')
+    rows=[row(n,0) for n in range(5)]+[row(5,1)]
+    monkeypatch.setattr(campaign,'read_campaign',lambda p:rows)
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:None)
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    def ready(folder):
+        capture.save(folder/'clock-evidence.json',dict(status='passed'))
+        capture.save(folder/'labels.json',{})
+    first=root/'r0'
+    first.mkdir()
+    capture.save(first/'capture.json',dict(status='captured'))
+    ready(first)
+    registered=[]
+    def register(folder,entry,*,smoke,remaining):
+        registered.append(entry['id'])
+        assert smoke==(entry['id']=='r0')
+        return dict(status='admitted',episodes=[[i*120,120] for i in range(min(3,remaining))])
+    monkeypatch.setattr(campaign,'register',register)
+    captured=[]
+    def actuate(cmd,check):
+        path=Path(cmd[cmd.index('--out')+1])
+        path.mkdir()
+        capture.save(path/'capture.json',dict(status='captured'))
+        captured.append(path.name)
+    monkeypatch.setattr(campaign.subprocess,'run',actuate)
+    args=SimpleNamespace(out=root,manifest=manifest,minutes=100,max_captures=10,admission_only=False,
+        pending_exports=4,receiver=None,phone_ip='phone',port='serial',tunnel_python='device-python',
+        selector_profile='profile',selector_qualification='report',selector_state='state',rig_owner='owner',
+        rsd=None,touch_anchors=False,frame_witnesses=False,marker_helper=None,
+        runner=None,cleanup_python=None,attachment_directory=None)
+    # The admitted smoke consumes three of the eight target clips. Exactly five
+    # possible clips remain, reserved in two further physical recordings.
+    campaign.run(args)
+    state=capture.load(root/'campaign.json')
+    assert captured==['r1','r2'] and registered==['r0']
+    assert [r['reserved_clips'] for r in state['pending_exports']]==[3,2]
+    assert state['quota_progress'][0]['clips']==3
+    # An out-of-order CPU worker cannot consume r1's reservation.
+    ready(root/'r2')
+    campaign.run(args)
+    assert registered==['r0','r0'] and captured==['r1','r2']
+    # Once both are ready, ordinary ordered registration consumes exactly the
+    # quota. No further captures for slot 0; slot 1 becomes eligible.
+    ready(root/'r1')
+    campaign.run(args)
+    assert registered[-3:]==['r0','r1','r2']
+    assert captured==['r1','r2','r5']
+    state=capture.load(root/'campaign.json')
+    assert state['quota_progress'][0]['clips']==8
+    assert state['pending_exports']==[dict(id='r5',park=park,skateboard=1,reserved_clips=3)]
+
+
+def test_external_export_window_does_not_bypass_smoke(tmp_path,monkeypatch):
+    import run_timed_pico_campaign as campaign
+    park='Skatepark: Inbound'
+    root=tmp_path/'runs'
+    smoke=root/'one'
+    smoke.mkdir(parents=True)
+    manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=park,skateboard=0,clips=8)]))
+    capture.save(smoke/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(campaign,'read_campaign',lambda p:[dict(id=n,park=park,skateboard=0) for n in ('one','two')])
+    monkeypatch.setattr(campaign.subprocess,'run',lambda *a,**kw:pytest.fail('a new recording was dispatched'))
+    args=SimpleNamespace(manifest=manifest,out=root,minutes=10,max_captures=10,admission_only=False,pending_exports=4)
+    campaign.run(args)
+    assert capture.load(root/'campaign.json')['pending_exports']==[]
+
+
+@pytest.mark.parametrize('settles',[True,False])
+def test_full_fixed_route_permits_only_one_verified_reset_before_fresh_grip(tmp_path,monkeypatch,settles):
+    park='Skatepark: Inbound'
+    shots=tmp_path/'scene-selection'
+    shots.mkdir()
+    events=[]
+    reset=False
+    class Selector:
+        identity='profile'
+        out=shots
+        def current(self):
+            return dict(park=park,skateboard=0)
+        def shot(self,label):
+            path=shots/(label+'.png')
+            path.write_bytes(label.encode())
+            return dict(path=str(path.relative_to(tmp_path)),sha256=capture.file_hash(path))
+        def sleep(self,_): pass
+        def execute(self,a):
+            nonlocal reset
+            assert a==[['press',207,50,.05]]
+            assert not reset
+            reset=True
+            events.append('reset')
+        def select(self,kind,target):
+            events.append('select-'+kind)
+            return dict(kind=kind,target=target)
+        def verify_game(self,kind,target):
+            events.append('retained-'+kind)
+            return self.shot('retained-'+kind)
+    monkeypatch.setattr(capture,'short_reset_press',lambda s:s.execute([['press',207,50,.05]]))
+    monkeypatch.setattr(capture,'verify_gameplay',lambda *a:events.append('gameplay'))
+    def park_check(shot,reference,**kw):
+        assert reference==tmp_path/'park.png'
+        if not reset or not settles:
+            raise ValueError('moved camera')
+        events.append('matched-original-reference')
+    monkeypatch.setattr(capture,'verify_workshop',park_check)
+    args=SimpleNamespace(park=park,skateboard=0,park_reference=tmp_path/'park.png')
+    if settles:
+        proof=capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert proof['skateboard_retained']['path'].endswith('retained-skateboard.png')
+        assert events.index('gameplay')<events.index('reset')<events.index('matched-original-reference')
+        assert events.index('matched-original-reference')<events.index('select-skateboard')<events.index('retained-skateboard')
+    else:
+        with pytest.raises(ValueError,match='park reference failed'):
+            capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert events.count('reset')==1
+        assert 'select-skateboard' not in events and 'retained-skateboard' not in events
+
+
+def test_full_fixed_route_never_resets_from_an_overlay(tmp_path,monkeypatch):
+    park='Skatepark: Inbound'
+    shots=tmp_path/'scene-selection'
+    shots.mkdir()
+    class Selector:
+        identity='profile'
+        out=shots
+        def select(self,kind,target):
+            return dict(kind=kind,target=target)
+        def current(self):
+            return dict(park=park,skateboard=0)
+        def shot(self,label):
+            return dict(path='scene-selection/menu.png')
+        def execute(self,a):
+            pytest.fail('reset tapped from unknown overlay')
+    def overlay(*a):
+        raise ValueError('menu or editor visible')
+    monkeypatch.setattr(capture,'verify_gameplay',overlay)
+    args=SimpleNamespace(park=park,skateboard=0,park_reference=tmp_path/'park.png')
+    with pytest.raises(ValueError,match='menu or editor'):
+        capture.prepare_scene_selection(args,Selector(),'qualification')
+
+
+@pytest.mark.parametrize('failure',[None,'foreign','foreground','deadline','pause','overlay','viewport','second'])
+def test_nonworkshop_cadence_reset_is_owned_bounded_and_unlabelled(tmp_path,monkeypatch,failure):
+    import threading
+    uid=str(uuid.uuid4())
+    reference=tmp_path/'reference.png'
+    reference.write_bytes(b'independent park reference')
+    args=SimpleNamespace(out=tmp_path,park='Skatepark: Inbound',park_reference=reference,pause_file=tmp_path/'PAUSE')
+    if failure=='pause':
+        args.pause_file.touch()
+    if failure=='second':
+        (tmp_path/'cadence-reset-intent.json').touch()
+    if failure=='overlay':
+        def non_game(_):raise ValueError('menu or editor')
+        monkeypatch.setattr(capture,'verify_gameplay',non_game)
+    else:
+        monkeypatch.setattr(capture,'verify_gameplay',lambda _:None)
+    def moved(*args,**kwargs):raise ValueError('scene not at saved start')
+    monkeypatch.setattr(capture,'verify_workshop',moved)
+    requests=[]
+    def http(url,payload=None,timeout=0):
+        assert 0<timeout<=2.
+        requests.append((url,payload))
+        if url.endswith('/wda/video'):
+            return dict(value=dict(uuid=str(uuid.uuid4()) if failure=='foreign' else uid))
+        if url.endswith('/wda/activeAppInfo'):
+            return dict(value=dict(bundleId='other' if failure=='foreground' else capture.GAME))
+        if url.endswith('/screenshot'):
+            return dict(value='c2hvdA==')
+        if url.endswith('/window/rect'):
+            return dict(value=dict(width=375 if failure=='viewport' else 414,height=896))
+        if url.endswith('/wda/touchAndHold'):
+            assert payload==dict(x=207,y=50,duration=.05)
+            assert capture.load(tmp_path/'cadence-reset-intent.json')['unlabelled'] is True
+            return dict(value=None)
+        pytest.fail('unexpected request')
+    monkeypatch.setattr(capture,'http',http)
+    events=[]
+    def event(kind,**fields):events.append((kind,fields))
+    deadline=capture.time.monotonic()+(1 if failure=='deadline' else 10)
+    if failure:
+        with pytest.raises((ValueError,RuntimeError)):
+            capture.restore_cadence_dispatch_start(args,'phone','base',dict(uuid=uid),deadline,threading.Event(),event)
+        assert not any(path.endswith('/wda/touchAndHold') for path,_ in requests)
+    else:
+        selected=[]
+        capture.restore_cadence_dispatch_start(args,'phone','base',dict(uuid=uid),deadline,threading.Event(),event,
+                                               assert_selection=lambda:selected.append(True))
+        assert len([path for path,_ in requests if path.endswith('/wda/touchAndHold')])==1
+        assert [kind for kind,_ in events]==['cadence-reset-intent','cadence-reset-acknowledged']
+        assert selected and events[0][1]['reference_sha256']==capture.file_hash(reference)
+        assert not (tmp_path/'labels.json').exists() and not (tmp_path/'before-dispatch.png').exists()
+
+
+def test_nonworkshop_scenery_gate_ignores_rotated_board_but_requires_all_four_upper_patches(tmp_path,monkeypatch):
+    import cv2
+    import numpy as np
+    import collect_pico_gestures as scenery
+    rng=np.random.default_rng(20261129)
+    a=rng.integers(0,256,size=(896,414),dtype=np.uint8)
+    b=a.copy()
+    # Different deck and ground, including the y320:490 overlap of the old
+    # generic regions, must not invalidate otherwise identical park landmarks.
+    b[388:]=255-a[388:]
+    reference=tmp_path/'reference.png'
+    image=tmp_path/'live.png'
+    cv2.imwrite(str(reference),a)
+    cv2.imwrite(str(image),b)
+    monkeypatch.setattr(scenery,'verify_gameplay',lambda p:capture.file_hash(p))
+    scenery.verify_workshop(image,reference)
+    for left,top,right,bottom in ((70,125,190,235),(225,125,380,235),(70,235,190,365),(225,235,380,365)):
+        wrong=b.copy()
+        wrong[top:bottom,left:right]=rng.integers(0,256,size=(bottom-top,right-left),dtype=np.uint8)
+        cv2.imwrite(str(image),wrong)
+        with pytest.raises(ValueError,match='scenery unverified'):
+            scenery.verify_workshop(image,reference)
+
+
+def test_reciprocal_projective_grip_flip_retains_exact_threshold_and_rejects_wrong_board(tmp_path,monkeypatch):
+    import cv2
+    import numpy as np
+    # Smooth but distinctive asymmetric colours inscribed on a fixed board
+    # plane; synthesize its opposite orientation without fitting to pixels.
+    x,y=np.meshgrid(np.arange(414,dtype=np.float32),np.arange(896,dtype=np.float32))
+    board=np.stack((125+70*np.sin(y/22),130+80*np.cos((x-207)/10+y/35),
+                    120+85*np.cos(y/13)),axis=2)
+    board=np.clip(board,0,255).astype(np.uint8)
+    fy,fx=np.meshgrid(np.arange(395,625,dtype=np.float32),np.arange(155,260,dtype=np.float32),indexing='ij')
+    b,c,cx=301.32,-.0028933,206.43
+    d=1+c*fy
+    tx=(cx+np.sqrt(1+b*c)*(fx-cx)/d).astype(np.float32)
+    ty=((b-fy)/d).astype(np.float32)
+    turned=board.copy()
+    turned[395:625,155:260]=cv2.remap(board,tx,ty,cv2.INTER_LINEAR)
+    ref=tmp_path/'board.png'
+    live=tmp_path/'turned.png'
+    wrong=tmp_path/'wrong.png'
+    cv2.imwrite(str(ref),board)
+    cv2.imwrite(str(live),turned)
+    cv2.imwrite(str(wrong),np.full_like(board,5))
+    score,evidence=capture.grip_orientation_error(live,ref)
+    assert score<=12 and evidence['grip_orientation']=='reversed'
+    assert evidence['grip_direct_error']>12
+    assert score==max(evidence['grip_reversed_errors'])
+    reciprocal,_=capture.grip_orientation_error(ref,live)
+    assert reciprocal<=12
+    same,evidence=capture.grip_orientation_error(ref,ref)
+    assert same==0 and evidence['grip_orientation']=='direct'
+    bad,_=capture.grip_orientation_error(wrong,ref)
+    assert bad>12
+    monkeypatch.setattr(capture,'verify_workshop',lambda *a,**k:{})
+    assert capture.validate_scene(live,ref,'Skatepark: Inbound',None,None,skateboard=0,
+                                  skateboard_reference=ref)['skateboard']['grip_orientation']=='reversed'
+    with pytest.raises(ValueError,match='visible deck differs'):
+        capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
+                               skateboard_reference=ref)
+    # Historical deck admissions do not silently adopt the new flip mapping.
+    with pytest.raises(ValueError,match='visible deck differs'):
+        capture.validate_scene(live,ref,'Skatepark: Inbound',ref,'legacy-deck')
+
+
+def test_session_marker_reset_menu_requires_both_exact_fixed_glyphs(tmp_path):
+    import cv2
+    import numpy as np
+    from PIL import Image
+    # Rebuild the compact fixed silhouettes on an otherwise synthetic menu.
+    frame=np.full((896,414,3),40,dtype=np.uint8)
+    frame[80:132,:270]=[210,15,25]
+    for ((x0,y0,x1,y1),(w,h),bits) in capture.RESET_GLYPHS:
+        glyph=np.unpackbits(np.frombuffer(bytes.fromhex(bits),dtype=np.uint8))[:w*h].reshape(h,w)
+        mask=cv2.resize(glyph,(x1-x0,y1-y0),interpolation=cv2.INTER_NEAREST)>0
+        frame[y0:y1,x0:x1][mask]=255
+    menu=tmp_path/'menu.png';Image.fromarray(frame).save(menu)
+    assert all(r>.86 for r,p in capture.verify_reset_menu(menu))
+    frame[153:181,29:241]=40
+    Image.fromarray(frame).save(menu)
+    with pytest.raises(ValueError,match='text not verified'):
+        capture.verify_reset_menu(menu)
+    assert len(capture.verify_reset_menu(menu,header_only=True))==1
+    with pytest.raises(ValueError,match="RESET menu visible"):
+        capture.verify_gameplay(menu,allow_idle_navigation=True)
+    for index,((x0,y0,x1,y1),(w,h),bits) in enumerate((*capture.RESET_GLYPHS,capture.RESET_ENABLED_GLYPH)):
+        glyph=np.unpackbits(np.frombuffer(bytes.fromhex(bits),dtype=np.uint8))[:w*h].reshape(h,w)
+        mask=cv2.resize(glyph,(x1-x0,y1-y0),interpolation=cv2.INTER_NEAREST)>0
+        mask=cv2.resize(glyph,(x1-x0,y1-y0),interpolation=cv2.INTER_NEAREST_EXACT)>0
+        frame[y0:y1,x0:x1][mask]=155 if index==1 else 255
+    Image.fromarray(frame).save(menu)
+    assert len(capture.verify_reset_menu(menu,already_set=True))==3
+    with pytest.raises(ValueError,match='text not verified'):
+        capture.verify_reset_menu(menu)
+    frame[:]=100
+    Image.fromarray(frame).save(menu)
+    with pytest.raises(ValueError,match='red header'):
+        capture.verify_reset_menu(menu)
+
+
+@pytest.mark.parametrize('stage',['success','already-closed','already-set','unknown-menu','bad-final'])
+def test_fixed_session_marker_only_uses_verified_idle_menu_and_scene(tmp_path,monkeypatch,stage):
+    actions=[]
+    park='Skatepark: Inbound'
+    class Selector:
+        out=tmp_path/'scene-selection'
+        base='phone/session/owned'
+        def current(self):return dict(park=park,skateboard=0)
+        def check_idle(self):actions.append('guard')
+        def request(self,url,payload,timeout):
+            assert actions[-1]=='guard'
+            assert url.endswith('/wda/touchAndHold') and payload==dict(x=207,y=50,duration=1.2)
+            actions.append('hold')
+        def sleep(self,_):pass
+        def shot(self,label):return dict(path='scene-selection/'+label+'.png')
+        def execute(self,a):actions.append(a)
+    def verify_reset(path,*,header_only=False,already_set=False):
+        if stage=='already-set':
+            if not (header_only or already_set):raise ValueError('disabled Set')
+        else:
+            assert header_only is ('after-set' in path.name)
+        if stage=='unknown-menu' or (stage=='already-closed' and 'after-set' in path.name):
+            raise ValueError('unknown menu')
+        return [[1.,1.],[1.,1.]]
+    def scene(path,*a,**kw):
+        assert kw['allow_idle_navigation'] and kw['skateboard']==0
+        if stage=='bad-final' and 'gameplay' in path.name:
+            raise ValueError('wrong scene')
+        actions.append('verified:'+path.name)
+        return {}
+    monkeypatch.setattr(capture,'verify_reset_menu',verify_reset)
+    monkeypatch.setattr(capture,'validate_scene',scene)
+    args=SimpleNamespace(park=park,skateboard=0,park_reference=tmp_path/'reference.png',allow_idle_navigation=True)
+    before=dict(path='scene-selection/start.png')
+    if stage in ('unknown-menu','bad-final'):
+        with pytest.raises(ValueError):capture.set_session_marker(args,Selector(),before)
+    else:
+        result=capture.set_session_marker(args,Selector(),before)
+        assert result['after']['path'].endswith('session-marker-gameplay.png')
+        assert result['close']==([26,40] if stage in ('success','already-set') else None)
+        assert result['already_set'] is (stage=='already-set')
+    assert actions[:3]==['verified:start.png','guard','hold']
+    assert actions.count([['tap',150,168]])==(0 if stage in ('unknown-menu','already-set') else 1)
+    assert actions.count([['tap',26,40]])==(1 if stage in ('success','already-set','bad-final') else 0)
+
+
+@pytest.mark.parametrize('reload_works',[True,False])
+def test_failed_same_park_reset_reloads_via_one_qualified_alternate(tmp_path,monkeypatch,reload_works):
+    park='Skatepark: Inbound'
+    other='Skateboard GB 2024'
+    events=[]
+    class Selector:
+        identity='profile'
+        out=tmp_path/'scene-selection'
+        current_park=park
+        def current(self):return dict(park=self.current_park,skateboard=0)
+        def shot(self,label):return dict(path='scene-selection/'+label+'.png')
+        def verify_game(self,kind,target):return self.shot('retained-'+kind)
+        def sleep(self,_):pass
+        def execute(self,a):events.append(a)
+        def select(self,kind,target):
+            events.append((kind,target))
+            if kind=='park':self.current_park=target
+            return dict(kind=kind,target=target,gameplay=self.shot('gameplay'))
+    monkeypatch.setattr(capture,'short_reset_press',lambda s:s.execute([['press',207,50,.05]]))
+    monkeypatch.setattr(capture,'verify_gameplay',lambda *a,**kw:None)
+    def park_scene(*a,**kw):
+        if not reload_works or ('park',other) not in events:
+            raise ValueError('not same start')
+    monkeypatch.setattr(capture,'verify_workshop',park_scene)
+    def marker(args,selector,receipt):
+        events.append('marker')
+        return dict(after=receipt)
+    monkeypatch.setattr(capture,'set_session_marker',marker)
+    args=SimpleNamespace(park=park,skateboard=0,park_reference=tmp_path/'park.png',allow_idle_navigation=True)
+    if reload_works:
+        proof=capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert proof['park_detour']['target']==other and proof['park']['target']==park
+        assert events[-1]=='marker'
+    else:
+        with pytest.raises(ValueError,match='one alternate'):
+            capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert 'marker' not in events
+    assert events.count(('park',other))==1
+    assert events.count(('park',park))==2
+    assert events.count([['press',207,50,.05]])==(1 if reload_works else 5)
+
+
+def test_explicit_short_reset_uses_owned_selector_idle_guard():
+    actions=[]
+    subject=SimpleNamespace(base='phone/session/owned',profile={'tap_wait':.5},
+        check_idle=lambda:actions.append('idle'),
+        request=lambda url,payload,timeout:actions.append((url,payload,timeout)),
+        sleep=lambda duration:actions.append(duration))
+    capture.short_reset_press(subject)
+    assert actions==['idle',('phone/session/owned/wda/touchAndHold',{'x':207,'y':50,'duration':.05},8),.5]
+
+
+@pytest.mark.parametrize('actual',['hevc','h264',None])
+def test_explicit_hevc_native_file_codec_verified_after_strict_backup_and_cleanup(recorded,monkeypatch,actual):
+    out,uid=recorded
+    capture.save(out/'recording.json',dict(uuid=uid,codec=1,requested_native_codec='hevc'))
+    monkeypatch.setattr(capture,'http',lambda *a,**k:{'value':None})
+    actions=[]
+    def service(script,*args):
+        if script=='pull_phone_file.py':
+            actions.append('pull');Path(args[-1]).write_bytes(b'original native movie');return {'bytes':21}
+        assert args==('--uuid',uid.upper(),'--saved-file')
+        assert actions[-1]=='strict-decode'
+        actions.append('exact-cleanup');return {'remaining_uuids':[]}
+    def timeline(movie,ffprobe,*,include_codec=False):
+        assert include_codec is True and actions==['pull']
+        actions.append('strict-decode');return dict(codec_name=actual,pts=list(range(61))),[i/60 for i in range(61)]
+    monkeypatch.setattr(capture,'native_timeline',timeline)
+    if actual=='hevc':
+        assert capture.finish_recording(out,'phone',service,'ffprobe',0,silence)['frames']==61
+    else:
+        with pytest.raises(ValueError,match='recorded native codec differs'):
+            capture.finish_recording(out,'phone',service,'ffprobe',0,silence)
+    assert actions==['pull','strict-decode','exact-cleanup']
+    assert capture.load(out/'native-clock.json')['codec_name']==actual
+    assert capture.load(out/'cleanup.json')['remaining_uuids']==[]
+
+
+def deferred_fixture(folder,monkeypatch,*,previous=None):
+    folder.mkdir()
+    uid=str(uuid.uuid4()).upper()
+    plan=dict(split='train',duration_ms=42000,trajectory_version='test trajectory')
+    monkeypatch.setattr(capture,'verify_plan',lambda plan:None)
+    metadata=dict(status='captured',split=plan['split'],trajectory_version=plan['trajectory_version'],
+                  frame_witness_source='game-display-cadence',touch_anchors=True,frame_witnesses=False,
+                  training_admission='pending-independent-clock',native_codec='hevc')
+    for directory in ('anchors-before','anchors-after','switch-instruments','cadence-prelude','scene-selection','capture-control'):
+        (folder/directory).mkdir()
+        (folder/directory/'proof').write_text('physical proof')
+    for name in ('scene.json','scene-selection.json','before.png','before-dispatch.png','after.png',
+                 'park-reference.png','skateboard-reference.png','receipts.json','clock-preflight.json','clock-preflight.bin',
+                 'clock-postflight.json','clock-postflight.bin','phone-clock.jsonl','phone.jsonl','marker-bookends.json',
+                 'marker-intent.json','events.jsonl','anchors-before-plan.json','anchors-after-plan.json'):
+        (folder/name).write_text('physical proof')
+    prior_ids=[] if previous is None else [capture.validate_raw_acquisition(previous)['recording_uuid']]
+    for name,data in {
+        'plan.json':plan,'recording.json':dict(uuid=uid,requested_native_codec='hevc'),
+        'stop.json':dict(uuid=uid,confirmed=True),'start-intent.json':dict(attachment_directory='Attachments'),
+        'attachments-before.json':dict(remaining_uuids=prior_ids),
+        'attachments-at-start.json':dict(remaining_uuids=prior_ids),
+        'player.json':dict(status='passed',timed_receipt_check=dict(matched=True)),
+        'touch-anchors.json':dict(recording_uuid=uid),'display-cadence-witness.json':dict(recording_uuid=uid)
+    }.items():
+        capture.save(folder/name,data)
+    args=SimpleNamespace(out=folder,rig_owner='owner',attachment_directory='Attachments',previous_raw_acquisition=previous)
+    monkeypatch.setattr(capture,'http',lambda *a,**kw:dict(value=None))
+    receipt=capture.raw_acquisition_receipt(args,'phone',lambda *a:dict(remaining_uuids=prior_ids+[uid]),metadata,plan)
+    capture.save(folder/'raw-acquisition.json',receipt)
+    return args,uid
+
+
+def test_deferred_raw_proof_separate_from_native_export(tmp_path,monkeypatch):
+    args,uid=deferred_fixture(tmp_path/'first',monkeypatch)
+    proof=capture.validate_raw_acquisition(args.out)
+    assert proof['recording_uuid']==uid and 'video' not in proof['capture']
+    # The finalizer may independently publish native and final files without altering raw proof.
+    (args.out/'native.mp4').write_bytes(b'movie')
+    capture.save(args.out/'capture.json',dict(proof['capture'],video={'frames':2500}))
+    assert capture.validate_raw_acquisition(args.out)==proof
+    (args.out/'phone.jsonl').write_text('tampered')
+    with pytest.raises(ValueError,match='source bytes changed'):
+        capture.validate_raw_acquisition(args.out)
+
+
+def test_deferred_attachment_allowance_exact_prior_uuid(tmp_path,monkeypatch):
+    first,uid=deferred_fixture(tmp_path/'first',monkeypatch)
+    second,next_uid=deferred_fixture(tmp_path/'second',monkeypatch,previous=first.out)
+    assert capture.validate_raw_acquisition(second.out)['previous_raw']['recording_uuid']==uid
+    assert capture.checked_attachments(second,lambda *a:dict(remaining_uuids=[uid]))['remaining_uuids']==[uid]
+    with pytest.raises(RuntimeError,match='unknown'):
+        capture.checked_attachments(second,lambda *a:dict(remaining_uuids=[uid,str(uuid.uuid4())]))
+    with pytest.raises(RuntimeError,match='missing'):
+        capture.checked_attachments(second,lambda *a:dict(remaining_uuids=[uid]),current_uuid=next_uid)
+    monkeypatch.setattr(capture.time,'sleep',lambda _:None)
+    with pytest.raises(RuntimeError,match='absent without verified'):
+        capture.checked_attachments(second,lambda *a:dict(remaining_uuids=[]))
+    movie=first.out/'native.mp4';movie.write_bytes(b'movie')
+    digest=capture.file_hash(movie)
+    capture.save(first.out/'export.json',dict(uuid=uid,bytes=5,sha256=digest))
+    capture.save(first.out/'cleanup-intent.json',dict(uuid=uid,directory='Attachments',sha256=digest))
+    capture.save(first.out/'cleanup.json',dict(asked=1,locations=['Attachments'],remaining_uuids=[]))
+    ticks=list(range(2521))
+    capture.save(first.out/'native-clock.json',dict(pts=ticks,time_base='1/60',width=1656,height=3584,codec_name='hevc'))
+    capture.save(first.out/'native_pts.json',[i/60 for i in ticks])
+    assert capture.checked_attachments(second,lambda *a:dict(remaining_uuids=[]))['remaining_uuids']==[]
+    second.rig_owner='other'
+    with pytest.raises(ValueError,match='another reservation'):
+        capture.checked_attachments(second,lambda *a:dict(remaining_uuids=[uid]))
+    # A new receipt cannot authenticate an arbitrary extra attachment, nor reuse a mutated predecessor.
+    proof=capture.load(first.out/'raw-acquisition.json');proof['rig_owner']='other'
+    capture.save(first.out/'raw-acquisition.json',proof)
+    with pytest.raises(ValueError,match='predecessor receipt differs'):
+        capture.validate_raw_acquisition(second.out)
+
+
+def test_export_stopped_recording_never_stops_wda(recorded,monkeypatch):
+    from contextlib import contextmanager
+    out,uid=recorded
+    active=[]
+    monkeypatch.setattr(capture,'http',lambda *a,**kw:pytest.fail('export may not contact WDA'))
+    monkeypatch.setattr(capture,'native_timeline',lambda *a:(
+        dict(pts=list(range(61)),time_base='1/60',width=1656,height=3584),[i/60 for i in range(61)]))
+    @contextmanager
+    def guard():
+        active.append(True)
+        try:yield
+        finally:active.clear()
+    def service(name,*args):
+        if name=='pull_phone_file.py':
+            assert not active
+            Path(args[-1]).write_bytes(b'complete movie')
+            return dict(bytes=14)
+        assert active
+        if args:return dict(asked=1,remaining_uuids=[])
+        return dict(remaining_uuids=[uid])
+    result=capture.export_stopped_recording(out,service,'ffprobe',0,silence,'Attachments',cleanup_guard=guard)
+    assert result['frames']==61 and not active and (out/'cleanup.json').is_file()
+
+
+
+def test_deferred_resume_reuses_only_exact_completed_native_decode(recorded,monkeypatch):
+    from contextlib import contextmanager
+    out,uid=recorded;decoded=[]
+    def decode(*a):
+        decoded.append(True)
+        return dict(pts=list(range(61)),time_base='1/60',width=1656,height=3584),[i/60 for i in range(61)]
+    monkeypatch.setattr(capture,'native_timeline',decode)
+    pending=['expired']
+    @contextmanager
+    def guard():
+        if pending:raise TimeoutError(pending.pop())
+        yield
+    def service(name,*args):
+        if name=='pull_phone_file.py':
+            Path(args[-1]).write_bytes(b'complete movie')
+            return dict(bytes=14)
+        if args:return dict(asked=1,remaining_uuids=[])
+        return dict(remaining_uuids=[uid])
+    with pytest.raises(TimeoutError):
+        capture.export_stopped_recording(out,service,'ffprobe',0,silence,'Attachments',cleanup_guard=guard)
+    assert len(decoded)==1 and (out/capture.NATIVE_DECODE_RECEIPT).is_file() and not (out/'cleanup.json').exists()
+    result=capture.export_stopped_recording(out,service,'ffprobe',0,silence,'Attachments',cleanup_guard=guard)
+    assert result['frames']==61 and len(decoded)==1
+    saved=capture.load(out/'native-clock.json');saved['width']+=1
+    capture.save(out/'native-clock.json',saved)
+    with pytest.raises(ValueError,match='checkpoint differs'):
+        capture.export_stopped_recording(out,service,'ffprobe',0,silence,'Attachments',cleanup_guard=guard)
+    assert len(decoded)==1
+
+
+def test_bookends_cold_game_activation_waits_only_outside_recording(tmp_path,monkeypatch):
+    from xr2_timed_paths import workshop_bookends as wb
+    obj=wb.Bookends('phone','wda','com.trueskate.research.touchtimeline',tmp_path,None)
+    calls=[]
+    monkeypatch.setattr(wb,'http',lambda url,*a,**kw: calls.append(url) or {'value':None})
+    monkeypatch.setattr(wb,'wait_for_foreground',lambda current,expected,timeout: calls.append((expected,timeout)))
+    obj.activate(wb.GAME)
+    assert calls==[obj.phone+'/wda/video',obj.base+'/wda/apps/activate',(wb.GAME,10)]
+    calls.clear();obj.launched=True
+    obj.activate(wb.GAME)
+    assert calls==[obj.base+'/wda/apps/activate',(wb.GAME,3)]
+    obj.launched=False
+    monkeypatch.setattr(wb,'http',lambda *a,**kw:{'value':{'uuid':'active'}})
+    with pytest.raises(RuntimeError,match='idle recorder'):
+        obj.activate(wb.GAME)

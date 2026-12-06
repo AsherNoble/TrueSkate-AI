@@ -51,6 +51,9 @@ using pico_stream::xr_profile;
 pico_stream::Config executor_config() {
   pico_stream::Config config;
   config.lateness_us=500; // provisional edge cap, NOT measured outcome tolerance
+#if defined(PICO_STREAM_OMIT_NEUTRAL_REPEATS) && PICO_STREAM_OMIT_NEUTRAL_REPEATS
+  config.omit_neutral_repeats = true;
+#endif
   return config;
 }
 pico_stream::Executor executor(executor_config(),xr_profile);

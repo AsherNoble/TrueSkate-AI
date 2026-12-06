@@ -151,6 +151,98 @@ def test_native_pack_binds_three_inputs_and_rejects_failed_clock(tmp_path,monkey
     monkeypatch.setattr("trueskate_ai.model1.timed_dataset._verify_capture",verified.append)
     assert pack(sm,dest)==load_bundle(dest/"bundle.json")[0]
     assert verified==[tmp_path]
+    with pytest.raises(ValueError,match="requires a verified strict native clock"):
+        pack(sm,tmp_path/"no-strict-clock",selected_only=True)
+    # The current recorder already fully decodes a strict rational clock.
+    # Packing must consume every RGB frame once and compare it to that clock.
+    from trueskate_ai.collection import native_video
+    native=native_video.native_frames
+    frames=list(native(video))
+    first=frames[0][1]
+    native_clock=dict(width=first.width,height=first.height,time_base=str(first.time_base),
+                      pts=[f.pts for _,f in frames])
+    del frames
+    native_path=tmp_path/"native-clock.json"
+    native_path.write_text(json.dumps(native_clock))
+    from fractions import Fraction
+    def write_pts():
+        (tmp_path/"native_pts.json").write_text(json.dumps([
+            float(t*Fraction(native_clock["time_base"])) for t in native_clock["pts"]]))
+    write_pts()
+    passes=[]
+    converted=[]
+    class FrameProxy:
+        def __init__(self,i,frame):self.i,self.frame=i,frame
+        def __getattr__(self,key):return getattr(self.frame,key)
+        def to_ndarray(self,*a,**kw):
+            converted.append(self.i)
+            return self.frame.to_ndarray(*a,**kw)
+    def counted(path):
+        passes.append(path)
+        for i,(t,f) in enumerate(native(path)):yield t,FrameProxy(i,f)
+    monkeypatch.setattr(native_video,"native_frames",counted)
+    second=tmp_path/"strict"
+    assert pack(sm,second)==load_bundle(second/"bundle.json")[0]
+    assert passes==[video]
+    for name in ("frames.npy","pts.npy","labels.json"):
+        assert (second/"unit"/name).read_bytes()==(dest/"unit"/name).read_bytes()
+    assert converted==list(range(130))
+    converted.clear();passes.clear()
+    sparse=tmp_path/"selected"
+    identity=pack(sm,sparse,selected_only=True)
+    sparse_manifest=sparse/"bundle.json"
+    loaded_identity,records=load_bundle(sparse_manifest)
+    assert identity==loaded_identity and records[0][0]["packed_intervals"]==[[0,120]]
+    assert passes==[video] and converted==list(range(120))
+    full=np.load(second/"unit"/"frames.npy")
+    actual=records[0][1]
+    assert actual.shape==full.shape and np.array_equal(actual[:120],full[:120])
+    assert not actual[120:].any()
+    assert (sparse/"unit"/"pts.npy").read_bytes()==(second/"unit"/"pts.npy").read_bytes()
+    assert (sparse/"unit"/"labels.json").read_bytes()==(second/"unit"/"labels.json").read_bytes()
+    meta=json.loads(sparse_manifest.read_text())
+    meta["recordings"][0]["packed_intervals"]=[[1,120]]
+    sparse_manifest.write_text(json.dumps(meta))
+    with pytest.raises(ValueError,match="unwritten native RGB"):
+        load_bundle(sparse_manifest)
+    meta["recordings"][0]["packed_intervals"]=[[0,120],[119,10]]
+    sparse_manifest.write_text(json.dumps(meta))
+    with pytest.raises(ValueError,match="invalid packed native frame ranges"):
+        load_bundle(sparse_manifest)
+    # Explicit direct transform writes only the same admitted native indices,
+    # and is reproducible by the helper shared with expert movie inference.
+    from trueskate_ai.model1.timed_dataset import DIRECT_FRAME_TRANSFORM,make_frame_transform
+    monkeypatch.setattr(native_video,"native_frames",native)
+    direct=tmp_path/"direct"
+    pack(sm,direct,selected_only=True,frame_transform=DIRECT_FRAME_TRANSFORM)
+    _,direct_rows=load_bundle(direct/"bundle.json")
+    assert direct_rows[0][0]["frame_transform"]==DIRECT_FRAME_TRANSFORM
+    transform=make_frame_transform(DIRECT_FRAME_TRANSFORM)
+    expected=np.stack([transform(f) for i,(_,f) in enumerate(native(video)) if i<120])
+    assert np.array_equal(direct_rows[0][1][:120],expected)
+    assert not direct_rows[0][1][120:].any()
+    assert (direct/"unit"/"pts.npy").read_bytes()==(second/"unit"/"pts.npy").read_bytes()
+    assert (direct/"unit"/"labels.json").read_bytes()==(second/"unit"/"labels.json").read_bytes()
+    direct_meta=json.loads((direct/"bundle.json").read_text())
+    direct_meta["recordings"][0]["frame_transform"]="unsupported"
+    (direct/"bundle.json").write_text(json.dumps(direct_meta))
+    with pytest.raises(ValueError,match="unsupported timed RGB"):
+        load_bundle(direct/"bundle.json")
+    # A mismatched PTS in a frame that would not be RGB-converted still rejects.
+    native_clock["pts"][125]+=1
+    native_path.write_text(json.dumps(native_clock));write_pts()
+    with pytest.raises(ValueError,match="strict export clock"):
+        pack(sm,tmp_path/"bad-unselected-pts",selected_only=True)
+    assert not (tmp_path/"bad-unselected-pts").exists()
+    native_clock["pts"][125]-=1
+    native_clock["pts"][50]+=1
+    native_path.write_text(json.dumps(native_clock))
+    with pytest.raises(ValueError,match="saved native PTS disagree"):
+        pack(sm,tmp_path/"mismatch-pts")
+    write_pts()  # Even internally consistent sidecars must match the actual decoded video.
+    with pytest.raises(ValueError,match="strict export clock"):
+        pack(sm,tmp_path/"mismatch-video")
+    assert not (tmp_path/"mismatch-video").exists()
     proof["status"]="failed";cp.write_text(json.dumps(proof))
     lab["source"]["clock_evidence_sha256"]=sha(cp)
     lp.write_text(json.dumps(lab))
@@ -185,3 +277,346 @@ def test_conservative_training_cap_is_shared_across_candidates(tmp_path):
         assert len(json.loads(ledger.read_text()))==1
     finally:
         sys.path.pop(0)
+
+
+@pytest.fixture
+def synthetic_recursive_bundle(tmp_path):
+    """Three disjoint synthetic recordings; no past training data."""
+    from trueskate_ai.collection.skateboards import CATALOGUE, PARKS
+    rows = []
+    for i, split in enumerate(("train", "validation", "test")):
+        name = f"fixture-{split}"
+        folder = tmp_path/name
+        folder.mkdir()
+        frames = np.zeros((120,288,128,3), dtype=np.uint8)
+        frames[:, :, :, 0] = i
+        frames[:5, 100:120, 40:60, 1] = 255
+        np.save(folder/"frames.npy", frames)
+        np.save(folder/"pts.npy", np.arange(120)/60)
+        lab = labels()
+        lab["source"].update(video_sha256=str(i+1)*64, park=PARKS[0], skateboard=i)
+        (folder/"labels.json").write_text(json.dumps(lab))
+        rows.append(dict(id=name,group=name,park=PARKS[0],skateboard=i,split=split,
+            frames=f"{name}/frames.npy",pts=f"{name}/pts.npy",labels=f"{name}/labels.json",
+            episodes=[[0,120]]))
+    (tmp_path/"skateboards.json").write_bytes(CATALOGUE.read_bytes())
+    manifest=tmp_path/"bundle.json"
+    manifest.write_text(json.dumps(dict(schema=BUNDLE_SCHEMA,recordings=rows)))
+    return manifest
+
+
+def test_recursive_bundle_upload_includes_catalogue_and_identity(synthetic_recursive_bundle,monkeypatch):
+    import contextlib
+    import importlib.util
+    from pathlib import Path
+    from types import SimpleNamespace
+    import sys
+
+    path=Path(__file__).resolve().parents[1]/"scripts/model1/train_trick_modal.py"
+    spec=importlib.util.spec_from_file_location("timed_upload_contract",path)
+    wrapper=importlib.util.module_from_spec(spec);spec.loader.exec_module(wrapper)
+    files={}
+    class Batch:
+        def put_file(self,local,remote):
+            files[remote]=Path(local).read_bytes()
+    @contextlib.contextmanager
+    def batch_upload(force):
+        assert force is False
+        yield Batch()
+    volume=SimpleNamespace(batch_upload=batch_upload)
+    monkeypatch.setitem(sys.modules,"modal",SimpleNamespace(Volume=SimpleNamespace(from_name=lambda *a,**k:volume)))
+
+    manifest=synthetic_recursive_bundle
+    identity,_=load_bundle(manifest)
+    assert wrapper.upload_timed(manifest.parent)["bundle_hash"]==identity
+    assert files[f"/{identity}/skateboards.json"]==(manifest.parent/"skateboards.json").read_bytes()
+    for relative in ["bundle.json",*(str(p.relative_to(manifest.parent)) for p in manifest.parent.glob("fixture-*/*"))]:
+        assert files[f"/{identity}/{relative}"]==(manifest.parent/relative).read_bytes()
+
+
+@pytest.mark.parametrize("direct",[False,True])
+def test_recursive_timed_teacher_train_resume_and_preflight(synthetic_recursive_bundle,direct,monkeypatch):
+    from trueskate_ai.model1.timed_training import bundle_preflight, train, load_model
+    manifest=synthetic_recursive_bundle
+    from trueskate_ai.model1.timed_dataset import DIRECT_FRAME_TRANSFORM,LEGACY_FRAME_TRANSFORM,make_frame_transform
+    if direct:
+        data=json.loads(manifest.read_text());data["recordings"][0]["frame_transform"]=DIRECT_FRAME_TRANSFORM
+        manifest.write_text(json.dumps(data))
+    preflight=bundle_preflight(manifest,width=12)
+    assert preflight["trainable"] and preflight["parameters"]==97723
+    assert preflight["splits"]["train"]["windows"]==1
+    assert preflight["splits"]["train"]["contacts"]=={0:1,1:1,2:2}
+    assert preflight["splits"]["train"]["simultaneous_contact_pairs"]=={"0+1":1,"0+2":1,"1+2":1}
+    out=manifest.parent/"run"
+    history=train(manifest,out,epochs=1,width=12,device="cpu",expected_bundle=preflight["bundle"])
+    assert len(history)==1 and history[0]["epoch"]==1
+    history=train(manifest,out,epochs=2,width=12,device="cpu",resume=True)
+    assert len(history)==2 and history[-1]["epoch"]==2
+    _,chosen=load_model(out/"best.pt","cpu")
+    assert chosen["config"]["bundle"]==preflight["bundle"]
+    assert chosen["epoch"] in (1,2)
+    assert chosen["config"].get("frame_transform",LEGACY_FRAME_TRANSFORM)==(DIRECT_FRAME_TRANSFORM if direct else LEGACY_FRAME_TRANSFORM)
+    if direct:assert chosen["config"]["training_frame_transforms"]=={DIRECT_FRAME_TRANSFORM:1}
+    from scripts.model1.train_trick_modal import summary
+    info=summary(out)
+    assert info["chosen_epoch"]==chosen["epoch"] and info["epochs"]==2
+    assert info["bundle"]==preflight["bundle"]
+    assert len(info["epoch_seconds"])==2
+    # Recursive inference is runnable on a fresh video without spending GPU.
+    import cv2
+    from trueskate_ai.model1.timed_training import export_video
+    video=manifest.parent/"held-out-synthetic.mp4"
+    writer=cv2.VideoWriter(str(video),cv2.VideoWriter_fourcc(*"mp4v"),60,(64,144))
+    assert writer.isOpened()
+    for i in range(120):
+        writer.write(np.full((144,64,3),i,np.uint8))
+    writer.release()
+    from trueskate_ai.model1 import timed_training
+    used=[]
+    def transform(version):
+        used.append(version)
+        return make_frame_transform(version)
+    monkeypatch.setattr(timed_training,"make_frame_transform",transform)
+    exported=export_video(out/"best.pt",video,"cpu")
+    assert used==[DIRECT_FRAME_TRANSFORM if direct else LEGACY_FRAME_TRANSFORM]
+    assert exported["source"].get("frame_transform",LEGACY_FRAME_TRANSFORM)==used[0]
+    assert exported["source"]["kind"]=="model1-prediction"
+    assert exported["source"]["training_bundle"]==preflight["bundle"]
+    assert exported["roles_known"]==[False,False]
+    with pytest.raises(ValueError,match="resume bundle"):
+        train(manifest,out,epochs=3,width=4,device="cpu",resume=True)
+
+
+def test_timed_job_reuse_does_not_reserve_or_relaunch_another_job(tmp_path):
+    from types import SimpleNamespace
+    from scripts.model1.train_trick_modal import execute
+    job=tmp_path/"job.json"
+    ledger=tmp_path/"ledger.json"
+    prior=dict(job_id="fc-offline-fixture",timed_launch=dict(run="original",bundle_hash="1"*64,
+               recipe=dict(epochs=2,base_channels=12),seconds=1200,resume=False))
+    job.write_text(json.dumps(prior))
+    args=SimpleNamespace(command="train",run="original",bundle_hash="1"*64,epochs=2,
+                         base_channels=12,pico=False,timed=True,max_seconds=1200,
+                         approved_budget_usd=19.99,job_file=job,budget_ledger=ledger)
+    assert execute(args)==prior
+    assert not ledger.exists()
+    args.run="another"
+    with pytest.raises(ValueError,match="different timed launch"):
+        execute(args)
+    assert not ledger.exists()
+
+
+@pytest.mark.parametrize("selected_only",[False,True])
+def test_compact_bundle_preserves_admitted_pixels_times_labels_and_windows(synthetic_recursive_bundle,selected_only):
+    from copy import deepcopy
+    from trueskate_ai.model1.timed_training import bundle_preflight
+    from trueskate_ai.model1.timed_dataset import compact_bundle
+
+    manifest=synthetic_recursive_bundle
+    data=json.loads(manifest.read_text())
+    row=data["recordings"][0]
+    row["episodes"]=[[10,120],[220,120]]
+    # Unused gaps include deliberately different frames and native timestamp
+    # representations. The admitted slices must be identical, not recomputed.
+    frames=np.zeros((360,288,128,3),dtype=np.uint8)
+    for i in range(len(frames)):
+        frames[i,:,:,1]=i%255
+    if selected_only:
+        row["packed_intervals"]=row["episodes"]
+        frames[:10]=0;frames[130:220]=0;frames[340:]=0
+    raw_times=np.arange(len(frames))/60
+    np.save(manifest.parent/row["frames"],frames)
+    np.save(manifest.parent/row["pts"],raw_times)
+    lp=manifest.parent/row["labels"]
+    original=json.loads(lp.read_text())
+    original["valid_intervals_us"]=[[0,6000000]]
+    events=[]
+    for delta in (500000,4000000):
+        for c in deepcopy(original["contacts"]):
+            c["down_us"]+=delta
+            c["up_us"]+=delta
+            for sample in c["samples"]:
+                sample[0]+=delta
+            events.append(c)
+    original["contacts"]=events
+    lp.write_text(json.dumps(original))
+    manifest.write_text(json.dumps(data))
+
+    source_identity,sources=load_bundle(manifest)
+    preflight=bundle_preflight(manifest)
+    out=manifest.parent/"compacted"
+    result=compact_bundle(manifest,out)
+    assert result["compact_of"]==source_identity and result["compact_bytes"]<result["source_bytes"]
+    identity,records=load_bundle(out/"bundle.json")
+    assert identity==result["bundle"] and identity!=source_identity
+    rewritten=records[0][0]
+    assert rewritten["source_episodes"]==row["episodes"]
+    assert "packed_intervals" not in rewritten
+    if selected_only:
+        assert rewritten["source_packed_intervals"]==row["packed_intervals"]
+    assert rewritten["episodes"]==[[0,120],[120,120]]
+    assert rewritten["source_member_sha256"]["labels"]==hashlib.sha256(lp.read_bytes()).hexdigest()
+    assert (out/rewritten["labels"]).read_bytes()==lp.read_bytes()
+    assert np.array_equal(np.load(out/rewritten["frames"]), np.concatenate([frames[10:130],frames[220:340]]))
+    assert np.array_equal(np.load(out/rewritten["pts"]), np.concatenate([raw_times[10:130],raw_times[220:340]]))
+    assert bundle_preflight(out/"bundle.json")["splits"]==preflight["splits"]
+    for split in ("train","validation","test"):
+        raw,packed=TimedWindows(sources,split),TimedWindows(records,split)
+        assert len(raw)==len(packed)
+        for i in range(len(raw)):
+            assert all(torch.equal(raw[i][key],packed[i][key]) for key in raw[i])
+    assert load_bundle(manifest)[0]==source_identity
+    with pytest.raises(ValueError,match="original admitted"):
+        compact_bundle(out/"bundle.json",manifest.parent/"recursive-compaction")
+    (manifest.parent/"timed-test-exposure.json").touch()
+    with pytest.raises(ValueError,match="already exposed"):
+        compact_bundle(manifest,manifest.parent/"after-test")
+
+
+def test_repeated_episode_quota_finds_non_descending_feasible_order(monkeypatch):
+    from trueskate_ai.model1 import timed_dataset
+    valid={(0,120),(120,600),(720,300),(1020,120)}
+    calls=[]
+    def admissible(t,lab,a,n):
+        calls.append((a,n))
+        return (a,n) in valid
+    monkeypatch.setattr(timed_dataset,'oracle_episode',admissible)
+    t=np.arange(1160)/60
+    quotas={600:1,300:1,120:2}
+    assert select_episodes(t,labels(),quotas)==[[0,120],[120,600],[720,300],[1020,120]]
+    assert len(calls)==len(set(calls))  # raw oracle never skips or rechecks a candidate
+    valid.remove((1020,120))
+    with pytest.raises(ValueError,match='cannot supply all requested'):
+        select_episodes(t,labels(),quotas)
+
+
+def test_repeated_short_options_share_exact_oracle_checks_and_maximize_short_yield(monkeypatch):
+    from trueskate_ai.model1 import timed_dataset
+    import sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+    from run_timed_pico_campaign import repeat_short_options
+    valid={(0,300),(0,120),(120,120),(240,120),(360,120)}
+    calls=[]
+    def admissible(t,lab,a,n):
+        calls.append((a,n));return (a,n) in valid
+    monkeypatch.setattr(timed_dataset,'oracle_episode',admissible)
+    chosen=timed_dataset.select_episode_options(np.arange(600)/60,labels(),repeat_short_options(4))
+    assert chosen==[[0,120],[120,120],[240,120],[360,120]]
+    assert len(calls)==len(set(calls))
+    valid.add((0,600));calls.clear()
+    # A qualified long clip is explicitly preferred over a higher count of
+    # short clips, but never overlaps them or exceeds the requested quota.
+    chosen=timed_dataset.select_episode_options(np.arange(600)/60,labels(),repeat_short_options(4))
+    assert chosen==[[0,600]]
+    assert len(calls)==len(set(calls))
+
+
+def test_repeated_short_ties_favor_mixed_lengths(monkeypatch):
+    from trueskate_ai.model1 import timed_dataset
+    import sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+    from run_timed_pico_campaign import repeat_short_options
+    valid={(0,300),(300,300),(0,120),(120,120),(300,120)}
+    monkeypatch.setattr(timed_dataset,'oracle_episode',lambda t,lab,a,n:(a,n) in valid)
+    chosen=timed_dataset.select_episode_options(np.arange(700)/60,labels(),repeat_short_options(2))
+    assert {n for _,n in chosen}=={120,300} and len(chosen)==2
+
+
+def test_continuous_dense_selection_counts_only_oracle_valid_nonoverlapping_clips(monkeypatch):
+    from trueskate_ai.model1 import timed_dataset
+    import sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+    from run_timed_pico_campaign import choose_episodes
+    valid={(0,600),(600,300),*((900+i*120,120) for i in range(10))}
+    calls=[]
+    def admissible(t,lab,a,n):
+        calls.append((a,n));return (a,n) in valid
+    monkeypatch.setattr(timed_dataset,'oracle_episode',admissible)
+    pts=np.arange(2400)/60
+    chosen=choose_episodes(pts,labels(),smoke=False,remaining=20,clips_per_recording=12,repeat_short_windows=True)
+    assert len(chosen)==12 and {n for _,n in chosen}=={120,300,600}
+    assert all(a+n<=b for (a,n),(b,_) in zip(chosen,chosen[1:]))
+    assert len(calls)==len(set(calls))
+    chosen=choose_episodes(pts,labels(),smoke=False,remaining=3,clips_per_recording=12,repeat_short_windows=True)
+    assert len(chosen)==3 and {n for _,n in chosen}=={120,300,600}
+    # In a different movie the high count takes precedence over one long.
+    valid={(i*120,120) for i in range(12)}|{(0,600)}
+    chosen=choose_episodes(pts,labels(),smoke=False,clips_per_recording=12,repeat_short_windows=True)
+    assert len(chosen)==12 and {n for _,n in chosen}=={120}
+
+
+def test_continuous_high_cap_is_bound_to_new_source_profile(tmp_path):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+    from run_timed_pico_campaign import recording_clip_cap,CONTINUOUS_PROFILE
+    state=dict(clips_per_recording=4,continuous_clips_per_recording=12)
+    old=tmp_path/'old.json';old.write_text('{}')
+    new=tmp_path/'new.json';new.write_text(json.dumps(dict(timing_profile=CONTINUOUS_PROFILE)))
+    assert recording_clip_cap(state,dict(plan=str(old)))==4
+    assert recording_clip_cap(state,dict(plan=str(new)))==12
+    assert recording_clip_cap(dict(clips_per_recording=4),dict(plan=str(new)))==4
+
+
+def test_native_overlap_policy_uses_widest_sufficient_exact_stride_and_unique_spans(monkeypatch):
+    from trueskate_ai.model1 import timed_dataset as td
+    # At stride60 only 6 valid; stride30 supplies 12, enough for 10.
+    monkeypatch.setattr(td,'oracle_episode',lambda t,lab,a,n:n==120 and a<360 and a%30==0)
+    selected,policy=td.choose_overlap_profile(np.arange(480)/60,labels(),10)
+    assert policy==dict(profile=td.OVERLAP_PROFILE,stride_frames=30)
+    assert len(selected)==10 and len(set(map(tuple,selected)))==10
+    assert all(a%30==0 for a,_ in selected)
+    assert td.choose_overlap_profile(np.arange(480)/60,labels(),6)[1]['stride_frames']==60
+    selected,policy=td.choose_overlap_profile(np.arange(480)/60,labels(),20)
+    assert len(selected)==12 and policy['stride_frames']==30  # tie wins widest
+    with pytest.raises(ValueError,match='duplicate'):
+        td.validate_episode_spans(dict(episodes=[[0,120],[0,120]],episode_selection=policy),480)
+
+
+def test_overlap_membership_compacts_native_union_once_and_legacy_stays_disjoint(synthetic_recursive_bundle):
+    from copy import deepcopy
+    from trueskate_ai.model1 import timed_dataset as td
+    manifest=synthetic_recursive_bundle;data=json.loads(manifest.read_text());row=data['recordings'][0]
+    selection=dict(profile=td.OVERLAP_PROFILE,stride_frames=60)
+    episodes=[[0,120],[60,120],[120,120],[240,120]]
+    row.update(episodes=episodes,episode_selection=selection,packed_intervals=[[0,360]])
+    frames=np.zeros((360,288,128,3),np.uint8)
+    for i in range(len(frames)):frames[i,:,:,1]=i%255
+    times=np.arange(len(frames))/60
+    np.save(manifest.parent/row['frames'],frames);np.save(manifest.parent/row['pts'],times)
+    path=manifest.parent/row['labels'];lab=json.loads(path.read_text())
+    lab['valid_intervals_us']=[[0,6000000]]
+    events=[]
+    for delta in (1100000,2200000,4500000):
+        for c in deepcopy(lab['contacts']):
+            c['down_us']+=delta;c['up_us']+=delta
+            for sample in c['samples']:sample[0]+=delta
+            events.append(c)
+    lab['contacts']=events;path.write_text(json.dumps(lab));manifest.write_text(json.dumps(data))
+    identity,records=td.load_bundle(manifest)
+    assert len(td.TimedWindows(records,row['split']))==4
+    assert td.evaluation_episodes(row)==[[0,240],[240,120]]
+    out=manifest.parent/'overlap-compact'
+    result=td.compact_bundle(manifest,out)
+    _,compact=td.load_bundle(out/'bundle.json');packed=compact[0][0]
+    assert result['compact_of']==identity and packed['source_episodes']==episodes and packed['episodes']==episodes
+    assert len(compact[0][2])==360 and np.array_equal(compact[0][1],frames)
+    assert np.all(np.diff(compact[0][2])>0)
+    del row['episode_selection'];manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError,match='overlapping'):td.load_bundle(manifest)
+
+
+def test_prospective_overlap_policy_excludes_all_earlier_ids(tmp_path):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'/'ops'))
+    from run_timed_pico_campaign import recording_clip_cap,overlap_policy,CONTINUOUS_PROFILE
+    old=tmp_path/'old.json';old.write_text(json.dumps(dict(timing_profile=CONTINUOUS_PROFILE)))
+    state=dict(clips_per_recording=4,continuous_clips_per_recording=12,
+               continuous_overlap_selection=dict(strides=[60,30,15],cap=20,historical_ids=['old']))
+    assert overlap_policy(state,dict(id='old',plan=str(old))) is None
+    assert recording_clip_cap(state,dict(id='old',plan=str(old)))==12
+    assert recording_clip_cap(state,dict(id='new',plan=str(old)))==20

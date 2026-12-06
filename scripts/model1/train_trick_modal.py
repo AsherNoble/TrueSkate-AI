@@ -63,6 +63,9 @@ def save_atomic(path, value):
 def execute(args) -> dict:
     seconds = approved_seconds(args.approved_budget_usd, args.max_seconds,
                                maximum=43200 if getattr(args, "job_file", None) else 3600)
+    deadline = getattr(args, "deadline_epoch", None)
+    if deadline is not None and (not math.isfinite(deadline) or deadline <= time.time()):
+        raise ValueError("absolute training deadline has expired")
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.run) or not re.fullmatch(r"[a-f0-9]{64}", args.bundle_hash):
         raise ValueError("a simple run name and an exact bundle hash are required")
     recipe = {k: getattr(args, k, None) for k in ("epochs", "base_channels", "batch_size")}
@@ -71,10 +74,17 @@ def execute(args) -> dict:
     if timed:
         if args.command!="train" or getattr(args,"test_after",False) or args.pico:
             raise ValueError("timed teacher uses a separate training run and explicit final test")
+        if recipe.get("batch_size",1) != 1:
+            raise ValueError("timed teacher currently uses one native window per batch")
         if not args.budget_ledger:
             raise ValueError("timed training requires a shared cumulative budget ledger")
+        job_identity=dict(run=args.run,bundle_hash=args.bundle_hash,recipe=recipe,
+                          seconds=seconds,resume=getattr(args,"resume",False))
         if args.job_file and args.job_file.exists():
-            return dict(job_id=json.loads(args.job_file.read_text())["job_id"])
+            prior=json.loads(args.job_file.read_text())
+            if prior.get("timed_launch")!=job_identity:
+                raise ValueError("existing job file identifies a different timed launch; use a new path")
+            return prior
         reserve_timed_budget(args.budget_ledger,args.run,seconds,args.approved_budget_usd)
     import modal
     app = modal.App("trueskate-trick-model1")
@@ -131,15 +141,19 @@ def execute(args) -> dict:
         return test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
 
     arguments = (args.command, args.bundle_hash, args.run, getattr(args, "resume", False), recipe,
-                 getattr(args, "pico", False), getattr(args, "test_after", False), getattr(args, "launch_token", None), time.time() + seconds, timed)
+                 getattr(args, "pico", False), getattr(args, "test_after", False), getattr(args, "launch_token", None), min(time.time() + seconds, deadline) if deadline is not None else time.time() + seconds, timed)
     job_file = getattr(args, "job_file", None)
     if job_file and job_file.exists():
         return dict(job_id=json.loads(job_file.read_text())["job_id"])
     with app.run(detach=bool(job_file)):
         if not job_file:
             return worker.remote(*arguments)
+        if deadline is not None and time.time() >= deadline:
+            raise TimeoutError("absolute training deadline expired before launch")
         call = worker.spawn(*arguments)
         result = dict(job_id=call.object_id)
+        if timed:
+            result["timed_launch"]=job_identity
         save_atomic(job_file, result)
         return result
 
@@ -208,6 +222,9 @@ def upload_timed(bundle):
     import modal
     volume=modal.Volume.from_name(DATA_VOLUME,create_if_missing=True)
     paths={"bundle.json",*(r[0][k] for r in rows for k in ("frames","pts","labels"))}
+    if any("skateboard" in row[0] for row in rows):
+        # The timed bundle digest also binds the immutable slot catalogue.
+        paths.add("skateboards.json")
     with volume.batch_upload(force=False) as batch:
         for relative in sorted(paths):
             batch.put_file(str(bundle/relative),f"/{identity}/{relative}")
@@ -215,6 +232,20 @@ def upload_timed(bundle):
 
 
 def summary(run_dir: Path) -> dict:
+    if not (run_dir/"latest.json").exists() and (run_dir/"latest.pt").is_file():
+        import torch
+        from trueskate_ai.model1.timed_training import CHECKPOINT
+        latest=torch.load(run_dir/"latest.pt",map_location="cpu",weights_only=False)
+        best=torch.load(run_dir/"best.pt",map_location="cpu",weights_only=False)
+        history=json.loads((run_dir/"validation.json").read_text())
+        if (latest.get("schema")!=CHECKPOINT or best.get("schema")!=CHECKPOINT
+                or latest["config"]!=best["config"] or latest["history"]!=history
+                or latest["epoch"]!=history[-1]["epoch"]):
+            raise ValueError("inconsistent timed checkpoint or validation history")
+        chosen=next(row for row in history if row["epoch"]==best["epoch"])
+        return dict(schema=CHECKPOINT,epochs=latest["epoch"],chosen_epoch=best["epoch"],
+                    bundle=latest["config"]["bundle"],config=latest["config"],
+                    validation=chosen["validation"],epoch_seconds=[row["seconds"] for row in history])
     pointer = json.loads((run_dir/"latest.json").read_text())
     chosen = int(pointer["best_checkpoint"][6:9])
     validation = json.loads((run_dir/f"validation-{chosen:03}.json").read_text())["summary"]
@@ -259,6 +290,7 @@ def main(argv=None):
             r.add_argument("--test-after", action="store_true")
             r.add_argument("--timed",action="store_true",help="three-track timed Pico teacher")
             r.add_argument("--budget-ledger",type=Path,help="same local ledger for every timed campaign GPU reservation")
+            r.add_argument("--deadline-epoch",type=float,help="absolute UTC POSIX deadline, in addition to the runtime cap")
     s = sub.add_parser("summary")
     s.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)

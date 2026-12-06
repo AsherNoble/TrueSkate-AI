@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts/ops'))
 from xr2_timed_paths import touch_anchors
 from xr2_timed_paths import analyze
+from trueskate_ai.control.pico_timed_path import VERSION as PHYSICAL_VERSION
 
 
 def test_anchor_plan_is_solo_safe_complete_and_distinguishes_both_fingers():
@@ -76,7 +77,7 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
     park=tmp_path/'park.png'
     park.write_bytes(b'park')
     plan=tmp_path/'plan.json'
-    plan.write_text(json.dumps(dict(duration_ms=42000 if cadence_mode else 52000,split='train',trajectory_version='test',
+    plan.write_text(json.dumps(dict(duration_ms=42000 if cadence_mode else 52000,split='train',trajectory_version=PHYSICAL_VERSION,
                                     scheduled_training_intervals_ms=[[6700,22650],[29050,45000]])))
     args=SimpleNamespace(out=out,recover=False,plan=plan,pause_file=tmp_path/'PAUSE',phone_ip='phone',
                          park_reference=park,park='Workshop',deck_reference=None,deck=None,touch_anchors=True,
@@ -109,7 +110,7 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         from xr2_timed_paths.frame_witness import cadence,stock_capture
         args.display_cadence_qualification=tmp_path/'independent-rolling-diagnostic'
         prior=dict(recording_uuid=str(uuid.uuid4()),hitches=2,matched_frames=675,display_sha256='a'*64)
-        monkeypatch.setattr(cadence,'qualify_diagnostic',lambda path:prior)
+        monkeypatch.setattr(cadence,'qualify_diagnostic',lambda path,**kw:prior)
         @contextmanager
         def observe(args,rsd,event):
             assert not recording[0] and steps==['before']
@@ -175,8 +176,8 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         try: yield 'worker'
         finally: observed.append('end-game')
     monkeypatch.setattr(distributed,'during_playback',game)
-    def anchor(args,rsd,stage,expected_boot=None,session_id=None):
-        assert session_id=='test'
+    def anchor(args,rsd,stage,expected_boot=None,session_id=None,report_step_us=None):
+        assert session_id=='test' and report_step_us==2000
         assert not recording[0] and expected_boot==(391 if stage=='after' else None)
         steps.append(stage)
         return 391
@@ -276,7 +277,8 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         if cadence_mode:
             assert result['frame_witness_source']==cadence.SOURCE
             assert cap.load(out/cadence.MANIFEST)==dict(schema=cadence.SCHEMA,run='bookends',
-                recording_uuid=recording_id,moving_diagnostic=prior,prelude='cadence-prelude')
+                recording_uuid=recording_id,moving_diagnostic=prior,prelude='cadence-prelude',
+                alignment_profile=cadence.ABSOLUTE_BOOKENDS_PROFILE)
 
 
 def test_helper_anchor_reuses_owner_session_and_standalone_can_start_one():

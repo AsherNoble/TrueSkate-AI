@@ -40,6 +40,8 @@ def test_peer_lift_with_distinct_inactive_ids(tmp_path):
     "replacement_during_frozen_execution", "release_busy_and_failure",
     "capacity_and_quantization", "local_repeat_cadence", "repeat_busy_recovery",
     "source_lease", "retained_predecessor_validation", "completion_clock", "inactive_id_after_peer_lift",
+    "omit_only_confirmed_neutral_repeats", "omission_prevents_idle_usb_transfer_blocking_press",
+    "omission_preserves_watchdog_and_real_cancel",
 ])
 def test_nonblocking_executor_contract(executor_binary, case):
     result = subprocess.run([str(executor_binary), case], capture_output=True,

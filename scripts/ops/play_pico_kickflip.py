@@ -87,14 +87,14 @@ def routine_gestures(phase_ms=0., reset=False):
 
 
 def _check_timed_receipts(path, submitted, raw_lifts):
-    """Verify all contact transitions against the 2 ms schedule including neutral lifts."""
+    """Verify all changes against the declared physical schedule including lifts."""
     def active(state):
         return tuple((i, x, y) for i, (down, x, y) in enumerate(state) if down)
 
     expected = []
     expected_lifts = []
     previous = ()
-    for slot in range(path.first_slot_us, path.lift_slot_us + 1, timed.STEP_US):
+    for slot in range(path.first_slot_us, path.lift_slot_us + 1, path.report_step_us):
         knot = path.state_at(slot)
         current = tuple((i, *knot.coords[i*2:i*2+2]) for i in range(3) if knot.mask & (1 << i))
         if current != previous:
@@ -129,7 +129,8 @@ def _check_timed_receipts(path, submitted, raw_lifts):
 
 def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, neutral_seconds=0.,
         knots=None, receipt_sink=None, trajectory='legacy', timed_gestures=None, timed_duration_ms=None,
-        board_phase_us=None, expected_boot=None, on_timed_origin=None, after_disarm=None):
+        board_phase_us=None, expected_boot=None, on_timed_origin=None, after_disarm=None,
+        report_step_us=timed.STEP_US):
     """Play one finite plan. Legacy knots follow first_tick on the 60 Hz grid.
 
     timed_gestures use onset_ms relative to the returned gesture_origin_board_us;
@@ -138,8 +139,11 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
     if trajectory not in ('legacy', 'timed') or not 0 <= phase_ms < 1000 / 60:
         raise ValueError('invalid trajectory mode or phase')
     use_timed = timed_gestures is not None or trajectory == 'timed'
+    version = timed.trajectory_version(report_step_us)
+    if not use_timed and report_step_us != timed.STEP_US:
+        raise ValueError('coarse physical grid requires timed motion')
     if board_phase_us is not None and (not use_timed or type(board_phase_us) is not int
-                                       or not 0 <= board_phase_us < timed.STEP_US):
+                                       or not 0 <= board_phase_us < report_step_us):
         raise ValueError('board phase requires a timed path and an integer within one report period')
     path = stored_until = None
     if use_timed:
@@ -181,7 +185,8 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
     raw_lifts, down_mask = [], 0
     result = {'status': 'failed', 'phase_ms': phase_ms, 'reset': reset, 'neutral_seconds': neutral_seconds}
     if use_timed:
-        result['trajectory_version'] = timed.VERSION
+        result['trajectory_version'] = version
+        result['report_step_us'] = report_step_us
 
     def command_wire(command):
         commands.append((time.monotonic_ns() // 1000, command))
@@ -268,11 +273,11 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                 origin = now + host.clock.minimum_offset_us - 50_000
                 if use_timed:
                     if board_phase_us is not None:
-                        origin -= (origin - board_phase_us) % timed.STEP_US
+                        origin -= (origin - board_phase_us) % report_step_us
                         result['board_phase_us'] = board_phase_us
                     # First tick is a multiple of three (50 ms). All those choices
                     # preserve the same phase against both the 60 Hz and 2 ms clocks.
-                    check = timed.bind_gestures(source, origin + 100_000)
+                    check = timed.bind_gestures(source, origin + 100_000, report_step_us=report_step_us)
                     check.preflight(origin, ticks + 7)
                     now = time.monotonic_ns() // 1000
                 outgoing.append(host.arm(origin_board_us=origin, now_host_us=now))
@@ -307,7 +312,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                             first_tick = (first_tick + 2) // 3 * 3
                             gesture_origin = origin + first_tick * 1_000_000 // 60
                             result['gesture_origin_board_us'] = gesture_origin
-                            path = timed.bind_gestures(source, gesture_origin)
+                            path = timed.bind_gestures(source, gesture_origin, report_step_us=report_step_us)
                             if on_timed_origin is not None:
                                 # Only a wake-up estimate for the screenshot process. Frame labels
                                 # use its independent on-device timestamps and the actual USB receipts.
@@ -318,7 +323,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                     if use_timed:
                         span, segments = path.packet_window(origin, boundary)
                         command = motion.Command(motion.Type.TIMED_REPLACE, host.session, command_seq,
-                                                 span_ticks=span, segments=segments, **common)
+                                                 span_ticks=span, segments=segments, report_step_us=report_step_us, **common)
                         stored_until = boundary + span
                     else:
                         plan = tuple(knots[t - first_tick] if 0 <= t - first_tick < len(knots)
@@ -396,7 +401,7 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
                          times_ms=list(map(float, g['times_ms'])), xs=list(map(float, g['xs'])),
                          ys=list(map(float, g['ys']))) for g in timed_gestures],
                     'scheduled_windows': [dict(seq=c.seq, start_tick=c.start_tick,
-                                               span_ticks=c.span_ticks,
+                                               report_step_us=c.report_step_us, span_ticks=c.span_ticks,
                                                segments=[asdict(s) for s in c.segments])
                                           for c in timed_windows]} if use_timed else {}),
                 'summary': result, 'execution_receipts': rows,
@@ -414,6 +419,8 @@ def main():
     parser.add_argument('--port', required=True, help='Debug Probe UART serial device')
     parser.add_argument('--baud', type=int, choices=(1000000, 2000000))
     parser.add_argument('--trajectory', choices=('legacy', 'timed'), default='legacy')
+    parser.add_argument('--report-step-us',type=int,choices=tuple(timed.PHYSICAL_VERSIONS),default=timed.STEP_US,
+                        help='explicit physical cadence; 5000 requires the opt-in v3 firmware')
     parser.add_argument('--phase-ms', type=float, default=0.,
                         help='shift the routine against the 60 Hz grid, 0 to 16.6 ms')
     parser.add_argument('--reset', action='store_true', help='tap reset once and settle first')
@@ -430,7 +437,8 @@ def main():
         port.reset_input_buffer()
         try:
             print(json.dumps(run(port, phase_ms=args.phase_ms, reset=args.reset, trajectory=args.trajectory,
-                                 evidence_path=args.evidence_output, neutral_seconds=args.neutral_seconds), sort_keys=True))
+                                 evidence_path=args.evidence_output, neutral_seconds=args.neutral_seconds,
+                                 report_step_us=args.report_step_us), sort_keys=True))
         except Exception as exc:
             print(json.dumps({'status': 'failed', 'error': f'{type(exc).__name__}: {exc}'}))
             return 1

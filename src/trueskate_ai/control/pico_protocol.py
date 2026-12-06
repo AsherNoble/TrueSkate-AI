@@ -14,6 +14,7 @@ import struct
 
 VERSION = 1
 TIMED_VERSION = 2
+TIMED_VERSIONS = {2000: TIMED_VERSION, 5000: 3}
 MAX_KNOTS = 12
 MAX_SEGMENTS = 9
 MAX_SPAN_TICKS = 6
@@ -90,6 +91,7 @@ class Command:
     frozen_tick: int = 0
     span_ticks: int = 0
     segments: tuple[TimedSegment, ...] = ()
+    report_step_us: int = 2000
 
     def __post_init__(self):
         if type(self.kind) not in (int, Type):
@@ -125,6 +127,10 @@ class Command:
                 raise ProtocolError("invalid knots")
         elif self.knots:
             raise ProtocolError("unexpected knots")
+        if type(self.report_step_us) is not int or self.report_step_us not in TIMED_VERSIONS:
+            raise ProtocolError("unsupported physical report grid")
+        if self.kind != Type.TIMED_REPLACE and self.report_step_us != 2000:
+            raise ProtocolError("physical grid is only defined for timed motion")
         if self.kind == Type.TIMED_REPLACE:
             if not self.span_ticks or len(self.segments) > MAX_SEGMENTS or not all(
                     isinstance(s, TimedSegment) for s in self.segments):
@@ -198,7 +204,7 @@ def _cobs_decode(encoded: bytes) -> bytes:
 def encode(command: Command) -> bytes:
     if not isinstance(command, Command):
         raise ProtocolError("Command required")
-    version = TIMED_VERSION if command.kind == Type.TIMED_REPLACE else VERSION
+    version = TIMED_VERSIONS[command.report_step_us] if command.kind == Type.TIMED_REPLACE else VERSION
     raw = bytearray(struct.pack("<BBQI", version, command.kind, command.session, command.seq))
     if command.kind == Type.REPLACE:
         raw.extend(struct.pack("<IIIB", command.source_us, command.start_tick, command.expected_revision, len(command.knots)))
@@ -224,14 +230,15 @@ def decode(encoded: bytes) -> Command:
         raise ProtocolError("length or CRC")
     version, kind, session, seq = struct.unpack_from("<BBQI", raw)
     if kind == Type.TIMED_REPLACE:
-        if version != TIMED_VERSION or len(raw) < 32:
+        if version not in TIMED_VERSIONS.values() or len(raw) < 32:
             raise ProtocolError("invalid timed version/length")
         source, start, revision, span, count = struct.unpack_from("<IIIBB", raw, 14)
         if count > MAX_SEGMENTS or len(raw) != 32 + count * 17:
             raise ProtocolError("timed length/count")
         segments = tuple(TimedSegment(*fields) for fields in struct.iter_unpack("<Bii4H", raw[28:-4]))
         return Command(Type.TIMED_REPLACE, session, seq, source_us=source, start_tick=start,
-                       expected_revision=revision, span_ticks=span, segments=segments)
+                       expected_revision=revision, span_ticks=span, segments=segments,
+                       report_step_us=next(step for step, code in TIMED_VERSIONS.items() if code == version))
     if version != VERSION:
         raise ProtocolError("unknown version")
     if kind == Type.REPLACE:

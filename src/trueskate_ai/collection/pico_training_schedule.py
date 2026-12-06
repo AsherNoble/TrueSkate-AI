@@ -15,6 +15,12 @@ TRAINING_INTERVALS = ((6_700, 22_650), (29_050, 45_000))
 COMPACT_PROFILE = 'compact-42s'
 COMPACT_DURATION_MS = 42_000
 COMPACT_INTERVALS = ((6_700, 17_650), (24_050, 35_000))
+ASYMMETRIC_PROFILE = 'compact-42s-asymmetric-smoke'
+ASYMMETRIC_INTERVALS = ((6_700, 20_700), (27_100, 35_000))
+CONTINUOUS_PROFILE = 'compact-42s-continuous-stock-v1'
+CONTINUOUS_INTERVALS = ((700,41_300),)
+COMPACT_PROFILES = {COMPACT_PROFILE: COMPACT_INTERVALS, ASYMMETRIC_PROFILE: ASYMMETRIC_INTERVALS,
+                    CONTINUOUS_PROFILE: CONTINUOUS_INTERVALS}
 
 # All start differences across concurrently active contacts exceed the XR 120 ms stagger.
 CONTACT_MIX = {'single': 0.40, 'dual': 0.30, 'finger-spin': 0.15, 'dual-spin': 0.15}
@@ -60,10 +66,18 @@ def check_geometry(gestures):
     return source
 
 
-def preflight(gestures, duration_ms):
+def preflight(gestures, duration_ms, *, report_step_us=timed.STEP_US):
     origin = 1_000_000 + BOARD_PHASE_US
-    plan = timed.bind_gestures(check_geometry(gestures), origin)
+    plan = timed.bind_gestures(check_geometry(gestures), origin, report_step_us=report_step_us)
     plan.preflight(origin, math.ceil(duration_ms * .06) + 7)
+    if report_step_us != timed.STEP_US:
+        # Check the actual physical edges, not just the authored stagger.
+        edges = [(g.finger, timed._nearest_slot(origin + g.times[0], report_step_us),
+                  timed._nearest_slot(origin + g.times[-1], report_step_us)) for g in plan.gestures]
+        for i, (finger, start, stop) in enumerate(edges):
+            for other, a, b in edges[i+1:]:
+                if other != finger and min(stop, b) > max(start, a) and abs(start-a) < 120_000:
+                    raise ValueError('physical overlapping downs need a 120 ms stagger')
 
 
 def check_contact_profile(gestures, profile):
@@ -228,17 +242,23 @@ def _human_sequence(rng, parent, variation, *, budget_ms=5000):
     return gestures, dict(metadata, origin='human-derived', variation=variation, perturbation=perturbation)
 
 
-def training_intervals(duration_ms):
-    if duration_ms == DURATION_MS:
+def training_intervals(duration_ms, timing_profile=None):
+    if duration_ms == DURATION_MS and timing_profile is None:
         return TRAINING_INTERVALS
-    if duration_ms == COMPACT_DURATION_MS:
-        return COMPACT_INTERVALS
+    if duration_ms == COMPACT_DURATION_MS and (timing_profile is None or timing_profile in COMPACT_PROFILES):
+        return COMPACT_PROFILES[timing_profile or COMPACT_PROFILE]
     raise ValueError('unsupported training schedule duration')
 
 
-def calibration(duration_ms=DURATION_MS):
+def calibration(duration_ms=DURATION_MS, timing_profile=None):
+    # The independent stock proof uses same-run outside-game helper taps,
+    # board/phone exchanges and actual native/display evidence, not these old
+    # in-game straight sweeps. Only the explicit continuous profile omits them.
+    intervals=training_intervals(duration_ms,timing_profile)
+    if timing_profile==CONTINUOUS_PROFILE:
+        return []
     # Keep the original 350 and 450 ms clearances after the two training blocks.
-    first, second = training_intervals(duration_ms)
+    first, second = intervals
     gestures = []
     for band, start in enumerate((550, first[1]+350, second[1]+450)):
         for i in range(6):
@@ -251,13 +271,13 @@ def calibration(duration_ms=DURATION_MS):
     return gestures
 
 
-def forecast_windows(gestures, duration_ms=DURATION_MS):
+def forecast_windows(gestures, duration_ms=DURATION_MS, timing_profile=None):
     """Find disjoint nominal frame windows, with complete contacts and neutral edges.
 
     This only establishes space on the authored timeline. Actual admission requires
     the decoded PTS, independent alignment and every successful USB receipt.
     """
-    intervals = training_intervals(duration_ms)
+    intervals = training_intervals(duration_ms,timing_profile)
     selected = []
     for length in (600, 300, 120):
         for start in range(math.ceil(duration_ms * .06) - length + 1):
@@ -309,7 +329,8 @@ def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections, contac
     raise ValueError(f'unable to construct {kind}/{config} after preflight: {dict(rejections)}')
 
 
-def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False, contact_profile='all'):
+def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False, contact_profile='all',
+                  allow_reviewed_routine_fallback=False):
     if split not in ('train','validation','test') or any(p['split'] != split for p in parents):
         raise ValueError('parent split mismatch')
     if human_percent not in (20, 50):
@@ -318,6 +339,10 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
         raise ValueError('unknown contact profile')
     if reviewed_only:
         parents = reviewed_parents(parents)
+    fallback = (allow_reviewed_routine_fallback and reviewed_only and human_percent == 50
+                and not any(p.get('source_class') == 'varied_play' for p in parents))
+    if allow_reviewed_routine_fallback and not (reviewed_only and human_percent == 50):
+        raise ValueError('routine fallback requires the reviewed-only 50:50 schedule')
     weights = CONTACT_PROFILES[contact_profile]
     rng = random.Random(f'pico-training-v2/{split}/{seed}')
     traces = calibration()
@@ -344,6 +369,12 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
                     ('human-derived', 'varied', 2500)],
                  [('procedural', layout, 2000) for layout in layouts[2:]]
                  + [('human-derived', routines[1], 5000), ('human-derived', 'varied', 3000)]]
+        if fallback:
+            # Do not assign unreviewed roles or borrow from another split when a
+            # held-out split has no reviewed varied-play parent. Fill its short
+            # slots with complete, reviewed successful routines instead.
+            banks = [[(kind, 'nominal-success' if kind == 'human-derived' and config == 'varied'
+                       else config, width) for kind, config, width in bank] for bank in banks]
         rng.shuffle(banks)
         outcomes = [config for bank in banks for kind, config, _ in bank if kind == 'human-derived']
     for recipes, (left, right) in zip(banks, TRAINING_INTERVALS):
@@ -369,7 +400,10 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
         random_family_weights=FAMILIES, random_layout_weights=weights, human_variant_weights=VARIANT_MIX,
         **({'reviewed_only': True} if reviewed_only else {}),
         **({'contact_profile': contact_profile} if contact_profile != 'all' else {}),
-        requested_human_slots=outcomes, five_seed_human_mix={'varied':.60,'failed':.20,'nominal-success':.20},
+        requested_human_slots=outcomes,
+        five_seed_human_mix=({'varied':0.,'failed':.20,'nominal-success':.80} if fallback
+                             else {'varied':.60,'failed':.20,'nominal-success':.20}),
+        **({'human_mix_fallback': 'no-reviewed-varied-parent-in-split'} if fallback else {}),
         realized_human_sources=[dict(source=s['source_id'],source_class=s['source_class'],outcome=s['source_outcome'],
             source_group=s.get('source_episode_id'),original_indices=s['source_gesture_indices'])
             for s in sequences if s['origin']=='human-derived'],

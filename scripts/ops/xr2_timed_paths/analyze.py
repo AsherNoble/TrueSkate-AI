@@ -71,10 +71,13 @@ def completed(rows):
 
 def expected(plan, player):
     if player.get("path_mode", "legacy") == "timed":
-        from trueskate_ai.control.pico_timed_path import compile_path
-        path = compile_path(plan["gestures"], player["gesture_origin_board_us"])
+        from trueskate_ai.control.pico_timed_path import compile_path, physical_step
+        step = physical_step(player)
+        if physical_step(plan) != step:
+            raise ValueError("plan and playback physical cadence differ")
+        path = compile_path(plan["gestures"], player["gesture_origin_board_us"], report_step_us=step)
         knots = ((slot, path.state_at(slot)) for slot in
-                 range(path.first_slot_us, path.lift_slot_us + 2001, 2000))
+                 range(path.first_slot_us, path.lift_slot_us + step + 1, step))
         rows = ((slot, k.mask, k.coords) for slot, k in knots)
     else:
         rows = ((receiver_slot_us(player["origin_board_us"], player["first_tick"] + i), r[0], r[1:])

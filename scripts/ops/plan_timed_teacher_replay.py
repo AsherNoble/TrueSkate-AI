@@ -19,27 +19,30 @@ MAX_XY_ERROR = .002  # Euclidean distance in normalized screen coordinates.
 ORIGIN_US = 1_000_000 + sched.BOARD_PHASE_US
 
 
-def load_source(recordings, export, source_id):
+def load_sources(recordings, export, source_ids=None):
+    """Resolve each original movie and source-family graph once for batch proposal."""
     manifest, raw = load(recordings), load(export)
     rows = manifest['recordings']
     records = {row['id']: row for row in rows}
-    if len(rows) != len(records) or source_id not in records:
+    if len(rows) != len(records):
         raise ValueError('missing or duplicate recording identity')
-    row = records[source_id]
     excluded = {item['id'] for item in manifest.get('excluded', [])}
-    if row.get('origin') != 'human' or source_id in excluded:
-        raise ValueError('source must be an included human recording')
     if raw.get('schema') != 'pico-timed-expert-export-v1' or not re.fullmatch('[0-9a-f]{64}', raw['checkpoint']):
         raise ValueError('expected a timed teacher export with a checkpoint digest')
-    label_file = export.parent / raw['gesture_files'][source_id]
-    labels = validate_labels(load(label_file))
-    teacher = labels['source']
-    if teacher.get('kind') != 'model1-prediction' or teacher.get('checkpoint') != raw['checkpoint']:
-        raise ValueError('contact file is not a prediction from this export checkpoint')
+    selected = list(raw['gesture_files'] if source_ids is None else source_ids)
+    if len(set(selected)) != len(selected):
+        raise ValueError('duplicate requested source')
+    for source_id in selected:
+        if source_id not in records:
+            raise ValueError('missing or duplicate recording identity')
+        if records[source_id].get('origin') != 'human' or source_id in excluded:
+            raise ValueError('source must be an included human recording')
+        if source_id not in raw['gesture_files']:
+            raise ValueError('missing teacher export for source')
 
     # Identify copies by actual file content and fragments by their declared source.
     # Explicit assignments already used for model training may never be reassigned.
-    hashes, groups, neighbors = {}, {}, {}
+    hashes, groups, neighbors, by_id = {}, {}, {}, {}
     for item in rows:
         if item.get('origin') != 'human':
             continue
@@ -47,6 +50,7 @@ def load_source(recordings, export, source_id):
         if video not in hashes:
             hashes[video] = file_hash(video)
         digest = hashes[video]
+        by_id[item['id']] = digest
         keys = [('video', digest), ('recording', item.get('source_recording') or item['id'])]
         if item.get('seed_family'):
             keys.append(('family', item['seed_family']))
@@ -54,26 +58,41 @@ def load_source(recordings, export, source_id):
             if groups.setdefault(key, item['split']) != item['split']:
                 raise ValueError('source family or duplicate video crosses manifest splits')
             neighbors.setdefault(key,set()).update(keys)
-        if item is row:
-            video_digest = digest
-    if teacher.get('video_sha256') != video_digest or row.get('video_sha256', video_digest) != video_digest:
-        raise ValueError('teacher prediction and original human video differ')
-    family = {('video',video_digest)}
-    pending = list(family)
-    while pending:
-        relatives = neighbors[pending.pop()] - family
-        family.update(relatives)
-        pending.extend(relatives)
-    existing = {v for k,v in family if k=='family'}
-    if len(existing)>1:
-        raise ValueError('linked human sources declare inconsistent seed families')
-    identity = next(iter(existing)) if existing else min(v for k,v in family if k=='video')
-    return labels, dict(source_id=source_id, source_recording=row.get('source_recording') or source_id,
-        source_collection=row.get('source_collection') or recordings.parent.name, source_split=row['split'],
-        split=row['split'], seed_family=identity,
-        source_park=row.get('park'), source_device=row.get('device'), source_deck=row.get('deck','unknown'),
-        video_sha256=video_digest, gesture_sha256=file_hash(label_file), source_manifest_sha256=file_hash(recordings),
-        label_origin='model1-prediction', teacher=dict(teacher))
+
+    sources = {}
+    manifest_digest = file_hash(recordings)
+    for source_id in selected:
+        row = records[source_id]
+        video_digest = by_id[source_id]
+        label_file = export.parent / raw['gesture_files'][source_id]
+        labels = validate_labels(load(label_file))
+        teacher = labels['source']
+        if teacher.get('kind') != 'model1-prediction' or teacher.get('checkpoint') != raw['checkpoint']:
+            raise ValueError('contact file is not a prediction from this export checkpoint')
+        if teacher.get('video_sha256') != video_digest or row.get('video_sha256', video_digest) != video_digest:
+            raise ValueError('teacher prediction and original human video differ')
+        family = {('video',video_digest)}
+        pending = list(family)
+        while pending:
+            relatives = neighbors[pending.pop()] - family
+            family.update(relatives)
+            pending.extend(relatives)
+        existing = {v for k,v in family if k=='family'}
+        if len(existing)>1:
+            raise ValueError('linked human sources declare inconsistent seed families')
+        identity = next(iter(existing)) if existing else min(v for k,v in family if k=='video')
+        sources[source_id] = labels, dict(source_id=source_id,
+            source_recording=row.get('source_recording') or source_id,
+            source_collection=row.get('source_collection') or recordings.parent.name, source_split=row['split'],
+            split=row['split'], seed_family=identity,
+            source_park=row.get('park'), source_device=row.get('device'), source_deck=row.get('deck','unknown'),
+            video_sha256=video_digest, gesture_sha256=file_hash(label_file), source_manifest_sha256=manifest_digest,
+            label_origin='model1-prediction', teacher=dict(teacher))
+    return sources
+
+
+def load_source(recordings, export, source_id):
+    return load_sources(recordings, export, [source_id])[source_id]
 
 
 def excerpt(labels, lo, hi):
@@ -200,7 +219,7 @@ def replace_sequence(plan, sequence_id, labels, source, lo, hi, variation, revie
     old = [g for g in plan['gestures'] if g['sequence_id']==sequence_id]
     others = [g for g in plan['gestures'] if g['sequence_id']!=sequence_id]
     start = min(g['onset_ms'] for g in old)
-    end = next(right for left,right in sched.training_intervals(plan['duration_ms']) if left <= start < right)
+    end = next(right for left,right in sched.training_intervals(plan['duration_ms'],plan.get('timing_profile')) if left <= start < right)
     end = min([end]+[g['onset_ms'] for g in others if g['onset_ms']>start])
     selected = excerpt(labels,lo,hi)
     roles = review_contacts(review_template(source,lo,hi,selected),review)

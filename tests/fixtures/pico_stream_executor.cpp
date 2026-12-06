@@ -295,6 +295,101 @@ static void local_repeat_cadence() {
   assert(repeats==3 && e.omitted_repeats()==0);
   e.service(14000,b);assert(b.reports.size()==5 && !e.armed());
 }
+static void omit_only_confirmed_neutral_repeats() {
+  Config c; c.omit_neutral_repeats=true;
+  Executor e(c,allow); Backend b{e}; start(e);
+  State all=touch(); all[1]={true,6000,6500}; all[2]={true,900,4100};
+  State moved=all; moved[0].x=3000;
+  plan(e,{{4000,{},true,0},{20000,{},true,0},{22000,all,true,7},
+          {28000,moved,true,0},{30000,{},true,0},{40000,{},true,0}});
+  for(unsigned at=4000;at<=40000;at+=2000) e.service(at,b);
+  assert(e.armed() && !e.in_flight() && !e.release_pending());
+  const std::array<std::uint64_t,9> times{4000,20000,22000,24000,26000,28000,30000,32000,40000};
+  assert(b.reports.size()==times.size());
+  assert(b.reports[0][18]==0 && b.reports[1][18]==0);
+  assert(b.reports[2][18]==3 && b.reports[2]==b.reports[3] && b.reports[2]==b.reports[4]);
+  assert(b.reports[5][18]==3 && b.reports[5][2]==(3000&255));
+  assert(b.reports[6][18]==3 && b.reports[6][0]==2 && b.reports[6][6]==2 && b.reports[6][12]==2);
+  // Exactly one clean all-up report follows the actual all-finger lift.
+  assert(b.reports[7][18]==0 && b.reports[8]==b.reports[7]);
+  auto events=drain(e);std::size_t submitted=0,completed=0;
+  std::uint64_t omitted=0;
+  for(const auto& v:events) {
+    if(v.kind==EventKind::Submitted) {
+      assert(v.timestamp_us==times[submitted] && v.token==submitted+1);
+      ++submitted;
+    }
+    if(v.kind==EventKind::Complete) { assert(v.token==completed+1); ++completed; }
+    if(v.kind==EventKind::RepeatOmitted) { assert(v.repeat && v.token==0); omitted+=v.omitted; }
+  }
+  assert(submitted==times.size() && completed==times.size());
+  assert(omitted==10 && e.omitted_repeats()==10);
+  e.service(42000,b); assert(e.fault()==Fault::Underrun);
+
+  // Default behavior and legacy actions are unmodified.
+  for(bool opt_in : {false,true}) {
+    Config old; old.omit_neutral_repeats=opt_in;
+    Executor unchanged(old,allow);Backend ub{unchanged};start(unchanged);
+    plan(unchanged,{{4000,{},!opt_in,0},{12000,{},!opt_in,0}});
+    for(unsigned at=4000;at<=12000;at+=2000) unchanged.service(at,ub);
+    assert(ub.reports.size()==5 && unchanged.omitted_repeats()==0);
+  }
+}
+
+static void omission_prevents_idle_usb_transfer_blocking_press() {
+  for(bool opt_in : {false,true}) {
+    Config c;c.omit_neutral_repeats=opt_in;c.lateness_us=500;
+    Executor e(c,allow);Backend b{e};start(e);
+    plan(e,{{4000,{},true,0},{8000,touch(),true,1},{10000,{},true,0},
+            {16000,{},true,0}});
+    e.service(4000,b);
+    b.immediate=false;  // inject a stall only if a redundant idle report is submitted
+    e.service(6000,b);
+    b.immediate=true;e.service(8000,b);
+    if(!opt_in) {
+      assert(b.reports.size()==2 && e.in_flight());
+      e.service(8600,b);assert(e.fault()==Fault::Late);
+      e.complete(b.tokens.back(),true);e.service(10000,b);
+      assert(b.reports.size()==2);  // no stale press after failure
+    } else {
+      assert(b.reports.size()==2 && b.reports.back()[0]==3 && e.armed());
+      e.service(10000,b);assert(b.reports.back()[0]==2);
+      e.service(12000,b);assert(b.reports.back()[18]==0);
+      e.service(14000,b);assert(b.reports.size()==4);
+      e.service(16000,b);assert(b.reports.size()==5 && e.armed());
+    }
+  }
+}
+
+static void omission_preserves_watchdog_and_real_cancel() {
+  Config c;c.omit_neutral_repeats=true;c.watchdog_us=10000;
+  Executor neutral(c,allow);Backend bn{neutral};start(neutral);
+  plan(neutral,{{4000,{},true,0},{20000,{},true,0}});
+  neutral.service(4000,bn);neutral.service(6000,bn);neutral.service(8000,bn);
+  neutral.service(10000,bn);
+  assert(neutral.fault()==Fault::Watchdog && !neutral.release_pending());
+  assert(bn.reports.size()==1);
+
+  Executor active(c,allow);Backend ba{active};start(active);
+  plan(active,{{4000,{},true,0},{8000,touch(),true,1},{12000,{},true,0}});
+  active.service(4000,ba);active.service(6000,ba);
+  ba.immediate=false;active.service(8000,ba);
+  auto pending=ba.tokens.back();
+  active.cancel(1,8001);assert(active.release_pending() && active.in_flight());
+  active.service(9000,ba);assert(ba.reports.size()==2);
+  active.complete(pending,true);ba.immediate=true;
+  active.service(10000,ba);
+  assert(ba.reports.size()==3 && ba.reports.back()[0]==2 && !active.release_pending());
+
+  // An accepted neutral report is not enough: its completion may still fail.
+  Executor uncertain(c,allow);Backend bu{uncertain};start(uncertain);
+  plan(uncertain,{{4000,{},true,0},{12000,{},true,0}});
+  bu.immediate=false;uncertain.service(4000,bu);
+  uncertain.service(6000,bu);assert(uncertain.in_flight() && bu.reports.size()==1);
+  uncertain.complete(bu.tokens.back(),false);uncertain.service(8000,bu);
+  assert(uncertain.fault()==Fault::TransferFailed && !uncertain.armed());
+}
+
 static void repeat_busy_recovery() {
   Executor e({},allow);Backend b{e};start(e);plan(e,{{4000,touch()},{16000,{}}});
   e.service(4000,b);b.available=false;
@@ -416,6 +511,9 @@ int main(int argc,char**argv) {
   else if(name=="capacity_and_quantization") capacity_and_quantization();
   else if(name=="local_repeat_cadence") local_repeat_cadence();
   else if(name=="repeat_busy_recovery") repeat_busy_recovery();
+  else if(name=="omit_only_confirmed_neutral_repeats") omit_only_confirmed_neutral_repeats();
+  else if(name=="omission_prevents_idle_usb_transfer_blocking_press") omission_prevents_idle_usb_transfer_blocking_press();
+  else if(name=="omission_preserves_watchdog_and_real_cancel") omission_preserves_watchdog_and_real_cancel();
   else if(name=="source_lease") source_lease();
   else if(name=="retained_predecessor_validation") retained_predecessor_validation();
   else if(name=="completion_clock") completion_clock();

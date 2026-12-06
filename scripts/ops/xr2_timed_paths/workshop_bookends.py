@@ -56,8 +56,14 @@ class Bookends:
         return http(self.phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId']
 
     def activate(self, app):
+        # Returning from the pre-recording touch anchor can cold-start the
+        # game after an extended idle period. Give that non-recording switch
+        # time to settle; keep the existing tight bound inside a native take.
+        pre_record = app == GAME and not self.launched
+        if pre_record and http(self.phone+'/wda/video',timeout=3)['value'] is not None:
+            raise RuntimeError('pre-record game activation requires idle recorder')
         http(self.base+'/wda/apps/activate',{'bundleId':app},timeout=4)
-        wait_for_foreground(self.foreground,app,timeout=3)
+        wait_for_foreground(self.foreground,app,timeout=10 if pre_record else 3)
 
     def probes(self, stage):
         valid = 0

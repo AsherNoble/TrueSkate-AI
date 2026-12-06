@@ -6,31 +6,33 @@ import subprocess
 import sys
 
 from xr2_timed_paths.clock_envelope import usb_exchanges
+from trueskate_ai.control import pico_timed_path as timed
 
 OPS = Path(__file__).resolve().parents[1]
 PHASE = 'xr2-isolated-clock-anchors'
 
 
-def build():
+def build(*, report_step_us=timed.STEP_US):
     from trueskate_ai.collection.pico_training_schedule import preflight
     points = ((.31,.51),(.69,.49),(.35,.71),(.65,.67))
     taps = []
     for i, ((x,y), onset, duration) in enumerate(zip(points, (500,1050,1650,2300), (80,110,65,130), strict=True)):
         taps.append(dict(gesture_id=i+1, finger=i%2, onset_ms=onset, condition='isolated-tap',
                          family='hold', phase_ms=0, xs=[x,x], ys=[y,y], times_ms=[0,duration]))
-    preflight(taps, 3000)
-    return dict(version=2, phase=PHASE, target='standalone-touch-receiver', seconds=3,
+    preflight(taps, 3000, report_step_us=report_step_us)
+    plan = dict(version=2, phase=PHASE, target='standalone-touch-receiver', seconds=3,
                 board_phase_us=942, reset=False, gestures=taps)
+    return timed.retime_plan(plan, report_step_us)
 
 
-def capture(args, rsd, stage, expected_boot=None, *, session_id=None):
+def capture(args, rsd, stage, expected_boot=None, *, session_id=None, report_step_us=timed.STEP_US):
     from xr2_timed_paths.analyze import analyze_trace
     if stage not in ('before','after') or not args.marker_helper or args.pause_file.exists():
         raise ValueError('touch anchors need a signed helper, a valid stage and an unpaused rig')
     folder = args.out/f'anchors-{stage}'
     plan = args.out/f'anchors-{stage}-plan.json'
     with plan.open('x') as stream:
-        json.dump(build(), stream)
+        json.dump(build(report_step_us=report_step_us), stream)
     run = f'anchors-{stage}-{secrets.token_hex(8)}'
     cmd = [sys.executable,str(OPS/'xr2_touch_timeline/run_helper_pilot.py'),'--out',str(folder),
            '--plan',str(plan),'--run',run,'--helper',args.marker_helper,'--phase-anchors',
