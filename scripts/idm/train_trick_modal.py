@@ -31,7 +31,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/"src"))
 
-DATA_VOLUME = "trueskate-trick-model1"
+DATA_VOLUME = os.environ.get("TRUESKATE_IDM_DATA_VOLUME", "trueskate-trick-model1")  # override per dataset
 MODELS_VOLUME = "trueskate-models"
 RUNS = "trick-model1-v0"
 PICO_RUNS = "pico-model1"
