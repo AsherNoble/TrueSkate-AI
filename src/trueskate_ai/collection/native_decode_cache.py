@@ -4,7 +4,8 @@ The stock witness pass (publish) already decodes every native frame. With
 TRUESKATE_NATIVE_DECODE_CACHE set to a trusted owner-only directory, that pass
 also records, for every frame, the exact products later passes would decode
 again: PyAV PTS/time base/size, the 200x432 marker code, the 207x448 layout
-image, the screenshot grid and the 128x288 RGB packing frame. verify_export
+image, the screenshot grid (unless lazy scope grids defer it) and the
+128x288 RGB packing frame. verify_export
 then reruns the complete witness, receipt, receiver and label reconstruction
 on these same products, and pack copies the same RGB rows, without decoding.
 
@@ -106,9 +107,13 @@ class Writer:
         self.transform = make_frame_transform(DIRECT_FRAME_TRANSFORM)
         self.staging = Path(tempfile.mkdtemp(dir=self.entry.parent, prefix='.staging-'))
         # The caller's decoder refuses any frame beyond the saved native clock,
-        # so the saved frame count bounds the RGB array.
-        self.rgb = np.lib.format.open_memmap(self.staging / 'rgb.npy', mode='w+', dtype=np.uint8,
-                                             shape=(frames, *FRAME_SHAPE))
+        # so the saved frame count bounds the RGB array. Rows are appended to
+        # the file, not held in a writable memory map, so they add no resident
+        # memory to the decode.
+        self.frames, self.frame_shape = frames, tuple(FRAME_SHAPE)
+        self.rgb = (self.staging / 'rgb.npy').open('wb')
+        np.lib.format.write_array_header_1_0(self.rgb, dict(descr=np.lib.format.dtype_to_descr(np.dtype(np.uint8)),
+                                                            fortran_order=False, shape=(frames, *FRAME_SHAPE)))
         self.pts, self.ticks, self.size, self.time_base = [], [], None, None
         self.valid = True
 
@@ -116,7 +121,7 @@ class Writer:
         """Record one decoded frame (called once per frame, in decode order)."""
         if not self.valid:
             return
-        if frame.pts is None or frame.time_base is None or len(self.pts) >= len(self.rgb):
+        if frame.pts is None or frame.time_base is None or len(self.pts) >= self.frames:
             self.valid = False
             return
         tb, size = str(frame.time_base), (frame.width, frame.height)
@@ -126,7 +131,10 @@ class Writer:
             self.valid = False
             return
         try:
-            self.rgb[len(self.pts)] = self.transform(frame)
+            row = np.ascontiguousarray(self.transform(frame), dtype=np.uint8)
+            if row.shape != self.frame_shape:
+                raise ValueError('unexpected RGB packing frame shape')
+            self.rgb.write(row.data)
         except Exception:  # A memo failure never changes the decode's own outcome.
             self.valid = False
             return
@@ -134,25 +142,34 @@ class Writer:
         self.ticks.append(int(frame.pts))
 
     def abort(self):
+        if self.rgb is not None:
+            self.rgb.close()
         self.rgb = None
         shutil.rmtree(self.staging, ignore_errors=True)
 
     def commit(self, codes, small, grids):
-        """Publish after the complete verified decode. Any failure leaves no entry."""
+        """Publish after the complete verified decode. Any failure leaves no entry.
+
+        grids=None (lazy scope grids) records no screenshot grids: the entry
+        then serves PTS, marker codes, layout images and RGB, and a later
+        witness rebuilds only its selected grids from the movie as before.
+        """
         try:
             n = len(self.pts)
-            if (not self.valid or n < 2 or n != len(self.rgb) or len(codes) != n or len(small) != n
-                    or len(grids) != n or _movie(self.folder) != self.movie):
+            if (not self.valid or n < 2 or n != self.frames or len(codes) != n or len(small) != n
+                    or (grids is not None and len(grids) != n) or _movie(self.folder) != self.movie):
                 return self.abort()
-            self.rgb.flush()
+            self.rgb.close()
             self.rgb = None
             arrays = dict(pts=np.asarray(self.pts, dtype=np.float64), ticks=np.asarray(self.ticks, dtype=np.int64),
                           codes=np.asarray([-1 if c is None else c for c in codes], dtype=np.int64),
-                          small=small, grids=grids)
+                          small=small)
+            if grids is not None:
+                arrays['grids'] = grids
             for name, value in arrays.items():
                 np.save(self.staging / f'{name}.npy', value, allow_pickle=False)
             sha = {}
-            for name in ARRAYS:
+            for name in (*arrays, 'rgb'):
                 with (self.staging / f'{name}.npy').open('rb') as handle:
                     os.fsync(handle.fileno())
                 sha[name] = _digest(self.staging / f'{name}.npy')
@@ -193,6 +210,23 @@ class Products:
         self.grids = arrays.get('grids')
         self.rgb = arrays.get('rgb')
 
+    def rgb_rows(self):
+        """Yield the recorded RGB rows in order, read sequentially rather than mapped.
+
+        Reading row by row keeps the 128x288 RGB array out of resident memory
+        while pack writes its own frames.
+        """
+        rows = self.rgb
+        if rows.dtype != np.uint8 or not rows.flags.c_contiguous:
+            raise ValueError('recorded RGB has an unexpected layout')
+        with open(rows.filename, 'rb') as handle:
+            handle.seek(rows.offset)
+            for _ in range(len(rows)):
+                row = np.empty(rows.shape[1:], dtype=np.uint8)
+                if handle.readinto(row.data) != row.nbytes:
+                    raise ValueError('recorded RGB ended early')
+                yield row
+
     def marker_codes(self):
         return [None if c < 0 else int(c) for c in self.codes.tolist()]
 
@@ -227,6 +261,8 @@ def read(folder, *, need, witness_modules=None):
             return None
         arrays = {}
         for name in need:
+            if name not in meta['sha256']:
+                return None
             path = entry / f'{name}.npy'
             if not _trusted(path, stat.S_ISREG) or _digest(path) != meta['sha256'][name]:
                 return None

@@ -336,8 +336,8 @@ def _packing_frames(capture,video,native_clock,frame_transform):
             recorded=native_decode_cache.read(capture,need=("pts","ticks","rgb"))
             if recorded is not None and Path(video).resolve()==(Path(capture)/"native.mp4").resolve():
                 scale=Fraction(recorded.time_base)
-                return ((t,_RecordedFrame(p,scale,recorded.width,recorded.height,recorded.rgb[i]))
-                        for i,(t,p) in enumerate(zip(recorded.pts.tolist(),recorded.ticks.tolist())))
+                return ((t,_RecordedFrame(p,scale,recorded.width,recorded.height,rgb))
+                        for t,p,rgb in zip(recorded.pts.tolist(),recorded.ticks.tolist(),recorded.rgb_rows()))
     return native_frames(video)
 
 

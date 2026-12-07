@@ -171,17 +171,46 @@ def test_recorded_decode_keeps_every_saved_clock_check(tmp_path, monkeypatch, de
     assert not isinstance(next(iter(legacy))[1], timed_dataset._RecordedFrame)
 
 
-def test_lazy_scope_and_unconfigured_cache_decode_as_before(tmp_path, monkeypatch, decodes):
+def test_unconfigured_cache_decodes_as_before(tmp_path, monkeypatch, decodes):
     raw = tmp_path/'raw'
     stock_capture(raw, monkeypatch)
     cadence.read_cadence_movie(raw, 5000)
     assert native_decode_cache.read(raw, need=('pts',)) is None
-    cache = tmp_path/'cache'
-    monkeypatch.setenv(native_decode_cache.ENV, str(cache))
+    assert len(decodes) == 1
+
+
+def test_lazy_scope_grids_record_one_decode_for_verify_and_pack(tmp_path, monkeypatch, decodes):
+    raw = tmp_path/'raw'
+    receiver = stock_capture(raw, monkeypatch)
     monkeypatch.setenv('TRUESKATE_LAZY_SCOPE_GRIDS', '1')
-    cadence.read_cadence_movie(raw, 5000)
-    assert not cache.exists() or not any(cache.iterdir())
-    assert len(decodes) == 2
+    assert export.publish(raw, receiver, 5000, .02)['status'] == 'passed'
+    publish_passes = len(decodes)  # primary decode plus any selected-grid prefix
+    before = outputs(raw)
+    uncached = pack(raw, tmp_path/'bundle-a', monkeypatch, None)
+    for name in (*OUTPUTS, '.clock-export.lock', 'sources.json'):
+        (raw/name).unlink()
+    decodes.clear()
+
+    cache = tmp_path/'decode-cache'
+    monkeypatch.setenv(native_decode_cache.ENV, str(cache))
+    assert export.publish(raw, receiver, 5000, .02)['status'] == 'passed'
+    assert outputs(raw) == before and len(decodes) == publish_passes
+    entry, = cache.iterdir()
+    # Lazy entries hold no screenshot grids; a non-lazy witness cannot use them.
+    assert not (entry/'grids.npy').exists()
+    witness = dict(witness_modules=cadence._decode_cache_modules())
+    assert native_decode_cache.read(raw, need=native_decode_cache.ARRAYS, **witness) is None
+    assert native_decode_cache.read(raw, need=('pts', 'codes', 'small'), **witness) is not None
+    decodes.clear()
+    # verify_export reuses the recorded PTS, marker codes and layout images;
+    # only the selected-grid prefix (if any) is decoded again.
+    assert export.serialize(export.verify_export(raw)) == before['labels.json']
+    assert len(decodes) == publish_passes-1
+    decodes.clear()
+    # Pack's own verify_export rebuilds the same selected grids; the RGB rows
+    # come from the recorded decode.
+    assert pack(raw, tmp_path/'bundle-b', monkeypatch, cache) == uncached
+    assert len(decodes) == publish_passes-1
 
 
 def test_withheld_publish_drops_the_recorded_decode(tmp_path, monkeypatch):

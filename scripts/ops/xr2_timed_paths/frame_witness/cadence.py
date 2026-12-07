@@ -118,6 +118,8 @@ def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
             shape=(frame.height,frame.width)
             if source_shape is None:source_shape=shape
             elif source_shape!=shape:raise ValueError('native frame size changed during phase verification')
+            if writer is not None:
+                writer.frame(frame)
             return
         gray=full_gray(frame,format='gray').to_ndarray()
         if xy is None:
@@ -129,14 +131,18 @@ def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
         if writer is not None:
             writer.frame(frame)
     writer=None
-    if not lazy and decode_cache.root() is not None:
+    if decode_cache.root() is not None:
         # One strict decode serves publish and the later verify_export/pack.
+        # Lazy scope grids record no grids; their selected grids are rebuilt
+        # from the movie exactly as after an ordinary decode.
         witness_modules=_decode_cache_modules()
-        cached=decode_cache.read(folder,need=('pts','codes','small','grids'),witness_modules=witness_modules)
+        cached=decode_cache.read(folder,need=('pts','codes','small') if lazy else ('pts','codes','small','grids'),
+                                 witness_modules=witness_modules)
         if cached is not None:
             native,(pts,_,opening,closing,_)=fit_bookends(folder,max_time_us,
                 decoded=(cached.pts.tolist(),cached.marker_codes()))
-            result=native,pts,cached.small,cached.grids
+            grids=(DeferredScopeGrids(folder,pts,(cached.height,cached.width)) if lazy else cached.grids)
+            result=native,pts,cached.small,grids
             return (*result,(opening,closing)) if include_bookends else result
         try:
             writer=decode_cache.Writer(folder,len(load(folder/'native_pts.json')),witness_modules)
@@ -150,7 +156,7 @@ def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
         raise
     result=native,pts,np.stack(small),DeferredScopeGrids(folder,pts,source_shape) if lazy else np.stack(grids)
     if writer is not None:
-        writer.commit(codes,result[2],result[3])
+        writer.commit(codes,result[2],None if lazy else result[3])
     return (*result,(opening,closing)) if include_bookends else result
 
 

@@ -475,9 +475,13 @@ movie's SHA-256, the producing code and library versions, and per-array
 digests. Any mismatch is an ordinary miss, which decodes as before. Entries
 are dropped after registration or a withheld proof, and at most four are
 kept. ffprobe remains the one strict pre-cleanup decode: plain PyAV accepted
-three of five byte-flipped HEVC files that `-err_detect explode` refused. The
-cache leaves lazy scope grids (`TRUESKATE_LAZY_SCOPE_GRIDS=1`) and the legacy
-RGB transform unchanged.
+three of five byte-flipped HEVC files that `-err_detect explode` refused.
+With lazy scope grids (`TRUESKATE_LAZY_SCOPE_GRIDS=1`, the rig default) the
+entry holds no screenshot grids: publish still decodes only the selected-grid
+prefix after its single full pass, `verify_export` reuses the recorded PTS,
+marker codes and layout images and rebuilds only those selected grids, and
+pack copies the recorded RGB rows (read sequentially, not memory-mapped). The
+legacy RGB transform is unchanged and always decodes.
 
 The standard physical cadence is 2 ms. An offline-only fallback for a USB host
 stall is a distinct timed firmware build with
