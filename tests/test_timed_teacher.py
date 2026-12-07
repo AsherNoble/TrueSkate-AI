@@ -667,9 +667,16 @@ def test_streaming_inference_matches_whole_segment(count):
     from trueskate_ai.idm.timed_training import StreamingInference, infer_arrays
     from trueskate_ai.idm.timed_teacher import TimedTeacher
     torch.manual_seed(1)
-    model=TimedTeacher(4)
-    # Large random output bias makes many cells active, so decode sees contacts.
-    torch.nn.init.normal_(model.occupancy.bias,0,3);torch.nn.init.normal_(model.edges.bias,0,3)
+    base=TimedTeacher(4)
+    class Pulsing(torch.nn.Module):
+        # Periodic activity on top of the real network, so decode finds contacts.
+        def forward(self,video,frame_s,query_s):
+            out=base(video,frame_s,query_s)
+            wave=torch.sin(query_s*25)[...,None]
+            out["level"]=out["level"]+6*wave
+            out["edges"]=out["edges"]+6*torch.cos(query_s*25)[...,None,None]*torch.tensor([1.,-1.])
+            return out
+    model=Pulsing()
     rng=np.random.default_rng(count)
     frames=rng.integers(0,255,(count,288,128,3),dtype=np.uint8)
     pts=np.cumsum(rng.integers(15000,18500,count)).astype(np.int64)
