@@ -698,3 +698,55 @@ def test_single_hold_final_stock_scope_requires_proven_endpoints(tmp_path,authen
     with pytest.raises(ValueError,match='anchor endpoints exceed'):
         module.game_frame_bounds(tmp_path,*args,stock_anchors=[dict(anchor,native_frame=0)],
                                 anchor_profile='single-hold-bookends')
+
+
+def _bookend(base,off,phase=0.,n=12):
+    period=1/60
+    return [(i,base+i*period,i,base+i*period+off+phase,base+(i+1)*period+off+phase) for i in range(n)]
+
+
+def test_bookend_agreement_gate_rejects_a_one_refresh_phase_on_every_absolute_path():
+    off=1000.
+    rows=cadence.check_bookend_agreement((_bookend(1,off),_bookend(50,off,.0004)),off,5000,.0001)
+    assert [r['codes'] for r in rows]==[12,12] and abs(rows[1]['median_minus_proof_ms']-.4)<1e-6
+    # A proof offset one refresh away from both bookends is refused, whichever path produced it.
+    with pytest.raises(ValueError,match='bookends disagree'):
+        cadence.check_bookend_agreement((_bookend(1,off),_bookend(50,off)),off+1/60,5000,.0001)
+    # One bookend alone disagreeing is enough; trace error is spent from the same budget.
+    with pytest.raises(ValueError,match='bookends disagree'):
+        cadence.check_bookend_agreement((_bookend(1,off),_bookend(50,off,.0049)),off,5000,.0002)
+    with pytest.raises(ValueError,match='eight marker codes'):
+        cadence.check_bookend_agreement((_bookend(1,off,n=5),_bookend(50,off)),off,5000,.0001)
+
+
+def _hold_fixture():
+    period=1/60
+    steps=np.ones(120);steps[40]=2;steps[80]=2
+    phys=1000+np.r_[0,np.cumsum(steps)]*period
+    lead=.0155
+    comp=list(phys-lead)
+    comp.append(phys[81]-lead-.012)  # a superseded composite during the second hold only
+    return phys,[40,80],np.sort(comp),period
+
+
+def test_compositor_double_holds_counts_only_superseded_composites():
+    phys,holds,comp,_=_hold_fixture()
+    assert cadence.compositor_double_holds(phys,holds,comp)=={80:2}
+    assert cadence.compositor_double_holds(phys,holds,phys[:-1]-.0155)=={}
+
+
+def test_double_hold_is_dropped_only_when_the_movie_corroborates():
+    phys,holds,comp,period=_hold_fixture()
+    doubles=cadence.compositor_double_holds(phys,holds,comp)
+    bounds={j:(phys[j]-period,phys[j+1]+period) for j in holds}
+    fit=dict(native_origin_s=0.,phone_origin_s=phys[0],phone_seconds_per_video_second=1.,heldout_max_absolute_ms=.3)
+    # Movie with one frame per refresh everywhere (no gap at hold 80): recorder saw a fresh frame.
+    fresh=np.arange(len(phys)+1)*period
+    delta=np.ones((len(fresh)-1,4))
+    out=cadence.corroborated_invisible_holds(doubles,bounds,phys,fresh,delta,fit,5000)
+    assert list(out)==[80] and out[80]['composites']==2
+    # Movie that shows the hold as a native gap: keep the hold in the proof.
+    gapped=(phys-phys[0])
+    assert cadence.corroborated_invisible_holds(doubles,bounds,phys,gapped,delta[:len(gapped)-1],fit,5000)=={}
+    # A genuine (single-composite) hold is never removed, whatever the movie shows.
+    assert cadence.corroborated_invisible_holds({},bounds,phys,fresh,delta,fit,5000)=={}
