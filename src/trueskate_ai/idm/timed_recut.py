@@ -97,7 +97,7 @@ def recut_episodes(pts_seconds, labels, episodes, selection=None, *, fade_us=TRA
     return new, new_selection, summary
 
 
-def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, frame_transform=DIRECT_FRAME_TRANSFORM, log=print):
+def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, frame_transform=DIRECT_FRAME_TRANSFORM, log=print, finish=True):
     """Decode each admitted native movie and write a re-cut training bundle.
 
     ``sources``: list of dicts with ``folder`` (capture folder holding
@@ -186,6 +186,8 @@ def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, frame_transform=DIRECT_FR
         (target/"done.json").write_text(json.dumps(dict(episodes=episodes, row=row, provenance=record)))
         rows.append(row); provenance.append(record)
         log(f"{name}: {len(admission['episodes'])} -> {len(episodes)} episodes, {changes['kept']} unchanged")
+    if not finish:  # resumable partial pass: decoded recordings stay in OUT.partial
+        return None
     if any("skateboard" in row for row in rows):
         (staging/"skateboards.json").write_bytes(CATALOGUE.read_bytes())
     manifest = staging/"bundle.json"

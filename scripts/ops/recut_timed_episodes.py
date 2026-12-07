@@ -11,7 +11,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from trueskate_ai.idm.timed_dataset import episode_selection
+from trueskate_ai.idm.timed_dataset import episode_selection, file_hash
 from trueskate_ai.idm.timed_recut import TRAIL_FADE_US, pack_recut, recut_episodes
 
 
@@ -42,10 +42,14 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--fade-ms", type=float, default=TRAIL_FADE_US/1000)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--partial", action="store_true", help="pack recordings whose movie is present; do not publish")
     args = parser.parse_args()
     fade_us = round(args.fade_ms*1000)
     rows = sources(args.captures)
     if args.dry_run:
         print(json.dumps(dry_run(rows, fade_us)))
     else:
-        print(pack_recut(rows, args.out, fade_us=fade_us, log=lambda m: print(m, flush=True)))
+        if args.partial:
+            rows = [r for r in rows if (r["folder"]/"native.mp4").exists() and file_hash(r["folder"]/"native.mp4")
+                    == json.loads((r["folder"]/"admission.json").read_text())["video_sha256"]]
+        print(pack_recut(rows, args.out, fade_us=fade_us, log=lambda m: print(m, flush=True), finish=not args.partial))
