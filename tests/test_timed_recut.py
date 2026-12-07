@@ -1,0 +1,84 @@
+import numpy as np
+
+from trueskate_ai.idm.timed_contacts import SCHEMA
+from trueskate_ai.idm.timed_dataset import (OVERLAP_PROFILE, select_episodes, select_overlapping_episodes,
+                                            validate_episode_spans)
+from trueskate_ai.idm.timed_recut import TRAIL_FADE_US, _quota_options, recut_episodes, trail_clear
+
+FPS = 60
+
+
+def frames_us(count):
+    return np.rint(np.arange(count)/FPS*1e6).astype(np.int64)
+
+
+def labels(contacts, intervals):
+    rows = [dict(track=0, down_us=a, up_us=b, samples=[[a, .3, .4]], lift_xy=[.3, .4]) for a, b in contacts]
+    return dict(schema=SCHEMA, timebase="native-video-us",
+                source={"kind": "pico-usb-completion", "admission": "passed", "video_sha256": "1"*64,
+                        "receipts_sha256": "2"*64, "clock_evidence_sha256": "3"*64},
+                tracks_known=[True]*3, roles_known=[True]*2, contacts=rows, valid_intervals_us=intervals)
+
+
+def frame(i):
+    return int(round(i/FPS*1e6))
+
+
+def test_trail_rule_rejects_recent_lift_and_interval_head():
+    t = frames_us(2000)
+    lab = labels([(frame(100), frame(110))], [[frame(50), frame(1900)]])
+    fade_frames = int(np.ceil(TRAIL_FADE_US/1e6*FPS))
+    # inside the fade after a labelled lift
+    assert not trail_clear(t, lab, 111)
+    assert not trail_clear(t, lab, 110+fade_frames-1)
+    assert trail_clear(t, lab, 110+fade_frames+1)
+    # a start before the earlier contact touched down is clear of it
+    assert trail_clear(t, lab, 50+fade_frames+1)
+    # valid interval starting right after an unlabelled contact
+    assert not trail_clear(t, lab, 51)
+    # outside every valid interval
+    assert not trail_clear(t, lab, 1950)
+
+
+def test_selectors_without_rule_are_unchanged_and_rule_moves_starts():
+    t = np.arange(1500)/FPS
+    contacts = [(frame(s), frame(s+8)) for s in range(40, 1450, 100)]
+    lab = labels(contacts, [[0, frame(1499)]])
+    plain = select_episodes(t, lab, {120: 2, 300: 1})
+    assert plain == select_episodes(t, lab, {120: 2, 300: 1}, admit=None)
+    ruled = select_episodes(t, lab, {120: 2, 300: 1}, admit=lambda tu, lb, a, n: trail_clear(tu, lb, a))
+    tu = frames_us(len(t))
+    assert any(not trail_clear(tu, lab, a) for a, _ in plain)
+    assert all(trail_clear(tu, lab, a) for a, _ in ruled)
+    sel = dict(profile=OVERLAP_PROFILE, stride_frames=30)
+    over = select_overlapping_episodes(t, lab, sel, 6, admit=lambda tu, lb, a, n: trail_clear(tu, lb, a))
+    assert len(over) == 6 and all(trail_clear(tu, lab, a) for a, _ in over)
+
+
+def test_recut_keeps_count_contract_and_reports_changes():
+    t = np.arange(3000)/FPS
+    tu = frames_us(len(t))
+    contacts = [(frame(s), frame(s+8)) for s in range(60, 2900, 90)]
+    lab = labels(contacts, [[frame(20), frame(2999)]])
+    # Disjoint admission as the original selector made it (no rule): starts on trails.
+    old = select_episodes(t, lab, {600: 1, 300: 1, 120: 2})
+    new, selection, summary = recut_episodes(t, lab, old)
+    assert selection is None and summary["old"] == 4 and summary["new"] == 4
+    assert sorted(n for _, n in new) == sorted(n for _, n in old)
+    assert all(trail_clear(tu, lab, a) for a, _ in new)
+    validate_episode_spans(dict(episodes=new), len(t))
+    # Overlap admission keeps its stride and count.
+    sel = dict(profile=OVERLAP_PROFILE, stride_frames=60)
+    old = select_overlapping_episodes(t, lab, sel, 10)
+    new, selection, summary = recut_episodes(t, lab, old, sel)
+    assert selection == sel and summary["new"] == 10
+    assert all(trail_clear(tu, lab, a) for a, _ in new)
+    validate_episode_spans(dict(episodes=new, episode_selection=selection), len(t))
+
+
+def test_quota_options_shorten_before_dropping():
+    options = _quota_options([600, 300, 120])
+    assert options[0] == {600: 1, 300: 1, 120: 1}
+    assert all(sum(q.values()) == 3 for q in options[:5])
+    assert {120: 3} in options[:5]
+    assert all(q.get(600, 0) <= 1 for q in options)
