@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-07 — Why ~1 in 4 timing proofs withheld round-1 takes (HELD-FRAMES-20261207)
+
+- **Ran** offline rerun of the rig's display-phase proof on copies of 18 withheld and controls, plus the display trace's compositor events and the 11 pre-motion capture failures.
+- **Result** 12/18 withheld takes contain a "double-composite" hold: the panel repeated a frame, but the compositor (which the native recorder captures) still produced two game frames. The movie shows fresh motion there, so the proof misses that anchor or "contradicts" the true phase (only 1/45 admitted has one). Counting only compositor-visible holds rescues 05047, 05289, 05307, 10129, 10007 (1.3–2.6 ms bound, same 5 ms/2% gates); admitted controls 05123/10018/10039 are unchanged. The rest: phone-side 5 s periodic stutter (fixed phase in phone uptime; Nov 30 boot), no hold at all (10020), marker-fit glitches (4).
+- **Decision** propose the compositor-aware hold filter for review before deploying; capture failures: 4 were rig CPU contention (fixed 2026-12-07), 3 were menu-check false alarms, 2 board-settle/push. Evidence `/Users/ashernoble/TrueSkate-evidence/HELD-FRAMES-20261207/`.
+
 ## 2026-12-06 — "Model 1" and "Model 2" renamed to the IDM and the policy
 
 - **Ran** renamed the packages, scripts, tests and current docs: `trueskate_ai.idm`, `trueskate_ai.policy`, `scripts/idm`, `scripts/policy`.
