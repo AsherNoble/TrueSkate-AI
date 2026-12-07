@@ -22,6 +22,10 @@ from fixed_scene_selector import LEASE, profile_digest, qualified_profile, read_
 from trueskate_ai.collection.skateboards import validate_slot, verify_selection
 
 
+class PredecessorPending(ValueError):
+    """The sole predecessor's deferred finalizer has not (yet) proven its exact final cleanup."""
+
+
 def deferred_failure_predecessor(folder,uid,export,baseline,cleanup,*,rig_owner,attachment_directory):
     """Prove the sole older attachment in a failed deferred attempt was finalized."""
     if (not rig_owner or attachment_directory not in ('Attachments','tmp/Attachments')
@@ -60,8 +64,10 @@ def deferred_failure_predecessor(folder,uid,export,baseline,cleanup,*,rig_owner,
             or path.parent.resolve().parent!=folder.resolve().parent
             or not previous_cleanup_verified(path.parent,prior_uid,attachment_directory)
             or load(path.parent/'cleanup.json')['remaining_uuids']):
-        raise ValueError('deferred predecessor exact final cleanup not proven')
-    from finalize_deferred_native import verify_deferred_finalization
+        raise PredecessorPending('deferred predecessor exact final cleanup not proven')
+    from finalize_deferred_native import FINAL,verify_deferred_finalization
+    if not (path.parent/FINAL).is_file():
+        raise PredecessorPending('deferred predecessor exact final cleanup not proven')
     final=verify_deferred_finalization(path.parent)
     if final['recording_uuid']!=prior_uid:
         raise ValueError('deferred predecessor final UUID differs')
@@ -199,6 +205,20 @@ def prove_and_restore(args, folder, service, identity):
     return proof
 
 
+def wait_for_predecessor(evidence,bound,*,clock=time.monotonic,sleep=time.sleep,poll=5.0):
+    """Poll read-only evidence while only the predecessor's final cleanup is pending.
+
+    Any other refusal propagates at once. The full proof is still re-run under
+    the lock afterwards; this only waits, it never relaxes a check."""
+    end=clock()+max(0.0,bound)
+    while True:
+        try:
+            return evidence()
+        except PredecessorPending:
+            if clock()>=end:raise
+            sleep(poll)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for arg in ('folder','selector-profile','selector-qualification','selector-state','pause-file'):
@@ -210,6 +230,8 @@ def main():
     p.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
     p.add_argument('--runner',default=RUNNER)
     p.add_argument('--rsd',nargs=2)
+    p.add_argument('--predecessor-wait',type=float,default=0,
+                   help='seconds to poll (read-only) for the predecessor deferred finalizer before refusing')
     p.add_argument('--device-id-file',default='/usr/local/libexec/trueskate/xr2.udid')
     args=p.parse_args()
     validate_slot(args.skateboard)
@@ -219,10 +241,12 @@ def main():
         raise RuntimeError('root recording tunnel daemon is not running')
     folder=args.folder.resolve()
     args.out=folder/'retry-recovery'
+    evidence=lambda:failed_capture_evidence(folder,args.park,args.skateboard,args.selector_profile,args.selector_qualification,
+                                            rig_owner=args.rig_owner,attachment_directory=args.attachment_directory)
+    wait_for_predecessor(evidence,args.predecessor_wait)
     with (Path.home()/'.trueskate-pico-collection.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        identity=failed_capture_evidence(folder,args.park,args.skateboard,args.selector_profile,args.selector_qualification,
-                                         rig_owner=args.rig_owner,attachment_directory=args.attachment_directory)
+        identity=evidence()  # authoritative proof, unchanged, under the lock
         args.out.mkdir(exist_ok=False)  # one recovery attempt; never overwrite old raw evidence
         with connection(args,args.out) as rsd:
             result=prove_and_restore(args,folder,service_for(args,rsd),identity)

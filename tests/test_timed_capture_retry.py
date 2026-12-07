@@ -737,3 +737,30 @@ def test_deferred_failed_capture_accepts_only_exact_finalized_prior_sibling(tmp_
     capture.save(other/'raw-acquisition.json',receipt)
     with pytest.raises(ValueError,match='exactly one'):
         check()
+
+
+def test_predecessor_wait_polls_only_pending_predecessor_and_is_bounded():
+    now=[0.0];sleeps=[]
+    def clock():return now[0]
+    def sleep(s):sleeps.append(s);now[0]+=s
+    calls=[]
+    def pending_then_ok():
+        calls.append(now[0])
+        if len(calls)<3:raise recovery.PredecessorPending('deferred predecessor exact final cleanup not proven')
+        return 'identity'
+    assert recovery.wait_for_predecessor(pending_then_ok,60,clock=clock,sleep=sleep,poll=5)=='identity'
+    assert len(calls)==3 and sleeps==[5,5]
+    now[0]=0.0;sleeps.clear()
+    def always_pending():raise recovery.PredecessorPending('pending')
+    with pytest.raises(recovery.PredecessorPending):
+        recovery.wait_for_predecessor(always_pending,12,clock=clock,sleep=sleep,poll=5)
+    assert now[0]<=15
+    other=[]
+    def refused():other.append(1);raise ValueError('failed capture scene receipt differs')
+    with pytest.raises(ValueError,match='scene receipt differs'):
+        recovery.wait_for_predecessor(refused,300,clock=clock,sleep=sleep,poll=5)
+    assert other==[1]
+    def no_wait():raise recovery.PredecessorPending('pending')
+    with pytest.raises(recovery.PredecessorPending):
+        recovery.wait_for_predecessor(no_wait,0,clock=clock,sleep=sleep,poll=5)
+    assert issubclass(recovery.PredecessorPending,ValueError)

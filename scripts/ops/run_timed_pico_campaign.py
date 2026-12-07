@@ -23,6 +23,9 @@ from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from trueskate_ai.collection.skateboards import validate_slot, condition, PARKS, quotas, verify_selection
 
 HERE = Path(__file__).resolve().parent
+# A failed take's predecessor is finalized by the deferred worker 0.5-2 min
+# after the failure; in-batch recovery waits (read-only) at most this long.
+PREDECESSOR_WAIT_S = 300
 
 
 def read_campaign(manifest):
@@ -885,7 +888,7 @@ def run(args):
                      '--selector-profile',str(args.selector_profile),'--selector-qualification',str(args.selector_qualification),
                      '--selector-state',str(args.selector_state),'--rig-owner',args.rig_owner,
                      '--pause-file',str(args.out/'PAUSE'),'--phone-ip',args.phone_ip,'--port',args.port,
-                     '--tunnel-python',args.tunnel_python]
+                     '--tunnel-python',args.tunnel_python,'--predecessor-wait',str(max(0,min(PREDECESSOR_WAIT_S,deadline-time.monotonic()-65)))]
             if args.rsd: command.extend(('--rsd',*args.rsd))
             if args.runner: command.extend(('--runner',args.runner))
             if args.cleanup_python: command.extend(('--cleanup-python',args.cleanup_python))
