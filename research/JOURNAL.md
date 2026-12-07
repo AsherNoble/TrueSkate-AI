@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-07 — Bookend gate and corroborated hold filter, shadow only (HELD-FRAMES-20261207)
+
+- **Ran** red-team found the first hold filter let 10007 through one refresh (~16.7 ms) off its own marker bookends. Added a bookend-agreement gate on every absolute path and kept the filter only where the movie corroborates (a native frame inside the held interval, no native gap there); reran all 63 round-1 proofs three ways on copies.
+- **Result** all 45 admitted unchanged with the gate and with gate+filter (bookend deviation at most 1.19 ms); 05047, 05289, 05307, 10129 rescued with bound 1.26–1.57 ms; 10007 and 10144 now refused by bookends; the other 12 stay withheld. Round-1 withheld 18/63 to 14/63.
+- **Decision** filter stays off (`TRUESKATE_COMPOSITOR_HOLD_FILTER`); shadow it on round-2 takes with `scripts/ops/shadow_compositor_hold_filter.py` and deploy only after review of those disagreements.
+
 ## 2026-12-07 — Why ~1 in 4 timing proofs withheld round-1 takes (HELD-FRAMES-20261207)
 
 - **Ran** offline rerun of the rig's display-phase proof on copies of 18 withheld and controls, plus the display log's compositor events and the 11 pre-motion capture failures.
