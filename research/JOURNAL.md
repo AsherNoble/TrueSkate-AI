@@ -11,6 +11,12 @@ them. Link a record only when one exists. Current state lives in
 - **Result** every USB report carried its planned point, all takes passed receipt checks, and each press was followed by a ~1 s camera view change. The operator marked all 50 OK (spin activated).
 - **Decision** keep the 16 pt inset region; jitter on for new plans. Install the relaxed-guard firmware build before the next collection (current collection images keep the exact centre guard).
 
+## 2026-12-07 — One PyAV decode per recording for publish, verify and pack
+
+- **Ran** counted full native decodes in the offline worker (ffprobe native step, publish witness, `verify_export` witness during pack, pack RGB) on 10027, 10008 and 05037. Then reran them with the opt-in `TRUESKATE_NATIVE_DECODE_CACHE`, all on one laptop.
+- **Result** 1 ffprobe + 3 PyAV decodes became 1 ffprobe + 1 PyAV. Per recording: 36.7→21.7 s, 36.5→21.9 s and 122.9→65.6 s; pack went from 19–62 s to about 2 s. Every proof, label, admission, bundle and `frames.npy` byte was identical. Only the worker receipt's code identity changed. Plain PyAV accepted 3 of 5 byte-flipped files that ffprobe's explode check refused.
+- **Decision** keep ffprobe as the strict pre-cleanup decode. Deploy the cache to the rig's label worker after a single-recording byte check there.
+
 ## 2026-12-06 — "Model 1" and "Model 2" renamed to the IDM and the policy
 
 - **Ran** renamed the packages, scripts, tests and current docs: `trueskate_ai.idm`, `trueskate_ai.policy`, `scripts/idm`, `scripts/policy`.
@@ -184,9 +190,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** recorded the buffer generation on XR2 during two bounded measurements, returned the existing Workshop waypoint and recorded one push. Inspected a separate native PiP diagnostic.
 - **Result** 236 opening marker samples in run 10 agreed locally within 0.132 ms. In run 12 all four surface states shifted about 16.6 ms between bookends. None of 38 moving-frame pairs passed. PiP requested before app activation yielded zero visible tags.
 - **Decision** test scheduled marker presentations, a delayed read of the same pixel buffer and foreground PiP activation before starting the Pico smoke. [Study](experiments/XR2-FRAME-GENERATIONS-20261128.md)
-
-## 2026-11-28 — XR2 starts an authorized broadcast from the verified button (XR2-INVERSE-CORPUS-20261128)
-
-- **Ran** tapped Start Broadcast once through WDA on the selected XR2 Frame Witness sheet, with a one-minute capture and no game gesture.
-- **Result** XR2 authenticated the new stream 3.517 s after the tap. The rig retained 2,813 samples and a timed end. One opening marker went backwards despite a 0.0434 ms maximum error on the held-out forward changes.
-- **Decision** use the automated tap for future bounded runs and keep this source excluded from label timing. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)

@@ -488,6 +488,10 @@ def publish(folder,receiver,max_time_us,max_xy,additional_receivers=()):
             (Path(work)/name).replace(folder/name)
     if proof['status']=='passed':
         stock_cache.write(cache,proof.get('witness'))
+    else:
+        # No pack follows a withheld proof; drop its recorded decode now.
+        from trueskate_ai.collection import native_decode_cache
+        native_decode_cache.discard(folder)
     return proof
 
 

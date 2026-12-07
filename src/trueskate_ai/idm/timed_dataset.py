@@ -315,6 +315,32 @@ def _saved_native_clock(folder):
     return ticks,scale,size
 
 
+class _RecordedFrame:
+    """One frame of the strict PyAV decode recorded by native_decode_cache."""
+    __slots__=("pts","time_base","width","height","packed_rgb")
+
+    def __init__(self,pts,time_base,width,height,packed_rgb):
+        self.pts,self.time_base,self.width,self.height,self.packed_rgb=pts,time_base,width,height,packed_rgb
+
+
+def _packing_frames(capture,video,native_clock,frame_transform):
+    """Native frames for the RGB pass: the recorded decode when one exactly matches, else decode.
+
+    The recorded values receive the same per-frame PTS, size and count checks
+    against the strict export clock as a fresh decode.
+    """
+    from trueskate_ai.collection.native_video import native_frames
+    if native_clock is not None and frame_transform==DIRECT_FRAME_TRANSFORM:
+        from trueskate_ai.collection import native_decode_cache
+        if native_decode_cache.root() is not None:
+            recorded=native_decode_cache.read(capture,need=("pts","ticks","rgb"))
+            if recorded is not None and Path(video).resolve()==(Path(capture)/"native.mp4").resolve():
+                scale=Fraction(recorded.time_base)
+                return ((t,_RecordedFrame(p,scale,recorded.width,recorded.height,rgb))
+                        for t,p,rgb in zip(recorded.pts.tolist(),recorded.ticks.tolist(),recorded.rgb_rows()))
+    return native_frames(video)
+
+
 def pack(sources_manifest,out,*,selected_only=False,frame_transform=LEGACY_FRAME_TRANSFORM):
     """Strictly decode and validate every native frame, atomically publish RGB.
 
@@ -381,7 +407,7 @@ def pack(sources_manifest,out,*,selected_only=False,frame_transform=LEGACY_FRAME
             frames=np.lib.format.open_memmap(folder/"frames.npy",mode="w+",dtype=np.uint8,
                                             shape=(len(times),*FRAME_SHAPE))
             count=0
-            for i,(t,f) in enumerate(native_frames(video)):
+            for i,(t,f) in enumerate(_packing_frames(clock.parent,video,native_clock,frame_transform)):
                 if i>=len(times):
                     raise ValueError("native decode exceeds expected frame count")
                 if native_clock is None:
@@ -396,7 +422,7 @@ def pack(sources_manifest,out,*,selected_only=False,frame_transform=LEGACY_FRAME
                 # compare actual PTS/size above; only expensive RGB conversion
                 # and pixel writes are skipped.
                 if selected is None or selected[i]:
-                    frames[i]=transform(f)
+                    frames[i]=f.packed_rgb if isinstance(f,_RecordedFrame) else transform(f)
                 count+=1
             if count!=len(frames):
                 raise ValueError("incomplete native decode")
