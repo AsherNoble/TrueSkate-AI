@@ -9,7 +9,8 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran** three 150-epoch Modal L4 runs of the timed IDM on the re-cut bundle (58 recordings; 445/89/29 train/validation/test clips): learning rates 3e-4 and 1e-4 at width 24, and 3e-4 at width 48. The old 1e-3 rate predicted no contacts in 80 epochs on the earlier clips. About US$6.
 - **Result** the best run (1e-4, epoch 123) matched 20 of 76 validation contacts (event F1 0.23). Median onset error was 12.7 ms; none passed the strict 8 ms / 2% check. Single test score: matched 9 of 24 (event F1 0.26), median onset 6.4 ms, 0 strict passes. Validation was still rising at epoch 150.
-- **Decision** use it as a rough first labeller only. Next: resume that run for more epochs at 1e-4 and rebalance the loss towards contact on/off. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V1-20261207/INDEX.md)
+- **Resumed** the 1e-4 run to epoch 400: validation peaked at epoch 155 (19 of 76 matched, 87 predicted, event F1 0.233) and then drifted down, so more epochs alone do not help. Epoch 155 is the labeller; the test split was already used for epoch 123 and is not scored again.
+- **Decision** use it as a rough first labeller only. For v2, weight the contact on/off loss more heavily and add data. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V1-20261207/INDEX.md)
 
 ## 2026-12-07 — Jittered spin presses: 50/50 activated spin on XR2 (SPIN-JITTER-20261207)
 
