@@ -964,6 +964,7 @@ def run(args):
             if outstanding:command.extend(('--previous-raw-acquisition',str(outstanding[0])))
         if getattr(args,'native_codec',None):command.extend(('--native-codec',args.native_codec))
         if args.touch_anchors: command.append('--touch-anchors')
+        if getattr(args,'advisory_menu_check',False): command.append('--advisory-menu-check')
         if args.frame_witnesses: command.append('--frame-witnesses')
         if prior:
             command.extend(('--display-cadence-qualification',str(prior.resolve())))
@@ -1047,6 +1048,7 @@ def main():
     p.add_argument('--runner')
     p.add_argument('--marker-helper')
     p.add_argument('--touch-anchors',action='store_true',help='collect same-boot UIKit calibration outside the movie')
+    p.add_argument('--advisory-menu-check',action='store_true',help='pass --advisory-menu-check to each capture')
     p.add_argument('--frame-witnesses',action='store_true',help='collect independent moving-game screenshots in this movie')
     p.add_argument('--replaykit-config',type=Path,help='private config from the installed ReplayKit extension')
     p.add_argument('--in-app-picker',action='store_true',help='open the authenticated extension picker in its signed helper')

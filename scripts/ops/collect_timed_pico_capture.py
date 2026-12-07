@@ -216,14 +216,24 @@ def idle_navigation_options(args):
                                                and args.park in PARKS) else {}
 
 
+def menu_check_options(args):
+    """Advisory screenshot menu checks: opt-in, recursive named parks only (DEPLOYMENT.md)."""
+    return {'menu_check':False} if (getattr(args,'advisory_menu_check',False) and args.park in PARKS) else {}
+
+
 def validate_scene(image, park_reference, park, deck_reference, deck, *, skateboard=None, skateboard_reference=None,
-                   allow_idle_navigation=False):
+                   allow_idle_navigation=False, menu_check=True):
     # Workshop has distinct closed-door landmarks; other settled park views
     # use four independently matched regions above the equipped skateboard.
     if allow_idle_navigation and park not in PARKS:
         raise ValueError('idle navigation allowance is limited to named recursive parks')
     idle={'allow_idle_navigation':True} if allow_idle_navigation else {}
-    park_proof = dict(verify_workshop(image, park_reference, closed_door=park in ('Workshop', 'The Workshop'), **idle), park=park)
+    park_proof = dict(verify_workshop(image, park_reference, closed_door=park in ('Workshop', 'The Workshop'), menu_check=menu_check, **idle), park=park)
+    if not menu_check:
+        if park not in PARKS:
+            raise ValueError('advisory menu check is limited to named recursive parks')
+        from collect_pico_gestures import menu_flags
+        park_proof['menu_check']=dict(mode='advisory',flags=menu_flags(image,**idle))
     if skateboard is not None:
         validate_slot(skateboard)
         if not skateboard_reference or deck is not None or deck_reference is not None:
@@ -607,7 +617,7 @@ def verify_dispatched_scene(args, phone, deadline, event):
         image.write_bytes(base64.b64decode(encoded,validate=True))
         timing = dict(attempt=attempt,request_start_host_s=started,reply_end_host_s=received)
         try:
-            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args),**idle_navigation_options(args))
+            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args),**idle_navigation_options(args),**menu_check_options(args))
         except ValueError as exc:
             rejected = args.out/f'before-dispatch-rejected-{attempt}.png'
             image.rename(rejected)
@@ -1303,8 +1313,15 @@ def _run_capture(args, rsd, event, resources):
         if not deferred:validate_duration(load(out/'native_pts.json'),plan['duration_ms']/1000)
         shot = out/'after.png'
         shot.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
-        verify_gameplay(shot,**idle_navigation_options(args))
         metadata = {}
+        if menu_check_options(args):
+            # Record, never discard: a complete take is not thrown away for an
+            # in-game bar or badge. A RESET menu still refuses the take.
+            from collect_pico_gestures import menu_flags
+            verify_gameplay(shot,**idle_navigation_options(args),menu_check=False)
+            metadata['after_menu_check']=dict(mode='advisory',flags=menu_flags(shot,**idle_navigation_options(args)))
+        else:
+            verify_gameplay(shot,**idle_navigation_options(args))
         if recording.get('requested_native_codec'):
             metadata['native_codec']=recording['requested_native_codec']
         if prior_cadence:
@@ -1353,6 +1370,8 @@ def main():
     parser.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
     parser.add_argument('--runner',default=RUNNER)
     parser.add_argument('--touch-anchors',action='store_true',help='capture signed-helper tap edges before/after the stock movie')
+    parser.add_argument('--advisory-menu-check',action='store_true',
+                        help='recursive parks only: record (not refuse) screenshot menu/editor detectors at the pre-motion scene and after-take checks; RESET menu still refuses')
     parser.add_argument('--frame-witnesses',action='store_true',
                         help='capture signed on-device screenshots before, during and after the Pico motion')
     parser.add_argument('--replaykit-config',type=Path,help='use the authenticated ReplayKit receiver instead of screenshots')
