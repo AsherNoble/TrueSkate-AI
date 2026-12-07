@@ -9,11 +9,13 @@ any campaign row is attempted it needs, in an isolated folder:
 - the candidate image installed and verified, then the stock image restored and
   verified (`physical_profile_epoch.qualification`),
 - a fresh 5 ms moving receiver measured on that image with all six layouts,
-- one or more isolated stock captures, admitted by the ordinary independent
+- at least two isolated stock captures, admitted by the ordinary independent
   timing and registration path with that receiver, that together cover the
-  120/300/600-frame clip lengths (this replaces the runner's first-recording
-  three-length smoke) and include a supported spin contact away from the old
-  centre point (the reason for this round).
+  120- and 300-frame clip lengths and include a supported spin contact away
+  from the old centre point (the reason for this round). This replaces the
+  runner's first-recording smoke. Round 1 already showed 600-frame clips on
+  this continuous route; whether a round-2 smoke had one is recorded, not
+  required, and every production clip still passes ordinary admission.
 
 `bind` writes the new campaign ledger with that binding and the consecutive
 clean-fault cap. The runner then treats the round as already smoke-qualified.
@@ -33,7 +35,8 @@ from trueskate_ai.collection.skateboards import quotas
 
 SCHEMA = 'recursive-round-epoch-v1'
 STEP = 5000
-LENGTHS = {120, 300, 600}
+LENGTHS = {120, 300}
+MIN_SMOKES = 2
 
 
 def _smoke(raw, receiver, *, deep):
@@ -75,11 +78,13 @@ def qualify(summary_path, *, deep=True):
     if len({s['id'] for s in smokes}) != len(smokes) or len({s['seed'] for s in smokes}) != len(smokes):
         raise ValueError('duplicate isolated round smoke')
     lengths = {n for s in smokes for _, n in s['episodes']}
+    if len(smokes) < MIN_SMOKES:
+        raise ValueError('round qualification needs at least two admitted isolated smokes')
     if not LENGTHS <= lengths:
-        raise ValueError(f'isolated round smokes admit only {sorted(lengths)}; need 120, 300 and 600')
+        raise ValueError(f'isolated round smokes admit only {sorted(lengths)}; need 120 and 300')
     if not any(s['jittered_spin_contacts'] for s in smokes):
         raise ValueError('no isolated round smoke has a supported spin contact away from the old centre')
-    return dict(base=base, smokes=smokes, episode_lengths=sorted(lengths))
+    return dict(base=base, smokes=smokes, episode_lengths=sorted(lengths), long_600_demonstrated=600 in lengths)
 
 
 def _check_rows(manifest, proof):

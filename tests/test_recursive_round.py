@@ -58,8 +58,9 @@ def round_campaign(tmp_path, monkeypatch):
     root = tmp_path / 'captures'
     root.mkdir()
     proof = dict(base=dict(candidate_sha256='c' * 64, original_sha256='o' * 64, receiver=str(tmp_path / 'rx')),
-                 smokes=[dict(id='recursive-19000', seed=19000, episodes=[[1, 120], [2, 300], [3, 600]])],
-                 episode_lengths=[120, 300, 600])
+                 smokes=[dict(id='recursive-19000', seed=19000, episodes=[[1, 120], [2, 300]]),
+                         dict(id='recursive-19001', seed=19001, episodes=[[1, 120]])],
+                 episode_lengths=[120, 300], long_600_demonstrated=False)
     monkeypatch.setattr(recursive_round, 'qualify', lambda summary, deep=True: deepcopy(proof))
     summary = tmp_path / 'qualification' / 'summary.json'
     summary.parent.mkdir()
