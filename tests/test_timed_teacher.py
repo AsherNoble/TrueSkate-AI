@@ -660,3 +660,26 @@ def test_combine_joins_one_recording_bundles_and_test_scores_once(synthetic_recu
         test_once(out/"bundle.json",run,"cpu")
     from scripts.idm.train_trick_modal import summary
     assert summary(run)["test"]==scored
+
+
+@pytest.mark.parametrize("count",[2,130,128+120,400])
+def test_streaming_inference_matches_whole_segment(count):
+    from trueskate_ai.idm.timed_training import StreamingInference, infer_arrays
+    from trueskate_ai.idm.timed_teacher import TimedTeacher
+    torch.manual_seed(1)
+    model=TimedTeacher(4)
+    # Large random output bias makes many cells active, so decode sees contacts.
+    torch.nn.init.normal_(model.occupancy.bias,0,3);torch.nn.init.normal_(model.edges.bias,0,3)
+    rng=np.random.default_rng(count)
+    frames=rng.integers(0,255,(count,288,128,3),dtype=np.uint8)
+    pts=np.cumsum(rng.integers(15000,18500,count)).astype(np.int64)
+    whole=infer_arrays(model,frames,pts,"cpu")
+    stream=StreamingInference(model,"cpu")
+    for t,f in zip(pts,frames):
+        stream.push(int(t),f)
+    q,events=stream.finish()
+    assert np.array_equal(q,whole[0])
+    assert json.dumps(events)==json.dumps(whole[1])
+    assert count<200 or len(events)>2
+    assert len(stream.frames)<=WINDOW_LIMIT
+WINDOW_LIMIT=120+8+7+1

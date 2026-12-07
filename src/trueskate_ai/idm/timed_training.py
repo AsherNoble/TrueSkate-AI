@@ -278,25 +278,86 @@ def load_model(checkpoint,device):
     return model.eval(),data
 
 
+class StreamingInference:
+    """infer_arrays over one continuous segment, fed one frame at a time.
+
+    Keeps only one window plus its context in memory, so a long human video
+    never needs all of its frames at once. Results match infer_arrays.
+    """
+    def __init__(self,model,device):
+        self.model,self.device=model,device
+        self.frames,self.pts=[],[]
+        self.offset=0        # absolute index of self.frames[0]
+        self.next=0          # absolute start of the next window to run
+        self.first=None
+        self.parts={}
+        model.eval()
+
+    def _run(self,a,b,last_us):
+        lo,hi=max(0,a-7),b+8
+        frames=self.frames[lo-self.offset:hi-self.offset]
+        pts=np.asarray(self.pts[lo-self.offset:hi-self.offset],np.int64)
+        start,stop=self.pts[a-self.offset],self.pts[b-self.offset]
+        q=query_grid(self.first,last_us)
+        qi=q[(q>=start)&(q<stop)]
+        if not len(qi):
+            return
+        device=self.device
+        x=torch.from_numpy(np.array(frames)).permute(0,3,1,2)[None].to(device)
+        def relative(t):
+            return torch.as_tensor((t-pts[0])/1e6,dtype=torch.float32,device=device)[None]
+        with torch.inference_mode():
+            pred=self.model(x,relative(pts),relative(qi))
+        for key,value in pred.items():
+            self.parts.setdefault(key,[]).append(value[0].cpu().numpy())
+
+    def push(self,pts_us,frame):
+        if self.first is None:
+            self.first=pts_us
+        self.frames.append(frame);self.pts.append(pts_us)
+        n=self.offset+len(self.frames)
+        # A window is final only when it ends at the last frame; run earlier ones once
+        # their right context exists and their end is not the segment's last frame.
+        while self.next+WINDOW+8 < n:
+            a=self.next;b=a+WINDOW
+            # Any q below pts[b] is far from the unknown segment end, so any later last_us gives the same cells.
+            self._run(a,b,self.pts[b-self.offset]+WINDOW*STEP_US)
+            self.next=b
+            drop=max(0,self.next-7-self.offset)
+            del self.frames[:drop];del self.pts[:drop];self.offset+=drop
+
+    def finish(self):
+        n=self.offset+len(self.frames)
+        last=self.pts[-1]
+        for a in range(self.next,n-1,WINDOW):
+            self._run(a,min(a+WINDOW,n-1),last)
+        if not self.parts:
+            raise ValueError("video has no complete 2 ms intervals")
+        q=query_grid(self.first,last)
+        return q,decode({key:np.concatenate(vals) for key,vals in self.parts.items()},q)
+
+
 def export_video(checkpoint,video,device):
     from trueskate_ai.collection.native_video import native_frames
     model,info=load_model(checkpoint,device)
     version=frame_transform_version(info["config"])
     transform=make_frame_transform(version)
-    times,frames=[],[]
-    for t,f in native_frames(video):
-        times.append(round(t*1e6))
-        frames.append(transform(f))
-    pts=np.array(times,np.int64)
-    images=np.array(frames)
-    cuts=np.r_[0,np.flatnonzero(np.diff(pts)>50000)+1,len(pts)]
     intervals,contacts=[],[]
-    for a,b in zip(cuts[:-1],cuts[1:]):
-        if b-a<2 or pts[b-1]-pts[a]<2*STEP_US:
-            continue
-        q,events=infer_arrays(model,images[a:b],pts[a:b],device)
+    def close(segment):
+        if segment is None or len(segment.pts)+segment.offset<2 or segment.pts[-1]-segment.first<2*STEP_US:
+            return
+        q,events=segment.finish()
         intervals.append([int(q[0]),int(q[-1])+STEP_US-1])
         contacts.extend(events)
+    segment,previous=None,None
+    for t,f in native_frames(video):
+        t=round(t*1e6)
+        if segment is None or t-previous>50000:
+            close(segment)
+            segment=StreamingInference(model,device)
+        segment.push(t,transform(f))
+        previous=t
+    close(segment)
     return validate_labels(dict(schema=SCHEMA,timebase="native-video-us",tracks_known=[True]*3,roles_known=[False]*2,
         source=dict(kind="model1-prediction",checkpoint=file_hash(checkpoint),epoch=info["epoch"],
                     training_bundle=info["config"]["bundle"],video_sha256=file_hash(video),
