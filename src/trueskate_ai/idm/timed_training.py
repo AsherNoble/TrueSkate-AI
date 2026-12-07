@@ -101,6 +101,7 @@ def evaluate(model, records, split, device):
     from .timed_metrics import ContactBreakdown
     totals=np.zeros(5,np.int64)
     errors=[]
+    per_track={}
     groups={}
     detail=ContactBreakdown()
     clip_memberships=region_count=unique_frames=0
@@ -118,6 +119,8 @@ def evaluate(model, records, split, device):
             detail.add(row,labels,pred,q,matched,t[a:a+n])
             totals+=counts
             errors+=err
+            for k,(_,track_errors) in enumerate(tracks):
+                per_track.setdefault(k,[]).extend(track_errors)
             for group,value in [(f"{row['park']}/{condition_name(row)}",counts)]+[(f"track-{k}",v[0]) for k,v in enumerate(tracks)]:
                 groups.setdefault(group,np.zeros(5,np.int64))[:] += value
     if not totals[0]:
@@ -130,6 +133,16 @@ def evaluate(model, records, split, device):
     metrics["by_condition_and_track"]={g:fmt(c) for g,c in groups.items()}
     metrics["matched_p90_down_us_lift_us_xy"]=np.quantile(errors,.9,axis=0).tolist() if errors else None
     metrics.update(detail.report())
+    def spread(rows):
+        # Matched contacts only: onset/lift error in ms and worst same-time path distance.
+        if not rows:
+            return None
+        e=np.asarray(rows,float)
+        return dict(matched=len(e),median_down_ms=float(np.median(e[:,0])/1e3),median_lift_ms=float(np.median(e[:,1])/1e3),
+                    p90_down_ms=float(np.quantile(e[:,0],.9)/1e3),p90_lift_ms=float(np.quantile(e[:,1],.9)/1e3),
+                    down_within_8ms=float(np.mean(e[:,0]<=8000)),lift_within_8ms=float(np.mean(e[:,1]<=8000)),
+                    path_within_2pct=float(np.mean(e[:,2]<=.02)),path_within_5pct=float(np.mean(e[:,2]<=.05)))
+    metrics["matched_error_summary"]=dict(all=spread(errors),**{f"track-{k}":spread(v) for k,v in sorted(per_track.items())})
     if used_overlap:
         metrics.update(evaluation_scope='unique-native-overlap-union-v1',
                        clip_memberships=clip_memberships,unique_evaluation_regions=region_count,
