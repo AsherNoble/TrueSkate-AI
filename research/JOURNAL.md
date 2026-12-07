@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-07 — IDM clips re-cut so none opens on an earlier gesture's trail (IDM-RECUT-20261207)
+
+- **Ran** measured the trail fade at the lift point on 12 Inbound recordings (65 clean contacts), then re-ran each admitted recording's own clip selector with two extra rules: no contact lifts in the 400 ms before a clip's first frame, and the first frame is ≥400 ms after the start of its valid label interval (intervals start right after a refused or calibration contact). Frames repacked offline, same `pyav-area-rgb24-128x288-v1` transform.
+- **Result** trails fade 150–263 ms after lift (one faint 359 ms; ~990 ms readings were warm scenery, checked by eye). 300/599 admitted clips opened inside a fade: 111 right after a labelled lift (median ~13 ms), 209 at an interval head after an unlabelled contact, the case behind audit clips 39 and 45 (20 both). Re-cut: 563 clips (155 unchanged, 408 new spans; 120/300/600 = 326/203/34); 300 ms would give 580.
+- **Decision** train on the re-cut bundle (evidence `IDM-RECUT-20261207/dataset`); unlabelled earlier gestures cannot be pulled into a clip, so those clips start after the fade instead.
+
 ## 2026-12-06 — "Model 1" and "Model 2" renamed to the IDM and the policy
 
 - **Ran** renamed the packages, scripts, tests and current docs: `trueskate_ai.idm`, `trueskate_ai.policy`, `scripts/idm`, `scripts/policy`.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** recorded the buffer generation on XR2 during two bounded measurements, returned the existing Workshop waypoint and recorded one push. Inspected a separate native PiP diagnostic.
 - **Result** 236 opening marker samples in run 10 agreed locally within 0.132 ms. In run 12 all four surface states shifted about 16.6 ms between bookends. None of 38 moving-frame pairs passed. PiP requested before app activation yielded zero visible tags.
 - **Decision** test scheduled marker presentations, a delayed read of the same pixel buffer and foreground PiP activation before starting the Pico smoke. [Study](experiments/XR2-FRAME-GENERATIONS-20261128.md)
-
-## 2026-11-28 — XR2 starts an authorized broadcast from the verified button (XR2-INVERSE-CORPUS-20261128)
-
-- **Ran** tapped Start Broadcast once through WDA on the selected XR2 Frame Witness sheet, with a one-minute capture and no game gesture.
-- **Result** XR2 authenticated the new stream 3.517 s after the tap. The rig retained 2,813 samples and a timed end. One opening marker went backwards despite a 0.0434 ms maximum error on the held-out forward changes.
-- **Decision** use the automated tap for future bounded runs and keep this source excluded from label timing. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
