@@ -100,7 +100,9 @@ def execute(args) -> dict:
     models = modal.Volume.from_name(MODELS_VOLUME)
 
     @app.function(image=image, gpu="L4", cpu=(4, 4), memory=(16384, 16384), timeout=seconds, serialized=True,
-                  retries=0, max_containers=1, scaledown_window=2, ephemeral_disk=128*1024, volumes={"/data": data, "/models": models})
+                  retries=0, max_containers=1, scaledown_window=2,
+                  # Modal now rejects ephemeral disks under 512 GiB; the timed teacher reads the volume directly.
+                  **({} if timed else dict(ephemeral_disk=512*1024)), volumes={"/data": data, "/models": models})
     def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after, launch_token, stop_at, timed):
         if launch_token:
             # The same Modal input may restart on a new container after preemption.
