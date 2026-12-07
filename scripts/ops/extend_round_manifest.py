@@ -40,8 +40,10 @@ def extend(manifest, root, additions, out, *, interleave=False):
     before_ledger = ledger.read_bytes()
     state = json.loads(before_ledger)
     validate_binding(manifest, root, state)
-    if state.get('pending_exports'):
+    if state.get('pending_exports') and not interleave:
         raise ValueError('settle pending exports before extending the manifest')
+    # Interleaving never moves a row that has a folder or disposition, and quotas
+    # only grow, so outstanding export reservations stay valid.
     old_bytes = manifest.read_bytes()
     old = json.loads(old_bytes)
     goal = quotas(old['quotas'])
