@@ -650,7 +650,8 @@ def test_combine_joins_one_recording_bundles_and_test_scores_once(synthetic_recu
     with pytest.raises(ValueError,match="duplicate"):
         combine_bundles(singles+singles[:1],root/"twice")
     run=root/"run"
-    train(out/"bundle.json",run,epochs=1,width=4,device="cpu",expected_bundle=identity)
+    train(out/"bundle.json",run,epochs=1,width=4,device="cpu",expected_bundle=identity,lr=3e-4)
+    assert torch.load(run/"latest.pt",weights_only=False)["config"]["lr"]==3e-4
     scored=test_once(out/"bundle.json",run,"cpu",expected_bundle=identity)
     assert scored["bundle"]==identity and scored["epoch"]==1 and "strict_f1" in scored["test"]
     assert set(scored["test"]["matched_error_summary"])=={"all","track-0","track-1","track-2"}

@@ -69,9 +69,11 @@ def execute(args) -> dict:
         raise ValueError("absolute training deadline has expired")
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.run) or not re.fullmatch(r"[a-f0-9]{64}", args.bundle_hash):
         raise ValueError("a simple run name and an exact bundle hash are required")
-    recipe = {k: getattr(args, k, None) for k in ("epochs", "base_channels", "batch_size")}
+    recipe = {k: getattr(args, k, None) for k in ("epochs", "base_channels", "batch_size", "lr")}
     recipe = {k: v for k, v in recipe.items() if v is not None}
     timed = getattr(args,"timed",False)
+    if "lr" in recipe and not timed:
+        raise ValueError("--lr applies to the timed teacher only")
     if timed:
         if getattr(args,"test_after",False) or args.pico:
             raise ValueError("timed teacher uses a separate training run and explicit final test")
@@ -131,7 +133,8 @@ def execute(args) -> dict:
                                   commit=models.commit,expected_bundle=bundle_hash)
             return timed_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,
                                width=recipe.get("base_channels",24),epochs=recipe.get("epochs",60),
-                               device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash)
+                               device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash,
+                               **({"lr":recipe["lr"]} if "lr" in recipe else {}))
         if pico:  # frames are stored compressed; expand them onto local disk to memory-map
             from trueskate_ai.idm.pico_clips import bundle_hash as pico_hash, expand
             bundle = expand(bundle, Path("/tmp/bundle"))
@@ -299,6 +302,7 @@ def main(argv=None):
             r.add_argument("--base-channels", type=int)
             r.add_argument("--batch-size", type=int)
             r.add_argument("--resume", action="store_true")
+            r.add_argument("--lr", type=float, help="timed teacher AdamW rate (default 1e-3)")
             r.add_argument("--test-after", action="store_true")
             r.add_argument("--deadline-epoch",type=float,help="absolute UTC POSIX deadline, in addition to the runtime cap")
     s = sub.add_parser("summary")

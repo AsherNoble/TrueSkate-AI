@@ -201,7 +201,7 @@ def bundle_preflight(manifest, *, width=12):
     return result
 
 
-def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None):
+def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None,lr=.001):
     identity,records=load_bundle(manifest)
     if expected_bundle is not None and identity!=expected_bundle:
         raise ValueError("timed bundle contents changed after upload")
@@ -214,6 +214,9 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
     if latest.exists()!=resume or epochs<1 or width<1:
         raise ValueError("invalid resume state, epoch count or model width")
     config=dict(width=width,seed=seed,bundle=identity,step_us=STEP_US)
+    if lr!=.001:
+        # Older checkpoints omit the original 1e-3 rate; keep their configs resumable.
+        config["lr"]=lr
     transforms=Counter(frame_transform_version(row) for row,_,_,_ in records if row["split"]=="train")
     if any(episode_selection(row) for row,_,_,_ in records):
         config['evaluation_scope']='unique-native-overlap-union-v1'
@@ -224,7 +227,7 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
         config.update(frame_transform=DIRECT_FRAME_TRANSFORM,training_frame_transforms=dict(transforms))
     torch.manual_seed(seed)
     model=TimedTeacher(width).to(device)
-    opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.01)
+    opt=torch.optim.AdamW(model.parameters(),lr=lr,weight_decay=.01)
     first,best,history=1,(-1.,-1.),[]
     if resume:
         ck=torch.load(latest,map_location=device,weights_only=False)
