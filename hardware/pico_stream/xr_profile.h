@@ -28,8 +28,12 @@ inline bool xr_profile(const pico_stream::State& previous,const pico_stream::Act
       if(crossing_y<4650*width) return false;
     }
   }
-  // round(SPIN_POINT*10000), control_hitboxes.xr-414x896-20260914-v1.
+  // The spin contact is a stationary press anywhere inside the measured spin
+  // hitbox inset by 16 logical points (control_hitboxes.SPIN_TAP_REGION_HID,
+  // xr-414x896-20260914-v1). It never moves while held.
   const auto& spin=action.contacts[2];
-  return !spin.down || (spin.x==916 && spin.y==4118);
+  if(!spin.down) return true;
+  if(spin.x<387 || spin.x>1445 || spin.y<3764 || spin.y>4471) return false;
+  return !previous[2].down || (previous[2].x==spin.x && previous[2].y==spin.y);
 }
 } // namespace pico_stream
