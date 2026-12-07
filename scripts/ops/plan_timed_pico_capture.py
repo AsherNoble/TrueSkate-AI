@@ -20,6 +20,8 @@ def main():
                         help='use only complete paths assigned an index or middle finger by the operator')
     parser.add_argument('--contact-profile', choices=CONTACT_PROFILES, default='all',
                         help='two-active allows any pair including spin; board-pair omits spin; solo-board allows one board finger')
+    parser.add_argument('--fixed-spin', action='store_true',
+                        help='press spin at the legacy centre point instead of a seeded point in the hitbox')
     parser.add_argument('--seed', type=int, required=True)
     parser.add_argument('--split', choices=SPLITS, required=True)
     parser.add_argument('--out', type=Path, required=True, help='new private schedule JSON')
@@ -30,7 +32,8 @@ def main():
     review = json.loads(snapshot) if snapshot is not None else None
     parents = load_parents(args.evidence_root, args.split, review)
     plan = make_schedule(args.seed, args.split, parents, human_percent=args.human_percent,
-                         reviewed_only=args.reviewed_only, contact_profile=args.contact_profile)
+                         reviewed_only=args.reviewed_only, contact_profile=args.contact_profile,
+                         spin_jitter=not args.fixed_spin)
     if review is not None:
         plan['operator_role_review'] = dict(schema=review['schema'], revision=review.get('revision'),
                                             sha256=sha256(snapshot).hexdigest())

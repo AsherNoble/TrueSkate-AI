@@ -69,6 +69,39 @@ EFFECTIVE_CONTROL_HITBOXES = (
 )
 
 
+def _spin_tap_region_hid() -> tuple[int, int, int, int]:
+    """The spin hitbox inset by the profile's 16-point uncertainty, in HID units.
+
+    Only the right edge is evidenced by an activation; the top and bottom follow
+    the visible cell split and the left edge is the screen bezel. The same
+    16-point margin that inflates every control outward is applied inward here,
+    so a jittered spin press stays inside the button wherever the true edge is.
+    """
+    width, height = CONTROL_MAP_LOGICAL_SIZE
+    x0, y0, x1, y1 = next(h.rect for h in EFFECTIVE_CONTROL_HITBOXES if h.name == "spin")
+    mx, my = CONTROL_SAFETY_MARGIN_POINTS / width, CONTROL_SAFETY_MARGIN_POINTS / height
+    return (math.ceil((x0 + mx) * 10000), math.ceil((y0 + my) * 10000),
+            math.floor((x1 - mx) * 10000), math.floor((y1 - my) * 10000))
+
+
+# Inclusive HID bounds (0..10000) of a valid spin press; mirrored in
+# hardware/pico_stream/xr_profile.h. The legacy centre (916, 4118) lies inside.
+SPIN_TAP_REGION_HID = _spin_tap_region_hid()
+SPIN_TAP_REGION = tuple(v / 10000 for v in SPIN_TAP_REGION_HID)
+SPIN_TAP_JITTER_VERSION = "spin-tap-uniform-inset16-v1"
+
+
+def spin_tap_point(rng) -> tuple[float, float]:
+    """A uniform spin press on the HID grid, so labels equal the sent position."""
+    x0, y0, x1, y1 = SPIN_TAP_REGION_HID
+    return rng.randint(x0, x1) / 10000, rng.randint(y0, y1) / 10000
+
+
+def spin_tap_is_valid(hid_xy: tuple[int, int]) -> bool:
+    x0, y0, x1, y1 = SPIN_TAP_REGION_HID
+    return x0 <= hid_xy[0] <= x1 and y0 <= hid_xy[1] <= y1
+
+
 def _inflate(hitbox: ControlHitbox) -> ControlHitbox:
     width, height = CONTROL_MAP_LOGICAL_SIZE
     x0, y0, x1, y1 = hitbox.rect
