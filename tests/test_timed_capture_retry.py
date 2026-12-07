@@ -725,6 +725,13 @@ def test_deferred_failed_capture_accepts_only_exact_finalized_prior_sibling(tmp_
     capture.save(folder/'attachments-at-start.json',dict(locations=[directory],remaining_uuids=[]))
     with pytest.raises(ValueError,match='sole predecessor'):
         check()
+    # The predecessor's own finalizer removed it before this recorder started.
+    cleanup['remaining_uuids']=[]
+    assert check()['recording_uuid']==old
+    cleanup['remaining_uuids']=[str(uuid.uuid4()).upper()]
+    with pytest.raises(ValueError,match='sole predecessor'):
+        check()
+    cleanup['remaining_uuids']=[old]
     capture.save(folder/'attachments-at-start.json',baseline)
     other=tmp_path/'duplicate';other.mkdir()
     capture.save(other/'raw-acquisition.json',receipt)

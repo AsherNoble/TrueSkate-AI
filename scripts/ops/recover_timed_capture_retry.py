@@ -35,7 +35,11 @@ def deferred_failure_predecessor(folder,uid,export,baseline,cleanup,*,rig_owner,
             raise ValueError('duplicated deferred failed attachment')
         return result
     before=listed(baseline);at_start=listed(load(folder/'attachments-at-start.json'));after=listed(cleanup)
-    if len(before)!=1 or before!=at_start or before!=after or uid in before:
+    # Either the sole predecessor stayed throughout, or its own deferred
+    # finalizer removed it before this recorder started (then nothing else
+    # may have been present at start or after cleanup).
+    finalized_before_start=len(before)==1 and at_start==[] and after==[]
+    if len(before)!=1 or uid in before or not (before==at_start==after or finalized_before_start):
         raise ValueError('deferred failed cleanup does not retain the exact sole predecessor')
     intent=load(folder/'cleanup-intent.json')
     if (intent!=dict(uuid=uid,directory=attachment_directory,sha256=export['sha256'])
