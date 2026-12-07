@@ -620,3 +620,41 @@ def test_prospective_overlap_policy_excludes_all_earlier_ids(tmp_path):
     assert overlap_policy(state,dict(id='old',plan=str(old))) is None
     assert recording_clip_cap(state,dict(id='old',plan=str(old)))==12
     assert recording_clip_cap(state,dict(id='new',plan=str(old)))==20
+
+
+def test_combine_joins_one_recording_bundles_and_test_scores_once(synthetic_recursive_bundle):
+    from pathlib import Path
+    from trueskate_ai.idm.timed_dataset import combine_bundles
+    from trueskate_ai.idm.timed_training import test_once, train
+    root=synthetic_recursive_bundle.parent
+    data=json.loads(synthetic_recursive_bundle.read_text())
+    singles=[]
+    for row in data["recordings"]:
+        single=root/f"single-{row['id']}"
+        (single/row["id"]).mkdir(parents=True)
+        for key in ("frames","pts","labels"):
+            (single/row[key]).write_bytes((root/row[key]).read_bytes())
+        (single/"skateboards.json").write_bytes((root/"skateboards.json").read_bytes())
+        (single/"bundle.json").write_text(json.dumps(dict(schema=BUNDLE_SCHEMA,recordings=[row])))
+        singles.append(single/"bundle.json")
+    out=root/"combined"
+    result=combine_bundles(singles,out)
+    assert result["recordings"]==3 and result["episodes"]==3
+    identity,records=load_bundle(out/"bundle.json")
+    assert identity==result["bundle"]
+    assert sorted(r[0]["split"] for r in records)==["test","train","validation"]
+    for row,frames,_,_ in records:
+        assert np.array_equal(frames,np.load(root/f"{row['id']}/frames.npy"))
+    with pytest.raises(FileExistsError):
+        combine_bundles(singles,out)
+    with pytest.raises(ValueError,match="duplicate"):
+        combine_bundles(singles+singles[:1],root/"twice")
+    run=root/"run"
+    train(out/"bundle.json",run,epochs=1,width=4,device="cpu",expected_bundle=identity)
+    scored=test_once(out/"bundle.json",run,"cpu",expected_bundle=identity)
+    assert scored["bundle"]==identity and scored["epoch"]==1 and "strict_f1" in scored["test"]
+    assert json.loads((run/"test-results.json").read_text())==scored
+    with pytest.raises(FileExistsError):
+        test_once(out/"bundle.json",run,"cpu")
+    from scripts.idm.train_trick_modal import summary
+    assert summary(run)["test"]==scored

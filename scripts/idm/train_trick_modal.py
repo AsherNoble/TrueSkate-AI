@@ -12,6 +12,7 @@ epoch; fetch them with `modal volume get trueskate-models trick-model1-v0/<run> 
   train    --bundle-hash H --run NAME --approved-budget-usd X --max-seconds S [--epochs N] [--batch-size N]
            [--resume] [--pico]
   test     --bundle-hash H --run NAME --approved-budget-usd X --max-seconds S   (once per run)
+           [--timed --budget-ledger L]   (timed: scores the run's validation-selected best.pt)
   summary  --run-dir DIR   (a fetched run: the chosen epoch's validation, and test if scored)
 """
 from __future__ import annotations
@@ -72,13 +73,14 @@ def execute(args) -> dict:
     recipe = {k: v for k, v in recipe.items() if v is not None}
     timed = getattr(args,"timed",False)
     if timed:
-        if args.command!="train" or getattr(args,"test_after",False) or args.pico:
+        if getattr(args,"test_after",False) or args.pico:
             raise ValueError("timed teacher uses a separate training run and explicit final test")
         if recipe.get("batch_size",1) != 1:
             raise ValueError("timed teacher currently uses one native window per batch")
         if not args.budget_ledger:
             raise ValueError("timed training requires a shared cumulative budget ledger")
         job_identity=dict(run=args.run,bundle_hash=args.bundle_hash,recipe=recipe,
+                          **({"command":"test"} if args.command=="test" else {}),
                           seconds=seconds,resume=getattr(args,"resume",False))
         if args.job_file and args.job_file.exists():
             prior=json.loads(args.job_file.read_text())
@@ -121,7 +123,10 @@ def execute(args) -> dict:
             if left<1:
                 raise TimeoutError("timed teacher runtime reservation expired")
             signal.alarm(left)
-            from trueskate_ai.idm.timed_training import train as timed_train
+            from trueskate_ai.idm.timed_training import train as timed_train, test_once as timed_test
+            if mode=="test":
+                return timed_test(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,"cuda",
+                                  commit=models.commit,expected_bundle=bundle_hash)
             return timed_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,
                                width=recipe.get("base_channels",24),epochs=recipe.get("epochs",60),
                                device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash)
@@ -243,9 +248,12 @@ def summary(run_dir: Path) -> dict:
                 or latest["epoch"]!=history[-1]["epoch"]):
             raise ValueError("inconsistent timed checkpoint or validation history")
         chosen=next(row for row in history if row["epoch"]==best["epoch"])
-        return dict(schema=CHECKPOINT,epochs=latest["epoch"],chosen_epoch=best["epoch"],
+        result=dict(schema=CHECKPOINT,epochs=latest["epoch"],chosen_epoch=best["epoch"],
                     bundle=latest["config"]["bundle"],config=latest["config"],
                     validation=chosen["validation"],epoch_seconds=[row["seconds"] for row in history])
+        if (run_dir/"test-results.json").exists():
+            result["test"]=json.loads((run_dir/"test-results.json").read_text())
+        return result
     pointer = json.loads((run_dir/"latest.json").read_text())
     chosen = int(pointer["best_checkpoint"][6:9])
     validation = json.loads((run_dir/f"validation-{chosen:03}.json").read_text())["summary"]
@@ -281,15 +289,15 @@ def main(argv=None):
         r.add_argument("--approved-budget-usd", type=float, required=True)
         r.add_argument("--max-seconds", type=int, required=True)
         r.add_argument("--pico", action="store_true", help="a Pico bundle (idm/pico_clips.py)")
+        r.add_argument("--timed",action="store_true",help="three-track timed Pico teacher")
+        r.add_argument("--budget-ledger",type=Path,help="same local ledger for every timed campaign GPU reservation")
+        r.add_argument("--job-file", type=Path)
         if mode == "train":
             r.add_argument("--epochs", type=int)
             r.add_argument("--base-channels", type=int)
             r.add_argument("--batch-size", type=int)
             r.add_argument("--resume", action="store_true")
-            r.add_argument("--job-file", type=Path)
             r.add_argument("--test-after", action="store_true")
-            r.add_argument("--timed",action="store_true",help="three-track timed Pico teacher")
-            r.add_argument("--budget-ledger",type=Path,help="same local ledger for every timed campaign GPU reservation")
             r.add_argument("--deadline-epoch",type=float,help="absolute UTC POSIX deadline, in addition to the runtime cap")
     s = sub.add_parser("summary")
     s.add_argument("--run-dir", type=Path, required=True)

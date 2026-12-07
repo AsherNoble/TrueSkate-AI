@@ -286,3 +286,23 @@ def export_video(checkpoint,video,device):
                     training_bundle=info["config"]["bundle"],video_sha256=file_hash(video),
                     **({"frame_transform":version} if "frame_transform" in info["config"] else {})),
         contacts=contacts,valid_intervals_us=intervals))
+
+
+def test_once(manifest,run_dir,device,*,commit=lambda:None,expected_bundle=None):
+    """Score the validation-selected best.pt on the test split exactly once per run."""
+    run_dir=Path(run_dir)
+    identity,records=load_bundle(manifest)
+    if expected_bundle is not None and identity!=expected_bundle:
+        raise ValueError("timed bundle contents changed after upload")
+    model,info=load_model(run_dir/"best.pt",device)
+    if info["config"]["bundle"]!=identity:
+        raise ValueError("test requires this bundle's validation-selected best.pt")
+    with (run_dir/"test-exposure.json").open("x") as handle:
+        json.dump(dict(bundle=identity,checkpoint=file_hash(run_dir/"best.pt"),epoch=info["epoch"],
+                       started=time.time()),handle)
+    commit()
+    result=dict(bundle=identity,epoch=info["epoch"],checkpoint=file_hash(run_dir/"best.pt"),
+                test=evaluate(model,records,"test",device))
+    (run_dir/"test-results.json").write_text(json.dumps(result,indent=2))
+    commit()
+    return result

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import tempfile
 from fractions import Fraction
@@ -285,6 +286,58 @@ def compact_bundle(manifest, out):
     return dict(bundle=identity, compact_of=source_identity, recordings=len(rows),
                 episodes=sum(len(row["episodes"]) for row in rows),
                 source_bytes=source_bytes, compact_bytes=compact_bytes)
+
+
+def combine_bundles(manifests, out):
+    """Join one-recording admitted bundles into one multi-recording bundle.
+
+    Every source is checked by ``load_bundle`` first. Members are hard-linked
+    (copied across filesystems), so bytes, splits and episodes stay unchanged;
+    each recording keeps the split its admission assigned.
+    """
+    out = Path(out).resolve()
+    if out.exists():
+        raise FileExistsError(out)
+    rows, catalogues = [], set()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as staging:
+        dest = Path(staging)/"bundle"
+        dest.mkdir()
+        for manifest in manifests:
+            manifest = Path(manifest).resolve()
+            root = manifest.parent
+            data = json.loads(manifest.read_text())
+            if (root/"timed-test-exposure.json").exists():
+                raise ValueError(f"source bundle already exposed its test split: {manifest}")
+            load_bundle(manifest)
+            if (root/"skateboards.json").exists():
+                catalogues.add((root/"skateboards.json").read_bytes())
+            for row in data["recordings"]:
+                folder = dest/row["id"]
+                if folder.exists():
+                    raise ValueError(f"duplicate recording {row['id']}")
+                folder.mkdir()
+                moved = dict(row)
+                for key in ("frames", "pts", "labels"):
+                    source = root/row[key]
+                    target = folder/source.name
+                    if target.exists():
+                        raise ValueError("recording members share a file name")
+                    try:
+                        os.link(source, target)
+                    except OSError:
+                        shutil.copyfile(source, target)
+                    moved[key] = f"{row['id']}/{source.name}"
+                rows.append(moved)
+        if len(catalogues) > 1:
+            raise ValueError("source bundles disagree on the skateboard catalogue")
+        if catalogues:
+            (dest/"skateboards.json").write_bytes(catalogues.pop())
+        (dest/"bundle.json").write_text(json.dumps(dict(schema=BUNDLE_SCHEMA, recordings=rows), indent=2))
+        identity, records = load_bundle(dest/"bundle.json")
+        dest.rename(out)
+    return dict(bundle=identity, recordings=len(records),
+                episodes=sum(len(r[0]["episodes"]) for r in records))
 
 
 def _verify_capture(folder):
