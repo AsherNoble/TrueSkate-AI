@@ -62,6 +62,10 @@ def campaign_progress(manifest,root,expected):
             smoke=True
         elif state['recordings']:
             raise ValueError('bulk campaign lacks its verified carried pilot smoke binding')
+    if not bulk and state.get('round_epoch'):
+        from recursive_round import validate_binding as validate_round
+        validate_round(manifest,root,state)
+        smoke=True
     if not bulk and state.get('composite_smoke'):
         from qualify_composite_pilot_smoke import validate_composite
         validate_composite(manifest,root,state['composite_smoke'],state=state)

@@ -222,6 +222,11 @@ def consecutive_fault_cap(root,rows,state):
 def smoke_ready(manifest,root,forward):
     from supervise_recursive_bulk import campaign_progress
     targets_here=quotas(load(manifest)['quotas'])
+    ledger=load(root/'campaign.json') if (root/'campaign.json').exists() else {}
+    if ledger.get('round_epoch'):
+        from recursive_round import validate_binding as validate_round
+        validate_round(manifest,root,ledger)
+        return targets_here
     if targets_here==quotas(pilot_quotas()):
         progress=campaign_progress(manifest,root,targets_here)
         if not progress['smoke'] or progress['stop']:raise ValueError('capture-ahead requires the already proven pilot smoke')
@@ -280,6 +285,8 @@ def supervise(args):
         epoch=validate_epoch(manifest,root,ledger)
         if Path(epoch['qualification']['receiver']).resolve() not in receivers:
             raise ValueError('capture-ahead lacks exact independently qualified new epoch receiver')
+    if ledger.get('round_epoch') and Path(ledger['round_epoch']['receiver']).resolve() not in receivers:
+        raise ValueError('capture-ahead lacks the round receiver')
     rows=rows_for(manifest);identity=file_hash(manifest)
     state_path=control/'supervisor.json'
     config=dict(manifest_sha256=identity,forward=forward,receivers=list(map(str,receivers)),minutes=args.minutes,

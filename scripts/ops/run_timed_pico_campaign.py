@@ -443,6 +443,11 @@ def run(args):
         if quota_targets in (quotas(pilot_quotas()),quotas(targets('bulk'))) and any(
                 timed.physical_step(load(Path(row['plan'])),require_version=True)!=timed.STEP_US for row in rows):
             raise ValueError('5ms production collection requires explicit positive physical epoch migration')
+    round_epoch=state.get('round_epoch')
+    if round_epoch:
+        # A later round's own image, receiver and isolated three-length smoke.
+        from recursive_round import validate_binding as validate_round
+        validate_round(args.manifest,args.out,state)
     if state.get('software_predispatch_failures'):
         from reclassify_idle_navigation_predispatch import validated_software_faults
         prior_epoch_failures.update(validated_software_faults(args.out,state))
@@ -486,7 +491,7 @@ def run(args):
         validate_composite(args.manifest,args.out,composite,state=state)
         composite_ids={row['id'] for row in composite['recordings']}
         progress[CONDITION]=composite['clips']
-    smoke_passed=bool(carried or composite)
+    smoke_passed=bool(carried or composite or round_epoch)
     requested_smoke_cap=getattr(args,'smoke_attempts',0)
     smoke_cap=state.get('smoke_attempts_cap',requested_smoke_cap)
     if requested_smoke_cap and requested_smoke_cap!=smoke_cap:
@@ -545,6 +550,8 @@ def run(args):
     receivers=getattr(args,'receiver',None)
     if epoch and receivers and Path(epoch['qualification']['receiver']).resolve() not in {Path(p).resolve() for p in receivers}:
         raise ValueError('new physical epoch must use its independently qualified 5ms receiver')
+    if round_epoch and receivers and Path(round_epoch['receiver']).resolve() not in {Path(p).resolve() for p in receivers}:
+        raise ValueError('round campaign must use its independently qualified receiver')
     pending_limit=getattr(args,'pending_exports',0)
     if pending_limit and (receivers or not quota_targets):
         raise ValueError('capture-ahead needs explicit quotas and external, not rig-local, export')
@@ -744,7 +751,7 @@ def run(args):
             nonlocal last_capture, smoke_passed, consecutive_faults
             if load(folder/'capture.json').get('status')!='captured':
                 raise ValueError('acquisition did not finish successfully')
-            if carried or epoch:stock_capture(folder,timed.physical_step(load(Path(entry['plan'])),require_version=True))
+            if carried or epoch or round_epoch:stock_capture(folder,timed.physical_step(load(Path(entry['plan'])),require_version=True))
             last_capture=folder
             consecutive_faults=0
             disposition=state['recordings'].get(rid)
