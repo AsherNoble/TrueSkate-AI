@@ -133,3 +133,23 @@ def test_extension_appends_rows_and_quota_without_touching_old_rows(round_campai
     recursive_round.validate_binding(out, root, state)
     with pytest.raises(ValueError, match='not fresh'):
         extension.extend(out, root, additions, tmp_path / 'manifest-03.json')
+
+
+def test_interleave_alternates_with_untouched_rows_only(round_campaign, tmp_path):
+    manifest, root, summary, pool, proof, monkeypatch = round_campaign
+    recursive_round.bind(manifest, root, summary, retry_clean_faults=3)
+    before = load(manifest)
+    first = before['recordings'][0]['id']
+    state = load(root / 'campaign.json')
+    state['recordings'][first] = 'admitted'
+    save(root / 'campaign.json', state)
+    extra = _pool(tmp_path, monkeypatch, (2, 0, 0), 30000)
+    cell = before['quotas'][0]
+    additions = tmp_path / 'additions.json'
+    save(additions, dict(cells=[dict(park=cell['park'], skateboard=cell['skateboard'], add_clips=10,
+        recordings=[dict(id=r['id'], plan=str(extra / r['plan'])) for r in load(extra / 'index.json')['bulk']['train']])]))
+    out = tmp_path / 'manifest-02.json'
+    extension.extend(manifest, root, additions, out, interleave=True)
+    ids = [r['id'] for r in load(out)['recordings']]
+    old = [r['id'] for r in before['recordings']]
+    assert ids[:5] == [first, 'recursive-30000', old[1], 'recursive-30001', old[2]]
