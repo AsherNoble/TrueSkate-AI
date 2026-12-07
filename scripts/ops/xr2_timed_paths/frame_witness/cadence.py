@@ -28,9 +28,12 @@ ABSOLUTE_BOOKENDS_PROFILE='stock-absolute-held-swap-phase-v3'
 DIAGNOSTIC_ABSOLUTE_PROFILE='diagnostic-absolute-held-swap-phase-v1'
 DIAGNOSTIC_EQUAL_PAIR_PROFILE='diagnostic-absolute-held-swap-phase-v2'
 DIAGNOSTIC_PROFILE_FILE='diagnostic-alignment-profile.json'
+# Exclude panel holds the recorder demonstrably saw as fresh frames (HELD-FRAMES-20261207).
+# Off until the shadow comparison on round-2 recordings is reviewed.
+COMPOSITOR_HOLD_FILTER=os.environ.get('TRUESKATE_COMPOSITOR_HOLD_FILTER')=='1'
 
 
-def physical_recording(folder,uid,windows,budget,*,include_bounds=False):
+def physical_recording(folder,uid,windows,budget,*,include_bounds=False,include_composites=False):
     d=folder/'switch-instruments'
     status=load(d/'status.json')
     raw=d/'display.ktrace'
@@ -97,7 +100,90 @@ def physical_recording(folder,uid,windows,budget,*,include_bounds=False):
         checks.append(dict(count=len(seen),max_ms=1000*max(differences)))
     hashes={name:digest(d/name) for name in ('display.ktrace','timebase.json','timebase-after.json','graphics-codes.json','status.json')}
     result=phys,holds,trace_error,checks,hashes
-    return (*result,hold_bounds) if include_bounds else result
+    if include_bounds:
+        result=(*result,hold_bounds)
+    if include_composites:
+        # Same-trace game layer composites, on the display clock. The native
+        # recorder captures composites, not panel swaps.
+        offset=float(np.median([on_screen(r)-r['trace_ticks']*scale for r in glass]))
+        result=(*result,np.sort([r['trace_ticks']*scale+offset for r in trace['composited'] if r['owner']=='game']))
+    return result
+
+
+def compositor_double_holds(phys,holds,composites):
+    """Panel holds during which the compositor still produced a superseded game frame.
+
+    Each game composite leads its panel swap by a measured, nearly constant
+    lead. A normal hold has exactly one composite (the next drawable's) inside
+    the hold window shifted by that lead; two or more mean the recorder saw a
+    fresh frame the panel never showed. Returns {hold: composite count}.
+    """
+    phys=np.asarray(phys,float);comp=np.asarray(composites,float)
+    if len(comp)<10:
+        return {}
+    period=float(np.median(np.diff(phys)))
+    i=np.searchsorted(comp,phys-.002)-1
+    ok=i>=0
+    lead=float(np.median(phys[ok]-comp[i[ok]]))
+    if not 0<lead<2*period:
+        raise ValueError('game composite lead is not measurable')
+    doubles={}
+    for j in holds:
+        lo,hi=phys[j]-lead+.5*period,phys[j+1]-lead+.5*period
+        n=int(((comp>lo)&(comp<hi)).sum())
+        if n>=2:
+            doubles[int(j)]=n
+    return doubles
+
+
+def corroborated_invisible_holds(doubles,hold_bounds,phys,pts,delta,marker_fit,max_time_us):
+    """Keep only compositor-double holds that the movie itself shows as fresh.
+
+    Uses the independent helper-marker clock (not the phase proof): under it,
+    a native frame must lie strictly inside the held panel interval by more
+    than the marker clock error (the recorder emits one frame per composite,
+    so a frame there is a composite the panel never showed), and no native
+    gap may end inside it. Anything less leaves the hold in the proof.
+    """
+    pts=np.asarray(pts,float)
+    motion=(np.asarray(delta,float)>=.65).sum(axis=1)>=3
+    o,b,r=marker_fit['native_origin_s'],marker_fit['phone_origin_s'],marker_fit['phone_seconds_per_video_second']
+    err=marker_fit['heldout_max_absolute_ms']/1000+.002
+    if err*1e6>max_time_us+2000:
+        return {}
+    t=b+(pts-o)*r
+    period=float(np.median(np.diff(phys)))
+    steps=np.rint(np.diff(pts)/period).astype(int)
+    out={}
+    for j in doubles:
+        if j not in hold_bounds:
+            continue
+        lo,hi=phys[j]+err,phys[j+1]-err
+        inside=np.flatnonzero((t>lo)&(t<hi))
+        gap_end=np.flatnonzero((t[1:]>phys[j]-err)&(t[1:]<phys[j+1]+err)&(steps>=2))
+        if len(inside) and not len(gap_end):
+            out[int(j)]=dict(native_frames=[int(k) for k in inside],composites=doubles[j],
+                             moving=[int(k) for k in inside if 0<k<=len(motion) and motion[k-1]])
+    return out
+
+
+def check_bookend_agreement(blocks,offset,max_time_us,trace_error):
+    """Both helper-marker bookends must independently agree with the proof offset."""
+    if len(blocks)!=2:
+        raise ValueError('bookend agreement requires both marker blocks')
+    rows=[]
+    for label,block in zip(('opening','closing'),blocks):
+        first={}
+        for _,pts,code,shown,_ in block:
+            first.setdefault(code,shown-pts)
+        vals=np.asarray(list(first.values()),float)
+        if len(vals)<8 or not np.isfinite(vals).all():
+            raise ValueError('bookend agreement requires eight marker codes per block')
+        diff=1000*(float(np.median(vals))-offset)
+        rows.append(dict(phase=label,codes=len(vals),median_minus_proof_ms=diff))
+    if any((abs(r['median_minus_proof_ms'])+trace_error*1000)*1000>max_time_us for r in rows):
+        raise ValueError('marker bookends disagree with the display phase offset')
+    return rows
 
 
 def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
@@ -368,14 +454,21 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
                            reference_sha256=scene['reference_sha256'])
     else:
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
-    if alignment_profile==ABSOLUTE_BOOKENDS_PROFILE:
+    absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
+    if absolute:
         native,pts,small,grids,marker_blocks=read_cadence_movie(folder,max_time_us,include_bookends=True)
     else:
         native,pts,small,grids=read_cadence_movie(folder,max_time_us)
     windows=load(folder/'marker-bookends.json')['windows']
-    absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
+    invisible={}
     if absolute:
-        phys,holds,trace_error,checks,hashes,bounds=physical_recording(folder,uid,windows,max_time_us/1e6,include_bounds=True)
+        phys,holds,trace_error,checks,hashes,bounds,composites=physical_recording(
+            folder,uid,windows,max_time_us/1e6,include_bounds=True,include_composites=True)
+        if COMPOSITOR_HOLD_FILTER:
+            invisible=corroborated_invisible_holds(compositor_double_holds(phys,holds,composites),bounds,phys,pts,
+                                                   scenery_differences(small),native['marker_fit'],max_time_us)
+            holds=[j for j in holds if j not in invisible]
+            bounds={j:v for j,v in bounds.items() if j not in invisible}
         match=absolute_stock_match(folder,uid,native,pts,phys,bounds,trace_error,small,grids,max_time_us,stock=stock,
                                   allow_equal_pair=(alignment_profile in (ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,
                                                     DIAGNOSTIC_EQUAL_PAIR_PROFILE) and len(holds)==2),
@@ -385,6 +478,11 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
                         native['marker_fit']['heldout_max_absolute_ms'],max_time_us,trace_error)
             match=dict(match,single_hold_bookend_check=independent,
                        opposite_anchor_ms=independent['bound_before_game_trace_ms'])
+        # Every absolute path, not only the single-hold one, must agree with
+        # both independent marker bookends at the full clock budget.
+        match=dict(match,bookend_agreement=check_bookend_agreement(marker_blocks,match['offset_s'],max_time_us,trace_error))
+        if invisible:
+            match=dict(match,recorder_invisible_holds=invisible)
     else:
         phys,holds,trace_error,checks,hashes=physical_recording(folder,uid,windows,max_time_us/1e6)
         match=associate_layout(folder,uid,shot,pts,phys,holds,small,stock=stock)
