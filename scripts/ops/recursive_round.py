@@ -79,7 +79,7 @@ def qualify(summary_path, *, deep=True):
         raise ValueError(f'isolated round smokes admit only {sorted(lengths)}; need 120, 300 and 600')
     if not any(s['jittered_spin_contacts'] for s in smokes):
         raise ValueError('no isolated round smoke has a supported spin contact away from the old centre')
-    return dict(base=base, smokes=smokes, episode_lengths=sorted(lengths))
+    return dict(base=base, smokes=smokes, episode_lengths=sorted(lengths), long_600_demonstrated=600 in lengths)
 
 
 def _check_rows(manifest, proof):
