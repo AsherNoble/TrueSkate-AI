@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-09 — IDM clips re-cut so none ends mid-trace (IDM-RECUT-R2-20261209, IDM-RECUT-R1B-20261209)
+
+- **Ran** the round-2 audit (IDM-CLIP-AUDIT-R2-20261208) stopped at 11: 01/03 cut a trace at the end (lifts 4 and 29 ms before the last frame), 05/11 opened 8–16 ms after an unlabelled contact (round 2 was admitted without the trail re-cut). Added to the re-cut: no contact active at the first frame, and every contact touching down by the last frame lifts ≥200 ms before it (spin holds included); re-ran both rounds' selectors offline.
+- **Result** round 2: 1887 → 1861 clips (120/300/600 = 878/778/205), all 112 recordings keep clips; round 1: 599 → 553 (563 with the start rule alone), 4 recordings lose all clips. 0 violations on an independent re-check; the 4 flagged spans are gone.
+- **Decision** build IDM v2 from the `episodes.json` lists (repack frames); operator re-reviews 50 random re-cut round-2 clips (IDM-CLIP-AUDIT-R2B-20261209).
+
 ## 2026-12-07 — IDM clips re-cut so none opens on an earlier gesture's trail (IDM-RECUT-20261207)
 
 - **Ran** measured the trail fade at the lift point on 12 Inbound recordings (65 clean contacts), then re-ran each admitted recording's own clip selector with two extra rules: no contact lifts in the 400 ms before a clip's first frame, and the first frame is ≥400 ms after the start of its valid label interval (intervals start right after a refused or calibration contact). Frames repacked offline, same `pyav-area-rgb24-128x288-v1` transform.
