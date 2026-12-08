@@ -692,6 +692,12 @@ def cleanup_step(stage, event):
         event('cleanup-failed',stage=stage,error=str(exc))
 
 
+def recorder_timing(out, **fields):
+    """Append-only recorder stop/pull timings (diagnostic; never read by admission)."""
+    with (out/'recorder-timing.jsonl').open('a') as f:
+        f.write(json.dumps(dict(host_s=time.monotonic(),**fields))+'\n')
+
+
 def stop_owned_recording(out, phone):
     record = load(out/'recording.json')
     uid = str(uuid.UUID(record['uuid'])).upper()
@@ -700,7 +706,10 @@ def stop_owned_recording(out, phone):
         if str(uuid.UUID(active['uuid'])).upper() != uid:
             raise ValueError('a different recording is active; check saved UUID before recovery')
         try:
+            asked = time.monotonic()
             stopped = http(phone+'/wda/video/stop',{},timeout=75)['value']
+            recorder_timing(out,step='stop',reply_s=time.monotonic()-asked,
+                            reply_bytes=len(json.dumps(stopped)))
         except Exception:
             if http(phone+'/wda/video')['value'] is not None:
                 raise
@@ -789,7 +798,9 @@ def export_stopped_recording(out,service,ffprobe,minimum_seconds,event,attachmen
     else:
         temp = out/'native.mp4.partial'
         folder = attachment_directory or 'Attachments'
+        asked = time.monotonic()
         exported = service('pull_phone_file.py','--path',folder+'/'+record['uuid'],'--output',str(temp))
+        recorder_timing(out,step='pull',seconds=time.monotonic()-asked,bytes=exported.get('bytes'))
         if not temp.is_file() or not temp.stat().st_size == exported['bytes'] > 0:
             raise ValueError('partial phone export retained; attachment preserved')
         temp.replace(movie)
