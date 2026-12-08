@@ -323,6 +323,65 @@ def test_reuses_only_verified_same_condition_receipts_after_one_reset(tmp_path, 
         capture.prepare_scene_selection(args,Selector(),'qualification')
 
 
+@pytest.mark.parametrize('detour_works',[True,False])
+def test_failed_reuse_reset_goes_straight_to_one_alternate_park_detour(tmp_path,monkeypatch,detour_works):
+    import shutil
+    park='Skatepark: Inbound'
+    other='Skateboard GB 2024'
+    old=tmp_path/'old';out=tmp_path/'new';shots=out/'scene-selection'
+    old.mkdir();shots.mkdir(parents=True)
+    def receipt(name):
+        path=old/name
+        path.write_bytes(name.encode())
+        return dict(path=name,sha256=capture.file_hash(path))
+    selection=dict(profile_sha256='profile',qualification_sha256='qualification',
+                   park=dict(kind='park',target=park,selected=receipt('park-selected.png'),gameplay=receipt('park-game.png')),
+                   skateboard=dict(kind='skateboard',target=0,selected=receipt('board-selected.png'),gameplay=receipt('board-game.png')),
+                   park_retained=receipt('park-retained.png'),skateboard_retained=receipt('board-retained.png'))
+    shutil.copyfile(old/'board-retained.png',old/'skateboard-reference.png')
+    reference=receipt('park-reference.png');before=receipt('before.png')
+    capture.save(old/'scene-selection.json',selection)
+    scene=dict(park=dict(park=park,reference_sha256=reference['sha256'],screenshot_sha256=before['sha256']),
+               skateboard=dict(id=0,reference_sha256=selection['skateboard_retained']['sha256']),
+               selection_sha256=capture.file_hash(old/'scene-selection.json'))
+    capture.save(old/'scene.json',scene);capture.save(old/'capture.json',dict(status='captured'))
+    events=[]
+    class Selector:
+        identity='profile'
+        current_park=park
+        def __init__(self):self.out=shots
+        def current(self):return dict(park=self.current_park,skateboard=0)
+        def shot(self,label):
+            path=shots/(label+'.png');path.write_bytes(label.encode())
+            return dict(path=str(path.relative_to(out)),sha256=capture.file_hash(path))
+        def sleep(self,_):pass
+        def execute(self,a):events.append(a)
+        def select(self,kind,target):
+            events.append((kind,target))
+            if kind=='park':self.current_park=target
+            return dict(kind=kind,target=target,gameplay=self.shot('gameplay'))
+        def verify_game(self,kind,target):return self.shot('retained-'+kind)
+    def park_check(shot,reference,**kw):
+        if not detour_works or ('park',other) not in events:raise ValueError('moved camera')
+    monkeypatch.setattr(capture,'short_reset_press',lambda s:s.execute([['press',207,50,.05]]))
+    monkeypatch.setattr(capture,'verify_gameplay',lambda *a,**kw:None)
+    monkeypatch.setattr(capture,'verify_workshop',park_check)
+    monkeypatch.setattr(capture,'validate_scene',lambda *a,**kw:None)
+    monkeypatch.setattr(capture,'set_session_marker',lambda args,selector,r:events.append('marker') or dict(after=r))
+    args=SimpleNamespace(park=park,skateboard=0,park_reference=old/'park-reference.png',previous_selection=old,
+                         allow_idle_navigation=True)
+    if detour_works:
+        proof=capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert proof['park_detour']['target']==other and proof['park']['target']==park
+        assert events[-1]=='marker'
+    else:
+        with pytest.raises(ValueError,match='one alternate'):
+            capture.prepare_scene_selection(args,Selector(),'qualification')
+    # No same-park re-selection before the detour: other park once, then the target once.
+    assert [e for e in events if isinstance(e,tuple)]==[('park',other),('park',park)]
+    assert events.count([['press',207,50,.05]])==(1 if detour_works else 5)
+
+
 def test_automatic_export_never_dispatches_past_withheld_first_recording(tmp_path,monkeypatch):
     import run_timed_pico_campaign as campaign
     from xr2_timed_paths import export_game_labels

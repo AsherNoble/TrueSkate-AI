@@ -497,12 +497,23 @@ def prepare_scene_selection(args, selector, qualification_sha256):
     reuse=reusable_selection(args,selector,qualification_sha256)
     park_receipt=board_receipt=None
     fresh=False
+    reuse_reset_failed=False
     if reuse:
         previous,scene,proof=reuse
         same_reference=scene['park']['reference_sha256']==file_hash(args.park_reference)
         if scene['park']['park']==args.park and same_reference:
             if checked_park('reuse-park-start') is not None:
                 park_receipt=reuse_receipt(selector,previous,proof,'park')
+            else:
+                reuse_reset_failed=True
+    if park_receipt is None and reuse_reset_failed and idle:
+        # The already loaded park failed its one guarded reset. Re-selecting
+        # the same park keeps its game position, so go straight to the one
+        # alternate-park reload (same bounded resets and park reference).
+        fresh=True
+        park_receipt=reselect_via_alternate()
+        if checked_park('detoured-park-start',reset_limit=5) is None:
+            raise ValueError('settled park reference failed after one alternate park detour')
     if park_receipt is None:
         fresh=True
         park_receipt=selector.select('park',args.park)
