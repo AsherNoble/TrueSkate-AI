@@ -127,6 +127,9 @@ def _check_timed_receipts(path, submitted, raw_lifts):
     return dict(matched=True, expected=len(expected), observed=len(actual), max_lateness_us=worst)
 
 
+MAX_TIMED_DURATION_MS = 180_000
+
+
 def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, neutral_seconds=0.,
         knots=None, receipt_sink=None, trajectory='legacy', timed_gestures=None, timed_duration_ms=None,
         board_phase_us=None, expected_boot=None, on_timed_origin=None, after_disarm=None,
@@ -159,8 +162,9 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
         source = timed.prepare_gestures(timed_gestures, allow_reset=reset)
         last_us = max((g.times[-1] for g in source), default=0)
         duration_ms = last_us / 1000 + 20 if timed_duration_ms is None else timed_duration_ms
-        if not math.isfinite(duration_ms) or not 0 < duration_ms <= 60000 or duration_ms * 1000 < last_us:
-            raise ValueError('timed playback requires all vertices within one bounded minute')
+        # Bounded by the longest native recording profile (3 minutes; one minute before 2026-12-08).
+        if not math.isfinite(duration_ms) or not 0 < duration_ms <= MAX_TIMED_DURATION_MS or duration_ms * 1000 < last_us:
+            raise ValueError('timed playback requires all vertices within the bounded recording length')
         ticks = math.ceil(duration_ms * 60 / 1000)
     else:
         if timed_duration_ms is not None:
