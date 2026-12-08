@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-08 — Round-2 release-11: no empty callbacks, faster native decode, direct park detour
+
+- **Ran** release-11 on coordinator-14 (0.52 h, 9 takes, then the Step-0 PAUSE): a failed reuse-park reset goes straight to one alternate-park detour; a take callback that finds two stopped movies waits (until the batch cutoff) for the native worker instead of returning empty; the admission code identity no longer imports torch (−5.5 s per callback, identity hash unchanged); the per-batch native worker decodes with 2 threads (same strict ffprobe decode; idle bench 392 → 211 s); up to 5 takes per batch.
+- **Result** empty callbacks 7 → 0; native decode 155 s → 60–130 s per take; takes now start 1–8 s after the previous one ends. Rate 17.8 → 17.3 takes/h (12.5 → 12.1 gameplay min/h), but 4 of 9 takes were cell changes (board switch + session marker, 130–250 s setup) and the sample is short. Not done: one long-lived take process (it would weaken the one-take-per-callback fault isolation; the per-callback start-up work is now ~3 s plus imports). Step 4 found little to trim: the ~13 s before and ~17 s after each recording are touch-anchor clock calibrations and attachment proofs.
+- **Decision** keep release-11. Next lever is Step 5 (30-min tunnel, one operator sudo run) and fewer cell changes per hour; re-measure over ≥ 1 h after the Step-0 tests.
+
 ## 2026-12-08 — Round-2 throughput fixes: rig supervisor, batch-end handoff, binding memo
 
 - **Ran** (operator: "all three") release-10 on coordinator-13: capture-ahead `--native-handoff` ends a batch once the last take's movie is saved; the next batch's worker decodes it and does the unchanged decode-before-delete cleanup while it records. `round_binding_memo.py` skips the 21 s per-callback round-binding re-hash while every file it read keeps its exact stat identity (≤ 6 h). Rig launchd supervisor (`supervisor/` in the evidence folder) restarts dead coordinators (auto-recover → heal → next coordinator) and sends one ntfy on a real stop or a deck-review item.
