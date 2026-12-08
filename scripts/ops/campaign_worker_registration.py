@@ -22,11 +22,11 @@ def resolved_entry(manifest,row):
 
 
 def options(state,entry,remaining):
-    from run_timed_pico_campaign import recording_clip_cap,overlap_policy,CONTINUOUS_CLIP_CAPS
+    from run_timed_pico_campaign import recording_clip_cap,overlap_policy,all_dense_caps
     cap=recording_clip_cap(state,entry)
     result=dict(smoke=False,remaining=remaining)
     if cap!=3:result['clips_per_recording']=cap
-    if state.get('repeat_short_windows') or cap in CONTINUOUS_CLIP_CAPS:result['repeat_short_windows']=True
+    if state.get('repeat_short_windows') or cap in all_dense_caps():result['repeat_short_windows']=True
     if state.get('selected_only_pack'):result['selected_only_pack']=True
     if state.get('frame_transform'):result['frame_transform']=state['frame_transform']
     overlap=overlap_policy(state,entry)

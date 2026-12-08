@@ -283,7 +283,7 @@ def native_transferred(folder):
     return saved.get('uuid')==load(raw).get('recording_uuid') and movie.stat().st_size==saved.get('bytes')
 
 
-RETRY_GRACE_S=150  # campaign starts no take with <65 s left: retries end 85 s after the cutoff
+RETRY_GRACE_S=150  # campaign starts no take with < recording+5 s left (65 s at one minute): retries end 85 s (25 s at two minutes) after the cutoff
 
 
 def supervise(args):

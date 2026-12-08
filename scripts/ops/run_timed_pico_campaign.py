@@ -102,6 +102,34 @@ def repeat_short_options(limit):
 
 CONTINUOUS_PROFILE='compact-42s-continuous-stock-v1'
 CONTINUOUS_CLIP_CAPS=tuple(range(8,13))
+OVERLAP_CLIP_CAPS=tuple(range(13,21))
+
+
+def continuous_profile(plan):
+    """The plan's continuous stock profile (42 s, or a long 2-/3-minute profile), else None."""
+    from trueskate_ai.collection.pico_training_schedule import CONTINUOUS_PROFILES
+    profile=plan.get('timing_profile')
+    return profile if profile in CONTINUOUS_PROFILES else None
+
+
+def scaled_cap(base,profile):
+    """Campaign caps are stated per 42 s recording; long profiles scale them by duration."""
+    from trueskate_ai.collection.pico_training_schedule import LONG_CONTINUOUS_PROFILES,COMPACT_DURATION_MS
+    if profile not in LONG_CONTINUOUS_PROFILES:return base
+    return base*LONG_CONTINUOUS_PROFILES[profile][0]//COMPACT_DURATION_MS
+
+
+def dense_caps(profile):
+    return {scaled_cap(c,profile) for c in CONTINUOUS_CLIP_CAPS}
+
+
+def overlap_caps(profile):
+    return {scaled_cap(c,profile) for c in OVERLAP_CLIP_CAPS}
+
+
+def all_dense_caps():
+    from trueskate_ai.collection.pico_training_schedule import CONTINUOUS_PROFILES
+    return set().union(*(dense_caps(p) for p in CONTINUOUS_PROFILES))
 
 
 def dense_episode_options(limit, native_frames):
@@ -125,6 +153,23 @@ def dense_episode_options(limit, native_frames):
         yield from possibilities
 
 
+_TAKE_MARGIN={}
+
+
+def take_margin_s(entry):
+    """No take starts with less than its recording length + 5 s left (65 s for one-minute plans)."""
+    plan=entry.get('plan')
+    if plan is None:return 65
+    if plan not in _TAKE_MARGIN:
+        from trueskate_ai.collection.pico_training_schedule import recording_seconds
+        try:
+            profile=load(Path(plan)).get('timing_profile')
+        except (OSError,ValueError):
+            profile=None  # unreadable plans fail later at capture_plan/verify_plan
+        _TAKE_MARGIN[plan]=5+recording_seconds(profile)
+    return _TAKE_MARGIN[plan]
+
+
 def overlap_policy(state,entry):
     config=state.get('continuous_overlap_selection')
     if config is None:return None
@@ -132,24 +177,24 @@ def overlap_policy(state,entry):
             or not 13<=config['cap']<=20 or not isinstance(config.get('historical_ids'),list)):
         raise ValueError('invalid explicit prospective overlap policy')
     if entry['id'] in config['historical_ids']:return None
-    return config if load(Path(entry['plan'])).get('timing_profile')==CONTINUOUS_PROFILE else None
+    return config if continuous_profile(load(Path(entry['plan']))) else None
 
 
 def recording_clip_cap(state,entry):
     base=state.get('clips_per_recording',3)
     policy=overlap_policy(state,entry)
-    if policy:return policy['cap']
+    if policy:return scaled_cap(policy['cap'],continuous_profile(load(Path(entry['plan']))))
     continuous=state.get('continuous_clips_per_recording')
     if continuous is None:return base
     if continuous not in CONTINUOUS_CLIP_CAPS:raise ValueError('invalid explicit continuous clip cap')
-    source=load(Path(entry['plan']))
-    return continuous if source.get('timing_profile')==CONTINUOUS_PROFILE else base
+    profile=continuous_profile(load(Path(entry['plan'])))
+    return scaled_cap(continuous,profile) if profile else base
 
 
 def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repeat_short_windows=False):
     from itertools import combinations
     from trueskate_ai.idm.timed_dataset import select_episodes
-    if clips_per_recording not in (3,4,*CONTINUOUS_CLIP_CAPS):
+    if clips_per_recording not in (3,4,*all_dense_caps()):
         raise ValueError('expected explicit historical or continuous clip cap')
     if smoke:
         try:
@@ -159,7 +204,7 @@ def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repe
                 raise InsufficientSmokeCoverage(str(exc)) from exc
             raise
     limit=min(clips_per_recording,remaining if remaining is not None else clips_per_recording)
-    if clips_per_recording in CONTINUOUS_CLIP_CAPS:
+    if clips_per_recording in all_dense_caps():
         if not repeat_short_windows:raise ValueError('continuous clip cap requires dense nonoverlapping selection')
         from trueskate_ai.idm.timed_dataset import select_episode_options
         return select_episode_options(pts,labels,dense_episode_options(limit,len(pts)))
@@ -196,10 +241,13 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
             raise ValueError('cadence compact timing source differs from the campaign')
     if load(out/'plan.json') != expected_plan:
         raise ValueError('saved plan differs from campaign source')
-    if overlap_strides is not None and (smoke or not 13<=clips_per_recording<=20):
-        raise ValueError('overlap requires explicit prospective non-smoke cap 13..20')
-    if (clips_per_recording in CONTINUOUS_CLIP_CAPS or overlap_strides is not None) and (not cadence or expected_plan.get('timing_profile')!=CONTINUOUS_PROFILE):
+    profile=continuous_profile(expected_plan) if cadence else None
+    if overlap_strides is not None and (smoke or clips_per_recording not in overlap_caps(profile)):
+        raise ValueError('overlap requires explicit prospective non-smoke cap 13..20 per 42 s of plan')
+    if (clips_per_recording in all_dense_caps() or overlap_strides is not None) and not profile:
         raise ValueError('higher clip cap is only for explicit continuous stock source')
+    if clips_per_recording in all_dense_caps() and overlap_strides is None and clips_per_recording not in dense_caps(profile):
+        raise ValueError('continuous clip cap does not match the plan duration')
     scene = load(out/'scene.json')
     board_key = 'skateboard' if 'skateboard' in entry else 'deck'
     expected_board = condition(entry)[board_key]
@@ -534,7 +582,7 @@ def run(args):
     if continuous is not None:
         if continuous not in CONTINUOUS_CLIP_CAPS or not smoke_passed or not quota_targets:
             raise ValueError('continuous clip cap needs already established exact smoke and explicit quotas')
-        if not any(load(Path(r['plan'])).get('timing_profile')==CONTINUOUS_PROFILE for r in rows):
+        if not any(continuous_profile(load(Path(r['plan']))) for r in rows):
             raise ValueError('continuous clip cap needs explicit new continuous source plans')
         state['continuous_clips_per_recording']=continuous
     selected_only=bool(state.get('selected_only_pack') or getattr(args,'selected_only_pack',False))
@@ -784,7 +832,7 @@ def run(args):
                     return defer_smoke('independent timing withheld')
                 return bool(ready is False and (receivers or pending_limit or defer_exhausted) and not smoke)
             options={'clips_per_recording':entry_cap} if entry_cap!=3 else {}
-            if (repeat_short or entry_cap in CONTINUOUS_CLIP_CAPS) and not smoke:options['repeat_short_windows']=True
+            if (repeat_short or entry_cap in all_dense_caps()) and not smoke:options['repeat_short_windows']=True
             overlap=overlap_policy(state,entry)
             if overlap:options['overlap_strides']=overlap['strides']
             if selected_only:options['selected_only_pack']=True
@@ -879,7 +927,7 @@ def run(args):
                 save(ledger,state)
                 raise RuntimeError(f'{rid}: {reason}')
             if (not retry_limit or not key or args.admission_only or (args.out/'PAUSE').exists()
-                    or time.monotonic()+65>deadline):
+                    or time.monotonic()+take_margin_s(entry)>deadline):
                 return False
             if not all((args.selector_profile,args.selector_qualification,args.selector_state,args.rig_owner)):
                 return False
@@ -888,7 +936,7 @@ def run(args):
                      '--selector-profile',str(args.selector_profile),'--selector-qualification',str(args.selector_qualification),
                      '--selector-state',str(args.selector_state),'--rig-owner',args.rig_owner,
                      '--pause-file',str(args.out/'PAUSE'),'--phone-ip',args.phone_ip,'--port',args.port,
-                     '--tunnel-python',args.tunnel_python,'--predecessor-wait',str(max(0,min(PREDECESSOR_WAIT_S,deadline-time.monotonic()-65)))]
+                     '--tunnel-python',args.tunnel_python,'--predecessor-wait',str(max(0,min(PREDECESSOR_WAIT_S,deadline-time.monotonic()-take_margin_s(entry))))]
             if args.rsd: command.extend(('--rsd',*args.rsd))
             if args.runner: command.extend(('--runner',args.runner))
             if args.cleanup_python: command.extend(('--cleanup-python',args.cleanup_python))
@@ -914,7 +962,7 @@ def run(args):
             # short. Skip untouched rows provisionally without recording a
             # permanent disposition, and move to the next condition once.
             continue
-        if args.admission_only or count>=args.max_captures or time.monotonic()+65>deadline or (args.out/'PAUSE').exists():
+        if args.admission_only or count>=args.max_captures or time.monotonic()+take_margin_s(entry)>deadline or (args.out/'PAUSE').exists():
             if defer_exhausted:continue
             return
         if cross_cell:
@@ -969,11 +1017,11 @@ def run(args):
                 # cleanup. Wait here (bounded by the batch's physical cutoff)
                 # for one to finish instead of returning an empty callback;
                 # the two-attachment cap itself is unchanged.
-                while (len(outstanding)>1 and time.time()<wait_until and time.monotonic()+65<=deadline
+                while (len(outstanding)>1 and time.time()<wait_until and time.monotonic()+take_margin_s(entry)<=deadline
                        and not (args.out/'PAUSE').exists()):
                     time.sleep(1.)
                     if any((raw/'capture.json').is_file() for raw in outstanding):outstanding=deferred_raw()
-                if time.monotonic()+65>deadline or (args.out/'PAUSE').exists():
+                if time.monotonic()+take_margin_s(entry)>deadline or (args.out/'PAUSE').exists():
                     if defer_exhausted:continue
                     return
             if len(outstanding)>1:
