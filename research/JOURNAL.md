@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-08 — Agent-approved deck fallback; round 2 resumed (M1-RECURSIVE-ROUND2-20261207)
+
+- **Ran** visual review of the 4 SLS 2016 board-0 pre-dispatch rejects (30033, 20008, 30069, 20028): reference vs rejected screenshot.
+- **Result** the same pink-camo deck each time, respawned rotated 180° after the cadence reset (reversed grip score 12.19 > 12).
+- **Decision** operator: "skip the check … and treat it as if it has passed … an agentic fall back". release-09: `captures/deck-check-approvals.json` (per park + board, written by `approve_deck.py` only after an agent sees the same deck); failing takes there pass the deck check logged `deck_check: agent-approved`; deck failures are copied to `captures/deck-review-queue/` for review. A different deck is never approved. Cap 4 → 5 (operator-authorised); coordinator-12 started.
+
 ## 2026-12-07 — Round-2 collection throughput profile and batch changes
 
 - **Ran** timeline of coordinator-08 run-04 (3.26 h steady, 23 tunnel batches, 46 takes) from batch, supervisor and take file times. Each 900 s Wi-Fi tunnel batch took ~511 s for 2 takes: ~27 s start, ~125–150 s per take, ~175 s waiting for the last take's strict decode and phone cleanup. 14.1 takes/h, 9.9 gameplay min/h.
