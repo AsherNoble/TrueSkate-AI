@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-08 — Round-2 throughput fixes: rig supervisor, batch-end handoff, binding memo
+
+- **Ran** (operator: "all three") release-10 on coordinator-13: capture-ahead `--native-handoff` ends a batch once the last take's movie is saved; the next batch's worker decodes it and does the unchanged decode-before-delete cleanup while it records. `round_binding_memo.py` skips the 21 s per-callback round-binding re-hash while every file it read keeps its exact stat identity (≤ 6 h). Rig launchd supervisor (`supervisor/` in the evidence folder) restarts dead coordinators (auto-recover → heal → next coordinator) and sends one ntfy on a real stop or a deck-review item.
+- **Result** binding check 21.2 → 0.95 s; both live batches handed off and the handed-off takes finished with exact cleanup in the next batch; take start 13–19 s (was ~21 s). Steady 15.6 → 17.7 takes/h and 10.9 → 12.4 recorded gameplay min/h (20 min sample). Supervisor started coordinator-13 by itself after the swap. manifest-02 was already grouped by cell with selector reuse, so no reorder was needed.
+- **Decision** keep collecting on release-10 under the supervisor. To disable it, `touch supervisor/OFF` (see INDEX.md). Remaining 842 clips ≈ 5–6 h of running time.
+
 ## 2026-12-08 — Agent-approved deck fallback; round 2 resumed (M1-RECURSIVE-ROUND2-20261207)
 
 - **Ran** visual review of the 4 SLS 2016 board-0 pre-dispatch rejects (30033, 20008, 30069, 20028): reference vs rejected screenshot.
