@@ -101,3 +101,10 @@ def test_long_plan_keeps_every_replay_and_balances_origins(monkeypatch):
         other = _original(4)
         other[1]['split'] = 'validation'
         build.long_plan(originals[:2] + [other], LONG)
+
+
+def test_label_worker_reservation_bound_follows_plan(tmp_path):
+    import deferred_label_worker as worker
+    assert worker.max_reserved_clips(dict(plan=_plan(tmp_path, sched.CONTINUOUS_PROFILE))) == 20
+    assert worker.max_reserved_clips(dict(plan=_plan(tmp_path, LONG))) == 47
+    assert worker.max_reserved_clips(dict(plan=str(tmp_path / 'missing.json'))) == 20

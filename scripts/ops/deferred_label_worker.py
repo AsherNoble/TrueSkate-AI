@@ -45,6 +45,16 @@ def proof_status(folder,*,pack_pending):
     return 'pack' if pack_pending and not marker.is_file() else None
 
 
+def max_reserved_clips(entry):
+    """Largest per-recording clip cap: 20 per 42 s of plan (scaled for 2-/3-minute profiles)."""
+    from run_timed_pico_campaign import continuous_profile,scaled_cap
+    try:
+        profile=continuous_profile(load(Path(entry['plan'])))
+    except (KeyError,OSError,ValueError):
+        profile=None
+    return scaled_cap(20,profile)
+
+
 def choose_work(manifest,root,rows,identity,backlog,*,pack_pending):
     """Choose only presently reserved complete native captures, in ledger order."""
     if file_hash(manifest)!=identity:raise ValueError('offline label worker manifest changed')
@@ -61,7 +71,7 @@ def choose_work(manifest,root,rows,identity,backlog,*,pack_pending):
         rid=reservation['id'];entry=rows[rid]
         if (state['recordings'].get(rid)!=PENDING
                 or (reservation['park'],reservation['skateboard'])!=(entry['park'],entry['skateboard'])
-                or type(reservation['reserved_clips']) is not int or not 1<=reservation['reserved_clips']<=20):
+                or type(reservation['reserved_clips']) is not int or not 1<=reservation['reserved_clips']<=max_reserved_clips(entry)):
             raise ValueError('offline label worker pending reservation is not exact: '+rid)
         folder=root/rid;capture=folder/'capture.json'
         if not capture.is_file():
