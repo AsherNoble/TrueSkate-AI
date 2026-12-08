@@ -221,8 +221,23 @@ def menu_check_options(args):
     return {'menu_check':False} if (getattr(args,'advisory_menu_check',False) and args.park in PARKS) else {}
 
 
+def deck_approval(approvals, park, skateboard):
+    """Agent-approved deck appearance for this park and board (operator instruction 2026-12-08).
+
+    An agent writes an entry only after looking at a rejected screenshot and its
+    reference and seeing the same deck (e.g. respawned rotated 180 degrees).
+    """
+    if approvals is None or skateboard is None or not Path(approvals).is_file():
+        return None
+    source=load(approvals)
+    if source.get('schema')!='deck-check-agent-approval-v1':
+        raise ValueError('unknown deck approval schema')
+    return next((dict(e,approvals_sha256=file_hash(approvals)) for e in source.get('approvals',[])
+                 if e.get('park')==park and e.get('skateboard')==skateboard),None)
+
+
 def validate_scene(image, park_reference, park, deck_reference, deck, *, skateboard=None, skateboard_reference=None,
-                   allow_idle_navigation=False, menu_check=True):
+                   allow_idle_navigation=False, menu_check=True, deck_approvals=None):
     # Workshop has distinct closed-door landmarks; other settled park views
     # use four independently matched regions above the equipped skateboard.
     if allow_idle_navigation and park not in PARKS:
@@ -253,8 +268,11 @@ def validate_scene(image, park_reference, park, deck_reference, deck, *, skatebo
             a,b = patch(image),patch(reference)
             score = float(np.abs(a-b).mean())
             orientation={}
-        if score > 12:
+        approval=deck_approval(deck_approvals,park,skateboard) if score > 12 else None
+        if score > 12 and approval is None:
             raise ValueError('visible deck differs from the supplied deck reference')
+        if approval is not None:
+            deck_proof.update(deck_check='agent-approved',deck_approval=approval)
         deck_proof.update(reference_sha256=file_hash(reference), grip_mean_abs_colour_error=score,
                           evidence='operator-identified reference and visible grip comparison',**orientation)
     else:
@@ -605,9 +623,22 @@ def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,ev
 
 
 
+def queue_deck_review(args, rejected):
+    """Leave a failed deck check for an agent's visual review (approve-deck.py)."""
+    try:
+        queue=args.out.parent/'deck-review-queue'/args.out.name;queue.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(rejected,queue/rejected.name)
+        if getattr(args,'skateboard_reference',None):
+            shutil.copyfile(args.skateboard_reference,queue/'skateboard-reference.png')
+        (queue/'pending.json').write_text(json.dumps(dict(park=args.park,skateboard=getattr(args,'skateboard',None),take=args.out.name)))
+    except OSError:
+        pass
+
+
 def verify_dispatched_scene(args, phone, deadline, event):
     """Allow the iOS app switch animation to settle within the existing dispatch budget."""
     image = args.out/'before-dispatch.png'
+    approvals = args.out.parent/'deck-check-approvals.json'
     attempt = 0
     while (remaining := deadline - time.monotonic()) > 0:
         attempt += 1
@@ -617,14 +648,20 @@ def verify_dispatched_scene(args, phone, deadline, event):
         image.write_bytes(base64.b64decode(encoded,validate=True))
         timing = dict(attempt=attempt,request_start_host_s=started,reply_end_host_s=received)
         try:
-            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args),**idle_navigation_options(args),**menu_check_options(args))
+            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args),**idle_navigation_options(args),**menu_check_options(args),
+                                   **({'deck_approvals':approvals} if approvals.is_file() else {}))
         except ValueError as exc:
             rejected = args.out/f'before-dispatch-rejected-{attempt}.png'
             image.rename(rejected)
             event('dispatch-scene',**timing,screenshot=rejected.name,verified=False,error=str(exc))
+            if 'visible deck differs' in str(exc):
+                queue_deck_review(args,rejected)
             time.sleep(max(0.,min(.10,deadline-time.monotonic())))
         else:
-            event('dispatch-scene',**timing,screenshot=image.name,verified=True)
+            board=proof.get('skateboard',{})
+            event('dispatch-scene',**timing,screenshot=image.name,verified=True,
+                  **({'deck_check':'agent-approved','deck_approval_sha256':board['deck_approval']['approved_screenshot_sha256'],
+                      'grip_mean_abs_colour_error':board['grip_mean_abs_colour_error']} if board.get('deck_check') else {}))
             return proof
     raise ValueError('settled stock scene did not match before the motion dispatch deadline')
 

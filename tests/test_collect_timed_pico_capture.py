@@ -652,6 +652,16 @@ def test_reciprocal_projective_grip_flip_retains_exact_threshold_and_rejects_wro
     # Historical deck admissions do not silently adopt the new flip mapping.
     with pytest.raises(ValueError,match='visible deck differs'):
         capture.validate_scene(live,ref,'Skatepark: Inbound',ref,'legacy-deck')
+    # Agent-approved deck appearance: passes only for the approved park and board.
+    approvals=tmp_path/'deck-check-approvals.json'
+    approvals.write_text(json.dumps(dict(schema='deck-check-agent-approval-v1',approvals=[
+        dict(park='Skatepark: Inbound',skateboard=0,approved_screenshot_sha256='x')])))
+    proof=capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
+                                 skateboard_reference=ref,deck_approvals=approvals)['skateboard']
+    assert proof['deck_check']=='agent-approved' and proof['grip_mean_abs_colour_error']>12
+    with pytest.raises(ValueError,match='visible deck differs'):
+        capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=1,
+                               skateboard_reference=ref,deck_approvals=approvals)
 
 
 def test_session_marker_reset_menu_requires_both_exact_fixed_glyphs(tmp_path):
