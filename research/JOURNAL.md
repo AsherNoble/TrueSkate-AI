@@ -5,12 +5,24 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-09 — IDM clips re-cut so none ends mid-trace (IDM-RECUT-R2-20261209, IDM-RECUT-R1B-20261209)
+
+- **Ran** the round-2 audit (IDM-CLIP-AUDIT-R2-20261208) stopped at 11: 01/03 cut a trace at the end (lifts 4 and 29 ms before the last frame), 05/11 opened 8–16 ms after an unlabelled contact (round 2 was admitted without the trail re-cut). Added to the re-cut: no contact active at the first frame, and every contact touching down by the last frame lifts ≥200 ms before it (spin holds included); re-ran both rounds' selectors offline.
+- **Result** round 2: 1887 → 1861 clips (120/300/600 = 878/778/205), all 112 recordings keep clips; round 1: 599 → 553 (563 with the start rule alone), 4 recordings lose all clips. 0 violations on an independent re-check; the 4 flagged spans are gone.
+- **Decision** build IDM v2 from the `episodes.json` lists (repack frames); operator re-reviews 50 random re-cut round-2 clips (IDM-CLIP-AUDIT-R2B-20261209).
+
 ## 2026-12-07 — First timed IDM training on the re-cut clips (IDM-TIMED-V1-20261207)
 
 - **Ran** three 150-epoch Modal L4 runs of the timed IDM on the re-cut bundle (58 recordings; 445/89/29 train/validation/test clips): learning rates 3e-4 and 1e-4 at width 24, and 3e-4 at width 48. The old 1e-3 rate predicted no contacts in 80 epochs on the earlier clips. About US$6.
 - **Result** the best run (1e-4, epoch 123) matched 20 of 76 validation contacts (event F1 0.23). Median onset error was 12.7 ms; none passed the strict 8 ms / 2% check. Single test score: matched 9 of 24 (event F1 0.26), median onset 6.4 ms, 0 strict passes. Validation was still rising at epoch 150.
 - **Resumed** the 1e-4 run to epoch 400: validation peaked at epoch 155 (19 of 76 matched, 87 predicted, event F1 0.233) and then drifted down, so more epochs alone do not help. Epoch 155 is the labeller; the test split was already used for epoch 123 and is not scored again.
 - **Decision** use it as a rough first labeller only. For v2, weight the contact on/off loss more heavily and add data. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V1-20261207/INDEX.md)
+
+## 2026-12-07 — IDM clips re-cut so none opens on an earlier gesture's trail (IDM-RECUT-20261207)
+
+- **Ran** measured the trail fade at the lift point on 12 Inbound recordings (65 clean contacts), then re-ran each admitted recording's own clip selector with two extra rules: no contact lifts in the 400 ms before a clip's first frame, and the first frame is ≥400 ms after the start of its valid label interval (intervals start right after a refused or calibration contact). Frames repacked offline, same `pyav-area-rgb24-128x288-v1` transform.
+- **Result** trails fade 150–263 ms after lift (one faint 359 ms; ~990 ms readings were warm scenery, checked by eye). 300/599 admitted clips opened inside a fade: 111 right after a labelled lift (median ~13 ms), 209 at an interval head after an unlabelled contact, the case behind audit clips 39 and 45 (20 both). Re-cut: 563 clips (155 unchanged, 408 new spans; 120/300/600 = 326/203/34); 300 ms would give 580.
+- **Decision** train on the re-cut bundle (evidence `IDM-RECUT-20261207/dataset`); unlabelled earlier gestures cannot be pulled into a clip, so those clips start after the fade instead.
 
 ## 2026-12-07 — Jittered spin presses: 50/50 activated spin on XR2 (SPIN-JITTER-20261207)
 
@@ -191,9 +203,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** recorded the buffer generation on XR2 during two bounded measurements, returned the existing Workshop waypoint and recorded one push. Inspected a separate native PiP diagnostic.
 - **Result** 236 opening marker samples in run 10 agreed locally within 0.132 ms. In run 12 all four surface states shifted about 16.6 ms between bookends. None of 38 moving-frame pairs passed. PiP requested before app activation yielded zero visible tags.
 - **Decision** test scheduled marker presentations, a delayed read of the same pixel buffer and foreground PiP activation before starting the Pico smoke. [Study](experiments/XR2-FRAME-GENERATIONS-20261128.md)
-
-## 2026-11-28 — XR2 starts an authorized broadcast from the verified button (XR2-INVERSE-CORPUS-20261128)
-
-- **Ran** tapped Start Broadcast once through WDA on the selected XR2 Frame Witness sheet, with a one-minute capture and no game gesture.
-- **Result** XR2 authenticated the new stream 3.517 s after the tap. The rig retained 2,813 samples and a timed end. One opening marker went backwards despite a 0.0434 ms maximum error on the held-out forward changes.
-- **Decision** use the automated tap for future bounded runs and keep this source excluded from label timing. [Study](experiments/XR2-INVERSE-CORPUS-20261128.md)
