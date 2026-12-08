@@ -30,7 +30,7 @@ def totals(listing):
     total = Counter()
     for r in listing["recordings"]:
         total.update(old=len(r["old_episodes"]), new=len(r["episodes"]), kept=r["changes"]["kept"])
-        total.update({f"new_{n}": 1 for _, n in r["episodes"]})
+        total.update(f"new_{n}" for _, n in r["episodes"])
         total.update({f"new_{r['split']}": len(r["episodes"])})
     return dict(sorted(total.items()))
 
