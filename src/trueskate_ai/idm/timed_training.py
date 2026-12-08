@@ -201,7 +201,16 @@ def bundle_preflight(manifest, *, width=12):
     return result
 
 
-def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None,lr=.001):
+def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None,lr=.001,
+          onoff_weight=1.,patience=None,init=None):
+    """Fit on the train split; keep the validation-selected best.pt.
+
+    v2 options (absent from the config at their defaults, so v1 runs stay
+    resumable): ``onoff_weight`` scales the contact on/off losses;
+    ``patience`` selects on validation event F1 (strict F1 breaks ties) and
+    stops after that many epochs without a new best; ``init`` warm-starts from
+    another timed checkpoint of the same width, scored on validation as epoch 0.
+    """
     identity,records=load_bundle(manifest)
     if expected_bundle is not None and identity!=expected_bundle:
         raise ValueError("timed bundle contents changed after upload")
@@ -217,6 +226,14 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
     if lr!=.001:
         # Older checkpoints omit the original 1e-3 rate; keep their configs resumable.
         config["lr"]=lr
+    if onoff_weight!=1:
+        config["onoff_weight"]=float(onoff_weight)
+    if patience is not None:
+        if patience<1:
+            raise ValueError("patience must be positive")
+        config.update(select="event_f1",patience=int(patience))
+    if init is not None:
+        config["init"]=file_hash(init)
     transforms=Counter(frame_transform_version(row) for row,_,_,_ in records if row["split"]=="train")
     if any(episode_selection(row) for row,_,_,_ in records):
         config['evaluation_scope']='unique-native-overlap-union-v1'
@@ -229,6 +246,10 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
     model=TimedTeacher(width).to(device)
     opt=torch.optim.AdamW(model.parameters(),lr=lr,weight_decay=.01)
     first,best,history=1,(-1.,-1.),[]
+    def selection_key(val):
+        return (val["event_f1"],val["strict_f1"]) if patience is not None else (val["strict_f1"],val["event_f1"])
+    def best_epoch():
+        return max(history,key=lambda row:(selection_key(row["validation"]),-row["epoch"]))["epoch"] if history else 0
     if resume:
         ck=torch.load(latest,map_location=device,weights_only=False)
         if ck["schema"]!=CHECKPOINT or ck["config"]!=config:
@@ -236,20 +257,37 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
         first,best,history=ck["epoch"]+1,tuple(ck["best"]),ck["history"]
+    elif init is not None:
+        start=torch.load(init,map_location=device,weights_only=False)
+        if start.get("schema")!=CHECKPOINT or start["config"]["width"]!=width or start["config"]["step_us"]!=STEP_US:
+            raise ValueError("warm start needs a timed checkpoint of the same width")
+        model.load_state_dict(start["model"])
+        began=time.monotonic()
+        val=evaluate(model,records,"validation",device)
+        history.append(dict(epoch=0,validation=val,seconds=time.monotonic()-began,init_epoch=start["epoch"]))
+        best=selection_key(val)
+        payload=dict(schema=CHECKPOINT,config=config,model=model.state_dict(),epoch=0)
+        atomic_save(payload,out/"best.pt")
+        atomic_save(dict(**payload,best=best,history=history,optimizer=opt.state_dict()),latest)
+        (out/"validation.json").write_text(json.dumps(history,indent=2))
+        commit()
+        print(json.dumps(history[-1]),flush=True)
     for epoch in range(first,epochs+1):
+        if patience is not None and history and history[-1]["epoch"]-best_epoch()>=patience:
+            break
         began=time.monotonic()
         model.train()
         batches=DataLoader(dataset,batch_size=1,shuffle=True,generator=torch.Generator().manual_seed(seed+epoch))
         for item in batches:
             item={k:v.to(device) for k,v in item.items()}
             opt.zero_grad(set_to_none=True)
-            loss=loss_function(model(item["video"],item["frame_s"],item["query_s"]),item)
+            loss=loss_function(model(item["video"],item["frame_s"],item["query_s"]),item,onoff_weight)
             if not torch.isfinite(loss):
                 raise ValueError("nonfinite timed teacher loss")
             loss.backward()
             opt.step()
         val=evaluate(model,records,"validation",device)
-        key=(val["strict_f1"],val["event_f1"])
+        key=selection_key(val)
         metrics=dict(epoch=epoch,validation=val,seconds=time.monotonic()-began)
         history.append(metrics)
         payload=dict(schema=CHECKPOINT,config=config,model=model.state_dict(),epoch=epoch)

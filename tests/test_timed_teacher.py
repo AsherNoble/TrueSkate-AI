@@ -690,3 +690,44 @@ def test_streaming_inference_matches_whole_segment(count):
     assert count<200 or len(events)>2
     assert len(stream.frames)<=WINDOW_LIMIT
 WINDOW_LIMIT=120+8+7+1
+
+
+def test_onoff_weight_scales_only_contact_on_off_terms():
+    lab=labels();q=query_grid(0,50000)
+    target={k:torch.tensor(v)[None] for k,v in query_targets(lab,q).items()}
+    target["roles"][:]=True  # no swapped-order minimum, so the loss is linear in the weight
+    model=TimedTeacher(4)
+    torch.manual_seed(0)
+    out=model(torch.randint(255,(1,4,3,32,16),dtype=torch.uint8),torch.arange(4)[None]/60,
+              torch.tensor(q/1e6,dtype=torch.float32)[None])
+    base,heavy,heavier=(loss_function(out,target,w).item() for w in (1.,3.,10.))
+    assert base<heavy<heavier
+    # Linear in the weight: the difference is exactly the on/off part.
+    assert abs((heavier-base)-4.5*(heavy-base))<1e-4*heavier
+
+
+def test_v2_warm_start_scores_init_as_epoch_zero_and_stops_on_patience(synthetic_recursive_bundle,monkeypatch):
+    from trueskate_ai.idm import timed_training
+    from trueskate_ai.idm.timed_training import train, load_model
+    manifest=synthetic_recursive_bundle
+    first=manifest.parent/"v1"
+    train(manifest,first,epochs=1,width=4,device="cpu")
+    scores=iter([.5,.2,.3,.1,.9])
+    real=timed_training.evaluate
+    def scored(*a):
+        val=real(*a);val["event_f1"]=next(scores);val["strict_f1"]=0.
+        return val
+    monkeypatch.setattr(timed_training,"evaluate",scored)
+    out=manifest.parent/"v2"
+    history=train(manifest,out,epochs=10,width=4,device="cpu",init=first/"best.pt",onoff_weight=3.,patience=2,lr=1e-4)
+    # Epoch 0 (the warm start) stays best; two worse epochs stop the run before the 0.9 epoch.
+    assert [row["epoch"] for row in history]==[0,1,2]
+    _,chosen=load_model(out/"best.pt","cpu")
+    assert chosen["epoch"]==0
+    assert chosen["config"]["onoff_weight"]==3. and chosen["config"]["patience"]==2
+    assert chosen["config"]["select"]=="event_f1" and len(chosen["config"]["init"])==64
+    # Resuming a finished early stop trains nothing more.
+    assert train(manifest,out,epochs=10,width=4,device="cpu",init=first/"best.pt",onoff_weight=3.,patience=2,
+                 lr=1e-4,resume=True)==history
+    with pytest.raises(ValueError,match="same width"):
+        train(manifest,manifest.parent/"v2b",epochs=1,width=8,device="cpu",init=first/"best.pt")
