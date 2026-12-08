@@ -11,7 +11,15 @@ episode contract (``oracle_episode``/``validate_episode_spans``) and adds:
 * no contact may lift within ``fade_us`` before the episode's first frame;
 * the first frame must be at least ``fade_us`` after the start of the valid
   interval holding the episode (the label export starts an interval right
-  after an unsupported contact's lift).
+  after an unsupported contact's lift);
+* no contact may be active at the first frame (touched down before it and
+  lifted at or after it);
+* no contact may be active within ``end_margin_us`` of the last frame
+  (touched down at or before it and lifted later than ``last - end_margin``):
+  every contact inside the clip finishes, and its trail is drawn, before the
+  clip ends. The on-screen trace lags the touch, so a lift a few frames before
+  the end still cuts the drawing (round-2 audit clips 01/03 lifted 4 and 29 ms
+  before the last frame). Spin holds are contacts too.
 
 The re-cut re-runs the recording's own admission selector (the overlap
 stride grid with the same clip count, or disjoint clips with the same
@@ -35,16 +43,27 @@ from .timed_dataset import (BUNDLE_SCHEMA, DIRECT_FRAME_TRANSFORM, FRAME_SHAPE, 
                             _validate_packed_intervals)
 
 TRAIL_FADE_US = 400_000
-RECUT_SCHEMA = "timed-episode-trail-recut-v1"
+END_MARGIN_US = 200_000
+RECUT_SCHEMA = "timed-episode-trail-recut-v2"
 
 
 def trail_clear(t_us, labels, a, fade_us=TRAIL_FADE_US):
-    """True when frame ``a`` shows no unlabelled trail from before the episode."""
+    """True when frame ``a`` shows no earlier contact or its trail."""
     first = int(t_us[a])
-    if any(first-fade_us <= c["up_us"] < first for c in labels["contacts"]):
+    if any(c["down_us"] < first and c["up_us"] >= first-fade_us for c in labels["contacts"]):
         return False
     lo = next((lo for lo, hi in labels["valid_intervals_us"] if lo <= first <= hi), None)
     return lo is not None and first-lo >= fade_us
+
+
+def end_clear(t_us, labels, a, n, margin_us=END_MARGIN_US):
+    """True when every contact touching down by the last frame lifted ``margin_us`` before it."""
+    last = int(t_us[a+n-1])
+    return not any(c["down_us"] <= last and c["up_us"] > last-margin_us for c in labels["contacts"])
+
+
+def clip_clear(t_us, labels, a, n, fade_us=TRAIL_FADE_US, margin_us=END_MARGIN_US):
+    return trail_clear(t_us, labels, a, fade_us) and end_clear(t_us, labels, a, n, margin_us)
 
 
 def _quota_options(lengths):
@@ -64,7 +83,8 @@ def _quota_options(lengths):
     return [{n: k for n, k in q.items() if k} for q in options]
 
 
-def recut_episodes(pts_seconds, labels, episodes, selection=None, *, fade_us=TRAIL_FADE_US):
+def recut_episodes(pts_seconds, labels, episodes, selection=None, *, fade_us=TRAIL_FADE_US,
+                   end_margin_us=END_MARGIN_US):
     """Re-run the admission selector on the same recording with the trail rule added.
 
     Returns (new_episodes, new_selection, summary). The selector, its stride
@@ -75,7 +95,7 @@ def recut_episodes(pts_seconds, labels, episodes, selection=None, *, fade_us=TRA
     validate_labels(labels)
 
     def admit(t_us, labels, a, n):
-        return trail_clear(t_us, labels, a, fade_us)
+        return clip_clear(t_us, labels, a, n, fade_us, end_margin_us)
 
     if selection is not None:
         selection = episode_selection({"episode_selection": selection})
@@ -97,7 +117,44 @@ def recut_episodes(pts_seconds, labels, episodes, selection=None, *, fade_us=TRA
     return new, new_selection, summary
 
 
-def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, frame_transform=DIRECT_FRAME_TRANSFORM, log=print, finish=True):
+def admitted_inputs(folder):
+    """Admission, admitted row, native PTS (seconds) and labels of one capture,
+    read from its admitted-bundle copy and bound to the admission by hashes."""
+    folder = Path(folder)
+    admission = json.loads((folder/"admission.json").read_text())
+    if admission.get("status") != "admitted":
+        raise ValueError("recording is not admitted")
+    manifest = folder/"admitted-bundle"/"bundle.json"
+    rows = json.loads(manifest.read_text())["recordings"]
+    if len(rows) != 1 or rows[0]["id"] != admission["id"] or rows[0]["episodes"] != admission["episodes"]:
+        raise ValueError("admitted bundle does not match admission")
+    row = rows[0]
+    if file_hash(manifest.parent/row["labels"]) != admission["labels_sha256"]:
+        raise ValueError("labels differ from admission")
+    labels = validate_labels(json.loads((manifest.parent/row["labels"]).read_text()))
+    pts = np.load(manifest.parent/row["pts"], allow_pickle=False).tolist()
+    return admission, row, pts, labels
+
+
+def recut_list(folders, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_US, log=print):
+    """Re-cut episode spans for each admitted capture without decoding video."""
+    records = []
+    for folder in folders:
+        folder = Path(folder)
+        admission, row, pts, labels = admitted_inputs(folder)
+        episodes, selection, changes = recut_episodes(pts, labels, admission["episodes"], episode_selection(row),
+                                                      fade_us=fade_us, end_margin_us=end_margin_us)
+        records.append(dict(id=admission["id"], capture=str(folder), split=row.get("split"), park=row.get("park"),
+                            admission_sha256=file_hash(folder/"admission.json"),
+                            labels_sha256=admission["labels_sha256"], video_sha256=admission["video_sha256"],
+                            bundle_digest=admission["bundle_digest"], old_episodes=admission["episodes"],
+                            old_selection=row.get("episode_selection"), episodes=episodes,
+                            episode_selection=selection, changes=changes))
+        log(f"{admission['id']}: {len(admission['episodes'])} -> {len(episodes)} episodes, {changes['kept']} unchanged")
+    return dict(schema=RECUT_SCHEMA, fade_us=fade_us, end_margin_us=end_margin_us, recordings=records)
+
+
+def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_US, frame_transform=DIRECT_FRAME_TRANSFORM, log=print, finish=True):
     """Decode each admitted native movie and write a re-cut training bundle.
 
     ``sources``: list of dicts with ``folder`` (capture folder holding
@@ -135,7 +192,8 @@ def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, frame_transform=DIRECT_FR
         labels = validate_labels(json.loads(labels_bytes))
         pts = json.loads((folder/"native_pts.json").read_text())
         selection = episode_selection(old)
-        episodes, selection, changes = recut_episodes(pts, labels, admission["episodes"], selection, fade_us=fade_us)
+        episodes, selection, changes = recut_episodes(pts, labels, admission["episodes"], selection, fade_us=fade_us,
+                                                      end_margin_us=end_margin_us)
         done = folder.name
         target = staging/name
         if (target/"done.json").exists():
@@ -176,7 +234,7 @@ def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, frame_transform=DIRECT_FR
             row["episode_selection"] = selection
         row.update(packed_intervals=intervals, frame_transform=frame_transform,
                    frames=f"{name}/frames.npy", pts=f"{name}/pts.npy", labels=f"{name}/labels.json",
-                   recut=dict(schema=RECUT_SCHEMA, fade_us=fade_us, admission_sha256=file_hash(folder/"admission.json"),
+                   recut=dict(schema=RECUT_SCHEMA, fade_us=fade_us, end_margin_us=end_margin_us, admission_sha256=file_hash(folder/"admission.json"),
                               admitted_bundle_digest=admission["bundle_digest"], admitted_episodes=admission["episodes"],
                               admitted_selection=old.get("episode_selection")))
         record = dict(id=name, campaign=source.get("campaign"), capture=done,
@@ -195,7 +253,7 @@ def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, frame_transform=DIRECT_FR
     identity, _ = load_bundle(manifest)
     for row in rows:
         (staging/row["id"]/"done.json").unlink()
-    (staging/"recut.json").write_text(json.dumps(dict(schema=RECUT_SCHEMA, fade_us=fade_us, bundle_sha256=identity,
+    (staging/"recut.json").write_text(json.dumps(dict(schema=RECUT_SCHEMA, fade_us=fade_us, end_margin_us=end_margin_us, bundle_sha256=identity,
                                                      recordings=provenance), indent=1))
     staging.rename(out)
     return identity

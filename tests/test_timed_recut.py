@@ -82,3 +82,43 @@ def test_quota_options_shorten_before_dropping():
     assert all(sum(q.values()) == 3 for q in options[:5])
     assert {120: 3} in options[:5]
     assert all(q.get(600, 0) <= 1 for q in options)
+
+
+def test_start_rule_rejects_contact_active_at_first_frame():
+    t = frames_us(2000)
+    lab = labels([(frame(300), frame(500))], [[0, frame(1900)]])
+    assert not trail_clear(t, lab, 400)          # down < first < up
+    assert trail_clear(t, lab, 300)              # touches down on the first frame: inside the clip
+
+
+def test_end_rule_rejects_cut_contacts_and_late_starts():
+    from trueskate_ai.idm.timed_recut import END_MARGIN_US, clip_clear, end_clear
+    t = frames_us(2000)
+    m = int(np.ceil(END_MARGIN_US/1e6*FPS))
+    lab = labels([(frame(300), frame(400))], [[0, frame(1900)]])
+    assert not end_clear(t, lab, 100, 250)       # active at the last frame (last 349)
+    assert not end_clear(t, lab, 100, 201)       # touches down on the last frame
+    assert not end_clear(t, lab, 100, 300)       # lifts after the last frame
+    assert not end_clear(t, lab, 100, 300+m)     # lifts inside the end margin
+    assert end_clear(t, lab, 100, 301+m)         # finished and drawn before the end
+    assert end_clear(t, lab, 100, 200)           # ends before it touches down
+    spin = labels([(frame(300), frame(400))], [[0, frame(1900)]])
+    spin["contacts"][0]["track"] = 2             # spin holds are contacts too
+    assert not end_clear(t, spin, 100, 250)
+    assert clip_clear(t, lab, 30, 120) and not clip_clear(t, lab, 250, 120)
+
+
+def test_recut_applies_end_rule():
+    from trueskate_ai.idm.timed_recut import end_clear
+    t = np.arange(3000)/FPS
+    tu = frames_us(len(t))
+    contacts = [(frame(s), frame(s+20)) for s in range(60, 2900, 90)]
+    lab = labels(contacts, [[frame(20), frame(2999)]])
+    old = select_episodes(t, lab, {300: 1, 120: 2})
+    new, _, _ = recut_episodes(t, lab, old)
+    assert new and all(trail_clear(tu, lab, a) and end_clear(tu, lab, a, n) for a, n in new)
+    sel = dict(profile=OVERLAP_PROFILE, stride_frames=60)
+    old = select_overlapping_episodes(t, lab, sel, 8)
+    new, selection, _ = recut_episodes(t, lab, old, sel)
+    assert new and all(trail_clear(tu, lab, a) and end_clear(tu, lab, a, n) for a, n in new)
+    validate_episode_spans(dict(episodes=new, episode_selection=selection), len(t))
