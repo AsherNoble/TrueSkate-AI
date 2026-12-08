@@ -270,6 +270,9 @@ def progress_signature(snapshot):
             frozenset(snapshot['native_pending']),frozenset(snapshot['ready']),snapshot['clips'],frozenset(snapshot['faults']))
 
 
+RETRY_GRACE_S=150  # campaign starts no take with <65 s left: retries end 85 s after the cutoff
+
+
 def supervise(args):
     from supervise_recursive_bulk import campaign_progress
     root,manifest,control=args.out.resolve(),args.manifest.resolve(),args.state_dir.resolve()
@@ -309,6 +312,15 @@ def supervise(args):
     native_config=native_options(forward) if native else None
     drain_seconds=getattr(args,'native_drain_seconds',120) if split else 0
     if split:config.update(proof_backlog=backlog,label_worker_control=str(label_control),label_worker_token=label_token,native_drain_seconds=drain_seconds)
+    # Optional earlier cutoff for launching new physical takes. The deadline
+    # still bounds admission and the native drain, so the last take and its
+    # exact native cleanup fit inside one tunnel lifetime. A clean-fault
+    # retry inside the last callback may start up to RETRY_GRACE_S later.
+    cutoff_minutes=getattr(args,'physical_cutoff_minutes',None)
+    if cutoff_minutes is not None:
+        if not split or not 0<cutoff_minutes<args.minutes:
+            raise ValueError('physical cutoff needs the split native drain and must precede the deadline')
+        config['physical_cutoff_minutes']=cutoff_minutes
     if native:config['defer_native_export']=True
     if worker_pack:
         config['worker_pack']=True
@@ -331,6 +343,7 @@ def supervise(args):
     if state['status']!='running':return state
     save(state_path,state)
     deadline=state['deadline_epoch_s']
+    cutoff=deadline-(args.minutes-cutoff_minutes)*60 if cutoff_minutes is not None else None
     def stop(reason,blocked=False):
         state.update(status='blocked' if blocked else 'stopped',reason=reason);save(state_path,state);return state
     if (control/'STOP').exists():return stop('existing worker stop marker')
@@ -389,6 +402,7 @@ def supervise(args):
                     state.update(status='complete',clips=exact['clips']);save(state_path,state);return state
                 if len(state['invocations'])>=args.max_invocations:return stop('bounded callback cap',blocked=True)
                 remaining=args.max_new_captures-state['attempts']
+                if cutoff is not None and time.time()>=cutoff:remaining=0
                 if split and remaining<=0:
                     # Tunnel/physical attempt batch ends as soon as exact
                     # native attachments are drained. Do not hold the phone
@@ -411,6 +425,8 @@ def supervise(args):
                 if not first and not advanced and not before['head_ready'] and not before['pending']:
                     return stop('no actual capture or admission progress',blocked=True)
                 minutes=min(480.,(deadline-time.time())/60)
+                if cutoff is not None and remaining>0:
+                    minutes=min(minutes,(cutoff+RETRY_GRACE_S-time.time())/60)
                 if minutes<=0:return stop('deadline')
                 command=[sys.executable,str(HERE/'run_timed_pico_campaign.py'),'--manifest',str(manifest),
                     '--out',str(root),'--pending-exports',str(backlog),'--max-captures','1','--minutes',str(minutes),*forward]
@@ -470,6 +486,7 @@ def main():
     p.add_argument('--proof-backlog',type=int,choices=range(2,25),default=2,help='bounded native-finalized proof reservation backlog')
     p.add_argument('--label-worker-control',type=Path,help='persistent label worker control, independent of RSD batch')
     p.add_argument('--label-worker-token',help='exact persistent label worker token')
+    p.add_argument('--physical-cutoff-minutes',type=float,help='no new physical take starts after this many minutes; drain and admission keep --minutes')
     p.add_argument('--native-drain-seconds',type=int,choices=range(30,181),default=120,help='bounded exact native cleanup after physical deadline')
     p.add_argument('--worker-pack',action='store_true',help='single offline worker also performs ordinary exact reserved registration/packing')
     p.add_argument('--worker-threads',type=int,choices=(1,2,3,4),help='explicit bounded background decoder/BLAS/OpenCV threads; physical runner unchanged')
