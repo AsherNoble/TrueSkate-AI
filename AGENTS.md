@@ -158,7 +158,12 @@ scripts need none).
 - XRs normally attach to `training-server`; use
   `tailscale ssh training-server@training-server`. Do not assume local USB.
 - UDIDs come from `.env`. XR1 WDA/Appium: 8100/4723; XR2: 8103/4726.
-- Keep XCTest recordings at one minute: stop returns the full recording as base64.
+- XCTest recordings: one minute by default; two minutes allowed for the
+  continuous 100 s plans (`continuous-100s-stock-v1`); three minutes is
+  experimental (LONG-RECORDING-20261208). Stop returns only the UUID; the movie
+  is pulled, fully decoded, then deleted by its exact UUID. At most two stopped
+  movies may wait on the phone. Longer recordings need their own plan profile:
+  never stretch a one-minute plan.
 - Root `com.trueskate.remotexpc-tunnel` must be running. Otherwise recording
   attachments accumulate and wedge the recorder. Recovery uses the documented
   attachment cleanup tool after confirming the daemon; never hammer recorder start.

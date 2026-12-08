@@ -62,7 +62,7 @@ The kind depends only on the path, never on speed.
 | Term | Meaning |
 |---|---|
 | **request** | One call to WDA that performs gestures: a W3C `perform()` or a `perform_trick_gestures` call. One request per sequential gesture ([hard rule](#one-request-per-gesture-hard-rule)). |
-| **recording** | One XCTest screen recording, one minute long. |
+| **recording** | One XCTest screen recording: one minute long, or two minutes for the continuous 100 s plan profile (three minutes experimental). |
 | **clip** | A window of a recording used for training: 120 frames (2 s at 60 fps) for curved and trick IDM, 32 frames for linear IDM. |
 | **label** | The commanded gestures attached to a clip, in clip time. |
 | **trail** | The line True Skate draws under a moving finger. |
