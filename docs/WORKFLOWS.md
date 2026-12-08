@@ -171,6 +171,32 @@ clock evidence and measured USB labels. If all proposals fail, keep the report
 and improve the teacher or select more originals; do not substitute predictions
 as training labels.
 
+### Two-minute recording rounds (round 3 onwards)
+
+Rounds from round 3 use 100 s continuous plans in two-minute native recordings
+(`continuous-100s-stock-v1`; the 160 s / three-minute profile is experimental).
+Each long plan joins whole sequences from consecutive 52 s originals of one
+split. Every 100 s plan has 24 sequences, half procedural and half
+human-derived; any predicted replays are always kept.
+
+```bash
+python scripts/ops/build_long_recording_plans.py procedural --evidence-root "$evidence" \
+    --roles "$roles" --start-seed "$seed" --counts 240 60 60 --out "$round/plans-2m"
+python scripts/ops/build_long_recording_plans.py convert \
+    --proposals "$v2plans/index.json" --out "$round/human/plans-2m"
+python scripts/ops/build_recursive_round_manifest.py --index "$round/plans-2m/index.json" \
+    --park-inputs "$round/park-inputs.json" --clips-per-cell "$clips" --rows-per-cell "$rows" \
+    --plans-dir "$rig_round/plans-2m" --name "$name" --out "$round/manifest-01.json"
+python scripts/ops/extend_round_manifest.py ...   # human-derived rows, --interleave
+```
+
+The campaign's clip caps are stated per 42 s of recording. A 100 s plan scales
+them: a dense cap of 12 becomes 28 and the overlap cap of 20 becomes 47.
+`run_timed_pico_campaign.py` does this automatically. Do not start a take
+with less than its recording length plus 5 s left. Size wrapper batches with
+`scripts/ops/round_batch_timing.py`: with the 900 s tunnel that is 2 takes per
+batch, and with 1800 s it is 6.
+
 ## Offline verification
 
 ```bash
