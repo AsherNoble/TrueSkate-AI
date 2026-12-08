@@ -1,0 +1,103 @@
+"""2-/3-minute recording rounds: batch timing, duration-scaled clip caps, take margin, long plan joining."""
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts' / 'ops'))
+
+from round_batch_timing import batch_timing, take_seconds, DRAIN_S  # noqa: E402
+import run_timed_pico_campaign as campaign  # noqa: E402
+from trueskate_ai.collection import pico_training_schedule as sched  # noqa: E402
+
+LONG = 'continuous-100s-stock-v1'
+
+
+@pytest.mark.parametrize('tunnel', [900, 1800])
+@pytest.mark.parametrize('minutes', [1, 2, 3])
+def test_batch_fits_tunnel_with_drain(minutes, tunnel):
+    t = batch_timing(minutes, tunnel)
+    assert t['minutes'] * 60 + DRAIN_S <= tunnel
+    # the last allowed take starts by the cutoff and ends (pull included) inside the batch
+    assert t['cutoff_minutes'] * 60 + take_seconds(minutes) <= t['minutes'] * 60 + 1
+    assert t['max_takes'] >= 1
+
+
+def test_two_minute_batches():
+    assert batch_timing(2, 900)['max_takes'] == 2
+    assert batch_timing(2, 1800)['max_takes'] == 6
+    with pytest.raises(ValueError):
+        batch_timing(2, 1200)
+    with pytest.raises(ValueError):
+        batch_timing(2, 900, remaining_seconds=200)
+
+
+def test_caps_scale_with_plan_duration():
+    assert campaign.scaled_cap(12, sched.CONTINUOUS_PROFILE) == 12
+    assert campaign.scaled_cap(12, LONG) == 28
+    assert campaign.scaled_cap(20, LONG) == 47
+    assert campaign.dense_caps(LONG) == {19, 21, 23, 26, 28}
+    assert 28 in campaign.all_dense_caps() and 12 in campaign.all_dense_caps()
+
+
+def _plan(tmp_path, profile):
+    path = tmp_path / f'{profile}.json'
+    path.write_text(json.dumps({'timing_profile': profile}))
+    return str(path)
+
+
+def test_recording_cap_and_overlap_follow_profile(tmp_path):
+    short, long = (dict(id=p, plan=_plan(tmp_path, p)) for p in (sched.CONTINUOUS_PROFILE, LONG))
+    state = dict(clips_per_recording=4, continuous_clips_per_recording=12)
+    assert campaign.recording_clip_cap(state, short) == 12
+    assert campaign.recording_clip_cap(state, long) == 28
+    state['continuous_overlap_selection'] = dict(strides=[60, 30, 15], cap=20, historical_ids=[])
+    assert campaign.recording_clip_cap(state, short) == 20
+    assert campaign.recording_clip_cap(state, long) == 47
+    assert 47 in campaign.overlap_caps(LONG) and 47 not in campaign.overlap_caps(sched.CONTINUOUS_PROFILE)
+
+
+def test_take_margin_follows_recording_length(tmp_path):
+    campaign._TAKE_MARGIN.clear()
+    assert campaign.take_margin_s(dict(plan=_plan(tmp_path, sched.CONTINUOUS_PROFILE))) == 65
+    assert campaign.take_margin_s(dict(plan=_plan(tmp_path, LONG))) == 125
+    assert campaign.take_margin_s(dict(plan=str(tmp_path / 'missing.json'))) == 65
+
+
+def _original(seed, *, replay=()):
+    """A minimal 52 s 50:50 plan: ten single-gesture sequences, alternating origin."""
+    gestures, sequences = [], []
+    for i in range(10):
+        sid = f'seq-{i:02d}'
+        onset = 7_000 + i * 3_500
+        gestures.append(dict(gesture_id=f'{sid}-00', sequence_id=sid, purpose='training', finger=i % 2,
+                             onset_ms=onset, times_ms=[0., 300.], xs=[.4, .5], ys=[.5, .5]))
+        origin = 'procedural' if i % 2 == 0 else 'human-derived'
+        sequences.append(dict(sequence_id=sid, gesture_ids=[f'{sid}-00'], origin=origin, source_id=f's{i}',
+                              source_class='varied_play', source_outcome='varied', source_gesture_indices=[i]))
+    plan = dict(seed=seed, split='train', duration_ms=sched.DURATION_MS, gestures=gestures, sequences=sequences,
+                requested_mix={'procedural': .5, 'human-derived': .5}, preflight={})
+    if replay:
+        plan['recursive_replay'] = dict(replaced=[dict(sequence_id=s) for s in replay])
+        plan['reviewed_only'] = False
+    return (json.dumps(plan).encode(), plan)
+
+
+def test_long_plan_keeps_every_replay_and_balances_origins(monkeypatch):
+    import build_long_recording_plans as build
+    monkeypatch.setattr(build, 'verify_plan', lambda plan: [])
+    originals = [_original(1), _original(2), _original(3, replay=('seq-07', 'seq-09'))]
+    plan = build.long_plan(originals, LONG)
+    origins = [s['origin'] for s in plan['sequences']]
+    assert len(origins) == 24 and origins.count('procedural') == 12
+    kept = {(s['long_source']['seed'], s['long_source']['sequence_id']) for s in plan['sequences']}
+    assert {(3, 'seq-07'), (3, 'seq-09')} <= kept
+    assert len(plan['recursive_replay']['replaced']) == 2 and plan['reviewed_only'] is False
+    onsets = [g['onset_ms'] for g in plan['gestures']]
+    assert onsets == sorted(onsets) and 700 < onsets[0] and max(onsets) < 99_300
+    assert plan['duration_ms'] == 100_000 and plan['recording_seconds'] == 120
+    with pytest.raises(ValueError, match='one split'):
+        other = _original(4)
+        other[1]['split'] = 'validation'
+        build.long_plan(originals[:2] + [other], LONG)
