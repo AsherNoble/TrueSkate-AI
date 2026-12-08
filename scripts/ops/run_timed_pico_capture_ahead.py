@@ -338,6 +338,9 @@ def supervise(args):
     if handoff:
         if cutoff_minutes is None:raise ValueError('native handoff needs the split native drain and a physical cutoff')
         config['native_handoff']=True
+    if getattr(args,'native_capacity_wait',False):
+        if cutoff_minutes is None or not native:raise ValueError('native capacity wait needs deferred native export and a physical cutoff')
+        config['native_capacity_wait']=True
     handed_off=[]
     if native:config['defer_native_export']=True
     if worker_pack:
@@ -455,6 +458,10 @@ def supervise(args):
                 if native:command.append('--defer-native-export')
                 if worker_pack:command.append('--pending-worker-pack')
                 if remaining<=0:command.append('--admission-only')
+                elif native and cutoff is not None and getattr(args,'native_capacity_wait',False):
+                    # Admit the ready head, then wait (until the physical cutoff)
+                    # for native capacity and take in the same callback.
+                    command.extend(('--native-capacity-wait-until',str(cutoff)))
                 serial=len(state['invocations'])+1
                 worker_busy=bool(load(control/'worker-status.json').get('active_id') or
                                  (split and attached_label_worker(label_control,label_token,identity,backlog).get('active_id')) or
@@ -517,6 +524,7 @@ def main():
     p.add_argument('--physical-cutoff-minutes',type=float,help='no new physical take starts after this many minutes; drain and admission keep --minutes')
     p.add_argument('--native-drain-seconds',type=int,choices=range(30,181),default=120,help='bounded exact native cleanup after physical deadline')
     p.add_argument('--native-handoff',action='store_true',help='after the cutoff, end the batch once every stopped native movie is saved; the next batch decodes and cleans it up')
+    p.add_argument('--native-capacity-wait',action='store_true',help='with a physical cutoff, a callback that finds two stopped movies waits for native capacity instead of returning empty')
     p.add_argument('--worker-pack',action='store_true',help='single offline worker also performs ordinary exact reserved registration/packing')
     p.add_argument('--worker-threads',type=int,choices=(1,2,3,4),help='explicit bounded background decoder/BLAS/OpenCV threads; physical runner unchanged')
     p.add_argument('--offline-worker',action='store_true',help=argparse.SUPPRESS)

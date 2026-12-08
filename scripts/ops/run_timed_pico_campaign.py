@@ -956,10 +956,26 @@ def run(args):
         if args.rsd: command.extend(('--rsd',*args.rsd))
         if deferred_native:
             if not prior:raise ValueError('deferred native route requires qualified stock cadence')
-            outstanding=[]
-            for saved in [*pending,*unseen.values()]:
-                raw=args.out/saved['id']
-                if physical_completion(raw,allow_deferred=True)=='deferred':outstanding.append(raw)
+            def deferred_raw():
+                found=[]
+                for saved in [*pending,*unseen.values()]:
+                    raw=args.out/saved['id']
+                    if physical_completion(raw,allow_deferred=True)=='deferred':found.append(raw)
+                return found
+            outstanding=deferred_raw()
+            wait_until=getattr(args,'native_capacity_wait_until',None)
+            if len(outstanding)>1 and wait_until is not None:
+                # Two stopped movies await the native worker's decode and exact
+                # cleanup. Wait here (bounded by the batch's physical cutoff)
+                # for one to finish instead of returning an empty callback;
+                # the two-attachment cap itself is unchanged.
+                while (len(outstanding)>1 and time.time()<wait_until and time.monotonic()+65<=deadline
+                       and not (args.out/'PAUSE').exists()):
+                    time.sleep(1.)
+                    if any((raw/'capture.json').is_file() for raw in outstanding):outstanding=deferred_raw()
+                if time.monotonic()+65>deadline or (args.out/'PAUSE').exists():
+                    if defer_exhausted:continue
+                    return
             if len(outstanding)>1:
                 if defer_exhausted:continue
                 return
@@ -1023,6 +1039,7 @@ def main():
     p.add_argument('--plan-preflight-cache',type=Path,help='exact local source preflight memo; actual dispatch still independently checks plan')
     p.add_argument('--defer-native-export',action='store_true',help='bounded external worker owns exact stopped native attachment retrieval and cleanup')
     p.add_argument('--pending-worker-pack',action='store_true',help='wait for exact ordinary registration from the bounded offline worker')
+    p.add_argument('--native-capacity-wait-until',type=float,help='deferred native only: until this epoch, wait for the native worker to free one of two stopped attachments instead of returning')
     p.add_argument('--defer-exhausted-cells',action='store_true',help='continue later cells only when every source in a deficient prior cell is terminal or pending')
     p.add_argument('--pending-cross-cell',action='store_true',help='with two external export reservations, allow one later cell only when earlier residual is fully reserved')
     p.add_argument('--prior-pilot-smoke',type=Path,nargs=2,metavar=('PILOT_MANIFEST','PILOT_ROOT'),
@@ -1086,6 +1103,8 @@ def main():
     if bool(args.replaykit_config) != bool(args.replaykit_qualification) or (args.replaykit_config and
             (args.frame_witnesses or not args.touch_anchors or not args.marker_helper)):
         p.error('ReplayKit requires its config, prior moving diagnostic, --touch-anchors and --marker-helper')
+    if args.native_capacity_wait_until is not None and (not args.defer_native_export or args.admission_only):
+        p.error('native capacity wait applies only to a physical deferred-native callback')
     if args.max_captures<1 or not 0<args.minutes<=480:
         p.error('expected a positive capture cap and at most the project eight-hour window')
     args.out=args.out.resolve()

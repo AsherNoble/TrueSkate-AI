@@ -344,3 +344,40 @@ def test_native_handoff_needs_cutoff(setup):
         '--rig-owner','owner','--attachment-directory','Attachments','--rsd','address','port','--pending-cross-cell']
     with pytest.raises(ValueError,match='native handoff'):
         ahead.supervise(args)
+
+
+def test_native_capacity_wait_passes_the_physical_cutoff_to_take_callbacks(setup,monkeypatch):
+    import collect_timed_pico_capture as collector
+    args,rows,worker=setup
+    args.max_new_captures=3;args.worker_pack=True;args.defer_native_export=True;args.proof_backlog=24
+    args.label_worker_control=args.out.parent/'persistent-label';args.label_worker_control.mkdir()
+    args.label_worker_token='stable-label-token';args.native_drain_seconds=120;args.physical_cutoff_minutes=10
+    args.native_capacity_wait=True
+    save(args.label_worker_control/'worker-status.json',dict(status='running',worker_token=args.label_worker_token,
+         manifest_sha256=file_hash(args.manifest),active_id=None,proof_backlog=24))
+    args.campaign_args=['--','--touch-anchors','--phone-ip','phone','--tunnel-python','python',
+        '--rig-owner','owner','--attachment-directory','Attachments','--rsd','address','port','--pending-cross-cell']
+    monkeypatch.setattr(collector,'validate_raw_acquisition',lambda f:load(f/'raw-acquisition.json'),raising=False)
+    clock=[1000.]
+    monkeypatch.setattr(ahead.time,'time',lambda:clock[0])
+    calls=[]
+    def execute(cmd,**kwargs):
+        calls.append(cmd)
+        folder=args.out/'r0';folder.mkdir();save(folder/'raw-acquisition.json',dict(recording_uuid='r0'))
+        ledger(args,recordings={'r0':'awaiting ordered independent admission'},pending=['r0'])
+        clock[0]+=601
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(ahead.subprocess,'run',execute)
+    monkeypatch.setattr(ahead.time,'sleep',lambda _:save(args.out/'r0'/'capture.json',dict(status='captured')))
+    result=ahead.supervise(args)
+    assert len(calls)==1 and float(calls[0][calls[0].index('--native-capacity-wait-until')+1])==pytest.approx(1600)
+    assert result['config']['native_capacity_wait'] is True
+
+
+def test_native_capacity_wait_needs_cutoff(setup):
+    args,rows,worker=setup
+    args.defer_native_export=True;args.native_capacity_wait=True
+    args.campaign_args=['--','--touch-anchors','--phone-ip','phone','--tunnel-python','python',
+        '--rig-owner','owner','--attachment-directory','Attachments','--rsd','address','port']
+    with pytest.raises(ValueError,match='native capacity wait'):
+        ahead.supervise(args)

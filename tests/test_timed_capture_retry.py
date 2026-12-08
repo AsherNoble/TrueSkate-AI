@@ -557,6 +557,52 @@ def test_deferred_native_reserves_known_raw_and_passes_only_one_previous_attachm
         assert [r['id'] for r in capture.load(out/'campaign.json')['pending_exports']]==['r0','r1','r2']
 
 
+@pytest.mark.parametrize('finalized',[True,False])
+def test_native_capacity_wait_takes_once_a_stopped_movie_is_finalized(tmp_path,monkeypatch,finalized):
+    import qualify_composite_pilot_smoke as composite
+    out=tmp_path/'campaign';out.mkdir();manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=i,clips=3) for i in range(3)]))
+    rows=[dict(id=f'r{i}',park=PARK,skateboard=i,plan='plan.json',park_reference='park.png') for i in range(3)]
+    capture.save(out/'campaign.json',dict(manifest_sha256=capture.file_hash(manifest),recordings={},
+        composite_smoke=dict(clips=0,recordings=[])))
+    monkeypatch.setattr(composite,'validate_composite',lambda *a,**kw:None)
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:Path('qualified'))
+    monkeypatch.setattr(campaign,'capture_plan',lambda *a,**kw:None)
+    monkeypatch.setattr(campaign,'export_pending',lambda *a:None)
+    monkeypatch.setattr(capture,'validate_raw_acquisition',lambda folder:capture.load(folder/'raw-acquisition.json'),raising=False)
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    monkeypatch.setattr(campaign,'register',lambda *a,**kw:pytest.fail('native pending is not an admission'))
+    attempts=[]
+    def execute(cmd,check):
+        folder=Path(cmd[cmd.index('--out')+1]);folder.mkdir()
+        capture.save(folder/'raw-acquisition.json',dict(uuid=folder.name,status='stopped'))
+        attempts.append(cmd)
+    monkeypatch.setattr(campaign.subprocess,'run',execute)
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=1,admission_only=False,
+        pending_exports=24,pending_cross_cell=True,defer_native_export=True,receiver=None,
+        phone_ip='phone',port='serial',tunnel_python='device-python',selector_profile='profile',
+        selector_qualification='report',selector_state='state',rig_owner='owner',rsd=None,touch_anchors=True,
+        frame_witnesses=False,marker_helper='helper',runner=None,cleanup_python=None,attachment_directory='Attachments')
+    campaign.run(args);campaign.run(args)
+    assert len(attempts)==2
+    clock=[1000.];sleeps=[]
+    monkeypatch.setattr(campaign.time,'time',lambda:clock[0])
+    def sleep(_):
+        sleeps.append(1);clock[0]+=1
+        if finalized and len(sleeps)==3:capture.save(out/'r0'/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(campaign.time,'sleep',sleep)
+    args.native_capacity_wait_until=1010.
+    campaign.run(args)
+    if finalized:
+        # One callback: waited for the native worker, then took the next row.
+        assert len(sleeps)==3 and len(attempts)==3
+        assert Path(attempts[-1][attempts[-1].index('--previous-raw-acquisition')+1])==out/'r1'
+    else:
+        # Bounded by the physical cutoff; still never a third stopped attachment.
+        assert len(sleeps)==10 and len(attempts)==2 and not (out/'r2').exists()
+
+
 def test_exhausted_cell_continues_later_and_fresh_spare_can_fill_earlier(tmp_path,monkeypatch):
     import qualify_composite_pilot_smoke as composite
     out=tmp_path/'campaign';out.mkdir();manifest=tmp_path/'manifest.json'
