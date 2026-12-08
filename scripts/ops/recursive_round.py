@@ -25,6 +25,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import sys
 
 from collect_timed_pico_capture import file_hash, load, save, verify_plan
 from trueskate_ai.control import pico_timed_path as timed
@@ -114,10 +115,15 @@ def validate_binding(manifest, root, state):
         raise ValueError('missing round epoch binding')
     if state['manifest_sha256'] != file_hash(manifest):
         raise ValueError('round ledger does not bind this manifest')
-    current = make_binding(manifest, proof['summary'], deep=False)
-    if current != proof:
-        raise ValueError('round epoch qualification, receiver or smoke evidence changed')
-    return proof
+    def check():
+        current = make_binding(manifest, proof['summary'], deep=False)
+        if current != proof:
+            raise ValueError('round epoch qualification, receiver or smoke evidence changed')
+        return proof
+    import collect_timed_pico_capture, physical_profile_epoch, prior_pilot_smoke, round_binding_memo, run_timed_pico_campaign
+    code = [Path(m.__file__).resolve() for m in (sys.modules[__name__], collect_timed_pico_capture, physical_profile_epoch,
+                                                 prior_pilot_smoke, round_binding_memo, run_timed_pico_campaign)]
+    return round_binding_memo.memoized(manifest, proof, check, code)
 
 
 def bind(manifest, root, summary, *, retry_clean_faults):

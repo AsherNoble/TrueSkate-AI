@@ -12,6 +12,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -23,6 +24,7 @@ from build_recursive_pico_campaign import targets
 
 HERE=Path(__file__).resolve().parent
 SCHEMA='timed-pico-capture-ahead-v1'
+HANDOFF='physical attempt cap; native transfers saved; decode and exact cleanup handed to the next batch'
 FINAL={'admitted','withheld independent timing evidence','no admitted episodes','incomplete smoke; quality evidence only'}
 CONTROLLED={'--manifest','--out','--receiver','--minutes','--max-captures','--pending-exports','--admission-only','--pending-worker-pack','--defer-native-export'}
 
@@ -270,6 +272,17 @@ def progress_signature(snapshot):
             frozenset(snapshot['native_pending']),frozenset(snapshot['ready']),snapshot['clips'],frozenset(snapshot['faults']))
 
 
+def native_transferred(folder):
+    """The exact stopped UUID's movie is saved locally and bound by export.json,
+    and its exact phone cleanup has not begun. Decode and the unchanged
+    decode-before-delete cleanup then need no more of this RSD tunnel's time:
+    the next batch's native worker resumes them (finalize skips the pull)."""
+    proof,movie,raw=folder/'export.json',folder/'native.mp4',folder/'raw-acquisition.json'
+    if not (proof.is_file() and movie.is_file() and raw.is_file()) or (folder/'cleanup-intent.json').exists():return False
+    saved=load(proof)
+    return saved.get('uuid')==load(raw).get('recording_uuid') and movie.stat().st_size==saved.get('bytes')
+
+
 RETRY_GRACE_S=150  # campaign starts no take with <65 s left: retries end 85 s after the cutoff
 
 
@@ -321,6 +334,11 @@ def supervise(args):
         if not split or not 0<cutoff_minutes<args.minutes:
             raise ValueError('physical cutoff needs the split native drain and must precede the deadline')
         config['physical_cutoff_minutes']=cutoff_minutes
+    handoff=bool(getattr(args,'native_handoff',False))
+    if handoff:
+        if cutoff_minutes is None:raise ValueError('native handoff needs the split native drain and a physical cutoff')
+        config['native_handoff']=True
+    handed_off=[]
     if native:config['defer_native_export']=True
     if worker_pack:
         config['worker_pack']=True
@@ -389,6 +407,8 @@ def supervise(args):
                             worker_alive(worker,control)
                             now=snapshot(manifest,root,rows,require_pack=worker_pack,allow_deferred=native,max_pending=backlog,per_cell_order=per_cell_order)
                             if not now['native_pending']:return stop('physical deadline; native attachments drained')
+                            if handoff and all(native_transferred(root/rid) for rid in now['native_pending']):
+                                handed_off.append(True);return stop(HANDOFF)
                             if (root/'PAUSE').exists():return stop('operator pause during native drain')
                             time.sleep(1.)
                         return stop('physical deadline; known native attachments still deferred',blocked=True)
@@ -408,6 +428,8 @@ def supervise(args):
                     # native attachments are drained. Do not hold the phone
                     # or kill the independent label worker at a proof backlog.
                     if not before['native_pending']:return stop('physical attempt cap; native attachments drained')
+                    if handoff and all(native_transferred(root/rid) for rid in before['native_pending']):
+                        handed_off.append(True);return stop(HANDOFF)
                     time.sleep(1.);continue
                 # One additional capture may start while first export runs,
                 # but only after real preceding progress and below two reservations.
@@ -464,6 +486,12 @@ def supervise(args):
             stop(str(exc),blocked=True);raise
         finally:
             (control/'STOP').touch()
+            if handed_off and getattr(worker,'pid',None):
+                # Handoff: the native-only worker is mid-decode of a saved
+                # movie. End its whole session (and ffprobe) now; the next
+                # batch's worker re-decodes it and owns the exact cleanup.
+                try:os.killpg(worker.pid,signal.SIGTERM)
+                except ProcessLookupError:pass
             try:worker.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 # This is the offline CPU worker only, never the recorder or
@@ -488,6 +516,7 @@ def main():
     p.add_argument('--label-worker-token',help='exact persistent label worker token')
     p.add_argument('--physical-cutoff-minutes',type=float,help='no new physical take starts after this many minutes; drain and admission keep --minutes')
     p.add_argument('--native-drain-seconds',type=int,choices=range(30,181),default=120,help='bounded exact native cleanup after physical deadline')
+    p.add_argument('--native-handoff',action='store_true',help='after the cutoff, end the batch once every stopped native movie is saved; the next batch decodes and cleans it up')
     p.add_argument('--worker-pack',action='store_true',help='single offline worker also performs ordinary exact reserved registration/packing')
     p.add_argument('--worker-threads',type=int,choices=(1,2,3,4),help='explicit bounded background decoder/BLAS/OpenCV threads; physical runner unchanged')
     p.add_argument('--offline-worker',action='store_true',help=argparse.SUPPRESS)
