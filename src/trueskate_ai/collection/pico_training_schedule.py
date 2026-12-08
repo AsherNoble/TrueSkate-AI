@@ -22,6 +22,26 @@ CONTINUOUS_PROFILE = 'compact-42s-continuous-stock-v1'
 CONTINUOUS_INTERVALS = ((700,41_300),)
 COMPACT_PROFILES = {COMPACT_PROFILE: COMPACT_INTERVALS, ASYMMETRIC_PROFILE: ASYMMETRIC_INTERVALS,
                     CONTINUOUS_PROFILE: CONTINUOUS_INTERVALS}
+# Longer continuous stock plans for 2- and 3-minute native recordings (explore
+# smoke 2026-12-08). profile -> (duration_ms, intervals, recording_s, sequences).
+# Same sequence density as the 42 s plan (10 sequences per 40.6 s), 50:50 mix.
+LONG_CONTINUOUS_PROFILES = {
+    'continuous-100s-stock-v1': (100_000, ((700, 99_300),), 120, 24),
+    'continuous-160s-stock-v1': (160_000, ((700, 159_300),), 180, 40),
+}
+CONTINUOUS_PROFILES = {CONTINUOUS_PROFILE, *LONG_CONTINUOUS_PROFILES}
+RECORDING_SECONDS = 60
+
+
+def profile_duration_ms(profile):
+    if profile in LONG_CONTINUOUS_PROFILES:
+        return LONG_CONTINUOUS_PROFILES[profile][0]
+    return COMPACT_DURATION_MS if profile in COMPACT_PROFILES else DURATION_MS
+
+
+def recording_seconds(profile):
+    """Native recorder length the plan was sized for (one minute unless a long profile)."""
+    return LONG_CONTINUOUS_PROFILES[profile][2] if profile in LONG_CONTINUOUS_PROFILES else RECORDING_SECONDS
 
 # All start differences across concurrently active contacts exceed the XR 120 ms stagger.
 CONTACT_MIX = {'single': 0.40, 'dual': 0.30, 'finger-spin': 0.15, 'dual-spin': 0.15}
@@ -244,6 +264,11 @@ def _human_sequence(rng, parent, variation, *, budget_ms=5000):
 
 
 def training_intervals(duration_ms, timing_profile=None):
+    if timing_profile in LONG_CONTINUOUS_PROFILES:
+        expected, intervals, _, _ = LONG_CONTINUOUS_PROFILES[timing_profile]
+        if duration_ms != expected:
+            raise ValueError('unsupported training schedule duration')
+        return intervals
     if duration_ms == DURATION_MS and timing_profile is None:
         return TRAINING_INTERVALS
     if duration_ms == COMPACT_DURATION_MS and (timing_profile is None or timing_profile in COMPACT_PROFILES):
@@ -256,7 +281,7 @@ def calibration(duration_ms=DURATION_MS, timing_profile=None):
     # board/phone exchanges and actual native/display evidence, not these old
     # in-game straight sweeps. Only the explicit continuous profile omits them.
     intervals=training_intervals(duration_ms,timing_profile)
-    if timing_profile==CONTINUOUS_PROFILE:
+    if timing_profile in CONTINUOUS_PROFILES:
         return []
     # Keep the original 350 and 450 ms clearances after the two training blocks.
     first, second = intervals

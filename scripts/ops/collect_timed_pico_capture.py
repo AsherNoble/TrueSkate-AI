@@ -55,7 +55,7 @@ def file_hash(path):
 def capture_plan(path, *, cadence=False):
     plan=load(path)
     verify_plan(plan)
-    if plan.get('timing_profile')==sched.CONTINUOUS_PROFILE and not cadence:
+    if plan.get('timing_profile') in sched.CONTINUOUS_PROFILES and not cadence:
         raise ValueError('continuous stock plan requires independent display cadence and same-run touch anchors')
     if cadence and plan['duration_ms']==sched.DURATION_MS:
         from compact_timed_pico_plan import compact_plan
@@ -77,8 +77,9 @@ def verify_plan(plan):
     step = sched.timed.physical_step(plan, require_version=True)
     sched.timed.verify_retimed_source(plan)
     profile = plan.get('timing_profile')
-    duration_ms = sched.COMPACT_DURATION_MS if profile in sched.COMPACT_PROFILES else sched.DURATION_MS
-    if (profile not in (None, *sched.COMPACT_PROFILES) or plan.get('schema') != sched.SCHEMA
+    duration_ms = sched.profile_duration_ms(profile)
+    long_profile = sched.LONG_CONTINUOUS_PROFILES.get(profile)
+    if (profile not in (None, *sched.COMPACT_PROFILES, *sched.LONG_CONTINUOUS_PROFILES) or plan.get('schema') != sched.SCHEMA
             or plan.get('board_phase_us') != sched.BOARD_PHASE_US
             or plan.get('duration_ms') != duration_ms or plan['split'] not in ('train','validation','test')):
         raise ValueError('unsupported timed native capture manifest')
@@ -87,16 +88,17 @@ def verify_plan(plan):
         raise ValueError('missing or duplicate gesture identities')
     mix = plan.get('requested_mix')
     allowed = ({'procedural':.8,'human-derived':.2}, {'procedural':.5,'human-derived':.5})
-    if mix not in allowed or (profile in sched.COMPACT_PROFILES and mix != allowed[1]):
+    if mix not in allowed or ((profile in sched.COMPACT_PROFILES or long_profile) and mix != allowed[1]):
         raise ValueError('unsupported requested sequence mix')
-    expected_counts = {origin:round(weight*10) for origin,weight in mix.items()}
+    sequence_count = long_profile[3] if long_profile else 10
+    expected_counts = {origin:round(weight*sequence_count) for origin,weight in mix.items()}
     if (min(g['onset_ms'] for g in paths) < 0 or max(map(sched.end_ms, paths)) > plan['duration_ms']
             or Counter(s['origin'] for s in plan['sequences']) != expected_counts):
         raise ValueError('plan duration or sequence mix invalid')
     clock = sorted((g for g in paths if g['purpose'] != 'training'), key=lambda g:g['onset_ms'])
     if clock != sched.calibration(duration_ms,profile):
         raise ValueError('wrong sweep identities or holdouts')
-    if profile==sched.CONTINUOUS_PROFILE and any(plan.get('preflight',{}).get(k)!=0 for k in ('calibration_fit_gestures','calibration_check_gestures')):
+    if profile in sched.CONTINUOUS_PROFILES and any(plan.get('preflight',{}).get(k)!=0 for k in ('calibration_fit_gestures','calibration_check_gestures')):
         raise ValueError('continuous stock profile must explicitly declare no in-game calibration sweeps')
     training = {g['gesture_id']:g for g in paths if g['purpose'] == 'training'}
     intervals = tuple(tuple(span) for span in plan.get('scheduled_training_intervals_ms',[]))
@@ -1194,7 +1196,8 @@ def _run_capture(args, rsd, event, resources):
         if marks.foreground()!=GAME:
             marks.activate(GAME)
         display_stack=resources.enter_context(ExitStack())
-        display_process=display_stack.enter_context(stock_capture.observer(args,rsd,event))
+        display_process=display_stack.enter_context(stock_capture.observer(
+            args,rsd,event,seconds=sched.recording_seconds(plan.get('timing_profile'))-1))
         marks.preterminate()
         event('cadence-helper-preterminated')
     recording = None
@@ -1226,7 +1229,10 @@ def _run_capture(args, rsd, event, resources):
                  **({'requested_native_codec':codec} if codec else {})))
             recording = start_recording(phone,60,event,'timed-native',**({'native_codec':codec} if codec else {}))
             save(out/'recording.json',recording)
-        stop_deadline = min(start+58.5, source_limit) if replaykit else start+58.5
+        # The native recorder is stopped 1.5 s before the plan's recording length
+        # (58.5 s for the one-minute default; long continuous profiles: 118.5/178.5 s).
+        native_stop_s = sched.recording_seconds(plan.get('timing_profile'))-1.5
+        stop_deadline = min(start+native_stop_s, source_limit) if replaykit else start+native_stop_s
         # At the first stock run the scene passed 3 s after recorder start and the
         # cutoff interrupted the closing marker. Reserve startup and closing time before arming.
         reserved_seconds = 4.0 if marks else 2.5

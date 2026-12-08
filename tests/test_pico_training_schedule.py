@@ -212,3 +212,16 @@ def test_reviewed_only_missing_varied_test_parent_uses_explicit_routine_fallback
     assert all(g['role'] in ('index','middle') for g in plan['gestures'] if g['role_source'] == 'manual')
     with pytest.raises(ValueError, match='reviewed-only'):
         sched.make_schedule(7, 'test', rows, allow_reviewed_routine_fallback=True)
+
+
+def test_long_continuous_profiles_size_recording_and_omit_sweeps():
+    from trueskate_ai.collection import pico_training_schedule as sched
+    assert sched.recording_seconds(None) == sched.recording_seconds(sched.CONTINUOUS_PROFILE) == 60
+    for profile, (duration, intervals, seconds, _) in sched.LONG_CONTINUOUS_PROFILES.items():
+        assert sched.profile_duration_ms(profile) == duration
+        assert sched.training_intervals(duration, profile) == intervals
+        assert sched.calibration(duration, profile) == []
+        # Gameplay fits the native stop (seconds - 1.5) after ~10 s setup and the 4 s reserve.
+        assert duration / 1000 <= seconds - 1.5 - 10 - 4
+        with pytest.raises(ValueError):
+            sched.training_intervals(sched.COMPACT_DURATION_MS, profile)
