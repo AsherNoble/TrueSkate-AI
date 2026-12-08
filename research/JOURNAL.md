@@ -11,6 +11,12 @@ them. Link a record only when one exists. Current state lives in
 - **Result** trails fade 150–263 ms after lift (one faint 359 ms; ~990 ms readings were warm scenery, checked by eye). 300/599 admitted clips opened inside a fade: 111 right after a labelled lift (median ~13 ms), 209 at an interval head after an unlabelled contact, the case behind audit clips 39 and 45 (20 both). Re-cut: 563 clips (155 unchanged, 408 new spans; 120/300/600 = 326/203/34); 300 ms would give 580.
 - **Decision** train on the re-cut bundle (evidence `IDM-RECUT-20261207/dataset`); unlabelled earlier gestures cannot be pulled into a clip, so those clips start after the fade instead.
 
+## 2026-12-07 — Jittered spin presses: 50/50 activated spin on XR2 (SPIN-JITTER-20261207)
+
+- **Ran** spin press point now seeded-uniform in the spin hitbox inset 16 pt (HID x 387–1445, y 3764–4471; host, label and firmware guards); 50 solo 0.8 s presses at 50 points, three native XR2 takes in SLS 2013 on a temporary firmware build, stock image restored and verified.
+- **Result** every USB report carried its planned point, all takes passed receipt checks, and each press was followed by a ~1 s camera view change. The operator marked all 50 OK (spin activated).
+- **Decision** keep the 16 pt inset region; jitter on for new plans. Install the relaxed-guard firmware build before the next collection (current collection images keep the exact centre guard).
+
 ## 2026-12-06 — "Model 1" and "Model 2" renamed to the IDM and the policy
 
 - **Ran** renamed the packages, scripts, tests and current docs: `trueskate_ai.idm`, `trueskate_ai.policy`, `scripts/idm`, `scripts/policy`.

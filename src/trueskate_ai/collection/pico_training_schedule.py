@@ -6,7 +6,8 @@ import random
 from trueskate_ai.collection.pico_gestures import FAMILIES, sample_gesture
 from trueskate_ai.control import pico_timed_path as timed
 from trueskate_ai.control.live_touch import SPIN_POINT
-from trueskate_ai.data.control_hitboxes import segment_is_safe
+from trueskate_ai.data.control_hitboxes import (SPIN_TAP_JITTER_VERSION, SPIN_TAP_REGION_HID,
+                                                 CONTROL_SAFETY_MARGIN_POINTS, segment_is_safe, spin_tap_point)
 
 SCHEMA = 'pico-training-schedule-v2'
 BOARD_PHASE_US = 942
@@ -329,8 +330,27 @@ def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections, contac
     raise ValueError(f'unable to construct {kind}/{config} after preflight: {dict(rejections)}')
 
 
+def jitter_spin_taps(gestures, rng):
+    """Move every spin press to its own uniform point inside the inset spin hitbox.
+
+    Returns new gesture dicts; the press stays stationary for its whole hold.
+    """
+    result = []
+    for g in gestures:
+        if g['finger'] == 2:
+            x, y = spin_tap_point(rng)
+            g = dict(g, xs=[x]*len(g['xs']), ys=[y]*len(g['ys']))
+        result.append(g)
+    return result
+
+
+def spin_tap_metadata(seed_key):
+    return dict(version=SPIN_TAP_JITTER_VERSION, rng_key=seed_key, region_hid=list(SPIN_TAP_REGION_HID),
+                inset_points=CONTROL_SAFETY_MARGIN_POINTS)
+
+
 def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False, contact_profile='all',
-                  allow_reviewed_routine_fallback=False):
+                  allow_reviewed_routine_fallback=False, spin_jitter=False):
     if split not in ('train','validation','test') or any(p['split'] != split for p in parents):
         raise ValueError('parent split mismatch')
     if human_percent not in (20, 50):
@@ -392,6 +412,11 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
             sequences.append(dict(metadata, sequence_id=sid, gesture_ids=ids))
             onset += width+margin
     traces.sort(key=lambda g:(g['onset_ms'],g['finger']))
+    spin_key = None
+    if spin_jitter:
+        # A separate stream: the board geometry matches the fixed-spin plan of the same seed.
+        spin_key = f'pico-spin-tap-v1/{split}/{seed}'
+        traces = jitter_spin_taps(traces, random.Random(spin_key))
     preflight(traces, DURATION_MS)
     check_contact_profile(traces, contact_profile)
     return dict(schema=SCHEMA, trajectory_version=timed.VERSION, seed=seed, split=split,
@@ -400,6 +425,7 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
         random_family_weights=FAMILIES, random_layout_weights=weights, human_variant_weights=VARIANT_MIX,
         **({'reviewed_only': True} if reviewed_only else {}),
         **({'contact_profile': contact_profile} if contact_profile != 'all' else {}),
+        **({'spin_tap': spin_tap_metadata(spin_key)} if spin_jitter else {}),
         requested_human_slots=outcomes,
         five_seed_human_mix=({'varied':0.,'failed':.20,'nominal-success':.80} if fallback
                              else {'varied':.60,'failed':.20,'nominal-success':.20}),
