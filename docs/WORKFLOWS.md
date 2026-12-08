@@ -173,11 +173,12 @@ as training labels.
 
 ### Two-minute recording rounds (round 3 onwards)
 
-Rounds from round 3 use 100 s continuous plans in two-minute native recordings
-(`continuous-100s-stock-v1`; the 160 s / three-minute profile is experimental).
-Each long plan joins whole sequences from consecutive 52 s originals of one
-split. Every 100 s plan has 24 sequences, half procedural and half
-human-derived; any predicted replays are always kept.
+Rounds from round 3 use 95 s continuous plans in two-minute native recordings
+(`continuous-95s-stock-v1`, the builder default). The 100 s profile left under
+1 s of the 4 s reserve after the campaign's 13–14 s setup. The 160 s /
+three-minute profile is experimental. Each long plan joins whole sequences from
+consecutive 52 s originals of one split. Every 95 s plan has 22 sequences, half
+procedural and half human-derived; any predicted replays are always kept.
 
 ```bash
 python scripts/ops/build_long_recording_plans.py procedural --evidence-root "$evidence" \
@@ -191,7 +192,7 @@ python scripts/ops/extend_round_manifest.py ...   # human-derived rows, --interl
 ```
 
 The campaign's clip caps are stated per 42 s of recording. A 100 s plan scales
-them: a dense cap of 12 becomes 28 and the overlap cap of 20 becomes 47.
+them: for 95 s, a dense cap of 12 becomes 27 and the overlap cap of 20 becomes 45.
 `run_timed_pico_campaign.py` does this automatically. Do not start a take
 with less than its recording length plus 5 s left. Size wrapper batches with
 `scripts/ops/round_batch_timing.py`: with the 900 s tunnel that is 2 takes per

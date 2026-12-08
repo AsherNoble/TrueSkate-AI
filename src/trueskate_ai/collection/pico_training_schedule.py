@@ -25,7 +25,10 @@ COMPACT_PROFILES = {COMPACT_PROFILE: COMPACT_INTERVALS, ASYMMETRIC_PROFILE: ASYM
 # Longer continuous stock plans for 2- and 3-minute native recordings (explore
 # smoke 2026-12-08). profile -> (duration_ms, intervals, recording_s, sequences).
 # Same sequence density as the 42 s plan (10 sequences per 40.6 s), 50:50 mix.
+# The 95 s profile is the two-minute default: in the campaign the in-recording
+# setup took 13.4-14.1 s, which leaves 100 s plans under 1 s of the 4 s reserve.
 LONG_CONTINUOUS_PROFILES = {
+    'continuous-95s-stock-v1': (95_000, ((700, 94_300),), 120, 22),
     'continuous-100s-stock-v1': (100_000, ((700, 99_300),), 120, 24),
     'continuous-160s-stock-v1': (160_000, ((700, 159_300),), 180, 40),
 }

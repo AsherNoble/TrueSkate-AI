@@ -108,3 +108,10 @@ def test_label_worker_reservation_bound_follows_plan(tmp_path):
     assert worker.max_reserved_clips(dict(plan=_plan(tmp_path, sched.CONTINUOUS_PROFILE))) == 20
     assert worker.max_reserved_clips(dict(plan=_plan(tmp_path, LONG))) == 47
     assert worker.max_reserved_clips(dict(plan=str(tmp_path / 'missing.json'))) == 20
+
+
+def test_default_two_minute_profile_leaves_campaign_setup_room():
+    duration, _, seconds, count = sched.LONG_CONTINUOUS_PROFILES['continuous-95s-stock-v1']
+    # stop 1.5 s early, 4 s reserve: campaign setup measured 13.4-14.1 s must fit with margin
+    assert seconds - 1.5 - 4 - duration / 1000 >= 19
+    assert count % 2 == 0 and campaign.scaled_cap(20, 'continuous-95s-stock-v1') == 45
