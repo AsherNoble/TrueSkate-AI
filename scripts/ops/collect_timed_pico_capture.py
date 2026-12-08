@@ -166,7 +166,9 @@ def native_timeline(movie, ffprobe, *, include_codec=False):
 
 def validate_duration(pts, min_seconds):
     duration = pts[-1]-pts[0]
-    if not min_seconds <= duration <= 60 or len(pts) < .95*60*duration:
+    # Upper bound: the longest native recording profile (one minute unless a long profile).
+    longest=max(sched.recording_seconds(p) for p in (None,*sched.LONG_CONTINUOUS_PROFILES))
+    if not min_seconds <= duration <= longest or len(pts) < .95*60*duration:
         raise ValueError(f'native clip duration or frame count failed: {duration:.3f}s/{len(pts)}')
     return dict(frames=len(pts), duration_s=duration, max_frame_gap_s=max(b-a for a,b in zip(pts,pts[1:])))
 
