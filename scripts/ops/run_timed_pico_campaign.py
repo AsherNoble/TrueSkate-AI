@@ -1040,7 +1040,7 @@ def main():
     p.add_argument('--selected-only-pack','--selected-only',dest='selected_only_pack',action='store_true',help='store exact RGB only at admitted native episode indices; retain full original PTS')
     p.add_argument('--repeat-short-windows',action='store_true',
                    help='after exact smoke, permit repeated independently valid 120/300 clips under four-clip cap')
-    p.add_argument('--retry-clean-faults',type=int,choices=(2,3),default=0,
+    p.add_argument('--retry-clean-faults',type=int,choices=(2,3,4),default=0,
                    help='stop after this many consecutive failed acquisitions; retry only with fresh clean recorder/board/scene proof')
     p.add_argument('--fast-admitted-resume',action='store_true',help='previously fully registered local captures only; final corpus still independently verifies')
     p.add_argument('--admission-only',action='store_true',help='offline; never opens a connection')
