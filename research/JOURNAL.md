@@ -8,7 +8,7 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-12-09 — IDM collection round 3 started on two-minute recordings (M1-RECURSIVE-ROUND3-20261209)
 
 - **Ran** (operator: "go 2-min") 120 rows of 95 s plans: 60 procedural (40/10/10) and 60 human-derived (51/9 by source video) from IDM v2 labels of 391 new operator videos (`propose --variation mixed`: 230/230 accepted, 690 replays from 384 videos; 63 long plans). 30 cells × (2 + 2 alternating rows), quota 114 clips per cell (3420 ≈ 2 h). Bound to round-2 qualification-06 (image 07cba6), clean-fault cap 3, 1800 s tunnel (6 takes per batch), round-3 supervisor; round-2 supervisor off.
-- **Result** RESULT_PLACEHOLDER
+- **Result** first 32 min (00:59–01:31 PST): 8 takes; admitted 39, 45, 45 clips (40000, 50000, 50005); 40063 withheld (no independent display phase, known class); 50196 setup timeout before gameplay, recovered clean and withheld. Two wrapper restarts by the coordinator (hardware-fault block, label worker start), then steady at ~1 take per 3.7 min (~16 takes/h, ~25 recorded gameplay min/h). Launch fixes: lease keeps the round-2 owner (firmware.py checks it); own jitter-candidate copy and `round3-` firmware log tag (round-2 log names collided). Nothing was flashed on the failed launches.
 - **Decision** collect to quota under the supervisor; no training until the operator reviews sample clips (worn decks included).
 
 ## 2026-12-09 — Round-3 tooling for two-minute recordings; isolated mini-campaign passed
