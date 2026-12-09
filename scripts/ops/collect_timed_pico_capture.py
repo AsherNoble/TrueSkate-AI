@@ -21,7 +21,7 @@ import uuid
 from bench_pico_disarmed_link import run as check_board
 from collect_pico_gestures import start_recording, verify_gameplay, verify_workshop
 from play_pico_kickflip import run as play
-from record_pico_kickflips import GAME, RUNNER, http
+from record_pico_kickflips import GAME, RUNNER, http, is_reply_timeout, wda_read
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.workshop_bookends import Bookends
@@ -581,11 +581,12 @@ def cadence_dispatch_guard(args,phone,recording,deadline,expired,*,minimum=0.,as
         return remaining
     if assert_selection is not None:
         assert_selection()
-    active=http(phone+'/wda/video',timeout=min(2.,budget()))['value']
+    # Status reads tolerate one late WDA reply inside the same budget; the checks are unchanged.
+    active=wda_read(phone+'/wda/video',budget,request=http)['value']
     if (not active or uuid.UUID(active['uuid'])!=uuid.UUID(recording['uuid'])
             or recording.get('recovered_start')):
         raise RuntimeError('cadence reset lost its owned active recorder')
-    if http(phone+'/wda/activeAppInfo',timeout=min(2.,budget()))['value']['bundleId']!=GAME:
+    if wda_read(phone+'/wda/activeAppInfo',budget,request=http)['value']['bundleId']!=GAME:
         raise RuntimeError('cadence reset lost True Skate foreground')
     return budget()
 
@@ -632,7 +633,25 @@ def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,ev
     remaining=deadline-time.monotonic()
     if expired.is_set() or args.pause_file.exists() or remaining<=1.:
         raise RuntimeError('cadence reset lost native time budget or operator pause')
-    http(base+'/wda/touchAndHold',dict(x=207,y=50,duration=.05),timeout=min(2.,remaining))
+    try:
+        http(base+'/wda/touchAndHold',dict(x=207,y=50,duration=.05),timeout=min(4.,remaining-.5))
+    except Exception as exc:
+        if not is_reply_timeout(exc):
+            raise
+        # The reply was lost; the tap may or may not have run. Never tap again.
+        # Record what the screen shows; the independent scene matcher
+        # (verify_dispatched_scene) still decides before any motion.
+        after=args.out/'cadence-reset-after.png'
+        lost=dict(recording_uuid=recording['uuid'])
+        try:
+            after.write_bytes(base64.b64decode(wda_read(phone+'/screenshot',lambda:guard(.5),cap=2.,request=http)['value'],validate=True))
+            lost['screenshot_sha256']=file_hash(after)
+        except Exception as shot_exc:
+            if not is_reply_timeout(shot_exc):
+                raise
+        guard()
+        event('cadence-reset-reply-lost',**lost)
+        return
     guard()
     event('cadence-reset-acknowledged',recording_uuid=recording['uuid'])
 
@@ -857,7 +876,7 @@ def raw_acquisition_members(folder):
            'clock-postflight.json','clock-postflight.bin','phone-clock.jsonl','phone.jsonl',
            'marker-bookends.json','marker-intent.json','touch-anchors.json','events.jsonl',
            'display-cadence-witness.json','anchors-before-plan.json','anchors-after-plan.json'}
-    for optional in ('source-plan.json','cadence-reset-intent.json','cadence-reset-before.png',
+    for optional in ('source-plan.json','cadence-reset-intent.json','cadence-reset-before.png','cadence-reset-after.png',
                      'clock-menu-preflight.json','clock-menu-preflight.bin'):
         if (folder/optional).is_file():names.add(optional)
     for part in ('anchors-before','anchors-after','switch-instruments','cadence-prelude','scene-selection','capture-control'):

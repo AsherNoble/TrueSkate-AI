@@ -6,7 +6,7 @@ import socket
 import time
 from pathlib import Path
 
-from record_pico_kickflips import GAME, http
+from record_pico_kickflips import GAME, http, is_reply_timeout
 from xr2_touch_timeline.capture_utils import accept_helper_log, is_timeline_helper, wait_for_foreground
 from xr2_touch_timeline.clock_probe import sample
 
@@ -53,7 +53,14 @@ class Bookends:
         self.preterminated = False
 
     def foreground(self):
-        return http(self.phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId']
+        try:
+            return http(self.phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId']
+        except Exception as exc:
+            # A late reply is 'unknown', never the expected app: wait_for_foreground
+            # keeps polling to its own unchanged deadline; other checks still fail.
+            if is_reply_timeout(exc):
+                return None
+            raise
 
     def activate(self, app):
         # Returning from the pre-recording touch anchor can cold-start the
