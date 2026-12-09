@@ -46,6 +46,30 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** new campaign bound to its own image (07cba6, the 5 ms image + spin guard) by `recursive_round.py`: fresh 5 ms receiver, then isolated smokes until admitted clips covered 120/300/600 with a supported jittered spin (19005/06/07/10/11; 19011 gave the 600s). Manifest: 360 continuous spin-jittered procedural plans (12/cell, 33 clips/cell) plus 90 IDM-v1 human-derived replays interleaved by `extend_round_manifest.py --interleave` (+10 clips per plan; 1,890 clips target).
 - **Result** early smokes hit pre-dispatch time-budget faults and one receiver-list setup error; later smokes admitted 4 of 5. Screenshot menu checks are now advisory on recursive parks (recorded, RESET still refuses). The delivered human plans reused procedural template seeds 20100–20199, so they were rebuilt from fresh seeds 30000+.
 - **Decision** collect to quota with the round-1 coordinator/wrapper pattern; no training until the corpus is reviewed (see memory: review and wear first).
+## 2026-12-09 — Timed IDM v2 on both re-cut rounds (IDM-TIMED-V2-20261209)
+
+- **Ran** packed 165 recordings / 2391 clips (train 2017, validation 321, fresh round-2 test 53; round-1 test left out, already scored for v1) and warm-started two Modal L4 runs from v1 (epoch 155) with the contact on/off loss weighted ×3 and ×10, lr 1e-4, early stop after 20 epochs without a better validation event F1. Stopped ×3 at epoch 11 (behind at 10 of 11 epochs). About US$4.3.
+- **Result** ×10 early-stopped at epoch 55; best epoch 35 matched 112 of 186 validation contacts (event F1 0.377; v1 on the same clips 50/186, 0.227). Median onset error 11 ms (v1 15.5); spin 7/14 (v1 3/14); overlapping-finger contacts 19/40 (v1 7/40). Worse: median lift error 175 ms (v1 70), still about 2 predictions per real contact, no finger identity in overlaps. Single test score (4 recordings, 20 contacts): 7 matched, event F1 0.21.
+- **Decision** v2 (`IDM-TIMED-V2-20261209/idm-timed-v2-best.pt`) replaces v1 as the labeller for the round-3 relabel of the operator's footage; next model work targets lift timing and extra predictions. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V2-20261209/INDEX.md)
+
+## 2026-12-09 — IDM clips re-cut so none ends mid-trace (IDM-RECUT-R2-20261209, IDM-RECUT-R1B-20261209)
+
+- **Ran** the round-2 audit (IDM-CLIP-AUDIT-R2-20261208) stopped at 11: 01/03 cut a trace at the end (lifts 4 and 29 ms before the last frame), 05/11 opened 8–16 ms after an unlabelled contact (round 2 was admitted without the trail re-cut). Added to the re-cut: no contact active at the first frame, and every contact touching down by the last frame lifts ≥200 ms before it (spin holds included); re-ran both rounds' selectors offline.
+- **Result** round 2: 1887 → 1861 clips (120/300/600 = 878/778/205), all 112 recordings keep clips; round 1: 599 → 553 (563 with the start rule alone), 4 recordings lose all clips. 0 violations on an independent re-check; the 4 flagged spans are gone.
+- **Decision** build IDM v2 from the `episodes.json` lists (repack frames); operator re-reviews 50 random re-cut round-2 clips (IDM-CLIP-AUDIT-R2B-20261209).
+
+## 2026-12-07 — First timed IDM training on the re-cut clips (IDM-TIMED-V1-20261207)
+
+- **Ran** three 150-epoch Modal L4 runs of the timed IDM on the re-cut bundle (58 recordings; 445/89/29 train/validation/test clips): learning rates 3e-4 and 1e-4 at width 24, and 3e-4 at width 48. The old 1e-3 rate predicted no contacts in 80 epochs on the earlier clips. About US$6.
+- **Result** the best run (1e-4, epoch 123) matched 20 of 76 validation contacts (event F1 0.23). Median onset error was 12.7 ms; none passed the strict 8 ms / 2% check. Single test score: matched 9 of 24 (event F1 0.26), median onset 6.4 ms, 0 strict passes. Validation was still rising at epoch 150.
+- **Resumed** the 1e-4 run to epoch 400: validation peaked at epoch 155 (19 of 76 matched, 87 predicted, event F1 0.233) and then drifted down, so more epochs alone do not help. Epoch 155 is the labeller; the test split was already used for epoch 123 and is not scored again.
+- **Decision** use it as a rough first labeller only. For v2, weight the contact on/off loss more heavily and add data. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V1-20261207/INDEX.md)
+
+## 2026-12-07 — IDM clips re-cut so none opens on an earlier gesture's trail (IDM-RECUT-20261207)
+
+- **Ran** measured the trail fade at the lift point on 12 Inbound recordings (65 clean contacts), then re-ran each admitted recording's own clip selector with two extra rules: no contact lifts in the 400 ms before a clip's first frame, and the first frame is ≥400 ms after the start of its valid label interval (intervals start right after a refused or calibration contact). Frames repacked offline, same `pyav-area-rgb24-128x288-v1` transform.
+- **Result** trails fade 150–263 ms after lift (one faint 359 ms; ~990 ms readings were warm scenery, checked by eye). 300/599 admitted clips opened inside a fade: 111 right after a labelled lift (median ~13 ms), 209 at an interval head after an unlabelled contact, the case behind audit clips 39 and 45 (20 both). Re-cut: 563 clips (155 unchanged, 408 new spans; 120/300/600 = 326/203/34); 300 ms would give 580.
+- **Decision** train on the re-cut bundle (evidence `IDM-RECUT-20261207/dataset`); unlabelled earlier gestures cannot be pulled into a clip, so those clips start after the fade instead.
 
 ## 2026-12-07 — Jittered spin presses: 50/50 activated spin on XR2 (SPIN-JITTER-20261207)
 
@@ -208,15 +232,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** repeated the display-clock qualification on the training Mac, checked the disarmed Pico, then queried the phone and Mac independently after the serial link dropped.
 - **Result** 918 game presentations matched again and the Pico answered eight clock requests. The next checks received zero bytes. macOS recorded 71 timed-out USB control transfers to the Debug Probe while XR2 identified the normal Pico accessory and external power. The smoke stopped before programming or recording.
 - **Decision** keep the phone wiring and reseat the probe at the existing 10-port hub. Verify a new USB connection and advancing Pico time before retrying. Private evidence is in `XR2-INVERSE-CORPUS-20261128/stock-pico-ready-20/physical-preflight-01/`.
-
-## 2026-11-28 — First Pico recording forecast from measured motion and video (XR2-FRAME-GENERATIONS-20261128)
-
-- **Ran** moved seed 44’s actual USB contacts onto the compact schedule and replayed the exporter and episode selector with original frame times, measured receiver motion and run 19’s display error.
-- **Result** at 0.402 ms assumed touch-anchor error, all 26 contacts and all three disjoint window lengths fit at four grid offsets. At 1.00 ms, 22 contacts survived and no set fit. One missing central frame in each training block also broke the 600-frame window.
-- **Decision** keep the 42-second plan. Measure its own touch error and uninterrupted display spans in the physical run. [Forecast](experiments/XR2-FRAME-GENERATIONS-20261128.md#forecast-for-the-first-pico-recording)
-
-## 2026-11-28 — Actual XR2 game timing recovered without a camera (XR2-FRAME-GENERATIONS-20261128)
-
-- **Ran** two single-push rolling re-entries, comparing the original Workshop movie and actual drawable and physical refresh timestamps through each switch.
-- **Result** distinct repeated-display patterns mapped 675 and 918 game presentations one-to-one to native frames. Run 19 held 752 verified consecutive frames within 1.101 ms, covering all three target window sizes.
-- **Decision** run one compact 50:50 Pico plan with the same clock and independent touch anchors. Both timing controls used WDA. [Study](experiments/XR2-FRAME-GENERATIONS-20261128.md)

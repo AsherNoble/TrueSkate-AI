@@ -15,11 +15,14 @@ from collect_timed_pico_capture import verify_plan, file_hash
 from compact_timed_pico_plan import compact_plan
 from plan_timed_teacher_replay import load_sources, replace_sequence
 from trueskate_ai.collection.pico_seed_library import human_catalog
+from trueskate_ai.collection import pico_training_schedule as sched
 
 
 USED_SCHEMA = 'pico-recursive-used-families-v1'
 SOURCE_SCHEMA = 'pico-recursive-human-recordings-v1'
 SPLITS = ('train', 'validation')  # never adapt a checkpoint using its test footage
+# Every replayed excerpt gets a seeded global position/time perturbation (recorded per sequence).
+MIXED_VARIATION = {'mild': .75, 'broad': .25}
 
 
 def read(path):
@@ -207,7 +210,9 @@ def adapt_template(template, sources, seen, *, template_sha256, variation='exact
             attempts+=1
             labels,source,_=sources[source_id]
             try:
-                candidate=replace_sequence(plan,slot,labels,source,lo,hi,variation)
+                chosen=(sched.choose(random.Random(f'teacher-replay-variation/{template["seed"]}/{slot}/{source_id}/{lo}'),
+                                     MIXED_VARIATION) if variation=='mixed' else variation)
+                candidate=replace_sequence(plan,slot,labels,source,lo,hi,chosen)
                 compact_plan(candidate)
             except ValueError as error:
                 rejected[str(error)] += 1
@@ -216,7 +221,7 @@ def adapt_template(template, sources, seen, *, template_sha256, variation='exact
                 continue
             plan=candidate
             seen.add(key)
-            replaced.append(dict(sequence_id=slot,source_id=source_id,interval_us=[lo,hi]))
+            replaced.append(dict(sequence_id=slot,source_id=source_id,interval_us=[lo,hi],variation=chosen))
             break
     if not replaced:
         return None, rejected or Counter({'prediction excerpts exhausted':1})
@@ -229,7 +234,7 @@ def adapt_template(template, sources, seen, *, template_sha256, variation='exact
     return plan, rejected
 
 
-def propose(recordings, export, templates, out, *, replace_count=3, max_attempts=100):
+def propose(recordings, export, templates, out, *, replace_count=3, max_attempts=100, variation='exact'):
     manifest=read(recordings)
     if manifest.get('schema') != SOURCE_SCHEMA:
         raise ValueError('expected additional human recordings manifest')
@@ -262,7 +267,8 @@ def propose(recordings, export, templates, out, *, replace_count=3, max_attempts
                 used_seeds.add(key[1])
                 stats[f'attempted/{split}']+=1
                 plan,rejected=adapt_template(template,sources,seen,template_sha256=file_hash(path),
-                    replace_count=replace_count,max_attempts=max_attempts,prior_bundle=manifest['prior_bundle'])
+                    replace_count=replace_count,max_attempts=max_attempts,prior_bundle=manifest['prior_bundle'],
+                    variation=variation)
                 rejects.update(rejected)
                 if plan is None:
                     stats[f'no_candidate/{split}']+=1
@@ -301,6 +307,8 @@ def main():
         replay.add_argument('--'+name,type=Path,required=True)
     replay.add_argument('--replace-count',type=int,choices=(1,2,3),default=3)
     replay.add_argument('--max-attempts',type=int,default=100)
+    replay.add_argument('--variation',choices=(*sched.VARIANT_MIX,'mixed'),default='exact',
+                        help="perturbation per replayed excerpt; 'mixed' draws mild/broad per slot")
     args=p.parse_args()
     if args.action=='used':
         result=used_families(args.coverage,args.training_bundle)
@@ -317,7 +325,8 @@ def main():
         if args.max_attempts < 1:
             p.error('--max-attempts must be positive')
         print(json.dumps(propose(args.recordings,args.export,args.templates,args.out,
-                                 replace_count=args.replace_count,max_attempts=args.max_attempts)))
+                                 replace_count=args.replace_count,max_attempts=args.max_attempts,
+                                 variation=args.variation)))
 
 
 if __name__=='__main__':

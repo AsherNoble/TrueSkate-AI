@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import tempfile
 from fractions import Fraction
@@ -287,6 +288,58 @@ def compact_bundle(manifest, out):
                 source_bytes=source_bytes, compact_bytes=compact_bytes)
 
 
+def combine_bundles(manifests, out):
+    """Join one-recording admitted bundles into one multi-recording bundle.
+
+    Every source is checked by ``load_bundle`` first. Members are hard-linked
+    (copied across filesystems), so bytes, splits and episodes stay unchanged;
+    each recording keeps the split its admission assigned.
+    """
+    out = Path(out).resolve()
+    if out.exists():
+        raise FileExistsError(out)
+    rows, catalogues = [], set()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as staging:
+        dest = Path(staging)/"bundle"
+        dest.mkdir()
+        for manifest in manifests:
+            manifest = Path(manifest).resolve()
+            root = manifest.parent
+            data = json.loads(manifest.read_text())
+            if (root/"timed-test-exposure.json").exists():
+                raise ValueError(f"source bundle already exposed its test split: {manifest}")
+            load_bundle(manifest)
+            if (root/"skateboards.json").exists():
+                catalogues.add((root/"skateboards.json").read_bytes())
+            for row in data["recordings"]:
+                folder = dest/row["id"]
+                if folder.exists():
+                    raise ValueError(f"duplicate recording {row['id']}")
+                folder.mkdir()
+                moved = dict(row)
+                for key in ("frames", "pts", "labels"):
+                    source = root/row[key]
+                    target = folder/source.name
+                    if target.exists():
+                        raise ValueError("recording members share a file name")
+                    try:
+                        os.link(source, target)
+                    except OSError:
+                        shutil.copyfile(source, target)
+                    moved[key] = f"{row['id']}/{source.name}"
+                rows.append(moved)
+        if len(catalogues) > 1:
+            raise ValueError("source bundles disagree on the skateboard catalogue")
+        if catalogues:
+            (dest/"skateboards.json").write_bytes(catalogues.pop())
+        (dest/"bundle.json").write_text(json.dumps(dict(schema=BUNDLE_SCHEMA, recordings=rows), indent=2))
+        identity, records = load_bundle(dest/"bundle.json")
+        dest.rename(out)
+    return dict(bundle=identity, recordings=len(records),
+                episodes=sum(len(r[0]["episodes"]) for r in records))
+
+
 def _verify_capture(folder):
     import sys
     ops=Path(__file__).resolve().parents[3]/"scripts"/"ops"
@@ -481,8 +534,11 @@ def oracle_episode(t,labels,a,n):
                 all(on<=1 and off<=1 and xy<1e-6 for on,off,xy in errs))
 
 
-def _episode_solver(pts_seconds,labels):
-    """Shared exact oracle cache across alternative finite quota requests."""
+def _episode_solver(pts_seconds,labels,admit=None):
+    """Shared exact oracle cache across alternative finite quota requests.
+
+    admit(t_us,labels,start,length) optionally adds a stricter per-span rule.
+    """
     from functools import lru_cache
     from itertools import permutations
     validate_labels(labels)
@@ -495,7 +551,7 @@ def _episode_solver(pts_seconds,labels):
         for a in range(first,len(t)-n+1):
             key=(a,n)
             if key not in cache:
-                cache[key]=oracle_episode(t,labels,a,n)
+                cache[key]=(admit is None or admit(t,labels,a,n)) and oracle_episode(t,labels,a,n)
             if cache[key]:
                 return a,n
         return None
@@ -542,14 +598,14 @@ def _episode_solver(pts_seconds,labels):
     return select
 
 
-def select_episodes(pts_seconds,labels,quotas):
+def select_episodes(pts_seconds,labels,quotas,*,admit=None):
     """Choose nonoverlapping complete lessons, including repeated clip lengths."""
-    return _episode_solver(pts_seconds,labels)(quotas)
+    return _episode_solver(pts_seconds,labels,admit)(quotas)
 
 
-def select_episode_options(pts_seconds,labels,options):
+def select_episode_options(pts_seconds,labels,options,*,admit=None):
     """First exact feasible quota option, sharing unchanged per-episode checks."""
-    select=_episode_solver(pts_seconds,labels)
+    select=_episode_solver(pts_seconds,labels,admit)
     for quotas in options:
         try:return select(quotas)
         except ValueError as exc:
@@ -557,7 +613,7 @@ def select_episode_options(pts_seconds,labels,options):
     return []
 
 
-def select_overlapping_episodes(pts_seconds,labels,selection,cap):
+def select_overlapping_episodes(pts_seconds,labels,selection,cap,*,admit=None):
     """Unique grid-aligned complete native spans; same existing oracle per span."""
     checked=episode_selection({'episode_selection':selection})
     if type(cap) is not int or cap<=0:raise ValueError('positive explicit overlap quota required')
@@ -574,7 +630,7 @@ def select_overlapping_episodes(pts_seconds,labels,selection,cap):
         # separation. Invalid boundaries advance by one native frame rather
         # than discarding legitimate clips due to arbitrary movie-start phase.
         while a+n<=len(t):
-            if oracle_episode(t,labels,a,n):
+            if (admit is None or admit(t,labels,a,n)) and oracle_episode(t,labels,a,n):
                 starts.append(a);a+=stride
             else:a+=1
         candidates[n]=starts
@@ -595,14 +651,14 @@ def select_overlapping_episodes(pts_seconds,labels,selection,cap):
     return result
 
 
-def choose_overlap_profile(pts_seconds,labels,cap,strides=OVERLAP_STRIDES):
+def choose_overlap_profile(pts_seconds,labels,cap,strides=OVERLAP_STRIDES,*,admit=None):
     """Use widest eligible stride fulfilling quota; otherwise maximize valid yield."""
     if not strides or any(s not in OVERLAP_STRIDES for s in strides) or list(strides)!=sorted(set(strides),reverse=True):
         raise ValueError('invalid descending native overlap stride policy')
     best=([],None)
     for stride in strides:
         selection=dict(profile=OVERLAP_PROFILE,stride_frames=stride)
-        episodes=select_overlapping_episodes(pts_seconds,labels,selection,cap)
+        episodes=select_overlapping_episodes(pts_seconds,labels,selection,cap,admit=admit)
         if len(episodes)>len(best[0]):best=(episodes,selection)
         if len(episodes)==cap:return episodes,selection
     return best
