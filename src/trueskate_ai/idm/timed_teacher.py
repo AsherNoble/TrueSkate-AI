@@ -138,8 +138,18 @@ def loss_function(pred, target, onoff_weight=1.):
     return torch.stack(losses).mean()
 
 
-def decode(pred, query_us):
-    """Recover event times, held positions, and between-query pulses from one sequence."""
+def decode(pred, query_us, path="held", path_step=.01):
+    """Recover event times, held positions, and between-query pulses from one sequence.
+
+    ``path="held"`` reads a board contact's path from the per-bin held-position
+    head, adding a sample at a bin whenever it has moved ``path_step`` from the
+    last sample. Up to v2 the move head never saw a positive target (every
+    measured sample's clock interval spans more than one 2 ms bin, so
+    ``query_targets`` masked it), so ``path="moves"`` yields almost no paths
+    from a trained model; it remains for exact target round trips.
+    """
+    if path not in ("held", "moves"):
+        raise ValueError("unknown path decoding")
     q = np.asarray(query_us, dtype=np.int64)
     contacts = []
     if len(q) < 2:
@@ -166,7 +176,14 @@ def decode(pred, query_us):
                 # USB completion phase can move two consecutive changed positions
                 # into one video-clock bin. Preserve each timestamp independently.
                 moves=[]
-                for i in range(max(0,first-1),min(len(q),stop+1)):
+                if path=="held":
+                    last=np.asarray(xy,float)
+                    for i in range(first,min(len(q),stop)):
+                        t=int(q[i])
+                        if down<t<up and np.linalg.norm(pred["xy"][i,k]-last)>=path_step:
+                            last=np.asarray(pred["xy"][i,k],float)
+                            moves.append((t,last))
+                for i in (range(max(0,first-1),min(len(q),stop+1)) if path=="moves" else ()):
                     for lane in np.flatnonzero(pred["moves"][i,k]>0):
                         t=int(q[i])+min(STEP_US-1,round(float(pred["move_offsets"][i,k,lane])*STEP_US))
                         if down<t<up:

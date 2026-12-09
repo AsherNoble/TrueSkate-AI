@@ -502,7 +502,7 @@ def oracle_episode(t,labels,a,n):
     target=query_targets(labels,q)
     for key in ("level","edges","moves"):
         target[key]=np.where(target[key],12.,-12.)
-    restored=decode(target,q)
+    restored=decode(target,q,path="moves")
     counts,errs,_=score_episode(labels,restored,int(q[0]),int(q[-1])+STEP_US)
     return bool(counts[0] and counts[0]==counts[1]==counts[2] and
                 all(on<=1 and off<=1 and xy<1e-6 for on,off,xy in errs))

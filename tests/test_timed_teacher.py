@@ -29,7 +29,7 @@ def test_oracle_reconstructs_physical_tracks_spin_and_between_frame_pulse():
     p={k:v.copy() for k,v in truth.items() if k not in ("roles","known")}
     for k in ("level","edges","moves"):
         p[k]=np.where(p[k],12.,-12.)
-    events=decode(p,q)
+    events=decode(p,q,path="moves")
     assert [(c["track"],c["down_us"],c["up_us"]) for c in events]==[
         (c["track"],c["down_us"],c["up_us"]) for c in lab["contacts"]]
     counts,errors,_=score_episode(lab,events,0,34000)
@@ -753,3 +753,36 @@ def test_grown_checkpoint_warm_starts_with_its_own_architecture_and_resumes(synt
     assert [row["epoch"] for row in history]==[0,1,2]
     with pytest.raises(ValueError,match="same width"):
         train(manifest,manifest.parent/"v3b",epochs=1,width=4,device="cpu",init=grown)
+
+
+def _held_prediction(lab,q):
+    truth=query_targets(validate_labels(lab),q)
+    p={k:v.copy() for k,v in truth.items() if k not in ("roles","known")}
+    for k in ("level","edges"):
+        p[k]=np.where(p[k],12.,-12.)
+    p["moves"]=np.full_like(p["moves"],-12.)  # a silent move head, as trained up to v2
+    return p
+
+
+def test_held_path_recovers_movement_from_held_position_head():
+    lab=labels();q=np.arange(0,34000,2000)
+    p=_held_prediction(lab,q)
+    moved=next(c for c in decode(p,q) if c["track"]==0)
+    # Each change appears at the first 2 ms query holding it; 8061 and 9972 us
+    # share the bin ending at 10000 us, so only the later position survives.
+    assert np.array([s[1:] for s in moved["samples"]])==pytest.approx(np.array([[.25,.5],[.45,.57],[.27,.52]]))
+    assert [s[0] for s in moved["samples"][1:]]==[10000,14000]
+    assert all(c["samples"]==[[c["down_us"],*c["samples"][0][1:]]] for c in decode(p,q) if c["track"]!=0)
+    assert len(next(c for c in decode(p,q,path="moves") if c["track"]==0)["samples"])==1
+
+
+def test_held_path_ignores_changes_below_step():
+    lab=labels();q=np.arange(0,34000,2000)
+    lab["contacts"][1]["samples"]=lab["contacts"][1]["samples"][:1]
+    lab["contacts"][1]["lift_xy"]=[.25,.5]
+    p=_held_prediction(lab,q)
+    p["xy"][:,0]+=np.linspace(0,.004,len(q))[:,None]  # sub-step drift only
+    still=next(c for c in decode(p,q) if c["track"]==0)
+    assert len(still["samples"])==1
+    with pytest.raises(ValueError):
+        decode(p,q,path="other")
