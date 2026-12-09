@@ -176,3 +176,34 @@ def test_binding_memo_skips_only_unchanged_exact_evidence(round_campaign, tmp_pa
     monkeypatch.setattr(round_binding_memo, 'MAX_AGE_S', -1)
     with pytest.raises(ValueError, match='changed'):
         recursive_round.validate_binding(manifest, root, state)
+
+
+def test_replan_swaps_only_untouched_rows_and_keeps_ledger(round_campaign, tmp_path):
+    import replan_round_rows as replan
+    manifest, root, summary, pool, proof, monkeypatch = round_campaign
+    recursive_round.bind(manifest, root, summary, retry_clean_faults=3)
+    before = load(manifest)
+    first, second = (r['id'] for r in before['recordings'][:2])
+    state = load(root / 'campaign.json')
+    state['recordings'][first] = 'admitted'
+    save(root / 'campaign.json', state)
+    extra = _pool(tmp_path, monkeypatch, (2, 0, 0), 30000)
+    cell = before['quotas'][0]
+    request = tmp_path / 'replan.json'
+    new = [dict(id=r['id'] + '-3m', plan=str(extra / r['plan'])) for r in load(extra / 'index.json')['bulk']['train']]
+    save(request, dict(profile='compact-42s-continuous-stock-v1', note='fixture',
+                       cells=[dict(park=cell['park'], skateboard=cell['skateboard'], recordings=new)]))
+    out = tmp_path / 'manifest-02.json'
+    result = replan.replan(manifest, root, request, out)
+    after = load(out)
+    ids = [r['id'] for r in after['recordings']]
+    old = [r['id'] for r in before['recordings']]
+    assert ids[:3] == [first, new[0]['id'], new[1]['id']] and ids[3:] == old[2:]
+    assert [r['id'] for r in result['retired']] == [second] and after['quotas'] == before['quotas']
+    state = load(root / 'campaign.json')
+    assert state['recordings'] == {first: 'admitted'} and state['manifest_sha256'] == file_hash(out)
+    assert state['manifest_migrations'][-1] == result and (root / result['audit_dir'] / 'manifest-before.json').exists()
+    recursive_round.validate_binding(out, root, state)
+    # every row of the cell is now touched or new; a second re-plan reuses no ID or seed
+    with pytest.raises(ValueError, match='not fresh|already used'):
+        replan.replan(out, root, request, tmp_path / 'manifest-03.json')
