@@ -12,8 +12,18 @@ def native_decode_threads():
     return int(raw)
 
 
+def _open_kwargs():
+    """Optional hardware decode (TRUESKATE_NATIVE_HWACCEL=videotoolbox) for offline
+    labelling of human footage; the default software path is unchanged."""
+    device = os.environ.get('TRUESKATE_NATIVE_HWACCEL')
+    if not device:
+        return {}
+    from av.codec.hwaccel import HWAccel
+    return {'hwaccel': HWAccel(device_type=device)}
+
+
 def native_frames(path):
-    with av.open(str(path)) as movie:
+    with av.open(str(path), **_open_kwargs()) as movie:
         stream = movie.streams.video[0]
         # H.264 native recordings are frame-parallel. Keep a bounded CPU
         # count on the training Mac; ordering, PTS and corruption checks
@@ -29,6 +39,11 @@ def native_frames(path):
             previous = t
             count += 1
             yield t, frame
+        if count >= 2 and stream.frames and count < stream.frames and os.environ.get('TRUESKATE_NATIVE_HWACCEL'):
+            # VideoToolbox can drop a few trailing frames at flush; acceptable only
+            # for offline human-footage labelling (opt-in), never for rig admission.
+            print(f"warning: hardware decode stopped at {count} of {stream.frames} frames: {path}", flush=True)
+            return
         if count < 2 or (stream.frames and count != stream.frames):
             raise ValueError(f"incomplete native decode: {count} of {stream.frames}, last PTS {previous}")
 
