@@ -159,8 +159,9 @@ scripts need none).
   `tailscale ssh training-server@training-server`. Do not assume local USB.
 - UDIDs come from `.env`. XR1 WDA/Appium: 8100/4723; XR2: 8103/4726.
 - XCTest recordings: one minute by default; two minutes allowed for the
-  continuous 95 s plans (`continuous-95s-stock-v1`); three minutes is
-  experimental (LONG-RECORDING-20261208). Stop returns only the UUID; the movie
+  continuous 95 s plans (`continuous-95s-stock-v1`); three minutes allowed for
+  the continuous 155 s plans (`continuous-155s-stock-v1`; operator approval
+  2026-12-09). Stop returns only the UUID; the movie
   is pulled, fully decoded, then deleted by its exact UUID. At most two stopped
   movies may wait on the phone. Longer recordings need their own plan profile:
   never stretch a one-minute plan.
