@@ -39,6 +39,11 @@ def native_frames(path):
             previous = t
             count += 1
             yield t, frame
+        if count >= 2 and stream.frames and count < stream.frames and os.environ.get('TRUESKATE_NATIVE_HWACCEL'):
+            # VideoToolbox can drop a few trailing frames at flush; acceptable only
+            # for offline human-footage labelling (opt-in), never for rig admission.
+            print(f"warning: hardware decode stopped at {count} of {stream.frames} frames: {path}", flush=True)
+            return
         if count < 2 or (stream.frames and count != stream.frames):
             raise ValueError(f"incomplete native decode: {count} of {stream.frames}, last PTS {previous}")
 
