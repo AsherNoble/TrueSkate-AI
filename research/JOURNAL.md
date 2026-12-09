@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-09 — Three decode threads raise timing withholds; back to two (M1-RECURSIVE-ROUND3B-20261209)
+
+- **Ran** the native pull/decode worker at 3 threads instead of 2 (per-batch `decode-threads` file read by the round wrapper; label worker unchanged, both nice 19) for 3.7 h, then 2 threads again for 1.8 h.
+- **Result** setup times did not change (start to play 9–13 s; cadence reset 0.6–1.3 s). 3 threads: 31 takes, 15 admitted, 12 withheld on timing (mostly no independently supported display phase), 10.5 admitted gameplay min/h. 2 threads: 16 takes, 12 admitted, 1 withheld, 17.5 min/h (9 takes/h, ~390 clips/h).
+- **Decision** keep 2 threads. Decode load during a recording costs display-phase evidence even when setup looks healthy.
+
 ## 2026-12-09 — Round 3b switched to three-minute recordings (155 s plans)
 
 - **Ran** (operator: "yes 1.45x gameplay 3 minute recordings") new profile `continuous-155s-stock-v1` (38 sequences, 4 parents, same 19.5 s setup allowance as 95 s); 3-min batches (4 takes per 1800 s tunnel); one bounded retry on post-stop anchor status reads; `replan_round_rows.py`. Under PAUSE, 91 untouched 95 s rows → 70 three-minute rows in 24 cells (human-derived from the same IDM v2 proposals, procedural fresh seeds), manifest-02 with a ledger migration and audit. Worker receipts made before the swap named manifest-01 and blocked 4 batches; release-04 accepts them across a recorded migration.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** compared GB's settled scenery and navigation scores before/during an acknowledged push; reproduced the lost Session Marker after a park change.
 - **Result** GB scenery correlations 0.99988–0.99998; navigation disappeared during motion and returned while stopped. A short reset without marker could select a different waypoint, breaking the original scenery check.
 - **Decision** allow verified idle navigation in protected recursive gameplay only, keep other menu exclusions; deterministically set/confirm marker and permit one guarded alternate park reload. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
-
-## 2026-11-30 — Inbound 2 ms delivery recovered; longest clip still unavailable (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** authorized bounded 600-clip campaign (20 per park/skateboard cell, no review; train after full corpus). Tested neutral-repeat omission at 2 ms before and after XR2 brightness was lowered.
-- **Result** earlier active USB completion took 4.265 ms and stopped; next run completed 8,240/8,240, matched 6,360 expected changes, max lateness 2 µs. Verified 2,923 fresh displayed frames, one duplicate excluded, max discrepancy 1.390 ms; 23 contacts qualified. Disjoint 300/120-frame clips available, no 600-frame clip.
-- **Decision** keep 2 ms and the three-length smoke gate, retry fresh bounded plans, optionally register four disjoint clips per qualified recording. 5 ms fallback offline only. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-inbound-run)
