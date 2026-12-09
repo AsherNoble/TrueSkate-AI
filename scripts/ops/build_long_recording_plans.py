@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Continuous 100 s / 160 s, 5 ms plans for 2-/3-minute native recordings.
+"""Continuous 95 s / 155 s (and 100 s / 160 s smoke), 5 ms plans for 2-/3-minute native recordings.
 
 A long plan joins the complete training sequences of consecutive 52 s 50:50
 originals of one split (fresh procedural schedules, or recursive_teacher_replay
-proposals) in order. It keeps the profile's sequence count (22 for 95 s, 24 for 100 s, 40 for
-160 s: the 42 s plan's density) with an equal procedural/human split, always
+proposals) in order. It keeps the profile's sequence count (22 for 95 s, 24 for 100 s, 38 for
+155 s, 40 for 160 s: the 42 s plan's density) with an equal procedural/human split, always
 keeping every predicted-replay sequence, and spaces the sequences evenly across one
 continuous interval. No in-game sweeps (the continuous stock route proves timing
 independently). Then 2 ms -> 5 ms retime and verify_plan.
@@ -29,7 +29,8 @@ from trueskate_ai.collection import pico_training_schedule as sched
 from trueskate_ai.control import pico_timed_path as timed
 
 SPLITS = ('train', 'validation', 'test')
-TAGS = {'continuous-95s-stock-v1': '2m95', 'continuous-100s-stock-v1': '2m', 'continuous-160s-stock-v1': '3m'}
+TAGS = {'continuous-95s-stock-v1': '2m95', 'continuous-100s-stock-v1': '2m', 'continuous-155s-stock-v1': '3m155',
+        'continuous-160s-stock-v1': '3m'}
 
 
 def parents_needed(profile):

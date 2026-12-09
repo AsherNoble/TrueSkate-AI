@@ -5,10 +5,19 @@ bounded native drain. No new take starts after `cutoff_minutes`. With the native
 handoff the batch ends once the last movie is saved and the next batch's worker
 decodes it, so the drain is only needed for the final batch.
 
-Measured per take (LONG-RECORDING-20261208 and round 2): ~40 s setup before the
-recorder, the recording, ~17 s of post-stop proofs, then the exact pull (25 MB/s
-over the Wi-Fi tunnel: ~45 s for two minutes, ~14 s for one). The last take
-must finish its pull inside `minutes`.
+Measured per take (LONG-RECORDING-20261208, rounds 2-3b): ~40 s setup before the
+recorder, the recording, ~17 s of post-stop proofs, then the exact pull over the
+Wi-Fi tunnel (~45-60 s for two minutes, ~80 s for three, ~14 s for one). The
+last take must finish its pull inside `minutes`.
+
+The strict full decode that follows the pull (~200 s for two minutes, ~265-300 s
+for three, two threads) runs in the native worker while the next take records;
+with at most two stopped movies on the phone, a take waits for native capacity
+(--native-capacity-wait) rather than starting a third. For three-minute takes
+the worker (pull + decode ~350 s) is slower than the physical take (~255 s), so
+two-movie waits are expected and bounded by the physical cutoff. Undrained
+movies at the final batch are recovered by the next wrapper's exact native
+recovery on a fresh tunnel (unchanged).
 """
 import math
 
@@ -16,7 +25,7 @@ DRAIN_S = 180          # wrapper --native-drain-seconds (capture-ahead allows 30
 CONNECT_S = 40         # tunnel connect, firmware/phone checks before the first take
 SETUP_S = 40
 POST_S = 17
-PULL_S_PER_RECORDED_MIN = 23
+PULL_S_PER_RECORDED_MIN = 27   # ~80 s for a 3-minute HEVC movie (~430 MB)
 SAFETY_S = 30
 
 

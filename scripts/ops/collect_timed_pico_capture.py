@@ -1378,7 +1378,9 @@ def _run_capture(args, rsd, event, resources):
                         elif marks.foreground() == marks.helper:
                             marks.activate(GAME)
                 if recording and boot is not None and sys.exc_info()[1] is None:
-                    if http(phone+'/wda/video',timeout=3)['value'] is not None:
+                    # Status read: one late WDA reply is tolerated inside 10 s; the check is unchanged.
+                    post_stop=time.monotonic()+10
+                    if wda_read(phone+'/wda/video',lambda:max(.1,post_stop-time.monotonic()),request=http)['value'] is not None:
                         raise RuntimeError('stock recorder still active before closing touch anchors')
                     touch_anchors.capture(args,rsd,'after',expected_boot=boot,session_id=session, report_step_us=sched.timed.physical_step(plan))
                     clocks = [folder/f'clock-{stage}.json' for folder in (out/'anchors-before',out,out/'anchors-after')

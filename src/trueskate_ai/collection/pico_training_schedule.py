@@ -27,9 +27,13 @@ COMPACT_PROFILES = {COMPACT_PROFILE: COMPACT_INTERVALS, ASYMMETRIC_PROFILE: ASYM
 # Same sequence density as the 42 s plan (10 sequences per 40.6 s), 50:50 mix.
 # The 95 s profile is the two-minute default: in the campaign the in-recording
 # setup took 13.4-14.1 s, which leaves 100 s plans under 1 s of the 4 s reserve.
+# The 155 s profile is the three-minute one (operator, 2026-12-09) with the same
+# 19.5 s setup allowance: 180 - 1.5 stop - 4 reserve - 155 = 19.5 s. The 160 s
+# smoke profile leaves only 14.5 s and stays experimental.
 LONG_CONTINUOUS_PROFILES = {
     'continuous-95s-stock-v1': (95_000, ((700, 94_300),), 120, 22),
     'continuous-100s-stock-v1': (100_000, ((700, 99_300),), 120, 24),
+    'continuous-155s-stock-v1': (155_000, ((700, 154_300),), 180, 38),
     'continuous-160s-stock-v1': (160_000, ((700, 159_300),), 180, 40),
 }
 CONTINUOUS_PROFILES = {CONTINUOUS_PROFILE, *LONG_CONTINUOUS_PROFILES}

@@ -115,3 +115,62 @@ def test_default_two_minute_profile_leaves_campaign_setup_room():
     # stop 1.5 s early, 4 s reserve: campaign setup measured 13.4-14.1 s must fit with margin
     assert seconds - 1.5 - 4 - duration / 1000 >= 19
     assert count % 2 == 0 and campaign.scaled_cap(20, 'continuous-95s-stock-v1') == 45
+
+
+THREE = 'continuous-155s-stock-v1'
+
+
+def test_three_minute_profile_keeps_the_two_minute_setup_allowance(tmp_path):
+    duration, intervals, seconds, count = sched.LONG_CONTINUOUS_PROFILES[THREE]
+    two = sched.LONG_CONTINUOUS_PROFILES['continuous-95s-stock-v1']
+    allowance = lambda d, s: s - 1.5 - 4 - d / 1000
+    assert seconds == 180 and allowance(duration, seconds) == allowance(two[0], two[2]) == 19.5
+    assert count % 2 == 0 and intervals == ((700, duration - 700),)
+    assert campaign.scaled_cap(20, THREE) == 73 and campaign.scaled_cap(12, THREE) == 44
+    campaign._TAKE_MARGIN.clear()
+    assert campaign.take_margin_s(dict(plan=_plan(tmp_path, THREE))) == 185
+
+
+def test_three_minute_batches_fit_the_1800_s_tunnel():
+    t = batch_timing(3, 1800)
+    assert t['max_takes'] == 4 and t['take_seconds'] == 40 + 180 + 17 + 81
+    assert batch_timing(2, 1800)['max_takes'] == 6 and batch_timing(3, 900)['max_takes'] == 2
+
+
+def test_three_minute_plan_joins_four_parents_and_keeps_replays(monkeypatch):
+    import build_long_recording_plans as build
+    monkeypatch.setattr(build, 'verify_plan', lambda plan: [])
+    assert build.parents_needed(THREE) == 4 and build.TAGS[THREE] == '3m155'
+    originals = [_original(1), _original(2), _original(3, replay=('seq-01',)), _original(4, replay=('seq-03',))]
+    plan = build.long_plan(originals, THREE)
+    origins = [s['origin'] for s in plan['sequences']]
+    assert len(origins) == 38 and origins.count('human-derived') == 19
+    kept = {(s['long_source']['seed'], s['long_source']['sequence_id']) for s in plan['sequences']}
+    assert {(3, 'seq-01'), (4, 'seq-03')} <= kept
+    assert plan['duration_ms'] == 155_000 and plan['recording_seconds'] == 180
+    assert max(g['onset_ms'] for g in plan['gestures']) < 154_300
+
+
+def test_post_stop_status_read_tolerates_one_late_reply():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts' / 'ops' / 'xr2_touch_timeline'))
+    import run_helper_pilot as pilot
+    calls = []
+    def late_once(url, payload=None, timeout=0):
+        calls.append((url, timeout))
+        assert payload is None and 0 < timeout <= 4.
+        if len(calls) == 1:
+            raise TimeoutError('timed out')
+        return dict(value=dict(bundleId='helper'))
+    assert pilot.status_read('http://phone:8100', '/wda/activeAppInfo', request=late_once) == dict(bundleId='helper')
+    assert [u for u, _ in calls] == ['http://phone:8100/wda/activeAppInfo'] * 2
+    calls.clear()
+    def always_late(url, payload=None, timeout=0):
+        calls.append(timeout)
+        raise TimeoutError('timed out')
+    with pytest.raises(TimeoutError):
+        pilot.status_read('p', '/wda/video', request=always_late)
+    assert len(calls) == 2
+    def refused(url, payload=None, timeout=0):
+        raise ConnectionRefusedError()
+    with pytest.raises(ConnectionRefusedError):
+        pilot.status_read('p', '/status', request=refused)
