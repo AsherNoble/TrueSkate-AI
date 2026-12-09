@@ -731,3 +731,25 @@ def test_v2_warm_start_scores_init_as_epoch_zero_and_stops_on_patience(synthetic
                  lr=1e-4,resume=True)==history
     with pytest.raises(ValueError,match="same width"):
         train(manifest,manifest.parent/"v2b",epochs=1,width=8,device="cpu",init=first/"best.pt")
+
+
+def test_grown_checkpoint_warm_starts_with_its_own_architecture_and_resumes(synthetic_recursive_bundle):
+    from trueskate_ai.idm.timed_growth import grow_checkpoint
+    from trueskate_ai.idm.timed_training import evaluate, load_bundle, load_model, train
+    manifest=synthetic_recursive_bundle
+    train(manifest,manifest.parent/"v2",epochs=1,width=4,device="cpu")
+    small,ck=load_model(manifest.parent/"v2"/"best.pt","cpu")
+    grown=manifest.parent/"v3-init.pt"
+    torch.save(grow_checkpoint(ck,noise=0.),grown)
+    out=manifest.parent/"v3"
+    history=train(manifest,out,epochs=1,device="cpu",init=grown,lr=1e-4)  # no width: taken from the checkpoint
+    _,records=load_bundle(manifest)
+    # Epoch 0 scores the grown model, which predicts what v2 predicted.
+    assert history[0]["validation"]==evaluate(small,records,"validation","cpu")
+    model,data=load_model(out/"latest.pt","cpu")
+    assert data["config"]["width"]>4 and data["config"]["extra_temporal"]==1 and data["config"]["weighted_norm"]
+    assert len(model.temporal_extra)==1
+    history=train(manifest,out,epochs=2,device="cpu",init=grown,lr=1e-4,resume=True)
+    assert [row["epoch"] for row in history]==[0,1,2]
+    with pytest.raises(ValueError,match="same width"):
+        train(manifest,manifest.parent/"v3b",epochs=1,width=4,device="cpu",init=grown)

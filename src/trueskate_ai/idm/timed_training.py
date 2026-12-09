@@ -16,7 +16,7 @@ from .timed_contacts import SCHEMA, STEP_US, sample_states, validate_labels
 from .timed_dataset import (FRAME_SHAPE, WINDOW, TimedWindows, file_hash, load_bundle, query_grid,
                             LEGACY_FRAME_TRANSFORM,DIRECT_FRAME_TRANSFORM,frame_transform_version,make_frame_transform,
                             episode_selection,evaluation_episodes)
-from .timed_teacher import TimedTeacher, decode, loss_function
+from .timed_teacher import TimedTeacher, architecture, decode, loss_function
 
 CHECKPOINT = "pico-timed-teacher-v1"
 
@@ -201,7 +201,7 @@ def bundle_preflight(manifest, *, width=12):
     return result
 
 
-def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None,lr=.001,
+def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None,lr=.001,
           onoff_weight=1.,patience=None,init=None):
     """Fit on the train split; keep the validation-selected best.pt.
 
@@ -210,6 +210,9 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
     ``patience`` selects on validation event F1 (strict F1 breaks ties) and
     stops after that many epochs without a new best; ``init`` warm-starts from
     another timed checkpoint of the same width, scored on validation as epoch 0.
+    With ``init`` the architecture (width, extra temporal blocks, weighted
+    norms of a grown checkpoint, timed_growth.py) comes from that checkpoint;
+    ``width`` may be omitted.
     """
     identity,records=load_bundle(manifest)
     if expected_bundle is not None and identity!=expected_bundle:
@@ -220,9 +223,22 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
     out=Path(out)
     out.mkdir(parents=True,exist_ok=True)
     latest=out/"latest.pt"
-    if latest.exists()!=resume or epochs<1 or width<1:
+    start=None
+    if init is not None:
+        start=torch.load(init,map_location=device,weights_only=False)
+        if start.get("schema")!=CHECKPOINT or start["config"]["step_us"]!=STEP_US:
+            raise ValueError("warm start needs a timed checkpoint")
+        if width is not None and start["config"]["width"]!=width:
+            raise ValueError("warm start needs a timed checkpoint of the same width")
+        arch=architecture(start["config"])
+    else:
+        arch=dict(width=width,extra_temporal=0,weighted_norm=False)
+    width=arch["width"]
+    if latest.exists()!=resume or epochs<1 or width is None or width<1:
         raise ValueError("invalid resume state, epoch count or model width")
     config=dict(width=width,seed=seed,bundle=identity,step_us=STEP_US)
+    if arch["extra_temporal"] or arch["weighted_norm"]:
+        config.update(extra_temporal=arch["extra_temporal"],weighted_norm=arch["weighted_norm"])
     if lr!=.001:
         # Older checkpoints omit the original 1e-3 rate; keep their configs resumable.
         config["lr"]=lr
@@ -243,7 +259,7 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
         # future human video, rather than silently treating pixels as equal.
         config.update(frame_transform=DIRECT_FRAME_TRANSFORM,training_frame_transforms=dict(transforms))
     torch.manual_seed(seed)
-    model=TimedTeacher(width).to(device)
+    model=TimedTeacher(**arch).to(device)
     opt=torch.optim.AdamW(model.parameters(),lr=lr,weight_decay=.01)
     first,best,history=1,(-1.,-1.),[]
     def selection_key(val):
@@ -258,9 +274,6 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
         opt.load_state_dict(ck["optimizer"])
         first,best,history=ck["epoch"]+1,tuple(ck["best"]),ck["history"]
     elif init is not None:
-        start=torch.load(init,map_location=device,weights_only=False)
-        if start.get("schema")!=CHECKPOINT or start["config"]["width"]!=width or start["config"]["step_us"]!=STEP_US:
-            raise ValueError("warm start needs a timed checkpoint of the same width")
         model.load_state_dict(start["model"])
         began=time.monotonic()
         val=evaluate(model,records,"validation",device)
@@ -311,7 +324,7 @@ def load_model(checkpoint,device):
         if (not isinstance(mix,dict) or not mix or transform not in mix
                 or any(frame_transform_version({"frame_transform":key})!=key or type(n) is not int or n<=0 for key,n in mix.items())):
             raise ValueError("invalid teacher frame transform provenance")
-    model=TimedTeacher(data["config"]["width"]).to(device)
+    model=TimedTeacher.from_config(data["config"]).to(device)
     model.load_state_dict(data["model"])
     return model.eval(),data
 

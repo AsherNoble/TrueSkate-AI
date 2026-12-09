@@ -9,17 +9,54 @@ from torch.nn import functional as F
 from .timed_contacts import STEP_US, SPIN_XY
 
 
+class WeightedGroupNorm(nn.Module):
+    """GroupNorm with explicit channel groups and per-channel statistic weights.
+
+    A grown teacher duplicates channels; weighting each copy by 1/copies keeps
+    every group's mean and variance exactly those of the narrower model. With
+    contiguous equal groups and uniform weights it equals ``nn.GroupNorm``.
+    """
+    def __init__(self, groups, channels, eps=1e-5):
+        super().__init__()
+        self.groups, self.eps = groups, eps
+        self.weight = nn.Parameter(torch.ones(channels))
+        self.bias = nn.Parameter(torch.zeros(channels))
+        size = channels//groups
+        self.register_buffer("group", torch.arange(channels).div(max(1,size),rounding_mode="floor").clamp(max=groups-1))
+        self.register_buffer("stat_weight", torch.full((channels,), 1/max(1,size)))
+
+    def forward(self, x):
+        mix = F.one_hot(self.group,self.groups).to(x.dtype).T*self.stat_weight.to(x.dtype)  # (G,C)
+        mean = (x.mean((2,3))@mix.T)[:,self.group,None,None]
+        centred = x-mean
+        var = ((centred*centred).mean((2,3))@mix.T)[:,self.group,None,None]
+        return centred*torch.rsqrt(var+self.eps)*self.weight[:,None,None]+self.bias[:,None,None]
+
+
+def temporal_block(channels):
+    return nn.Sequential(nn.Conv1d(channels,channels,5,padding=2), nn.SiLU(),
+                         nn.Conv1d(channels,channels,5,padding=4,dilation=2))
+
+
+def architecture(config):
+    """Model shape from a checkpoint config; v1/v2 configs carry only ``width``."""
+    return dict(width=int(config["width"]), extra_temporal=int(config.get("extra_temporal",0)),
+                weighted_norm=bool(config.get("weighted_norm",False)))
+
+
 class TimedTeacher(nn.Module):
-    def __init__(self, width=24):
+    def __init__(self, width=24, extra_temporal=0, weighted_norm=False):
         super().__init__()
         self.width = width
+        norm = WeightedGroupNorm if weighted_norm else nn.GroupNorm
         self.encoder = nn.Sequential(
-            nn.Conv2d(6, width, 5, stride=2, padding=2), nn.GroupNorm(1,width), nn.SiLU(),
-            nn.Conv2d(width, 2*width, 3, stride=2, padding=1), nn.GroupNorm(2,2*width), nn.SiLU(),
-            nn.Conv2d(2*width, 3*width, 3, stride=2, padding=1), nn.GroupNorm(3,3*width), nn.SiLU(),
+            nn.Conv2d(6, width, 5, stride=2, padding=2), norm(1,width), nn.SiLU(),
+            nn.Conv2d(width, 2*width, 3, stride=2, padding=1), norm(2,2*width), nn.SiLU(),
+            nn.Conv2d(2*width, 3*width, 3, stride=2, padding=1), norm(3,3*width), nn.SiLU(),
             nn.AdaptiveAvgPool2d((8,4)), nn.Flatten(), nn.Linear(3*width*32,4*width), nn.SiLU())
-        self.temporal = nn.Sequential(nn.Conv1d(4*width,4*width,5,padding=2), nn.SiLU(),
-                                      nn.Conv1d(4*width,4*width,5,padding=4,dilation=2))
+        self.temporal = temporal_block(4*width)
+        # Residual blocks added by growth (timed_growth.py); none in v1/v2.
+        self.temporal_extra = nn.ModuleList(temporal_block(4*width) for _ in range(extra_temporal))
         self.query = nn.Sequential(nn.Linear(8*width+2,4*width), nn.SiLU())
         self.occupancy = nn.Linear(4*width,3)
         self.edges = nn.Linear(4*width,6)
@@ -30,12 +67,18 @@ class TimedTeacher(nn.Module):
         self.move_offset = nn.Linear(4*width,4)
         self.move_xy = nn.Linear(4*width,8)
 
+    @classmethod
+    def from_config(cls, config):
+        return cls(**architecture(config))
+
     def forward(self, video, frame_s, query_s):
         b, t, _, h, w = video.shape
         x = video.float()/255
         diff = torch.cat((torch.zeros_like(x[:,:1]),torch.abs(x[:,1:] - x[:,:-1])), dim=1)
         feat = self.encoder(torch.cat([x,diff],dim=2).reshape(b*t,6,h,w)).reshape(b,t,-1)
         feat = feat + self.temporal(feat.transpose(1,2)).transpose(1,2)
+        for block in self.temporal_extra:
+            feat = feat + block(feat.transpose(1,2)).transpose(1,2)
         right = torch.searchsorted(frame_s.contiguous(), query_s.contiguous()).clamp(1,t-1)
         left = right-1
         rows = torch.arange(b,device=x.device)[:,None]

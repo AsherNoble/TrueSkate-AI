@@ -75,8 +75,8 @@ def execute(args) -> dict:
     timed = getattr(args,"timed",False)
     if recipe.keys() & {"lr","onoff_weight","patience","init"} and not timed:
         raise ValueError("--lr, --onoff-weight, --patience and --init apply to the timed teacher only")
-    if "init" in recipe and (not re.fullmatch(r"[a-zA-Z0-9_-]+/best\.pt", recipe["init"])):
-        raise ValueError("--init names <run>/best.pt under the timed runs folder")
+    if "init" in recipe and (not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.pt", recipe["init"])):
+        raise ValueError("--init names <run>/<name>.pt under the timed runs folder")
     if timed:
         if getattr(args,"test_after",False) or args.pico:
             raise ValueError("timed teacher uses a separate training run and explicit final test")
@@ -135,7 +135,7 @@ def execute(args) -> dict:
                 return timed_test(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,"cuda",
                                   commit=models.commit,expected_bundle=bundle_hash)
             return timed_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,
-                               width=recipe.get("base_channels",24),epochs=recipe.get("epochs",60),
+                               width=recipe.get("base_channels",None if "init" in recipe else 24),epochs=recipe.get("epochs",60),
                                device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash,
                                **({"lr":recipe["lr"]} if "lr" in recipe else {}),
                                **({"onoff_weight":recipe["onoff_weight"]} if "onoff_weight" in recipe else {}),
@@ -311,7 +311,8 @@ def main(argv=None):
             r.add_argument("--lr", type=float, help="timed teacher AdamW rate (default 1e-3)")
             r.add_argument("--onoff-weight", type=float, help="timed: scale of the contact on/off losses (default 1)")
             r.add_argument("--patience", type=int, help="timed: stop after N epochs without a better validation event F1")
-            r.add_argument("--init", help="timed: warm-start from <run>/best.pt on the models volume")
+            r.add_argument("--init", help="timed: warm-start from <run>/<name>.pt on the models volume; "
+                           "the architecture (e.g. a grow_checkpoint.py output) comes from that checkpoint")
             r.add_argument("--test-after", action="store_true")
             r.add_argument("--deadline-epoch",type=float,help="absolute UTC POSIX deadline, in addition to the runtime cap")
     s = sub.add_parser("summary")
