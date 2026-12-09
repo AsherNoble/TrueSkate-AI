@@ -20,7 +20,7 @@ print("shard hours",[round(x/3600,2) for x in load])
 PY
 pids=()
 for i in $(seq 0 $((N-1))); do
-  TRUESKATE_NATIVE_DECODE_THREADS=2 OMP_NUM_THREADS=2 PYTHONPATH="$WT/src" \
+  TRUESKATE_NATIVE_HWACCEL="${TRUESKATE_NATIVE_HWACCEL:-}" TRUESKATE_NATIVE_DECODE_THREADS=2 OMP_NUM_THREADS=2 PYTHONPATH="$WT/src" \
     "$PY" "$WT/scripts/idm/timed_teacher.py" export --recordings "$OUT/shards/shard$i.json" \
     --checkpoint "$CKPT" --out "$OUT/shard$i" --device cpu > "$OUT/shard$i.log" 2>&1 &
   pids+=($!)
