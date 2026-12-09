@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-09 — Net2Net growth step for the timed IDM (IDM-TIMED-V3-PREP)
+
+- **Ran** built `timed_growth.py` + `scripts/idm/grow_checkpoint.py`: widen by duplicating units (outgoing weights split, group-norm statistics weighted by 1/copies), deepen with identity temporal blocks, 1% zero-mean noise to break symmetry; `--init` now takes the architecture from the checkpoint. Grew v2 offline: width 24 → 31, +1 block, 382k → 788k parameters (×2.06).
+- **Result** exact without noise (≤1e-5 in tests); with noise, max logit change 2e-3 on 8 real validation windows and 0 of 91,910 on/off decisions flip. CPU train step ×1.26; estimated ~520–600 s/epoch on L4 at ~2× clips, ~US$4–8.5 for one patience-10 run.
+- **Decision** v3 = one warm-started run from `v3-init.pt` once its data is packed. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V3-PREP/INDEX.md)
+
 ## 2026-12-09 — Timed IDM v2 on both re-cut rounds (IDM-TIMED-V2-20261209)
 
 - **Ran** packed 165 recordings / 2391 clips (train 2017, validation 321, fresh round-2 test 53; round-1 test left out, already scored for v1) and warm-started two Modal L4 runs from v1 (epoch 155) with the contact on/off loss weighted ×3 and ×10, lr 1e-4, early stop after 20 epochs without a better validation event F1. Stopped ×3 at epoch 11 (behind at 10 of 11 epochs). About US$4.3.
