@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-09 — Timed IDM v2 on both re-cut rounds (IDM-TIMED-V2-20261209)
+
+- **Ran** packed 165 recordings / 2391 clips (train 2017, validation 321, fresh round-2 test 53; round-1 test left out, already scored for v1) and warm-started two Modal L4 runs from v1 (epoch 155) with the contact on/off loss weighted ×3 and ×10, lr 1e-4, early stop after 20 epochs without a better validation event F1. Stopped ×3 at epoch 11 (behind at 10 of 11 epochs). About US$4.3.
+- **Result** ×10 early-stopped at epoch 55; best epoch 35 matched 112 of 186 validation contacts (event F1 0.377; v1 on the same clips 50/186, 0.227). Median onset error 11 ms (v1 15.5); spin 7/14 (v1 3/14); overlapping-finger contacts 19/40 (v1 7/40). Worse: median lift error 175 ms (v1 70), still about 2 predictions per real contact, no finger identity in overlaps. Single test score (4 recordings, 20 contacts): 7 matched, event F1 0.21.
+- **Decision** v2 (`IDM-TIMED-V2-20261209/idm-timed-v2-best.pt`) replaces v1 as the labeller for the round-3 relabel of the operator's footage; next model work targets lift timing and extra predictions. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V2-20261209/INDEX.md)
+
 ## 2026-12-09 — IDM clips re-cut so none ends mid-trace (IDM-RECUT-R2-20261209, IDM-RECUT-R1B-20261209)
 
 - **Ran** the round-2 audit (IDM-CLIP-AUDIT-R2-20261208) stopped at 11: 01/03 cut a trace at the end (lifts 4 and 29 ms before the last frame), 05/11 opened 8–16 ms after an unlabelled contact (round 2 was admitted without the trail re-cut). Added to the re-cut: no contact active at the first frame, and every contact touching down by the last frame lifts ≥200 ms before it (spin holds included); re-ran both rounds' selectors offline.
@@ -179,27 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** repeated the display-clock qualification on the training Mac, checked the disarmed Pico, then queried the phone and Mac independently after the serial link dropped.
 - **Result** 918 game presentations matched again and the Pico answered eight clock requests. The next checks received zero bytes. macOS recorded 71 timed-out USB control transfers to the Debug Probe while XR2 identified the normal Pico accessory and external power. The smoke stopped before programming or recording.
 - **Decision** keep the phone wiring and reseat the probe at the existing 10-port hub. Verify a new USB connection and advancing Pico time before retrying. Private evidence is in `XR2-INVERSE-CORPUS-20261128/stock-pico-ready-20/physical-preflight-01/`.
-
-## 2026-11-28 — First Pico recording forecast from measured motion and video (XR2-FRAME-GENERATIONS-20261128)
-
-- **Ran** moved seed 44’s actual USB contacts onto the compact schedule and replayed the exporter and episode selector with original frame times, measured receiver motion and run 19’s display error.
-- **Result** at 0.402 ms assumed touch-anchor error, all 26 contacts and all three disjoint window lengths fit at four grid offsets. At 1.00 ms, 22 contacts survived and no set fit. One missing central frame in each training block also broke the 600-frame window.
-- **Decision** keep the 42-second plan. Measure its own touch error and uninterrupted display spans in the physical run. [Forecast](experiments/XR2-FRAME-GENERATIONS-20261128.md#forecast-for-the-first-pico-recording)
-
-## 2026-11-28 — Actual XR2 game timing recovered without a camera (XR2-FRAME-GENERATIONS-20261128)
-
-- **Ran** two single-push rolling re-entries, comparing the original Workshop movie and actual drawable and physical refresh timestamps through each switch.
-- **Result** distinct repeated-display patterns mapped 675 and 918 game presentations one-to-one to native frames. Run 19 held 752 verified consecutive frames within 1.101 ms, covering all three target window sizes.
-- **Decision** run one compact 50:50 Pico plan with the same clock and independent touch anchors. Both timing controls used WDA. [Study](experiments/XR2-FRAME-GENERATIONS-20261128.md)
-
-## 2026-11-28 — True Skate presents at 60 Hz while the native recording can skip a refresh (XR2-FRAME-GENERATIONS-20261128)
-
-- **Ran** recorded one Workshop push and 18 s of verified game coast with two ReplayKit reads, native video and Apple Instruments display events.
-- **Result** the delayed read removed all 15 marker reversals in 3,538 paired callbacks. The opening offset still missed the closing offset by 16.717 ms. Instruments measured 202 game presentations and a movie gap during uninterrupted game refreshes.
-- **Decision** retain the game’s presentation clock and use a separately observable on-screen event to connect it to each native image. No new training examples qualified. [Study](experiments/XR2-FRAME-GENERATIONS-20261128.md)
-
-## 2026-11-28 — A surface counter resolves two-refresh staleness but leaves one refresh ambiguous (XR2-FRAME-GENERATIONS-20261128)
-
-- **Ran** recorded the buffer generation on XR2 during two bounded measurements, returned the existing Workshop waypoint and recorded one push. Inspected a separate native PiP diagnostic.
-- **Result** 236 opening marker samples in run 10 agreed locally within 0.132 ms. In run 12 all four surface states shifted about 16.6 ms between bookends. None of 38 moving-frame pairs passed. PiP requested before app activation yielded zero visible tags.
-- **Decision** test scheduled marker presentations, a delayed read of the same pixel buffer and foreground PiP activation before starting the Pico smoke. [Study](experiments/XR2-FRAME-GENERATIONS-20261128.md)
