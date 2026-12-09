@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-10 — Why the timed IDM drew no finger paths (IDM-PATH-DECODE-20261210)
+
+- **Ran** offline on v2: compared the move head with its training targets, then re-scored all validation clips and relabelled 151 s of operator footage with paths read from the held-position head instead.
+- **Result** a target bug: every Pico sample's clock window (~3.3 ms) spans more than one 2 ms bin, so the move head never saw a single "moved here" example (0 identified; max probability 0.002 at true moves). The held-position head was trained on every touching bin. Decoding from it: validation track-1 contacts with the whole path within 5%: 4% → 18.5% (median worst error 0.129 → 0.089); event F1 unchanged (0.376). Footage contacts with a path: 0 → 304/374. The ×10 on/off weight is not the cause (v1 at ×1 had a worse held head).
+- **Decision** `decode` reads paths from the held head (new default; tests). v3 trains unchanged; its validation now scores real paths. Paths are still coarse (median per-bin error 0.066), so position accuracy is the next model target after v3.
+
 ## 2026-12-09 — Net2Net growth step for the timed IDM (IDM-TIMED-V3-PREP)
 
 - **Ran** built `timed_growth.py` + `scripts/idm/grow_checkpoint.py`: widen by duplicating units (outgoing weights split, group-norm statistics weighted by 1/copies), deepen with identity temporal blocks, 1% zero-mean noise to break symmetry; `--init` now takes the architecture from the checkpoint. Grew v2 offline: width 24 → 31, +1 block, 382k → 788k parameters (×2.06).
