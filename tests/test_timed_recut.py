@@ -122,3 +122,37 @@ def test_recut_applies_end_rule():
     new, selection, _ = recut_episodes(t, lab, old, sel)
     assert new and all(trail_clear(tu, lab, a) and end_clear(tu, lab, a, n) for a, n in new)
     validate_episode_spans(dict(episodes=new, episode_selection=selection), len(t))
+
+
+def test_close_gaps_finds_short_same_board_finger_gaps_only():
+    from trueskate_ai.idm.timed_recut import close_gaps
+    lab = labels([(frame(100), frame(110)), (frame(110)+10_000, frame(130)),   # 10 ms: too short
+                  (frame(130)+30_000, frame(150))], [[0, frame(1900)]])        # 30 ms: fine
+    assert close_gaps(lab) == [(frame(110), frame(110)+10_000, 0)]
+    assert close_gaps(lab, 35_000) == [(frame(110), frame(110)+10_000, 0), (frame(130), frame(130)+30_000, 0)]
+    other = labels([(frame(100), frame(110)), (frame(110)+10_000, frame(130))], [[0, frame(1900)]])
+    other["contacts"][1]["track"] = 1                                          # different finger
+    assert close_gaps(other) == []
+    spin = labels([(frame(100), frame(110)), (frame(110)+10_000, frame(130))], [[0, frame(1900)]])
+    for c in spin["contacts"]:
+        c["track"] = 2                                                         # spin is not a board finger
+    assert close_gaps(spin) == []
+
+
+def test_gap_rule_drops_clips_touching_a_short_gap_without_replacing_them():
+    from trueskate_ai.idm.timed_recut import gap_clear
+    t = np.arange(3000)/FPS
+    tu = frames_us(len(t))
+    contacts = [(frame(s), frame(s+8)) for s in range(60, 2900, 90)]
+    lift = frame(1508)
+    contacts = [c for c in contacts if c[0] != frame(1500)] + [(frame(1500), lift), (lift+10_000, frame(1530))]
+    lab = labels(sorted(contacts), [[frame(20), frame(2999)]])
+    assert not gap_clear(tu, lab, 1400, 120) and gap_clear(tu, lab, 1200, 120) and gap_clear(tu, lab, 1520, 120)
+    sel = dict(profile=OVERLAP_PROFILE, stride_frames=60)
+    old = select_overlapping_episodes(t, lab, sel, 30)
+    ruled, _, summary = recut_episodes(t, lab, old, sel)
+    plain, _, _ = recut_episodes(t, lab, old, sel, min_gap_us=0)
+    assert summary["close_gaps"] == 1 and summary["gap_dropped"]
+    assert ruled == [e for e in plain if e not in summary["gap_dropped"]]
+    assert all(gap_clear(tu, lab, a, n) for a, n in ruled)
+    assert not any(gap_clear(tu, lab, a, n) for a, n in summary["gap_dropped"])
