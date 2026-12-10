@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-10 — Close round 3b at 3,013 clips (M1-RECURSIVE-ROUND3B-20261209)
+
+- **Ran** verified admitted receipts and confirmed supervisor stopped after all manifest-03 rows were used; no admission or timing gate changed.
+- **Result** 3,013/3,054 clips (98.7%); remaining 41 in SLS 2016 Newark, skateboard 1. Three unused 155 s plans passed the 25 ms gap check.
+- **Decision** operator accepted the shortfall and declined the top-up. Keep the supervisor stopped; pack admitted rounds 1–3b for one capped v3 run.
+
 ## 2026-12-09 — Three decode threads raise timing withholds; back to two (M1-RECURSIVE-ROUND3B-20261209)
 
 - **Ran** the native pull/decode worker at 3 threads instead of 2 (per-batch `decode-threads` file read by the round wrapper; label worker unchanged, both nice 19) for 3.7 h, then 2 threads again for 1.8 h.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** moved complete sequences into 14.0- and 7.9-second intervals within the existing 42-second plan, retaining all 18 calibration gestures; audited all 396 original proposals and source families.
 - **Result** all 396 nominal 2 ms plans support mixed lengths. Twelve fresh rows were added to the bounded manifest, with original attempted plans unchanged. Source identity checks distinguish historical partition from the one assigned to recursive descendants.
 - **Decision** keep symmetric default and use explicit asymmetric profile for new smoke candidates only. No change to actual contact, timing, frame or episode admission. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
-
-## 2026-11-30 — Verified idle navigation and reset marker recovery (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** compared GB's settled scenery and navigation scores before/during an acknowledged push; reproduced the lost Session Marker after a park change.
-- **Result** GB scenery correlations 0.99988–0.99998; navigation disappeared during motion and returned while stopped. A short reset without marker could select a different waypoint, breaking the original scenery check.
-- **Decision** allow verified idle navigation in protected recursive gameplay only, keep other menu exclusions; deterministically set/confirm marker and permit one guarded alternate park reload. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
