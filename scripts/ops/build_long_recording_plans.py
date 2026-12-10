@@ -41,8 +41,12 @@ def _encoded(plan):
     return (json.dumps(plan, allow_nan=False) + '\n').encode()
 
 
-def long_plan(originals, profile):
-    """originals: [(raw bytes, 52 s plan)] of one split, in order."""
+def long_plan(originals, profile, dropped=None):
+    """originals: [(raw bytes, 52 s plan)] of one split, in order.
+
+    A sequence with a same-finger gap under 25 ms is left out of the pool
+    (and listed in ``dropped``); the joined plan is checked again.
+    """
     duration_ms, intervals, seconds, count = sched.LONG_CONTINUOUS_PROFILES[profile]
     (lo, hi), = intervals
     if len({p['split'] for _, p in originals}) != 1:
@@ -58,6 +62,13 @@ def long_plan(originals, profile):
         replaced = {r['sequence_id'] for r in plan.get('recursive_replay', {}).get('replaced', [])}
         for seq in plan['sequences']:
             group = groups[seq['sequence_id']]
+            try:
+                sched.check_same_finger_gaps(group)
+            except ValueError:
+                # Drop (never repair) an excerpt with a finger lifted under 25 ms.
+                if dropped is not None:
+                    dropped.append(dict(seed=plan['seed'], sequence_id=seq['sequence_id'], origin=seq['origin']))
+                continue
             pool.append(dict(k=k, seq=seq, group=group, replay=seq['sequence_id'] in replaced,
                              first=min(g['onset_ms'] for g in group), last=max(map(sched.end_ms, group))))
     chosen = []
@@ -108,13 +119,15 @@ def long_plan(originals, profile):
     if any(p.get('spin_tap') != base.get('spin_tap') for _, p in originals[1:]):
         plan['spin_tap_parents'] = [p.get('spin_tap') for _, p in originals]
     plan['preflight'] = dict(base['preflight'], calibration_fit_gestures=0, calibration_check_gestures=0)
+    sched.check_same_finger_gaps(plan['gestures'])
     plan['preflight']['nominal_60hz_windows'] = verify_plan(plan)
     return plan
 
 
-def physical(originals, profile):
-    compact = long_plan(originals, profile)
+def physical(originals, profile, dropped=None):
+    compact = long_plan(originals, profile, dropped)
     retimed = timed.retime_plan(compact, STEP)
+    sched.check_same_finger_gaps(retimed['gestures'], report_step_us=STEP, board_phase_us=retimed['board_phase_us'])
     windows = verify_plan(retimed)
     if {w['frame_count'] for w in windows} != {120, 300, 600}:
         raise ValueError('long 5 ms plan lacks a nominal clip length')
@@ -193,7 +206,8 @@ def convert(proposals, out, *, profile):
     out.mkdir(parents=True, exist_ok=False)
     index = {'pilot': {s: [] for s in SPLITS}, 'bulk': {s: [] for s in SPLITS}}
     stats = dict(profile=profile, report_step_us=STEP, proposals=str(proposals),
-                 proposals_sha256=sha256(proposals.read_bytes()).hexdigest(), planned={}, rejections={}, unused={})
+                 proposals_sha256=sha256(proposals.read_bytes()).hexdigest(), planned={}, rejections={}, unused={},
+                 close_gap_dropped={})
     need = parents_needed(profile)
     for split in SPLITS:
         entries = sorted((e for stage in source.values() for e in stage.get(split, [])), key=lambda e: e['seed'])
@@ -208,11 +222,11 @@ def convert(proposals, out, *, profile):
             if plan['split'] != split or plan['seed'] != e['seed']:
                 raise ValueError('proposal identity differs from its index: ' + e['id'])
             queue.append((raw, plan))
-        rows, failures = index['bulk'][split], Counter()
+        rows, failures, dropped = index['bulk'][split], Counter(), []
         while len(queue) >= need:
             originals = queue[:need]
             try:
-                compact, retimed = physical(originals, profile)
+                compact, retimed = physical(originals, profile, dropped)
             except ValueError as exc:
                 failures[str(exc)[:160]] += 1
                 queue.pop(0)  # drop the first parent and try the next composition
@@ -222,6 +236,7 @@ def convert(proposals, out, *, profile):
             rows.append(_emit(out, rid, originals, compact, retimed, split, profile))
         stats['planned'][split], stats['rejections'][split] = len(rows), dict(failures)
         stats['unused'][split] = [p['seed'] for _, p in queue]
+        stats['close_gap_dropped'][split] = sorted({tuple(d.values()) for d in dropped})
         print(split, len(rows), 'rejections', sum(failures.values()), 'unused', len(queue), flush=True)
     return _finish(out, index, stats)
 

@@ -169,6 +169,15 @@ def candidate_intervals(labels, max_us=2_500_000, max_contacts=8):
                     for j,a in enumerate(contents) for b in contents[j+1:])
             if bad:
                 break
+            # A board track lifting under 25 ms before touching down again is
+            # one continuous path in the game; drop such excerpts (GESTURES.md).
+            last,close={},False
+            for c in sorted(contents,key=lambda c:c['down_us']):
+                if c['track'] in (0,1):
+                    close|=c['track'] in last and c['down_us']-last[c['track']]<sched.MIN_SAME_FINGER_GAP_MS*1000
+                    last[c['track']]=c['up_us']
+            if close:
+                break
             result.append((lo,hi))
     return result
 

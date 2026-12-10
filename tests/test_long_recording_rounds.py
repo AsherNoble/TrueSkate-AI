@@ -174,3 +174,20 @@ def test_post_stop_status_read_tolerates_one_late_reply():
         raise ConnectionRefusedError()
     with pytest.raises(ConnectionRefusedError):
         pilot.status_read('p', '/status', request=refused)
+
+
+def test_long_plan_drops_a_sequence_with_a_short_same_finger_gap(monkeypatch):
+    import build_long_recording_plans as build
+    monkeypatch.setattr(build, 'verify_plan', lambda plan: [])
+    raw, bad = _original(3, replay=('seq-07',))
+    seq = next(s for s in bad['sequences'] if s['sequence_id'] == 'seq-07')
+    first = next(g for g in bad['gestures'] if g['sequence_id'] == 'seq-07')
+    bad['gestures'].append(dict(first, gesture_id='seq-07-01', onset_ms=first['onset_ms'] + 310))   # 10 ms lift
+    seq['gesture_ids'].append('seq-07-01')
+    originals = [_original(1), _original(2), (json.dumps(bad).encode(), bad), _original(4)]
+    dropped = []
+    plan = build.long_plan(originals, LONG, dropped)
+    assert dropped == [dict(seed=3, sequence_id='seq-07', origin='human-derived')]
+    assert (3, 'seq-07') not in {(s['long_source']['seed'], s['long_source']['sequence_id']) for s in plan['sequences']}
+    assert 'recursive_replay' not in plan or not plan['recursive_replay']['replaced']
+    sched.check_same_finger_gaps(plan['gestures'])

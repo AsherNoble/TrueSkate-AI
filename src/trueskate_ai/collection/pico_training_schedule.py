@@ -38,6 +38,11 @@ LONG_CONTINUOUS_PROFILES = {
 }
 CONTINUOUS_PROFILES = {CONTINUOUS_PROFILE, *LONG_CONTINUOUS_PROFILES}
 RECORDING_SECONDS = 60
+# A board finger lifted for less than this before touching down again is not
+# seen by the game: it draws one continuous path, so labels (two contacts)
+# disagree with the screen. Round-3 audit clip 35: 10 ms merged; 30-35 ms
+# gaps were seen (GESTURES.md, IDM-CLIP-AUDIT-R3-20261210). Builders reject it.
+MIN_SAME_FINGER_GAP_MS = 25
 
 
 def profile_duration_ms(profile):
@@ -72,6 +77,28 @@ def end_ms(gesture):
 
 def shifted(gestures, ms):
     return [dict(g, onset_ms=round(g['onset_ms'] + ms, 3)) for g in gestures]
+
+
+def check_same_finger_gaps(gestures, *, report_step_us=None, board_phase_us=BOARD_PHASE_US,
+                           min_gap_ms=MIN_SAME_FINGER_GAP_MS):
+    """Reject a board finger (0/1) lifting for under ``min_gap_ms`` before its next contact.
+
+    With ``report_step_us`` the physical down/lift report slots are checked
+    (the 5 ms retime can shorten an authored gap by up to one report).
+    """
+    origin = 1_000_000 + board_phase_us
+    def edge(ms):
+        us = origin + round(ms * 1000)
+        return us if report_step_us is None else timed._nearest_slot(us, report_step_us)
+    last = {}
+    for g in sorted(gestures, key=lambda g: g['onset_ms']):
+        finger = g['finger']
+        if finger not in (0, 1):
+            continue
+        down, up = edge(g['onset_ms']), edge(end_ms(g))
+        if finger in last and down - last[finger] < min_gap_ms * 1000:
+            raise ValueError(f'same finger lifts for under {min_gap_ms} ms between contacts')
+        last[finger] = max(up, last.get(finger, up))
 
 
 def check_geometry(gestures):
@@ -351,6 +378,7 @@ def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections, contac
             if max(map(end_ms, contacts)) > limit_ms:
                 raise ValueError('does not fit bounded sequence interval')
             check_contact_profile(contacts, contact_profile)
+            check_same_finger_gaps(contacts)
             placed = shifted(contacts, start_ms)
             preflight(placed, max(map(end_ms, placed)))
         except ValueError as exc:
@@ -451,6 +479,7 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
         traces = jitter_spin_taps(traces, random.Random(spin_key))
     preflight(traces, DURATION_MS)
     check_contact_profile(traces, contact_profile)
+    check_same_finger_gaps(traces)
     return dict(schema=SCHEMA, trajectory_version=timed.VERSION, seed=seed, split=split,
         board_phase_us=BOARD_PHASE_US, duration_ms=DURATION_MS, gestures=traces, sequences=sequences,
         scheduled_training_intervals_ms=TRAINING_INTERVALS, requested_mix={'procedural':(100-human_percent)/100,'human-derived':human_percent/100},

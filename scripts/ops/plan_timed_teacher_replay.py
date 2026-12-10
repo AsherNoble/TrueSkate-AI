@@ -257,6 +257,8 @@ def replace_sequence(plan, sequence_id, labels, source, lo, hi, variation, revie
         sequence_id=sequence_id, gesture_ids=[g['gesture_id'] for g in gestures],
         variation=variation, perturbation=transform)
     plan['gestures'] = sorted(others+gestures,key=lambda g:(g['onset_ms'],g['finger']))
+    # Never repaired: an excerpt that leaves a finger lifted under 25 ms is rejected.
+    sched.check_same_finger_gaps(plan['gestures'])
     plan['realized_human_sources'] = [dict(source=s['source_id'],source_class=s['source_class'],
         outcome=s['source_outcome'],source_group=s.get('source_episode_id'),original_indices=s['source_gesture_indices'])
         for s in seqs if s['origin']=='human-derived']
