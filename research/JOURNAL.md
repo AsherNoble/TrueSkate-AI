@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-11 — Faster verified recording uploads on the rig (IDM-DRIVE-SPEED-20261211)
+
+- **Ran** compared three consecutive November pilot archives at four transfers against the next three at eight, with 16 MiB Drive chunks and mixed file-size ordering. Used ordinary uploads in the existing queue.
+- **Result** 2.37 GB in 637 s versus 2.35 GB in 423 s, or 29.8 versus 44.4 Mbps. Each recording had 143–145 files. All verified, with a maximum observed rclone RSS of 159 MiB in the tuned sample.
+- **Decision** keep the tuned profile for Personal Drive archive uploads and retain the existing lease and integrity checks. Treat 20.0 GB/h as an observed rate on these recordings.
+
 ## 2026-12-11 — Full rig training-data copy started (IDM-DRIVE-FULL-20261211)
 
 - **Ran** counted training source files and started a detached copy-only worker over six closed campaign manifests, followed by eligible loose research files, historical dataset folders and training scratch.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** 10094 continuous stock without obsolete in-game sweeps, compared 13.1 s H.264/HEVC clips, and used the operator-approved 60-frame overlap stride on two HEVC recordings.
 - **Result** 10094 supported 8 disjoint windows, registered 5 within quota (72 then); HEVC 32.6 MB vs 66.0 MB, finish 20.46 vs 23.54 s, both 60 fps/1656×3584. 10000/10001 each admitted 12 (96 total), ~111 clips/h for the first sequential pair including pause/selection.
 - **Decision** preserve exact label timing and recording-level split, use new cross-cell pipeline; ~2h goal requires 252/h for remaining 504, not yet demonstrated. No training/spend. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
-
-## 2026-11-30 — Bulk speed coverage isolated and a higher receiver tier passed (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** compared 05045 (19/25 speed refusals, zero clips) and 05287 (14/24, four clips), then qualified the additional isolated 5 ms 3.5-tier moving receiver. Old per-layout caps were 2.2–2.73/s; no measured timing/position fault in refused contacts.
-- **Result** six layouts passed at ≥3.6036/s, worst direct clock 0.120 ms, max step 0.018 and receiver error 0.000554 normalized. Original firmware restored and verified. Pilot 50 + bulk 13 = 63. Pilot middle/index/spin/overlap clips 48/29/8/7; first 11 bulk 11/2/1/2.
-- **Decision** use additional receiver prospectively only; original 5 ms/2% actual admission gate and historical labels unchanged. Bulk resumed, no spend. Private rig proof `M1-RECURSIVE-PILOT-20261129/inbound-load-and-pilot-01/five-ms-speed35-physical-01/`.

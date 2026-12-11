@@ -269,3 +269,24 @@ def test_direct_stage_digest_matches_current_skateboard_catalogue(recording):
     digest,_=load_bundle(bundle/'bundle.json'); index,_=idm.bundle_index(bundle)
     assert 'skateboards.json' in index['metadata']['training_files']
     assert stage._read_bundle(bundle,index)==digest
+
+
+def test_copy_tuning_is_limited_to_personal_archive_uploads(tmp_path, monkeypatch):
+    store = ar.Rclone()
+    calls = []
+    def capture(*args):
+        assert Path(args[args.index("--files-from-raw") + 1]).read_text() == "frame.npy\n"
+        assert "--immutable" in args
+        calls.append(args)
+    monkeypatch.setattr(store, "run", capture)
+    remote = ar.DEFAULT_REMOTE + "/recordings/test/files"
+    store.copy_members(tmp_path, remote, ["frame.npy"])
+    store.copy_members(remote, tmp_path, ["frame.npy"])
+    store.copy_members(tmp_path, REMOTE, ["frame.npy"])
+    upload, *unchanged = calls
+    assert upload[upload.index("--transfers") + 1] == "8"
+    assert upload[upload.index("--drive-chunk-size") + 1] == "16Mi"
+    assert upload[upload.index("--order-by") + 1] == "size,mixed,50"
+    for args in unchanged:
+        assert args[args.index("--transfers") + 1] == "4"
+        assert "--drive-chunk-size" not in args and "--order-by" not in args

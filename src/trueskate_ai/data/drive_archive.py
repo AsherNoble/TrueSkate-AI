@@ -238,8 +238,14 @@ class Rclone:
             return
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as selection:
             selection.write("\n".join(relative(n) for n in names) + "\n"); selection.flush()
+            # The rig uploads a few large movies/arrays alongside many tiny
+            # receipts. Keep both sizes moving and bound Drive chunk buffers
+            # to 8 * 16 MiB. Other remotes and restores keep their old settings.
+            personal_upload = isinstance(source, Path) and str(target).startswith(DEFAULT_REMOTE + "/")
+            tuning = (["--transfers", "8", "--drive-chunk-size", "16Mi", "--order-by", "size,mixed,50"]
+                      if personal_upload else ["--transfers", "4"])
             self.run("copy", str(source), str(target), "--files-from-raw", selection.name,
-                     "--immutable", "--transfers", "4", "--checkers", "4", "--stats", "0")
+                     "--immutable", *tuning, "--checkers", "4", "--stats", "0")
 
     def copy_index(self, content: bytes, remote: str) -> None:
         with tempfile.NamedTemporaryFile() as f:
