@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — First V4 admissions (M1-RECURSIVE-ROUND4A-20261211)
+
+- **Ran** four three-minute Inbound takes, restored stock firmware and reconciled the outstanding export under the paused collector lease.
+- **Result** two recordings supplied 73 clips each. Independent display timing withheld the other two. The final native movie and labels were complete when the physical wrapper exited, while its admission was still pending.
+- **Decision** finish queued proof and packing, then run the ordinary admission-only callback before closing each tranche.
+
 ## 2026-12-12 — Stage fourfold V4 collection (M1-RECURSIVE-ROUND4-20261212)
 
 - **Ran:** checked legacy plan provenance, prepared a true procedural-only recipe, V2/V3 replay pools, receipt-driven allocation and closed-tranche packaging.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** continued independently registered 2 ms pilot capture, validated the stock clock v3 proof, and demonstrated a 50 ms reset press returning to the exact original Inbound reference.
 - **Result** 27/50 actual clips: slots 00/01/02/03 have 9/9/8/1. The separate 5 ms fallback has three neutral trials reporting 323/323 completions and six direct contact-layout passes; actual stock qualification is pending.
 - **Decision** retain all 27 immutable admissions and original scene/timing checks. Finish independent 5 ms stock qualification before using it for new data. No Model 1 training or spend yet.
-
-## 2026-11-30 — Inbound actual composite smoke and five-park qualification passed (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** independently registered the first-cell captures 08013 validation, 08016 test and 05000 train, and completed each park’s own display-clock qualification.
-- **Result** at 15:46 UTC the actual gate passed: nine admitted clips (one 600, three 300, five 120) across three native recordings, not one. Full source/label bytes unchanged; new bundles declare direct resize.
-- **Decision** continue bounded detached production toward exactly 600, retaining source-family split isolation and all episode gates. No Model 1 training yet. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)

@@ -107,6 +107,14 @@ if __name__=="__main__":
     for name in ("manifest","capture","out","teachers","restore","clock"):
         p.add_argument("--"+name,required=True,type=Path)
     p.add_argument("--owner",required=True)
+    p.add_argument("--settle-from",type=Path,help="Original capture-ahead command-base.json for already-finalized native exports")
+    p.add_argument("--settlement-audit",type=Path,help="New directory for the admission log and ledger snapshots")
     a=p.parse_args()
+    if bool(a.settle_from) != bool(a.settlement_audit):
+        p.error("--settle-from and --settlement-audit must be supplied together")
+    if a.settle_from:
+        from settle_v4_tranche import settle
+        restore_verified(a.restore,a.clock)
+        settle(a.manifest,a.capture,a.settle_from,a.owner,a.settlement_audit)
     result=close(a.manifest.resolve(),a.capture.resolve(),a.out.resolve(),load(a.teachers),a.restore,a.clock,a.owner)
     print(result["bundle_digest"],len(result["recording_ids"]))

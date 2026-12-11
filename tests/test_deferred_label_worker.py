@@ -92,3 +92,43 @@ def test_manifest_change_and_excess_backlog_fail_closed(tmp_path):
     manifest.write_text(manifest.read_text()+'\n')
     with pytest.raises(ValueError,match='manifest changed'):
         worker.choose_work(manifest,root,rows,identity,24,pack_pending=True)
+
+
+def test_settle_requires_finished_native_and_matching_paused_owner(tmp_path,monkeypatch):
+    import settle_v4_tranche as batch
+    manifest,root,_,receiver,_=fixture(tmp_path)
+    lease=tmp_path/'lease';lease.write_text('collector')
+    monkeypatch.setattr(batch,'LEASE',lease)
+    cmd=tmp_path/'command.json'
+    save(cmd,['python','-u','run_timed_pico_capture_ahead.py','--out',str(root),'--manifest',str(manifest),
+              '--receiver',str(receiver),'--','--rig-owner','collector'])
+    with pytest.raises(ValueError,match='paused'):
+        batch.settle(manifest,root,cmd,'collector',tmp_path/'audit')
+    (root/'PAUSE').touch()
+    with pytest.raises(ValueError,match='unfinished native'):
+        batch.settle(manifest,root,cmd,'collector',tmp_path/'audit')
+    assert not (root/'complete'/'clock-evidence.json').exists()
+
+
+def test_settle_consumes_withhold_via_admission_only_while_paused(tmp_path,monkeypatch):
+    import settle_v4_tranche as batch
+    manifest,root,_,receiver,state=fixture(tmp_path)
+    lease=tmp_path/'lease';lease.write_text('collector')
+    monkeypatch.setattr(batch,'LEASE',lease)
+    (root/'PAUSE').touch()
+    save(root/'native-pending'/'capture.json',{'status':'captured'})
+    for row in state['pending_exports']:
+        save(root/row['id']/'clock-evidence.json',{'status':'withheld'})
+    cmd=tmp_path/'command.json'
+    save(cmd,['python','-u','run_timed_pico_capture_ahead.py','--out',str(root),'--manifest',str(manifest),
+              '--receiver',str(receiver),'--','--rig-owner','collector'])
+    def admission(args,**kwargs):
+        assert (root/'PAUSE').exists() and args[-1]=='--admission-only' and '--receiver' not in args
+        assert '--pending-worker-pack' in args and '--defer-native-export' in args and kwargs['check']
+        fresh=load(root/'campaign.json')
+        fresh['pending_exports']=[]
+        save(root/'campaign.json',fresh)
+    monkeypatch.setattr(batch.subprocess,'run',admission)
+    batch.settle(manifest,root,cmd,'collector',tmp_path/'audit')
+    assert load(tmp_path/'audit'/'ledger-before.json')==state
+    assert load(tmp_path/'audit'/'ledger-after.json')['pending_exports']==[]
