@@ -28,8 +28,20 @@ def settle(manifest, capture, command_file, owner, audit):
             raise ValueError("campaign manifest or ledger identity changed")
 
     guard()
+    recheck_quotas = None
     if not load(ledger).get("pending_exports"):
-        return
+        from supervise_recursive_bulk import CampaignQuotaReconciliation, campaign_progress
+        from trueskate_ai.collection.skateboards import quotas
+        recheck_quotas = quotas(load(manifest)["quotas"])
+        try:
+            campaign_progress(manifest,capture,recheck_quotas)
+        except CampaignQuotaReconciliation:
+            # An interrupted physical callback may have counted only the early
+            # rows of a ledger that still retains all later admitted statuses.
+            # Re-run its ordinary ordered admission below with recording paused.
+            pass
+        else:
+            return
     command = load(command_file)
     boundary = command.index("--")
     base, forwarded = command[:boundary], command[boundary+1:]
@@ -79,4 +91,6 @@ def settle(manifest, capture, command_file, owner, audit):
     guard()
     if load(ledger).get("pending_exports"):
         raise RuntimeError("ordered admission left pending exports")
+    if recheck_quotas is not None:
+        campaign_progress(manifest,capture,recheck_quotas)
     (audit/"ledger-after.json").write_bytes(ledger.read_bytes())

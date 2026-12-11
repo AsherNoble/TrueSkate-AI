@@ -803,7 +803,8 @@ proposal index to `propose --prior-proposals` to preserve excerpt and seed diver
 and previous closed handoffs and writes a finite manifest and the referenced plans.
 
 At handoff, keep the collector lease and pause the campaign after the native exports finish.
-When named label or pack reservations remain, give the closure command
+When named label or pack reservations remain, or an interrupted callback left partial
+quota counts, give the closure command
 `--settle-from <transaction>/command-base.json --settlement-audit <new-directory>`.
 It runs the ordinary offline label and packing checks, then calls ordered admission
 with `--admission-only` while the campaign stays paused. The audit retains the ledger

@@ -132,3 +132,36 @@ def test_settle_consumes_withhold_via_admission_only_while_paused(tmp_path,monke
     batch.settle(manifest,root,cmd,'collector',tmp_path/'audit')
     assert load(tmp_path/'audit'/'ledger-before.json')==state
     assert load(tmp_path/'audit'/'ledger-after.json')['pending_exports']==[]
+
+
+def test_paused_callback_replays_interrupted_quota_count_even_after_queue_settles(tmp_path,monkeypatch):
+    import settle_v4_tranche as batch
+    import supervise_recursive_bulk as supervisor
+    from trueskate_ai.collection.skateboards import PARKS
+    manifest,root,_,receiver,state=fixture(tmp_path)
+    data=load(manifest)
+    data["quotas"]=[dict(park=PARKS[0],skateboard=0,clips=30)]
+    save(manifest,data)
+    state.update(manifest_sha256=file_hash(manifest),pending_exports=[],quota_progress=[])
+    save(root/'campaign.json',state)
+    (root/'PAUSE').touch()
+    lease=tmp_path/'lease';lease.write_text('collector')
+    monkeypatch.setattr(batch,'LEASE',lease)
+    def partial(*_):
+        if not load(root/"campaign.json")["quota_progress"]:
+            raise supervisor.CampaignQuotaReconciliation("partial count")
+    monkeypatch.setattr(supervisor,"campaign_progress",partial)
+    cmd=tmp_path/'command.json'
+    save(cmd,['python','-u','run_timed_pico_capture_ahead.py','--out',str(root),'--manifest',str(manifest),
+              '--receiver',str(receiver),'--','--rig-owner','collector'])
+    calls=[]
+    def admission(args,**kwargs):
+        assert (root/'PAUSE').exists() and args[-1]=='--admission-only'
+        fresh=load(root/'campaign.json')
+        fresh['quota_progress']=[dict(park=PARKS[0],skateboard=0,clips=12)]
+        save(root/'campaign.json',fresh)
+        calls.append(args)
+    monkeypatch.setattr(batch.subprocess,'run',admission)
+    batch.settle(manifest,root,cmd,'collector',tmp_path/'audit')
+    assert len(calls)==1
+    assert load(tmp_path/'audit'/'ledger-after.json')['quota_progress'][0]['clips']==12
