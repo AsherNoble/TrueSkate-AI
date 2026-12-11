@@ -33,14 +33,18 @@ repository on the laptop and are **never** eligible for this offloader. Do not
 mount Drive over the capture directory. Do not run `rclone sync`, `move`,
 `delete` or `purge` against the archive.
 
-Use `rclone` v1.76.1 or compatible with a dedicated `drive.file` OAuth remote
-(the pilot is `trueskate-drive:`). Keep the config private (mode 0600) and
-outside Git; no account-wide OAuth grants or refresh token in Modal. Drive's
-external OAuth Testing authorizations can expire after seven days; establish
-longer-lived access before any real local eviction. Reconnect the dedicated
-remote if authorization fails. The CLI's remote root defaults to
-`trueskate-drive:TrueSkate-AI/synthetic-idm`; set `TRUESKATE_ARCHIVE_REMOTE` to
-another compatible rclone remote only if it exposes SHA-256 in its listings.
+Use `rclone` v1.76.1 or compatible with the dedicated `drive.file` OAuth remote
+`trueskate-drive-personal:`. Its Personal-mode client is account-only and
+avoids the seven-day External Testing expiry; the prior `trueskate-drive:`
+pilot is separate and disposable. Keep the config private (mode 0600) and
+outside Git; no account-wide OAuth grants, public sharing, or refresh token
+in Modal. Reconnect the same dedicated client if authorization fails (do not
+create a new client over the existing archive). The CLI defaults to
+`trueskate-drive-personal:TrueSkate-AI-Archive/synthetic-idm`; set
+`TRUESKATE_ARCHIVE_REMOTE` to another compatible rclone remote only if it
+exposes SHA-256 in its listings. The operator accepts single-copy synthetic
+storage; OAuth scoping and transport hashes do not protect against provider-
+wide deletion or loss. Expert originals remain on the laptop.
 
 Run from a session worktree with the main checkout's Python and
 `PYTHONPATH=src:scripts/ops`. Define `EVIDENCE_ROOT`, `ROUND`, `RID`, `PYTHON`
