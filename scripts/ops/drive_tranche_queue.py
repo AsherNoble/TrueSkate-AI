@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Durable enqueue/drain for one explicitly closed synthetic IDM tranche.
+
+The collector owns admission and the physical lease. The storage operator
+takes an exclusive rig booking before drain. No polling of live campaigns,
+collection commands, or local eviction is performed by this queue.
+"""
+import argparse
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+import subprocess
+import tempfile
+import time
+import threading
+
+from drive_archive import archive_recording, default_binary, rig_guard
+from drive_queue import copy_group
+from trueskate_ai.data import drive_archive as ar, idm_archive as idm
+
+SCHEMA = "trueskate-drive-closed-tranche-v1"
+
+
+def segment(value):
+    name = ar.relative(value)
+    if "/" in name:
+        raise ValueError("tranche and recording IDs must be single path components")
+    return name
+
+
+def write_new(path, content):
+    """Keep the first local commit, including after interruption."""
+    if path.exists():
+        if path.read_bytes() != content:
+            raise ValueError(f"existing queue artifact differs: {path.name}")
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def queue_lock(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if directory.is_symlink():
+        raise ValueError("queue directory may not be a symlink")
+    with (directory / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def closed_ids(manifest, ledger):
+    ids = idm.closed_recording_ids(manifest, ledger.parent, closed=True,
+                                   limit=max(1, len(json.loads(manifest.read_bytes())["recordings"])))
+    state = json.loads(ledger.read_bytes())["recordings"]
+    if set(ids) != {rid for rid, status in state.items() if status == "admitted"}:
+        raise ValueError("closed ledger contains admission outside the manifest")
+    return ids
+
+
+def closed_is_current(handoff):
+    root = Path(handoff["root"])
+    manifest = ar.member(root, handoff["manifest"])
+    ledger = ar.member(root, handoff["ledger"])
+    if ar.digest(manifest) != handoff["manifest_sha256"] or ar.digest(ledger) != handoff["ledger_sha256"]:
+        raise ValueError("closed tranche manifest or ledger changed")
+    ids = closed_ids(manifest, ledger)
+    if ids != handoff["recording_ids"]:
+        raise ValueError("closed tranche admission differs from handoff")
+    return root, manifest, ledger
+
+
+def enqueue(directory, root, manifest, campaign_root, tranche, recording_ids, remote_root):
+    root = Path(root).resolve(strict=True)
+    manifest_name = idm.rooted(root, manifest)
+    ledger_name = idm.rooted(root, Path(campaign_root) / "campaign.json")
+    ids = [segment(value) for value in recording_ids]
+    if not ids or len(set(ids)) != len(ids):
+        raise ValueError("supply the exact nonempty set of admitted recording IDs")
+    manifest_file = ar.member(root, manifest_name)
+    ledger_file = ar.member(root, ledger_name)
+    manifest_sha = ar.digest(manifest_file)
+    ledger_sha = ar.digest(ledger_file)
+    admitted = closed_ids(manifest_file, ledger_file)
+    if len(admitted) != len(ids) or set(admitted) != set(ids):
+        raise ValueError("handoff must include all and only the closed tranche's admitted recordings")
+    tranche = segment(tranche)
+    ar.remote_path(remote_root, "recordings", tranche)
+    handoff = dict(schema=SCHEMA, root=str(root), manifest=manifest_name, ledger=ledger_name,
+                   manifest_sha256=manifest_sha, ledger_sha256=ledger_sha, tranche=tranche,
+                   remote_root=remote_root, recording_ids=admitted)
+    closed_is_current(handoff)
+    write_new(directory / "handoff.json", ar.canonical(handoff))
+    return handoff
+
+
+def read_handoff(directory):
+    data = json.loads((directory / "handoff.json").read_bytes())
+    if data.get("schema") != SCHEMA:
+        raise ValueError("unknown closed-tranche queue schema")
+    closed_is_current(data)
+    return data
+
+
+def address(handoff, rid):
+    return ar.remote_path(handoff["remote_root"], "recordings", segment(handoff["tranche"]), segment(rid))
+
+
+def check_receipt(handoff, rid, receipt, raw):
+    index = ar.validate_index(json.loads(raw))
+    meta = index["metadata"]
+    if (raw != ar.canonical(index) or ar.identity(index) != receipt.get("index_sha256")
+            or receipt.get("archive") != address(handoff, rid) or receipt.get("verified") is not True
+            or receipt.get("files") != len(index["files"])
+            or receipt.get("bytes") != sum(row["bytes"] for row in index["files"])
+            or index["kind"] != "recording" or meta.get("recording_id") != rid
+            or meta.get("campaign_manifest") != handoff["manifest"] or meta.get("ledger") != handoff["ledger"]):
+        raise ValueError(f"queue receipt or index differs for {rid}")
+    for key in ("manifest", "ledger"):
+        row, = ar.members(index, [handoff[key]])
+        if row["sha256"] != handoff[key + "_sha256"]:
+            raise ValueError(f"queue archive does not match closed {key}")
+
+
+def verify_receipt(handoff, rid, receipt_dir):
+    receipt_file = receipt_dir / (segment(rid) + ".json")
+    if not receipt_file.exists():
+        return False
+    receipt = json.loads(receipt_file.read_bytes())
+    raw = receipt_file.with_suffix(".index").read_bytes()
+    check_receipt(handoff, rid, receipt, raw)
+    return True
+
+
+def progress(directory, handoff):
+    receipts = directory / "receipts"
+    done = [rid for rid in handoff["recording_ids"] if verify_receipt(handoff, rid, receipts)]
+    completed = set(done)
+    pending = [rid for rid in handoff["recording_ids"] if rid not in completed]
+    return dict(tranche=handoff["tranche"], verified=done, pending=pending, complete=not pending)
+
+
+def drain(directory, handoff, store, *, limit, width, notify=lambda event, rid: None):
+    if limit < 1 or width not in (1, 2, 3, 4):
+        raise ValueError("invalid drain limit or width")
+    root, manifest, ledger = closed_is_current(handoff)
+    receipts = directory / "receipts"
+    receipts.mkdir(mode=0o700, exist_ok=True)
+    state = progress(directory, handoff)
+    todo = state["pending"][:limit]
+    args = SimpleNamespace(root=root, campaign_manifest=manifest, campaign_root=ledger.parent,
+                           closed_campaign=True, remote_root=handoff["remote_root"], plan=False,
+                           lossless_packs=True, pack_receipts=receipts)
+
+    def copy(rid):
+        store.guard()
+        closed_is_current(handoff)
+        key = f"recordings/{handoff['tranche']}/{rid}"
+        receipt = archive_recording(args, store, rid, key=key)
+        # Read the ordinary committed index back before saving the local
+        # receipt. The receipt is the last local commit.
+        index = ar.load_remote_index(store, address(handoff, rid))
+        raw = ar.canonical(index)
+        check_receipt(handoff, rid, receipt, raw)
+        closed_is_current(handoff)
+        write_new(receipts / (rid + ".index"), raw)
+        write_new(receipts / (rid + ".json"), ar.canonical(receipt))
+        verify_receipt(handoff, rid, receipts)
+
+    errors = {}
+    if todo and not state["verified"]:
+        # Create and check the shared remote tranche folder before other
+        # recording workers start creating children beneath it.
+        errors, _ = copy_group(todo[:1], copy, notify, width=1)
+        todo = todo[1:]
+    if todo and not errors:
+        errors, _ = copy_group(todo, copy, notify, width=width)
+    closed_is_current(handoff)
+    result = progress(directory, handoff)
+    result["errors"] = {rid: str(error) for rid, error in errors.items()}
+    return result
+
+
+def drain_guard(owner, max_seconds, width):
+    if max_seconds <= 0:
+        raise ValueError("drain must have a positive time limit")
+    base = rig_guard(owner)
+    runtime = Path.home() / "trueskate-ai-runtime"
+    on_rig = runtime.is_dir()
+    if on_rig and not owner:
+        raise ValueError("a rig drain requires the archive's own exclusive lease")
+    deadline = time.monotonic() + max_seconds
+    pressure_lock = threading.Lock()
+    last_pressure_check = 0.0
+
+    def check():
+        nonlocal last_pressure_check
+        base()
+        if time.monotonic() >= deadline or (runtime / "tmp/PAUSE-drive-bulk").exists():
+            raise TimeoutError("archive window ended; resume from saved receipts")
+        if on_rig and width > 2:
+            with pressure_lock:
+                now = time.monotonic()
+                if now - last_pressure_check >= 5:
+                    level = subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
+                                                    timeout=2).strip()
+                    if level != b"1":
+                        raise RuntimeError("rig memory pressure; retry archive with at most two workers")
+                    last_pressure_check = now
+
+    return check
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--queue", type=Path, required=True)
+    sub = p.add_subparsers(dest="action", required=True)
+    en = sub.add_parser("enqueue")
+    en.add_argument("--root", type=Path, required=True)
+    en.add_argument("--campaign-manifest", type=Path, required=True)
+    en.add_argument("--campaign-root", type=Path, required=True)
+    en.add_argument("--tranche", required=True)
+    en.add_argument("--recording-id", action="append", required=True)
+    en.add_argument("--closed-campaign", action="store_true", required=True)
+    en.add_argument("--remote-root", default=os.environ.get("TRUESKATE_ARCHIVE_REMOTE", ar.DEFAULT_REMOTE))
+    dr = sub.add_parser("drain")
+    dr.add_argument("--limit", type=int, required=True)
+    dr.add_argument("--max-seconds", type=int, required=True)
+    dr.add_argument("--width", type=int, choices=(1, 2, 3, 4), default=1)
+    dr.add_argument("--rig-lease-owner")
+    dr.add_argument("--rclone", default=default_binary())
+    dr.add_argument("--rclone-config", type=Path)
+    sub.add_parser("status")
+    args = p.parse_args()
+    with queue_lock(args.queue):
+        if args.action == "enqueue":
+            handoff = enqueue(args.queue, args.root, args.campaign_manifest, args.campaign_root,
+                              args.tranche, args.recording_id, args.remote_root)
+            result = progress(args.queue, handoff)
+        else:
+            handoff = read_handoff(args.queue)
+            if args.action == "status":
+                result = progress(args.queue, handoff)
+            else:
+                guard = drain_guard(args.rig_lease_owner, args.max_seconds, args.width)
+                guard()
+                store = ar.Rclone(args.rclone, args.rclone_config, guard=guard)
+                result = drain(args.queue, handoff, store, limit=args.limit, width=args.width,
+                               notify=lambda event, rid: print(json.dumps(dict(event=event, recording_id=rid)), flush=True))
+    print(json.dumps(result, indent=2))
+    return 1 if result.get("errors") else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+

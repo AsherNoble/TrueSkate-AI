@@ -182,6 +182,64 @@ def test_admitted_archive_dependencies_audit_restore_and_eviction(recording,tmp_
     assert restored["downloaded_files"]==2 and idm.verify_restored_recording(root,index)["checked"]
 
 
+def test_closed_tranche_handoff_rejects_open_or_changed_ledger(recording, tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts/ops"))
+    import drive_tranche_queue as queue
+
+    root, manifest, captures, _, ledger, _, _ = recording
+    directory = tmp_path / "queue"
+    with queue.queue_lock(directory):
+        with pytest.raises(ValueError, match="all and only"):
+            queue.enqueue(directory, root, manifest, captures, "tranche-01", ["unknown"], "fixture:synthetic-idm")
+        original = ledger.read_bytes()
+        state = json.loads(original)
+        state["pending_exports"] = ["take"]
+        dump(ledger, state)
+        with pytest.raises(ValueError, match="settled"):
+            queue.enqueue(directory, root, manifest, captures, "tranche-01", ["take"], "fixture:synthetic-idm")
+        ledger.write_bytes(original)
+        handoff = queue.enqueue(directory, root, manifest, captures, "tranche-01", ["take"], "fixture:synthetic-idm")
+        assert queue.enqueue(directory, root, manifest, captures, "tranche-01", ["take"], "fixture:synthetic-idm") == handoff
+        with pytest.raises(ValueError, match="artifact differs"):
+            queue.enqueue(directory, root, manifest, captures, "tranche-02", ["take"], "fixture:synthetic-idm")
+        ledger.write_bytes(original + b"\n")
+        with pytest.raises(ValueError, match="manifest or ledger changed"):
+            queue.read_handoff(directory)
+
+
+def test_closed_tranche_drain_resumes_and_restores_exact_payload(recording, tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts/ops"))
+    import drive_tranche_queue as queue
+
+    root, manifest, captures, take, _, bundle, digest = recording
+    directory = tmp_path / "queue"
+    store = Store()
+    def interrupted():
+        raise RuntimeError("transfer interrupted")
+
+    with queue.queue_lock(directory):
+        handoff = queue.enqueue(directory, root, manifest, captures, "tranche-01", ["take"], "fixture:synthetic-idm")
+        store.after_copy = interrupted
+        result = queue.drain(directory, handoff, store, limit=1, width=2)
+        assert result["pending"] == ["take"] and result["errors"] and not result["complete"]
+        assert not (directory / "receipts/take.json").exists()
+        store.after_copy = lambda: None
+        result = queue.drain(directory, handoff, store, limit=1, width=2)
+        assert result["complete"] and result["verified"] == ["take"] and not result["errors"]
+        receipt = json.loads((directory / "receipts/take.json").read_bytes())
+        index = json.loads((directory / "receipts/take.index").read_bytes())
+        assert ar.identity(index) == receipt["index_sha256"]
+        restore = tmp_path / "restored"
+        ar.restore(store, receipt["archive"], restore, expected_index=receipt["index_sha256"])
+        assert idm.verify_restored_recording(restore, index)["bundle_digest"] == digest
+        assert (take / "native.mp4").exists() and (bundle / "frames.npy").exists()
+        store.after_copy = interrupted
+        assert queue.drain(directory, handoff, store, limit=1, width=2) == result
+        (directory / "receipts/take.index").write_bytes(b"{}")
+        with pytest.raises(ValueError, match="invalid archive index"):
+            queue.progress(directory, handoff)
+
+
 def test_recording_fails_on_ledger_or_receiver_change(recording):
     root,manifest,captures,take,ledger,bundle,digest=recording
     original=ledger.read_bytes(); dump(ledger,dict(manifest_sha256=ar.digest(manifest),recordings={"take":"admitted"},pending_exports=[{"id":"x"}]))

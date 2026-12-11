@@ -118,6 +118,37 @@ For packed uploads the worker limits each recording to four transfers with
 later groups at two. The independent index readback still uses the ordinary
 Drive path when the uploader uses a verified folder ID to shorten lookups.
 
+For ongoing collection, use a separate closed campaign for each storage
+handoff. The collector finishes the native/label workers, settles the ledger
+with no pending exports, and releases its booking. Supply the exact admitted
+IDs and a unique tranche name. Do not add more recordings to this manifest or
+edit its ledger after enqueue. The storage queue freezes both file digests and
+refuses a changed source, incomplete ID list or conflicting handoff.
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_tranche_queue.py \
+  --queue "$PRIVATE_QUEUE_DIR" enqueue --root "$EVIDENCE_ROOT" \
+  --campaign-manifest "$MANIFEST" --campaign-root "$CAPTURES" \
+  --tranche "$TRANCHE" --closed-campaign \
+  --recording-id "$FIRST_ADMITTED_ID" --recording-id "$SECOND_ADMITTED_ID"
+# After acquiring the separate archive booking:
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_tranche_queue.py \
+  --queue "$PRIVATE_QUEUE_DIR" drain --rig-lease-owner "$LEASE_OWNER" \
+  --limit 12 --max-seconds 1800 --width 2
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_tranche_queue.py \
+  --queue "$PRIVATE_QUEUE_DIR" status
+```
+
+Repeat `--recording-id` for all admitted takes. Each tranche has its own
+private queue directory and Drive destination. Drain always uses lossless
+packs and commits a local `.index` followed by a `.json` receipt for each
+verified take. The next drain continues only pending takes; an interrupted
+copy can be retried with the same key. `complete: true` confirms that every
+admitted ID has a verified receipt. Copy the small queue/receipts to the
+laptop for independent restoration references. Release the archive booking
+before allowing another collection batch. The queue runs only on explicitly
+enqueued closed tranches; it does not discover live takes or evict originals.
+
 For throughput, divide the sum of newly verified payload bytes by the time
 from the start of a group to its last receipt. Include idle time and retries.
 Previously committed takes and previously uploaded partial payloads do not

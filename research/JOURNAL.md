@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Closed-tranche storage handoff
+
+- **Ran** added an explicit archive queue for a settled immutable campaign with all admitted recording IDs, tested an interrupted packed upload, resumed it, and restored the exact admitted fixture.
+- **Result** local receipt and index checks pass; changed ledger, incomplete handoff and damaged receipt are rejected. All 38 targeted archive and queue tests passed.
+- **Decision** collector closes a distinct tranche and releases its lease; storage takes a bounded exclusive booking, drains the queue and returns verified receipts before the next tranche.
+
 ## 2026-12-11 — Faster lossless Drive recording migration (IDM-DRIVE-50GBH-20261211)
 
 - **Ran** grouped exact source files in selective ZIP packs, restored a full recording from Drive, checked its ordinary IDM admission and tested four concurrent uploads with independently checked cloud copies of identical packs.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** inspected power settings, boot time and system crash reports after remote recovery; installed persistent user keep-awake service and verified launchd restart.
 - **Result** AC/battery sleep already 0 and SleepDisabled=1. GPU restarts and WindowServer watchdog at 07:41 UTC preceded Intel integrated-GPU firmware panic at 07:42 UTC; next boot at 08:32 UTC. Both system and idle sleep assertions now active indefinitely after login.
 - **Decision** keep sleep prevention separate from collection; a GPU/kernel panic cannot be prevented by caffeinate alone. Retain existing recording and admission gates.
-
-## 2026-11-30 — Independent recording and proof queues; Inbound 120/120 (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** completed Inbound quotas, collected three new GB takes while native transfer/strict timing proof ran independently; audited two earlier timing failures against physical display holds.
-- **Result** 120/600 ledger clips. GB 10005 passed and packed 20 overlapping clips awaiting ledger admission. GB 10042, 10130, 10124 rejected on genuine marker/phase evidence, not a looser gate; last raw 10102 stopped safely but tunnel expired before exact cleanup.
-- **Decision** preserve the 5 ms/2% gate, separate proof backlog from on-phone attachment cap, use two-take batches and strict decode checkpoints, continue later cells after exhausting prior sources. No training/spend.
