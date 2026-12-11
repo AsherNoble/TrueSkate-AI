@@ -413,8 +413,8 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
                   allow_reviewed_routine_fallback=False, spin_jitter=False):
     if split not in ('train','validation','test') or any(p['split'] != split for p in parents):
         raise ValueError('parent split mismatch')
-    if human_percent not in (20, 50):
-        raise ValueError('human-derived share must be 20 or 50 percent')
+    if human_percent not in (0, 20, 50):
+        raise ValueError('human-derived share must be 0, 20 or 50 percent')
     if contact_profile not in CONTACT_PROFILES:
         raise ValueError('unknown contact profile')
     if reviewed_only:
@@ -432,7 +432,10 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
     layouts = list(weights)
     layouts.extend(choose(rng, weights) for _ in range(10-human_count-len(layouts)))
     rng.shuffle(layouts)
-    if human_percent == 20:
+    if human_percent == 0:
+        outcomes = []
+        banks = [[("procedural", layout, 2000) for layout in layouts[i:i+5]] for i in (0,5)]
+    elif human_percent == 20:
         # Retain the earlier pilot's RNG order, source identities and complete paths.
         secondary = ('varied','failed','nominal-success','failed','nominal-success')[seed % 5]
         outcomes = ['varied',secondary]

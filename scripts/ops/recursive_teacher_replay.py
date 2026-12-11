@@ -243,7 +243,9 @@ def adapt_template(template, sources, seen, *, template_sha256, variation='exact
     return plan, rejected
 
 
-def propose(recordings, export, templates, out, *, replace_count=3, max_attempts=100, variation='exact'):
+def propose(recordings, export, templates, out, *, replace_count=3, max_attempts=100, variation='exact', teacher_version='v2'):
+    if teacher_version not in ('v2','v3'):
+        raise ValueError('unknown replay teacher version')
     manifest=read(recordings)
     if manifest.get('schema') != SOURCE_SCHEMA:
         raise ValueError('expected additional human recordings manifest')
@@ -282,7 +284,7 @@ def propose(recordings, export, templates, out, *, replace_count=3, max_attempts
                 if plan is None:
                     stats[f'no_candidate/{split}']+=1
                     continue
-                ident=f'recursive-v2-{template["seed"]:05d}'
+                ident=f'recursive-{teacher_version}-{template["seed"]:05d}'
                 target=out/f'{ident}.json'
                 write(target,plan)
                 result[stage][split].append(dict(id=ident,plan=str(target.resolve()),
@@ -314,6 +316,7 @@ def main():
     replay=sub.add_parser('propose',help='automatically replace fresh 50:50 plan slots with complete predicted excerpts')
     for name in ('recordings','export','templates','out'):
         replay.add_argument('--'+name,type=Path,required=True)
+    replay.add_argument('--teacher-version',choices=('v2','v3'),default='v2')
     replay.add_argument('--replace-count',type=int,choices=(1,2,3),default=3)
     replay.add_argument('--max-attempts',type=int,default=100)
     replay.add_argument('--variation',choices=(*sched.VARIANT_MIX,'mixed'),default='exact',
@@ -335,7 +338,7 @@ def main():
             p.error('--max-attempts must be positive')
         print(json.dumps(propose(args.recordings,args.export,args.templates,args.out,
                                  replace_count=args.replace_count,max_attempts=args.max_attempts,
-                                 variation=args.variation)))
+                                 variation=args.variation,teacher_version=args.teacher_version)))
 
 
 if __name__=='__main__':

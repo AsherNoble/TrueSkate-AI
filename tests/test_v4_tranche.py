@@ -1,0 +1,86 @@
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+import pytest
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"/"ops"))
+import build_v4_tranche as b
+from v4_replay_sources import prepare
+
+
+def test_allocate_counts_real_admissions_and_reserved_rows(tmp_path,monkeypatch):
+    monkeypatch.setattr(b,"verify_plan",lambda p:None)
+    folder=tmp_path
+    index={"bulk": {"train":[],"validation":[],"test":[]}}
+    for n in range(8):
+        rid=f"r{n}"
+        plan=dict(sequences=[dict(origin="procedural")],seed=n,split="train")
+        path=folder/(rid+".json")
+        path.write_text(json.dumps(plan))
+        index["bulk"]["train"].append(dict(id=rid,seed=n,split="train",plan=path.name,
+                                           sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+    ix=folder/"index.json"
+    ix.write_text(json.dumps(index))
+    park=b.PARKS[0]
+    history=dict(manifest_sha256="a",reserved_ids=["r0","unused"],admitted=[
+        dict(recipe="v2",clips=b.TARGET-9,park=park,skateboard=0,split="train")])
+    manifest,files=b.allocation([history],{"random":ix},{park:dict(park_reference="r",display_cadence_qualification="d")},
+                                {},1500,folder)
+    assert sum(x["clips"] for x in manifest["quotas"])==9
+    assert len(files)==3 and "r0" not in files
+    assert all(r["skateboard"]!=0 for r in manifest["recordings"])
+    with pytest.raises(ValueError,match="duplicate"):
+        b.allocation([history,history],{}, {park:{}}, {},1500,folder)
+
+
+def test_recipe_identity_and_source_exclusion():
+    assert b.recipe_of({"sequences":[{"origin":"procedural"},{"origin":"human-derived"}]}, {})=="legacy-mixed"
+    seq=dict(origin="human-derived",teacher={"checkpoint":"sha"},label_origin="model1-prediction")
+    assert b.recipe_of({"sequences":[seq]}, {"sha":"v3"})=="v3"
+    with pytest.raises(ValueError,match="unknown"):
+        b.recipe_of({"sequences":[seq]}, {})
+    rows=[dict(id=i,video_sha256=i,seed_family=i,split="train") for i in ("a","b")]
+    prev=dict(prior_families=[],prior_videos=[],admitted_plan_seeds=[],recordings=rows)
+    plan=dict(split="train",seed=12,sequences=[dict(rows[0],origin="human-derived")])
+    raw=dict(gesture_files={"a":"a.json","b":"b.json"},checkpoint="sha")
+    ready=dict(recordings=2,checkpoint="sha",training_bundle="v3")
+    new,sub=prepare(prev,[plan],raw,ready)
+    assert new["recordings"]==rows[1:] and new["prior_bundle"]=="v3"
+    assert list(sub["gesture_files"])==["b"]
+
+
+def test_close_refuses_unsettled_exports_before_pack(tmp_path,monkeypatch):
+    import close_v4_tranche as close
+    lease=tmp_path/"lease"
+    lease.write_text("owner")
+    monkeypatch.setattr(close,"LEASE",lease)
+    capture=tmp_path/"captures"
+    capture.mkdir()
+    (capture/"PAUSE").touch()
+    manifest=tmp_path/"manifest.json"
+    manifest.write_text("{}")
+    (capture/"campaign.json").write_text(json.dumps(dict(manifest_sha256=b.file_hash(manifest),
+                                                          pending_exports=[dict(id="still-live")])))
+    monkeypatch.setattr(close,"restore_verified",lambda *_: {"restored":True})
+    with pytest.raises(ValueError,match="unsettled"):
+        close.close(manifest,capture,tmp_path/"out",{},None,None,"owner")
+    assert not (tmp_path/"out").exists()
+
+
+def test_v4_park_profile_requires_full_ten_park_case_matrix(monkeypatch):
+    import os
+    import subprocess
+    wt=Path(__file__).resolve().parents[1]
+    env=dict(os.environ,PYTHONPATH=os.pathsep.join(map(str,(wt/"src",wt/"scripts/ops"))))
+    code="""from fixed_scene_selector import PARKS, required_cases, read_profile
+from pathlib import Path
+import sys
+assert len(PARKS) == int(sys.argv[1])
+assert set(read_profile(Path(sys.argv[2]))['parks']) == set(PARKS)
+assert sum(1 for k,a,b,i in required_cases() if k=='park' and i==0) == len(PARKS)**2"""
+    for count,profile in [(5,"xr2_fixed_selector.json"),(10,"xr2_fixed_selector_round4.json")]:
+        if count==10: env["TRUESKATE_PARK_PROFILE"]="round4"
+        else: env.pop("TRUESKATE_PARK_PROFILE",None)
+        subprocess.run([sys.executable,"-c",code,str(count),str(wt/"config"/profile)],env=env,check=True)

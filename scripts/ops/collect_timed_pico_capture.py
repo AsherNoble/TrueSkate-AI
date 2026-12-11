@@ -88,10 +88,11 @@ def verify_plan(plan):
         raise ValueError('missing or duplicate gesture identities')
     mix = plan.get('requested_mix')
     allowed = ({'procedural':.8,'human-derived':.2}, {'procedural':.5,'human-derived':.5})
-    if mix not in allowed or ((profile in sched.COMPACT_PROFILES or long_profile) and mix != allowed[1]):
+    pure = profile == 'continuous-155s-stock-v1' and mix == {'procedural':1.,'human-derived':0.}
+    if not pure and (mix not in allowed or ((profile in sched.COMPACT_PROFILES or long_profile) and mix != allowed[1])):
         raise ValueError('unsupported requested sequence mix')
     sequence_count = long_profile[3] if long_profile else 10
-    expected_counts = {origin:round(weight*sequence_count) for origin,weight in mix.items()}
+    expected_counts = {origin:round(weight*sequence_count) for origin,weight in mix.items() if weight}
     if (min(g['onset_ms'] for g in paths) < 0 or max(map(sched.end_ms, paths)) > plan['duration_ms']
             or Counter(s['origin'] for s in plan['sequences']) != expected_counts):
         raise ValueError('plan duration or sequence mix invalid')

@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Stage fourfold V4 collection (M1-RECURSIVE-ROUND4-20261212)
+
+- **Ran:** checked legacy plan provenance, prepared a true procedural-only recipe, V2/V3 replay pools, receipt-driven allocation and closed-tranche packaging.
+- **Result:** the two ordinary staged initial plans are historical 50:50 recipes. The new random recipe has 38 procedural sequences and passes the unchanged geometry, gap and timing preflight.
+- **Decision:** report initial mixed takes honestly. Balance later tranches by actual admits across the three recipes, ten qualified parks and six slots; alternate exclusive capture and archive bookings.
+
 ## 2026-12-11 — Round 4a staged, then held at operator request (M1-RECURSIVE-ROUND4A-20261211)
 
 - **Ran** built four fresh 155 s v2-derived/procedural plans (all passed the 25 ms gap check), staged Inbound slots 0/1 for up to 228 clips, and bound the fresh ledger to the qualified round-2 image. Disk guard checks free space each one-take batch.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** independently registered the first-cell captures 08013 validation, 08016 test and 05000 train, and completed each park’s own display-clock qualification.
 - **Result** at 15:46 UTC the actual gate passed: nine admitted clips (one 600, three 300, five 120) across three native recordings, not one. Full source/label bytes unchanged; new bundles declare direct resize.
 - **Decision** continue bounded detached production toward exactly 600, retaining source-family split isolation and all episode gates. No Model 1 training yet. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
-
-## 2026-11-30 — Faster explicitly versioned native RGB packing (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** benchmarked the same earlier 3,110-frame native movie and 1,020 admitted frame indices, comparing legacy resize, selected legacy resize and direct PyAV area resize; checked all native PTS and dimensions.
-- **Result** local decode/resize loops took 110.49, 46.09 and 14.68 s. Selected legacy pixels were byte-identical; direct resize differed by ≤2/255 for 99% of RGB channels, with mean absolute difference 0.284/255. One-thread cv2 gave no speed gain.
-- **Decision** explicit fast transform for new records only, preserve full native video/labels and original indices, match the declared transform in human inference. Private benchmark `M1-RECURSIVE-PILOT-20261129/native-rgb-packing-benchmark-01/`.

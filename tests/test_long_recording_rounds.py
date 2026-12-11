@@ -191,3 +191,17 @@ def test_long_plan_drops_a_sequence_with_a_short_same_finger_gap(monkeypatch):
     assert (3, 'seq-07') not in {(s['long_source']['seed'], s['long_source']['sequence_id']) for s in plan['sequences']}
     assert 'recursive_replay' not in plan or not plan['recursive_replay']['replaced']
     sched.check_same_finger_gaps(plan['gestures'])
+
+
+def test_round4_all_procedural_plan_passes_real_physical_preflight():
+    import build_long_recording_plans as builder
+    parents = []
+    for seed in range(81000, 81010):
+        plan = sched.make_schedule(seed, "train", [], human_percent=0, contact_profile="two-active",
+                                   reviewed_only=True, spin_jitter=True)
+        parents.append((builder._encoded(plan), plan))
+    _, physical = builder.physical(parents, "continuous-155s-stock-v1")
+    assert physical["requested_mix"] == {"procedural":1, "human-derived":0}
+    assert len(physical["sequences"]) == 38
+    assert all(seq["origin"] == "procedural" for seq in physical["sequences"])
+    assert physical["realized_human_sources"] == []

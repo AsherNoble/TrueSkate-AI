@@ -783,3 +783,28 @@ to the model.
 Menu qualification is distinct from gameplay/timing qualification. Collection
 stays paused until explicitly authorized; all existing recording and timing
 admission gates continue to apply.
+
+### V4 finite collection and Drive handoff
+
+The staged four-plan Inbound transaction uses the pinned five-park release.
+For later rounds that use the expanded selector set `TRUESKATE_PARK_PROFILE=round4`
+in the isolated release environment and run the existing full selector and per-park
+cadence qualification with `config/xr2_fixed_selector_round4.json`. Count only
+qualified parks when calling `build_v4_tranche.py`. A pair of menu screenshots alone
+does not establish the timing qualification.
+
+Generate all-random plans with `build_long_recording_plans.py procedural --procedural-only`
+and the 155-second profile. For human plans use `recursive_teacher_replay.py propose` and
+`build_long_recording_plans.py convert` with the matching `--teacher-version v2|v3`.
+`v4_replay_sources.py` prepares V3 replay inputs after the complete human label export.
+`build_v4_tranche.py` consumes the qualified park references, indexes, checkpoint identities
+and previous closed handoffs and writes a finite manifest and the referenced plans.
+
+At handoff, the collector owns the rig, has paused the campaign and settled its workers.
+Run `close_v4_tranche.py` through the rig GUI launcher with the manifest, capture root,
+output folder, teacher identities, owner, and verified firmware restore and clock receipts.
+Keep handoff.json and pass its manifest/ledger digests, complete admitted ID list and compact
+bundle path/digest to the storage owner. Release the rig for exclusive archive. Retain
+withheld takes, qualifications, diagnostics and human footage. Resume in a fresh unique
+campaign root after storage returns its receipts and releases the rig. A closed ledger is
+immutable. Take the next quota from actual admitted clip counts.

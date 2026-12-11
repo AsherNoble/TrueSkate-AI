@@ -51,9 +51,13 @@ def long_plan(originals, profile, dropped=None):
     (lo, hi), = intervals
     if len({p['split'] for _, p in originals}) != 1:
         raise ValueError('long plan parents must share one split')
+    mix = originals[0][1]["requested_mix"]
+    pure = mix == {"procedural": 1., "human-derived": 0.}
+    if pure and profile != "continuous-155s-stock-v1":
+        raise ValueError("all-procedural long plans require the round-4 profile")
     pool = []
     for k, (_, plan) in enumerate(originals):
-        if plan['duration_ms'] != sched.DURATION_MS or plan.get('requested_mix') != {'procedural': .5, 'human-derived': .5}:
+        if plan['duration_ms'] != sched.DURATION_MS or plan.get('requested_mix') != mix or (not pure and mix != {'procedural': .5, 'human-derived': .5}):
             raise ValueError('long plans join original 52 s 50:50 plans')
         groups = {}
         for g in plan['gestures']:
@@ -75,9 +79,10 @@ def long_plan(originals, profile, dropped=None):
     for origin in ('procedural', 'human-derived'):
         rows = [r for r in pool if r['seq']['origin'] == origin]
         rows.sort(key=lambda r: (not r['replay'], r['k'], r['first']))
-        if len(rows) < count // 2:
+        needed = round(count * mix[origin])
+        if len(rows) < needed:
             raise ValueError('not enough complete sequences in the supplied originals')
-        chosen += rows[:count // 2]
+        chosen += rows[:needed]
     if any(r['replay'] for r in pool) and not all(r in chosen for r in pool if r['replay']):
         raise ValueError('too many predicted replays for one long plan')
     chosen.sort(key=lambda r: (r['k'], r['first']))
@@ -158,18 +163,22 @@ def _finish(out, index, stats):
     return index
 
 
-def build_procedural(evidence_root, roles, out, *, profile, start_seed, counts):
+def build_procedural(evidence_root, roles, out, *, profile, start_seed, counts, procedural_only=False):
     from trueskate_ai.collection.pico_seed_library import load_parents
-    snapshot = Path(roles).read_bytes()
-    sidecar = json.loads(snapshot)
-    role_proof = dict(schema=sidecar['schema'], revision=sidecar.get('revision'), sha256=sha256(snapshot).hexdigest())
+    sidecar = role_proof = None
+    if not procedural_only:
+        snapshot = Path(roles).read_bytes()
+        sidecar = json.loads(snapshot)
+        role_proof = dict(schema=sidecar['schema'], revision=sidecar.get('revision'), sha256=sha256(snapshot).hexdigest())
+    elif profile != "continuous-155s-stock-v1":
+        raise ValueError("all-procedural collection requires the round-4 profile")
     out.mkdir(parents=True, exist_ok=False)
     index = {'pilot': {s: [] for s in SPLITS}, 'bulk': {s: [] for s in SPLITS}}
     stats = dict(role_review=role_proof, start_seed=start_seed, spin_jitter=True, profile=profile,
                  report_step_us=STEP, planned={}, rejections={})
     seed = start_seed
     for split, count in zip(SPLITS, counts, strict=True):
-        parents = load_parents(evidence_root, split, sidecar)
+        parents = [] if procedural_only else load_parents(evidence_root, split, sidecar)
         rows, failures = index['bulk'][split], Counter()
         while len(rows) < count:
             if sum(failures.values()) > max(200, 20 * count):
@@ -178,13 +187,14 @@ def build_procedural(evidence_root, roles, out, *, profile, start_seed, counts):
             while len(originals) < parents_needed(profile):
                 current, seed = seed, seed + 1
                 try:
-                    plan = sched.make_schedule(current, split, parents, human_percent=50, reviewed_only=True,
+                    plan = sched.make_schedule(current, split, parents, human_percent=0 if procedural_only else 50, reviewed_only=True,
                                                contact_profile='two-active',
-                                               allow_reviewed_routine_fallback=(split == 'test'), spin_jitter=True)
+                                               allow_reviewed_routine_fallback=(not procedural_only and split == 'test'), spin_jitter=True)
                 except ValueError as exc:
                     failures[str(exc).split(' after preflight:')[0][:160]] += 1
                     continue
-                plan['operator_role_review'] = role_proof
+                if role_proof is not None:
+                    plan['operator_role_review'] = role_proof
                 originals.append((_encoded(plan), plan))
             try:
                 compact, retimed = physical(originals, profile)
@@ -199,8 +209,10 @@ def build_procedural(evidence_root, roles, out, *, profile, start_seed, counts):
     return _finish(out, index, stats)
 
 
-def convert(proposals, out, *, profile):
-    """Join recursive_teacher_replay proposals (index.json) into long plans, per split in seed order."""
+def convert(proposals, out, *, profile, teacher_version="v2"):
+    """Join teacher proposals into long plans, per split in seed order."""
+    if teacher_version not in ("v2","v3"):
+        raise ValueError("unknown replay teacher version")
     proposals = Path(proposals).resolve()
     source = json.loads(proposals.read_text())
     out.mkdir(parents=True, exist_ok=False)
@@ -213,6 +225,8 @@ def convert(proposals, out, *, profile):
         entries = sorted((e for stage in source.values() for e in stage.get(split, [])), key=lambda e: e['seed'])
         queue = []
         for e in entries:
+            if not e['id'].startswith(f'recursive-{teacher_version}-'):
+                raise ValueError('proposal teacher version differs from requested pool')
             path = Path(e['plan'])
             path = path if path.is_absolute() else (proposals.parent / path).resolve()
             if not path.is_file():  # index written on another machine: same folder
@@ -232,7 +246,7 @@ def convert(proposals, out, *, profile):
                 queue.pop(0)  # drop the first parent and try the next composition
                 continue
             del queue[:need]
-            rid = f'recursive-v2-{TAGS[profile]}-{originals[0][1]["seed"]:05d}'
+            rid = f'recursive-{teacher_version}-{TAGS[profile]}-{originals[0][1]["seed"]:05d}'
             rows.append(_emit(out, rid, originals, compact, retimed, split, profile))
         stats['planned'][split], stats['rejections'][split] = len(rows), dict(failures)
         stats['unused'][split] = [p['seed'] for _, p in queue]
@@ -245,18 +259,22 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='action', required=True)
     a = sub.add_parser('procedural')
-    a.add_argument('--evidence-root', type=Path, required=True)
-    a.add_argument('--roles', type=Path, required=True)
+    a.add_argument('--procedural-only', action='store_true', help='all 38 sequences randomly generated')
+    a.add_argument('--evidence-root', type=Path)
+    a.add_argument('--roles', type=Path)
     a.add_argument('--start-seed', type=int, required=True)
     a.add_argument('--counts', type=int, nargs=3, required=True, metavar=('TRAIN', 'VAL', 'TEST'))
     c = sub.add_parser('convert')
+    c.add_argument('--teacher-version',choices=('v2','v3'),default='v2')
     c.add_argument('--proposals', type=Path, required=True, help='recursive_teacher_replay propose index.json')
     for q in (a, c):
         q.add_argument('--out', type=Path, required=True)
         q.add_argument('--profile', choices=tuple(sched.LONG_CONTINUOUS_PROFILES), default='continuous-95s-stock-v1')
     args = p.parse_args()
     if args.action == 'procedural':
+        if not args.procedural_only and (not args.evidence_root or not args.roles):
+            p.error('mixed procedural plans require --evidence-root and --roles')
         build_procedural(args.evidence_root, args.roles, args.out, profile=args.profile,
-                         start_seed=args.start_seed, counts=args.counts)
+                         start_seed=args.start_seed, counts=args.counts, procedural_only=args.procedural_only)
     else:
-        convert(args.proposals, args.out, profile=args.profile)
+        convert(args.proposals, args.out, profile=args.profile, teacher_version=args.teacher_version)
