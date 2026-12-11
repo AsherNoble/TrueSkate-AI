@@ -102,8 +102,11 @@ assembler still independently re-verifies native/receiver evidence; restore
 full takes into the original evidence root before asking it to reassemble.
 A restored standalone tree preserves relative source paths; deep verification
 passes the relocated source-plan path to the ordinary registration checker
-without changing the archived original manifest. The training-only profile
-is not an alternative admission route.
+without changing the archived original manifest. On the rig use the same
+dependencies as the capture release: append the existing release's
+`vendor` directory to `PYTHONPATH` if the runtime venv lacks PyAV (no install
+or deployment switch required). The training-only profile is not an
+alternative admission route.
 
 Only after a real restore passes the ordinary checks and the operator
 explicitly approves local deletion, inspect the eviction plan:
