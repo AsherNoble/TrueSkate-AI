@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-11 — First real Personal Drive archive restored and independently admitted (IDM-DRIVE-ARCHIVE-20261211)
+
+- **Ran** account-only scoped Personal Drive client on both machines; copied a closed round-3b training recording, restored the whole evidence tree to isolated rig scratch, ran the unchanged admission verifier, and restored three small audit members to the laptop. Disposable 13 MB training bundle and direct Modal staging plan passed.
+- **Result** all 250 files/1.21 GB verified; 45 clips and exact original bundle identity reproduced. Upload 288.94 s (33.59 Mbps), full restore 185.73 s (52.26 Mbps), independent admission 290.96 s; dry-run can reclaim 994.7 MB. 24 storage tests + 23 related regression tests passed.
+- **Decision** archive settled campaigns in exclusive bounded batches, retain tiny independent receipt on laptop, verify then separately approve local pixel eviction; real-file throughput ~15.1 GB/h versus historical ~14.5. No originals deleted, no extra Modal job started, rig lease released; private evidence `IDM-DRIVE-ARCHIVE-20261211/`.
+
 ## 2026-12-11 — Rig, Drive, laptop and Modal agree (IDM-DRIVE-ROUTES-20261211)
 
 - **Ran** installed the official rclone 1.76.1 binary on the rig (Wi-Fi), uploaded four disposable 250 MB files, downloaded to laptop and a CPU-only ephemeral Modal volume; independently reread the committed volume.
@@ -100,6 +106,7 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** new campaign bound to its own image (07cba6, the 5 ms image + spin guard) by `recursive_round.py`: fresh 5 ms receiver, then isolated smokes until admitted clips covered 120/300/600 with a supported jittered spin (19005/06/07/10/11; 19011 gave the 600s). Manifest: 360 continuous spin-jittered procedural plans (12/cell, 33 clips/cell) plus 90 IDM-v1 human-derived replays interleaved by `extend_round_manifest.py --interleave` (+10 clips per plan; 1,890 clips target).
 - **Result** early smokes hit pre-dispatch time-budget faults and one receiver-list setup error; later smokes admitted 4 of 5. Screenshot menu checks are now advisory on recursive parks (recorded, RESET still refuses). The delivered human plans reused procedural template seeds 20100–20199, so they were rebuilt from fresh seeds 30000+.
 - **Decision** collect to quota with the round-1 coordinator/wrapper pattern; no training until the corpus is reviewed (see memory: review and wear first).
+
 ## 2026-12-09 — Timed IDM v2 on both re-cut rounds (IDM-TIMED-V2-20261209)
 
 - **Ran** packed 165 recordings / 2391 clips (train 2017, validation 321, fresh round-2 test 53; round-1 test left out, already scored for v1) and warm-started two Modal L4 runs from v1 (epoch 155) with the contact on/off loss weighted ×3 and ×10, lr 1e-4, early stop after 20 epochs without a better validation event F1. Stopped ×3 at epoch 11 (behind at 10 of 11 epochs). About US$4.3.
@@ -178,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** three neutral trials (323/323 each), six fresh direct moving contact-layout checks and one isolated Inbound slot 03 stock capture at 5 ms physical cadence.
 - **Result** all layouts passed; stock completed 4,035/4,035 USB reports and 2,889/2,889 expected changes, maximum lateness 2 µs. Native movie 3,329 frames/55.628 s (59.8 fps); independent clock and four 120-frame clips passed. Original firmware restored and verified; eight disarmed replies passed.
 - **Decision** migrate only future campaign rows to explicit 5 ms delivery; retain 27 prior 2 ms admissions. The four isolated clips are qualification only, excluded from the 600. Model 1 query remains 2 ms; no training or spend.
-
-## 2026-11-30 — Pilot reached 27 admissions; physical fallback qualification underway (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** continued independently registered 2 ms pilot capture, validated the stock clock v3 proof, and demonstrated a 50 ms reset press returning to the exact original Inbound reference.
-- **Result** 27/50 actual clips: slots 00/01/02/03 have 9/9/8/1. The separate 5 ms fallback has three neutral trials reporting 323/323 completions and six direct contact-layout passes; actual stock qualification is pending.
-- **Decision** retain all 27 immutable admissions and original scene/timing checks. Finish independent 5 ms stock qualification before using it for new data. No Model 1 training or spend yet.
