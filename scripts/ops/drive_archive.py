@@ -43,7 +43,7 @@ def archive_recording(args, store, recording_id, *, key=None):
     if args.plan:
         return dict(archive=target, index_sha256=archive.identity(index), metadata=index["metadata"],
                     files=len(index["files"]), bytes=sum(x["bytes"] for x in index["files"]), planned=True)
-    return archive.publish(store, target, args.root, index, snapshot, recheck=recheck)
+    return archive.publish(store, target, args.root, index, snapshot, recheck=recheck, packed=getattr(args, "lossless_packs", False))
 
 
 def main(argv=None):
@@ -60,6 +60,7 @@ def main(argv=None):
     record.add_argument("--campaign-root", type=Path, required=True, help="directory containing campaign.json and take folders")
     record.add_argument("--recording-id", required=True)
     record.add_argument("--closed-campaign", action="store_true", required=True)
+    record.add_argument("--lossless-packs", action="store_true", help="store bit-exact recording members in selective ZIP packs")
     record.add_argument("--key", help="archive key; default recordings/<round>/<recording-id>")
     record.add_argument("--plan", action="store_true", help="inventory/hash locally, make no remote calls")
     batch = sub.add_parser("archive-campaign", help="bounded, resumable copies of admitted takes in one closed campaign")
@@ -144,7 +145,7 @@ def main(argv=None):
         else:
             index = archive.load_remote_index(store, target)
             if args.action == "inspect":
-                archive.verify_listing(index, store.list(archive.remote_path(target, archive.PAYLOAD)))
+                archive.verify_payload(store, target, index)
                 result = dict(index_sha256=archive.identity(index), **index, verified=True)
             elif args.action == "restore":
                 chosen = idm.selection(index, args.profile, files=args.member)

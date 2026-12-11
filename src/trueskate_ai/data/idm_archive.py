@@ -304,7 +304,7 @@ def eviction_plan(store, remote, root, *, expected_index, closed, apply=False):
     index = archive.load_remote_index(store, remote); m = _recording_meta(index)
     if archive.identity(index) != expected_index:
         raise ValueError("expected explicit archive index digest differs")
-    archive.verify_listing(index, store.list(archive.remote_path(remote, archive.PAYLOAD)))
+    archive.verify_payload(store, remote, index)
     root = Path(root).resolve(strict=True)
     for key in ("campaign_manifest", "ledger", "source_plan"):
         if not archive.match_file(root, archive.members(index, [m[key]])[0]):

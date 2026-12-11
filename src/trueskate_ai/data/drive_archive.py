@@ -17,6 +17,8 @@ import tempfile
 import time
 from typing import Callable, Iterable
 
+from . import drive_packs
+
 SCHEMA = "trueskate-drive-archive-v1"
 INDEX = "archive-index.json"
 PAYLOAD = "files"
@@ -108,8 +110,10 @@ def identity(index: dict) -> str:
 
 
 def validate_index(index: dict) -> dict:
-    if (not isinstance(index, dict) or set(index) != {"schema", "kind", "metadata", "files"}
-            or index["schema"] != SCHEMA or index["kind"] not in KINDS
+    packed = isinstance(index, dict) and index.get("schema") == drive_packs.SCHEMA
+    fields = {"schema", "kind", "metadata", "files"} | ({"packs"} if packed else set())
+    if (not isinstance(index, dict) or set(index) != fields
+            or index["schema"] not in (SCHEMA, drive_packs.SCHEMA) or index["kind"] not in KINDS
             or not isinstance(index["metadata"], dict) or not isinstance(index["files"], list)
             or not index["files"]):
         raise ValueError("invalid archive index")
@@ -127,6 +131,8 @@ def validate_index(index: dict) -> dict:
     for name in seen:
         if any(str(p) in seen for p in PurePosixPath(name).parents if str(p) != "."):
             raise ValueError("archive contains file/directory path conflict")
+    if packed:
+        drive_packs.validate(index)
     return index
 
 
@@ -281,7 +287,14 @@ def load_remote_index(store, remote: str) -> dict:
     return index
 
 
-def publish(store, remote: str, root: Path, index: dict, snapshot: dict, *, recheck=None) -> dict:
+def verify_payload(store, remote, index):
+    if index["schema"] == drive_packs.SCHEMA:
+        drive_packs.verify_cloud(store, remote, index)
+    else:
+        verify_listing(index, store.list(remote_path(remote, PAYLOAD)))
+
+
+def publish(store, remote: str, root: Path, index: dict, snapshot: dict, *, recheck=None, packed=False) -> dict:
     """Upload without staging another copy; the canonical index is the commit marker."""
     rows = members(index)
     if set(snapshot) != {row["path"] for row in rows} or not unchanged(root, snapshot):
@@ -289,11 +302,19 @@ def publish(store, remote: str, root: Path, index: dict, snapshot: dict, *, rech
     existing = store.list(remote, recursive=False, missing_ok=True)
     found = sum(row.get("Path") == INDEX for row in existing)
     if found:
-        if found != 1 or load_remote_index(store, remote) != index:
+        committed = load_remote_index(store, remote)
+        same_source = {k: committed[k] for k in ("kind", "metadata", "files")} == {k: index[k] for k in ("kind", "metadata", "files")}
+        if found != 1 or not same_source:
             raise ValueError("remote key already commits different material; use a new explicit key")
+        index = committed
+    elif packed:
+        with tempfile.TemporaryDirectory(prefix="drive-zip-") as scratch:
+            stage = Path(scratch)
+            index = drive_packs.build(root, index, stage, guard=getattr(store, "guard", lambda: None))
+            store.copy_members(stage, remote_path(remote, "packs"), (p["name"] for p in index["packs"]))
     else:
         store.copy_members(root, remote_path(remote, PAYLOAD), (r["path"] for r in rows))
-    verify_listing(index, store.list(remote_path(remote, PAYLOAD)))
+    verify_payload(store, remote, index)
     if not unchanged(root, snapshot) or (recheck is not None and not recheck()):
         raise ValueError("source changed during archive upload; no commit published")
     if not found:
@@ -301,7 +322,9 @@ def publish(store, remote: str, root: Path, index: dict, snapshot: dict, *, rech
     if load_remote_index(store, remote) != index:
         raise ValueError("published index differs from checked archive")
     return dict(archive=remote, index_sha256=identity(index), files=len(rows),
-                bytes=sum(r["bytes"] for r in rows), verified=True)
+                bytes=sum(r["bytes"] for r in rows), verified=True,
+                **({"stored_bytes": sum(p["bytes"] for p in index["packs"]), "encoding": drive_packs.SCHEMA}
+                   if index["schema"] == drive_packs.SCHEMA else {}))
 
 
 def restore(store, remote: str, target: Path, *, selected=None, expected_index=None) -> dict:
@@ -312,7 +335,7 @@ def restore(store, remote: str, target: Path, *, selected=None, expected_index=N
     rows = members(index, selected)
     # Recheck remote payload even on a cache hit. Duplicate Drive names are
     # not an acceptable way to pick which bytes count as the archive.
-    verify_listing(index, store.list(remote_path(remote, PAYLOAD)))
+    verify_payload(store, remote, index)
     target = Path(target)
     if target.is_symlink():
         raise ValueError("restore target must not be a symlink")
@@ -328,7 +351,11 @@ def restore(store, remote: str, target: Path, *, selected=None, expected_index=N
     if missing:
         with tempfile.TemporaryDirectory(prefix=".archive-restore-", dir=target) as temp:
             stage = Path(temp)
-            store.copy_members(remote_path(remote, PAYLOAD), stage, (r["path"] for r in missing))
+            if index["schema"] == drive_packs.SCHEMA:
+                with tempfile.TemporaryDirectory(prefix=".archive-packs-", dir=target) as temp_packs:
+                    drive_packs.unpack(store, remote, index, stage, {r["path"] for r in missing}, Path(temp_packs))
+            else:
+                store.copy_members(remote_path(remote, PAYLOAD), stage, (r["path"] for r in missing))
             if any(not match_file(stage, r) for r in missing):
                 raise ValueError("downloaded archive member failed SHA-256 verification")
             # Publish each verified leaf without overwriting a pre-existing file,

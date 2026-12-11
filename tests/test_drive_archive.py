@@ -290,3 +290,68 @@ def test_copy_tuning_is_limited_to_personal_archive_uploads(tmp_path, monkeypatc
     for args in unchanged:
         assert args[args.index("--transfers") + 1] == "4"
         assert "--drive-chunk-size" not in args and "--order-by" not in args
+
+
+def test_lossless_packs_round_trip_recording_and_original_loader(recording, tmp_path):
+    root, manifest, captures, take, ledger, bundle, bundle_digest = recording
+    source, snapshot = idm.recording_index(root, manifest, captures, "take", closed=True)
+    store = Store()
+    receipt = ar.publish(store, REMOTE, root, source, snapshot, packed=True)
+    index = ar.load_remote_index(store, REMOTE)
+    assert index["schema"] == ar.drive_packs.SCHEMA
+    assert index["files"] == source["files"] and index["metadata"] == source["metadata"]
+    assert receipt["stored_bytes"] == sum(p["bytes"] for p in index["packs"])
+    assert store.events == ["copy", "index"]
+    for profile in ["training", "audit", "full"]:
+        dest = tmp_path / profile
+        only = idm.selection(index, profile)
+        assert ar.restore(store, REMOTE, dest, selected=only, expected_index=receipt["index_sha256"])["verified"]
+        assert ar.tree_names(dest, dest) == sorted(only or [r["path"] for r in index["files"]])
+    assert idm.verify_restored_recording(tmp_path/"full", index)["bundle_digest"] == bundle_digest
+    assert ar.publish(store, REMOTE, root, source, snapshot) == receipt
+    ar.publish(store, REMOTE+"-old", root, source, snapshot)
+    assert "encoding" not in ar.publish(store, REMOTE+"-old", root, source, snapshot, packed=True)
+    assert idm.eviction_plan(store, REMOTE, root, expected_index=receipt["index_sha256"], closed=True)["apply"] is False
+
+
+def test_pack_bad_cloud_bytes_source_change_and_duplicate_objects(tmp_path):
+    root = tmp_path/"root"; root.mkdir(); (root/"example").write_bytes(b"original")
+    idx, snap = ar.build_index(root, ["example"], "recording", {})
+    store = Store()
+    def break_cloud():
+        path, = store.files.keys()
+        store.files[path] = b"bad"
+    store.after_copy = break_cloud
+    with pytest.raises(ValueError, match="remote pack"):
+        ar.publish(store, REMOTE, root, idx, snap, packed=True)
+    assert REMOTE+"/"+ar.INDEX not in store.files
+    store = Store(); store.after_copy = lambda: (root/"example").write_bytes(b"modified")
+    with pytest.raises(ValueError, match="changed"):
+        ar.publish(store, REMOTE, root, idx, snap, packed=True)
+    assert REMOTE+"/"+ar.INDEX not in store.files
+
+
+def test_pack_selective_restore_skips_large_media_and_refuses_bad_zip(tmp_path):
+    root=tmp_path/"root"; root.mkdir()
+    (root/"movie.mp4").write_bytes(b"M" * (9*1024**2))
+    (root/"labels.json").write_bytes(b"{}")
+    idx,snap=ar.build_index(root,["movie.mp4","labels.json"],"recording",{})
+    store=Store(); receipt=ar.publish(store,REMOTE,root,idx,snap,packed=True)
+    downloaded=[]; original_copy=store.copy_members
+    def logged_copy(source,target,names):
+        names=list(names);downloaded.extend(names); original_copy(source,target,names)
+    store.copy_members=logged_copy
+    ar.restore(store,REMOTE,tmp_path/"out",selected=["labels.json"],expected_index=receipt["index_sha256"])
+    assert downloaded == ["metadata.zip"]
+    with pytest.raises(ValueError,match="identity"):
+        ar.restore(store,REMOTE,tmp_path/"out2",expected_index="0"*64)
+    cached = tmp_path/"bad.zip"
+    import zipfile
+    with zipfile.ZipFile(cached,"w") as z:
+        z.writestr("labels.json",b"xx")
+    with pytest.raises(ValueError,match="SHA-256"):
+        ar.drive_packs.check_zip(cached,[idx["files"][0]])
+    with zipfile.ZipFile(cached,"w") as z:
+        z.writestr("../other",b"{}")
+    with pytest.raises(ValueError,match="unexpected ZIP"):
+        ar.drive_packs.check_zip(cached,[idx["files"][0]],target=root)
