@@ -797,6 +797,8 @@ Generate all-random plans with `build_long_recording_plans.py procedural --proce
 and the 155-second profile. For human plans use `recursive_teacher_replay.py propose` and
 `build_long_recording_plans.py convert` with the matching `--teacher-version v2|v3`.
 `v4_replay_sources.py` prepares V3 replay inputs after the complete human label export.
+For reserve plans, supply a fresh template seed range and pass the previous short
+proposal index to `propose --prior-proposals` to preserve excerpt and seed diversity.
 `build_v4_tranche.py` consumes the qualified park references, indexes, checkpoint identities
 and previous closed handoffs and writes a finite manifest and the referenced plans.
 

@@ -9,7 +9,7 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran:** checked legacy plan provenance, prepared a true procedural-only recipe, V2/V3 replay pools, receipt-driven allocation and closed-tranche packaging.
 - **Result:** the two ordinary staged initial plans are historical 50:50 recipes. The new random recipe has 38 procedural sequences and passes the unchanged geometry, gap and timing preflight.
-- **Result** V3 labeled 396 human videos (11.48 hours). The first 652 short proposals yielded zero long plans. Screening whole excerpts on the 5 ms grid and aligning their starts produced four 155-second plans from a 24-template check, with 15 of 48 replay excerpts moving more than 0.5% along a screen axis.
+- **Result** V3 labeled 396 human videos (11.48 hours). Screening complete excerpts on the 5 ms grid and aligning their starts yielded 107 runnable long plans, up from zero. Of 1,261 V3 excerpts, 419 moved more than 0.5% along a screen axis.
 - **Decision** use actual admissions to balance recipes and parks. For V3, choose a different excerpt when its intact path cannot run on the physical grid.
 
 ## 2026-12-11 — Round 4a staged, then held at operator request (M1-RECURSIVE-ROUND4A-20261211)
