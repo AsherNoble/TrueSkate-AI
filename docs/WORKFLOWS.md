@@ -802,7 +802,14 @@ proposal index to `propose --prior-proposals` to preserve excerpt and seed diver
 `build_v4_tranche.py` consumes the qualified park references, indexes, checkpoint identities
 and previous closed handoffs and writes a finite manifest and the referenced plans.
 
-At handoff, the collector owns the rig, has paused the campaign and settled its workers.
+At handoff, keep the collector lease and pause the campaign after the native exports finish.
+When named label or pack reservations remain, give the closure command
+`--settle-from <transaction>/command-base.json --settlement-audit <new-directory>`.
+It runs the ordinary offline label and packing checks, then calls ordered admission
+with `--admission-only` while the campaign stays paused. The audit retains the ledger
+before and after that callback. An unfinished native export still requires the original
+native finalization routine.
+
 Run `close_v4_tranche.py` through the rig GUI launcher with the manifest, capture root,
 output folder, teacher identities, owner, and verified firmware restore and clock receipts.
 Keep handoff.json and pass its manifest/ledger digests, complete admitted ID list and compact
