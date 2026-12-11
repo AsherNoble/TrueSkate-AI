@@ -183,7 +183,7 @@ def candidate_intervals(labels, max_us=2_500_000, max_contacts=8):
 
 
 def adapt_template(template, sources, seen, *, template_sha256, variation='exact',
-                   replace_count=3, max_attempts=100, prior_bundle=None):
+                   replace_count=3, max_attempts=100, prior_bundle=None, require_5ms=False):
     verify_plan(template)
     if (template.get('reviewed_only') is not True or
             template.get('requested_mix') != {'procedural':.5,'human-derived':.5}
@@ -222,6 +222,9 @@ def adapt_template(template, sources, seen, *, template_sha256, variation='exact
                 chosen=(sched.choose(random.Random(f'teacher-replay-variation/{template["seed"]}/{slot}/{source_id}/{lo}'),
                                      MIXED_VARIATION) if variation=='mixed' else variation)
                 candidate=replace_sequence(plan,slot,labels,source,lo,hi,chosen)
+                if require_5ms:
+                    group = [g for g in candidate['gestures'] if g['sequence_id'] == slot]
+                    sched.replay_shift_5ms(group, 0)
                 compact_plan(candidate)
             except ValueError as error:
                 rejected[str(error)] += 1
@@ -279,7 +282,7 @@ def propose(recordings, export, templates, out, *, replace_count=3, max_attempts
                 stats[f'attempted/{split}']+=1
                 plan,rejected=adapt_template(template,sources,seen,template_sha256=file_hash(path),
                     replace_count=replace_count,max_attempts=max_attempts,prior_bundle=manifest['prior_bundle'],
-                    variation=variation)
+                    variation=variation,require_5ms=teacher_version=='v3')
                 rejects.update(rejected)
                 if plan is None:
                     stats[f'no_candidate/{split}']+=1

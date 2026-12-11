@@ -41,7 +41,7 @@ def _encoded(plan):
     return (json.dumps(plan, allow_nan=False) + '\n').encode()
 
 
-def long_plan(originals, profile, dropped=None):
+def long_plan(originals, profile, dropped=None, *, align_replays=False):
     """originals: [(raw bytes, 52 s plan)] of one split, in order.
 
     A sequence with a same-finger gap under 25 ms is left out of the pool
@@ -93,6 +93,8 @@ def long_plan(originals, profile, dropped=None):
     gestures, sequences = [], []
     for n, r in enumerate(chosen):
         shift = 2 * round((cursor - r['first']) / 2)
+        if align_replays and r['replay']:
+            shift = sched.replay_shift_5ms(r['group'], shift)
         sid = f'seq-{n:02d}'
         ids = []
         for i, g in enumerate(sorted(sched.shifted(r['group'], shift), key=lambda g: (g['onset_ms'], g['finger']))):
@@ -129,8 +131,8 @@ def long_plan(originals, profile, dropped=None):
     return plan
 
 
-def physical(originals, profile, dropped=None):
-    compact = long_plan(originals, profile, dropped)
+def physical(originals, profile, dropped=None, *, align_replays=False):
+    compact = long_plan(originals, profile, dropped, align_replays=align_replays)
     retimed = timed.retime_plan(compact, STEP)
     sched.check_same_finger_gaps(retimed['gestures'], report_step_us=STEP, board_phase_us=retimed['board_phase_us'])
     windows = verify_plan(retimed)
@@ -240,7 +242,7 @@ def convert(proposals, out, *, profile, teacher_version="v2"):
         while len(queue) >= need:
             originals = queue[:need]
             try:
-                compact, retimed = physical(originals, profile, dropped)
+                compact, retimed = physical(originals, profile, dropped, align_replays=teacher_version=='v3')
             except ValueError as exc:
                 failures[str(exc)[:160]] += 1
                 queue.pop(0)  # drop the first parent and try the next composition
@@ -252,7 +254,12 @@ def convert(proposals, out, *, profile, teacher_version="v2"):
         stats['unused'][split] = [p['seed'] for _, p in queue]
         stats['close_gap_dropped'][split] = sorted({tuple(d.values()) for d in dropped})
         print(split, len(rows), 'rejections', sum(failures.values()), 'unused', len(queue), flush=True)
-    return _finish(out, index, stats)
+    result = _finish(out, index, stats)
+    if teacher_version == 'v3':
+        for split in ('train', 'validation'):
+            if any(rows.get(split) for rows in source.values()) and not index['bulk'][split]:
+                raise ValueError(f'no runnable V3 {split} replay plans; see conversion summary')
+    return result
 
 
 if __name__ == '__main__':

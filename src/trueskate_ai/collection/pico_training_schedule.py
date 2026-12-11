@@ -135,6 +135,26 @@ def preflight(gestures, duration_ms, *, report_step_us=timed.STEP_US):
                     raise ValueError('physical overlapping downs need a 120 ms stagger')
 
 
+def replay_shift_5ms(gestures, desired_shift_ms):
+    """Place a complete 2 ms replay on the 5 ms grid by moving only its start."""
+    # Three 60 Hz receiver ticks and ten 5 ms reports repeat every 50 ms.
+    # Even shifts preserve every vertex's original phase on the 2 ms grid.
+    first = min(g['onset_ms'] for g in gestures) + desired_shift_ms
+    skip = 50 * (math.floor(first / 50) - 2)
+    offsets = [0] + [sign * ms for ms in range(2, 26, 2) for sign in (-1, 1)]
+    last_error = None
+    for offset in offsets:
+        local = shifted(gestures, desired_shift_ms + offset - skip)
+        try:
+            check_same_finger_gaps(local, report_step_us=5000)
+            preflight(local, max(map(end_ms, local)), report_step_us=5000)
+        except ValueError as exc:
+            last_error = exc
+        else:
+            return desired_shift_ms + offset
+    raise ValueError(f'complete replay cannot run on the 5 ms grid: {last_error}')
+
+
 def check_contact_profile(gestures, profile):
     """Apply the physical contact constraints to both sampled and human paths."""
     if profile not in CONTACT_PROFILES:

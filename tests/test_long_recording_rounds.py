@@ -205,3 +205,18 @@ def test_round4_all_procedural_plan_passes_real_physical_preflight():
     assert len(physical["sequences"]) == 38
     assert all(seq["origin"] == "procedural" for seq in physical["sequences"])
     assert physical["realized_human_sources"] == []
+
+
+def test_replay_alignment_preserves_vertices_and_rejects_impossible_paths():
+    group = [dict(onset_ms=200, finger=0, times_ms=[0,4,30], xs=[.4,.41,.42], ys=[.6]*3)]
+    with pytest.raises(ValueError, match="vertices collide"):
+        sched.preflight(group, 300, report_step_us=5000)
+    for placement in (0, 4068, 125820):
+        shift = sched.replay_shift_5ms(group, placement)
+        assert shift % 2 == 0 and abs(shift - placement) <= 24
+        moved = sched.shifted(group, shift)
+        assert moved == [dict(group[0], onset_ms=200+shift)]
+        sched.preflight(moved, 300+shift, report_step_us=5000)
+    group[0].update(times_ms=[0,2,4,30], xs=[.4,.41,.42,.43], ys=[.6]*4)
+    with pytest.raises(ValueError, match="complete replay cannot run"):
+        sched.replay_shift_5ms(group, 0)
