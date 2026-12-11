@@ -72,8 +72,12 @@ local shared locations. Their raw files may be deduplicated in a later version.
 For a bounded batch use `archive-campaign` with the same root/manifest/campaign
 arguments, `--closed-campaign --limit N --max-seconds SEC` (no recording id).
 `--plan` lists the admitted recording ids without transfer; `--start-after RID`
-continues after the last successful printed receipt. This is copy-only: no
-implicit eviction. The source ledger must be settled with no pending exports.
+continues after the last successful printed receipt. Save the receipts
+(archive key and `index_sha256`) in the laptop's private evidence directory,
+outside Drive: they are tiny and serve as independent integrity references
+even if the cloud index is changed. Always pass that recorded index digest
+when restoring or planning eviction. This is copy-only: no implicit eviction.
+The source ledger must be settled with no pending exports.
 
 ```bash
 # Laptop: use an isolated cache. Only native movie + review labels/times/proof.
