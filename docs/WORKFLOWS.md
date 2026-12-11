@@ -83,6 +83,21 @@ even if the cloud index is changed. Always pass that recorded index digest
 when restoring or planning eviction. This is copy-only: no implicit eviction.
 The source ledger must be settled with no pending exports.
 
+The bulk rig worker can upload two closed recordings at once under one rig
+booking. It first establishes the shared campaign folder with a verified
+recording. Each concurrent upload has its own destination, source checks,
+Drive SHA-256 comparison, index and receipt. The coordinator in
+`scripts/ops/drive_queue.py` stops starting copies after an error and waits for
+active children before releasing the rig. The deployed worker retries unfinished
+recordings individually and switches to one at a time after a transfer error.
+A rig pause also stops active copies and leaves originals in place.
+
+For throughput, divide the sum of newly verified payload bytes by the time
+from the start of a group to its last receipt. Include idle time and retries.
+Previously committed takes and previously uploaded partial payloads do not
+qualify for a fresh-upload benchmark. This rate counts the bytes in each
+self-contained archive, including any shared proof files.
+
 ```bash
 # Laptop: use an isolated cache. Only native movie + review labels/times/proof.
 PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py restore \
