@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-11 — Drive archive laptop pilot (IDM-DRIVE-PILOT-20261211)
+
+- **Ran** configured a dedicated file-scoped Google Drive client and rclone 1.76.1 on the laptop. Tried two four-transfer 1 GB disposable uploads (32/8 MiB chunks), then smaller round trips; no rig or Modal job.
+- **Result** 1 GB attempts stopped without a completed transfer. A 1 MiB restore matched; the 16 MiB multipart upload took 79.54 s (1.69 Mbps), download 35.52 s (3.78 Mbps), identical bytes. Account quota 5 TiB; no independent link-speed measurement.
+- **Decision** synthetic data may have one verified cloud copy; human originals stay on the laptop. Qualify the rig uplink and durable authorization before any eviction or Modal ingestion. No existing data deleted.
+
 ## 2026-12-11 — Round 4a staged, then held at operator request (M1-RECURSIVE-ROUND4A-20261211)
 
 - **Ran** built four fresh 155 s v2-derived/procedural plans (all passed the 25 ms gap check), staged Inbound slots 0/1 for up to 228 clips, and bound the fresh ledger to the qualified round-2 image. Disk guard checks free space each one-take batch.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** independently registered the first-cell captures 08013 validation, 08016 test and 05000 train, and completed each park’s own display-clock qualification.
 - **Result** at 15:46 UTC the actual gate passed: nine admitted clips (one 600, three 300, five 120) across three native recordings, not one. Full source/label bytes unchanged; new bundles declare direct resize.
 - **Decision** continue bounded detached production toward exactly 600, retaining source-family split isolation and all episode gates. No Model 1 training yet. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
-
-## 2026-11-30 — Faster explicitly versioned native RGB packing (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** benchmarked the same earlier 3,110-frame native movie and 1,020 admitted frame indices, comparing legacy resize, selected legacy resize and direct PyAV area resize; checked all native PTS and dimensions.
-- **Result** local decode/resize loops took 110.49, 46.09 and 14.68 s. Selected legacy pixels were byte-identical; direct resize differed by ≤2/255 for 99% of RGB channels, with mean absolute difference 0.284/255. One-thread cv2 gave no speed gain.
-- **Decision** explicit fast transform for new records only, preserve full native video/labels and original indices, match the declared transform in human inference. Private benchmark `M1-RECURSIVE-PILOT-20261129/native-rgb-packing-benchmark-01/`.
