@@ -107,7 +107,8 @@ PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py \
 ```
 
 This defaults to dry-run and checks the complete cloud archive plus the exact
-local ledger and source paths. `--apply` removes *only* the matching native
+local ledger and source paths. An operator-approved `--apply --durable-auth-confirmed`
+removes *only* the matching native
 movie and admitted RGB frames (keeps labels, PTS, receipts, small metadata and
 shared qualification evidence). A changed or unverified cloud/local member
 blocks deletion. Never evict an active campaign or a recording needed by a

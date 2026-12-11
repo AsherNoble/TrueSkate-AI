@@ -258,3 +258,14 @@ def test_closed_batch_respects_limit_and_resume(recording):
     assert idm.closed_recording_ids(manifest,captures,closed=True,limit=2,start_after='next')==['last']
     with pytest.raises(ValueError,match='resume id'):
         idm.closed_recording_ids(manifest,captures,closed=True,limit=2,start_after='pending')
+
+
+def test_direct_stage_digest_matches_current_skateboard_catalogue(recording):
+    from trueskate_ai.collection.skateboards import CATALOGUE, PARKS
+    *_,bundle,_=recording
+    labels=json.loads((bundle/'labels.json').read_text()); labels['source'].pop('deck'); labels['source'].update(park=PARKS[0],skateboard=0); dump(bundle/'labels.json',labels)
+    manifest=json.loads((bundle/'bundle.json').read_text()); row=manifest['recordings'][0]; row.pop('deck'); row.update(park=PARKS[0],skateboard=0); dump(bundle/'bundle.json',manifest)
+    (bundle/'skateboards.json').write_bytes(CATALOGUE.read_bytes())
+    digest,_=load_bundle(bundle/'bundle.json'); index,_=idm.bundle_index(bundle)
+    assert 'skateboards.json' in index['metadata']['training_files']
+    assert stage._read_bundle(bundle,index)==digest

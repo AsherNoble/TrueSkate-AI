@@ -89,9 +89,12 @@ def main(argv=None):
     evict.add_argument("--expected-index", required=True)
     evict.add_argument("--closed-campaign", action="store_true", required=True)
     evict.add_argument("--apply", action="store_true", help="DELETE only listed local native video/packed RGB after all checks")
+    evict.add_argument("--durable-auth-confirmed", action="store_true", help="operator confirmed archive authorization is not a weekly Testing grant")
     args = p.parse_args(argv)
     if args.timeout <= 0:
         p.error("timeout must be positive")
+    if args.action == "evict" and args.apply and not args.durable_auth_confirmed:
+        p.error("real eviction requires explicitly confirmed durable archive authorization")
     base_guard = rig_guard(args.rig_lease_owner)
     deadline = None
     if args.action == "archive-campaign":
