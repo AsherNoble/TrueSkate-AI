@@ -8,8 +8,8 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-12-11 — Faster lossless Drive recording migration (IDM-DRIVE-50GBH-20261211)
 
 - **Ran** grouped exact source files in selective ZIP packs, restored a full recording from Drive, checked its ordinary IDM admission and tested four concurrent uploads with independently checked cloud copies of identical packs.
-- **Result** the 178-file full restore reproduced the admitted bundle digest. Across 12 fresh Round 2 recordings, 8.00 GB of source data verified in 417 s, or 69.1 GB/h. Previously unseen source hashes accounted for 54.0 GB/h. The laptop fetched labels and timestamps from one 2.20 MB metadata pack.
-- **Decision** continue copy-only migration with bounded buffers and a memory-pressure fallback. Measure whole-hour performance from verified receipts. Originals stay on the rig.
+- **Result** the 178-file full restore reproduced the admitted bundle digest. In one continuous hour, four simultaneous uploads verified 94 recordings containing 64.15 GB of original files. After excluding every previously seen source SHA-256, the hour added 49.53 GB. The overlapping hour ending at 11:09 UTC verified 68.92 GB in total and 53.64 GB of previously unseen content. An independent laptop listing matched all 564 Drive objects. The laptop fetched labels and timestamps from one 2.20 MB metadata pack.
+- **Decision** continue copy-only migration with bounded buffers and a memory-pressure fallback. Originals stay on the rig.
 
 ## 2026-12-11 — Faster verified recording uploads on the rig (IDM-DRIVE-SPEED-20261211)
 
