@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — First V4 batch with all three recipes (M1-RECURSIVE-ROUND4B-20261212)
+
+- **Ran** four takes using procedural, V2-derived and V3-derived plans. The first tunnel's settled admissions supplied 73 procedural, 73 V2 and 18 V3 clips.
+- **Result** a later camera-position mismatch and a lost calibration foreground produced two permanently withheld takes. The latter's recovery also needed the preceding stopped recording to finish exact cleanup.
+- **Decision** continue the original finite manifest one take per tunnel, settling its saved native movie on a fresh connection before the next take. Keep the original admission checks and fault budget.
+
 ## 2026-12-12 — Preserve the final take across tunnel expiry (M1-RECURSIVE-ROUND4B-20261212)
 
 - **Ran** four three-minute takes on one tunnel. WDA refused the final idle check during cleanup of the fourth saved movie. Stock firmware restoration passed.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** retained the 27 registered 2 ms clips and completed the remaining cell quotas with physically qualified 5 ms capture.
 - **Result** 50/50 clips from 17 actual native recordings: 38×120, 9×300, 3×600; 25 train/16 validation/9 test; physical 27×2 ms/23×5 ms. Slots 00/01/02/03/04/06: 9/9/8/8/8/8. Six old hardware failures retained, zero new 5 ms hardware faults and one post-migration timing withholding. Original firmware restored and verified.
 - **Decision** migrate the remaining bulk to the qualified 5 ms profile; collect 550 more independent clips before training. No Modal spend or training yet. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
-
-## 2026-11-30 — Isolated 5 ms physical fallback qualified (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** three neutral trials (323/323 each), six fresh direct moving contact-layout checks and one isolated Inbound slot 03 stock capture at 5 ms physical cadence.
-- **Result** all layouts passed; stock completed 4,035/4,035 USB reports and 2,889/2,889 expected changes, maximum lateness 2 µs. Native movie 3,329 frames/55.628 s (59.8 fps); independent clock and four 120-frame clips passed. Original firmware restored and verified; eight disarmed replies passed.
-- **Decision** migrate only future campaign rows to explicit 5 ms delivery; retain 27 prior 2 ms admissions. The four isolated clips are qualification only, excluded from the 600. Model 1 query remains 2 ms; no training or spend.
