@@ -1,0 +1,249 @@
+"""Disposable fixtures only: no research holdout, Drive, rig or Modal calls."""
+import hashlib
+import io
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from trueskate_ai.data import drive_archive as ar, idm_archive as idm, drive_stage as stage
+from trueskate_ai.idm.timed_contacts import SCHEMA, SPIN_XY
+from trueskate_ai.idm.timed_dataset import BUNDLE_SCHEMA, load_bundle
+
+REMOTE = "fixture:synthetic-idm/recordings/round/take"
+
+
+def dump(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, sort_keys=True) + "\n")
+    return path
+
+
+class Store:
+    def __init__(self):
+        self.files = {}; self.events = []; self.after_copy = lambda: None
+        self.guard = lambda: None
+
+    def list(self, remote, *, recursive=True, missing_ok=False):
+        prefix = remote.rstrip("/") + "/"; out = []
+        for path, data in sorted(self.files.items()):
+            if path.startswith(prefix):
+                name = path[len(prefix):]
+                if recursive or "/" not in name:
+                    out.append(dict(Path=name, IsDir=False, Size=len(data), Hashes={"sha256":hashlib.sha256(data).hexdigest()},
+                                    ID=hashlib.sha256(path.encode()).hexdigest()))
+        return out
+
+    def cat(self, path):
+        return self.files[path]
+
+    def copy_members(self, source, target, names):
+        self.events.append("copy")
+        for name in names:
+            if isinstance(source, Path):
+                new = (source/name).read_bytes(); key = target + "/" + name
+                if key in self.files and self.files[key] != new:
+                    raise ValueError("immutable conflict")
+                self.files[key] = new
+            else:
+                local = target/name; local.parent.mkdir(parents=True, exist_ok=True)
+                local.write_bytes(self.files[source + "/" + name])
+        self.after_copy()
+
+    def copy_index(self, content, remote):
+        self.events.append("index")
+        if remote in self.files and self.files[remote] != content:
+            raise ValueError("immutable index conflict")
+        self.files[remote] = content
+
+
+def test_publish_index_last_restore_selectively_and_reuse(tmp_path):
+    root=tmp_path/"source"; root.mkdir(); (root/"a").write_bytes(b"a"); (root/"b").write_bytes(b"bbb")
+    index, snapshot = ar.build_index(root, ["b", "a"], "recording", {})
+    store=Store()
+    report=ar.publish(store, REMOTE, root, index, snapshot)
+    assert report["verified"] and store.events==["copy","index"]
+    assert ar.load_remote_index(store, REMOTE)==index
+    dest=tmp_path/"restored"
+    assert ar.restore(store,REMOTE,dest,selected=["b"])["downloaded_bytes"]==3
+    assert not (dest/"a").exists() and (dest/"b").read_bytes()==b"bbb"
+    assert ar.restore(store,REMOTE,dest)["downloaded_files"]==1
+    assert ar.restore(store,REMOTE,dest)["downloaded_files"]==0
+    assert ar.publish(store,REMOTE,root,index,snapshot)==report
+    (root/"a").write_bytes(b"changed")
+    changed,snap=ar.build_index(root,["a","b"],"recording",{})
+    with pytest.raises(ValueError,match="different material"):
+        ar.publish(store,REMOTE,root,changed,snap)
+
+
+@pytest.mark.parametrize("fault", ["bad-remote", "source-mutated", "new-file"])
+def test_failed_upload_never_becomes_committed(tmp_path,fault):
+    root=tmp_path/"source"; root.mkdir(); (root/"a").write_bytes(b"a")
+    index,snap=ar.build_index(root,["a"],"recording",{}); store=Store()
+    def after():
+        if fault=="bad-remote":store.files[REMOTE+"/files/a"]=b"b"
+        elif fault=="source-mutated":(root/"a").write_bytes(b"b")
+        else:(root/"new").write_bytes(b"b")
+    store.after_copy=after
+    with pytest.raises(ValueError):
+        ar.publish(store,REMOTE,root,index,snap,recheck=lambda:ar.tree_names(root,root)==["a"])
+    assert REMOTE+"/"+ar.INDEX not in store.files
+    with pytest.raises(ValueError,match="not committed"):
+        ar.load_remote_index(store,REMOTE)
+
+
+def test_corrupt_or_duplicated_cloud_member_and_local_overwrite_refused(tmp_path):
+    root=tmp_path/"root"; root.mkdir(); (root/"a").write_bytes(b"x")
+    index,snap=ar.build_index(root,["a"],"recording",{}); store=Store(); ar.publish(store,REMOTE,root,index,snap)
+    listing=store.list(REMOTE+"/files")
+    with pytest.raises(ValueError,match="duplicate"):
+        ar.verify_listing(index,listing+listing)
+    listing[0]["Hashes"]={}
+    with pytest.raises(ValueError,match="SHA-256"):
+        ar.verify_listing(index,listing)
+    dest=tmp_path/"dest"; dest.mkdir(); (dest/"a").write_bytes(b"y")
+    with pytest.raises(ValueError,match="overwrite"):
+        ar.restore(store,REMOTE,dest)
+    assert (dest/"a").read_bytes()==b"y"
+    store.files[REMOTE+"/files/a"]=b"z"
+    with pytest.raises(ValueError,match="SHA-256"):
+        ar.restore(store,REMOTE,tmp_path/"bad")
+
+
+@pytest.mark.parametrize("name", ["../outside", "/absolute", "a/../b", "a//b", "a\\b", "a\nb", ".env", ".git/config", "x/client_secret_abc.json", "a.key"])
+def test_unsafe_paths_refused(name):
+    with pytest.raises(ValueError):ar.relative(name)
+
+
+def test_symlink_source_and_destination_refused(tmp_path):
+    root=tmp_path/"root"; root.mkdir(); outside=tmp_path/"outside"; outside.write_bytes(b"x")
+    (root/"link").symlink_to(outside)
+    with pytest.raises(ValueError,match="symlink|unsafe"):
+        ar.tree_names(root,root)
+    (root/"link").unlink(); (root/"a").write_bytes(b"a")
+    index,snap=ar.build_index(root,["a"],"recording",{}); store=Store(); ar.publish(store,REMOTE,root,index,snap)
+    dest=tmp_path/"dest"; dest.mkdir(); (dest/"a").symlink_to(outside)
+    with pytest.raises(ValueError,match="unsafe"):
+        ar.restore(store,REMOTE,dest)
+    assert outside.read_bytes()==b"x"
+
+
+@pytest.fixture
+def recording(tmp_path):
+    root=tmp_path/"evidence"; take=root/"round"/"captures"/"take"; bundle=take/"admitted-bundle"
+    bundle.mkdir(parents=True); receiver=root/"qual"/"receiver"; receiver.mkdir(parents=True)
+    (receiver/"proof.json").write_bytes(b"calibrated receiver fixture")
+    plan=dump(root/"round"/"plan.json",dict(split="train",sequences=[]))
+    manifest=dump(root/"round"/"manifest.json",dict(schema=idm.CAMPAIGN,recordings=[dict(id="take",park="Workshop",deck="fixture",plan="plan.json")]))
+    diagnostic=root/"qual"/"display"; diagnostic.mkdir(); (diagnostic/"native.mp4").write_bytes(b"fixture diagnostic")
+    md=json.loads(manifest.read_text()); md["recordings"][0]["display_cadence_qualification"]="../qual/display"; dump(manifest,md)
+    ledger=dump(take.parent/"campaign.json",dict(manifest_sha256=ar.digest(manifest),recordings={"take":"admitted"},pending_exports=[]))
+    dump(take/"capture.json",dict(status="captured",split="train")); dump(take/"plan.json",json.loads(plan.read_text()))
+    (take/"native.mp4").write_bytes(b"disposable fixture video"); dump(take/"receipts.json",{"fixture":True})
+    clock=dump(take/"clock-evidence.json",dict(status="passed",receiver="../../../qual/receiver",receiver_raw_sha256={"proof.json":ar.digest(receiver/"proof.json")}))
+    dump(take/"native_pts.json",(np.arange(120)/60).tolist())
+    lab=dict(schema=SCHEMA,timebase="native-video-us",source=dict(kind="pico-usb-completion",admission="passed",park="Workshop",deck="fixture",
+            video_sha256=ar.digest(take/"native.mp4"),receipts_sha256=ar.digest(take/"receipts.json"),clock_evidence_sha256=ar.digest(clock)),
+            tracks_known=[True]*3,roles_known=[True]*2,contacts=[
+                dict(track=0,down_us=100_000,up_us=200_000,samples=[[100_000,.3,.4],[150_000,.4,.5]],lift_xy=[.4,.5]),
+                dict(track=2,down_us=240_000,up_us=260_000,samples=[[240_000,*SPIN_XY]],lift_xy=list(SPIN_XY))],valid_intervals_us=[[0,3_000_000]])
+    dump(take/"labels.json",lab); (bundle/"labels.json").write_bytes((take/"labels.json").read_bytes())
+    np.save(bundle/"pts.npy",np.arange(120)/60)
+    f=np.zeros((120,288,128,3),dtype=np.uint8); f[:,0,0,0]=7; np.save(bundle/"frames.npy",f)
+    dump(bundle/"bundle.json",dict(schema=BUNDLE_SCHEMA,recordings=[dict(id="take",group="take",split="train",park="Workshop",deck="fixture",
+           frames="frames.npy",pts="pts.npy",labels="labels.json",episodes=[[0,120]])]))
+    digest,_=load_bundle(bundle/"bundle.json")
+    dump(take/"admission.json",dict(schema=idm.ADMISSION,status="admitted",id="take",bundle_digest=digest,episodes=[[0,120]],
+         video_sha256=lab["source"]["video_sha256"],receipts_sha256=lab["source"]["receipts_sha256"],clock_evidence_sha256=lab["source"]["clock_evidence_sha256"],labels_sha256=ar.digest(take/"labels.json")))
+    return root,manifest,take.parent,take,ledger,bundle,digest
+
+
+def test_admitted_archive_dependencies_audit_restore_and_eviction(recording,tmp_path):
+    root,manifest,captures,take,ledger,bundle,digest=recording
+    with pytest.raises(ValueError,match="closed"):
+        idm.recording_index(root,manifest,captures,"take",closed=False)
+    index,snap=idm.recording_index(root,manifest,captures,"take",closed=True)
+    assert {"qual/receiver/proof.json", "qual/display/native.mp4"} <= set(snap)
+    assert index["metadata"]["bundle_digest"]==digest
+    store=Store(); proof=ar.publish(store,REMOTE,root,index,snap)
+    audit=tmp_path/"audit"; subset=idm.selection(index,"audit")
+    ar.restore(store,REMOTE,audit,selected=subset)
+    assert len(ar.tree_names(audit,audit))==5 and not (audit/"qual").exists()
+    full=tmp_path/"full"; ar.restore(store,REMOTE,full)
+    verified=idm.verify_restored_recording(full,index)
+    assert verified["checked"] and verified["bundle_digest"]==digest
+    plan=idm.eviction_plan(store,REMOTE,root,expected_index=proof["index_sha256"],closed=True)
+    assert not plan["apply"] and len(plan["files"])==2 and (take/"native.mp4").exists()
+    idm.eviction_plan(store,REMOTE,root,expected_index=proof["index_sha256"],closed=True,apply=True)
+    assert not (take/"native.mp4").exists() and not (bundle/"frames.npy").exists()
+    assert (take/"admission.json").exists() and (bundle/"labels.json").exists()
+    restored=ar.restore(store,REMOTE,root)
+    assert restored["downloaded_files"]==2 and idm.verify_restored_recording(root,index)["checked"]
+
+
+def test_recording_fails_on_ledger_or_receiver_change(recording):
+    root,manifest,captures,take,ledger,bundle,digest=recording
+    original=ledger.read_bytes(); dump(ledger,dict(manifest_sha256=ar.digest(manifest),recordings={"take":"admitted"},pending_exports=[{"id":"x"}]))
+    with pytest.raises(ValueError,match="settled"):
+        idm.recording_index(root,manifest,captures,"take",closed=True)
+    ledger.write_bytes(original)
+    (root/"qual/receiver/proof.json").write_bytes(b"different")
+    with pytest.raises(ValueError,match="evidence bytes changed"):
+        idm.recording_index(root,manifest,captures,"take",closed=True)
+
+
+def test_eviction_refuses_changed_payload_before_removing_any(recording):
+    root,manifest,captures,take,ledger,bundle,digest=recording
+    index,snap=idm.recording_index(root,manifest,captures,"take",closed=True); store=Store()
+    proof=ar.publish(store,REMOTE,root,index,snap)
+    (take/"native.mp4").write_bytes(b"edited video")
+    with pytest.raises(ValueError,match="modified"):
+        idm.eviction_plan(store,REMOTE,root,expected_index=proof["index_sha256"],closed=True,apply=True)
+    assert (bundle/"frames.npy").exists() and (take/"native.mp4").read_bytes()==b"edited video"
+
+
+def test_deferred_sibling_inputs_preserved(recording):
+    root,manifest,captures,take,_,_,_=recording
+    prior=captures/"prior"; prior.mkdir(); dump(prior/idm.RAW,{"recording_uuid":"a"})
+    dump(take/idm.RAW,dict(recording_uuid="b",previous_raw={"folder":"prior","sha256":ar.digest(prior/idm.RAW)},raw_sha256={"plan.json":ar.digest(take/"plan.json")}))
+    sib=captures/"next"; sib.mkdir(); dump(sib/"plan.json",{"fixture":True}); dump(sib/idm.RAW,dict(recording_uuid="c",previous_raw={"folder":"take","sha256":ar.digest(take/idm.RAW)},raw_sha256={"plan.json":ar.digest(sib/"plan.json")}))
+    dump(take/"cleanup.json",{"remaining_uuids":["c"]})
+    index,snap=idm.recording_index(root,manifest,captures,"take",closed=True)
+    assert {"round/captures/prior/raw-acquisition.json","round/captures/next/raw-acquisition.json","round/captures/next/plan.json"}<=set(snap)
+
+
+def test_direct_stage_matches_ordinary_loader_and_refuses_bad_bytes(recording,tmp_path):
+    *_,bundle,digest=recording
+    index,snap=idm.bundle_index(bundle); store=Store()
+    remote="fixture:synthetic-idm/bundles/"+digest; ar.publish(store,remote,bundle,index,snap)
+    listing=store.list(remote+"/files"); plan=stage.download_plan(index,listing)
+    data={r["ID"]:store.files[remote+"/files/"+r["Path"]] for r in listing}
+    calls=[]
+    def opener(req,timeout):
+        assert req.full_url.startswith(stage.DRIVE_FILES) and req.get_header("Authorization")=="Bearer fixture-token"
+        key=req.full_url.split("/")[-1].split("?")[0]; calls.append(key); return io.BytesIO(data[key])
+    volume=tmp_path/"volume"; volume.mkdir(); commits=[]
+    result=stage.stage_bundle(volume,index,plan,"fixture-token",seconds=30,opener=opener,commit=lambda:commits.append(True))
+    assert result["bundle_hash"]==digest and result["verified"] and commits==[True]
+    assert load_bundle(volume/digest/"bundle.json")[0]==digest
+    previous=len(calls)
+    assert stage.stage_bundle(volume,index,plan,"fixture-token",seconds=30,opener=opener)["reused"] and len(calls)==previous
+    bad=tmp_path/"bad-volume"; bad.mkdir(); data[plan[-1]["drive_id"]]=b"corrupt"
+    with pytest.raises(ValueError,match="differs"):
+        stage.stage_bundle(bad,index,plan,"fixture-token",seconds=30,opener=opener)
+    assert not (bad/digest).exists()
+    first=plan[-1]; data[first["drive_id"]]=(bundle/first["path"]).read_bytes()
+    retry=stage.stage_bundle(bad,index,plan,"fixture-token",seconds=30,opener=opener)
+    assert retry["verified"] and retry["downloaded_bytes"]<retry["bytes"]
+
+
+def test_access_refresh_local_only(tmp_path):
+    config=tmp_path/"rclone.conf"
+    config.write_text('[drive]\ntype=drive\nscope=drive.file\nclient_id=fixture-id\nclient_secret=fixture-secret\ntoken={"refresh_token":"fixture-refresh"}\n')
+    def opener(req,timeout):
+        assert req.full_url==stage.TOKEN_ENDPOINT and b"fixture-refresh" in req.data
+        return io.BytesIO(json.dumps(dict(token_type="Bearer",access_token="fixture-short",expires_in=3600,scope="https://www.googleapis.com/auth/drive.file")).encode())
+    assert stage.mint_access_token(config,"drive",required_seconds=1000,opener=opener)=="fixture-short"
+    with pytest.raises(ValueError,match="bounded"):
+        stage.mint_access_token(config,"drive",required_seconds=4000,opener=opener)
