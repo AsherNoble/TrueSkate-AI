@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Full verified synthetic IDM archive (IDM-DRIVE-FULL-20261211)
+
+- **Ran** kept a resumable loose-file catalog, verified each tar member and uploaded object, restored a 256-member tar directly, and rehashed all 263,119 eligible files still on the rig.
+- **Result** 237 recording archives and 425 referenced supplemental objects independently verified from the laptop. Catalog covers 267,277 paths, 404.49 GB original; 65.33 GB of source paths verified in the first full parallel supplemental hour, including deduplication. Zero transfer errors.
+- **Decision** released exclusive storage at 05:54 AEDT with 99.78 GiB available. Preserve the independent catalog and recording receipts. Round 4 uses exclusive closed-tranche storage windows.
+
 ## 2026-12-12 — Training bundle gates tranche eviction
 
 - **Ran** bound the supplied recut/compact bundle's loader digest and original label/video identities to its closed tranche, then tested interruption, exact restore and corrupted training-payload refusal.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** spin press point now seeded-uniform in the spin hitbox inset 16 pt (HID x 387–1445, y 3764–4471; host, label and firmware guards); 50 solo 0.8 s presses at 50 points, three native XR2 takes in SLS 2013 on a temporary firmware build, stock image restored and verified.
 - **Result** every USB report carried its planned point, all takes passed receipt checks, and each press was followed by a ~1 s camera view change. The operator marked all 50 OK (spin activated).
 - **Decision** keep the 16 pt inset region; jitter on for new plans. Install the relaxed-guard firmware build before the next collection (current collection images keep the exact centre guard).
-
-## 2026-12-07 — One PyAV decode per recording for publish, verify and pack
-
-- **Ran** counted full native decodes in the offline worker (ffprobe native step, publish witness, `verify_export` witness during pack, pack RGB) on 10027, 10008 and 05037. Then reran them with the opt-in `TRUESKATE_NATIVE_DECODE_CACHE`, all on one laptop.
-- **Result** 1 ffprobe + 3 PyAV decodes became 1 ffprobe + 1 PyAV. Per recording: 36.7→21.7 s, 36.5→21.9 s and 122.9→65.6 s; pack went from 19–62 s to about 2 s. Every proof, label, admission, bundle and `frames.npy` byte was identical. Only the worker receipt's code identity changed. Plain PyAV accepted 3 of 5 byte-flipped files that ffprobe's explode check refused.
-- **Decision** keep ffprobe as the strict pre-cleanup decode. Deploy the cache to the rig's label worker after a single-recording byte check there.
