@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-11 — Full rig training-data copy started (IDM-DRIVE-FULL-20261211)
+
+- **Ran** counted training source files and started a detached copy-only worker over six closed campaign manifests, followed by eligible loose research files, historical dataset folders and training scratch.
+- **Result** 263,406 eligible source paths total 403.21 GB before deduplication. Rig volume used 457.74 GB with 24.36 GB available. Queue has 237 admitted recordings. Six previously verified plus the first new recording passed at the progress snapshot.
+- **Decision** keep rig originals, yield to competing bookings and retain verified receipts. Track status, errors, and final catalog under private evidence `IDM-DRIVE-FULL-20261211/`. Expert originals stay on the laptop.
+
 ## 2026-12-11 — Five November campaign recordings archived (IDM-DRIVE-BULK-01-20261211)
 
 - **Ran** archived the five earliest saved admissions in the November 29 Inbound pilot campaign, restored recursive-08013 to clean rig scratch and checked all five local eviction plans.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** compared 05045 (19/25 speed refusals, zero clips) and 05287 (14/24, four clips), then qualified the additional isolated 5 ms 3.5-tier moving receiver. Old per-layout caps were 2.2–2.73/s; no measured timing/position fault in refused contacts.
 - **Result** six layouts passed at ≥3.6036/s, worst direct clock 0.120 ms, max step 0.018 and receiver error 0.000554 normalized. Original firmware restored and verified. Pilot 50 + bulk 13 = 63. Pilot middle/index/spin/overlap clips 48/29/8/7; first 11 bulk 11/2/1/2.
 - **Decision** use additional receiver prospectively only; original 5 ms/2% actual admission gate and historical labels unchanged. Bulk resumed, no spend. Private rig proof `M1-RECURSIVE-PILOT-20261129/inbound-load-and-pilot-01/five-ms-speed35-physical-01/`.
-
-## 2026-11-30 — Exact 50-clip pilot completed with both physical cadences (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** retained the 27 registered 2 ms clips and completed the remaining cell quotas with physically qualified 5 ms capture.
-- **Result** 50/50 clips from 17 actual native recordings: 38×120, 9×300, 3×600; 25 train/16 validation/9 test; physical 27×2 ms/23×5 ms. Slots 00/01/02/03/04/06: 9/9/8/8/8/8. Six old hardware failures retained, zero new 5 ms hardware faults and one post-migration timing withholding. Original firmware restored and verified.
-- **Decision** migrate the remaining bulk to the qualified 5 ms profile; collect 550 more independent clips before training. No Modal spend or training yet. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
