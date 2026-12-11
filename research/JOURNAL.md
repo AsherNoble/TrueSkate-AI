@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Recover a stopped V4 recording after a tunnel reset (M1-RECURSIVE-ROUND4B-20261212)
+
+- **Ran** recovered the exact stopped movie on a fresh connection. Its 10,736 frames spanned 191.83 seconds. Inspected gameplay and the ME menu, then reselected Super Crown and the same board through the fixed route.
+- **Result** the rig retained the fully decoded movie, removed its single phone attachment and permanently withheld the take. The separate completed take added 73 clips, bringing this batch to 579.
+- **Decision** resume the same finite manifest. A bright concrete floor resembled an open menu to the recovery script. On this view, open ME once and confirm the menu before using its park tab.
+
 ## 2026-12-12 — First V4 batch with all three recipes (M1-RECURSIVE-ROUND4B-20261212)
 
 - **Ran** four takes using procedural, V2-derived and V3-derived plans. The first tunnel's settled admissions supplied 73 procedural, 73 V2 and 18 V3 clips.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** compared 05045 (19/25 speed refusals, zero clips) and 05287 (14/24, four clips), then qualified the additional isolated 5 ms 3.5-tier moving receiver. Old per-layout caps were 2.2–2.73/s; no measured timing/position fault in refused contacts.
 - **Result** six layouts passed at ≥3.6036/s, worst direct clock 0.120 ms, max step 0.018 and receiver error 0.000554 normalized. Original firmware restored and verified. Pilot 50 + bulk 13 = 63. Pilot middle/index/spin/overlap clips 48/29/8/7; first 11 bulk 11/2/1/2.
 - **Decision** use additional receiver prospectively only; original 5 ms/2% actual admission gate and historical labels unchanged. Bulk resumed, no spend. Private rig proof `M1-RECURSIVE-PILOT-20261129/inbound-load-and-pilot-01/five-ms-speed35-physical-01/`.
-
-## 2026-11-30 — Exact 50-clip pilot completed with both physical cadences (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** retained the 27 registered 2 ms clips and completed the remaining cell quotas with physically qualified 5 ms capture.
-- **Result** 50/50 clips from 17 actual native recordings: 38×120, 9×300, 3×600; 25 train/16 validation/9 test; physical 27×2 ms/23×5 ms. Slots 00/01/02/03/04/06: 9/9/8/8/8/8. Six old hardware failures retained, zero new 5 ms hardware faults and one post-migration timing withholding. Original firmware restored and verified.
-- **Decision** migrate the remaining bulk to the qualified 5 ms profile; collect 550 more independent clips before training. No Modal spend or training yet. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
