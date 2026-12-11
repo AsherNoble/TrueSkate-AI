@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import time
 
 from trueskate_ai.data import drive_archive as archive, idm_archive as idm
 
@@ -19,7 +20,7 @@ def rig_guard(owner=None):
     marker = runtime / "tmp" / "RIG-BUSY-curved-recording"
 
     def check():
-        if marker.exists():
+        if marker.exists() or marker.is_symlink():
             if not owner or marker.is_symlink() or marker.read_text().strip() != owner:
                 raise RuntimeError("rig busy: suspend archive work until the exclusive recording/transfer lease is free")
         elif owner:
@@ -29,6 +30,20 @@ def rig_guard(owner=None):
 
 def default_binary():
     return shutil.which("rclone") or str(Path.home() / ".local" / "bin" / "rclone")
+
+
+def archive_recording(args, store, recording_id, *, key=None):
+    index, snapshot = idm.recording_index(args.root, args.campaign_manifest, args.campaign_root,
+                                         recording_id, closed=args.closed_campaign)
+    target = archive.remote_path(args.remote_root, key or
+                                 f"recordings/{args.campaign_manifest.resolve().parent.name}/{recording_id}")
+    take = args.root.resolve() / index["metadata"]["recording_path"]
+    expected = {name for name in snapshot if name.startswith(index["metadata"]["recording_path"] + "/")}
+    recheck = lambda: set(archive.tree_names(args.root, take)) == expected
+    if args.plan:
+        return dict(archive=target, index_sha256=archive.identity(index), metadata=index["metadata"],
+                    files=len(index["files"]), bytes=sum(x["bytes"] for x in index["files"]), planned=True)
+    return archive.publish(store, target, args.root, index, snapshot, recheck=recheck)
 
 
 def main(argv=None):
@@ -47,6 +62,15 @@ def main(argv=None):
     record.add_argument("--closed-campaign", action="store_true", required=True)
     record.add_argument("--key", help="archive key; default recordings/<round>/<recording-id>")
     record.add_argument("--plan", action="store_true", help="inventory/hash locally, make no remote calls")
+    batch = sub.add_parser("archive-campaign", help="bounded, resumable copies of admitted takes in one closed campaign")
+    batch.add_argument("--root", type=Path, required=True)
+    batch.add_argument("--campaign-manifest", type=Path, required=True)
+    batch.add_argument("--campaign-root", type=Path, required=True)
+    batch.add_argument("--closed-campaign", action="store_true", required=True)
+    batch.add_argument("--limit", type=int, required=True)
+    batch.add_argument("--start-after", help="last successfully committed recording id (manifest order)")
+    batch.add_argument("--max-seconds", type=int, required=True)
+    batch.add_argument("--plan", action="store_true", help="return candidate recording ids without hashing or transfer")
     bundle = sub.add_parser("archive-bundle", help="copy the exact already assembled timed IDM training bundle")
     bundle.add_argument("--bundle-root", type=Path, required=True)
     bundle.add_argument("--plan", action="store_true")
@@ -68,20 +92,39 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.timeout <= 0:
         p.error("timeout must be positive")
-    guard = rig_guard(args.rig_lease_owner); guard()
+    base_guard = rig_guard(args.rig_lease_owner)
+    deadline = None
+    if args.action == "archive-campaign":
+        if args.max_seconds <= 0:
+            p.error("batch wall-clock limit must be positive")
+        deadline = time.monotonic() + args.max_seconds
+    heavy = (args.action in ("archive-recording", "archive-campaign", "archive-bundle")
+             and not args.plan) or args.action == "restore" or (args.action == "evict" and args.apply) or (args.action == "verify-recording" and args.deep)
+    if heavy and (Path.home()/"trueskate-ai-runtime").is_dir() and not args.rig_lease_owner:
+        p.error("book the rig and pass the exact own --rig-lease-owner for heavy storage operations")
+    def guard():
+        base_guard()
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("bounded archive batch expired; resume after the last committed receipt")
+    guard()
     store = archive.Rclone(args.rclone, args.rclone_config, timeout=args.timeout, guard=guard)
     if args.action == "archive-recording":
-        index, snapshot = idm.recording_index(args.root, args.campaign_manifest, args.campaign_root,
-                                             args.recording_id, closed=args.closed_campaign)
-        key = args.key or f"recordings/{args.campaign_manifest.resolve().parent.name}/{args.recording_id}"
-        target = archive.remote_path(args.remote_root, key)
-        # Refuse new take files appearing during an in-progress upload.
-        take = args.root.resolve() / index["metadata"]["recording_path"]
-        expected = {name for name in snapshot if name.startswith(index["metadata"]["recording_path"] + "/")}
-        recheck = lambda: set(archive.tree_names(args.root, take)) == expected
-        result = (dict(archive=target, index_sha256=archive.identity(index), metadata=index["metadata"],
-                       files=len(index["files"]), bytes=sum(x["bytes"] for x in index["files"]), planned=True)
-                  if args.plan else archive.publish(store, target, args.root, index, snapshot, recheck=recheck))
+        result = archive_recording(args, store, args.recording_id, key=args.key)
+    elif args.action == "archive-campaign":
+        ids = idm.closed_recording_ids(args.campaign_manifest, args.campaign_root,
+                                      closed=args.closed_campaign, start_after=args.start_after, limit=args.limit)
+        if args.plan:
+            result = dict(recording_ids=ids, planned=True)
+        else:
+            receipts = []
+            for rid in ids:
+                guard()
+                receipt = archive_recording(args, store, rid)
+                # Each verified commit is independently resumable, even if
+                # another record fails or the bounded batch is interrupted.
+                print(json.dumps(dict(recording_id=rid, **receipt)), flush=True)
+                receipts.append(dict(recording_id=rid, **receipt))
+            result = dict(committed=len(receipts), last_recording=ids[-1] if ids else args.start_after)
     elif args.action == "archive-bundle":
         index, snapshot = idm.bundle_index(args.bundle_root)
         target = archive.remote_path(args.remote_root, "bundles", index["metadata"]["bundle_digest"])

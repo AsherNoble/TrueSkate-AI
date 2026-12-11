@@ -25,6 +25,129 @@ to test a refactor. `--help` on each entrypoint describes its existing flags.
 | Corpus preview/progress | Supported | `scripts/train_dashboard.py` |
 | Pi/Pico UART inventory | Read-only preparation; no port opens/settings changes | `scripts/ops/pico_pi_preflight.py` ([bench guide](PI_PICO_BENCH.md)) |
 
+## Archive completed synthetic IDM recordings to Google Drive
+
+Drive is the long-term synthetic corpus, the rig holds a bounded working set,
+and Modal holds the current training bundle. Expert demos are a separate
+repository on the laptop and are **never** eligible for this offloader. Do not
+mount Drive over the capture directory. Do not run `rclone sync`, `move`,
+`delete` or `purge` against the archive.
+
+Use `rclone` v1.76.1 or compatible with a dedicated `drive.file` OAuth remote
+(the pilot is `trueskate-drive:`). Keep the config private (mode 0600) and
+outside Git; no account-wide OAuth grants or refresh token in Modal. Drive's
+external OAuth Testing authorizations can expire after seven days; establish
+longer-lived access before any real local eviction. Reconnect the dedicated
+remote if authorization fails. The CLI's remote root defaults to
+`trueskate-drive:TrueSkate-AI/synthetic-idm`; set `TRUESKATE_ARCHIVE_REMOTE` to
+another compatible rclone remote only if it exposes SHA-256 in its listings.
+
+Run from a session worktree with the main checkout's Python and
+`PYTHONPATH=src:scripts/ops`. Define `EVIDENCE_ROOT`, `ROUND`, `RID`, `PYTHON`
+and, on the rig, the exact own booking/busy-marker text `LEASE_OWNER`. A rig
+transfer/restore/deep verification needs its own exclusive booking; the CLI
+refuses another owner's busy marker and stops a running copy if the lease is
+lost. Do not upload during active capture, decode or a competing training
+upload. No collection scheduling, recorder changes or service deployment are
+implicit in these commands.
+
+```bash
+# One explicitly closed, independently admitted recording. No data deleted.
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py \
+  --rig-lease-owner "$LEASE_OWNER" archive-recording --root "$EVIDENCE_ROOT" \
+  --campaign-manifest "$ROUND/manifest-03.json" --campaign-root "$ROUND/captures" \
+  --recording-id "$RID" --closed-campaign
+```
+
+Omit the lease argument on the laptop. The remote key is
+`recordings/<round-name>/<recording-id>`. The index lists each relative path,
+size and SHA-256, including the complete capture folder, its exact admitted
+bundle, closed ledger, source plan, and external receiver, qualification and
+linked deferred raw proof inputs. A failed or interrupted upload has **no
+commit marker**. Re-run the same command to resume without overwriting any
+differing archive content. Shared diagnostic dependencies are copied with the
+recording for portable full restore; they are not evicted from their original
+local shared locations. Their raw files may be deduplicated in a later version.
+
+For a bounded batch use `archive-campaign` with the same root/manifest/campaign
+arguments, `--closed-campaign --limit N --max-seconds SEC` (no recording id).
+`--plan` lists the admitted recording ids without transfer; `--start-after RID`
+continues after the last successful printed receipt. This is copy-only: no
+implicit eviction. The source ledger must be settled with no pending exports.
+
+```bash
+# Laptop: use an isolated cache. Only native movie + review labels/times/proof.
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py restore \
+  --key "$KEY" --target "$AUDIT_CACHE" --profile audit --expected-index "$INDEX_SHA"
+# Full restore for admission/assembly: preserves the original evidence-root topology.
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py restore \
+  --key "$KEY" --target "$RESTORE_ROOT" --expected-index "$INDEX_SHA"
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py verify-recording \
+  --key "$KEY" --target "$RESTORE_ROOT" --deep
+```
+
+On the rig pass the own `--rig-lease-owner` before these subcommands. Restore
+can reuse files that exactly match and refuses to overwrite differing local
+bytes. `--profile training` fetches just the unchanged per-recording admitted
+bundle; `--member PATH` selects exact paths from `inspect`. The ordinary
+assembler still independently re-verifies native/receiver evidence; restore
+full takes into the original evidence root before asking it to reassemble.
+A restored standalone tree preserves relative source paths; deep verification
+passes the relocated source-plan path to the ordinary registration checker
+without changing the archived original manifest. The training-only profile
+is not an alternative admission route.
+
+Only after a real restore passes the ordinary checks and the operator
+explicitly approves local deletion, inspect the eviction plan:
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py \
+  --rig-lease-owner "$LEASE_OWNER" evict --root "$EVIDENCE_ROOT" \
+  --key "$KEY" --expected-index "$INDEX_SHA" --closed-campaign
+```
+
+This defaults to dry-run and checks the complete cloud archive plus the exact
+local ledger and source paths. `--apply` removes *only* the matching native
+movie and admitted RGB frames (keeps labels, PTS, receipts, small metadata and
+shared qualification evidence). A changed or unverified cloud/local member
+blocks deletion. Never evict an active campaign or a recording needed by a
+concurrent repack. Nothing removes a remote object. Rehydrate evicted bulk
+pixels before local reassembly/registration; preserve the retained small ledger
+and source plan. For now bulk eviction and an automatic collector integration
+are **not enabled**.
+
+### Direct Drive-to-Modal staging
+
+After the existing `assemble`/`compact` workflow validates a timed IDM bundle,
+archive it once (on the rig rather than the laptop if possible):
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py \
+  --rig-lease-owner "$LEASE_OWNER" archive-bundle --bundle-root "$COMPACT"
+```
+
+The archive key is `bundles/<bundle_sha256>`. On the laptop invoke the
+separate CPU-only staging CLI; it runs in the **same existing data volume**
+that `train_trick_modal.py` consumes, not a new dataset or training job:
+
+```bash
+PYTHONPATH=src "$PYTHON" scripts/idm/stage_drive_bundle.py \
+  --bundle-hash "$BUNDLE_SHA" --volume "$TRUESKATE_IDM_DATA_VOLUME" \
+  --max-seconds 1200 --approved-budget-usd 0.50 --plan
+# Remove --plan and add --allow-scoped-access-token only on explicit approval.
+```
+
+The plan checks every Drive member and shows the CPU reservation without
+refreshing or transmitting a credential or launching a function. Each
+explicitly approved run mints a short-lived token locally and gives only that
+token to Modal as an inline secret. The CPU worker downloads directly, checks
+all bytes and reconstructs the existing timed bundle digest, commits
+`/data/<bundle_sha256>`, and prints the same `bundle_hash` as the old upload
+command. It can resume verified files in `.drive-staging/`; do not run two
+jobs for the same bundle concurrently. The ordinary trainer then reads that
+hash and runs its original loader/validation checks. No GPU is launched by the
+staging command; any actual training still requires its separate budget.
+
 ## Train the recursive timed IDM
 
 Run from the session worktree with the main checkout's virtual environment,

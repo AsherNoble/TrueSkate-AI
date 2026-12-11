@@ -241,9 +241,20 @@ def test_direct_stage_matches_ordinary_loader_and_refuses_bad_bytes(recording,tm
 def test_access_refresh_local_only(tmp_path):
     config=tmp_path/"rclone.conf"
     config.write_text('[drive]\ntype=drive\nscope=drive.file\nclient_id=fixture-id\nclient_secret=fixture-secret\ntoken={"refresh_token":"fixture-refresh"}\n')
+    config.chmod(0o600)
     def opener(req,timeout):
         assert req.full_url==stage.TOKEN_ENDPOINT and b"fixture-refresh" in req.data
         return io.BytesIO(json.dumps(dict(token_type="Bearer",access_token="fixture-short",expires_in=3600,scope="https://www.googleapis.com/auth/drive.file")).encode())
     assert stage.mint_access_token(config,"drive",required_seconds=1000,opener=opener)=="fixture-short"
     with pytest.raises(ValueError,match="bounded"):
         stage.mint_access_token(config,"drive",required_seconds=4000,opener=opener)
+
+
+def test_closed_batch_respects_limit_and_resume(recording):
+    root,manifest,captures,_,ledger,_,_=recording
+    md=json.loads(manifest.read_text()); md['recordings'] += [dict(id='next'),dict(id='pending'),dict(id='last')]; dump(manifest,md)
+    dump(ledger,dict(manifest_sha256=ar.digest(manifest),recordings={'take':'admitted','next':'admitted','last':'admitted'},pending_exports=[]))
+    assert idm.closed_recording_ids(manifest,captures,closed=True,limit=2)==['take','next']
+    assert idm.closed_recording_ids(manifest,captures,closed=True,limit=2,start_after='next')==['last']
+    with pytest.raises(ValueError,match='resume id'):
+        idm.closed_recording_ids(manifest,captures,closed=True,limit=2,start_after='pending')

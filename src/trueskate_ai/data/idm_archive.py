@@ -52,6 +52,25 @@ def _campaign(manifest, ledger, recording_id):
     return rows[0]
 
 
+def closed_recording_ids(manifest, campaign_root, *, closed, start_after=None, limit):
+    """Deterministic bounded selection, never inferred from a live campaign."""
+    if not closed or type(limit) is not int or limit <= 0:
+        raise ValueError("explicit closed campaign and positive batch limit required")
+    manifest = Path(manifest); ledger = Path(campaign_root) / "campaign.json"
+    data = read(manifest); state = read(ledger)
+    if (data.get("schema") != CAMPAIGN or archive.digest(manifest) != state.get("manifest_sha256")
+            or state.get("pending_exports")):
+        raise ValueError("require the exact settled closed campaign ledger")
+    ids = [r["id"] for r in data["recordings"] if state.get("recordings", {}).get(r["id"]) == "admitted"]
+    if len(ids) != len(set(ids)):
+        raise ValueError("duplicate admitted recording ids")
+    if start_after is not None:
+        if start_after not in ids:
+            raise ValueError("resume id not in the admitted campaign sequence")
+        ids = ids[ids.index(start_after)+1:]
+    return ids[:limit]
+
+
 def _add_hashed(root, names, base, expected):
     if not isinstance(expected, dict) or not expected:
         raise ValueError("missing independent proof file digests")

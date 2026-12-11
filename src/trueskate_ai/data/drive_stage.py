@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import time
 import urllib.error
 import urllib.parse
@@ -55,6 +56,9 @@ def download_plan(index, listing):
 
 def mint_access_token(config: Path, remote_alias: str, *, required_seconds: int, opener=urllib.request.urlopen):
     """Refresh locally; send the refresh/client credentials only to Google."""
+    config = Path(config)
+    if config.is_symlink() or stat.S_IMODE(config.stat().st_mode) & 0o077:
+        raise ValueError("rclone OAuth configuration must be a private regular file")
     c = configparser.ConfigParser(interpolation=None)
     c.read(config)
     row = c[remote_alias]
