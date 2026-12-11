@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-11 — Rig, Drive, laptop and Modal agree (IDM-DRIVE-ROUTES-20261211)
+
+- **Ran** installed the official rclone 1.76.1 binary on the rig (Wi-Fi), uploaded four disposable 250 MB files, downloaded to laptop and a CPU-only ephemeral Modal volume; independently reread the committed volume.
+- **Result** all four source hashes matched. Rig upload 81.71 s (97.91 Mbps), laptop restore 1,042.45 s (7.67 Mbps), Modal download 10.16 s (787.58 Mbps), then commit 10.04 s and readback 5.84 s. Eight closed round-3b takes median 1.61 GB all files; at nine takes/h ~14.5 GB/h versus 44 GB/h idle upload.
+- **Decision** proceed toward closed-take archival, portable manifest/restore and direct Modal staging; qualify longer-lived OAuth and idle transfer scheduling before evicting real data. No existing data deleted, no recording or GPU started; rig lease released.
+
 ## 2026-12-11 — Drive archive laptop pilot (IDM-DRIVE-PILOT-20261211)
 
 - **Ran** configured a dedicated file-scoped Google Drive client and rclone 1.76.1 on the laptop. Tried two four-transfer 1 GB disposable uploads (32/8 MiB chunks), then smaller round trips; no rig or Modal job.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** continued independently registered 2 ms pilot capture, validated the stock clock v3 proof, and demonstrated a 50 ms reset press returning to the exact original Inbound reference.
 - **Result** 27/50 actual clips: slots 00/01/02/03 have 9/9/8/1. The separate 5 ms fallback has three neutral trials reporting 323/323 completions and six direct contact-layout passes; actual stock qualification is pending.
 - **Decision** retain all 27 immutable admissions and original scene/timing checks. Finish independent 5 ms stock qualification before using it for new data. No Model 1 training or spend yet.
-
-## 2026-11-30 — Inbound actual composite smoke and five-park qualification passed (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** independently registered the first-cell captures 08013 validation, 08016 test and 05000 train, and completed each park’s own display-clock qualification.
-- **Result** at 15:46 UTC the actual gate passed: nine admitted clips (one 600, three 300, five 120) across three native recordings, not one. Full source/label bytes unchanged; new bundles declare direct resize.
-- **Decision** continue bounded detached production toward exactly 600, retaining source-family split isolation and all episode gates. No Model 1 training yet. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
