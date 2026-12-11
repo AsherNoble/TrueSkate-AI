@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-11 — Faster lossless Drive recording migration (IDM-DRIVE-50GBH-20261211)
+
+- **Ran** grouped exact source files in selective ZIP packs, restored a full recording from Drive, checked its ordinary IDM admission and tested four concurrent uploads with independently checked cloud copies of identical packs.
+- **Result** the 178-file full restore reproduced the admitted bundle digest. Across 12 fresh Round 2 recordings, 8.00 GB of source data verified in 417 s, or 69.1 GB/h. Previously unseen source hashes accounted for 54.0 GB/h. The laptop fetched labels and timestamps from one 2.20 MB metadata pack.
+- **Decision** continue copy-only migration with bounded buffers and a memory-pressure fallback. Measure whole-hour performance from verified receipts. Originals stay on the rig.
+
 ## 2026-12-11 — Faster verified recording uploads on the rig (IDM-DRIVE-SPEED-20261211)
 
 - **Ran** compared three consecutive November pilot archives at four transfers against the next three at eight, with 16 MiB Drive chunks and mixed file-size ordering. Used ordinary uploads in the existing queue.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** completed Inbound quotas, collected three new GB takes while native transfer/strict timing proof ran independently; audited two earlier timing failures against physical display holds.
 - **Result** 120/600 ledger clips. GB 10005 passed and packed 20 overlapping clips awaiting ledger admission. GB 10042, 10130, 10124 rejected on genuine marker/phase evidence, not a looser gate; last raw 10102 stopped safely but tunnel expired before exact cleanup.
 - **Decision** preserve the 5 ms/2% gate, separate proof backlog from on-phone attachment cap, use two-take batches and strict decode checkpoints, continue later cells after exhausting prior sources. No training/spend.
-
-## 2026-11-30 — Continuous stock, HEVC and overlapping windows passed; 96 total (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** 10094 continuous stock without obsolete in-game sweeps, compared 13.1 s H.264/HEVC clips, and used the operator-approved 60-frame overlap stride on two HEVC recordings.
-- **Result** 10094 supported 8 disjoint windows, registered 5 within quota (72 then); HEVC 32.6 MB vs 66.0 MB, finish 20.46 vs 23.54 s, both 60 fps/1656×3584. 10000/10001 each admitted 12 (96 total), ~111 clips/h for the first sequential pair including pause/selection.
-- **Decision** preserve exact label timing and recording-level split, use new cross-cell pipeline; ~2h goal requires 252/h for remaining 504, not yet demonstrated. No training/spend. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
