@@ -28,6 +28,7 @@ def allocation(histories, pools, park_inputs, teachers, limit, remote_dir):
         raise ValueError("need qualified park inputs and a bounded tranche")
     cells = [(p,s) for p in PARKS if p in park_inputs for s in SLOTS]
     totals, by_cell, by_recipe_cell, by_split = Counter(), Counter(), Counter(), Counter()
+    park_clips = Counter()
     reserved, closures = set(), set()
     for h in histories:
         if h["manifest_sha256"] in closures or reserved.intersection(h["reserved_ids"]):
@@ -39,6 +40,7 @@ def allocation(histories, pools, park_inputs, teachers, limit, remote_dir):
             key = (r["park"],r["skateboard"])
             totals[r["recipe"]] += n
             by_cell[key] += n
+            park_clips[r["park"]] += n
             by_recipe_cell[r["recipe"],key] += n
             by_split[r["split"]] += n
     budget = min(limit, TARGET-sum(totals.values()))
@@ -52,7 +54,7 @@ def allocation(histories, pools, park_inputs, teachers, limit, remote_dir):
     quotas = Counter()
     artifacts = {}
     while budget:
-        cell = min(cells, key=lambda c: (by_cell[c]+quotas[c], cells.index(c)))
+        cell = min(cells, key=lambda c: (park_clips[c[0]], by_cell[c]+quotas[c]))
         candidates = [v for v in RECIPES if any(available[v,s] for s in ("train","validation","test"))]
         if not candidates:
             raise ValueError("fresh plans exhausted")
@@ -80,6 +82,7 @@ def allocation(histories, pools, park_inputs, teachers, limit, remote_dir):
             artifacts[rid] = plan_file
             by_split[split] += goal/3
         quotas[cell] += goal
+        park_clips[cell[0]] += goal
         totals[recipe] += goal
         by_recipe_cell[recipe,cell] += goal
         budget -= goal

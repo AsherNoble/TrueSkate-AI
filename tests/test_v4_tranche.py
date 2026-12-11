@@ -90,3 +90,25 @@ assert sum(1 for k,a,b,i in required_cases() if k=='park' and i==0) == len(PARKS
         if count==10: env["TRUESKATE_PARK_PROFILE"]="round4"
         else: env.pop("TRUESKATE_PARK_PROFILE",None)
         subprocess.run([sys.executable,"-c",code,str(count),str(wt/"config"/profile)],env=env,check=True)
+
+
+def test_first_mixed_tranche_spreads_over_all_qualified_parks(tmp_path,monkeypatch):
+    monkeypatch.setattr(b,"verify_plan",lambda p:None)
+    entries=[]
+    for seed in range(42):
+        rid=f"r{seed}"
+        plan=dict(sequences=[dict(origin="procedural")],seed=seed,split="train")
+        path=tmp_path/(rid+".json")
+        path.write_text(json.dumps(plan))
+        entries.append(dict(id=rid,seed=seed,plan=path.name,sha256=b.file_hash(path)))
+    ix=tmp_path/"index.json"
+    ix.write_text(json.dumps({"bulk":{"train":entries}}))
+    parks={p:dict(park_reference="ref",display_cadence_qualification="cadence") for p in b.PARKS}
+    prior=dict(manifest_sha256="a",reserved_ids=["prior"],admitted=[
+        dict(recipe="v2",clips=146,park=b.PARKS[0],skateboard=0,split="train")])
+    manifest,_=b.allocation([prior],{"random":ix},parks,{},1500,tmp_path)
+    counted=Counter({b.PARKS[0]:146})
+    for row in manifest["quotas"]:
+        counted[row["park"]]+=row["clips"]
+    assert set(r["park"] for r in manifest["recordings"])==set(parks)
+    assert max(counted.values())-min(counted.values())<=114
