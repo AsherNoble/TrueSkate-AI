@@ -1,6 +1,8 @@
 """Under the collector lease, close one paused, settled V4 round and prepare its archive handoff."""
 import argparse
+import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -11,11 +13,20 @@ from collect_timed_pico_capture import file_hash, load
 from fixed_scene_selector import LEASE
 from supervise_recursive_bulk import campaign_progress, restore_verified
 from trueskate_ai.collection.skateboards import quotas
-from trueskate_ai.idm.timed_dataset import combine_bundles, compact_bundle, load_bundle
+from trueskate_ai.idm.timed_dataset import FRAME_SHAPE, combine_bundles, compact_bundle, load_bundle
 from trueskate_ai.idm.timed_recut import pack_recut, recut_list
 
 
 def close(manifest, capture, out, teachers, restore, clock, owner):
+    if LEASE.read_text().strip() != owner or not (capture/"PAUSE").exists():
+        raise RuntimeError("closed tranche must stay paused under the collector lease")
+    with (capture/"campaign.lock").open("a") as campaign, (capture/"offline-label-worker.lock").open("a") as worker:
+        for lock in (campaign, worker):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return _close(manifest, capture, out, teachers, restore, clock, owner)
+
+
+def _close(manifest, capture, out, teachers, restore, clock, owner):
     ledger = capture/"campaign.json"
     manifest_sha, ledger_sha = file_hash(manifest), file_hash(ledger)
     def guard():
@@ -56,8 +67,11 @@ def close(manifest, capture, out, teachers, restore, clock, owner):
             continue
         piece=out/"pieces"/rid
         if not piece.exists():
-            if shutil.disk_usage(out).free < 6*1024**3:
-                raise ValueError("insufficient space for temporary recut/compact pair")
+            # Bound both copies even on a filesystem that allocates the full native timeline.
+            frame_count = len(load(folder/"native_pts.json"))
+            pack_bytes = 2 * (frame_count * (math.prod(FRAME_SHAPE) + 8) + (folder/"labels.json").stat().st_size)
+            if shutil.disk_usage(out).free < 50 * 1024**3 + pack_bytes + 16 * 1024**2:
+                raise ValueError("recut and compact would cross the 50 GiB free-space floor")
             piece.parent.mkdir(exist_ok=True)
             with tempfile.TemporaryDirectory(dir=out) as temp:
                 sparse=Path(temp)/"recut"

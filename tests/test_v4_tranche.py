@@ -52,6 +52,7 @@ def test_recipe_identity_and_source_exclusion():
 
 
 def test_close_refuses_unsettled_exports_before_pack(tmp_path,monkeypatch):
+    import fcntl
     import close_v4_tranche as close
     lease=tmp_path/"lease"
     lease.write_text("owner")
@@ -66,6 +67,11 @@ def test_close_refuses_unsettled_exports_before_pack(tmp_path,monkeypatch):
     monkeypatch.setattr(close,"restore_verified",lambda *_: {"restored":True})
     with pytest.raises(ValueError,match="unsettled"):
         close.close(manifest,capture,tmp_path/"out",{},None,None,"owner")
+    for name in ("campaign.lock", "offline-label-worker.lock"):
+        with (capture/name).open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with pytest.raises(BlockingIOError):
+                close.close(manifest,capture,tmp_path/"out",{},None,None,"owner")
     assert not (tmp_path/"out").exists()
 
 
