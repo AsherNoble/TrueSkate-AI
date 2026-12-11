@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -54,7 +55,7 @@ def download_plan(index, listing):
     return result
 
 
-def mint_access_token(config: Path, remote_alias: str, *, required_seconds: int, opener=urllib.request.urlopen):
+def mint_access_token(config: Path, remote_alias: str, *, required_seconds: int, opener=None):
     """Refresh locally; send the refresh/client credentials only to Google."""
     config = Path(config)
     if config.is_symlink() or stat.S_IMODE(config.stat().st_mode) & 0o077:
@@ -69,11 +70,23 @@ def mint_access_token(config: Path, remote_alias: str, *, required_seconds: int,
         "grant_type": "refresh_token", "refresh_token": token["refresh_token"],
         "client_id": row["client_id"], "client_secret": row["client_secret"],
     }).encode(), headers={"Content-Type": "application/x-www-form-urlencoded"})
+    if opener is None:
+        # Python.org's macOS distribution can lack a default CA file. Use the
+        # standard certifi roots from the existing environment, never disable
+        # TLS verification or trust an arbitrary certificate.
+        try:
+            import certifi
+            context = ssl.create_default_context(cafile=certifi.where())
+        except ImportError:
+            context = ssl.create_default_context()
+        opener = lambda req, timeout: urllib.request.urlopen(req, timeout=timeout, context=context)
     try:
         with opener(request, timeout=30) as response:
             data = json.load(response)
-    except (OSError, urllib.error.URLError) as exc:
-        raise RuntimeError("Google Drive authorization refresh failed; reconnect the dedicated rclone remote") from None
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"Google Drive authorization refresh rejected (HTTP {exc.code}); reconnect the dedicated rclone remote") from None
+    except (OSError, urllib.error.URLError):
+        raise RuntimeError("Google Drive authorization refresh connection failed; check trusted CA roots and connectivity") from None
     if (data.get("token_type", "").lower() != "bearer" or not data.get("access_token")
             or int(data.get("expires_in", 0)) < required_seconds):
         raise ValueError("fresh access token is not valid for the bounded staging window")
