@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-11 — Direct rig handoff completes v3 upload (IDM-TIMED-V3-RIG-HANDOFF-20261211)
+
+- **Ran** stop mobile laptop upload at 654/677 files; reconstruct the seven missing compact recordings from their admitted native movies on the rig and compare each file hash to the final bundle.
+- **Result** all hashes matched, first 624 MB uploaded in 61 s, all 677 files committed. V3 launched at 17:44 AEDT (60 epochs, patience 10, US$11 cap); same 5,455 clips and warm start.
+- **Decision** use direct rig/Drive-to-Modal bulk transfers going forward; leave laptop as control/review. No collection resumed.
+
 ## 2026-12-10 — Why the timed IDM drew no finger paths (IDM-PATH-DECODE-20261210)
 
 - **Ran** offline on v2: compared the move head with its training targets, then re-scored all validation clips and relabelled 151 s of operator footage with paths read from the held-position head instead.
@@ -179,21 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** a 15-second receiver replay with both board fingers, spin and every ordered pair on the distinct inactive-ID firmware. A separate four-point check restored the phone's 1:1 coordinate mapping.
 - **Result** all 7,398 USB reports completed, with 17 normal contacts and 467 matching positions. Worst independent timing error was 0.116 ms and position error 0.000554 normalized. All six stationary triple orders cancelled in a separate test.
 - **Decision** collect 50 mixed-length Workshop clips using measured pair layouts. Verify every recording against its own display and touch clocks. [Pilot and input coverage](experiments/M1-RECURSIVE-PILOT-20261129.md)
-
-## 2026-11-28 — First camera-free Pico gameplay admitted for Model 1 (XR2-FRAME-GENERATIONS-20261128)
-
-- **Ran** one 42-second Workshop schedule with five human-derived and five random sequences on XR2. Recorded same-boot touch anchors, native video and the display timing log.
-- **Result** all 20,274 USB reports completed. The display timing log matched 2,694 game images. All 26 contacts qualified at up to 1.779 ms one-sided timing uncertainty. Disjoint 600-, 300- and 120-frame episodes contained 23 contacts. Both Macs reproduced the labels and loaded all nine batches. One CPU forward pass returned finite loss.
-- **Decision** use this recording for training. Capture a separate validation recording with held-out source clips before scaling. The original Pico firmware is restored and collection is paused. [Timing and admission](experiments/XR2-FRAME-GENERATIONS-20261128.md#first-admitted-pico-gameplay)
-
-## 2026-11-28 — Restored Pico link exposed an opening touch-clock timeout (XR2-FRAME-GENERATIONS-20261128)
-
-- **Ran** retried the four opening helper taps after cycling the probe’s hub port. Compared the failed command receipts with the board watchdog, then measured sender scheduling on the training Mac.
-- **Result** eight disarmed clock replies and 834/834 neutral USB reports passed. Before the first tap, the watchdog stopped playback at 100.002 ms. The next replacement arrived 0.117 ms later. A requested 0.5 ms sleep overshot by 14.995 ms at p99 in the nested test and 0.227 ms from a fresh desktop launch.
-- **Decision** use the desktop launch for playback. The sender now timestamps reservations after reading incoming receipts and decodes each event once. The delayed C++ regression and the full 42-second simulated schedule passed. Physical admission is pending.
-
-## 2026-11-28 — XR2 still sees the Pico during the Mac USB dropout (XR2-FRAME-GENERATIONS-20261128)
-
-- **Ran** repeated the display-clock qualification on the training Mac, checked the disarmed Pico, then queried the phone and Mac independently after the serial link dropped.
-- **Result** 918 game presentations matched again and the Pico answered eight clock requests. The next checks received zero bytes. macOS recorded 71 timed-out USB control transfers to the Debug Probe while XR2 identified the normal Pico accessory and external power. The smoke stopped before programming or recording.
-- **Decision** keep the phone wiring and reseat the probe at the existing 10-port hub. Verify a new USB connection and advancing Pico time before retrying. Private evidence is in `XR2-INVERSE-CORPUS-20261128/stock-pico-ready-20/physical-preflight-01/`.
