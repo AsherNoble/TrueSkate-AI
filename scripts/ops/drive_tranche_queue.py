@@ -79,7 +79,33 @@ def closed_is_current(handoff):
     return root, manifest, ledger
 
 
-def enqueue(directory, root, manifest, campaign_root, tranche, recording_ids, remote_root):
+def bundle_handoff(handoff, bundle_root, bundle_digest):
+    """Bind the compact or recut training rows back to admitted video truth."""
+    if not ar._digest_ok(bundle_digest):
+        raise ValueError("supply the exact load_bundle digest")
+    root = Path(bundle_root).resolve(strict=True)
+    manifest = ar.member(root, "bundle.json")
+    records = json.loads(manifest.read_bytes())["recordings"]
+    ids = []
+    for row in records:
+        rid = segment(row["id"])
+        if rid not in handoff["recording_ids"] or rid in ids:
+            raise ValueError("training bundle must contain unique admitted tranche recordings")
+        admission_path = (Path(handoff["ledger"]).parent / rid / "admission.json").as_posix()
+        admission = json.loads(ar.member(Path(handoff["root"]), admission_path).read_bytes())
+        labels = ar.member(root, row["labels"])
+        if (admission.get("status") != "admitted" or admission.get("id") != rid
+                or ar.digest(labels) != admission.get("labels_sha256")
+                or json.loads(labels.read_bytes())["source"]["video_sha256"] != admission.get("video_sha256")):
+            raise ValueError(f"training bundle labels or source identity differs for {rid}")
+        ids.append(rid)
+    if not ids:
+        raise ValueError("training bundle is empty")
+    return dict(root=str(root), digest=bundle_digest, manifest_sha256=ar.digest(manifest), recording_ids=ids)
+
+
+def enqueue(directory, root, manifest, campaign_root, tranche, recording_ids, remote_root,
+            bundle_root=None, bundle_digest=None):
     root = Path(root).resolve(strict=True)
     manifest_name = idm.rooted(root, manifest)
     ledger_name = idm.rooted(root, Path(campaign_root) / "campaign.json")
@@ -99,6 +125,10 @@ def enqueue(directory, root, manifest, campaign_root, tranche, recording_ids, re
                    manifest_sha256=manifest_sha, ledger_sha256=ledger_sha, tranche=tranche,
                    remote_root=remote_root, recording_ids=admitted)
     closed_is_current(handoff)
+    if (bundle_root is None) != (bundle_digest is None):
+        raise ValueError("training bundle root and digest are required together")
+    if bundle_root is not None:
+        handoff["bundle"] = bundle_handoff(handoff, bundle_root, bundle_digest)
     write_new(directory / "handoff.json", ar.canonical(handoff))
     return handoff
 
@@ -113,6 +143,10 @@ def read_handoff(directory):
 
 def address(handoff, rid):
     return ar.remote_path(handoff["remote_root"], "recordings", segment(handoff["tranche"]), segment(rid))
+
+
+def bundle_address(handoff):
+    return ar.remote_path(handoff["remote_root"], "bundles", handoff["bundle"]["digest"])
 
 
 def check_receipt(handoff, rid, receipt, raw):
@@ -141,12 +175,59 @@ def verify_receipt(handoff, rid, receipt_dir):
     return True
 
 
+def check_bundle_receipt(handoff, receipt, raw):
+    index = ar.validate_index(json.loads(raw))
+    bundle = handoff["bundle"]
+    if (raw != ar.canonical(index) or index["kind"] != "timed-bundle"
+            or index["metadata"].get("bundle_digest") != bundle["digest"]
+            or index["metadata"].get("recordings") != len(bundle["recording_ids"])
+            or receipt.get("archive") != bundle_address(handoff) or receipt.get("verified") is not True
+            or receipt.get("index_sha256") != ar.identity(index)
+            or receipt.get("files") != len(index["files"])
+            or receipt.get("bytes") != sum(row["bytes"] for row in index["files"])
+            or ar.members(index, ["bundle.json"])[0]["sha256"] != bundle["manifest_sha256"]):
+        raise ValueError("training bundle receipt does not match handoff")
+    return index
+
+
+def verify_bundle_receipt(directory, handoff):
+    proof = directory / "training-bundle-receipt.json"
+    if not proof.exists():
+        return False
+    check_bundle_receipt(handoff, json.loads(proof.read_bytes()), (directory / "training-bundle.index").read_bytes())
+    return True
+
+
 def progress(directory, handoff):
     receipts = directory / "receipts"
     done = [rid for rid in handoff["recording_ids"] if verify_receipt(handoff, rid, receipts)]
     completed = set(done)
     pending = [rid for rid in handoff["recording_ids"] if rid not in completed]
-    return dict(tranche=handoff["tranche"], verified=done, pending=pending, complete=not pending)
+    result = dict(tranche=handoff["tranche"], verified=done, pending=pending, complete=not pending)
+    if "bundle" in handoff:
+        bundle = handoff["bundle"]
+        verified = verify_bundle_receipt(directory, handoff)
+        result.update(bundle_digest=bundle["digest"], bundle_verified=verified, complete=not pending and verified,
+                      bundle_omitted_ids=[rid for rid in handoff["recording_ids"] if rid not in bundle["recording_ids"]])
+    return result
+
+
+def publish_training_bundle(directory, handoff, store):
+    bundle = handoff["bundle"]
+    store.guard()
+    if bundle_handoff(handoff, bundle["root"], bundle["digest"]) != bundle:
+        raise ValueError("training bundle changed since enqueue")
+    root = Path(bundle["root"])
+    index, snapshot = idm.bundle_index(root)
+    if index["metadata"]["bundle_digest"] != bundle["digest"]:
+        raise ValueError("training bundle loader digest differs")
+    target = bundle_address(handoff)
+    receipt = ar.publish(store, target, root, index, snapshot)
+    raw = ar.canonical(ar.load_remote_index(store, target))
+    check_bundle_receipt(handoff, receipt, raw)
+    closed_is_current(handoff)
+    write_new(directory / "training-bundle.index", raw)
+    write_new(directory / "training-bundle-receipt.json", ar.canonical(receipt))
 
 
 def drain(directory, handoff, store, *, limit, width, notify=lambda event, rid: None):
@@ -186,8 +267,49 @@ def drain(directory, handoff, store, *, limit, width, notify=lambda event, rid: 
         errors, _ = copy_group(todo, copy, notify, width=width)
     closed_is_current(handoff)
     result = progress(directory, handoff)
+    if not errors and not result["pending"] and "bundle" in handoff and not result["bundle_verified"]:
+        notify("copying", "training-bundle")
+        try:
+            publish_training_bundle(directory, handoff, store)
+        except Exception as exc:
+            errors["training-bundle"] = exc
+            notify("interrupted", "training-bundle")
+        else:
+            notify("verified", "training-bundle")
+        result = progress(directory, handoff)
     result["errors"] = {rid: str(error) for rid, error in errors.items()}
     return result
+
+
+def evict(directory, handoff, store, *, limit, apply):
+    """Only takes represented in the verified training bundle are eligible."""
+    if limit < 1 or "bundle" not in handoff or not progress(directory, handoff)["complete"]:
+        raise ValueError("eviction requires a complete tranche and verified training bundle")
+    bundle_receipt = json.loads((directory / "training-bundle-receipt.json").read_bytes())
+    target = bundle_address(handoff)
+    bundle_index = ar.load_remote_index(store, target)
+    check_bundle_receipt(handoff, bundle_receipt, ar.canonical(bundle_index))
+    ar.verify_payload(store, target, bundle_index)
+    root, _, _ = closed_is_current(handoff)
+    results = []
+    receipts = directory / "receipts"
+    for rid in handoff["bundle"]["recording_ids"]:
+        store.guard()
+        index = json.loads((receipts / (rid + ".index")).read_bytes())
+        if not any(ar.member(root, name, missing=True).exists() for name in index["metadata"]["evictable"]):
+            continue
+        receipt = json.loads((receipts / (rid + ".json")).read_bytes())
+        outcome = idm.eviction_plan(store, address(handoff, rid), root,
+                                   expected_index=receipt["index_sha256"], closed=True, apply=apply)
+        if apply:
+            with (directory / "evictions.jsonl").open("a") as log:
+                print(json.dumps(outcome), file=log, flush=True)
+                os.fsync(log.fileno())
+        results.append(outcome)
+        if len(results) >= limit:
+            break
+    return dict(tranche=handoff["tranche"], bundle_digest=handoff["bundle"]["digest"], apply=apply,
+                results=results, omitted_ids=progress(directory, handoff)["bundle_omitted_ids"])
 
 
 def drain_guard(owner, max_seconds, width):
@@ -231,6 +353,8 @@ def main():
     en.add_argument("--tranche", required=True)
     en.add_argument("--recording-id", action="append", required=True)
     en.add_argument("--closed-campaign", action="store_true", required=True)
+    en.add_argument("--bundle-root", type=Path)
+    en.add_argument("--bundle-digest")
     en.add_argument("--remote-root", default=os.environ.get("TRUESKATE_ARCHIVE_REMOTE", ar.DEFAULT_REMOTE))
     dr = sub.add_parser("drain")
     dr.add_argument("--limit", type=int, required=True)
@@ -239,23 +363,39 @@ def main():
     dr.add_argument("--rig-lease-owner")
     dr.add_argument("--rclone", default=default_binary())
     dr.add_argument("--rclone-config", type=Path)
+    ev = sub.add_parser("evict", help="dry-run verified inactive pixels after a verified training bundle")
+    ev.add_argument("--limit", type=int, required=True)
+    ev.add_argument("--max-seconds", type=int, required=True)
+    ev.add_argument("--rig-lease-owner")
+    ev.add_argument("--rclone", default=default_binary())
+    ev.add_argument("--rclone-config", type=Path)
+    ev.add_argument("--apply", action="store_true")
+    ev.add_argument("--durable-auth-confirmed", action="store_true")
     sub.add_parser("status")
     args = p.parse_args()
     with queue_lock(args.queue):
         if args.action == "enqueue":
             handoff = enqueue(args.queue, args.root, args.campaign_manifest, args.campaign_root,
-                              args.tranche, args.recording_id, args.remote_root)
+                              args.tranche, args.recording_id, args.remote_root,
+                              args.bundle_root, args.bundle_digest)
             result = progress(args.queue, handoff)
         else:
             handoff = read_handoff(args.queue)
             if args.action == "status":
                 result = progress(args.queue, handoff)
-            else:
+            elif args.action == "drain":
                 guard = drain_guard(args.rig_lease_owner, args.max_seconds, args.width)
                 guard()
                 store = ar.Rclone(args.rclone, args.rclone_config, guard=guard)
                 result = drain(args.queue, handoff, store, limit=args.limit, width=args.width,
                                notify=lambda event, rid: print(json.dumps(dict(event=event, recording_id=rid)), flush=True))
+            else:
+                if args.apply and not args.durable_auth_confirmed:
+                    p.error("real eviction requires explicitly confirmed durable archive authorization")
+                guard = drain_guard(args.rig_lease_owner, args.max_seconds, 1)
+                guard()
+                store = ar.Rclone(args.rclone, args.rclone_config, guard=guard)
+                result = evict(args.queue, handoff, store, limit=args.limit, apply=args.apply)
     print(json.dumps(result, indent=2))
     return 1 if result.get("errors") else 0
 

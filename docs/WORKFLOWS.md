@@ -130,6 +130,7 @@ PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_tranche_queue.py \
   --queue "$PRIVATE_QUEUE_DIR" enqueue --root "$EVIDENCE_ROOT" \
   --campaign-manifest "$MANIFEST" --campaign-root "$CAPTURES" \
   --tranche "$TRANCHE" --closed-campaign \
+  --bundle-root "$COMPACT" --bundle-digest "$BUNDLE_SHA" \
   --recording-id "$FIRST_ADMITTED_ID" --recording-id "$SECOND_ADMITTED_ID"
 # After acquiring the separate archive booking:
 PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_tranche_queue.py \
@@ -139,15 +140,36 @@ PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_tranche_queue.py \
   --queue "$PRIVATE_QUEUE_DIR" status
 ```
 
-Repeat `--recording-id` for all admitted takes. Each tranche has its own
+Repeat `--recording-id` for all admitted takes. For a training tranche, pass
+the immutable recut or compact training bundle and its ordinary `load_bundle`
+digest. The queue matches each included row's label and native-video identity
+to its admitted take. Each tranche has its own
 private queue directory and Drive destination. Drain always uses lossless
 packs and commits a local `.index` followed by a `.json` receipt for each
 verified take. The next drain continues only pending takes; an interrupted
-copy can be retried with the same key. `complete: true` confirms that every
-admitted ID has a verified receipt. Copy the small queue/receipts to the
-laptop for independent restoration references. Release the archive booking
-before allowing another collection batch. The queue runs only on explicitly
-enqueued closed tranches; it does not discover live takes or evict originals.
+copy can be retried with the same key. Once the recordings are committed,
+drain publishes the exact training bundle at `bundles/<bundle_digest>` in the
+flat layout used by direct Modal staging, and saves `training-bundle.index`
+and `training-bundle-receipt.json`. `complete: true` confirms that every
+admitted ID and the supplied training bundle have verified receipts. Copy the
+small queue/receipts to the laptop for independent restoration references.
+
+For a training tranche, use the queue's separate eviction operation only
+after the collector confirms the inactive pixel files are free to leave:
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_tranche_queue.py \
+  --queue "$PRIVATE_QUEUE_DIR" evict --rig-lease-owner "$LEASE_OWNER" \
+  --limit 12 --max-seconds 1800
+```
+
+This is a dry run; an explicitly authorized eviction adds `--apply
+--durable-auth-confirmed`. It rechecks the published training bundle's exact
+Drive payload before calling the recording eviction verifier. Takes omitted
+from the recut bundle stay on the rig for review. Compact training bundle files
+are a separate local dependency and are not removed by this operation. Release
+the archive booking before allowing another collection batch. The queue runs
+only on explicitly enqueued closed tranches and does not discover live takes.
 
 For throughput, divide the sum of newly verified payload bytes by the time
 from the start of a group to its last receipt. Include idle time and retries.

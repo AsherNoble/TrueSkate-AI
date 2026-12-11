@@ -240,6 +240,78 @@ def test_closed_tranche_drain_resumes_and_restores_exact_payload(recording, tmp_
             queue.progress(directory, handoff)
 
 
+def test_tranche_training_bundle_is_verified_before_pixel_eviction(recording, tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts/ops"))
+    import drive_tranche_queue as queue
+
+    root, manifest, captures, take, _, bundle, digest = recording
+    directory = tmp_path / "queue"
+    store = Store()
+    with queue.queue_lock(directory):
+        handoff = queue.enqueue(directory, root, manifest, captures, "tranche-01", ["take"],
+                                "fixture:synthetic-idm", bundle, digest)
+        with pytest.raises(ValueError, match="verified training bundle"):
+            queue.evict(directory, handoff, store, limit=1, apply=True)
+        original_copy = store.copy_members
+
+        def interrupt_bundle(source, target, names):
+            if "/bundles/" in target:
+                raise RuntimeError("training bundle interrupted")
+            return original_copy(source, target, names)
+
+        store.copy_members = interrupt_bundle
+        pending = queue.drain(directory, handoff, store, limit=1, width=1)
+        assert pending["verified"] == ["take"] and not pending["pending"]
+        assert not pending["bundle_verified"] and not pending["complete"]
+        with pytest.raises(ValueError, match="verified training bundle"):
+            queue.evict(directory, handoff, store, limit=1, apply=True)
+        store.copy_members = original_copy
+        complete = queue.drain(directory, handoff, store, limit=1, width=1)
+        assert complete["complete"] and complete["bundle_verified"] and complete["bundle_digest"] == digest
+        receipt = json.loads((directory / "training-bundle-receipt.json").read_bytes())
+        index = json.loads((directory / "training-bundle.index").read_bytes())
+        assert receipt["archive"] == f"fixture:synthetic-idm/bundles/{digest}"
+        assert receipt["index_sha256"] == ar.identity(index)
+        restore = tmp_path / "training-restore"
+        ar.restore(store, receipt["archive"], restore, expected_index=receipt["index_sha256"])
+        assert stage._read_bundle(restore, index) == digest
+
+        corrupt = receipt["archive"] + "/files/frames.npy"
+        original = store.files[corrupt]
+        store.files[corrupt] = b"wrong"
+        with pytest.raises(ValueError, match="SHA-256"):
+            queue.evict(directory, handoff, store, limit=1, apply=True)
+        assert (take / "native.mp4").exists() and (bundle / "frames.npy").exists()
+        store.files[corrupt] = original
+        plan = queue.evict(directory, handoff, store, limit=1, apply=False)
+        assert len(plan["results"][0]["files"]) == 2 and (bundle / "frames.npy").exists()
+        result = queue.evict(directory, handoff, store, limit=1, apply=True)
+        assert len(result["results"][0]["files"]) == 2 and not (bundle / "frames.npy").exists()
+        assert (bundle / "labels.json").exists() and (take / "admission.json").exists()
+        assert queue.progress(directory, handoff)["complete"]
+
+
+def test_tranche_bundle_source_identity_and_loader_digest_are_bound(recording, tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts/ops"))
+    import drive_tranche_queue as queue
+
+    root, manifest, captures, _, _, bundle, _ = recording
+    directory = tmp_path / "queue"
+    with queue.queue_lock(directory):
+        labels = bundle / "labels.json"
+        original = labels.read_bytes()
+        labels.write_bytes(original + b"\n")
+        with pytest.raises(ValueError, match="labels or source identity differs"):
+            queue.enqueue(directory, root, manifest, captures, "tranche-01", ["take"],
+                          "fixture:synthetic-idm", bundle, "a" * 64)
+        labels.write_bytes(original)
+        handoff = queue.enqueue(directory, root, manifest, captures, "tranche-01", ["take"],
+                                "fixture:synthetic-idm", bundle, "a" * 64)
+        result = queue.drain(directory, handoff, Store(), limit=1, width=1)
+        assert result["verified"] == ["take"] and not result["complete"]
+        assert "loader digest differs" in result["errors"]["training-bundle"]
+
+
 def test_recording_fails_on_ledger_or_receiver_change(recording):
     root,manifest,captures,take,ledger,bundle,digest=recording
     original=ledger.read_bytes(); dump(ledger,dict(manifest_sha256=ar.digest(manifest),recordings={"take":"admitted"},pending_exports=[{"id":"x"}]))

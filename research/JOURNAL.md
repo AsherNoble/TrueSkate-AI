@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Training bundle gates tranche eviction
+
+- **Ran** bound the supplied recut/compact bundle's loader digest and original label/video identities to its closed tranche, then tested interruption, exact restore and corrupted training-payload refusal.
+- **Result** queue completion requires independent recording and training bundle receipts; the exact restored bundle digest matches the Modal staging verifier. Eviction rejected a missing or corrupt bundle. All 40 targeted archive/queue tests passed.
+- **Decision** publish every tranche's ready training bundle before evicting its admitted frame arrays. Preserve takes omitted by recut for separate review.
+
 ## 2026-12-12 — Verified inactive synthetic data eviction (IDM-DRIVE-EVICTION-20261211)
 
 - **Ran** after operator approval, checked fresh Drive indexes and all payload SHA-256 values and exact local pixel file hashes, under exclusive bounded rig bookings; evicted only native movies and admitted RGB arrays from three closed campaigns.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** counted full native decodes in the offline worker (ffprobe native step, publish witness, `verify_export` witness during pack, pack RGB) on 10027, 10008 and 05037. Then reran them with the opt-in `TRUESKATE_NATIVE_DECODE_CACHE`, all on one laptop.
 - **Result** 1 ffprobe + 3 PyAV decodes became 1 ffprobe + 1 PyAV. Per recording: 36.7→21.7 s, 36.5→21.9 s and 122.9→65.6 s; pack went from 19–62 s to about 2 s. Every proof, label, admission, bundle and `frames.npy` byte was identical. Only the worker receipt's code identity changed. Plain PyAV accepted 3 of 5 byte-flipped files that ffprobe's explode check refused.
 - **Decision** keep ffprobe as the strict pre-cleanup decode. Deploy the cache to the rig's label worker after a single-recording byte check there.
-
-## 2026-12-06 — "Model 1" and "Model 2" renamed to the IDM and the policy
-
-- **Ran** renamed the packages, scripts, tests and current docs: `trueskate_ai.idm`, `trueskate_ai.policy`, `scripts/idm`, `scripts/policy`.
-- **Result** all tests pass. Epoch 46 gave byte-identical outputs from the old and renamed code, and no saved checkpoint pickles a module path. Saved schema, manifest, flag, bundle and Modal names keep `model1`/`model2` (GESTURES.md, Legacy names).
-- **Decision** current docs and new journal entries say IDM and policy; `tests/test_terminology.py` enforces it.
