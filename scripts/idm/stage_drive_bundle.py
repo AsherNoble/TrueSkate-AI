@@ -29,6 +29,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--remote-root", default=os.environ.get("TRUESKATE_ARCHIVE_REMOTE", archive.DEFAULT_REMOTE))
     p.add_argument("--bundle-hash", required=True)
+    p.add_argument("--expected-index", help="independent archive-index SHA-256 from the verified storage receipt")
     p.add_argument("--volume", required=True, help="existing Modal data volume used by the trainer")
     p.add_argument("--rclone", default=shutil.which("rclone") or str(Path.home()/".local/bin/rclone"))
     p.add_argument("--rclone-config", type=Path, default=Path.home()/".config/rclone/rclone.conf")
@@ -39,12 +40,16 @@ def main(argv=None):
     args = p.parse_args(argv)
     if not archive._digest_ok(args.bundle_hash) or not 1 <= args.max_seconds <= 1800:
         p.error("exact bundle SHA-256 and 1–1800 sec maximum required")
+    if args.expected_index is not None and not archive._digest_ok(args.expected_index):
+        p.error("expected archive index must be an exact SHA-256")
     reserve = reserved_cost(args.max_seconds)
     if not math.isfinite(args.approved_budget_usd) or args.approved_budget_usd < reserve:
         p.error(f"approved budget must cover the conservative ${reserve:.2f} CPU reservation")
     remote = archive.remote_path(args.remote_root, "bundles", args.bundle_hash)
     store = archive.Rclone(args.rclone, args.rclone_config)
     index = archive.load_remote_index(store, remote)
+    if args.expected_index is not None and archive.identity(index) != args.expected_index:
+        raise ValueError("Drive archive index differs from the independent storage receipt")
     if index["metadata"].get("bundle_digest") != args.bundle_hash:
         raise ValueError("archive key does not identify the expected learner input")
     specs = stage.download_plan(index, store.list(archive.remote_path(remote, archive.PAYLOAD)))

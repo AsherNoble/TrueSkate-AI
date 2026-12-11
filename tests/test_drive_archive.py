@@ -312,6 +312,24 @@ def test_tranche_bundle_source_identity_and_loader_digest_are_bound(recording, t
         assert "loader digest differs" in result["errors"]["training-bundle"]
 
 
+def test_modal_stage_plan_checks_independent_bundle_index(recording, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts/idm"))
+    import stage_drive_bundle as cli
+
+    *_, bundle, digest = recording
+    store = Store()
+    index, snapshot = idm.bundle_index(bundle)
+    target = f"fixture:synthetic-idm/bundles/{digest}"
+    receipt = ar.publish(store, target, bundle, index, snapshot)
+    monkeypatch.setattr(ar, "Rclone", lambda *args, **kwargs: store)
+    args = ["--remote-root", "fixture:synthetic-idm", "--bundle-hash", digest,
+            "--volume", "fixture", "--max-seconds", "60", "--approved-budget-usd", "0.50", "--plan"]
+    with pytest.raises(ValueError, match="independent storage receipt"):
+        cli.main(args + ["--expected-index", "a" * 64])
+    cli.main(args + ["--expected-index", receipt["index_sha256"]])
+    assert json.loads(capsys.readouterr().out)["bundle_hash"] == digest
+
+
 def test_recording_fails_on_ledger_or_receiver_change(recording):
     root,manifest,captures,take,ledger,bundle,digest=recording
     original=ledger.read_bytes(); dump(ledger,dict(manifest_sha256=ar.digest(manifest),recordings={"take":"admitted"},pending_exports=[{"id":"x"}]))

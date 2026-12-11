@@ -2,8 +2,8 @@
 """Durable enqueue/drain for one explicitly closed synthetic IDM tranche.
 
 The collector owns admission and the physical lease. The storage operator
-takes an exclusive rig booking before drain. No polling of live campaigns,
-collection commands, or local eviction is performed by this queue.
+takes an exclusive rig booking before drain or explicitly approved eviction.
+Drain copies only; eviction is a separate, dry-run-by-default operation.
 """
 import argparse
 from contextlib import contextmanager

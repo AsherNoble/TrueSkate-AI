@@ -239,6 +239,7 @@ that `train_trick_modal.py` consumes, not a new dataset or training job:
 ```bash
 PYTHONPATH=src "$PYTHON" scripts/idm/stage_drive_bundle.py \
   --bundle-hash "$BUNDLE_SHA" --volume "$TRUESKATE_IDM_DATA_VOLUME" \
+  --expected-index "$BUNDLE_INDEX_SHA" \
   --max-seconds 1200 --approved-budget-usd 0.50 --plan
 # Remove --plan and add --allow-scoped-access-token only on explicit approval.
 ```
