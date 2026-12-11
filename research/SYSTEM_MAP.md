@@ -4,6 +4,8 @@ Updated 2026-11-30. The goal set for November 20 was a learned trick on a real p
 
 Names: the **IDM** (inverse dynamics model, formerly Model 1) labels expert play offline from frames before and after each gesture. The **policy** (formerly Model 2) is trained on those labels and plays live from past frames. Older records and experiment IDs (`M1-…`) keep the old names.
 
+The V4 timed IDM starts from the widened V3 epoch-15 checkpoint. It trains once per eligible native query per epoch, rotating window boundaries; epoch-level checkpoints preserve the optimiser and sampler schedule. Cloud inputs combine the retained V3 bundle with verified V4 tranches.
+
 ## Where we are
 
 **A learned kickflip was filmed on November 3.** Policy plan-07 played XR1 using live USB video and ESP32 Bluetooth touch. The operator confirmed episode 02 and called it a fluke. The HUD displayed KICKFLIP, then NOSE MANUAL. A different live WDA policy previously landed a stationary Varial and two Pop shove-its. Repeated intentional plain kickflips through WDA or the hand are still open.

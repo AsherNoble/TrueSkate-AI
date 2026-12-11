@@ -32,6 +32,7 @@ def main(argv=None):
     fit.add_argument("--epochs",type=int,required=True)
     fit.add_argument("--device",default="cpu")
     fit.add_argument("--resume",action="store_true")
+    fit.add_argument("--unique-windows",action="store_true",help="rotate disjoint native loss windows each epoch")
     val=sub.add_parser("validate")
     val.add_argument("manifest",type=Path)
     val.add_argument("--checkpoint",required=True,type=Path)
@@ -53,7 +54,7 @@ def main(argv=None):
     elif args.action=="compact":
         print(json.dumps(compact_bundle(args.manifest,args.out),indent=2))
     elif args.action=="train":
-        train(args.manifest,args.out,epochs=args.epochs,width=args.width,device=args.device,resume=args.resume)
+        train(args.manifest,args.out,epochs=args.epochs,width=args.width,device=args.device,resume=args.resume,unique_windows=args.unique_windows)
     elif args.action=="check":
         result=bundle_preflight(args.manifest,width=args.width)
         if args.require_trainable and not result["trainable"]:

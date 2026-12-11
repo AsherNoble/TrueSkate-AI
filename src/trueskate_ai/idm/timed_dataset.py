@@ -288,7 +288,7 @@ def compact_bundle(manifest, out):
                 source_bytes=source_bytes, compact_bytes=compact_bytes)
 
 
-def combine_bundles(manifests, out):
+def combine_bundles(manifests, out, *, expected_digests=None):
     """Join one-recording admitted bundles into one multi-recording bundle.
 
     Every source is checked by ``load_bundle`` first. Members are hard-linked
@@ -298,18 +298,22 @@ def combine_bundles(manifests, out):
     out = Path(out).resolve()
     if out.exists():
         raise FileExistsError(out)
+    if expected_digests is not None and len(expected_digests) != len(manifests):
+        raise ValueError("source digest count differs from manifest count")
     rows, catalogues = [], set()
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as staging:
         dest = Path(staging)/"bundle"
         dest.mkdir()
-        for manifest in manifests:
+        for ordinal, manifest in enumerate(manifests):
             manifest = Path(manifest).resolve()
             root = manifest.parent
             data = json.loads(manifest.read_text())
             if (root/"timed-test-exposure.json").exists():
                 raise ValueError(f"source bundle already exposed its test split: {manifest}")
-            load_bundle(manifest)
+            identity, _ = load_bundle(manifest)
+            if expected_digests is not None and identity != expected_digests[ordinal]:
+                raise ValueError("input bundle differs from requested digest")
             if (root/"skateboards.json").exists():
                 catalogues.add((root/"skateboards.json").read_bytes())
             for row in data["recordings"]:
@@ -640,25 +644,42 @@ def choose_overlap_profile(pts_seconds,labels,cap,strides=OVERLAP_STRIDES,*,admi
 
 class TimedWindows(Dataset):
     """Disjoint episode membership; longer episodes contribute contiguous 120-frame losses."""
-    def __init__(self,records,split):
+    def __init__(self, records, split, *, unique_epoch=None, seed=0):
+        if unique_epoch is not None and (split != "train" or unique_epoch < 1):
+            raise ValueError("rotating unique windows require a positive training epoch")
         self.windows = []
-        for row,frames,t,labels in records:
-            if row["split"]==split:
-                for start,length in (row["episodes"] if split=='train' else evaluation_episodes(row)):
-                    end = start+length
-                    for n in range(start,end,WINDOW):
-                        stop = min(n+WINDOW,end)
-                        core_end = t[stop] if stop < end else t[end-1]+1
-                        # Context overlaps, but every complete query cell belongs to one window.
-                        self.windows.append((row,frames,t,labels,max(start,n-7),min(end,stop+7),t[n],core_end,t[end-1]))
+        for row, frames, times, labels in records:
+            if row["split"] != split:
+                continue
+            regions = (row["episodes"] if split == "train" and unique_epoch is None
+                       else evaluation_episodes(row))
+            for start, length in regions:
+                end = start + length
+                first_length = WINDOW
+                if unique_epoch is not None:
+                    # Never bridge disjoint spans which became neighbours after compaction.
+                    # A stable recording phase rotates by a coprime stride across epochs.
+                    key = f"{seed}/{row['id']}/{start}".encode()
+                    phase = int.from_bytes(hashlib.sha256(key).digest()[:4], "big")
+                    first_length = 1 + (phase + 47 * unique_epoch) % WINDOW
+                n = start
+                while n < end:
+                    stop = min(n + (first_length if n == start else WINDOW), end)
+                    core_end = times[stop] if stop < end else times[end - 1] + 1
+                    last = times[end - 1]
+                    # Very short shifted tails may contain no complete 2-ms query.
+                    first_q = -(-int(times[n]) // STEP_US) * STEP_US
+                    if first_q < core_end and first_q + STEP_US - 1 <= last:
+                        self.windows.append((row, frames, times, labels, max(start, n-7),
+                                             min(end, stop+7), times[n], core_end, last))
+                    n = stop
 
     def __len__(self):
         return len(self.windows)
 
     def __getitem__(self,i):
         row,frames,t,labels,a,b,start,stop,last = self.windows[i]
-        q = query_grid(start,last)
-        q = q[q<stop]
+        q = query_grid(start, min(last, stop + STEP_US - 2))
         target = query_targets(labels,q)
         return dict(video=torch.from_numpy(np.array(frames[a:b])).permute(0,3,1,2),
                     frame_s=torch.from_numpy((t[a:b]-t[a]).astype(np.float32)/1e6),

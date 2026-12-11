@@ -73,6 +73,11 @@ def execute(args) -> dict:
                                                     "onoff_weight", "patience", "init")}
     recipe = {k: v for k, v in recipe.items() if v is not None}
     timed = getattr(args,"timed",False)
+    unique_windows = getattr(args, "unique_windows", False)
+    if unique_windows:
+        if not timed:
+            raise ValueError("unique windows require the timed teacher")
+        recipe["unique_windows"] = True
     if recipe.keys() & {"lr","onoff_weight","patience","init"} and not timed:
         raise ValueError("--lr, --onoff-weight, --patience and --init apply to the timed teacher only")
     if "init" in recipe and (not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.pt", recipe["init"])):
@@ -92,7 +97,7 @@ def execute(args) -> dict:
             if prior.get("timed_launch")!=job_identity:
                 raise ValueError("existing job file identifies a different timed launch; use a new path")
             return prior
-        reserve_timed_budget(args.budget_ledger,args.run,seconds,args.approved_budget_usd)
+        reserve_timed_budget(args.budget_ledger,args.run,seconds,args.approved_budget_usd, v4=unique_windows)
     import modal
     app = modal.App("trueskate-trick-model1")
     image = (modal.Image.debian_slim(python_version="3.11")
@@ -137,6 +142,8 @@ def execute(args) -> dict:
             return timed_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,
                                width=recipe.get("base_channels",None if "init" in recipe else 24),epochs=recipe.get("epochs",60),
                                device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash,
+                               unique_windows=recipe.get("unique_windows", False),
+                               stop_at=stop_at if recipe.get("unique_windows") else None,
                                **({"lr":recipe["lr"]} if "lr" in recipe else {}),
                                **({"onoff_weight":recipe["onoff_weight"]} if "onoff_weight" in recipe else {}),
                                **({"patience":recipe["patience"]} if "patience" in recipe else {}),
@@ -217,10 +224,16 @@ def upload_pico(bundle: Path) -> dict:
     return dict(volume=DATA_VOLUME, bundle_hash=name, gib=round(gib, 3))
 
 
-def reserve_timed_budget(ledger,run,seconds,approved):
+def reserve_timed_budget(ledger,run,seconds,approved, *, v4=False):
     """Reserve every attempt in full before deployment, including interrupted launches."""
-    cap=min(19.99,approved)
     cost=math.ceil((hourly_usd()*seconds/3600+OVERHEAD_USD)*100)/100
+    reserve_cloud_cost(ledger, run, seconds, cost, min(25.00 if v4 else 19.99, approved))
+
+
+def reserve_cloud_cost(ledger, run, seconds, cost, cap):
+    """Shared ledger for V4 CPU staging, assembly and GPU segments, including retries."""
+    if not (math.isfinite(cost) and math.isfinite(cap) and 0 < cost <= cap <= 25):
+        raise ValueError("invalid cloud reservation")
     ledger=Path(ledger)
     ledger.parent.mkdir(parents=True,exist_ok=True)
     with ledger.with_suffix(ledger.suffix+".lock").open("a") as lock:
@@ -308,6 +321,7 @@ def main(argv=None):
             r.add_argument("--base-channels", type=int)
             r.add_argument("--batch-size", type=int)
             r.add_argument("--resume", action="store_true")
+            r.add_argument("--unique-windows", action="store_true", help="V4: one loss per native query, rotating training boundaries")
             r.add_argument("--lr", type=float, help="timed teacher AdamW rate (default 1e-3)")
             r.add_argument("--onoff-weight", type=float, help="timed: scale of the contact on/off losses (default 1)")
             r.add_argument("--patience", type=int, help="timed: stop after N epochs without a better validation event F1")

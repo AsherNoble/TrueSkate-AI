@@ -165,7 +165,7 @@ def bundle_preflight(manifest, *, width=12):
     for split in ("train", "validation", "test"):
         selected = [r for r in records if r[0]["split"] == split]
         lengths, contacts, conditions, overlaps = Counter(), Counter(), Counter(), Counter()
-        clip_frames=unique_frames=regions=0
+        clip_frames=unique_frames=regions=unique_us=0
         overlap_clips=Counter()
         for row, _, pts, labels in selected:
             for start, length in row["episodes"]:
@@ -176,6 +176,7 @@ def bundle_preflight(manifest, *, width=12):
             if selection:overlap_clips[str(selection['stride_frames'])]+=len(row['episodes'])
             for start,length in evaluation_episodes(row):
                 unique_frames+=length;regions+=1
+                unique_us += int(pts[start+length-1]-pts[start])
                 q = query_grid(pts[start], pts[start+length-1])
                 first, last = int(q[0]), int(q[-1])+STEP_US
                 events = [c for c in labels["contacts"]
@@ -190,7 +191,9 @@ def bundle_preflight(manifest, *, width=12):
         result["splits"][split] = dict(recordings=len(selected),
             groups=len({row["group"] for row, _, _, _ in selected}),
             episodes=sum(lengths.values()), lengths=dict(lengths),
-            windows=len(TimedWindows(records, split)), contacts=dict(contacts),
+            windows=len(TimedWindows(records, split)), unique_native_hours=unique_us/3.6e9,
+            unique_windows_epoch_1=len(TimedWindows(records, split, unique_epoch=1 if split=="train" else None)),
+            contacts=dict(contacts),
             simultaneous_contact_pairs=dict(overlaps), conditions=dict(conditions),
             clip_native_frames=clip_frames,unique_native_frames=unique_frames,
             unique_evaluation_regions=regions,native_frame_reuse_factor=clip_frames/max(1,unique_frames),
@@ -202,7 +205,7 @@ def bundle_preflight(manifest, *, width=12):
 
 
 def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None,lr=.001,
-          onoff_weight=1.,patience=None,init=None):
+          onoff_weight=1.,patience=None,init=None,unique_windows=False,stop_at=None):
     """Fit on the train split; keep the validation-selected best.pt.
 
     v2 options (absent from the config at their defaults, so v1 runs stay
@@ -217,7 +220,7 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
     identity,records=load_bundle(manifest)
     if expected_bundle is not None and identity!=expected_bundle:
         raise ValueError("timed bundle contents changed after upload")
-    dataset=TimedWindows(records,"train")
+    dataset=TimedWindows(records,"train", unique_epoch=1 if unique_windows else None, seed=seed)
     if not len(dataset) or not any(r[0]["split"]=="validation" for r in records):
         raise ValueError("qualified train and validation episodes required")
     out=Path(out)
@@ -237,6 +240,8 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
     if latest.exists()!=resume or epochs<1 or width is None or width<1:
         raise ValueError("invalid resume state, epoch count or model width")
     config=dict(width=width,seed=seed,bundle=identity,step_us=STEP_US)
+    if unique_windows:
+        config["window_sampler"]="unique-rotating-native-v1"
     if arch["extra_temporal"] or arch["weighted_norm"]:
         config.update(extra_temporal=arch["extra_temporal"],weighted_norm=arch["weighted_norm"])
     if lr!=.001:
@@ -288,7 +293,14 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
     for epoch in range(first,epochs+1):
         if patience is not None and history and history[-1]["epoch"]-best_epoch()>=patience:
             break
+        if stop_at is not None:
+            recent = [r["seconds"] for r in history if r["epoch"] > 0][-3:]
+            if recent and time.time() + max(recent) * 1.1 + 60 >= stop_at:
+                print("Stopping at the committed epoch before the reservation expires", flush=True)
+                break
         began=time.monotonic()
+        if unique_windows and epoch != 1:
+            dataset = TimedWindows(records, "train", unique_epoch=epoch, seed=seed)
         model.train()
         batches=DataLoader(dataset,batch_size=1,shuffle=True,generator=torch.Generator().manual_seed(seed+epoch))
         for item in batches:

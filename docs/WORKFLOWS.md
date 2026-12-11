@@ -728,3 +728,28 @@ to the model.
 Menu qualification is distinct from gameplay/timing qualification. Collection
 stays paused until explicitly authorized; all existing recording and timing
 admission gates continue to apply.
+
+### V4 cumulative timed IDM
+
+Set `TRUESKATE_IDM_DATA_VOLUME` to the volume holding the verified V3 compact bundle.
+Use one private `LEDGER` for **all** V4 Modal operations; the total reserve, including CPU staging,
+is US$25. Record the actual invoice and available credits separately. For each compact tranche
+the storage owner supplies its verified bundle digest and independent archive receipt.
+With the main checkout's Python, from the V4 training worktree:
+
+```sh
+export PYTHONPATH=src
+"$PYTHON" scripts/idm/v4_stage.py --ledger "$LEDGER" stage --storage-release "$STORAGE_WORKTREE" --bundle-hash "$TRANCHE_DIGEST" --expected-index "$INDEX_SHA"
+"$PYTHON" scripts/idm/v4_stage.py --ledger "$LEDGER" assemble "$V3_DIGEST" "${TRANCHE_DIGESTS[@]}"
+```
+
+Run the operator clip audit, record the return/export and compare the warm start against V3
+on the final validation set. Use the grown V3 epoch-15 checkpoint. Reserve the first L4
+segment with `train_trick_modal.py train --timed --unique-windows --approved-budget-usd 25
+--budget-ledger "$LEDGER" --epochs 60 --patience 10 --onoff-weight 10 --lr 1e-4
+--init "$INIT" --run "$RUN" --bundle-hash "$FINAL_DIGEST" --job-file "$JOB"
+--max-seconds "$SEGMENT_SECONDS"`. Each job runs at most 12 hours. For a further segment
+set a fresh job receipt, use the same ledger, run, flags and bundle, add `--resume`,
+and reserve only seconds that fit the remaining gross ceiling. Include prior CPU
+reservations and the per-call allowance. Epoch-level early stopping uses the entire resumed history.
+A run interrupted mid-epoch repeats that epoch from the latest complete checkpoint.

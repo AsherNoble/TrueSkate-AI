@@ -786,3 +786,59 @@ def test_held_path_ignores_changes_below_step():
     assert len(still["samples"])==1
     with pytest.raises(ValueError):
         decode(p,q,path="other")
+
+
+def test_rotating_unique_queries_cover_native_union_without_crossing_compacted_gap():
+    from trueskate_ai.idm.timed_dataset import TimedWindows, query_grid
+    pts = np.arange(540, dtype=np.int64) * 16667
+    pts[420:] += 900000
+    row = dict(id="fixture", split="train", episodes=[[0, 300], [120, 300], [420, 120]],
+               source_episodes=[[0, 300], [120, 300], [800, 120]],
+               episode_selection=dict(profile="native-overlap-stride-v1", stride_frames=60))
+    records = [(row, None, pts, None)]
+    expected = np.concatenate([query_grid(pts[0], pts[419]), query_grid(pts[420], pts[-1])])
+    def cuts(epoch):
+        windows = TimedWindows(records, "train", unique_epoch=epoch, seed=5).windows
+        seen = []
+        for _, _, _, _, a, b, first, stop, last in windows:
+            assert b <= 420 or a >= 420
+            seen.extend(query_grid(first, min(last, stop+1998)))
+        np.testing.assert_array_equal(seen, expected)
+        return [(w[6],w[7]) for w in windows]
+    assert cuts(7) == cuts(7)
+    assert cuts(7) != cuts(8)
+
+
+def test_unique_training_resume_reproduces_uninterrupted_weights(synthetic_recursive_bundle):
+    from trueskate_ai.idm.timed_training import load_model, train
+    manifest = synthetic_recursive_bundle
+    full, partial = (manifest.parent/name for name in ("all-epochs", "resumed-epochs"))
+    args = dict(width=4, device="cpu", unique_windows=True)
+    train(manifest, full, epochs=2, **args)
+    train(manifest, partial, epochs=1, **args)
+    train(manifest, partial, epochs=2, resume=True, **args)
+    a, _ = load_model(full/"latest.pt", "cpu")
+    b, _ = load_model(partial/"latest.pt", "cpu")
+    for x, y in zip(a.parameters(), b.parameters()):
+        torch.testing.assert_close(x, y, rtol=0, atol=0)
+
+
+def test_v4_stage_and_resume_share_one_capped_ledger(tmp_path, monkeypatch):
+    from pathlib import Path
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/"scripts/idm"))
+    from train_trick_modal import reserve_cloud_cost, reserve_timed_budget
+    ledger = tmp_path/"reserved.json"
+    reserve_cloud_cost(ledger, "Drive-stage", 1800, .08, 25.)
+    reserve_timed_budget(ledger, "v4", 43200, 25., v4=True)
+    reserve_timed_budget(ledger, "v4", 20000, 25., v4=True)
+    with pytest.raises(ValueError, match="budget exhausted"):
+        reserve_timed_budget(ledger, "v4", 20000, 25., v4=True)
+    assert len(json.loads(ledger.read_text())) == 3
+
+
+def test_assembly_rejects_wrong_tranche_digest(synthetic_recursive_bundle):
+    from trueskate_ai.idm.timed_dataset import combine_bundles
+    out = synthetic_recursive_bundle.parent/"new-bundle"
+    with pytest.raises(ValueError, match="requested digest"):
+        combine_bundles([synthetic_recursive_bundle], out, expected_digests=["0"*64])
+    assert not out.exists()
