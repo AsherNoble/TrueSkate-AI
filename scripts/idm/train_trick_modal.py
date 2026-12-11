@@ -78,6 +78,11 @@ def execute(args) -> dict:
         if not timed:
             raise ValueError("unique windows require the timed teacher")
         recipe["unique_windows"] = True
+    reference = getattr(args, "baseline", None)
+    if reference:
+        if not unique_windows or not recipe.get("init") or not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.pt", reference):
+            raise ValueError("baseline requires a V4 Net2Net init and a timed checkpoint path")
+        recipe["baseline"] = reference
     if recipe.keys() & {"lr","onoff_weight","patience","init"} and not timed:
         raise ValueError("--lr, --onoff-weight, --patience and --init apply to the timed teacher only")
     if "init" in recipe and (not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.pt", recipe["init"])):
@@ -143,6 +148,7 @@ def execute(args) -> dict:
                                width=recipe.get("base_channels",None if "init" in recipe else 24),epochs=recipe.get("epochs",60),
                                device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash,
                                unique_windows=recipe.get("unique_windows", False),
+                               baseline=(Path("/models")/TIMED_RUNS/recipe["baseline"] if "baseline" in recipe else None),
                                stop_at=stop_at if recipe.get("unique_windows") else None,
                                **({"lr":recipe["lr"]} if "lr" in recipe else {}),
                                **({"onoff_weight":recipe["onoff_weight"]} if "onoff_weight" in recipe else {}),
@@ -321,6 +327,7 @@ def main(argv=None):
             r.add_argument("--base-channels", type=int)
             r.add_argument("--batch-size", type=int)
             r.add_argument("--resume", action="store_true")
+            r.add_argument("--baseline", help="score the parent of the V4 warm start on the final validation set")
             r.add_argument("--unique-windows", action="store_true", help="V4: one loss per native query, rotating training boundaries")
             r.add_argument("--lr", type=float, help="timed teacher AdamW rate (default 1e-3)")
             r.add_argument("--onoff-weight", type=float, help="timed: scale of the contact on/off losses (default 1)")

@@ -205,7 +205,7 @@ def bundle_preflight(manifest, *, width=12):
 
 
 def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None,lr=.001,
-          onoff_weight=1.,patience=None,init=None,unique_windows=False,stop_at=None):
+          onoff_weight=1.,patience=None,init=None,unique_windows=False,stop_at=None,baseline=None):
     """Fit on the train split; keep the validation-selected best.pt.
 
     v2 options (absent from the config at their defaults, so v1 runs stay
@@ -240,6 +240,12 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
     if latest.exists()!=resume or epochs<1 or width is None or width<1:
         raise ValueError("invalid resume state, epoch count or model width")
     config=dict(width=width,seed=seed,bundle=identity,step_us=STEP_US)
+    if baseline is not None:
+        digest = file_hash(baseline)
+        growth = start["config"].get("growth", []) if start is not None else []
+        if not growth or growth[-1].get("from_sha256") != digest:
+            raise ValueError("baseline checkpoint differs from the recorded growth parent")
+        config["baseline"] = digest
     if unique_windows:
         config["window_sampler"]="unique-rotating-native-v1"
     if arch["extra_temporal"] or arch["weighted_norm"]:
@@ -279,6 +285,13 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
         opt.load_state_dict(ck["optimizer"])
         first,best,history=ck["epoch"]+1,tuple(ck["best"]),ck["history"]
     elif init is not None:
+        if baseline is not None:
+            reference, info = load_model(baseline, device)
+            scores = evaluate(reference, records, "validation", device)
+            (out/"baseline-validation.json").write_text(json.dumps(dict(
+                epoch=info["epoch"], checkpoint=config["baseline"], bundle=identity,
+                validation=scores), indent=2))
+            del reference, info
         model.load_state_dict(start["model"])
         began=time.monotonic()
         val=evaluate(model,records,"validation",device)

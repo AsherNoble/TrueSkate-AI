@@ -747,7 +747,7 @@ Run the operator clip audit, record the return/export and compare the warm start
 on the final validation set. Use the grown V3 epoch-15 checkpoint. Reserve the first L4
 segment with `train_trick_modal.py train --timed --unique-windows --approved-budget-usd 25
 --budget-ledger "$LEDGER" --epochs 60 --patience 10 --onoff-weight 10 --lr 1e-4
---init "$INIT" --run "$RUN" --bundle-hash "$FINAL_DIGEST" --job-file "$JOB"
+--init "$INIT" --baseline "$V3_RUN/best.pt" --run "$RUN" --bundle-hash "$FINAL_DIGEST" --job-file "$JOB"
 --max-seconds "$SEGMENT_SECONDS"`. Each job runs at most 12 hours. For a further segment
 set a fresh job receipt, use the same ledger, run, flags and bundle, add `--resume`,
 and reserve only seconds that fit the remaining gross ceiling. Include prior CPU

@@ -842,3 +842,20 @@ def test_assembly_rejects_wrong_tranche_digest(synthetic_recursive_bundle):
     with pytest.raises(ValueError, match="requested digest"):
         combine_bundles([synthetic_recursive_bundle], out, expected_digests=["0"*64])
     assert not out.exists()
+
+
+def test_baseline_bound_to_actual_growth_parent(synthetic_recursive_bundle):
+    from trueskate_ai.idm.timed_training import train
+    from trueskate_ai.idm.timed_growth import grow_checkpoint
+    p=synthetic_recursive_bundle
+    train(p,p.parent/"parent",epochs=1,width=4,device="cpu")
+    parent=p.parent/"parent/best.pt"
+    grown=p.parent/"grown.pt"
+    digest=hashlib.sha256(parent.read_bytes()).hexdigest()
+    torch.save(grow_checkpoint(torch.load(parent,weights_only=False),noise=0.,source_sha256=digest),grown)
+    metrics=train(p,p.parent/"grown-run",epochs=1,device="cpu",init=grown,unique_windows=True,baseline=parent)
+    base=json.loads((p.parent/"grown-run/baseline-validation.json").read_text())
+    assert base["checkpoint"]==digest
+    assert base["validation"]==metrics[0]["validation"]
+    with pytest.raises(ValueError,match="growth parent"):
+        train(p,p.parent/"bad",epochs=1,device="cpu",init=grown,baseline=grown)
