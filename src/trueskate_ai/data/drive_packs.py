@@ -124,6 +124,7 @@ def verify_cloud(store, remote, index):
 
 
 def unpack(store, remote, index, stage, wanted, cache):
+    """If stage is None, verify the decompressed members without publishing them."""
     group = groups(index["files"])
     names = {pack_name(r) for r in index["files"] if r["path"] in wanted}
     store.copy_members(ar.remote_path(remote, "packs"), cache, sorted(names))

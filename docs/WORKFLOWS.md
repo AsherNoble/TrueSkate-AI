@@ -83,8 +83,23 @@ even if the cloud index is changed. Always pass that recorded index digest
 when restoring or planning eviction. This is copy-only: no implicit eviction.
 The source ledger must be settled with no pending exports.
 
-The bulk rig worker can upload two closed recordings at once under one rig
-booking. It first establishes the shared campaign folder with a verified
+Add `--lossless-packs` to `archive-recording` to group original files into
+standard ZIPs. Each file of at least 8 MiB has its own pack. Smaller media and
+metadata go in separate packs, so a label audit can skip the movies and frame
+arrays. Videos retain their original encoding. The uploader reads back every
+decompressed member and compares its SHA-256 with the source, checks each
+uploaded pack against Drive's SHA-256, then publishes the index. The receipt
+reports original bytes and stored pack bytes separately. A retry of an already
+committed recording retains its original layout.
+
+Use the same `inspect`, `restore` and `verify-recording` commands for either
+layout. Restore downloads only the packs needed for the selected members,
+checks their hashes and extracts only the requested paths. For a packed
+recording, use these commands in place of constructing a direct `files/` URL.
+Assembled timed bundles keep their existing layout for direct Modal staging.
+
+The bulk rig worker can upload up to three closed recordings at once under one
+rig booking. It first establishes the shared campaign folder with a verified
 recording. Each concurrent upload has its own destination, source checks,
 Drive SHA-256 comparison, index and receipt. The coordinator in
 `scripts/ops/drive_queue.py` stops starting copies after an error and waits for

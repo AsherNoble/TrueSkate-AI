@@ -315,6 +315,12 @@ def publish(store, remote: str, root: Path, index: dict, snapshot: dict, *, rech
     else:
         store.copy_members(root, remote_path(remote, PAYLOAD), (r["path"] for r in rows))
     verify_payload(store, remote, index)
+    if found and index["schema"] == drive_packs.SCHEMA:
+        # A previous receipt might not have survived interruption. Re-establish
+        # the link between the current source hashes and the actual cloud ZIP
+        # contents before issuing another receipt for an existing object.
+        with tempfile.TemporaryDirectory(prefix="drive-zip-recheck-") as scratch:
+            drive_packs.unpack(store, remote, index, None, {r["path"] for r in rows}, Path(scratch))
     if not unchanged(root, snapshot) or (recheck is not None and not recheck()):
         raise ValueError("source changed during archive upload; no commit published")
     if not found:
@@ -372,4 +378,7 @@ def restore(store, remote: str, target: Path, *, selected=None, expected_index=N
     if any(not match_file(target, row) for row in rows):
         raise ValueError("restored member changed during publication")
     return dict(index_sha256=identity(index), files=len(rows), bytes=sum(r["bytes"] for r in rows),
-                downloaded_files=len(missing), downloaded_bytes=sum(r["bytes"] for r in missing), verified=True)
+                downloaded_files=len(missing), downloaded_bytes=sum(r["bytes"] for r in missing), verified=True,
+                **({"downloaded_pack_bytes": sum(p["bytes"] for p in index["packs"]
+                                                 if p["name"] in {drive_packs.pack_name(r) for r in missing})}
+                   if index["schema"] == drive_packs.SCHEMA else {}))

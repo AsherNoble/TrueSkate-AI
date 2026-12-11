@@ -355,3 +355,22 @@ def test_pack_selective_restore_skips_large_media_and_refuses_bad_zip(tmp_path):
         z.writestr("../other",b"{}")
     with pytest.raises(ValueError,match="unexpected ZIP"):
         ar.drive_packs.check_zip(cached,[idx["files"][0]],target=root)
+
+
+def test_reissued_packed_receipt_checks_decompressed_cloud_contents(tmp_path):
+    import io
+    import zipfile
+
+    root=tmp_path/"root"; root.mkdir(); (root/"labels").write_bytes(b"aa")
+    idx,snap=ar.build_index(root,["labels"],"recording",{}); store=Store()
+    ar.publish(store,REMOTE,root,idx,snap,packed=True)
+    altered=ar.load_remote_index(store,REMOTE)
+    wrong=io.BytesIO()
+    with zipfile.ZipFile(wrong,"w") as z:
+        z.writestr("labels",b"bb")
+    data=wrong.getvalue(); info=altered["packs"][0]
+    info.update(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())
+    store.files[REMOTE+"/packs/"+info["name"]]=data
+    store.files[REMOTE+"/"+ar.INDEX]=ar.canonical(altered)
+    with pytest.raises(ValueError,match="SHA-256"):
+        ar.publish(store,REMOTE,root,idx,snap,packed=True)
