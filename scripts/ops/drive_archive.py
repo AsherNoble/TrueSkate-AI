@@ -51,6 +51,7 @@ def main(argv=None):
     p.add_argument("--remote-root", default=os.environ.get("TRUESKATE_ARCHIVE_REMOTE", archive.DEFAULT_REMOTE))
     p.add_argument("--rclone", default=default_binary())
     p.add_argument("--rclone-config", type=Path)
+    p.add_argument("--drive-folder-map", type=Path, help="private mapping of verified archive paths to Drive folder IDs")
     p.add_argument("--timeout", type=int, default=1800, help="wall-clock seconds per rclone operation")
     p.add_argument("--rig-lease-owner", help="exact own busy-marker text for a booked rig transfer")
     sub = p.add_subparsers(dest="action", required=True)
@@ -111,7 +112,8 @@ def main(argv=None):
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("bounded archive batch expired; resume after the last committed receipt")
     guard()
-    store = archive.Rclone(args.rclone, args.rclone_config, timeout=args.timeout, guard=guard)
+    folder_map = json.loads(args.drive_folder_map.read_bytes()) if args.drive_folder_map else None
+    store = archive.Rclone(args.rclone, args.rclone_config, timeout=args.timeout, guard=guard, folders=folder_map)
     if args.action == "archive-recording":
         result = archive_recording(args, store, args.recording_id, key=args.key)
     elif args.action == "archive-campaign":

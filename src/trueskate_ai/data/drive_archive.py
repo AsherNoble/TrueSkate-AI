@@ -17,7 +17,7 @@ import tempfile
 import time
 from typing import Callable, Iterable
 
-from . import drive_packs
+from . import drive_folders, drive_packs
 
 SCHEMA = "trueskate-drive-archive-v1"
 INDEX = "archive-index.json"
@@ -191,15 +191,17 @@ def remote_path(base: str, *parts: str) -> str:
 
 class Rclone:
     """Small injectable adapter; it never invokes sync, move, purge or delete."""
-    def __init__(self, binary="rclone", config=None, *, timeout=1800, guard: Callable[[], None] | None = None):
+    def __init__(self, binary="rclone", config=None, *, timeout=1800, folders=None, guard: Callable[[], None] | None = None):
         self.binary = str(binary)
         self.config = str(config) if config is not None else None
         self.timeout = timeout
+        self.folders = drive_folders.validate({} if folders is None else folders)
         self.guard = guard or (lambda: None)
 
     def run(self, *args: str, missing_ok=False) -> bytes | None:
         self.guard()
-        command = [self.binary, *( ["--config", self.config] if self.config else []),
+        flags, args = drive_folders.anchored(args, self.folders)
+        command = [self.binary, *flags, *( ["--config", self.config] if self.config else []),
                    "--contimeout", "20s", "--timeout", "120s", "--retries", "2",
                    "--low-level-retries", "3", *map(str, args)]
         proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

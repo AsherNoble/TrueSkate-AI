@@ -374,3 +374,17 @@ def test_reissued_packed_receipt_checks_decompressed_cloud_contents(tmp_path):
     store.files[REMOTE+"/"+ar.INDEX]=ar.canonical(altered)
     with pytest.raises(ValueError,match="SHA-256"):
         ar.publish(store,REMOTE,root,idx,snap,packed=True)
+
+
+def test_folder_id_shortcuts_stay_inside_dedicated_hierarchy():
+    from trueskate_ai.data import drive_folders as df
+    base=df.ROOT; parents=df.validate({base:"outer_id",base+"/round":"inner_id"})
+    path=base+"/round/recording/packs"
+    assert df.anchored(("copy","/private/tmp/upload",path),parents)==(
+        ["--drive-root-folder-id","inner_id"],["copy","/private/tmp/upload","trueskate-drive-personal:recording/packs"])
+    other=("copyto",path,"another-drive:folder")
+    assert df.anchored(other,parents)==([],other)
+    for cmd in [("cat",base+"-other/round"),("cat","another-drive:folder"),("lsjson","/tmp")]:
+        assert df.anchored(cmd,parents)==([],cmd)
+    with pytest.raises(ValueError):
+        df.validate({base+"/../foo":"invalid"})
