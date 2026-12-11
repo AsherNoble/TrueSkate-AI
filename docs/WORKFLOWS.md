@@ -807,8 +807,11 @@ When named label or pack reservations remain, give the closure command
 `--settle-from <transaction>/command-base.json --settlement-audit <new-directory>`.
 It runs the ordinary offline label and packing checks, then calls ordered admission
 with `--admission-only` while the campaign stays paused. The audit retains the ledger
-before and after that callback. An unfinished native export still requires the original
-native finalization routine.
+before and after that callback. At the end of a capture tunnel, let its workers and connection
+exit. If a named stopped take still needs native finalization, use `finalize_saved_batch.py`
+through the GUI launcher with the original command base and native export config, a new
+connection directory, and the owned capture root and manifest. This opens a fresh tunnel,
+checks the exact stopped take and runs the standard native verification and cleanup.
 
 Run `close_v4_tranche.py` through the rig GUI launcher with the manifest, capture root,
 output folder, teacher identities, owner, and verified firmware restore and clock receipts.

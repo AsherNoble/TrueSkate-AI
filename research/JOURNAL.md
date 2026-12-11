@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Preserve the final take across tunnel expiry (M1-RECURSIVE-ROUND4B-20261212)
+
+- **Ran** four three-minute takes on one tunnel. WDA refused the final idle check during cleanup of the fourth saved movie. Stock firmware restoration passed.
+- **Result** the original native finalizer completed that same stopped recording on a fresh connection and reproduced its capture proof.
+- **Decision** close the capture tunnel before settling outstanding native exports on a fresh connection, then continue the same manifest with its original fault cap.
+
 ## 2026-12-12 — First V4 admissions (M1-RECURSIVE-ROUND4A-20261211)
 
 - **Ran** four three-minute Inbound takes, restored stock firmware and reconciled the outstanding export under the paused collector lease.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** three neutral trials (323/323 each), six fresh direct moving contact-layout checks and one isolated Inbound slot 03 stock capture at 5 ms physical cadence.
 - **Result** all layouts passed; stock completed 4,035/4,035 USB reports and 2,889/2,889 expected changes, maximum lateness 2 µs. Native movie 3,329 frames/55.628 s (59.8 fps); independent clock and four 120-frame clips passed. Original firmware restored and verified; eight disarmed replies passed.
 - **Decision** migrate only future campaign rows to explicit 5 ms delivery; retain 27 prior 2 ms admissions. The four isolated clips are qualification only, excluded from the 600. Model 1 query remains 2 ms; no training or spend.
-
-## 2026-11-30 — Pilot reached 27 admissions; physical fallback qualification underway (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** continued independently registered 2 ms pilot capture, validated the stock clock v3 proof, and demonstrated a 50 ms reset press returning to the exact original Inbound reference.
-- **Result** 27/50 actual clips: slots 00/01/02/03 have 9/9/8/1. The separate 5 ms fallback has three neutral trials reporting 323/323 completions and six direct contact-layout passes; actual stock qualification is pending.
-- **Decision** retain all 27 immutable admissions and original scene/timing checks. Finish independent 5 ms stock qualification before using it for new data. No Model 1 training or spend yet.
