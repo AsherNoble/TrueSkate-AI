@@ -135,3 +135,60 @@ def unpack(store, remote, index, stage, wanted, cache):
         if local.stat().st_size != p["bytes"] or ar.digest(local) != p["sha256"]:
             raise ValueError("downloaded pack failed SHA-256 verification")
         check_zip(local, group[p["name"]], target=stage, wanted=wanted, guard=getattr(store, "guard", lambda: None))
+
+
+def prior_pack(directory, remote, index):
+    """Choose at most one large identical pack from locally verified receipts."""
+    import json
+
+    prefix = ar.DEFAULT_REMOTE + "/recordings/"
+    if not remote.startswith(prefix):
+        return None
+    wanted = {p["sha256"]: p for p in index["packs"] if p["bytes"] >= 16 * BLOCK}
+    candidates = []
+    for path in sorted(Path(directory).glob("*.index"), key=lambda f: f.stat().st_mtime_ns, reverse=True)[:16]:
+        receipt_path = path.with_suffix(".json")
+        if not receipt_path.is_file():
+            continue
+        r = json.loads(receipt_path.read_bytes())
+        if r.get("encoding") != SCHEMA or r.get("verified") is not True:
+            continue
+        source = r["archive"]
+        if source == remote or not source.startswith(prefix) or len(source[len(prefix):].split("/")) != 2:
+            continue
+        ar.relative(source[len(prefix):])
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != r["index_sha256"]:
+            raise ValueError("prior pack receipt no longer matches its saved index")
+        old = ar.validate_index(json.loads(raw))
+        if old["schema"] != SCHEMA:
+            raise ValueError("prior pack receipt schema differs")
+        for p in old["packs"]:
+            match = wanted.get(p["sha256"])
+            if match and match["bytes"] == p["bytes"]:
+                candidates.append((p["bytes"], ar.remote_path(source, "packs", p["name"]), match["name"]))
+    return max(candidates, default=None)
+
+
+def upload(store, stage, remote, index, receipts):
+    """Reuse one exact Drive object while new packs upload. All destinations are verified."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    target = ar.remote_path(remote, "packs")
+    names = [p["name"] for p in index["packs"]]
+    candidate = prior_pack(receipts, remote, index) if receipts is not None else None
+    if not candidate:
+        store.copy_members(stage, target, names)
+        return 0
+    size, source, name = candidate
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        copy = pool.submit(store.copy_from_drive, source, ar.remote_path(target, name))
+        store.copy_members(stage, target, (n for n in names if n != name))
+        try:
+            copy.result()
+        except RuntimeError:
+            # A missing reference can still be uploaded locally. Immutable
+            # writes and the final cloud listing guard both paths.
+            store.copy_members(stage, target, [name])
+            return 0
+    return size

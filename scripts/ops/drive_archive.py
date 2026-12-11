@@ -43,7 +43,8 @@ def archive_recording(args, store, recording_id, *, key=None):
     if args.plan:
         return dict(archive=target, index_sha256=archive.identity(index), metadata=index["metadata"],
                     files=len(index["files"]), bytes=sum(x["bytes"] for x in index["files"]), planned=True)
-    return archive.publish(store, target, args.root, index, snapshot, recheck=recheck, packed=getattr(args, "lossless_packs", False))
+    return archive.publish(store, target, args.root, index, snapshot, recheck=recheck, packed=getattr(args, "lossless_packs", False),
+                           pack_receipts=getattr(args, "pack_receipts", None))
 
 
 def main(argv=None):
@@ -62,6 +63,7 @@ def main(argv=None):
     record.add_argument("--recording-id", required=True)
     record.add_argument("--closed-campaign", action="store_true", required=True)
     record.add_argument("--lossless-packs", action="store_true", help="store bit-exact recording members in selective ZIP packs")
+    record.add_argument("--pack-receipts", type=Path, help="optional private directory of verified prior recording receipts for exact pack reuse")
     record.add_argument("--key", help="archive key; default recordings/<round>/<recording-id>")
     record.add_argument("--plan", action="store_true", help="inventory/hash locally, make no remote calls")
     batch = sub.add_parser("archive-campaign", help="bounded, resumable copies of admitted takes in one closed campaign")

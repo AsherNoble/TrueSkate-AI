@@ -98,6 +98,13 @@ checks their hashes and extracts only the requested paths. For a packed
 recording, use these commands in place of constructing a direct `files/` URL.
 Assembled timed bundles keep their existing layout for direct Modal staging.
 
+The optional `--pack-receipts` directory lets the worker copy one identical
+large ZIP from an earlier recording inside Drive while uploading the new
+packs. It checks the saved index against its independent receipt before reuse
+and checks the destination ZIPs against the newly built local packs. Each
+recording remains self-contained. A missing reference can be uploaded from
+the rig. Count repeated proof separately when measuring new source content.
+
 The bulk rig worker can upload up to three closed recordings at once under one
 rig booking. It first establishes the shared campaign folder with a verified
 recording. Each concurrent upload has its own destination, source checks,

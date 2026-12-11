@@ -382,9 +382,43 @@ def test_folder_id_shortcuts_stay_inside_dedicated_hierarchy():
     path=base+"/round/recording/packs"
     assert df.anchored(("copy","/private/tmp/upload",path),parents)==(
         ["--drive-root-folder-id","inner_id"],["copy","/private/tmp/upload","trueskate-drive-personal:recording/packs"])
+    cloud=("copyto",path+"/a",path+"/b")
+    assert df.anchored(cloud,parents)==(["--drive-root-folder-id","inner_id"],["copyto","trueskate-drive-personal:recording/packs/a","trueskate-drive-personal:recording/packs/b"])
     other=("copyto",path,"another-drive:folder")
     assert df.anchored(other,parents)==([],other)
     for cmd in [("cat",base+"-other/round"),("cat","another-drive:folder"),("lsjson","/tmp")]:
         assert df.anchored(cmd,parents)==([],cmd)
     with pytest.raises(ValueError):
         df.validate({base+"/../foo":"invalid"})
+
+
+def test_exact_pack_reuse_requires_verified_receipt(tmp_path):
+    root=tmp_path/"source";root.mkdir();(root/"shared.mp4").write_bytes(b"V"*(16*1024**2))
+    (root/"labels.json").write_text("{}")
+    idx,snap=ar.build_index(root,["labels.json","shared.mp4"],"recording",{})
+    store=Store(); src=ar.DEFAULT_REMOTE+"/recordings/r/a"; dst=ar.DEFAULT_REMOTE+"/recordings/r/b"
+    prior=ar.publish(store,src,root,idx,snap,packed=True)
+    directory=tmp_path/"receipts";directory.mkdir()
+    (directory/"a.index").write_bytes(store.cat(src+"/"+ar.INDEX))
+    (directory/"a.json").write_text(json.dumps(prior))
+    moves=[]
+    def copy_cloud(source,target):
+        moves.append((source,target));store.files[target]=store.files[source]
+    store.copy_from_drive=copy_cloud
+    other=ar.publish(store,dst,root,idx,snap,packed=True,pack_receipts=directory)
+    assert len(moves)==1 and moves[0][0].startswith(src+"/packs/") and moves[0][1].startswith(dst+"/packs/")
+    assert other["copied_from_drive_bytes"] >= 16*1024**2
+    assert ar.restore(store,dst,tmp_path/"restored",expected_index=other["index_sha256"])["verified"]
+    def missing_reference(source,target):
+        raise RuntimeError("source unavailable")
+    store.copy_from_drive=missing_reference
+    fallback=ar.publish(store,dst+"-fallback",root,idx,snap,packed=True,pack_receipts=directory)
+    assert "copied_from_drive_bytes" not in fallback and fallback["verified"]
+    store.copy_from_drive=lambda source,target:store.files.update({target:b"wrong"})
+    with pytest.raises(ValueError,match="remote pack"):
+        ar.publish(store,dst+"-bad",root,idx,snap,packed=True,pack_receipts=directory)
+    assert dst+"-bad/"+ar.INDEX not in store.files
+    (directory/"a.index").write_bytes(b"wrong")
+    with pytest.raises(ValueError,match="receipt"):
+        ar.publish(store,dst+"2",root,idx,snap,packed=True,pack_receipts=directory)
+    assert dst+"2/"+ar.INDEX not in store.files

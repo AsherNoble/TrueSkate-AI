@@ -17,19 +17,19 @@ def validate(folders):
 
 
 def anchored(args, folders):
-    """Anchor one remote operand. Never change commands between two remotes."""
+    """Anchor operands only when every remote path shares one verified folder."""
     positions = {"cat": (1,), "lsjson": (1,), "copy": (1, 2), "copyto": (1, 2)}.get(args[0], ())
     if not positions or not folders:
         return [], args
     remotes = [i for i in positions if ":" in str(args[i]) and not str(args[i]).startswith("/")]
-    if len(remotes) != 1:
+    if not remotes:
         return [], args
-    i, = remotes
-    original = str(args[i])
-    paths = [p for p in folders if original.startswith(p+"/")]
+    paths = [p for p in folders if all(str(args[i]).startswith(p+"/") for i in remotes)]
     if not paths:
         return [], args
     prefix = max(paths, key=len)
     updated = list(args)
-    updated[i] = original.split(":", 1)[0]+":"+original[len(prefix)+1:]
+    for i in remotes:
+        original = str(args[i])
+        updated[i] = original.split(":", 1)[0]+":"+original[len(prefix)+1:]
     return ["--drive-root-folder-id", folders[prefix]], updated

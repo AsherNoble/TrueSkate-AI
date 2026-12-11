@@ -255,6 +255,12 @@ class Rclone:
             self.run("copy", str(source), str(target), "--files-from-raw", selection.name,
                      "--immutable", *tuning, "--checkers", "4", "--stats", "0")
 
+    def copy_from_drive(self, source: str, target: str) -> None:
+        base = DEFAULT_REMOTE + "/recordings/"
+        if source == target or not all(p.startswith(base) and relative(p[len(base):]) for p in (source, target)):
+            raise ValueError("pack reuse requires two distinct archive locations")
+        self.run("copyto", source, target, "--immutable", "--checksum", "--stats", "0")
+
     def copy_index(self, content: bytes, remote: str) -> None:
         with tempfile.NamedTemporaryFile() as f:
             f.write(content); f.flush()
@@ -296,12 +302,13 @@ def verify_payload(store, remote, index):
         verify_listing(index, store.list(remote_path(remote, PAYLOAD)))
 
 
-def publish(store, remote: str, root: Path, index: dict, snapshot: dict, *, recheck=None, packed=False) -> dict:
+def publish(store, remote: str, root: Path, index: dict, snapshot: dict, *, recheck=None, packed=False, pack_receipts=None) -> dict:
     """Upload without staging another copy; the canonical index is the commit marker."""
     rows = members(index)
     if set(snapshot) != {row["path"] for row in rows} or not unchanged(root, snapshot):
         raise ValueError("archive source changed before upload")
     existing = store.list(remote, recursive=False, missing_ok=True)
+    reused = 0
     found = sum(row.get("Path") == INDEX for row in existing)
     if found:
         committed = load_remote_index(store, remote)
@@ -313,7 +320,7 @@ def publish(store, remote: str, root: Path, index: dict, snapshot: dict, *, rech
         with tempfile.TemporaryDirectory(prefix="drive-zip-") as scratch:
             stage = Path(scratch)
             index = drive_packs.build(root, index, stage, guard=getattr(store, "guard", lambda: None))
-            store.copy_members(stage, remote_path(remote, "packs"), (p["name"] for p in index["packs"]))
+            reused = drive_packs.upload(store, stage, remote, index, pack_receipts)
     else:
         store.copy_members(root, remote_path(remote, PAYLOAD), (r["path"] for r in rows))
     verify_payload(store, remote, index)
@@ -331,6 +338,7 @@ def publish(store, remote: str, root: Path, index: dict, snapshot: dict, *, rech
         raise ValueError("published index differs from checked archive")
     return dict(archive=remote, index_sha256=identity(index), files=len(rows),
                 bytes=sum(r["bytes"] for r in rows), verified=True,
+                **({"copied_from_drive_bytes": reused} if reused else {}),
                 **({"stored_bytes": sum(p["bytes"] for p in index["packs"]), "encoding": drive_packs.SCHEMA}
                    if index["schema"] == drive_packs.SCHEMA else {}))
 
