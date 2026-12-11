@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-11 — Five additional fixed park routes (M1-ROUND4-PARK-ROUTES-20261211)
+
+- **Ran** screenshot discovery followed by two coordinate-only menu passes in different orders on XR2.
+- **Result** 10/10 correct park loads (Paris, Berrics, LosAngeles, Double Infinity, New Jersey); Pico disarmed pre/post checks passed.
+- **Decision** use the expanded 10-park profile after qualification; retain six boards and the existing admission gates. [Record](experiments/M1-ROUND4-PARK-ROUTES-20261211.md)
+
 ## 2026-12-10 — Close round 3b at 3,013 clips (M1-RECURSIVE-ROUND3B-20261209)
 
 - **Ran** verified admitted receipts and confirmed supervisor stopped after all manifest-03 rows were used; no admission or timing gate changed.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** reanalyzed original native movies and physical display timing logs after four strict 2 ms acquisitions. Required matching foreground evidence, one unique timing phase and held-out checks.
 - **Result** 05030 had 21 candidate offsets (6 out of scope, 14 contradicted, one surviving), 05002 had 108 (60, 47, one); mapping plus timing-log errors were 1.145 and 1.159 ms. Rig supported 300/120 and 120 frames; bidirectional offline 05024 moved from 840 fresh frames/four contacts to 2,842/ten.
 - **Decision** no 600-frame smoke or registered new training clips yet. Use independently proven phases only. Requalify other parks under the same timing limits. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
-
-## 2026-11-30 — Asymmetric smoke schedule and strict split provenance (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** moved complete sequences into 14.0- and 7.9-second intervals within the existing 42-second plan, retaining all 18 calibration gestures; audited all 396 original proposals and source families.
-- **Result** all 396 nominal 2 ms plans support mixed lengths. Twelve fresh rows were added to the bounded manifest, with original attempted plans unchanged. Source identity checks distinguish historical partition from the one assigned to recursive descendants.
-- **Decision** keep symmetric default and use explicit asymmetric profile for new smoke candidates only. No change to actual contact, timing, frame or episode admission. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
