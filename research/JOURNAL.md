@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-11 — Round 4a staged, then held at operator request (M1-RECURSIVE-ROUND4A-20261211)
+
+- **Ran** built four fresh 155 s v2-derived/procedural plans (all passed the 25 ms gap check), staged Inbound slots 0/1 for up to 228 clips, and bound the fresh ledger to the qualified round-2 image. Disk guard checks free space each one-take batch.
+- **Result** operator requested hold during initial scene heal. PAUSE stopped the launcher before any firmware transaction or recording. Zero new clips; lease released.
+- **Decision** await the operator's prerequisite with the four-plan tranche preserved; reserve most round 4 for v3 labels.
+
 ## 2026-12-11 — Five additional fixed park routes (M1-ROUND4-PARK-ROUTES-20261211)
 
 - **Ran** screenshot discovery followed by two coordinate-only menu passes in different orders on XR2.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** benchmarked the same earlier 3,110-frame native movie and 1,020 admitted frame indices, comparing legacy resize, selected legacy resize and direct PyAV area resize; checked all native PTS and dimensions.
 - **Result** local decode/resize loops took 110.49, 46.09 and 14.68 s. Selected legacy pixels were byte-identical; direct resize differed by ≤2/255 for 99% of RGB channels, with mean absolute difference 0.284/255. One-thread cv2 gave no speed gain.
 - **Decision** explicit fast transform for new records only, preserve full native video/labels and original indices, match the declared transform in human inference. Private benchmark `M1-RECURSIVE-PILOT-20261129/native-rgb-packing-benchmark-01/`.
-
-## 2026-11-30 — Unique display phase rechecked three complete Inbound recordings (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** reanalyzed original native movies and physical display timing logs after four strict 2 ms acquisitions. Required matching foreground evidence, one unique timing phase and held-out checks.
-- **Result** 05030 had 21 candidate offsets (6 out of scope, 14 contradicted, one surviving), 05002 had 108 (60, 47, one); mapping plus timing-log errors were 1.145 and 1.159 ms. Rig supported 300/120 and 120 frames; bidirectional offline 05024 moved from 840 fresh frames/four contacts to 2,842/ten.
-- **Decision** no 600-frame smoke or registered new training clips yet. Use independently proven phases only. Requalify other parks under the same timing limits. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
