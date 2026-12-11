@@ -42,7 +42,6 @@ def assemble(args):
     if not 60 <= seconds <= 10800:
         raise ValueError("assembly reservation must be 60–10800 seconds")
     cost = math.ceil(100 * (seconds * (4 * .0000131 + 16 * .00000222) + .05)) / 100
-    reserve_cloud_cost(args.ledger, "combine-v4", seconds, cost, args.cap)
     app = modal.App("trueskate-v4-assemble")
     volume = modal.Volume.from_name(args.volume, create_if_missing=False)
     image = (modal.Image.debian_slim(python_version="3.11")
@@ -53,7 +52,7 @@ def assemble(args):
              .add_local_dir(str(ROOT/"src/trueskate_ai"), remote_path="/root/src/trueskate_ai"))
 
     @app.function(image=image, volumes={"/data": volume}, cpu=(4,4), memory=(16384,16384),
-                  timeout=seconds, retries=0, max_containers=1, scaledown_window=2)
+                  timeout=seconds, retries=0, max_containers=1, scaledown_window=2, serialized=True)
     def combine(hashes):
         from trueskate_ai.idm.timed_dataset import combine_bundles, load_bundle
         root = Path("/data")
@@ -71,6 +70,7 @@ def assemble(args):
         volume.commit()
         return result
 
+    reserve_cloud_cost(args.ledger, "combine-v4", seconds, cost, args.cap)
     with app.run():
         print(json.dumps(combine.remote(args.hashes)))
 

@@ -823,6 +823,25 @@ def test_unique_training_resume_reproduces_uninterrupted_weights(synthetic_recur
         torch.testing.assert_close(x, y, rtol=0, atol=0)
 
 
+def test_v4_modal_assembly_registers_before_launch(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+    modal = pytest.importorskip("modal")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/"scripts/idm"))
+    from v4_stage import assemble
+    ledger = tmp_path / "reserved.json"
+
+    def stop_before_launch(*args, **kwargs):
+        assert ledger.is_file()
+        raise RuntimeError("offline registration complete")
+
+    monkeypatch.setattr(modal.App, "run", stop_before_launch)
+    args = SimpleNamespace(ledger=ledger, hashes=["a"*64, "b"*64], max_seconds=120,
+                           cap=25., volume="offline-registration")
+    with pytest.raises(RuntimeError, match="offline registration complete"):
+        assemble(args)
+
+
 def test_v4_stage_and_resume_share_one_capped_ledger(tmp_path, monkeypatch):
     from pathlib import Path
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/"scripts/idm"))
