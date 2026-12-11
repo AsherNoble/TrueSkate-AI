@@ -197,8 +197,8 @@ shared qualification evidence). A changed or unverified cloud/local member
 blocks deletion. Never evict an active campaign or a recording needed by a
 concurrent repack. Nothing removes a remote object. Rehydrate evicted bulk
 pixels before local reassembly/registration; preserve the retained small ledger
-and source plan. For now bulk eviction and an automatic collector integration
-are **not enabled**.
+and source plan. The authorized initial offload used this verifier for a bounded one-time
+eviction. Collection-time automatic eviction is **not enabled**.
 
 ### Direct Drive-to-Modal staging
 

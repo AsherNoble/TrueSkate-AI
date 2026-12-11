@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Verified inactive synthetic data eviction (IDM-DRIVE-EVICTION-20261211)
+
+- **Ran** after operator approval, checked fresh Drive indexes and all payload SHA-256 values and exact local pixel file hashes, under exclusive bounded rig bookings; evicted only native movies and admitted RGB arrays from three closed campaigns.
+- **Result** 145 recordings, 290 files, 127.66 GB logical; actual available disk 22.60 → 100.008 GiB at release. Zero verification failures. Independent post-audit matched retained manifests, ledgers, plans and bundle indexes; all 237 recording receipts also verified on the laptop.
+- **Decision** keep protected data and provenance; do further eviction only after verified archive, dependency review and actual disk measurement. Continue the supplemental offload before round 4.
+
 ## 2026-12-12 — Closed-tranche storage handoff
 
 - **Ran** added an explicit archive queue for a settled immutable campaign with all admitted recording IDs, tested an interrupted packed upload, resumed it, and restored the exact admitted fixture.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** renamed the packages, scripts, tests and current docs: `trueskate_ai.idm`, `trueskate_ai.policy`, `scripts/idm`, `scripts/policy`.
 - **Result** all tests pass. Epoch 46 gave byte-identical outputs from the old and renamed code, and no saved checkpoint pickles a module path. Saved schema, manifest, flag, bundle and Modal names keep `model1`/`model2` (GESTURES.md, Legacy names).
 - **Decision** current docs and new journal entries say IDM and policy; `tests/test_terminology.py` enforces it.
-
-## 2026-11-30 — Rig outage was a GPU panic, not idle sleep (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** inspected power settings, boot time and system crash reports after remote recovery; installed persistent user keep-awake service and verified launchd restart.
-- **Result** AC/battery sleep already 0 and SleepDisabled=1. GPU restarts and WindowServer watchdog at 07:41 UTC preceded Intel integrated-GPU firmware panic at 07:42 UTC; next boot at 08:32 UTC. Both system and idle sleep assertions now active indefinitely after login.
-- **Decision** keep sleep prevention separate from collection; a GPU/kernel panic cannot be prevented by caffeinate alone. Retain existing recording and admission gates.
