@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from collect_timed_pico_capture import file_hash, load
-from deferred_label_worker import manifest_rows
+from deferred_label_worker import MAX_BACKLOG, PENDING, manifest_rows
 from finalize_deferred_native import DEVICE_ID_FILE, finalize, verify_deferred_finalization
 from fixed_scene_selector import LEASE
 from xr2_timed_paths.run_comparison import connection
@@ -19,8 +19,9 @@ def finish_saved(capture, manifest, config_path, base_path, owner, session):
         raise ValueError("native finalization requires the original manifest and collector lease")
     rows = manifest_rows(manifest)
     ids = [row["id"] for row in state.get("pending_exports", [])]
-    if len(ids) != len(set(ids)) or not set(ids) <= rows.keys():
-        raise ValueError("native finalization queue contains unknown or duplicate recordings")
+    if (len(ids)>MAX_BACKLOG or len(ids)!=len(set(ids)) or not set(ids)<=rows.keys()
+            or any(state["recordings"].get(rid)!=PENDING for rid in ids)):
+        raise ValueError("native finalization needs exact pending campaign reservations")
     folders = [capture/rid for rid in ids if not (capture/rid/"capture.json").exists()]
     if not folders:
         return
