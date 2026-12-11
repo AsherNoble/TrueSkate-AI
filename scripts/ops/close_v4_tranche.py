@@ -95,7 +95,7 @@ def _close(manifest, capture, out, teachers, restore, clock, owner):
     guard()
     result=dict(manifest=str(manifest),manifest_sha256=manifest_sha,capture=str(capture),
                 ledger_sha256=ledger_sha,reserved_ids=sorted(table),admitted=admitted,recording_ids=ids,
-                restoration=restored,bundle_root=str(target),bundle_digest=digest)
+                restoration=restored,progress=progress,bundle_root=str(target),bundle_digest=digest)
     tmp=out/"handoff.tmp"
     tmp.write_text(json.dumps(result,indent=2)+"\n")
     os.replace(tmp,out/"handoff.json")

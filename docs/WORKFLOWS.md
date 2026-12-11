@@ -810,3 +810,5 @@ bundle path/digest to the storage owner. Release the rig for exclusive archive. 
 withheld takes, qualifications, diagnostics and human footage. Resume in a fresh unique
 campaign root after storage returns its receipts and releases the rig. A closed ledger is
 immutable. Take the next quota from actual admitted clip counts.
+Check the collector postflight's `progress.stop` before automatically handing the
+rig to the next collector. A hardware or smoke cap requires the operator's decision.
