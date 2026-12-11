@@ -36,7 +36,7 @@ def test_stop_on_error_and_drain_started_child():
     assert list(errors) == ["a"] and remaining == ["c", "d"] and drained == ["b"]
 
 
-@pytest.mark.parametrize("keys,width", [(["a", "a"], 2), (["b"], 4)])
+@pytest.mark.parametrize("keys,width", [(["a", "a"], 2), (["b"], 5)])
 def test_reject_collisions_and_unbounded_width(keys, width):
     with pytest.raises(ValueError):
         copy_group(keys, lambda _: None, lambda *_: None, width=width)

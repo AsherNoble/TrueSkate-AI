@@ -105,7 +105,7 @@ and checks the destination ZIPs against the newly built local packs. Each
 recording remains self-contained. A missing reference can be uploaded from
 the rig. Count repeated proof separately when measuring new source content.
 
-The bulk rig worker can upload up to three closed recordings at once under one
+The bulk rig worker can upload up to four closed recordings at once under one
 rig booking. It first establishes the shared campaign folder with a verified
 recording. Each concurrent upload has its own destination, source checks,
 Drive SHA-256 comparison, index and receipt. The coordinator in
@@ -113,6 +113,10 @@ Drive SHA-256 comparison, index and receipt. The coordinator in
 active children before releasing the rig. The deployed worker retries unfinished
 recordings individually and switches to one at a time after a transfer error.
 A rig pause also stops active copies and leaves originals in place.
+For packed uploads the worker limits each recording to four transfers with
+16 MiB chunks. An OS memory warning interrupts the larger group and caps
+later groups at two. The independent index readback still uses the ordinary
+Drive path when the uploader uses a verified folder ID to shorten lookups.
 
 For throughput, divide the sum of newly verified payload bytes by the time
 from the start of a group to its last receipt. Include idle time and retries.

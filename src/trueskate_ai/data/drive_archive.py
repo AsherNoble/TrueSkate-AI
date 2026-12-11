@@ -252,6 +252,10 @@ class Rclone:
             personal_upload = isinstance(source, Path) and str(target).startswith(DEFAULT_REMOTE + "/")
             tuning = (["--transfers", "8", "--drive-chunk-size", "16Mi", "--order-by", "size,mixed,50"]
                       if personal_upload else ["--transfers", "4"])
+            if personal_upload and str(target).endswith("/packs"):
+                # Four recording workers need at most 4 * 4 * 16 MiB
+                # of nominal Drive chunk buffers when uploading ZIPs.
+                tuning[1] = "4"
             self.run("copy", str(source), str(target), "--files-from-raw", selection.name,
                      "--immutable", *tuning, "--checkers", "4", "--stats", "0")
 

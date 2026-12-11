@@ -422,3 +422,11 @@ def test_exact_pack_reuse_requires_verified_receipt(tmp_path):
     with pytest.raises(ValueError,match="receipt"):
         ar.publish(store,dst+"2",root,idx,snap,packed=True,pack_receipts=directory)
     assert dst+"2/"+ar.INDEX not in store.files
+
+
+def test_packed_upload_bounds_buffers_across_four_recordings(tmp_path):
+    store=ar.Rclone();calls=[];store.run=lambda *args:calls.append(args)
+    store.copy_members(tmp_path,ar.DEFAULT_REMOTE+"/recordings/r/a/packs",["metadata.zip"])
+    args,=calls
+    assert args[args.index("--transfers")+1]=="4"
+    assert args[args.index("--drive-chunk-size")+1]=="16Mi" and "--immutable" in args

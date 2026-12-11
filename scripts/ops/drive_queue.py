@@ -11,7 +11,7 @@ def copy_group(keys, copy, notify, *, width):
     and lease checks and returns only after writing its verified receipt.
     """
     keys = list(keys)
-    if width not in (1, 2, 3) or len(set(keys)) != len(keys):
+    if width not in (1, 2, 3, 4) or len(set(keys)) != len(keys):
         raise ValueError("invalid concurrency or duplicate recording destination")
     pending = deque(keys)
     active, errors = {}, {}
