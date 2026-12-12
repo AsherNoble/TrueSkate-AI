@@ -19,8 +19,9 @@ import drive_tranche_queue as queue
 @pytest.fixture
 def closed(recording, tmp_path):
     root, manifest, _, _, ledger, _, _ = recording
+    root = root.rename(tmp_path / "trueskate-evidence")
     campaign = root / "M1-RECURSIVE-ROUND4C-20261212"
-    manifest.parent.rename(campaign)
+    (root / manifest.parent.name).rename(campaign)
     manifest = campaign / manifest.name
     captures = campaign / "captures"
     ledger = captures / ledger.name
@@ -75,7 +76,7 @@ def closed(recording, tmp_path):
     store = Store()
     with queue.queue_lock(directory):
         handoff = queue.enqueue(directory, root, manifest, captures, "round4c-20261212", ["take"],
-                                "fixture:synthetic-idm", bundle, digest)
+                                archive.DEFAULT_REMOTE, bundle, digest)
         assert queue.drain(directory, handoff, store, limit=1, width=1)["complete"]
     pins = dict(manifest_sha256=archive.digest(manifest), ledger_sha256=archive.digest(ledger), bundle_digest=digest)
     dump(output / "handoff.json", dict(pins, manifest=str(manifest), capture=str(captures),
@@ -90,7 +91,7 @@ def closed(recording, tmp_path):
 
 def test_proof_recreates_both_names_and_exact_withheld_evidence(closed, monkeypatch, capsys):
     directory, review, tmp_path, store = closed
-    root = tmp_path / "evidence"
+    root = tmp_path / "trueskate-evidence"
     human = root / "expert.mov"
     human.write_bytes(b"unrelated human example")
     before = {p: archive.signature(p) for p in root.rglob("*") if p.is_file()}
@@ -146,7 +147,7 @@ def test_unreviewed_or_conflicting_selection_never_uploads(closed, changes):
 @pytest.mark.parametrize("damage", ["extra-link", "sidecar", "movie", "recovery", "stop", "removed-pause", "symlink"])
 def test_damaged_local_evidence_fails_before_publication(closed, damage):
     _, _, tmp_path, store = closed
-    campaign, = (tmp_path / "evidence").glob("M1-*")
+    campaign, = (tmp_path / "trueskate-evidence").glob("M1-*")
     capture = campaign / "captures"
     out = campaign / "closed-v4c"
     if damage == "extra-link":
@@ -200,7 +201,7 @@ def test_corrupt_restore_and_interruption_cannot_issue_a_proof(closed, monkeypat
 def test_withheld_only_does_not_require_local_compact_frames(closed):
     _, review, tmp_path, store = closed
     dump(review, dict(retention.read(review), inactive_compact_ids=[], protected_ids=["take"]))
-    bundle_frame = next((tmp_path / "evidence").glob("*/closed-v4c/bundle/take/frames.npy"))
+    bundle_frame = next((tmp_path / "trueskate-evidence").glob("*/closed-v4c/bundle/take/frames.npy"))
     bundle_frame.rename(tmp_path / "staged-frame")
     result = retention.prove(*closed)
     assert len(result["candidate_groups"]) == 2

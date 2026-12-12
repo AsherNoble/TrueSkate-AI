@@ -53,7 +53,8 @@ def queue_lock(directory):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if directory.is_symlink():
         raise ValueError("queue directory may not be a symlink")
-    with (directory / ".lock").open("a") as lock:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(directory / ".lock", flags, 0o600), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
 

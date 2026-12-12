@@ -243,6 +243,7 @@ def prove(directory, review_path, scratch, store):
     for names in candidates:
         info = archive.member(root, names[0]).stat()
         allocation.append(dict(paths=names, device=info.st_dev, inode=info.st_ino, links=info.st_nlink,
+                               mtime_ns=info.st_mtime_ns, ctime_ns=info.st_ctime_ns,
                                allocated_bytes=info.st_blocks * 512))
     check_sources()
     result = dict(tranche=handoff["tranche"], review_sha256=review_sha, archive=remote,

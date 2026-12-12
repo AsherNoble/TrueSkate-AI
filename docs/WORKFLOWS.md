@@ -265,6 +265,40 @@ PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_retention.py \
   --rig-lease-owner "$LEASE_OWNER" --max-seconds 1800
 ```
 
+### Review inactive V4 pixels before freeing rig space
+
+Keep the independently saved laptop copy of `restore-proof.json` and compute
+its SHA-256 there. Use the same private review file, queue and collector
+release. Reconfirm the cleared IDs, protected IDs and any new dependencies
+with the collector. The command below checks the entire selection and saves
+`eviction-plan.json` alongside the proof. It leaves every pixel in place.
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_retention_evict.py \
+  --queue "$PRIVATE_QUEUE_DIR" --review "$REVIEW_JSON" \
+  --expected-proof-sha256 "$SAVED_PROOF_SHA256" \
+  --rig-lease-owner "$LEASE_OWNER" --max-seconds 1800
+```
+
+Both review and apply require the current exclusive board booking and matching
+physical marker. Keep the campaign closed with its `captures/PAUSE` intact.
+Either `PAUSE-drive-bulk` or the tranche flag (for example `PAUSE-drive-round4c`)
+in the runtime's `tmp` directory stops removal.
+
+Inspect the exact names, hashes and group IDs in the plan. Only after approval
+of that scope and confirmation of durable Drive access, repeat the command with
+`--apply`, `--approved-plan-sha256` set to the reviewed plan hash, and
+`--durable-auth-confirmed`. The default `--limit 1` processes one frame pair
+or one withheld movie. Each removal rechecks the Drive indexes and payload
+hashes, local bytes, link count, review and lease. It keeps PTS, labels,
+manifests, proofs and all other files. Human, active and review assets must
+stay outside the cleared IDs.
+
+Retain the per-name intent and completion receipts with the plan. After an
+interruption, recheck the dependencies, reacquire the exclusive lease and
+resume the same plan. Stop for review on any unexplained absence or change.
+Record actual free disk before the usual storage handback.
+
 ### Direct Drive-to-Modal staging
 
 After the existing `assemble`/`compact` workflow validates a timed IDM bundle,
