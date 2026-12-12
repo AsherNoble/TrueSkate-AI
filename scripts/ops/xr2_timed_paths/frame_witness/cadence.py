@@ -27,6 +27,7 @@ ABSOLUTE_EQUAL_PAIR_PROFILE='stock-absolute-held-swap-phase-v2'
 ABSOLUTE_BOOKENDS_PROFILE='stock-absolute-held-swap-phase-v3'
 DIAGNOSTIC_ABSOLUTE_PROFILE='diagnostic-absolute-held-swap-phase-v1'
 DIAGNOSTIC_EQUAL_PAIR_PROFILE='diagnostic-absolute-held-swap-phase-v2'
+DIAGNOSTIC_BT709_PROFILE='diagnostic-absolute-held-swap-phase-v2-bt709-full'
 DIAGNOSTIC_PROFILE_FILE='diagnostic-alignment-profile.json'
 
 
@@ -171,15 +172,17 @@ class DeferredScopeGrids:
 
     The primary native decode already verified every frame timestamp/count.
     Re-decode only the prefix through the union of potential screenshot
-    windows, applying the original full-gray transform to the selected frames.
+    windows. The explicit full-range profile samples the decoded luma plane.
+    Older profiles keep the original full-gray transform.
     A newly requested index is decoded from the beginning if absent. No weaker
     pixel conversion, interpolation, guessed PTS or distributed-frame choice.
     """
-    def __init__(self,folder,pts,source_shape):
+    def __init__(self,folder,pts,source_shape,*,bt709=False):
         self.folder=Path(folder)
         self.pts=np.asarray(pts,float).copy()
         self.cache={}
         self.source_shape=source_shape
+        self.bt709=bt709
         self.video_hash=load(self.folder/'export.json')['sha256']
         self.pts_hash=digest(self.folder/'native_pts.json')
 
@@ -199,7 +202,7 @@ class DeferredScopeGrids:
                 if (frame.height,frame.width)!=self.source_shape:
                     raise ValueError('native frame size changed during phase verification')
                 if i in missing:
-                    image=gray(frame,format='gray').to_ndarray()
+                    image=_full_range_y(frame) if self.bt709 else gray(frame,format='gray').to_ndarray()
                     if xy is None:
                         h,w=image.shape
                         xy=np.ix_((h*(.18+.70*(np.arange(128)+.5)/128)).astype(int),
@@ -271,7 +274,7 @@ def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
 
 
 
-def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,small,grids,max_time_us,*,stock=True,allow_equal_pair=False,allow_single_hold=False):
+def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,small,grids,max_time_us,*,stock=True,allow_equal_pair=False,allow_single_hold=False,bt709=False):
     """Scope every feasible clock phase against independent foreground evidence."""
     from ..clock_envelope import fit,phone_exchanges,read_lines
     clock=fit(phone_exchanges(folder/'phone-clock.jsonl'))
@@ -298,7 +301,7 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
         if (clock.covers(a) and clock.covers(b) and
                 clock.bounds(a)[0]>=start and clock.bounds(b)[1]<=end):
             eligible.add(j)
-    cache=CandidateScopeCache(folder,native['run'],str(uid),grids)
+    cache=CandidateScopeCache(folder,native['run'],str(uid),grids,bt709=bt709)
     def scope(lo,hi):
         # The whole component plus the allowed presentation residual must be
         # considered when excluding an offset using the authenticated screenshot.
@@ -307,7 +310,7 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
         model=dict(native_origin_s=0.,phone_origin_s=centre,
                    phone_seconds_per_video_second=1.,heldout_max_absolute_ms=pad*1000)
         try:
-            return game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,candidate_cache=cache)
+            return game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,candidate_cache=cache,bt709=bt709)
         except ValueError as exc:
             if str(exc)=='authenticated game screenshot was not seen in the same native recording':
                 return None
@@ -384,9 +387,37 @@ def check_single_hold_bookends(blocks,offset,physical_checks,native_marker_error
                 bound_before_game_trace_ms=bound)
 
 
+def _bt709_tags(source):
+    # FFmpeg enums for JPEG/full range, BT.709 matrix and primaries, IEC 61966-2-1 transfer.
+    attrs=('color_range','colorspace','color_primaries','color_trc')
+    return tuple(getattr(source,key,None) for key in attrs)==(2,1,1,13)
+
+
+def _full_range_y(frame):
+    """Sample decoded Y' without a second matrix conversion by the gray reformatter."""
+    if frame.format.name not in ('yuv420p','yuvj420p') or not _bt709_tags(frame):
+        raise ValueError('unexpected full-range BT.709 frame metadata')
+    plane=frame.planes[0]
+    if plane.line_size<frame.width or (plane.width,plane.height)!=(frame.width,frame.height):
+        raise ValueError('invalid native luma plane')
+    return np.ndarray((frame.height,frame.width),np.uint8,buffer=plane,strides=(plane.line_size,1))
+
+
+def require_full_range_bt709(movie):
+    """Only use BT.709 screenshot luma with the matching full-range, sRGB-transfer video."""
+    import av
+    with av.open(str(movie)) as container:
+        stream,=container.streams.video
+        ctx=stream.codec_context
+        if ctx.pix_fmt not in ('yuv420p','yuvj420p') or not _bt709_tags(ctx):
+            raise ValueError('diagnostic requires full-range BT.709 video with sRGB transfer')
+        return ctx.height,ctx.width
+
+
 def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     folder=Path(folder)
-    profiles=(BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE) if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
+    profiles=((BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE)
+              if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE,DIAGNOSTIC_BT709_PROFILE))
     if alignment_profile is not None and alignment_profile not in profiles:
         raise ValueError('unsupported stock display alignment profile')
     uid=UUID(load(folder/'recording.json')['uuid'])
@@ -394,6 +425,11 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     movie=folder/'native.mp4'
     if UUID(exp['uuid'])!=uid or movie.stat().st_size!=exp['bytes'] or digest(movie)!=exp['sha256']:
         raise ValueError('display-clock native movie identity or bytes changed')
+    bt709=alignment_profile==DIAGNOSTIC_BT709_PROFILE
+    if bt709:
+        if not (folder/'game-coast.json').is_file():
+            raise ValueError('BT.709 diagnostic requires both authenticated coast screenshots')
+        source_shape=require_full_range_bt709(movie)
     if stock:
         if (folder/'game-coast.json').exists():
             raise ValueError('stock recording has conflicting diagnostic foreground evidence')
@@ -408,13 +444,19 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
         native,pts,small,grids,marker_blocks=read_cadence_movie(folder,max_time_us,include_bookends=True)
     else:
         native,pts,small,grids=read_cadence_movie(folder,max_time_us)
+    if bt709:
+        # The old grayscale cache cannot supply direct luma. Retain the original
+        # small images for motion and apply identical time masks and grid positions.
+        grids=DeferredScopeGrids(folder,pts,source_shape,bt709=True)
     windows=load(folder/'marker-bookends.json')['windows']
-    absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)
+    absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,
+                                   DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE,DIAGNOSTIC_BT709_PROFILE)
     if absolute:
         phys,holds,trace_error,checks,hashes,bounds=physical_recording(folder,uid,windows,max_time_us/1e6,include_bounds=True)
+        paired=alignment_profile in (ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,
+                                     DIAGNOSTIC_EQUAL_PAIR_PROFILE,DIAGNOSTIC_BT709_PROFILE)
         match=absolute_stock_match(folder,uid,native,pts,phys,bounds,trace_error,small,grids,max_time_us,stock=stock,
-                                  allow_equal_pair=(alignment_profile in (ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,
-                                                    DIAGNOSTIC_EQUAL_PAIR_PROFILE) and len(holds)==2),
+                                  bt709=bt709,allow_equal_pair=paired and len(holds)==2,
                                   allow_single_hold=alignment_profile==ABSOLUTE_BOOKENDS_PROFILE and len(holds)==1)
         if 'single_hold_phase' in match:
             independent=check_single_hold_bookends(marker_blocks,match['offset_s'],checks,
@@ -444,7 +486,7 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
                phone_seconds_per_video_second=1.,heldout_max_absolute_ms=error,all_unique_max_absolute_ms=error)
     coast_anchors=(match['anchors'] if match.get('layout_evidence')=='authenticated-coast-anchor-bracket' else None)
     if coast_anchors is not None:
-        options={'coast_anchors':coast_anchors}
+        options={'coast_anchors':coast_anchors,'bt709':bt709}
         if absolute:
             options['anchor_profile']=('equal-elapsed-pair' if 'equal_duration_elapsed_pair' in match
                                        else 'irregular-spacing')
@@ -531,19 +573,19 @@ def diagnostic_profile(folder,uid):
     row=load(path)
     if (row.get('schema')!='xr2-diagnostic-alignment-profile-v1' or
             UUID(row['recording_uuid'])!=uid or row.get('alignment_profile') not in
-            (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE)):
+            (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE,DIAGNOSTIC_BT709_PROFILE)):
         raise ValueError('invalid or mismatched diagnostic alignment profile')
     return row['alignment_profile']
 
 
-def opt_in_diagnostic_profile(folder):
+def opt_in_diagnostic_profile(folder,*,bt709=False):
     if (folder/'qualification.json').exists():
         raise ValueError('already-qualified diagnostic retains its original profile')
     uid=UUID(load(folder/'recording.json')['uuid'])
     path=folder/DIAGNOSTIC_PROFILE_FILE
     with path.open('x') as f:
         json.dump(dict(schema='xr2-diagnostic-alignment-profile-v1',recording_uuid=str(uid),
-                       alignment_profile=DIAGNOSTIC_EQUAL_PAIR_PROFILE),f)
+                       alignment_profile=DIAGNOSTIC_BT709_PROFILE if bt709 else DIAGNOSTIC_EQUAL_PAIR_PROFILE),f)
         f.write('\n')
 
 

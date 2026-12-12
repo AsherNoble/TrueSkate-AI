@@ -229,7 +229,7 @@ def probe(args, rsd, event):
     try:
         if rolling and getattr(args,'absolute_display_phase',False):
             from xr2_timed_paths.frame_witness.cadence import opt_in_diagnostic_profile
-            opt_in_diagnostic_profile(out)
+            opt_in_diagnostic_profile(out,bt709=getattr(args,'bt709_screenshots',False))
         return analyze(out,args.method)
     except ModuleNotFoundError as exc:
         if exc.name not in ('av','cv2'):
