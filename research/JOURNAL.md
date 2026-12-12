@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Verified R4b storage handback (IDM-DRIVE-TRANCHE-ROUND4B-20261212)
+
+- **Ran** archived the 15 settled admits and 880-clip bundle in bounded exclusive windows, checked 172 Drive objects from the laptop, and reproduced the original admission digest on a full 188-file restore with the pinned collector.
+- **Result** 13.25 GB in recording archives and 8.18 GB in the training bundle. Archive and commit checks took 40.66 min, restore and admission took 12.36 min, and total handback time was 60.35 min. Verified removal of 30 approved inactive pixel files raised free space from 72.08 to 86.16 GiB.
+- **Decision** preserve the independent bundle index for direct Modal staging. Size later windows from measured free space and packing reserve. Measure compact and piece retention by inode and keep withheld evidence pending separate authorization.
+
 ## 2026-12-12 — First verified closed V4a storage handoff (IDM-DRIVE-TRANCHE-ROUND4A-20261211)
 
 - **Ran** archived the settled two-take tranche and 146-clip compact bundle in an exclusive storage booking, independently checked 25 cloud objects, and restored a full take through ordinary deep admission before approved pixel eviction.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Result** the best run (1e-4, epoch 123) matched 20 of 76 validation contacts (event F1 0.23). Median onset error was 12.7 ms; none passed the strict 8 ms / 2% check. Single test score: matched 9 of 24 (event F1 0.26), median onset 6.4 ms, 0 strict passes. Validation was still rising at epoch 150.
 - **Resumed** the 1e-4 run to epoch 400: validation peaked at epoch 155 (19 of 76 matched, 87 predicted, event F1 0.233) and then drifted down, so more epochs alone do not help. Epoch 155 is the labeller; the test split was already used for epoch 123 and is not scored again.
 - **Decision** use it as a rough first labeller only. For v2, weight the contact on/off loss more heavily and add data. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V1-20261207/INDEX.md)
-
-## 2026-12-07 — IDM clips re-cut so none opens on an earlier gesture's trail (IDM-RECUT-20261207)
-
-- **Ran** measured the trail fade at the lift point on 12 Inbound recordings (65 clean contacts), then re-ran each admitted recording's own clip selector with two extra rules: no contact lifts in the 400 ms before a clip's first frame, and the first frame is ≥400 ms after the start of its valid label interval (intervals start right after a refused or calibration contact). Frames repacked offline, same `pyav-area-rgb24-128x288-v1` transform.
-- **Result** trails fade 150–263 ms after lift (one faint 359 ms; ~990 ms readings were warm scenery, checked by eye). 300/599 admitted clips opened inside a fade: 111 right after a labelled lift (median ~13 ms), 209 at an interval head after an unlabelled contact, the case behind audit clips 39 and 45 (20 both). Re-cut: 563 clips (155 unchanged, 408 new spans; 120/300/600 = 326/203/34); 300 ms would give 580.
-- **Decision** train on the re-cut bundle (evidence `IDM-RECUT-20261207/dataset`); unlabelled earlier gestures cannot be pulled into a clip, so those clips start after the fade instead.
