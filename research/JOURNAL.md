@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Select V4 audit clips from archived manifests (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
+
+- **Ran** checked the first two closed batches against the saved Drive indexes. Passed a synthetic recording through the re-cut and native reviewer without the training RGB array.
+- **Result** all 1,026 source windows matched 17 distinct movies. The synthetic review decoded 300 frames at the exact new start with all three contacts.
+- **Decision** draw the operator sample across all closed V4 clips when collection ends. Restore only the selected recordings and verify the full re-cut for each before review.
+
 ## 2026-12-12 — V4 source separation and physical gaps (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
 
 - **Ran** checked all 613 V4 pool plans at the physical 5 ms report rate and matched source splits against V3's 225 recordings and admitted V4 plans.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** renamed the packages, scripts, tests and current docs: `trueskate_ai.idm`, `trueskate_ai.policy`, `scripts/idm`, `scripts/policy`.
 - **Result** all tests pass. Epoch 46 gave byte-identical outputs from the old and renamed code, and no saved checkpoint pickles a module path. Saved schema, manifest, flag, bundle and Modal names keep `model1`/`model2` (GESTURES.md, Legacy names).
 - **Decision** current docs and new journal entries say IDM and policy; `tests/test_terminology.py` enforces it.
-
-## 2026-11-30 — Rig outage was a GPU panic, not idle sleep (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** inspected power settings, boot time and system crash reports after remote recovery; installed persistent user keep-awake service and verified launchd restart.
-- **Result** AC/battery sleep already 0 and SleepDisabled=1. GPU restarts and WindowServer watchdog at 07:41 UTC preceded Intel integrated-GPU firmware panic at 07:42 UTC; next boot at 08:32 UTC. Both system and idle sleep assertions now active indefinitely after login.
-- **Decision** keep sleep prevention separate from collection; a GPU/kernel panic cannot be prevented by caffeinate alone. Retain existing recording and admission gates.

@@ -830,3 +830,30 @@ campaign root after storage returns its receipts and releases the rig. A closed 
 immutable. Take the next quota from actual admitted clip counts.
 Check the collector postflight's `progress.stop` before automatically handing the
 rig to the next collector. A hardware or smoke cap requires the operator's decision.
+
+### Review the archived V4 training clips
+
+After the last handback, use the local collector results, storage releases, compact
+`bundle.json` files and storage queues. Repeat the four arguments to `--tranche`
+in collection order for every closed tranche. Set `PYTHONPATH=src:scripts/ops`
+and `TRUESKATE_PARK_PROFILE=round4`. Use the main checkout's Python.
+
+```sh
+"$PYTHON" scripts/ops/v4_review.py --seed "$SEED" --count 50 --out "$AUDIT" \
+    --tranche "$RESULT" "$RELEASE" "$COMPACT_MANIFEST" "$QUEUE"
+```
+
+The command checks the archive indexes, admission digests, labels, timing,
+splits and original frame spans before sampling uniformly across clips.
+The private `audit-plan.json` lists one restore per selected movie. Give storage
+the key and expected index hash for each `clip-audit` restore to a single empty
+root on an unmetered connection. Leave training arrays on Drive.
+
+Repeat the same command with `--restored "$RESTORED_ROOT"` to check all the
+selected native inputs and reproduce each movie's full re-cut, including the
+25 ms same-finger rule. Use the resulting `admitted.txt` and `episodes.json`
+in the native timed reviewer with `--episodes` and the same count. The selection
+is already random. Omit the viewer's optional second draw. The viewer needs
+the re-cut list support from `review/idm-clip-audit` with this release's
+`timed_recut` module, ten-park catalogue and matching dataset loader.
+Save the operator's exported decisions before launching training.
