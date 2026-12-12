@@ -6,6 +6,26 @@
 - **Next:** qualify the expanded selector and each new park's scene/timing admission before collection.
 - **Link:** known gesture → labelled recording, expanding park coverage for IDM training.
 
+## December 12 ten-park qualification
+
+The revised fixed selector passed 154 park switches across all 100 ordered
+park pairs and 50 board switches across all 36 ordered board pairs. The
+review also covered 18 setup moves and four combined cases in both orders.
+Inspection of 672 screenshots confirmed the requested menu choices, the
+gameplay scene and the retained board. These screenshots document the
+checks. Only the fixed route table drives selection.
+
+A Wi-Fi interruption stopped Los Angeles to The Berrics after 93 switches.
+The original failed attempt remains in the interruption report. The Mac
+reconnected and the first 93 completed rows matched the saved receipts.
+The interrupted route passed on a fresh attempt after a disarmed check and
+independent checks of the starting park and board.
+
+The rig evidence is in `M1-ROUND4-TEN-PARK-QUAL-20261212-R3` under
+`qualification/` and `menu-recovery-wifi01/`. The laptop decisions are in
+`M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212/menu-client/retest-03-after-outage/`.
+Display timing still needs a separate qualifying recording for each new park.
+
 ## December 12 layout change
 
 The old Double Infinity tap left the menu open in the first ten-park qualification.
