@@ -23,13 +23,13 @@ def read(path):
     return retention.read(regular(path))
 
 
-def booking_guard(owner, max_seconds):
+def booking_guard(owner, max_seconds, *, monitor_pressure=False):
     if not owner or not owner.strip():
         raise ValueError("require an exclusive archive lease owner")
     home = Path.home()
     marker = home / "trueskate-ai-runtime/tmp/RIG-BUSY-curved-recording"
     board = home / "Desktop/RIG-BOARD.json"
-    bounded = queue.drain_guard(owner, max_seconds, 1)
+    bounded = queue.drain_guard(owner, max_seconds, 1, monitor_pressure=monitor_pressure)
 
     def check():
         if regular(marker).read_text().strip() != owner:

@@ -213,7 +213,7 @@ def progress(directory, handoff):
     return result
 
 
-def publish_training_bundle(directory, handoff, store):
+def publish_training_bundle(directory, handoff, store, *, before_commit=None):
     bundle = handoff["bundle"]
     store.guard()
     if bundle_handoff(handoff, bundle["root"], bundle["digest"]) != bundle:
@@ -226,12 +226,19 @@ def publish_training_bundle(directory, handoff, store):
     receipt = ar.publish(store, target, root, index, snapshot, include_committed_index=True)
     raw = ar.canonical(receipt.pop("committed_index"))
     check_bundle_receipt(handoff, receipt, raw)
+    if before_commit is not None:
+        # The supervisor may still be checking admission in private scratch.
+        # Do not let progress() signal completion if that check failed.
+        before_commit()
+        if not ar.unchanged(root, snapshot) or bundle_handoff(handoff, root, bundle["digest"]) != bundle:
+            raise ValueError("training bundle changed while waiting for admission")
+        store.guard()
     closed_is_current(handoff)
     write_new(directory / "training-bundle.index", raw)
     write_new(directory / "training-bundle-receipt.json", ar.canonical(receipt))
 
 
-def drain(directory, handoff, store, *, limit, width, notify=lambda event, rid: None):
+def drain(directory, handoff, store, *, limit, width, notify=lambda event, rid: None, defer_bundle=False):
     if limit < 1 or width not in (1, 2, 3, 4):
         raise ValueError("invalid drain limit or width")
     root, manifest, ledger = closed_is_current(handoff)
@@ -267,7 +274,7 @@ def drain(directory, handoff, store, *, limit, width, notify=lambda event, rid: 
         errors, _ = copy_group(todo, copy, notify, width=width)
     closed_is_current(handoff)
     result = progress(directory, handoff)
-    if not errors and not result["pending"] and "bundle" in handoff and not result["bundle_verified"]:
+    if not defer_bundle and not errors and not result["pending"] and "bundle" in handoff and not result["bundle_verified"]:
         notify("copying", "training-bundle")
         try:
             publish_training_bundle(directory, handoff, store)
@@ -312,7 +319,7 @@ def evict(directory, handoff, store, *, limit, apply):
                 results=results, omitted_ids=progress(directory, handoff)["bundle_omitted_ids"])
 
 
-def drain_guard(owner, max_seconds, width):
+def drain_guard(owner, max_seconds, width, *, monitor_pressure=False):
     if max_seconds <= 0:
         raise ValueError("drain must have a positive time limit")
     base = rig_guard(owner)
@@ -329,7 +336,7 @@ def drain_guard(owner, max_seconds, width):
         base()
         if time.monotonic() >= deadline or (runtime / "tmp/PAUSE-drive-bulk").exists():
             raise TimeoutError("archive window ended; resume from saved receipts")
-        if on_rig and width > 2:
+        if on_rig and (width > 2 or monitor_pressure):
             with pressure_lock:
                 now = time.monotonic()
                 if now - last_pressure_check >= 5:
