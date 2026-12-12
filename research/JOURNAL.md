@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Offline V4d storage timing check (IDM-DRIVE-RETENTION-20261212)
+
+- **Ran** tested isolated admission during the compact upload with the ten-park collector and disposable copies. Checked the 18 saved recording indexes and 1,099 audit windows.
+- **Result** all 256 combined tests passed. Lost leases, incomplete admission and changed inputs blocked the receipt. A retry checked the existing upload again. The projected 9–10 minute saving has no live measurement.
+- **Decision** use the overlap only with a clear exclusive booking, adequate scratch and a settled collector. Keep separate laptop verification and exact review before reclaiming any inactive pixels.
+
 ## 2026-12-12 — Verified R4c storage handback (IDM-DRIVE-TRANCHE-ROUND4C-20261212)
 
 - **Ran** archived the admitted take and its compact bundle, matched all 16 Drive objects from the laptop and restored all 267 source files on the rig under the ten-park collector.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** new campaign bound to its own image (07cba6, the 5 ms image + spin guard) by `recursive_round.py`: fresh 5 ms receiver, then isolated smokes until admitted clips covered 120/300/600 with a supported jittered spin (19005/06/07/10/11; 19011 gave the 600s). Manifest: 360 continuous spin-jittered procedural plans (12/cell, 33 clips/cell) plus 90 IDM-v1 human-derived replays interleaved by `extend_round_manifest.py --interleave` (+10 clips per plan; 1,890 clips target).
 - **Result** early smokes hit pre-dispatch time-budget faults and one receiver-list setup error; later smokes admitted 4 of 5. Screenshot menu checks are now advisory on recursive parks (recorded, RESET still refuses). The delivered human plans reused procedural template seeds 20100–20199, so they were rebuilt from fresh seeds 30000+.
 - **Decision** collect to quota with the round-1 coordinator/wrapper pattern; no training until the corpus is reviewed (see memory: review and wear first).
-
-## 2026-12-09 — Timed IDM v2 on both re-cut rounds (IDM-TIMED-V2-20261209)
-
-- **Ran** packed 165 recordings / 2391 clips (train 2017, validation 321, fresh round-2 test 53; round-1 test left out, already scored for v1) and warm-started two Modal L4 runs from v1 (epoch 155) with the contact on/off loss weighted ×3 and ×10, lr 1e-4, early stop after 20 epochs without a better validation event F1. Stopped ×3 at epoch 11 (behind at 10 of 11 epochs). About US$4.3.
-- **Result** ×10 early-stopped at epoch 55; best epoch 35 matched 112 of 186 validation contacts (event F1 0.377; v1 on the same clips 50/186, 0.227). Median onset error 11 ms (v1 15.5); spin 7/14 (v1 3/14); overlapping-finger contacts 19/40 (v1 7/40). Worse: median lift error 175 ms (v1 70), still about 2 predictions per real contact, no finger identity in overlaps. Single test score (4 recordings, 20 contacts): 7 matched, event F1 0.21.
-- **Decision** v2 (`IDM-TIMED-V2-20261209/idm-timed-v2-best.pt`) replaces v1 as the labeller for the round-3 relabel of the operator's footage; next model work targets lift timing and extra predictions. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V2-20261209/INDEX.md)

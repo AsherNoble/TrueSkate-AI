@@ -154,6 +154,53 @@ and `training-bundle-receipt.json`. `complete: true` confirms that every
 admitted ID and the supplied training bundle have verified receipts. Copy the
 small queue/receipts to the laptop for independent restoration references.
 
+#### Optional V4 admission check during bundle upload
+
+The storage supervisor can overlap the CPU portion of one deep restore
+with the final bundle upload. The ordinary CLI stays serial. Use this only
+with a positive collector postflight, a verified release containing the
+collector's `v4_handback` and storage modules, and the exclusive storage
+booking. A review, hold, missing stop field or outstanding export blocks it.
+Keep the rig on the collector's `round4` profile. Do not start a collector,
+another transfer, packing or cleanup during this step.
+
+1. Under the queue lock call `drive_tranche_queue.drain` with
+   `defer_bundle=True` for each bounded group. Wait for every worker to
+   finish. Check for zero errors and no pending recordings. Save the sample
+   index SHA-256 independently. Keep independent hashes of the exact
+   collector result and the validated `STORAGE-RELEASE.json` too.
+2. Release the queue lock while retaining the storage booking. Use a fresh
+   window if needed. Budget for the sample download plus the slower of
+   admission and bundle publication, including all checks. Pass a private
+   scratch parent outside the queue and evidence tree. Reserve 50 GiB,
+   the full unpacked sample, all downloaded packs and at least 256 MiB extra.
+3. Call the following supervisor function with the guarded Drive client.
+   It takes the queue lock itself. The supervisor's guard continues to
+   enforce pause requests, expiry and competing bookings.
+
+```python
+from drive_tranche_verify import finish
+
+sample_proof = finish(
+    queue_dir, store, private_scratch, owner=lease_owner, max_seconds=seconds_left,
+    result_path=collector_result, result_sha256=result_sha,
+    release_sha256=storage_release_sha, sample=recording_id, index_sha256=sample_index_sha,
+)
+```
+
+The full download and hash checks finish before the isolated verifier
+starts. The training bundle receipt waits for the original admission digest
+and a fresh source check. Save the returned proof alongside the queue.
+Independently check the recording and bundle listings from the laptop as
+usual. Only a complete set of receipts and a positive deep proof may go
+forward to separately approved cleanup and actual booking release.
+
+On interruption, recheck the booking and closure before retrying. An
+already published remote bundle is matched against the source again. If a
+local receipt survived without the deep proof, perform the normal serial
+restore and admission. A remote index or queue completion flag alone never
+authorizes handback.
+
 For a training tranche, use the queue's separate eviction operation only
 after the collector confirms the inactive pixel files are free to leave:
 
