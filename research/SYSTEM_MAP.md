@@ -13,7 +13,7 @@ V4 training rotates window boundaries between epochs so overlapping clips contri
 
 ## Where we are
 
-The first four V4 archives contain 1,537 new training-eligible clips across 24 recordings. V4e closed with 365 more across five recordings and awaits Drive verification. The 5,455 eligible earlier clips carry forward. Each movie still needs a unique timing match.
+The first five V4 archives contain 1,902 eligible clips across 29 recordings. The combined plan with 5,455 earlier clips has 5,829 training, 1,117 validation and 411 test clips. A single two-recording check overlapped the first saved movie's decode with the second capture. The first movie lacked a unique timing match and stayed excluded. The second contributed 73 clips to the open V4f batch. Keep the usual single-recording sequence for now.
 
 All ten park routes and six board routes passed review, and [all five new parks passed independent display timing](experiments/M1-ROUND4-PARK-ROUTES-20261211.md). Enter New Jersey with the grey board. On a repeat visit, a short reset brought the bright stripe back under the board and the menu check stopped collection. If the camera has moved, use the fixed alternate park route from a verified idle view. This change has only been tested offline. Wi-Fi carries both the phone and remote control. The [wired recovery path](../docs/RIG_RECOVERY.md) still needs an on-site test.
 
