@@ -22,7 +22,7 @@ from . import drive_folders, drive_packs
 SCHEMA = "trueskate-drive-archive-v1"
 INDEX = "archive-index.json"
 PAYLOAD = "files"
-KINDS = {"recording", "timed-bundle"}
+KINDS = {"recording", "timed-bundle", "idm-retention"}
 DEFAULT_REMOTE = "trueskate-drive-personal:TrueSkate-AI-Archive/synthetic-idm"
 _SECRET_NAMES = {".env", ".env.local", "rclone.conf", "credentials.json", "client_secret.json"}
 _SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}

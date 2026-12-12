@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Offline V4 retention proof
+
+- **Ran** replayed the saved R4a and R4b index receipts and exercised compact hard-link recovery and exact withheld movie restores against an in-memory Drive fixture.
+- **Result** all 51 compact member paths matched the two saved indexes. The synthetic restore reproduced the loader digest and all three link pairs. The storage suite passed 78 tests and the proposed R4c release passed 65 with the ten-park profile.
+- **Decision** run the proof under an exclusive lease after a settled handoff and dependency review. Preserve all source files until live recovery is verified and the operator confirms the additional removal scope.
+
 ## 2026-12-12 — Verified R4b storage handback (IDM-DRIVE-TRANCHE-ROUND4B-20261212)
 
 - **Ran** archived the 15 settled admits and 880-clip bundle in bounded exclusive windows, checked 172 Drive objects from the laptop, and reproduced the original admission digest on a full 188-file restore with the pinned collector.
@@ -178,10 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** the round-2 audit (IDM-CLIP-AUDIT-R2-20261208) stopped at 11: 01/03 cut a gesture at the end (lifts 4 and 29 ms before the last frame), 05/11 opened 8–16 ms after an unlabelled contact (round 2 was admitted without the trail re-cut). Added to the re-cut: no contact active at the first frame, and every contact touching down by the last frame lifts ≥200 ms before it (spin holds included); re-ran both rounds' selectors offline.
 - **Result** round 2: 1887 → 1861 clips (120/300/600 = 878/778/205), all 112 recordings keep clips; round 1: 599 → 553 (563 with the start rule alone), 4 recordings lose all clips. 0 violations on an independent re-check; the 4 flagged spans are gone.
 - **Decision** build IDM v2 from the `episodes.json` lists (repack frames); operator re-reviews 50 random re-cut round-2 clips (IDM-CLIP-AUDIT-R2B-20261209).
-
-## 2026-12-07 — First timed IDM training on the re-cut clips (IDM-TIMED-V1-20261207)
-
-- **Ran** three 150-epoch Modal L4 runs of the timed IDM on the re-cut bundle (58 recordings; 445/89/29 train/validation/test clips): learning rates 3e-4 and 1e-4 at width 24, and 3e-4 at width 48. The old 1e-3 rate predicted no contacts in 80 epochs on the earlier clips. About US$6.
-- **Result** the best run (1e-4, epoch 123) matched 20 of 76 validation contacts (event F1 0.23). Median onset error was 12.7 ms; none passed the strict 8 ms / 2% check. Single test score: matched 9 of 24 (event F1 0.26), median onset 6.4 ms, 0 strict passes. Validation was still rising at epoch 150.
-- **Resumed** the 1e-4 run to epoch 400: validation peaked at epoch 155 (19 of 76 matched, 87 predicted, event F1 0.233) and then drifted down, so more epochs alone do not help. Epoch 155 is the labeller; the test split was already used for epoch 123 and is not scored again.
-- **Decision** use it as a rough first labeller only. For v2, weight the contact on/off loss more heavily and add data. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V1-20261207/INDEX.md)

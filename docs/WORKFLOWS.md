@@ -222,6 +222,49 @@ pixels before local reassembly/registration; preserve the retained small ledger
 and source plan. The authorized initial offload used this verifier for a bounded one-time
 eviction. Collection-time automatic eviction is **not enabled**.
 
+### Prove recovery of inactive V4 compact and withheld data
+
+After a settled collector handoff, use the existing verified queue, the actual
+collector release and its park profile. Acquire the exclusive archive booking.
+Keep the campaign paused. Confirm with the collector which synthetic IDs are
+clear of audit, staging, training and recovery dependencies. Record these in a
+private JSON review file with the following fields.
+
+| Fields | Source |
+| --- | --- |
+| `tranche`, `manifest_sha256`, `ledger_sha256`, `bundle_digest` | Closed collector handoff and queue |
+| `bundle_index_sha256` | Independently checked training bundle receipt |
+| `inactive_compact_ids`, `inactive_withheld_ids` | Explicit lists of cleared IDs, either may be empty |
+| `protected_ids` | List of IDs on hold. Omitted IDs stay outside the candidate list. |
+| `dependencies_cleared` | Set to `true` only after the dependency review |
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_retention.py \
+  --queue "$PRIVATE_QUEUE_DIR" --review "$REVIEW_JSON" --scratch "$SCRATCH" \
+  --rig-lease-owner "$LEASE_OWNER" --max-seconds 1800
+```
+
+The proof uses the existing Drive training bundle. It checks both hard-link
+names for frames, PTS and labels, then archives piece manifests, catalogues,
+and each selected withheld movie with its export, native timeline and timing
+or fault proof. Scratch must fit all selected supplemental files plus the full
+training bundle when any compact ID is selected. The rig reserves 50 GiB plus
+256 MiB for overhead. Separate compact and withheld reviews can bound scratch.
+
+Keep `retention/<review SHA-256>/` from the queue on the laptop. The supplemental
+receipt commits the upload. Only `restore-proof.json` records a fresh round trip,
+including the ordinary loader digest when compact data was selected. Candidate
+bytes count each frame pair once plus each withheld movie. This command leaves
+all originals and sidecars in place. The collector still requires its normal
+storage handback after release. For later recovery to an empty directory, use
+the saved `supplemental-receipt.json` with the same release and park profile.
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_retention.py \
+  --restore-receipt "$SUPPLEMENTAL_RECEIPT" --scratch "$EMPTY_RESTORE_DIR" \
+  --rig-lease-owner "$LEASE_OWNER" --max-seconds 1800
+```
+
 ### Direct Drive-to-Modal staging
 
 After the existing `assemble`/`compact` workflow validates a timed IDM bundle,
