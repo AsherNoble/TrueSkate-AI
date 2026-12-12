@@ -39,13 +39,13 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran** recomputed the training spans for the 17 closed V4a and V4b recordings using the original labels and timestamps. Compared the resulting file sizes with both verified Drive indexes.
 - **Result** all 1,026 clips matched. Reserving one compact copy with 16 MiB overhead per recording used 8.94 GiB of the space budget versus 17.61 GiB for full timelines. No change to admission or training bytes.
-- **Decision** reserve compact sizes after admission and 3 GiB per pending or new take. Retain 2 GiB of scratch space, the 50 GiB floor and per-piece checks. Require hard links at V4 closure to prevent a second full copy.
+- **Decision** reserve compact sizes after admission and 3 GiB per pending or new take. Retain 2 GiB of scratch space, the 50 GiB floor and checks on each recording. Require hard links at V4 closure to prevent a second full copy.
 
 ## 2026-12-12 — Fixed routes after the park list changed (M1-ROUND4-TEN-PARK-QUAL-20261212)
 
 - **Ran** inspected the interrupted menu cases, measured all four tabs, repeated the full list scan and tried the two revised True Skate routes with the board disarmed.
 - **Result** Double Infinity stayed in the menu on the old route. The Glass House and The Workshop reappeared above eight targets. The new taps loaded Double Infinity with the progress strip hidden and Inbound with it visible, retaining board 00.
-- **Decision** retain the failures and restart the full matrix on separate evidence. Use fixed category swipes, keep every PLAY tap at or above y=636 and require the usual independent timing checks before collection.
+- **Decision** retain the failures and restart the full matrix on separate evidence. Scroll a fixed number of times within each category, keep every PLAY tap at or above y=636 and require the usual independent timing checks before collection.
 
 ## 2026-12-12 — V4 sampler coverage on V3 training timestamps (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
 
