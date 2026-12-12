@@ -831,6 +831,15 @@ immutable. Take the next quota from actual admitted clip counts.
 Check the collector postflight's `progress.stop` before automatically handing the
 rig to the next collector. A hardware or smoke cap requires the operator's decision.
 
+The default two-take wrapper drains the last saved movie separately on a fresh
+tunnel. For a bounded overlap trial, `next_batch_movie` in
+`finalize_saved_batch.py` checks the exited supervisor, exact saved bytes, raw
+evidence, reservation, worker, remaining time and disk budget. A returned ID may
+go only to the immediately following ordinary two-thread native worker. Verify
+its finalization after that batch. If no next batch starts, call `finish_saved`
+for the named pending work. A failed check blocks dispatch. All checks for
+native decode, exact cleanup, timing, quota and training admission still apply.
+
 ### Review the archived V4 training clips
 
 After the last handback, use the local collector results, storage releases, compact

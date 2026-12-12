@@ -1,5 +1,7 @@
 """Finalize stopped native exports after their capture tunnel has closed."""
 import argparse
+import fcntl
+import math
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +11,74 @@ from deferred_label_worker import MAX_BACKLOG, PENDING, manifest_rows
 from finalize_deferred_native import DEVICE_ID_FILE, finalize, verify_deferred_finalization
 from fixed_scene_selector import LEASE
 from xr2_timed_paths.run_comparison import connection
+
+
+def next_batch_movie(capture, manifest, control, owner, *, remaining_seconds, room):
+    """Identify one verified saved movie for the next normal native worker.
+
+    This is an optional scheduling check between two double-take tunnels. It
+    never starts a recorder, cleans an attachment, admits a clip, or changes a
+    ledger. None means use finish_saved before starting another batch. If the
+    next batch is cancelled, the caller must also drain the saved movie.
+    """
+    from run_timed_pico_capture_ahead import (
+        HANDOFF, attached_label_worker, native_transferred, rows_for, snapshot,
+    )
+
+    capture, manifest, control = map(Path, (capture, manifest, control))
+    if LEASE.read_text().strip() != owner:
+        raise ValueError("lost collector lease before native handoff")
+    if ((capture / "PAUSE").exists() or room < 2
+            or not math.isfinite(remaining_seconds) or remaining_seconds < 1800):
+        return None
+    report = load(control / "supervisor.json")
+    config = report["config"]
+    identity = file_hash(manifest)
+    if config["manifest_sha256"] != identity:
+        raise ValueError("capture manifest changed before handoff")
+    if (report.get("status") != "stopped" or report.get("reason") != HANDOFF
+            or report["attempts"] != 2 or config["max_new_captures"] != 2
+            or config.get("worker_threads") != 2 or config.get("proof_backlog") != MAX_BACKLOG
+            or any(config.get(k) is not True for k in
+                   ("defer_native_export", "native_handoff", "native_capacity_wait", "worker_pack"))):
+        return None
+    result = load(control.parent / "result.json")
+    if result != dict(status="stopped", reason=HANDOFF, attempts=2, returncode=0):
+        raise ValueError("physical callback did not return a clean handoff")
+    with (control / "offline-worker.lock").open("rb") as worker:
+        fcntl.flock(worker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    calls = report["invocations"]
+    if not calls or any(c["status"] != "returned" or c["returncode"] != 0 for c in calls):
+        raise ValueError("incomplete physical callback before native handoff")
+    rows = rows_for(manifest)
+    view = snapshot(manifest, capture, rows, require_pack=True, allow_deferred=True,
+                    max_pending=MAX_BACKLOG, per_cell_order=True)
+    pending = view["pending"]
+    reserved = sum(r["reserved_clips"] for r in pending)
+    target = sum(r["clips"] for r in load(manifest)["quotas"])
+    if (view["faults"] or len(pending) > 2 or len(view["native_pending"]) != 1
+            or view["clips"] + reserved >= target
+            or not any(row["id"] not in view["state"]["recordings"] for row in rows)):
+        return None
+    rid, = view["native_pending"]
+    if (calls[-1]["new_capture_ids"] != [rid] or rid not in {r["id"] for r in pending}
+            or view["state"]["recordings"].get(rid) != PENDING):
+        raise ValueError("native handoff is not the last named reservation")
+    folder = capture / rid
+    if not native_transferred(folder) or (folder / "cleanup.json").exists():
+        raise ValueError("incomplete transfer or cleanup already started")
+    raw = load(folder / "raw-acquisition.json")
+    proof = load(folder / "export.json")
+    options = load(control / "native-export-config.json")
+    if (options["rig_owner"] != owner or raw["rig_owner"] != owner
+            or raw["attachment_directory"] != options["attachment_directory"]
+            or proof["bytes"] <= 0 or file_hash(folder / "native.mp4") != proof["sha256"]):
+        raise ValueError("saved native identity, ownership or bytes changed")
+    labels = Path(config["label_worker_control"])
+    if (labels / "STOP").exists():
+        return None
+    attached_label_worker(labels, config["label_worker_token"], identity, MAX_BACKLOG)
+    return rid
 
 
 def finish_saved(capture, manifest, config_path, base_path, owner, session):
