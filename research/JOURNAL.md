@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Pack future V4 training clips from verified admission frames
+
+- **Ran** timed the usual re-cut and a copy from digest-verified admission RGB on the laptop using a temporary reconstruction of one 3-minute training take.
+- **Result** preserving 5,793 of 10,214 frames (previously 5,227) supplied all 41 re-cut episodes. The loader digest matched byte for byte. Re-cut took 2.48 s versus 75.29 s. These timings exclude original admission, final compaction and Drive transfer.
+- **Decision** reserve the required re-cut intervals during ordinary future V4 admission. At closure, use the validated source frames when coverage is complete and decode the saved movie when pixels are missing.
+
 ## 2026-12-12 — Recover a stopped V4 recording after a tunnel reset (M1-RECURSIVE-ROUND4B-20261212)
 
 - **Ran** recovered the exact stopped movie on a fresh connection. Its 10,736 frames spanned 191.83 seconds. Inspected gameplay and the ME menu, then reselected Super Crown and the same board through the fixed route.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** 10094 continuous stock without obsolete in-game sweeps, compared 13.1 s H.264/HEVC clips, and used the operator-approved 60-frame overlap stride on two HEVC recordings.
 - **Result** 10094 supported 8 disjoint windows, registered 5 within quota (72 then); HEVC 32.6 MB vs 66.0 MB, finish 20.46 vs 23.54 s, both 60 fps/1656×3584. 10000/10001 each admitted 12 (96 total), ~111 clips/h for the first sequential pair including pause/selection.
 - **Decision** preserve exact label timing and recording-level split, use new cross-cell pipeline; ~2h goal requires 252/h for remaining 504, not yet demonstrated. No training/spend. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
-
-## 2026-11-30 — Bulk speed coverage isolated and a higher receiver tier passed (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** compared 05045 (19/25 speed refusals, zero clips) and 05287 (14/24, four clips), then qualified the additional isolated 5 ms 3.5-tier moving receiver. Old per-layout caps were 2.2–2.73/s; no measured timing/position fault in refused contacts.
-- **Result** six layouts passed at ≥3.6036/s, worst direct clock 0.120 ms, max step 0.018 and receiver error 0.000554 normalized. Original firmware restored and verified. Pilot 50 + bulk 13 = 63. Pilot middle/index/spin/overlap clips 48/29/8/7; first 11 bulk 11/2/1/2.
-- **Decision** use additional receiver prospectively only; original 5 ms/2% actual admission gate and historical labels unchanged. Bulk resumed, no spend. Private rig proof `M1-RECURSIVE-PILOT-20261129/inbound-load-and-pilot-01/five-ms-speed35-physical-01/`.

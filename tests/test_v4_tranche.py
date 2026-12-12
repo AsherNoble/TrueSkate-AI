@@ -111,4 +111,6 @@ def test_first_mixed_tranche_spreads_over_all_qualified_parks(tmp_path,monkeypat
     for row in manifest["quotas"]:
         counted[row["park"]]+=row["clips"]
     assert set(r["park"] for r in manifest["recordings"])==set(parks)
-    assert max(counted.values())-min(counted.values())<=114
+    assert max(counted.values())-min(counted.values())<=146
+    assert sum(r["clips"]==146 for r in manifest["quotas"]) == 10
+    assert all(r["retain_recut_frames"] for r in manifest["recordings"])

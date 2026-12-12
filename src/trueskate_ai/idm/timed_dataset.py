@@ -454,6 +454,9 @@ def pack(sources_manifest,out,*,selected_only=False,frame_transform=LEGACY_FRAME
             if selected_only:
                 intervals=_validate_packed_intervals(
                     episode_union(row["episodes"],merge_adjacent=True) if episode_selection(row) else row["episodes"],len(times))
+                if row.get("recut_frame_intervals"):
+                    extra = _validate_packed_intervals(row["recut_frame_intervals"], len(times))
+                    intervals = episode_union([*intervals, *extra], merge_adjacent=True)
                 selected=np.zeros(len(times),dtype=bool)
                 for start,length in intervals:
                     selected[start:start+length]=True

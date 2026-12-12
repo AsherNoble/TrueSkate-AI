@@ -59,8 +59,8 @@ def allocation(histories, pools, park_inputs, teachers, limit, remote_dir):
         if not candidates:
             raise ValueError("fresh plans exhausted")
         recipe = min(candidates, key=lambda x:(totals[x], by_recipe_cell[x,cell], RECIPES.index(x)))
-        # Three rows per cell cover a typical 114-clip allocation plus an unused spare.
-        goal = min(budget,114)
+        # Two full 73-clip takes per cell, with a third fresh source in reserve.
+        goal = min(budget,146)
         for _ in range(3):
             splits = [s for s in ("train","validation","test") if available[recipe,s]]
             if not splits:
@@ -77,7 +77,7 @@ def allocation(histories, pools, park_inputs, teachers, limit, remote_dir):
                 raise ValueError("missing per-park reference or cadence evidence")
             rid = entry["id"]
             records[cell].append(dict(id=rid, plan=str(remote_dir/(rid+".json")),
-                                      park=cell[0], skateboard=cell[1], **park_inputs[cell[0]]))
+                                      park=cell[0], skateboard=cell[1], retain_recut_frames=True, **park_inputs[cell[0]]))
             reserved.add(rid)
             artifacts[rid] = plan_file
             by_split[split] += goal/3

@@ -183,6 +183,24 @@ def recut_list(folders, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_US, m
                 recordings=records)
 
 
+def _verified_admitted_frames(folder, admission, row, pts, intervals):
+    """Reuse only native indices proven present in the exact original admission."""
+    root = folder/"admitted-bundle"
+    if not (root/row["frames"]).is_file():
+        return None  # Metadata-only copies still have their source movie.
+    packed = row.get("packed_intervals", [[0, len(pts)]])
+    if not all(any(a <= start and start+n <= a+size for a, size in packed)
+               for start, n in intervals):
+        return None
+    identity, records = load_bundle(root/"bundle.json")
+    if identity != admission["bundle_digest"] or len(records) != 1:
+        raise ValueError("admitted frames do not match admission digest")
+    if (not np.array_equal(np.load(root/row["pts"], allow_pickle=False), pts)
+            or file_hash(root/row["labels"]) != admission["labels_sha256"]):
+        raise ValueError("admitted frame timestamps or labels differ from capture")
+    return records[0][1]
+
+
 def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_US, min_gap_us=MIN_SAME_TRACK_GAP_US,
                frame_transform=DIRECT_FRAME_TRANSFORM, log=print, finish=True):
     """Decode each admitted native movie and write a re-cut training bundle.
@@ -245,16 +263,23 @@ def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_
             raise ValueError("native movie differs from admission")
         frames = np.lib.format.open_memmap(target/"frames.npy", mode="w+", dtype=np.uint8, shape=(len(pts), *FRAME_SHAPE))
         times = np.empty(len(pts), dtype=float)
-        count = 0
-        for i, (t, frame) in enumerate(native_frames(video)):
-            if i >= len(pts) or t != pts[i]:
-                raise ValueError("decoded native PTS differ from native_pts.json")
-            times[i] = t
-            if wanted[i]:
-                frames[i] = transform(frame)
-            count += 1
-        if count != len(pts):
-            raise ValueError("incomplete native decode")
+        admitted_frames = _verified_admitted_frames(folder, admission, old, pts, intervals)
+        if admitted_frames is not None:
+            times[:] = pts
+            for a, length in intervals:
+                frames[a:a+length] = admitted_frames[a:a+length]
+            del admitted_frames
+        else:
+            count = 0
+            for i, (t, frame) in enumerate(native_frames(video)):
+                if i >= len(pts) or t != pts[i]:
+                    raise ValueError("decoded native PTS differ from native_pts.json")
+                times[i] = t
+                if wanted[i]:
+                    frames[i] = transform(frame)
+                count += 1
+            if count != len(pts):
+                raise ValueError("incomplete native decode")
         frames.flush(); del frames
         np.save(target/"pts.npy", times)
         (target/"labels.json").write_bytes(labels_bytes)
