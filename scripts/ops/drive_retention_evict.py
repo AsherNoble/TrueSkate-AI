@@ -23,6 +23,26 @@ def read(path):
     return retention.read(regular(path))
 
 
+def require_exclusive(current, owner):
+    now = datetime.now(timezone.utc)
+    holders = []
+    for row in current["requests"]:
+        if row.get("status") not in {"running", "granted", "booked", "scheduled", "approved"}:
+            continue
+        if row.get("until") and datetime.fromisoformat(row["until"]) <= now:
+            continue
+        holders.append(row)
+    if len(holders) != 1:
+        raise RuntimeError("missing or competing rig booking")
+    row = holders[0]
+    if (row["who"] != owner or row["status"] != "running" or row.get("exclusive") is not True
+            or not row.get("until") or datetime.fromisoformat(row["earliest"]) > now):
+        raise RuntimeError("require current exclusive storage booking")
+    active = current.get("now")
+    if isinstance(active, dict) and active.get("who") not in (None, owner):
+        raise RuntimeError("different current board owner")
+
+
 def booking_guard(owner, max_seconds, *, monitor_pressure=False):
     if not owner or not owner.strip():
         raise ValueError("require an exclusive archive lease owner")
@@ -36,23 +56,7 @@ def booking_guard(owner, max_seconds, *, monitor_pressure=False):
             raise RuntimeError("lost storage marker")
         bounded()
         current = read(board)
-        now = datetime.now(timezone.utc)
-        holders = []
-        for row in current["requests"]:
-            if row.get("status") not in {"running", "granted", "booked", "scheduled", "approved"}:
-                continue
-            if row.get("until") and datetime.fromisoformat(row["until"]) <= now:
-                continue
-            holders.append(row)
-        if len(holders) != 1:
-            raise RuntimeError("missing or competing rig booking")
-        row = holders[0]
-        if (row["who"] != owner or row["status"] != "running" or row.get("exclusive") is not True
-                or not row.get("until") or datetime.fromisoformat(row["earliest"]) > now):
-            raise RuntimeError("require current exclusive storage booking")
-        active = current.get("now")
-        if isinstance(active, dict) and active.get("who") not in (None, owner):
-            raise RuntimeError("different current board owner")
+        require_exclusive(current, owner)
 
     return check
 

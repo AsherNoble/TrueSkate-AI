@@ -4,10 +4,13 @@ The caller owns the board, marker, verified release and canonical collector
 postflight. No eviction or collection release is performed here.
 """
 import copy
+from contextlib import contextmanager, ExitStack
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import stat
@@ -25,11 +28,89 @@ if __name__ == "__main__" and sys.flags.isolated:
         sys.path.append(str(vendor))
 
 import drive_tranche_queue as queue
-from drive_retention_evict import booking_guard, regular, verified_restore
+from drive_retention_evict import booking_guard, regular, require_exclusive, verified_restore
 from trueskate_ai.data import drive_archive as archive, idm_archive as idm
 
 FLOOR = 50 * 1024**3
 RESERVE = 256 * 1024**2
+
+
+def _reviewed_booking(current, owner, pins):
+    """Only the independently reviewed deferred tmp task and free note can coexist."""
+    note = current.get("now")
+    rows = current["requests"]
+    scheduled = [r for r in rows if r.get("status") == "scheduled"]
+    if len(scheduled) != 1 or not isinstance(note, dict):
+        raise RuntimeError("expected the reviewed board entries")
+    row, = scheduled
+    if (pins != (archive.identity(row), archive.identity(note))
+            or row.get("exclusive") is not False or row.get("until") or row.get("who") == owner
+            or not row.get("need", "").startswith(f"Tidy {Path.home()}/trueskate-ai-runtime/tmp:")
+            or "Stops if the busy lock appears." not in row["need"]
+            or "anything modified in the last 48 h" not in row["need"]
+            or not note.get("until", "").startswith("free from ")
+            or "busy lock released" not in note.get("what", "")
+            or note.get("fine_alongside") != "anything booked below"
+            or any(r.get("status") == "pending" for r in rows)):
+        raise RuntimeError("conflicting or unreviewed board state")
+    # The board itself is never written. Check all other reservations normally.
+    require_exclusive({"requests": [r for r in rows if r is not row]}, owner)
+
+
+@contextmanager
+def _evidence_lease(directory, scratch, result, owner, seconds, pins):
+    """Bind a read-only V4 verification window to its own queue, marker and locks."""
+    home = Path.home()
+    runtime = home / "trueskate-ai-runtime/tmp"
+    evidence = home / "trueskate-evidence"
+    handoff_path = regular(directory / "handoff.json")
+    handoff_sig = archive.signature(handoff_path)
+    handoff = queue.read_handoff(directory)
+    match = re.fullmatch(r"round4([a-z]+)-([0-9]{8})", handoff["tranche"])
+    if not match or handoff["root"] != str(evidence) or handoff["remote_root"] != archive.DEFAULT_REMOTE:
+        raise ValueError("require dedicated V4 evidence")
+    letter, date = match.groups()
+    suffix = f"ROUND4{letter.upper()}-{date}"
+    campaign = evidence / f"M1-RECURSIVE-{suffix}"
+    proof = evidence / f"IDM-DRIVE-TRANCHE-{suffix}"
+    captures = campaign / "captures"
+    if (directory != proof / "queue" or directory.resolve(strict=True) != directory
+            or evidence / handoff["ledger"] != captures / "campaign.json"
+            or (evidence / handoff["manifest"]).parent != campaign
+            or Path(handoff["bundle"]["root"]) != campaign / f"closed-v4{letter}/bundle"
+            or RELEASE.parent != proof or RELEASE.resolve(strict=True) != RELEASE
+            or not scratch.is_relative_to(home / "trueskate-ai-releases")
+            or not regular(result).is_relative_to(home / "trueskate-ai-releases")
+            or owner != "codex drive-" + handoff["tranche"]):
+        raise ValueError("unexpected V4 verification paths or owner")
+    bounded = queue.drain_guard(owner, seconds, 1, monitor_pressure=True)
+    marker = runtime / "RIG-BUSY-curved-recording"
+    marker_sig = archive.signature(regular(marker))
+    pause = runtime / ("PAUSE-drive-round4" + letter)
+    locks = []
+
+    def check():
+        bounded()
+        if archive.signature(regular(handoff_path)) != handoff_sig:
+            raise RuntimeError("queue handoff changed")
+        if (archive.signature(regular(marker)) != marker_sig or os.path.lexists(pause)
+                or not regular(captures / "PAUSE").is_file()):
+            raise RuntimeError("verification marker or hold changed")
+        for path, stream in locks:
+            if not os.path.samestat(regular(path).stat(), os.fstat(stream.fileno())):
+                raise RuntimeError("campaign lock replaced")
+        board = regular(home / "Desktop/RIG-BOARD.json")
+        _reviewed_booking(json.loads(board.read_bytes()), owner, pins)
+
+    check()
+    with ExitStack() as stack:
+        for name in ("campaign.lock", "offline-label-worker.lock"):
+            path = regular(captures / name)
+            stream = stack.enter_context(path.open("rb"))
+            fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            locks.append((path, stream))
+        check()
+        yield check
 
 
 def _child(stage, expected_index):
@@ -90,7 +171,7 @@ def _check_source(directory, handoff, result, provenance, sample):
 
 
 def finish(directory, store, scratch, *, owner, max_seconds, result_path, result_sha256,
-           release_sha256, sample, index_sha256):
+           release_sha256, sample, index_sha256, reviewed_board=None):
     """Return a positive sample proof only after both branches have joined.
 
     Call outside queue_lock, after a defer_bundle drain has joined all workers.
@@ -100,14 +181,25 @@ def finish(directory, store, scratch, *, owner, max_seconds, result_path, result
     """
     if not owner or not owner.strip() or not 0 < max_seconds <= 1800:
         raise ValueError("require a bounded storage booking")
-    bounded = booking_guard(owner, max_seconds, monitor_pressure=True)
-    source_signature = archive.signature(regular(result_path))
     stage_parent = Path(scratch).absolute()
     info = stage_parent.lstat()
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
             or stage_parent.resolve(strict=True) != stage_parent
             or stage_parent.is_relative_to(directory.resolve())):
         raise ValueError("require private scratch outside the queue")
+    with ExitStack() as stack:
+        if reviewed_board is None:
+            bounded = booking_guard(owner, max_seconds, monitor_pressure=True)
+        else:
+            bounded = stack.enter_context(_evidence_lease(
+                directory, stage_parent, result_path, owner, max_seconds, reviewed_board))
+        return _finish(directory, store, stage_parent, bounded, result_path, result_sha256,
+                       release_sha256, sample, index_sha256)
+
+
+def _finish(directory, store, stage_parent, bounded, result_path, result_sha256,
+            release_sha256, sample, index_sha256):
+    source_signature = archive.signature(regular(result_path))
     child = None
 
     def guard():

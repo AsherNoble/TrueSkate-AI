@@ -1,6 +1,7 @@
 """Disposable copies, an in-memory Drive and a scratch-only admission process."""
 from datetime import datetime, timedelta, timezone
 import json
+import fcntl
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +15,113 @@ from trueskate_ai.data import drive_archive as archive
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import drive_tranche_queue as queue
 import drive_tranche_verify as verify
+from drive_retention_evict import booking_guard
+
+
+@pytest.fixture
+def scoped(tmp_path, monkeypatch):
+    """No real board contents, processes or evidence paths."""
+    home = tmp_path.resolve()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: b"1")
+    runtime = home / "trueskate-ai-runtime/tmp"
+    runtime.mkdir(parents=True)
+    owner = "codex drive-round4e-20261213"
+    marker = runtime / "RIG-BUSY-curved-recording"
+    marker.write_text(owner)
+    now = datetime.now(timezone.utc)
+    current = dict(who=owner, status="running", exclusive=True, earliest=now.isoformat(),
+                   until=(now + timedelta(minutes=10)).isoformat())
+    scheduled = dict(who="deferred fixture", status="scheduled", exclusive=False,
+                     need=f"Tidy {runtime}: excludes anything modified in the last 48 h. Stops if the busy lock appears.")
+    note = dict(who="earlier fixture", until="free from yesterday", what="busy lock released",
+                fine_alongside="anything booked below")
+    pins = (archive.identity(scheduled), archive.identity(note))
+    data = dict(requests=[current, scheduled], now=note)
+    board = dump(home / "Desktop/RIG-BOARD.json", data)
+    root = home / "trueskate-evidence"
+    proof = root / "IDM-DRIVE-TRANCHE-ROUND4E-20261213"
+    campaign = root / "M1-RECURSIVE-ROUND4E-20261213"
+    captures = campaign / "captures"
+    captures.mkdir(parents=True)
+    for name in ("PAUSE", "campaign.lock", "offline-label-worker.lock"):
+        (captures / name).touch()
+    directory = proof / "queue"
+    directory.mkdir(parents=True)
+    release = proof / "verifier"
+    release.mkdir()
+    monkeypatch.setattr(verify, "RELEASE", release)
+    scratch = home / "trueskate-ai-releases/verification"
+    scratch.mkdir(parents=True, mode=0o700)
+    result = dump(scratch / "result.json", {})
+    handoff = dict(root=str(root), remote_root=archive.DEFAULT_REMOTE, tranche="round4e-20261213",
+                   manifest=str(campaign.relative_to(root)/"manifest.json"),
+                   ledger=str(captures.relative_to(root)/"campaign.json"),
+                   bundle=dict(root=str(campaign/"closed-v4e/bundle")))
+    handoff_path = dump(directory / "handoff.json", handoff)
+    monkeypatch.setattr(queue, "read_handoff", lambda _: handoff)
+
+    def lease(stage=scratch):
+        return verify._evidence_lease(directory, stage, result, owner, 60, pins)
+    return SimpleNamespace(data=data, board=board, marker=marker, owner=owner, handoff=handoff,
+                           captures=captures, pins=pins, lease=lease, runtime=runtime, handoff_path=handoff_path)
+
+
+def test_reviewed_scope_only_allows_verification_and_keeps_board_unchanged(scoped):
+    initial = scoped.board.read_bytes()
+    with scoped.lease() as guard:
+        guard()
+        with pytest.raises(RuntimeError, match="competing"):
+            booking_guard(scoped.owner, 60)()
+        with (scoped.captures / "campaign.lock").open("rb") as other:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    assert scoped.board.read_bytes() == initial
+    with (scoped.captures / "campaign.lock").open("rb") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(BlockingIOError), scoped.lease():
+            pytest.fail("collector already active")
+
+
+@pytest.mark.parametrize("change", ["other", "pending", "exclusive", "active", "terms", "now",
+                                    "owner", "lost", "replaced", "pause", "campaign", "handoff"])
+def test_any_new_conflict_or_replaced_lease_stops_verification(scoped, change):
+    with scoped.lease() as guard:
+        active, old = scoped.data["requests"]
+        if change in ("other", "pending"):
+            scoped.data["requests"].append(dict(who="collector", status="pending" if change == "pending" else "running"))
+        elif change == "exclusive":
+            old["exclusive"] = True
+        elif change == "active":
+            old["status"] = "running"
+        elif change == "terms":
+            old["reply"] = "changed"
+        elif change == "now":
+            scoped.data["now"]["who"] = "new owner"
+        elif change == "owner":
+            active["status"] = "done"
+        elif change == "lost":
+            scoped.marker.write_text("another owner")
+        elif change == "replaced":
+            scoped.marker.rename(scoped.marker.with_suffix(".before"))
+            scoped.marker.write_text(scoped.owner)
+        elif change == "pause":
+            (scoped.runtime / "PAUSE-drive-round4e").touch()
+        elif change == "campaign":
+            (scoped.captures / "PAUSE").unlink()
+        elif change == "handoff":
+            dump(scoped.handoff_path, {})
+        dump(scoped.board, scoped.data)
+        with pytest.raises((RuntimeError, FileNotFoundError)):
+            guard()
+
+
+def test_reviewed_scope_refuses_runtime_scratch_or_wrong_bundle(scoped):
+    with pytest.raises(ValueError), scoped.lease(scoped.runtime):
+        pytest.fail("runtime scratch overlaps the deferred task")
+    scoped.handoff["bundle"]["root"] = str(scoped.runtime)
+    with pytest.raises(ValueError), scoped.lease():
+        pytest.fail("bundle outside closed V4")
 
 
 @pytest.fixture
