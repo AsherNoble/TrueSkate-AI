@@ -429,6 +429,70 @@ def test_failed_reuse_reset_goes_straight_to_one_alternate_park_detour(tmp_path,
     assert events.count([['press',207,50,.05]])==(1 if detour_works else 5)
 
 
+@pytest.mark.parametrize('condition',['moved','settled','overlay','overlay-before-detour',
+                                      'overlay-in-alternate','wrong-return','different-board'])
+def test_new_jersey_reuse_keeps_scene_guards_and_one_fixed_detour(tmp_path,monkeypatch,condition):
+    park='SLS 2015: New Jersey'
+    other='Skateboard GB 2024'
+    slot=1 if condition=='different-board' else 2
+    monkeypatch.setattr(capture,'PARKS',('Skatepark: Inbound',other,park))
+    reference=tmp_path/'park-reference.png'
+    reference.write_bytes(b'reference')
+    scene=dict(park=dict(park=park,reference_sha256=capture.file_hash(reference)),
+               skateboard=dict(id=slot))
+    monkeypatch.setattr(capture,'reusable_selection',lambda *a:(tmp_path,scene,{}))
+    monkeypatch.setattr(capture,'reuse_receipt',lambda *a:dict(kind=a[-1],target=park if a[-1]=='park' else slot))
+    events=[]
+    guarded=[]
+    class Selector:
+        identity='profile'
+        out=tmp_path/'scene-selection'
+        current_park=park
+        def current(self):return dict(park=self.current_park,skateboard=slot)
+        def shot(self,label):return dict(path='scene-selection/'+label+'.png')
+        def verify_game(self,kind,target):return self.shot('retained-'+kind)
+        def sleep(self,_):pass
+        def select(self,kind,target):
+            events.append((kind,target))
+            assert kind=='park'
+            self.current_park=target
+            return dict(kind=kind,target=target,gameplay=self.shot('alternate' if target==other else 'return'))
+    def guard(path,**kwargs):
+        assert kwargs==dict(allow_idle_navigation=True)
+        guarded.append(path.stem)
+        if path.stem=={'overlay':'reuse-park-start','overlay-before-detour':'before-park-detour',
+                       'overlay-in-alternate':'alternate'}.get(condition):
+            raise ValueError('menu or editor visible')
+    def scenery(path,ref,**kwargs):
+        assert ref==reference and kwargs==dict(closed_door=False,allow_idle_navigation=True)
+        if condition=='wrong-return' or (path.stem=='reuse-park-start' and condition!='settled'):
+            raise ValueError('moved camera')
+    monkeypatch.setattr(capture,'short_reset_press',lambda s:events.append('reset'))
+    monkeypatch.setattr(capture,'verify_gameplay',guard)
+    monkeypatch.setattr(capture,'verify_workshop',scenery)
+    monkeypatch.setattr(capture,'validate_scene',lambda *a,**kw:events.append('board'))
+    monkeypatch.setattr(capture,'set_session_marker',lambda a,s,r:events.append('marker') or dict(after=r))
+    args=SimpleNamespace(park=park,skateboard=slot,park_reference=reference,allow_idle_navigation=True)
+    if condition.startswith('overlay'):
+        with pytest.raises(ValueError,match='menu or editor'):
+            capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert events==([('park',other)] if condition=='overlay-in-alternate' else [])
+    elif condition=='wrong-return':
+        with pytest.raises(ValueError,match='one alternate'):
+            capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert events==[('park',other),('park',park)]+['reset']*5
+    else:
+        proof=capture.prepare_scene_selection(args,Selector(),'qualification')
+        if condition=='moved':
+            assert events==[('park',other),('park',park),'board','marker']
+            assert proof['park_detour']['target']==other and proof['park']['target']==park
+            assert {'reuse-park-start','before-park-detour','alternate','detoured-park-start','retained-park'}<=set(guarded)
+        elif condition=='settled':
+            assert events==['board'] and 'park_detour' not in proof
+        else:
+            assert events==['reset','board'] and 'park_detour' not in proof
+
+
 def test_automatic_export_never_dispatches_past_withheld_first_recording(tmp_path,monkeypatch):
     import run_timed_pico_campaign as campaign
     from xr2_timed_paths import export_game_labels

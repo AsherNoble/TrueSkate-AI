@@ -502,19 +502,24 @@ def prepare_scene_selection(args, selector, qualification_sha256):
     reuse=reusable_selection(args,selector,qualification_sha256)
     park_receipt=board_receipt=None
     fresh=False
-    reuse_reset_failed=False
+    reuse_needs_reload=False
     if reuse:
         previous,scene,proof=reuse
         same_reference=scene['park']['reference_sha256']==file_hash(args.park_reference)
         if scene['park']['park']==args.park and same_reference:
-            if checked_park('reuse-park-start') is not None:
+            # The short reset at New Jersey can put a bright floor stripe
+            # under board 2 and trigger the overlay guard. Keep the strict
+            # idle and scenery checks. If the camera moved, take the existing
+            # fixed detour from the guarded starting view before any reset.
+            direct_reload=(bool(idle) and args.park=='SLS 2015: New Jersey'
+                           and scene['skateboard']['id']==args.skateboard==2)
+            if checked_park('reuse-park-start',reset_limit=0 if direct_reload else 1) is not None:
                 park_receipt=reuse_receipt(selector,previous,proof,'park')
             else:
-                reuse_reset_failed=True
-    if park_receipt is None and reuse_reset_failed and idle:
-        # The already loaded park failed its one guarded reset. Re-selecting
-        # the same park keeps its game position, so go straight to the one
-        # alternate-park reload (same bounded resets and park reference).
+                reuse_needs_reload=True
+    if park_receipt is None and reuse_needs_reload and idle:
+        # Re-selecting the current park can keep its game position. Allow
+        # one alternate-park reload and require the same scenery reference.
         fresh=True
         park_receipt=reselect_via_alternate()
         if checked_park('detoured-park-start',reset_limit=5) is None:
