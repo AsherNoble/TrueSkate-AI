@@ -25,6 +25,7 @@ from build_recursive_pico_campaign import targets
 HERE=Path(__file__).resolve().parent
 SCHEMA='timed-pico-capture-ahead-v1'
 HANDOFF='physical attempt cap; native transfers saved; decode and exact cleanup handed to the next batch'
+CONCURRENT_FAULT='new hardware fault during concurrent offline export or dispatch'
 FINAL={'admitted','withheld independent timing evidence','no admitted episodes','incomplete smoke; quality evidence only'}
 CONTROLLED={'--manifest','--out','--receiver','--minutes','--max-captures','--pending-exports','--admission-only','--pending-worker-pack','--defer-native-export'}
 
@@ -479,7 +480,7 @@ def supervise(args):
                 new_faults=after['faults']-before['faults']
                 if new_faults:
                     if worker_busy or not independently_recovered_predispatch(root,after['state'],new_faults):
-                        return stop('new hardware fault during concurrent offline export or dispatch',blocked=True)
+                        return stop(CONCURRENT_FAULT,blocked=True)
                     if consecutive_fault_cap(root,rows,after['state']):
                         return stop('consecutive hardware fault cap',blocked=True)
                 if len(new)>1 or state['attempts']>args.max_new_captures:raise ValueError('physical attempt cap exceeded')

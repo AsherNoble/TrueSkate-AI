@@ -9,7 +9,64 @@ import sys
 from collect_timed_pico_capture import file_hash, load
 from deferred_label_worker import MAX_BACKLOG, choose_work, finish_choice, manifest_rows
 from fixed_scene_selector import LEASE
-from run_timed_pico_capture_ahead import CONTROLLED
+from run_timed_pico_capture_ahead import CONCURRENT_FAULT, CONTROLLED
+
+
+def verified_recovered_stop(manifest, capture, transaction, owner):
+    """Verify a cleanly withheld last take before settling its earlier exports offline."""
+    from recover_timed_capture_retry import failed_capture_evidence
+    from run_timed_pico_capture_ahead import consecutive_fault_cap, rows_for, snapshot
+
+    if not (capture/"PAUSE").is_file() or LEASE.read_text().strip() != owner:
+        raise ValueError("recovery requires the paused collector lease")
+    batches = sorted(transaction.glob("tunnel-batch-*"))
+    if not batches:
+        raise ValueError("no physical batch to reconcile")
+    batch = batches[-1]
+    result = load(batch/"result.json")
+    supervisor = load(batch/"capture-ahead/supervisor.json")
+    config = supervisor["config"]
+    if (result.get("returncode") != 2 or config["manifest_sha256"] != file_hash(manifest)
+            or not supervisor["invocations"]
+            or any(r.get("status") != "blocked" or r.get("reason") != CONCURRENT_FAULT for r in (result, supervisor))):
+        raise ValueError("unexpected physical stop requires inspection")
+    last = supervisor["invocations"][-1]
+    if (last["status"] != "returned" or last["returncode"] != 0 or len(last["new_capture_ids"]) != 1):
+        raise ValueError("last physical callback did not identify one recovered take")
+    rid, = last["new_capture_ids"]
+    rows = rows_for(manifest)
+    # Reject every unresolved capture and any movie still waiting for native finalization.
+    view = snapshot(manifest, capture, rows, max_pending=MAX_BACKLOG)
+    state = view["state"]
+    if consecutive_fault_cap(capture, rows, state):
+        raise ValueError("consecutive hardware fault cap requires operator review")
+    disposition = "failed capture; recovered clean; permanently withheld"
+    if (rid not in view["faults"] or state["recordings"].get(rid) != disposition
+            or any(row["id"] == rid for row in view["pending"])):
+        raise ValueError("stopped take is not permanently withheld")
+    row, = [row for row in rows if row["id"] == rid]
+    folder = capture/rid
+    proof_path = folder/"retry-recovery/proof.json"
+    proof = load(proof_path)
+    if (proof.get("status") != "clean-failed-capture"
+            or file_hash(proof_path) != state["capture_failures"][rid]["proof_sha256"]):
+        raise ValueError("missing or changed clean capture recovery proof")
+    forward = config["forward"]
+
+    def option(name):
+        if forward.count(name) != 1:
+            raise ValueError("expected one capture option " + name)
+        return forward[forward.index(name) + 1]
+
+    if option("--rig-owner") != owner or int(option("--retry-clean-faults")) != state["retry_clean_faults"]:
+        raise ValueError("capture owner or fault cap changed")
+    identity = failed_capture_evidence(
+        folder, row["park"], row["skateboard"], Path(option("--selector-profile")),
+        Path(option("--selector-qualification")), rig_owner=owner,
+        attachment_directory=option("--attachment-directory"))
+    if any(proof[key] != value for key, value in identity.items()):
+        raise ValueError("recovery proof differs from stopped recording")
+    return dict(recording=rid, reason=CONCURRENT_FAULT, disposition=disposition, proof_sha256=file_hash(proof_path))
 
 
 def settle(manifest, capture, command_file, owner, audit):

@@ -814,6 +814,13 @@ through the GUI launcher with the original command base and native export config
 connection directory, and the owned capture root and manifest. This opens a fresh tunnel,
 checks the exact stopped take and runs the standard native verification and cleanup.
 
+If a new hardware fault stopped the capture wrapper during a concurrent export,
+verify the stock restore and disarmed probe first. Under the paused lease,
+`settle_v4_tranche.verified_recovered_stop` checks both stop reports, the exact
+withheld recording, its recovery proof and the native status of earlier takes.
+On success use the normal offline settlement above. A failed check requires
+inspection. A cap still requires the operator's decision before more captures.
+
 Run `close_v4_tranche.py` through the rig GUI launcher with the manifest, capture root,
 output folder, teacher identities, owner, and verified firmware restore and clock receipts.
 Keep handoff.json and pass its manifest/ledger digests, complete admitted ID list and compact

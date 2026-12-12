@@ -165,3 +165,80 @@ def test_paused_callback_replays_interrupted_quota_count_even_after_queue_settle
     batch.settle(manifest,root,cmd,'collector',tmp_path/'audit')
     assert len(calls)==1
     assert load(tmp_path/'audit'/'ledger-after.json')['quota_progress'][0]['clips']==12
+
+
+@pytest.fixture
+def stopped_batch(tmp_path, monkeypatch):
+    import recover_timed_capture_retry as recovery
+    import settle_v4_tranche as batch
+
+    manifest, root, control, _, state = fixture(tmp_path)
+    lease = tmp_path/"lease"
+    lease.write_text("collector")
+    monkeypatch.setattr(batch, "LEASE", lease)
+    (root/"PAUSE").touch()
+    save(root/"native-pending"/"capture.json", {"status": "captured"})
+    failed = root/"unreserved"
+    (failed/"capture.json").unlink()
+    proof = failed/"retry-recovery"/"proof.json"
+    proof.parent.mkdir()
+    save(proof, dict(status="clean-failed-capture", events_sha256="events"))
+    state["retry_clean_faults"] = 3
+    state["recordings"][failed.name] = "failed capture; recovered clean; permanently withheld"
+    state["capture_failures"] = {failed.name: dict(proof_sha256=file_hash(proof))}
+    save(root/"campaign.json", state)
+    folder = control/"tunnel-batch-001"
+    (folder/"capture-ahead").mkdir(parents=True)
+    stop = dict(status="blocked", reason=batch.CONCURRENT_FAULT)
+    save(folder/"result.json", dict(stop, returncode=2))
+    config = dict(manifest_sha256=file_hash(manifest), forward=[
+        "--rig-owner", "collector", "--retry-clean-faults", "3", "--selector-profile", "profile",
+        "--selector-qualification", "qualification", "--attachment-directory", "tmp/Attachments"])
+    last = dict(status="returned", returncode=0, new_capture_ids=[failed.name])
+    save(folder/"capture-ahead"/"supervisor.json", dict(stop, config=config, invocations=[last]))
+
+    def verify(path, park, slot, profile, qualification, **kwargs):
+        assert path == failed and park == "Inbound" and slot == 0
+        assert profile == Path("profile") and qualification == Path("qualification")
+        assert kwargs == dict(rig_owner="collector", attachment_directory="tmp/Attachments")
+        return dict(events_sha256="events")
+
+    monkeypatch.setattr(recovery, "failed_capture_evidence", verify)
+    return manifest, root, control, "collector"
+
+
+def test_clean_stop_verifies_earlier_exports_without_modifying_the_campaign(stopped_batch):
+    import settle_v4_tranche as batch
+
+    _, root, _, _ = stopped_batch
+    before = (root/"campaign.json").read_bytes()
+    result = batch.verified_recovered_stop(*stopped_batch)
+    assert result["recording"] == "unreserved" and result["reason"] == batch.CONCURRENT_FAULT
+    assert (root/"PAUSE").exists() and (root/"campaign.json").read_bytes() == before
+
+
+@pytest.mark.parametrize("fault", ["other-stop", "proof", "native", "cap", "identity", "unpaused", "wrong-owner"])
+def test_reconciliation_refuses_unresolved_or_changed_stop(stopped_batch, fault):
+    import settle_v4_tranche as batch
+
+    manifest, root, control, owner = stopped_batch
+    state = load(root/"campaign.json")
+    if fault == "other-stop":
+        save(control/"tunnel-batch-001"/"result.json", dict(status="blocked", reason="recorder cap", returncode=2))
+    elif fault == "proof":
+        state["capture_failures"]["unreserved"]["proof_sha256"] = "different"
+    elif fault == "native":
+        (root/"native-pending"/"capture.json").unlink()
+    elif fault == "cap":
+        state["retry_clean_faults"] = 1
+    elif fault == "identity":
+        path = root/"unreserved"/"retry-recovery"/"proof.json"
+        save(path, dict(status="clean-failed-capture", events_sha256="different"))
+        state["capture_failures"]["unreserved"]["proof_sha256"] = file_hash(path)
+    elif fault == "unpaused":
+        (root/"PAUSE").unlink()
+    elif fault == "wrong-owner":
+        owner = "other"
+    save(root/"campaign.json", state)
+    with pytest.raises(ValueError):
+        batch.verified_recovered_stop(manifest, root, control, owner)

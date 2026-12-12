@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Close the second V4 batch (M1-RECURSIVE-ROUND4B-20261212)
+
+- **Ran** settled the final exported recording under the paused collector lease, checked all admission receipts and loaded the compact training bundle.
+- **Result** 15 recordings supplied 880 admitted clips, including 73 from 70016. All 880 survived the re-cut. Five takes failed timing checks, five were permanently withheld after capture faults and six plan rows were skipped at quota. Stock restoration passed, pending exports fell to zero and the stop field was null.
+- **Decision** give storage the settled batch. For future concurrent export stops, verify the exact recovered fault and all earlier native receipts before offline settlement. Measure two-take batches with two decode threads.
+
 ## 2026-12-12 — Pack future V4 training clips from verified admission frames
 
 - **Ran** timed the usual re-cut and a copy from digest-verified admission RGB on the laptop using a temporary reconstruction of one 3-minute training take.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** completed Inbound quotas, collected three new GB takes while native transfer/strict timing proof ran independently; audited two earlier timing failures against physical display holds.
 - **Result** 120/600 ledger clips. GB 10005 passed and packed 20 overlapping clips awaiting ledger admission. GB 10042, 10130, 10124 rejected on genuine marker/phase evidence, not a looser gate; last raw 10102 stopped safely but tunnel expired before exact cleanup.
 - **Decision** preserve the 5 ms/2% gate, separate proof backlog from on-phone attachment cap, use two-take batches and strict decode checkpoints, continue later cells after exhausting prior sources. No training/spend.
-
-## 2026-11-30 — Continuous stock, HEVC and overlapping windows passed; 96 total (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** 10094 continuous stock without obsolete in-game sweeps, compared 13.1 s H.264/HEVC clips, and used the operator-approved 60-frame overlap stride on two HEVC recordings.
-- **Result** 10094 supported 8 disjoint windows, registered 5 within quota (72 then); HEVC 32.6 MB vs 66.0 MB, finish 20.46 vs 23.54 s, both 60 fps/1656×3584. 10000/10001 each admitted 12 (96 total), ~111 clips/h for the first sequential pair including pause/selection.
-- **Decision** preserve exact label timing and recording-level split, use new cross-cell pipeline; ~2h goal requires 252/h for remaining 504, not yet demonstrated. No training/spend. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
