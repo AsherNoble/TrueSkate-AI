@@ -2,8 +2,8 @@ import copy
 import json
 from pathlib import Path
 import sys
-from types import SimpleNamespace
 
+import av
 import cv2
 import numpy as np
 import pytest
@@ -47,14 +47,11 @@ def test_real_pixels_and_interior_timing_required(tmp_path,monkeypatch):
         else:
             thumbnail=rng.integers(15,245,(32,16,3),dtype=np.uint8)
             raw.append(cv2.resize(thumbnail,(200,432),interpolation=cv2.INTER_NEAREST))
-    class Frame:
-        def __init__(self,im): self.im=im
-        def reformat(self,width,height,format,**kw):
-            im=cv2.cvtColor(self.im,cv2.COLOR_RGB2GRAY) if format=='gray' else self.im
-            a=cv2.resize(im,(width,height),interpolation=cv2.INTER_AREA)
-            return SimpleNamespace(to_ndarray=lambda:a)
-    monkeypatch.setitem(sys.modules,'trueskate_ai.collection.native_video',SimpleNamespace(
-        native_frames=lambda _:((t,Frame(img)) for t,img in zip(pts,raw))))
+    # Substitute the decoded source alone. Exercise the production marker and
+    # screenshot conversions on actual RGB frames with the original clock.
+    from trueskate_ai.collection import native_video
+    monkeypatch.setattr(native_video,'native_frames',
+        lambda _:((t,av.VideoFrame.from_ndarray(img,format='rgb24')) for t,img in zip(pts,raw)))
     def save(name,data): (tmp_path/name).write_text(json.dumps(data))
     manifest=dict(recording_uuid='same',run='r')
     save('recording.json',{'uuid':'same'})
