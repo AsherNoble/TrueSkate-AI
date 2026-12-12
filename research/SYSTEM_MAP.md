@@ -4,7 +4,7 @@ Updated 2026-12-12. The goal set for November 20 was a learned trick on a real p
 
 Names: the **IDM** (inverse dynamics model, formerly Model 1) labels expert play offline from frames before and after each gesture. The **policy** (formerly Model 2) is trained on those labels and plays live from past frames. Older records and experiment IDs (`M1-…`) keep the old names.
 
-V4 collection targets 17,361 new admitted clips across random, V2- and V3-derived recipes. The historical Drive offload passed verification and released the rig on December 12. Each closed tranche supplies its recordings and compact training bundle to storage before eviction. For future V4 tranches the collector also keeps the RGB frames that the training re-cut needs. On one training recording, reusing those verified pixels reduced the laptop re-cut from 75.3 to 2.5 seconds with identical trainer input. Rig cycle savings are still to be measured.
+V4 collection targets 17,361 new admitted clips across random, V2- and V3-derived recipes. The historical Drive offload passed verification and released the rig on December 12. Each closed tranche supplies its recordings and compact training bundle to storage before eviction. From V4c the collector also keeps the RGB frames needed to re-cut the training clips. On two training recordings, reusing those verified pixels reduced each laptop re-cut from about 75 seconds to under three with identical trainer input. Rig cycle savings are still to be measured.
 V3 labeled the 11.48 hours of human footage. Its moving paths can have bends too close together for the Pico. The replay builder checks complete excerpts at the 5 ms report rate and places executable ones in the collection plan.
 
 ## Where we are

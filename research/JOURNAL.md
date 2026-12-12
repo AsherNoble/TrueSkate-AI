@@ -19,8 +19,8 @@ them. Link a record only when one exists. Current state lives in
 
 ## 2026-12-12 — Pack future V4 training clips from verified admission frames
 
-- **Ran** timed the usual re-cut and a copy from digest-verified admission RGB on the laptop using a temporary reconstruction of one 3-minute training take.
-- **Result** preserving 5,793 of 10,214 frames (previously 5,227) supplied all 41 re-cut episodes. The loader digest matched byte for byte. Re-cut took 2.48 s versus 75.29 s. These timings exclude original admission, final compaction and Drive transfer.
+- **Ran** compared the usual native re-cut with copying verified RGB on two 3-minute training takes. Checked the collector, storage index and V4 loader on ten synthetic parks.
+- **Result** both methods produced identical loader digests for 41 and 73 clips. The 73-clip compact frames, timestamps and labels also matched the original V3 training files. Laptop re-cuts took 2.48 and 2.73 s versus 75.29 and 75.50 s, excluding admission, compaction and transfer. The ten-park loader check passed.
 - **Decision** reserve the required re-cut intervals during ordinary future V4 admission. At closure, use the validated source frames when coverage is complete and decode the saved movie when pixels are missing.
 
 ## 2026-12-12 — Recover a stopped V4 recording after a tunnel reset (M1-RECURSIVE-ROUND4B-20261212)
