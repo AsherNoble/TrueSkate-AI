@@ -152,7 +152,7 @@ def require_space(target, payload_bytes):
         raise ValueError("insufficient scratch space for exact restore and reserve")
 
 
-def restore_proof(store, remote, expected_index, target):
+def restore_proof(store, remote, expected_index, target, *, staged=None):
     """Restore to a new empty directory using the independent supplemental receipt."""
     if target.is_symlink() or any(target.iterdir()):
         raise ValueError("retention restore requires empty scratch")
@@ -161,17 +161,22 @@ def restore_proof(store, remote, expected_index, target):
     if index["kind"] != "idm-retention" or archive.identity(index) != expected_index:
         raise ValueError("supplemental index differs from retention receipt")
     meta = index["metadata"]
-    require_space(target, sum(row["bytes"] for row in index["files"]) + meta["compact_bytes"])
+    require_space(target, sum(row["bytes"] for row in index["files"]) +
+                  (meta["compact_bytes"] if staged is None else 0))
     supplemental = archive.restore(store, remote, target, expected_index=expected_index)
     result = dict(supplemental=supplemental)
     if meta["links"]:
         closed = target / archive.relative(meta["closed"])
-        bundle = closed / "bundle"
-        result["compact"] = archive.restore(store, meta["bundle_archive"], bundle,
-                                             expected_index=meta["bundle_index_sha256"])
+        if staged is None:
+            bundle = closed / "bundle"
+            result["compact"] = archive.restore(store, meta["bundle_archive"], bundle,
+                                                 expected_index=meta["bundle_index_sha256"])
+        else:
+            bundle, result["compact"] = staged.verify_downloads(store, meta)
         for link in meta["links"]:
             store.guard()
-            source = archive.member(target, link["source"])
+            name = Path(archive.relative(link["source"])).relative_to(Path(meta["closed"]) / "bundle")
+            source = archive.member(bundle, name.as_posix())
             alias = archive.member(target, link["alias"], missing=True)
             if (not source.is_relative_to(bundle) or not alias.is_relative_to(closed / "pieces")
                     or archive.digest(source) != link["sha256"]):
@@ -189,7 +194,7 @@ def restore_proof(store, remote, expected_index, target):
     return result
 
 
-def prove(directory, review_path, scratch, store):
+def prove(directory, review_path, scratch, store, *, staged=None):
     store.guard()
     handoff = queue.read_handoff(directory)
     review = read(review_path)
@@ -229,7 +234,12 @@ def prove(directory, review_path, scratch, store):
                     bundle_archive=receipt["archive"], bundle_digest=handoff["bundle"]["digest"],
                     bundle_index_sha256=receipt["index_sha256"])
     index, snapshot = archive.build_index(root, extras, "idm-retention", metadata)
-    require_space(scratch, sum(row["bytes"] for row in index["files"]) + metadata["compact_bytes"])
+    if staged is not None:
+        if not compact or withheld:
+            raise ValueError("staged proof requires a compact-only review")
+        staged.check(metadata)
+    require_space(scratch, sum(row["bytes"] for row in index["files"]) +
+                  (metadata["compact_bytes"] if staged is None else 0))
     remote = archive.remote_path(handoff["remote_root"], "retention", handoff["tranche"], review_sha)
     folder = directory / "retention" / review_sha
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -238,7 +248,7 @@ def prove(directory, review_path, scratch, store):
     published = archive.publish(store, remote, root, index, snapshot, recheck=check_sources)
     queue.write_new(folder / "supplemental-receipt.json", archive.canonical(published))
     with tempfile.TemporaryDirectory(dir=scratch, prefix="retention-restore-") as temp:
-        restored = restore_proof(store, remote, published["index_sha256"], Path(temp))
+        restored = restore_proof(store, remote, published["index_sha256"], Path(temp), staged=staged)
     allocation = []
     for names in candidates:
         info = archive.member(root, names[0]).stat()

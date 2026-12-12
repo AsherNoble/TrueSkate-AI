@@ -57,9 +57,10 @@ def booking_guard(owner, max_seconds):
     return check
 
 
-def verified_restore(index, restored):
-    size = sum(row["bytes"] for row in index["files"])
-    count = len(index["files"])
+def verified_restore(index, restored, *, selected=None):
+    rows = index["files"] if selected is None else selected
+    size = sum(row["bytes"] for row in rows)
+    count = len(rows)
     if (restored.get("verified") is not True or restored["index_sha256"] != archive.identity(index)
             or restored["files"] != count or restored["downloaded_files"] != count
             or restored["bytes"] != size or restored["downloaded_bytes"] != size):
