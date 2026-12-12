@@ -51,6 +51,55 @@ def test_recipe_identity_and_source_exclusion():
     assert list(sub["gesture_files"])==["b"]
 
 
+@pytest.mark.parametrize("extra,room", [(-1,0), (0,1), (3*1024**3-1,1), (3*1024**3,2), (20*1024**3,2)])
+def test_space_keeps_floor_scratch_pending_and_new_takes(tmp_path, monkeypatch, extra, room):
+    from types import SimpleNamespace
+    import v4_capture_space as disk
+    # No trustworthy PTS or frame count exists for the pending export.
+    ledger = dict(recordings={"held":"withheld", "open":"pending"}, pending_exports=[{"id":"open"}])
+    (tmp_path / "campaign.json").write_text(json.dumps(ledger))
+    free = (50+2+3+3) * 1024**3 + extra
+    monkeypatch.setattr(disk.shutil, "disk_usage", lambda *_: SimpleNamespace(free=free))
+    assert disk.batch_room(tmp_path) == room
+
+
+def test_admitted_space_uses_real_recut_and_rechecks_changed_bytes(tmp_path):
+    import numpy as np
+    import v4_capture_space as disk
+    from trueskate_ai.idm.timed_contacts import SCHEMA
+    from trueskate_ai.idm.timed_dataset import OVERLAP_PROFILE, select_overlapping_episodes
+    from trueskate_ai.idm.timed_recut import recut_episodes
+
+    name = "three-minutes"
+    folder = tmp_path/name
+    (folder/"admitted-bundle").mkdir(parents=True)
+    (tmp_path/"campaign.json").write_text(json.dumps(dict(recordings={name:"admitted"})))
+    t = np.arange(3000)/60
+    lab = dict(schema=SCHEMA, timebase="native-video-us",
+               source=dict(kind="pico-usb-completion", admission="passed", video_sha256="1"*64,
+                           receipts_sha256="2"*64, clock_evidence_sha256="3"*64),
+               tracks_known=[True]*3, roles_known=[True]*2, valid_intervals_us=[[0,50_000_000]],
+               contacts=[dict(track=0, down_us=a, up_us=a+85_000, samples=[[a,.3,.4]], lift_xy=[.3,.4])
+                         for a in range(1_000_000,49_000_000,1_500_000)])
+    data = json.dumps(lab).encode()
+    profile = dict(profile=OVERLAP_PROFILE,stride_frames=60)
+    old = select_overlapping_episodes(t,lab,profile,20)
+    recut, _, _ = recut_episodes(t,lab,old,profile)
+    unique = {i for a,n in recut for i in range(a,a+n)}
+    assert 0 < len(unique) < sum(n for _,n in recut) and len(unique) < len(t)
+    row = dict(id=name, episodes=old, episode_selection=profile)
+    (folder/"native_pts.json").write_text(json.dumps(t.tolist()))
+    (folder/"labels.json").write_bytes(data)
+    (folder/"admission.json").write_text(json.dumps(dict(row,status="admitted",labels_sha256=hashlib.sha256(data).hexdigest())))
+    (folder/"admitted-bundle"/"bundle.json").write_text(json.dumps(dict(recordings=[row])))
+    expected = len(unique)*(128*288*3+8) + len(data) + 16*1024**2
+    assert disk.reservation(tmp_path) == expected
+    assert disk.reservation(tmp_path) == expected
+    (folder/"labels.json").write_bytes(data+b" ")
+    with pytest.raises(ValueError,match="disagrees with admission"):
+        disk.reservation(tmp_path)
+
+
 def test_close_refuses_unsettled_exports_before_pack(tmp_path,monkeypatch):
     import fcntl
     import close_v4_tranche as close

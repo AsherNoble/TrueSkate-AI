@@ -2,7 +2,6 @@
 import argparse
 import fcntl
 import json
-import math
 import os
 from pathlib import Path
 import shutil
@@ -12,8 +11,9 @@ from build_v4_tranche import recipe_of
 from collect_timed_pico_capture import file_hash, load
 from fixed_scene_selector import LEASE
 from supervise_recursive_bulk import campaign_progress, restore_verified
+from v4_capture_space import FLOOR, FRAME_BYTES, SIDECARS
 from trueskate_ai.collection.skateboards import quotas
-from trueskate_ai.idm.timed_dataset import FRAME_SHAPE, combine_bundles, compact_bundle, load_bundle
+from trueskate_ai.idm.timed_dataset import combine_bundles, compact_bundle, load_bundle
 from trueskate_ai.idm.timed_recut import pack_recut, recut_list
 
 
@@ -69,8 +69,8 @@ def _close(manifest, capture, out, teachers, restore, clock, owner):
         if not piece.exists():
             # Bound both copies even on a filesystem that allocates the full native timeline.
             frame_count = len(load(folder/"native_pts.json"))
-            pack_bytes = 2 * (frame_count * (math.prod(FRAME_SHAPE) + 8) + (folder/"labels.json").stat().st_size)
-            if shutil.disk_usage(out).free < 50 * 1024**3 + pack_bytes + 16 * 1024**2:
+            pack_bytes = 2 * (frame_count * FRAME_BYTES + (folder/"labels.json").stat().st_size)
+            if shutil.disk_usage(out).free < FLOOR + pack_bytes + SIDECARS:
                 raise ValueError("recut and compact would cross the 50 GiB free-space floor")
             piece.parent.mkdir(exist_ok=True)
             with tempfile.TemporaryDirectory(dir=out) as temp:
@@ -86,7 +86,9 @@ def _close(manifest, capture, out, teachers, restore, clock, owner):
         raise ValueError("admitted counts differ or no trainable clips survive")
     target=out/"bundle"
     if not target.exists():
-        combine_bundles(pieces,target)
+        if shutil.disk_usage(out).free < FLOOR + SIDECARS:
+            raise ValueError("bundle index would cross the 50 GiB free-space floor")
+        combine_bundles(pieces,target, require_hardlinks=True)
     digest,records=load_bundle(target/"bundle.json")
     expected = {r["id"]:r for r in admitted if r["trainable_clips"]}
     if len(records)!=len(expected) or any(len(row["episodes"])!=expected[row["id"]]["trainable_clips"]

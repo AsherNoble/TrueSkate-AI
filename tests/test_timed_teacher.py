@@ -305,6 +305,28 @@ def synthetic_recursive_bundle(tmp_path):
     return manifest
 
 
+def test_collection_combine_requires_links_without_changing_other_callers(synthetic_recursive_bundle, monkeypatch):
+    import os
+    from trueskate_ai.idm.timed_dataset import combine_bundles
+    src = synthetic_recursive_bundle
+    root = src.parent
+    linked = root / "linked"
+    combine_bundles([src], linked, require_hardlinks=True)
+    for row in json.loads(src.read_bytes())["recordings"]:
+        for key in ("frames", "labels", "pts"):
+            assert (root / row[key]).samefile(linked / row[key])
+
+    def no_space(*_):
+        raise OSError("hard links unavailable")
+
+    monkeypatch.setattr(os, "link", no_space)
+    with pytest.raises(OSError, match="hard links unavailable"):
+        combine_bundles([src], root / "failed", require_hardlinks=True)
+    assert not (root / "failed").exists()
+    copied = combine_bundles([src], root / "copied")
+    assert copied["bundle"] == load_bundle(linked / "bundle.json")[0]
+
+
 def test_recut_reuses_only_complete_digest_bound_rgb(synthetic_recursive_bundle):
     import shutil
     from trueskate_ai.idm.timed_recut import _verified_admitted_frames
