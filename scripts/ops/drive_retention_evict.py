@@ -131,6 +131,11 @@ def verified_plan(directory, review, proof_sha):
     for rid in withheld:
         name = f"{Path(handoff['ledger']).parent}/{rid}/native.mp4"
         row, = archive.members(supplemental, [name])
+        reviewed = review.get("withheld_evidence", {}).get(rid, {}).get("files", {})
+        if (reviewed.get(name) != row["sha256"]
+                or any(item["sha256"] != reviewed[item["path"]]
+                       for item in archive.members(supplemental, list(reviewed)))):
+            raise ValueError("withheld evidence differs from independent review")
         groups.append(dict(id=rid, paths=[name], sha256=row["sha256"], bytes=row["bytes"]))
     for group, recorded in zip(groups, proof["candidate_groups"], strict=True):
         if group["paths"] != recorded["paths"] or len(group["paths"]) != recorded["links"]:

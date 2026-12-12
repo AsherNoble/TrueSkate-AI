@@ -14,6 +14,8 @@ from trueskate_ai.idm.timed_dataset import combine_bundles, compact_bundle, load
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import drive_retention as retention
 import drive_tranche_queue as queue
+from drive_withheld_review import inspect_movie
+from trueskate_ai.collection import pico_training_schedule as schedule
 
 
 @pytest.fixture
@@ -36,13 +38,24 @@ def closed(recording, tmp_path):
         movie = take / "native.mp4"
         movie.write_bytes(b"synthetic withheld pixels " + rid.encode())
         dump(take / "export.json", dict(bytes=movie.stat().st_size, sha256=archive.digest(movie), uuid=rid))
-        dump(take / "native-clock.json", dict(pts=[1, 2]))
-        dump(take / "native_pts.json", [0.1, 0.2])
+        ticks = list(range(5701 if rid == "late" else 61))
+        dump(take / "native-clock.json", dict(pts=ticks, time_base="1/60", width=200, height=432))
+        dump(take / "native_pts.json", [t/60 for t in ticks])
+        dump(take / "recording.json", dict(uuid=rid))
+        dump(take / "cleanup.json", dict(remaining_uuids=[]))
+        dump(take / "plan.json", dict(schema=schedule.SCHEMA, timing_profile="continuous-95s-stock-v1",
+                                      duration_ms=95000))
         if disposition == retention.TIMING:
-            dump(take / "clock-evidence.json", dict(status="withheld", video_sha256=archive.digest(movie)))
+            dump(take / "capture.json", dict(status="captured"))
+            receipts = dump(take / "receipts.json", dict(fixture=True))
+            dump(take / "clock-evidence.json", dict(status="withheld", video_sha256=archive.digest(movie),
+                 reason="synthetic timing rejection", receipts_sha256=archive.digest(receipts)))
         else:
+            events = dump(take / "events.jsonl", dict(event="stopped"))
+            scene = dump(take / "scene.json", dict(fixture=True))
             proof = dump(take / "retry-recovery/proof.json",
-                         dict(status="clean-failed-capture", recording_uuid=rid))
+                         dict(status="clean-failed-capture", recording_uuid=rid,
+                              events_sha256=archive.digest(events), scene_sha256=archive.digest(scene)))
             state["capture_failures"] = {rid: dict(status="permanently withheld", proof_sha256=archive.digest(proof))}
     # Exercise the V4 catalogue sidecar and load_bundle's real skateboard provenance.
     admitted = captures / "take/admitted-bundle"
@@ -85,7 +98,8 @@ def closed(recording, tmp_path):
     review = dump(tmp_path / "review.json", dict(
         pins, tranche=handoff["tranche"], bundle_index_sha256=archive.digest(directory / "training-bundle.index"),
         dependencies_cleared=True, inactive_compact_ids=["take"], inactive_withheld_ids=["late", "fault"],
-        protected_ids=[]))
+        protected_ids=[], withheld_evidence={
+            rid: inspect_movie(root, captures.relative_to(root), state, rid) for rid in ("late", "fault")}))
     return directory, review, tmp_path, store
 
 

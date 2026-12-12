@@ -215,7 +215,12 @@ def prove(directory, review_path, scratch, store, *, staged=None):
     links, pieces, candidates = map_pieces(closed, compact, bundle_index, remember)
     extras.extend(pieces)
     for rid in withheld:
-        extras.extend(withheld_members(root, capture, state, rid, remember))
+        from drive_withheld_review import inspect_movie
+
+        observed = inspect_movie(root, capture, state, rid, remember=remember)
+        if review.get("withheld_evidence", {}).get(rid) != observed:
+            raise ValueError("withheld evidence missing or changed since independent review")
+        extras.extend(observed["files"])
         candidates.append([f"{capture}/{rid}/native.mp4"])
 
     def check_sources():
