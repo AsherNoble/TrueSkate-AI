@@ -13,18 +13,22 @@ from fixed_scene_selector import LEASE
 from xr2_timed_paths.run_comparison import connection
 
 
-def next_batch_movie(capture, manifest, control, owner, *, remaining_seconds, room):
+def next_batch_movie(capture, manifest, control, owner, *, remaining_seconds, room, first_single=False):
     """Identify one verified saved movie for the next normal native worker.
 
-    This is an optional scheduling check between two double-take tunnels. It
-    never starts a recorder, cleans an attachment, admits a clip, or changes a
-    ledger. None means use finish_saved before starting another batch. If the
-    next batch is cancelled, the caller must also drain the saved movie.
+    By default both tunnels take two recordings. A caller can instead request
+    one handoff after the first single recording of a fresh tranche, with no
+    other work pending and no park or board change. The transfer must already
+    be complete. None means drain the saved movie before another batch. The
+    caller also drains it if the next batch is cancelled.
     """
     from run_timed_pico_capture_ahead import (
         HANDOFF, attached_label_worker, native_transferred, rows_for, snapshot,
     )
 
+    if type(first_single) is not bool:
+        raise ValueError("choose a supported native handoff mode")
+    attempts = 1 if first_single else 2
     capture, manifest, control = map(Path, (capture, manifest, control))
     if LEASE.read_text().strip() != owner:
         raise ValueError("lost collector lease before native handoff")
@@ -37,13 +41,13 @@ def next_batch_movie(capture, manifest, control, owner, *, remaining_seconds, ro
     if config["manifest_sha256"] != identity:
         raise ValueError("capture manifest changed before handoff")
     if (report.get("status") != "stopped" or report.get("reason") != HANDOFF
-            or report["attempts"] != 2 or config["max_new_captures"] != 2
+            or report["attempts"] != attempts or config["max_new_captures"] != attempts
             or config.get("worker_threads") != 2 or config.get("proof_backlog") != MAX_BACKLOG
             or any(config.get(k) is not True for k in
                    ("defer_native_export", "native_handoff", "native_capacity_wait", "worker_pack"))):
         return None
     result = load(control.parent / "result.json")
-    if result != dict(status="stopped", reason=HANDOFF, attempts=2, returncode=0):
+    if result != dict(status="stopped", reason=HANDOFF, attempts=attempts, returncode=0):
         raise ValueError("physical callback did not return a clean handoff")
     with (control / "offline-worker.lock").open("rb") as worker:
         fcntl.flock(worker, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -77,7 +81,30 @@ def next_batch_movie(capture, manifest, control, owner, *, remaining_seconds, ro
     labels = Path(config["label_worker_control"])
     if (labels / "STOP").exists():
         return None
-    attached_label_worker(labels, config["label_worker_token"], identity, MAX_BACKLOG)
+    label_status = attached_label_worker(labels, config["label_worker_token"], identity, MAX_BACKLOG)
+    if first_single:
+        # This can happen at most once. A resumed or partially settled tranche
+        # with earlier captures, even clean ones, must drain in the usual way.
+        if (type(report["attempts"]) is not int or type(config["max_new_captures"]) is not int
+                or len(calls) != 1 or len(rows) < 2 or rows[0]["id"] != rid or view["folders"] != {rid}
+                or view["state"]["recordings"] != {rid: PENDING} or len(pending) != 1
+                or view["state"].get("physical_epoch") or view["state"].get("preflight_retry_recoveries")
+                or label_status.get("active_id") or label_status.get("active_action")
+                or label_status.get("processed") != {} or raw.get("previous_raw") is not None
+                or raw.get("stopped_attachments") != [raw["recording_uuid"]]):
+            return None
+        if any(p.parent != folder for name in ("start-intent.json", "recording.json", "raw-acquisition.json",
+                                                "capture.json", "admission.json")
+               for p in capture.glob("*/" + name)):
+            return None
+        quotas = load(manifest)["quotas"]
+        if (not quotas or any(rows[0][k] != rows[1][k] or rows[0][k] != quotas[0][k]
+                              for k in ("park", "skateboard"))
+                or quotas[0]["clips"] < 2 * reserved or (capture / "PAUSE").exists()
+                or (capture / "STOP").exists() or (labels / "STOP").exists()):
+            return None
+        if file_hash(manifest) != identity or LEASE.read_text().strip() != owner:
+            raise ValueError("manifest or collector lease changed during handoff")
     return rid
 
 

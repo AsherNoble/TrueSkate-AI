@@ -179,3 +179,101 @@ def test_live_native_worker_excludes_handoff(pair):
         fcntl.flock(worker, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with pytest.raises(BlockingIOError):
             batch.next_batch_movie(**pair)
+
+
+@pytest.fixture
+def first_single(pair):
+    """One saved, stopped native movie. No older proof or native work."""
+    control, capture, manifest = (pair[k] for k in ("control", "capture", "manifest"))
+    first, second = load(manifest)["recordings"][1:]
+    (capture / "earlier").rename(capture.parent / "unused-fixture")
+    save(manifest, dict(recordings=[first, second], quotas=[dict(park="park", skateboard=0, clips=146)]))
+    identity = file_hash(manifest)
+    save(capture / "campaign.json", dict(manifest_sha256=identity, recordings={"last": batch.PENDING},
+                                         pending_exports=[dict(first, reserved_clips=73)]))
+    raw = capture / "last/raw-acquisition.json"
+    save(raw, dict(load(raw), stopped_attachments=["saved"]))
+    report = load(control / "supervisor.json")
+    report["config"].update(max_new_captures=1, manifest_sha256=identity)
+    report.update(attempts=1, invocations=report["invocations"][1:])
+    save(control / "supervisor.json", report)
+    result = control.parent / "result.json"
+    save(result, dict(load(result), attempts=1))
+    labels = Path(report["config"]["label_worker_control"]) / "worker-status.json"
+    save(labels, dict(load(labels), manifest_sha256=identity, processed={}))
+    return pair
+
+
+def test_single_movie_requires_explicit_mode_and_intact_bytes(first_single):
+    capture = first_single["capture"]
+    before = (capture / "campaign.json").read_bytes()
+    assert batch.next_batch_movie(**first_single) is None
+    with pytest.raises(ValueError, match="mode"):
+        batch.next_batch_movie(**first_single, first_single=1)
+    assert batch.next_batch_movie(**first_single, first_single=True) == "last"
+    assert (capture / "campaign.json").read_bytes() == before
+    assert not (capture / "last/cleanup-intent.json").exists()
+    (capture / "last/native.mp4").write_bytes(b"other")
+    with pytest.raises(ValueError, match="identity"):
+        batch.next_batch_movie(**first_single, first_single=True)
+
+
+@pytest.mark.parametrize("reason", ["park", "board", "quota", "label", "history", "earlier", "raw",
+                                    "extra", "repeated", "pause", "threads", "space", "time", "newer", "retry",
+                                    "unknown", "epoch", "stop", "bool"])
+def test_ineligible_single_must_drain(first_single, reason):
+    control, capture, manifest = (first_single[k] for k in ("control", "capture", "manifest"))
+    spec = load(manifest)
+    report = load(control / "supervisor.json")
+    ledger = load(capture / "campaign.json")
+    labels = Path(report["config"]["label_worker_control"]) / "worker-status.json"
+    status = load(labels)
+    raw = capture / "last/raw-acquisition.json"
+    if reason == "park":
+        spec["recordings"][1]["park"] = "other"
+    if reason == "board":
+        spec["recordings"][1]["skateboard"] = 1
+    if reason == "quota":
+        spec["quotas"][0]["clips"] = 145
+    if reason == "label":
+        status["active_id"] = "working"
+    if reason == "history":
+        status["processed"] = {"first": "withheld"}
+    if reason == "earlier":
+        spec["recordings"].insert(0, dict(spec["recordings"][0], id="earlier"))
+        ledger["recordings"]["earlier"] = "withheld independent timing evidence"
+    if reason == "raw":
+        save(raw, dict(load(raw), previous_raw={"id": "another"}))
+    if reason == "extra":
+        save(raw, dict(load(raw), stopped_attachments=["saved", "extra"]))
+    if reason == "repeated":
+        report["invocations"] *= 2
+    if reason == "pause":
+        (capture / "PAUSE").touch()
+    if reason == "threads":
+        report["config"]["worker_threads"] = 3
+    if reason == "space":
+        first_single["room"] = 1
+    if reason == "time":
+        first_single["remaining_seconds"] = 1799
+    if reason == "newer":
+        (capture / "next").mkdir()
+        save(capture / "next/capture.json", dict(status="captured"))
+    if reason == "unknown":
+        (capture / "untracked").mkdir()
+        save(capture / "untracked/start-intent.json", {})
+    if reason == "stop":
+        (capture / "STOP").touch()
+    if reason == "epoch":
+        ledger["physical_epoch"] = {"number": 2}
+    if reason == "retry":
+        ledger["preflight_retry_recoveries"] = [{"id": "last"}]
+    if reason == "bool":
+        report["config"]["max_new_captures"] = True
+    save(manifest, spec)
+    identity = file_hash(manifest)
+    save(capture / "campaign.json", dict(ledger, manifest_sha256=identity))
+    report["config"]["manifest_sha256"] = identity
+    save(control / "supervisor.json", report)
+    save(labels, dict(status, manifest_sha256=identity))
+    assert batch.next_batch_movie(**first_single, first_single=True) is None
