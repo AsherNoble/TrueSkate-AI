@@ -3,8 +3,22 @@
 - **Question:** Can XR2 select the five additional parks with the existing coordinate-only navigation?
 - **Result** All 204 fixed switches passed review and each new park passed an independent timing recording.
 - **Decision** Use the qualified category routes and the existing grey checker-plate board for New Jersey.
-- **Next** Check stock recordings in Paris and New Jersey with one take per tunnel.
+- **Next** Check stock recordings in New Jersey with one take per tunnel.
 - **Link:** known gesture → labelled recording, expanding park coverage for IDM training.
+
+## December 13 stock recordings in Paris
+
+V4e admitted both V3-derived recordings on board 0, with 73 clips each.
+The live collector used BT.709 for this park under the existing 5 ms limit.
+The first opposite-anchor error was 1.12 ms. The training and validation
+recordings kept their assigned splits.
+
+A later board 1 take timed out after disarm. The exact saved recording
+exported successfully but ran 196.597 seconds for 11,055 frames. It failed
+the original duration and frame-count check. The collector verified an
+empty recorder, restored the same scene and permanently excluded that take.
+The V4e evidence is under `captures/` for 200547, 200126 and 100550, with
+the fresh scene in `heals/stopped-100550-e03/`.
 
 ## December 13 stop at Double Infinity
 
