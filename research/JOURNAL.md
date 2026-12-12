@@ -7,9 +7,9 @@ them. Link a record only when one exists. Current state lives in
 
 ## 2026-12-12 — Lost rig connection during menu qualification (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
 
-- **Ran** compared both laptop VPN paths, checked SSH for a fresh reply and tested the Mac diagnostic locally. Exercised the manual LAN helper with synthetic links.
-- **Result** both clients saw the rig offline. The cause and remote job state remain unknown. No configured home helper was reachable. No live wake was attempted.
-- **Decision** preserve the booking and the 88 reviewed transitions. Verify the job and disarm proof on return. Test [network wake](../docs/RIG_RECOVERY.md) with someone on site before relying on it.
+- **Ran** checked both VPN paths, verified SSH and uptime on return, compared wireless logs with the WDA timeout and checked the saved menu receipts against the rig.
+- **Result** Wi-Fi disconnected at 07:57:27 UTC. The Mac stayed up through 99 failed joins and rejoined at 08:57:49 UTC. The Real tab had opened before the timeout. All 93 completed transitions passed review. The interrupted Los Angeles to Berrics route passed on fresh execution after disarm and scene checks.
+- **Decision** resume only missing cases. Prioritize an independent wired route and test it on site. [Manual recovery](../docs/RIG_RECOVERY.md) worked for status. Network wake remains untested.
 
 ## 2026-12-12 — V4 disk reservations for admitted clips (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
 

@@ -11,8 +11,8 @@ booking and do not retry the job, cycle hub power, install updates or restart WD
    This uses the existing Tailscale session, takes up to about 18 seconds and
    reports only selected fields. Exit 0 requires a fresh, complete SSH reply.
    The last contact time is a network observation. It cannot date a shutdown.
-2. If there is no reply, check whether the home router is reachable through
-   its existing private management app. Check its internet connection and
+2. If there is no reply, check with the network operator. On a private home
+   router with existing management access, check its internet connection and
    current clients. A saved DHCP lease can outlive a connection. Keep the
    router running. If a helper is already set up, run the commands below.
 3. If someone is present, ask them to leave the lid open, check the charger,
@@ -35,9 +35,33 @@ booking and do not retry the job, cycle hub power, install updates or restart WD
 | LAN address conflict, ambiguous identity or unknown owner | Stop. Confirm the reservation, adapter and booking before acting. |
 | SSH verified | Check boot, login, power, job state and disarm evidence below before taking any action. |
 
-## Prepare while someone is home
+## Keep remote access independent of Wi-Fi
 
-**First choice** is the router's existing private wake feature if supported.
+On December 12 the awake Mac received a Wi-Fi disconnect, failed to rejoin
+99 times and reconnected after about an hour. The same link carried remote
+access and phone commands. A network wake cannot repair a failed Wi-Fi join.
+
+1. Confirm the site allows a wired connection and request an active port.
+   With someone there, connect a supported Ethernet adapter to the Mac
+   independently of the phone and probe hub. Preserve the current Wi-Fi
+   connection. Check the [network service order](https://support.apple.com/guide/mac-help/change-order-network-services-mac-mchlp2711/mac)
+   and record the previous settings before changing them.
+2. In an idle maintenance window, compare `route -n get default` with
+   `route -n get "$XR2_LAN_ADDRESS"` using the actual private address from
+   the current booking. Confirm the internet path uses Ethernet, and confirm
+   the actual phone route with a read-only foreground check under the lease.
+   Do not assume the wired network and phone network can reach each other.
+3. With someone present and no recording, confirm a fresh remote SSH session
+   survives loss of the wireless path. Restore Wi-Fi and recheck phone access,
+   the tunnel and the live owner. Revert the service order if routing fails.
+   Leave the recovery path marked unverified until this test passes.
+4. If only managed Wi-Fi is available, ask its operator to check the access
+   point and authentication logs for the UTC window. Do not change network
+   identities, forward ports or assume a local wake broadcast is allowed.
+
+## Prepare for actual sleep
+
+Use the router's existing private wake feature if supported and authorized.
 Use the exact adapter the Mac will use on AC. Reserve its LAN address and test
 from outside home Wi-Fi. Do not expose SSH, screen sharing, the router or a
 broadcast port on the public internet.
@@ -134,7 +158,12 @@ requires Apple silicon and macOS 26 or later. Do not count on it on Intel.
 
 ## Once reachable
 
-- Compare `boot_epoch` with the last known reading or job start. Check recent
+- Compare `boot_epoch` with the last known reading or job start. Record
+  `date -u` and `date` since rig logs and operator clocks may use different zones.
+  During an idle window, check the affected time range in Console for Wi-Fi
+  link changes, failed joins, successful authentication and DHCP binding.
+  Record only the counts and times. A disconnect code alone does not explain
+  the network operator's reason. Check recent
   sleep/wake events in `pmset -g log` and the timestamps of panic and
   WindowServer reports in DiagnosticReports. Keep logs private. Check AC power,
   the GUI user, the keep-awake assertions and the root tunnel independently.
