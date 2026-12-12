@@ -277,6 +277,54 @@ PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_retention.py \
   --rig-lease-owner "$LEASE_OWNER" --max-seconds 1800
 ```
 
+### Fit retention work into a closed V4 handoff
+
+Finish the recording and training uploads under the exclusive storage booking.
+Check the independent Drive receipts, complete the ordinary deep sample restore
+and stop the transfer workers before any approved recording cleanup. Recheck
+actual space. A retention proof needs a fresh full download of the compact
+bundle, even for one selected ID. Use one compact-only review for the whole
+cleared set. Keep the prior approval and proof requirements for every batch.
+
+When the bundle fits the time budget, the one-shot proof above is simplest.
+Otherwise use the staged command below with the **independently saved**
+training index hash. Have the storage supervisor own an empty private
+temporary directory outside both the evidence tree and the queue. Keep it
+through the bounded steps for this review. Reserve the whole bundle plus
+supplemental bytes, 256 MiB of overhead and the 50 GiB floor. Count any other
+working files separately. Splitting a download saves time on a retry but
+still needs space for the full bundle at finish.
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_retention_stage.py \
+  --queue "$PRIVATE_QUEUE_DIR" --review "$COMPACT_REVIEW_JSON" --scratch "$STAGE" \
+  --expected-bundle-index-sha256 "$BUNDLE_INDEX_SHA256" \
+  --rig-lease-owner "$LEASE_OWNER" --max-seconds "$SECONDS_LEFT" \
+  --download-bytes "$BYTE_BUDGET"
+```
+
+Each download covers whole files in index order. Save the returned
+`stage_sha256` independently. Repeat with `--previous-stage-sha256` set to
+that last digest. Check the lease, floor, available time and dependencies on
+each invocation. If a step leaves unreceipted files, stop and use clean
+scratch. Only completed steps are reusable. A stage hash cannot approve removal.
+
+Once `complete` is true, replace `--download-bytes "$BYTE_BUDGET"` with
+`--finish`, keeping the last stage hash. Finish checks every remote and local
+member, restores the supplemental archive, reconstructs exact piece links
+and runs the ordinary loader. Only the resulting `restore-proof.json` goes
+to the laptop for the separate review below. Release supervisor-owned scratch
+after proof and remeasure free space. Any unfinished stage still occupies disk.
+Use the pinned proof and exact plan to resume bounded removals without
+downloading the bundle again. Never start storage work while collection owns
+the rig. A lease deadline still ends the current window.
+
+For withheld movies, make a separate review with an empty compact list.
+Use the one-shot proof in small groups. This uploads and restores the exact
+native movie, export, clock, PTS and terminal timing or recovery evidence
+without another compact download. Only a specifically cleared native movie
+can appear in its removal plan. Keep every unresolved or protected ID on hold.
+
 ### Review inactive V4 pixels before freeing rig space
 
 Keep the independently saved laptop copy of `restore-proof.json` and compute
@@ -301,8 +349,10 @@ Inspect the exact names, hashes and group IDs in the plan. Only after approval
 of that scope and confirmation of durable Drive access, repeat the command with
 `--apply`, `--approved-plan-sha256` set to the reviewed plan hash, and
 `--durable-auth-confirmed`. The default `--limit 1` processes one frame pair
-or one withheld movie. Each removal rechecks the Drive indexes and payload
-hashes, local bytes, link count, review and lease. It keeps PTS, labels,
+or one withheld movie. Each invocation reads the full canonical Drive indexes.
+Before each removal, one fresh recursive listing per archive rechecks the
+index and every payload size and SHA-256, including missing or duplicate
+objects. Local bytes, link count, review and lease are rechecked too. Keep PTS, labels,
 manifests, proofs and all other files. Human, active and review assets must
 stay outside the cleared IDs.
 

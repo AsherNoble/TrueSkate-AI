@@ -50,6 +50,8 @@ R4b handed back 15 admitted takes and an exact 880-clip bundle for direct Modal 
 
 The [V4 recovery workflow](../docs/WORKFLOWS.md#prove-recovery-of-inactive-v4-compact-and-withheld-data) and [resumable pixel cleanup](../docs/WORKFLOWS.md#review-inactive-v4-pixels-before-freeing-rig-space) passed offline fixture tests. At a closed handoff, confirm which synthetic takes are inactive, verify a fresh full training bundle restore and round-trip the withheld movies selected for preservation. Keep sidecars and proof records. Freeing compact frame pairs and withheld movies still awaits live recovery evidence and review of the exact removal plan.
 
+For larger tranches, [split compact downloads across bounded windows](../docs/WORKFLOWS.md#fit-retention-work-into-a-closed-v4-handoff). Each verified part counts once. Keep room for the entire scratch bundle until its loader check finishes. Verify withheld movies separately to avoid repeating the compact download.
+
 For a timed clip audit on the laptop, restore the sampled recording with `--profile clip-audit` and supply the collector's matching re-cut list. The reviewer can use native video, admitted labels, PTS, plan and provenance without keeping training RGB on the rig. The basic `audit` profile lacks the reviewer's bundle metadata.
 
 **Current recursive handoff (2026-12-10):** Round 3b closed at 3,013/3,054 admitted clips (98.7%); the operator declined a top-up. The next link is IDM v3 training on admitted rounds 1–3b, with clips containing same-finger lift-to-touch gaps under 25 ms excluded.

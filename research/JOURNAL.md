@@ -7,9 +7,9 @@ them. Link a record only when one exists. Current state lives in
 
 ## 2026-12-12 — Offline V4 recovery and native clip audits (IDM-DRIVE-RETENTION-20261212)
 
-- **Ran** reconciled 17 compact pairs and 12 withheld paths, tested interrupted cleanup and full recovery on synthetic fixtures, and checked `clip-audit` on 254 saved recording indexes and a synthetic 60 Hz video in the clip reviewer.
-- **Result** the restore reproduced the loader digest, links and withheld bytes. All 254 indexes covered the native review inputs. The reviewer decoded both ends of a re-cut clip without RGB arrays. Storage passed 121 tests and the proposed R4c release passed 108.
-- **Decision** use `clip-audit` with the collector's final episode list. Require closed handoff, exclusive lease, dependency clearance, independent recovery evidence and approval of the exact cleanup plan before freeing any additional pixels.
+- **Ran** reconciled 17 compact pairs and 12 withheld paths, tested recovery across two windows and interrupted cleanup on synthetic fixtures, and checked native clip review against 254 saved recording indexes.
+- **Result** each training member downloaded once. Recovery reproduced the loader digest, links and withheld bytes. The latest collector matched all 1,026 A+B windows. Storage passed 144 tests and the R4c overlay passed 216.
+- **Decision** use one compact proof per cleared set and separate movie proofs. Keep the full restore, exclusive booking, exact plan approval and fresh cloud checks before removal. Use `clip-audit` with the collector's final episode list.
 
 ## 2026-12-12 — Verified R4b storage handback (IDM-DRIVE-TRANCHE-ROUND4B-20261212)
 
