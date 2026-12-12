@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Verified R4c storage handback (IDM-DRIVE-TRANCHE-ROUND4C-20261212)
+
+- **Ran** archived the admitted take and its compact bundle, matched all 16 Drive objects from the laptop and restored all 267 source files on the rig under the ten-park collector.
+- **Result** the original admission digest matched for all 73 validation clips. Upload and checks took 5m42s, restore and admission took 12m51s. The rig released 21m56s after the collector, with 79.76 GiB free. All four takes stayed local.
+- **Decision** keep the two timing withholds and the recovered failed take outside training. Allow for the full restore even on short handoffs and size each recording group from available scratch space.
+
 ## 2026-12-12 — Offline V4 recovery and native clip audits (IDM-DRIVE-RETENTION-20261212)
 
 - **Ran** reconciled 17 compact pairs and 12 withheld paths, tested recovery across two windows and interrupted cleanup on synthetic fixtures, and checked native clip review against 254 saved recording indexes.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** packed 165 recordings / 2391 clips (train 2017, validation 321, fresh round-2 test 53; round-1 test left out, already scored for v1) and warm-started two Modal L4 runs from v1 (epoch 155) with the contact on/off loss weighted ×3 and ×10, lr 1e-4, early stop after 20 epochs without a better validation event F1. Stopped ×3 at epoch 11 (behind at 10 of 11 epochs). About US$4.3.
 - **Result** ×10 early-stopped at epoch 55; best epoch 35 matched 112 of 186 validation contacts (event F1 0.377; v1 on the same clips 50/186, 0.227). Median onset error 11 ms (v1 15.5); spin 7/14 (v1 3/14); overlapping-finger contacts 19/40 (v1 7/40). Worse: median lift error 175 ms (v1 70), still about 2 predictions per real contact, no finger identity in overlaps. Single test score (4 recordings, 20 contacts): 7 matched, event F1 0.21.
 - **Decision** v2 (`IDM-TIMED-V2-20261209/idm-timed-v2-best.pt`) replaces v1 as the labeller for the round-3 relabel of the operator's footage; next model work targets lift timing and extra predictions. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V2-20261209/INDEX.md)
-
-## 2026-12-09 — IDM clips re-cut so none ends mid-gesture (IDM-RECUT-R2-20261209, IDM-RECUT-R1B-20261209)
-
-- **Ran** the round-2 audit (IDM-CLIP-AUDIT-R2-20261208) stopped at 11: 01/03 cut a gesture at the end (lifts 4 and 29 ms before the last frame), 05/11 opened 8–16 ms after an unlabelled contact (round 2 was admitted without the trail re-cut). Added to the re-cut: no contact active at the first frame, and every contact touching down by the last frame lifts ≥200 ms before it (spin holds included); re-ran both rounds' selectors offline.
-- **Result** round 2: 1887 → 1861 clips (120/300/600 = 878/778/205), all 112 recordings keep clips; round 1: 599 → 553 (563 with the start rule alone), 4 recordings lose all clips. 0 violations on an independent re-check; the 4 flagged spans are gone.
-- **Decision** build IDM v2 from the `episodes.json` lists (repack frames); operator re-reviews 50 random re-cut round-2 clips (IDM-CLIP-AUDIT-R2B-20261209).
