@@ -22,6 +22,53 @@ def silence(*args,**kwargs):
     pass
 
 
+@pytest.mark.parametrize('reply,reason',[
+    ({'value':{'bundleId':capture.GAME}},None),
+    ({'value':{'bundleId':'unrelated-app'}},'other-foreground'),
+    ({'value':{}},'guard-read-failed'),
+    (TimeoutError(),'guard-read-timeout'),
+    (ConnectionRefusedError(),'guard-read-failed'),
+])
+def test_motion_guard_always_uses_one_bounded_read(tmp_path,monkeypatch,reply,reason):
+    requests=[]
+    def http(url,*,timeout):
+        requests.append((url,timeout))
+        if isinstance(reply,Exception):
+            raise reply
+        return reply
+    monkeypatch.setattr(capture,'http',http)
+    check=capture.motion_guard_failure
+    pause=tmp_path/'PAUSE'
+    assert check(pause,'phone',None,None)==reason
+    assert check(pause,'phone',None,SimpleNamespace(poll=lambda:0))=='frame-witness-stopped'
+    assert check(pause,'phone',[SimpleNamespace(exitcode=1)],None)=='screenshot-worker-failed'
+    pause.touch()
+    assert check(pause,'phone',None,None)=='operator-pause'
+    assert requests==[('phone/wda/activeAppInfo',2)]
+
+
+def test_motion_guard_cancels_before_reporting_even_if_play_raises(tmp_path,monkeypatch):
+    unsafe=capture.threading.Event()
+    args=SimpleNamespace(pause_file=tmp_path/'PAUSE',out=tmp_path)
+    plan=dict(gestures=[],duration_ms=2000,board_phase_us=0)
+    port=SimpleNamespace(reset_input_buffer=silence)
+    monkeypatch.setattr(capture,'board_port',lambda a:capture.nullcontext(port))
+    monkeypatch.setattr(capture.sched.timed,'physical_step',lambda *a,**k:5000)
+    def timeout(*a,**kw):
+        raise TimeoutError('private details')
+    def play(port,**kw):
+        assert unsafe.wait(3)
+        assert not (tmp_path/'events.jsonl').exists()
+        port.fileno()
+    monkeypatch.setattr(capture,'http',timeout)
+    monkeypatch.setattr(capture,'play',play)
+    with pytest.raises(RuntimeError,match='lost helper foreground'):
+        capture.run_player(args,plan,'phone',unsafe)
+    event=json.loads((tmp_path/'events.jsonl').read_bytes())
+    assert event['event']=='motion-guard-stopped' and event['reason']=='guard-read-timeout'
+    assert 'private details' not in str(event)
+
+
 def test_timeout_after_owned_stop_recovers_full_movie_and_exact_cleanup(recorded,monkeypatch):
     out,uid=recorded
     replies=iter([{'value':{'uuid':uid}},TimeoutError(),{'value':None}])

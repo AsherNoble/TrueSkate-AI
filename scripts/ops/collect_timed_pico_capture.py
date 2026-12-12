@@ -1049,25 +1049,37 @@ def board_probe(args, stage):
             raise RuntimeError(f'{stage} disarmed board clock check failed')
 
 
+def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver):
+    """One foreground poll. Keep failure categories, never raw app names or endpoint details."""
+    try:
+        if broadcast_receiver is not None and broadcast_receiver.poll() is not None:
+            return 'frame-witness-stopped'
+        if witness_worker and witness_worker[0].exitcode not in (None, 0):
+            return 'screenshot-worker-failed'
+        if pause.exists():
+            return 'operator-pause'
+        if http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME:
+            return 'other-foreground'
+    except Exception as exc:
+        return 'guard-read-timeout' if is_reply_timeout(exc) else 'guard-read-failed'
+    return None
+
+
 def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=None, after_disarm=None, broadcast_receiver=None):
     done = threading.Event()
+    failures = []
     def confirmed_disarm():
         done.set()
         after_disarm()
     def guard():
         while not done.wait(.5):
-            try:
-                if broadcast_receiver is not None and broadcast_receiver.poll() is not None:
-                    raise RuntimeError('live frame witness stopped during motion')
-                if witness_worker and witness_worker[0].exitcode not in (None, 0):
-                    raise RuntimeError('game screenshot process failed')
-                if not args.pause_file.exists() and http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] == GAME:
-                    continue
-            except Exception:
-                pass
+            reason = motion_guard_failure(args.pause_file, phone, witness_worker, broadcast_receiver)
+            if reason is None:
+                continue
             # A request issued while armed can return during the closing helper switch.
             if not done.is_set():
                 unsafe.set()
+                failures.append(reason)
             return
     guard_thread = threading.Thread(target=guard,daemon=True)
     with board_port(args) as port:
@@ -1089,6 +1101,12 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
                 gc.enable()
             done.set()
             guard_thread.join(3)
+            # Only report after playback exits. A logging error must never mask cancellation.
+            if failures:
+                try:
+                    event_logger(args.out/'events.jsonl')('motion-guard-stopped',reason=failures[0])
+                except OSError:
+                    pass
     save(args.out/'player.json',result)
     if result['status'] != 'passed' or unsafe.is_set() or not result['timed_receipt_check']['matched']:
         raise RuntimeError('player, receipts or foreground guard failed')
