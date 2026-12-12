@@ -18,6 +18,7 @@ from trueskate_ai.idm.timed_recut import (
     END_MARGIN_US, MIN_SAME_TRACK_GAP_US, RECUT_SCHEMA, TRAIL_FADE_US, recut_list,
 )
 from v4_handback import check_release
+from v4_names import dated_name
 
 RULES = dict(schema=RECUT_SCHEMA, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_US,
              min_gap_us=MIN_SAME_TRACK_GAP_US)
@@ -38,8 +39,7 @@ def verified_index(stem, *, receipt_path=None):
 def tranche(result, gate, bundle, queue):
     """Bind every trainable clip to the archived compact and original take."""
     name = gate["tranche"]
-    if not re.fullmatch(r"round4[a-z]-[0-9]{8}", name):
-        raise ValueError("unknown tranche")
+    dated_name(name)
     h = check_release(result, gate, name)
     receipt, meta, members = verified_index(queue / "training-bundle",
                                              receipt_path=queue / "training-bundle-receipt.json")

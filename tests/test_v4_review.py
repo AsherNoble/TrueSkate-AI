@@ -31,8 +31,8 @@ def index(root, name, meta, members, archive, *, training=False):
 
 
 @pytest.fixture
-def closed(tmp_path):
-    name, rid = "round4c-20261212", "take"
+def closed(tmp_path, request):
+    name, rid = getattr(request, "param", "round4c-20261212"), "take"
     prefix = "M1-RECURSIVE-" + name.upper()
     take = prefix + "/captures/" + rid
     recording = tmp_path / take
@@ -71,6 +71,16 @@ def closed(tmp_path):
     gate = dict(tranche=name, rig_released=True, recordings_verified=1, ledger_sha256=h["ledger_sha256"],
                 manifest_sha256=h["manifest_sha256"], bundle_digest=h["bundle_digest"], bundle_index_sha256=receipt)
     return result, gate, bundle, tmp_path
+
+
+@pytest.mark.parametrize("closed", ["round4z-20261215", "round4aa-20261215"], indirect=True)
+def test_later_archives_keep_their_exact_key(closed):
+    result, gate, bundle, directory = closed
+    row, = audit.tranche(result, gate, bundle, directory)
+    assert row["id"] == "take"
+    changed = dict(gate, tranche="round4a-20261215")
+    with pytest.raises(ValueError, match="original and compact"):
+        list(audit.tranche(result, changed, bundle, directory))
 
 
 def test_sample_counts_actual_windows_once_and_preserves_source_order(closed):
