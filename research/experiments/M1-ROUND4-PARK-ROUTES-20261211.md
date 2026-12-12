@@ -3,8 +3,21 @@
 - **Question:** Can XR2 select the five additional parks with the existing coordinate-only navigation?
 - **Result** All 204 fixed switches passed review and each new park passed an independent timing recording.
 - **Decision** Use the qualified category routes and the existing grey checker-plate board for New Jersey.
-- **Next** Measure admission and archive throughput in V4c with two takes per tunnel.
+- **Next** Check stock recordings in Paris and New Jersey with one take per tunnel.
 - **Link:** known gesture → labelled recording, expanding park coverage for IDM training.
+
+## December 13 stop at Double Infinity
+
+The deck in the rejected dispatch image matched the reference after a
+180-degree turn. A manual deck-only check allowed recovery. The failed
+recording stayed excluded. A later attempt stopped on the Reset menu
+before recording. Its menu text failed verification. The paused collector
+preserved the full directory under `batch-06/never-dispatched/` in the
+V4d rig folder. The plan remains reserved.
+
+Offline settlement left no pending exports. Six recordings from The Berrics
+and Los Angeles yielded 438 clips with intact timing and admission proofs.
+Storage restored a sample and reproduced its admission digest.
 
 ## December 12 recovery at The Berrics
 

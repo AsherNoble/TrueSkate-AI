@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-12-12. The goal set for November 20 was a learned trick on a real phone through WDA or the robotic hand. The first slice is one plain kickflip in The Workshop. Explore mode is current.
+Updated 2026-12-13. The goal set for November 20 was a learned trick on a real phone through WDA or the robotic hand. The first slice is one plain kickflip in The Workshop. Explore mode is current.
 
 Names: the **IDM** (inverse dynamics model, formerly Model 1) labels expert play offline from frames before and after each gesture. The **policy** (formerly Model 2) is trained on those labels and plays live from past frames. Older records and experiment IDs (`M1-…`) keep the old names.
 
@@ -13,7 +13,9 @@ V4 training rotates window boundaries between epochs so overlapping clips contri
 
 ## Where we are
 
-The first three V4 archives contain 1,099 new admitted clips across 18 recordings. Including the 5,455 eligible earlier clips gives 6,554 so far. All ten park routes and six board routes passed review, and [all five new parks passed independent display timing](experiments/M1-ROUND4-PARK-ROUTES-20261211.md). Enter New Jersey with the grey board so its bright lane stripe clears the existing popup check. The next constraint is time per admitted and archived clip. Wi-Fi carries both the phone and remote control. The [wired recovery path](../docs/RIG_RECOVERY.md) still needs an on-site test.
+The first four V4 archives contain 1,537 new training-eligible clips across 24 recordings. Including the 5,455 eligible earlier clips gives 6,992 so far. From the first single recording in V4d to the verified archive, throughput was 158 clips per hour including recovery and storage. Most rejected recordings lacked a unique timing match.
+
+All ten park routes and six board routes passed review, and [all five new parks passed independent display timing](experiments/M1-ROUND4-PARK-ROUTES-20261211.md). Enter New Jersey with the grey board so its bright lane stripe clears the existing popup check. Wi-Fi carries both the phone and remote control. The [wired recovery path](../docs/RIG_RECOVERY.md) still needs an on-site test.
 
 **A learned kickflip was filmed on November 3.** Policy plan-07 played XR1 using live USB video and ESP32 Bluetooth touch. The operator confirmed episode 02 and called it a fluke. The HUD displayed KICKFLIP, then NOSE MANUAL. A different live WDA policy previously landed a stationary Varial and two Pop shove-its. Repeated intentional plain kickflips through WDA or the hand are still open.
 

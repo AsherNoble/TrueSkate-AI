@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-13 — Double Infinity preflight and V4d archive (M1-RECURSIVE-ROUND4D-20261212)
+
+- **Ran** Reviewed a reversed deck and a later Reset menu refusal. Preserved the entire preflight and closed the paused batch through ordinary offline admission.
+- **Result** Six recordings yielded 438 usable clips. Five failed timing, two failed capture and one stopped before recorder start. Drive checks covered all 69 objects. The restored recording reproduced its admission digest.
+- **Decision** Use one take per tunnel. Count recovery and the 44-minute archive in the forecast. Keep the rejected recordings excluded and the three-fault cap unchanged.
+
 ## 2026-12-12 — Paired recording stop at The Berrics (M1-RECURSIVE-ROUND4D-20261212)
 
 - **Ran** Checked two saved movies after a foreground check timed out and blocked the earlier cleanup. Reviewed the stale menu and repeated the fixed route from the visible tabs.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** (operator: "all three") release-10 on coordinator-13: capture-ahead `--native-handoff` ends a batch once the last take's movie is saved; the next batch's worker decodes it and does the unchanged decode-before-delete cleanup while it records. `round_binding_memo.py` skips the 21 s per-callback round-binding re-hash while every file it read keeps its exact stat identity (≤ 6 h). Rig launchd supervisor (`supervisor/` in the evidence folder) restarts dead coordinators (auto-recover → heal → next coordinator) and sends one ntfy on a real stop or a deck-review item.
 - **Result** binding check 21.2 → 0.95 s; both live batches handed off and the handed-off takes finished with exact cleanup in the next batch; take start 13–19 s (was ~21 s). Steady 15.6 → 17.7 takes/h and 10.9 → 12.4 recorded gameplay min/h (20 min sample). Supervisor started coordinator-13 by itself after the swap. manifest-02 was already grouped by cell with selector reuse, so no reorder was needed.
 - **Decision** keep collecting on release-10 under the supervisor. To disable it, `touch supervisor/OFF` (see INDEX.md). Remaining 842 clips ≈ 5–6 h of running time.
-
-## 2026-12-08 — Agent-approved deck fallback; round 2 resumed (M1-RECURSIVE-ROUND2-20261207)
-
-- **Ran** visual review of the 4 SLS 2016 board-0 pre-dispatch rejects (30033, 20008, 30069, 20028): reference vs rejected screenshot.
-- **Result** the same pink-camo deck each time, respawned rotated 180° after the cadence reset (reversed grip score 12.19 > 12).
-- **Decision** operator: "skip the check … and treat it as if it has passed … an agentic fall back". release-09: `captures/deck-check-approvals.json` (per park + board, written by `approve_deck.py` only after an agent sees the same deck); failing takes there pass the deck check logged `deck_check: agent-approved`; deck failures are copied to `captures/deck-review-queue/` for review. A different deck is never approved. Cap 4 → 5 (operator-authorised); coordinator-12 started.
