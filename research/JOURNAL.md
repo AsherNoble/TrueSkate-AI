@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-13 — Offline R4e verification and disk budget (IDM-DRIVE-RETENTION-20261212)
+
+- **Ran** tested the storage verifier against the E collector, including changes to the booking, closure, locks and timing evidence. Checked the A–D recording indexes and clip review inputs on the laptop.
+- **Result** all 327 tests passed. The 24 indexes matched 1,537 source windows. The largest sample needed 2.595 GiB including packs. D's board showed a deferred scratch task that yields to the physical lock.
+- **Decision** recheck the exact terms and live ownership after E releases. Reserve about 53 GiB free and check the actual sample size. Test CPU admission during compact upload only under exclusive storage control. Keep all cleanup gates.
+
 ## 2026-12-13 — Verified R4d archive and rig release (IDM-DRIVE-TRANCHE-ROUND4D-20261212)
 
 - **Ran** archived six admitted recordings and 438 clips. The laptop matched all 69 Drive objects. A full 190-file restore reproduced the admission digest on the rig. No model was scored.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** visual review of the 4 SLS 2016 board-0 pre-dispatch rejects (30033, 20008, 30069, 20028): reference vs rejected screenshot.
 - **Result** the same pink-camo deck each time, respawned rotated 180° after the cadence reset (reversed grip score 12.19 > 12).
 - **Decision** operator: "skip the check … and treat it as if it has passed … an agentic fall back". release-09: `captures/deck-check-approvals.json` (per park + board, written by `approve_deck.py` only after an agent sees the same deck); failing takes there pass the deck check logged `deck_check: agent-approved`; deck failures are copied to `captures/deck-review-queue/` for review. A different deck is never approved. Cap 4 → 5 (operator-authorised); coordinator-12 started.
-
-## 2026-12-07 — Round-2 collection throughput profile and batch changes
-
-- **Ran** timeline of coordinator-08 run-04 (3.26 h steady, 23 tunnel batches, 46 takes) from batch, supervisor and take file times. Each 900 s Wi-Fi tunnel batch took ~511 s for 2 takes: ~27 s start, ~125–150 s per take, ~175 s waiting for the last take's strict decode and phone cleanup. 14.1 takes/h, 9.9 gameplay min/h.
-- **Result** the fixed per-batch cost (start + final drain, ~205 s) is the main waste. Longer plans don't fit: in-recording setup is 9–10 s, so 58.5 s stop − 4 s reserve allows ≤ ~44.5 s. The held-frames gate would withhold two admitted round-2 takes (20045, 20046), so it was not deployed.
-- **Decision** release-08: up to 4 takes per tunnel with no new take after 7.5 min (drain still inside the tunnel), and up to 3 WDA launches when WDA is not ready. Plans stay 42 s. Collection is stopped by the consecutive-fault cap: SLS 2016 board-0's reversed grip check scores 12.19 > 12 on all 4 takes, which needs an operator decision.

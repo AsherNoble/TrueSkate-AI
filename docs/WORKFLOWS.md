@@ -188,6 +188,23 @@ sample_proof = finish(
 )
 ```
 
+By default every scheduled reservation blocks this operation. For the
+October task confined to runtime scratch, the supervisor can also supply
+`reviewed_board=(scheduled_sha, free_note_sha)` to `finish`. Use the two
+independently reviewed hashes from the private storage record. Never
+generate clearance from the current board. The exact scheduled entry must
+still be nonexclusive and yield to the busy lock, and the legacy note must
+still say free. Recheck the board, active processes, dependencies and
+physical marker before using this option. A conflict or change requires
+fresh review. Leave both entries untouched.
+
+This option requires the closed V4 queue and verifier under their matching
+evidence folder, plus the private result copy and scratch under
+`trueskate-ai-releases`. It holds the campaign and label-worker locks
+throughout verification. It grants no cleanup permission. Plan on about
+53 GiB free for an A–D sized sample and calculate the actual requirement
+from the new index before downloading.
+
 The full download and hash checks finish before the isolated verifier
 starts. The training bundle receipt waits for the original admission digest
 and a fresh source check. Save the returned proof alongside the queue.
