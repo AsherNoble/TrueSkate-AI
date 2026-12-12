@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — Five new park display checks (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
+
+- **Ran** compared two withheld Paris recordings with swapped screenshot controls, then checked fresh timing in every new park.
+- **Result** All five passed with 2–5 anchors and 877–890 frames. Matching BT.709 luma resolved the Paris colour bias. New Jersey passed the same popup guard with the grey board.
+- **Decision** Keep the new brightness conversion specific to tagged diagnostics. Use the verified board for the last two V4c cells and retain all training gates. [Evidence](experiments/M1-ROUND4-PARK-ROUTES-20261211.md)
+
 ## 2026-12-12 — Ten-park route review (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
 
 - **Ran** reviewed the 672 screenshots of fixed park and board selections, then verified every review against the completed report.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** packed 165 recordings / 2391 clips (train 2017, validation 321, fresh round-2 test 53; round-1 test left out, already scored for v1) and warm-started two Modal L4 runs from v1 (epoch 155) with the contact on/off loss weighted ×3 and ×10, lr 1e-4, early stop after 20 epochs without a better validation event F1. Stopped ×3 at epoch 11 (behind at 10 of 11 epochs). About US$4.3.
 - **Result** ×10 early-stopped at epoch 55; best epoch 35 matched 112 of 186 validation contacts (event F1 0.377; v1 on the same clips 50/186, 0.227). Median onset error 11 ms (v1 15.5); spin 7/14 (v1 3/14); overlapping-finger contacts 19/40 (v1 7/40). Worse: median lift error 175 ms (v1 70), still about 2 predictions per real contact, no finger identity in overlaps. Single test score (4 recordings, 20 contacts): 7 matched, event F1 0.21.
 - **Decision** v2 (`IDM-TIMED-V2-20261209/idm-timed-v2-best.pt`) replaces v1 as the labeller for the round-3 relabel of the operator's footage; next model work targets lift timing and extra predictions. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V2-20261209/INDEX.md)
-
-## 2026-12-09 — IDM clips re-cut so none ends mid-gesture (IDM-RECUT-R2-20261209, IDM-RECUT-R1B-20261209)
-
-- **Ran** the round-2 audit (IDM-CLIP-AUDIT-R2-20261208) stopped at 11: 01/03 cut a gesture at the end (lifts 4 and 29 ms before the last frame), 05/11 opened 8–16 ms after an unlabelled contact (round 2 was admitted without the trail re-cut). Added to the re-cut: no contact active at the first frame, and every contact touching down by the last frame lifts ≥200 ms before it (spin holds included); re-ran both rounds' selectors offline.
-- **Result** round 2: 1887 → 1861 clips (120/300/600 = 878/778/205), all 112 recordings keep clips; round 1: 599 → 553 (563 with the start rule alone), 4 recordings lose all clips. 0 violations on an independent re-check; the 4 flagged spans are gone.
-- **Decision** build IDM v2 from the `episodes.json` lists (repack frames); operator re-reviews 50 random re-cut round-2 clips (IDM-CLIP-AUDIT-R2B-20261209).

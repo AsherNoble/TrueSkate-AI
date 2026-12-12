@@ -11,7 +11,7 @@ V4 training rotates window boundaries between epochs so overlapping clips contri
 
 ## Where we are
 
-The V4a and V4b archives contain 1,026 new admitted clips. Every fixed park and board route passed review after the menu layout changed. Five new parks still need independent display timing checks. Wi-Fi carries both the phone and remote control. The [wired recovery path](../docs/RIG_RECOVERY.md) still needs an on-site test.
+The V4a and V4b archives contain 1,026 new admitted clips. All ten park routes and six board routes passed review, and [all five new parks passed independent display timing](experiments/M1-ROUND4-PARK-ROUTES-20261211.md). Enter New Jersey with the grey board so its bright lane stripe clears the existing popup check. The next constraint is time per admitted and archived clip. Wi-Fi carries both the phone and remote control. The [wired recovery path](../docs/RIG_RECOVERY.md) still needs an on-site test.
 
 **A learned kickflip was filmed on November 3.** Policy plan-07 played XR1 using live USB video and ESP32 Bluetooth touch. The operator confirmed episode 02 and called it a fluke. The HUD displayed KICKFLIP, then NOSE MANUAL. A different live WDA policy previously landed a stationary Varial and two Pop shove-its. Repeated intentional plain kickflips through WDA or the hand are still open.
 

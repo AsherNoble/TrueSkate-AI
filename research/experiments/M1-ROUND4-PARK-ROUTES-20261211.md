@@ -1,10 +1,43 @@
 # Round 4 park route calibration (2026-12-11)
 
 - **Question:** Can XR2 select the five additional parks with the existing coordinate-only navigation?
-- **Result:** All ten menu transitions (two per new park) loaded the requested scene on visual review.
-- **Decision:** retain the original homing sequence and add the five calibrated routes for round 4.
-- **Next:** qualify the expanded selector and each new park's scene/timing admission before collection.
+- **Result** All 204 fixed switches passed review and each new park passed an independent timing recording.
+- **Decision** Use the qualified category routes and the existing grey checker-plate board for New Jersey.
+- **Next** Measure admission and archive throughput in V4c with two takes per tunnel.
 - **Link:** known gesture → labelled recording, expanding park coverage for IDM training.
+
+## December 12 timing checks
+
+The original 5 ms limit, two independent timing anchors and both screenshot
+checks apply to every new diagnostic. The five accepted recordings had distinct
+recorder IDs, verified native exports, empty attachment lists and disarm checks.
+
+| Park | Anchors | Matched frames |
+|---|---:|---:|
+| SLS 2025 Paris | 3 | 880 |
+| The Berrics | 5 | 890 |
+| SLS 2015 Los Angeles | 2 | 881 |
+| Double Infinity | 4 | 877 |
+| SLS 2015 New Jersey | 2 | 880 |
+
+Both earlier Paris attempts found one candidate timing offset but failed the
+brightness check. The full-range BT.709 video and sRGB screenshots had been
+converted to grey differently. Using the native luma plane and the same BT.709
+coefficients for tagged screenshots reduced the four closest differences
+from 4.16–4.64 to 0.76–0.99. Swapped screenshots scored 13.86–31.24.
+The limit stayed at 4. Only the fresh Paris diagnostic used this new profile.
+The two failures remain withheld. Stock training footage retains its own checks.
+
+The New Jersey floor stripe triggered the popup guard before recording.
+White pixels occupied 20.9% of the checked area with slot 0, above the 15%
+limit. The reference with slot 2 measured 11.9%. One fixed change to slot 2
+returned to verified gameplay and the fresh diagnostic passed. V4c uses slot 2
+for the adjacent Double Infinity and New Jersey cells. All 30 gesture files
+and all park quotas stayed unchanged.
+
+Rig evidence is in `M1-ROUND4-TEN-PARK-QUAL-20261212-R3/cadence*` and
+`luma-read-01/`. The laptop plan pool has `round4-luma-read-01.json`,
+`round4-verified-display-receipts.json` and `round4c-board-pair.json`.
 
 ## December 12 ten-park qualification
 
