@@ -136,9 +136,9 @@ def _deferred_dependencies(root, take, names):
     _prior_receipt(root, sibling, linked, names)
 
 
-def _load_timed_bundle(manifest):
+def _load_timed_bundle(manifest, *, member_hashes=None):
     from trueskate_ai.idm.timed_dataset import load_bundle
-    return load_bundle(manifest)
+    return load_bundle(manifest, member_hashes=member_hashes)
 
 
 def recording_index(root, campaign_manifest, campaign_root, recording_id, *, closed):
@@ -207,21 +207,41 @@ def recording_index(root, campaign_manifest, campaign_root, recording_id, *, clo
 def bundle_index(root):
     """Archive an already assembled timed training bundle without rewriting it."""
     root = Path(root).resolve(strict=True)
-    bundle_digest, records = _load_timed_bundle(root / "bundle.json")
+    manifest = archive.member(root, "bundle.json")
+    manifest_signature = archive.signature(manifest)
+    rows = read(manifest).get("recordings")
+    if not rows:
+        raise ValueError("expected a nonempty timed teacher bundle")
     names = archive.tree_names(root, root)
     if any(PurePosixPath(name).name in MARKERS or PurePosixPath(name).suffix in MARKERS for name in names):
         raise ValueError("refusing a contaminated bundle archive")
-    data = read(root / "bundle.json")
-    required = {"bundle.json", *(archive.relative(row[k]) for row in data["recordings"] for k in ("frames", "pts", "labels"))}
-    if any("skateboard" in row for row in data["recordings"]):
+    member_keys = ("frames", "pts", "labels")
+    payloads = {archive.relative(row[key]) for row in rows for key in member_keys}
+    required = {"bundle.json", *payloads}
+    if any("skateboard" in row for row in rows):
         required.add("skateboards.json")
     if not required <= set(names):
         raise ValueError("missing required timed bundle member")
     # Keep only the trainer's exact input contract, plus lightweight manifest
     # provenance/coverage. Do not archive checkpoints or unrelated files.
+    before = {name: archive.signature(archive.member(root, name)) for name in required}
+    if before["bundle.json"] != manifest_signature:
+        raise ValueError("bundle manifest changed before validation")
+    hashes = {}
+    bundle_digest, records = _load_timed_bundle(manifest, member_hashes=hashes)
+    if not archive.unchanged(root, before):
+        raise ValueError("bundle member changed during validation")
+    verified = {
+        row[key]: (hashes[row["id"]][key], before[row[key]])
+        for row in rows for key in member_keys
+    }
     metadata = dict(bundle_digest=bundle_digest, recordings=len(records), training_files=sorted(required),
                     episodes=sum(len(r[0]["episodes"]) for r in records))
-    return archive.build_index(root, sorted(required | ({"coverage.json"} & set(names))), "timed-bundle", metadata)
+    index, snapshot = archive.build_index(root, required | ({"coverage.json"} & set(names)), "timed-bundle", metadata,
+                                          verified_members=verified)
+    if any(snapshot[name] != signature for name, signature in before.items()):
+        raise ValueError("bundle member changed before indexing")
+    return index, snapshot
 
 
 def _recording_meta(index):

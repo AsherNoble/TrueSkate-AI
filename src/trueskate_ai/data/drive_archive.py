@@ -136,16 +136,23 @@ def validate_index(index: dict) -> dict:
     return index
 
 
-def build_index(root: Path, names: Iterable[str], kind: str, metadata: dict) -> tuple[dict, dict]:
+def build_index(root: Path, names: Iterable[str], kind: str, metadata: dict, *, verified_members=None) -> tuple[dict, dict]:
+    """Reuse a digest only for the same file signature seen by its verifier."""
     root = Path(root).resolve(strict=True)
     names = list(names)
     if len(set(names)) != len(names):
         raise ValueError("duplicate input files")
+    verified_members = verified_members or {}
     rows, saved = [], {}
     for name in sorted(names):
         path = member(root, name)
         before = signature(path)
-        sha = digest(path)
+        if name in verified_members:
+            sha, checked = verified_members[name]
+            if before != checked:
+                raise ValueError(f"archive source changed after verification: {name}")
+        else:
+            sha = digest(path)
         if signature(path) != before:
             raise ValueError(f"archive source changed while hashing: {name}")
         rows.append({"path": name, "bytes": before[2], "sha256": sha})

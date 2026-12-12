@@ -584,3 +584,34 @@ def test_packed_upload_bounds_buffers_across_four_recordings(tmp_path):
     args,=calls
     assert args[args.index("--transfers")+1]=="4"
     assert args[args.index("--drive-chunk-size")+1]=="16Mi" and "--immutable" in args
+
+
+def test_bundle_index_reuses_exact_hashes_from_training_loader(recording, monkeypatch):
+    *_, bundle, bundle_digest = recording
+    digest = ar.digest
+    payloads = {"frames.npy", "labels.json", "pts.npy"}
+    expected = {name: digest(bundle / name) for name in payloads}
+
+    def hash_other_members(path):
+        assert path.name not in payloads
+        return digest(path)
+
+    monkeypatch.setattr(ar, "digest", hash_other_members)
+    index, snapshot = idm.bundle_index(bundle)
+    assert index["metadata"]["bundle_digest"] == bundle_digest
+    assert {row["path"]: row["sha256"] for row in ar.members(index, payloads)} == expected
+    assert ar.unchanged(bundle, snapshot)
+
+
+def test_bundle_index_rejects_changed_member_after_loader_verifies_it(recording, monkeypatch):
+    *_, bundle, _ = recording
+
+    def load_then_mutate(manifest, *, member_hashes):
+        checked = load_bundle(manifest, member_hashes=member_hashes)
+        with (bundle / "frames.npy").open("ab") as output:
+            output.write(b"changed")
+        return checked
+
+    monkeypatch.setattr(idm, "_load_timed_bundle", load_then_mutate)
+    with pytest.raises(ValueError, match="bundle member changed during validation"):
+        idm.bundle_index(bundle)
