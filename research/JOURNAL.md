@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-13 — R4e handback and earlier compact recovery (IDM-DRIVE-TRANCHE-ROUND4E-20261213)
+
+- **Ran** archived five E recordings, restored one through the original admission checks during training bundle publication, then independently restored A–D and verified their original loader digests.
+- **Result** all 58 E objects matched. A–E total 1,902 clips. E verification and original cleanup took 32.08 minutes. Reclaiming 24 older compact pairs added 84.18 minutes. The rig released with 80.09 GiB free.
+- **Decision** keep the 50 GiB floor and all withheld footage. Test batching read-only preflight checks offline while retaining fresh per-file checks, receipts and exclusive rig ownership.
+
 ## 2026-12-13 — Scoped compact recovery and withheld movie review (IDM-DRIVE-RETENTION-20261212)
 
 - **Ran** tested the E-only booking check on disposable campaigns, reproduced both historical loader builds and matched all four private A–D compact scopes. Tested lossless recovery for independent timing and recovered fault examples.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** release-11 on coordinator-14 (0.52 h, 9 takes, then the Step-0 PAUSE): a failed reuse-park reset goes straight to one alternate-park detour; a take callback that finds two stopped movies waits (until the batch cutoff) for the native worker instead of returning empty; the admission code identity no longer imports torch (−5.5 s per callback, identity hash unchanged); the per-batch native worker decodes with 2 threads (same strict ffprobe decode; idle bench 392 → 211 s); up to 5 takes per batch.
 - **Result** empty callbacks 7 → 0; native decode 155 s → 60–130 s per take; takes now start 1–8 s after the previous one ends. Rate 17.8 → 17.3 takes/h (12.5 → 12.1 gameplay min/h), but 4 of 9 takes were cell changes (board switch + session marker, 130–250 s setup) and the sample is short. Not done: one long-lived take process (it would weaken the one-take-per-callback fault isolation; the per-callback start-up work is now ~3 s plus imports). Step 4 found little to trim: the ~13 s before and ~17 s after each recording are touch-anchor clock calibrations and attachment proofs.
 - **Decision** keep release-11. Next lever is Step 5 (30-min tunnel, one operator sudo run) and fewer cell changes per hour; re-measure over ≥ 1 h after the Step-0 tests.
-
-## 2026-12-08 — Round-2 throughput fixes: rig supervisor, batch-end handoff, binding memo
-
-- **Ran** (operator: "all three") release-10 on coordinator-13: capture-ahead `--native-handoff` ends a batch once the last take's movie is saved; the next batch's worker decodes it and does the unchanged decode-before-delete cleanup while it records. `round_binding_memo.py` skips the 21 s per-callback round-binding re-hash while every file it read keeps its exact stat identity (≤ 6 h). Rig launchd supervisor (`supervisor/` in the evidence folder) restarts dead coordinators (auto-recover → heal → next coordinator) and sends one ntfy on a real stop or a deck-review item.
-- **Result** binding check 21.2 → 0.95 s; both live batches handed off and the handed-off takes finished with exact cleanup in the next batch; take start 13–19 s (was ~21 s). Steady 15.6 → 17.7 takes/h and 10.9 → 12.4 recorded gameplay min/h (20 min sample). Supervisor started coordinator-13 by itself after the swap. manifest-02 was already grouped by cell with selector reuse, so no reorder was needed.
-- **Decision** keep collecting on release-10 under the supervisor. To disable it, `touch supervisor/OFF` (see INDEX.md). Remaining 842 clips ≈ 5–6 h of running time.
