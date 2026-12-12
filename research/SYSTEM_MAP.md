@@ -11,6 +11,8 @@ V4 training rotates window boundaries between epochs so overlapping clips contri
 
 ## Where we are
 
+The V4a and V4b archives contain 1,026 new admitted clips. The rig became unreachable during the ten-park menu checks before V4c. Follow [manual recovery](../docs/RIG_RECOVERY.md) and verify the current owner and evidence before continuing. The cause is unknown.
+
 **A learned kickflip was filmed on November 3.** Policy plan-07 played XR1 using live USB video and ESP32 Bluetooth touch. The operator confirmed episode 02 and called it a fluke. The HUD displayed KICKFLIP, then NOSE MANUAL. A different live WDA policy previously landed a stationary Varial and two Pop shove-its. Repeated intentional plain kickflips through WDA or the hand are still open.
 
 **WDA already has a reproducible target.** The IDM's unedited labels from human demonstration 023 produced a plain kickflip on XR1 once. Re-running epoch 46 on the original iPhone 11 clip recreated all six WDA payloads exactly. Two saved policy checkpoints also reproduced all 23 quantized waypoints when we restored the path into a candidate. The October 29 WDA specialist already had seven six-contact candidates. It reproduced the routine structure on 15/15 clean XR1 attempts but caught upside down in all 15. The operator chose a rolling policy that can react mid-trick. A learned choice of when to issue 023 would be a narrower intermediate benchmark.

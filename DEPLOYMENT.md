@@ -3,6 +3,8 @@
 The XR fleet is on `training-server`, normally checked out at
 `/Users/training-server/trueskate-ai`. Reach it via
 `tailscale ssh training-server@training-server`.
+If it disappears, follow the [manual recovery procedure](docs/RIG_RECOVERY.md).
+Preserve the active booking until the actual worker and its result are checked.
 
 The stable path points to a clean committed release; `/deployment.json` on the
 dashboard reports the loaded/disk revisions, and `readlink` shows its directory.
