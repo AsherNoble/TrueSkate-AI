@@ -6,7 +6,28 @@
 - **Next:** qualify the expanded selector and each new park's scene/timing admission before collection.
 - **Link:** known gesture → labelled recording, expanding park coverage for IDM training.
 
-## Fixed-coordinate routes
+## December 12 layout change
+
+The old Double Infinity tap left the menu open in the first ten-park qualification.
+The progress strip placed Restore Purchases next to the old tap. The Glass House
+and The Workshop appeared between GB and 2016 Super Crown, moving the next eight
+target parks down two rows. The exact event that changed the list is unknown.
+Two scans confirmed the new order. Switching tabs preserved each scroll position.
+
+Use `config/xr2_fixed_selector_round4.json` for the revised calibration. All and
+Real use three downward drags, SLS uses four, then up to three upward drags.
+True Skate uses four upward drags followed by a single 430-point downward drag
+so changes near the top no longer affect the last two target parks. The lowest
+PLAY tap is y=636. The revised Double Infinity tap at (355,367) loaded the
+correct park with the progress strip present. When the strip disappeared,
+the last two buttons moved down 33 points. The measured common interiors
+are y=379–388 for Double Infinity and y=552–561 for Inbound. The final y=383 tap loaded
+Double Infinity with the strip hidden and y=556 loaded Inbound with it visible.
+No training capture ran during discovery. Keep the earlier screenshots,
+failures and interrupted reports separate from the new matrix.
+Rig evidence is under `M1-ROUND4-TEN-PARK-QUAL-20261212/menu-recovery-02/`.
+
+## December 11 fixed-coordinate routes, superseded
 
 Use XR2's 414 × 896 logical coordinates, the existing Skateparks / All opening sequence, and ten downward homing drags from (205,220) to (205,760) over 0.35 s. After homing, the first upward move is (205,715) to (205,420) over 0.9 s. Every subsequent upward move is (205,750) to (205,210) over 0.45 s. Wait 0.55 s after taps and drags; settle for six seconds after PLAY.
 

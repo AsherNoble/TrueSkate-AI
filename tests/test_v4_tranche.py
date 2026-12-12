@@ -92,6 +92,39 @@ assert sum(1 for k,a,b,i in required_cases() if k=='park' and i==0) == len(PARKS
         subprocess.run([sys.executable,"-c",code,str(count),str(wt/"config"/profile)],env=env,check=True)
 
 
+def test_v4_fixed_park_routes_avoid_the_floating_restore_control():
+    config = Path(__file__).resolve().parents[1] / "config"
+    profile = json.loads((config / "xr2_fixed_selector_round4.json").read_text())
+    original = json.loads((config / "xr2_fixed_selector.json").read_text())
+    for key in ("skateboards", "board_open", "board_home", "board_close"):
+        assert profile[key] == original[key]
+    assert profile["park_open"] == [["tap", 124, 849]]
+    assert profile["park_home"] == []  # Each category remembers its own scroll position.
+    tabs = {52: {"SLS 2025 Paris", "Skateboard GB 2024"},
+            155: {"Skatepark: Inbound", "Skatepark: Double Infinity"},
+            258: {"SLS 2016 Super Crown", "SLS 2016 Newark", "SLS 2015: New Jersey",
+                  "SLS 2015: LosAngeles", "SLS 2013: Super Crown"},
+            361: {"The Berrics"}}
+    assert set(profile["parks"]) == set.union(*tabs.values())
+    for park, route in profile["parks"].items():
+        tab, *scrolls = route["moves"]
+        assert tab == ["tap", tab[1], 154] and park in tabs[tab[1]]
+        assert all(a[0] == "drag" and a[1] == a[3] == 205 for a in scrolls)
+        if tab[1] == 155:
+            # Bound the tap to the intersection with and without the key strip.
+            upper, lower = ((379, 388) if park == "Skatepark: Double Infinity" else (552, 561))
+            assert upper < route["select"][1] < lower
+            # The two new entries near the top must not affect these two positions.
+            assert scrolls == [["drag", 205, 750, 205, 210, .45]] * 4 + [["drag", 205, 270, 205, 700, .9]]
+        else:
+            count = 4 if tab[1] == 258 else 3
+            assert scrolls[:count] == [["drag", 205, 220, 205, 760, .35]] * count
+            assert all(a[2] > a[4] for a in scrolls[count:])
+        x, y = route["select"]
+        # Observed Restore Purchases at y=735 with progress visible.
+        assert 350 <= x <= 360 and 290 <= y <= 640
+
+
 def test_first_mixed_tranche_spreads_over_all_qualified_parks(tmp_path,monkeypatch):
     monkeypatch.setattr(b,"verify_plan",lambda p:None)
     entries=[]

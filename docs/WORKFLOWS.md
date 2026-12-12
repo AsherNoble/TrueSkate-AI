@@ -793,6 +793,15 @@ cadence qualification with `config/xr2_fixed_selector_round4.json`. Count only
 qualified parks when calling `build_v4_tranche.py`. A pair of menu screenshots alone
 does not establish the timing qualification.
 
+The December 12 ten-park profile uses the Show All filter with separate tabs.
+Start with the All list at the top and verify the first two entries are Paris
+and Skateboard GB 2024. Keep that tab at the top throughout the run. The SLS and
+Real tabs home to their first entry. The True Skate tab homes to the bottom,
+then moves back one measured distance for Double Infinity and Inbound. The
+selector never reads pixels to choose a route. Stop if the list or viewport
+changes or a button moves outside the measured layout. Use fresh qualification
+evidence for all 204 cases and four combined checks after a profile change.
+
 Generate all-random plans with `build_long_recording_plans.py procedural --procedural-only`
 and the 155-second profile. For human plans use `recursive_teacher_replay.py propose` and
 `build_long_recording_plans.py convert` with the matching `--teacher-version v2|v3`.
