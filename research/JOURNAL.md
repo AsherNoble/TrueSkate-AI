@@ -5,11 +5,11 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
-## 2026-12-12 — Offline V4 retention and recovery
+## 2026-12-12 — Offline V4 recovery and native clip audits (IDM-DRIVE-RETENTION-20261212)
 
-- **Ran** replayed saved R4a and R4b index receipts, then tested bounded cleanup, interrupted hard-link removal and full restoration on disposable synthetic data with an in-memory Drive fixture.
-- **Result** all 51 compact member paths matched the two saved indexes. The restored fixture reproduced the training loader digest, link pairs and withheld movie bytes. The storage suite passed 115 tests and the proposed R4c ten-park release passed 102.
-- **Decision** require a settled handoff, exclusive lease and cleared IDs before the live proof. Keep the original pixels pending independent recovery evidence and explicit approval of the exact dry-run plan.
+- **Ran** reconciled 17 compact pairs and 12 withheld paths, tested interrupted cleanup and full recovery on synthetic fixtures, and checked `clip-audit` on 254 saved recording indexes and a synthetic 60 Hz video in the clip reviewer.
+- **Result** the restore reproduced the loader digest, links and withheld bytes. All 254 indexes covered the native review inputs. The reviewer decoded both ends of a re-cut clip without RGB arrays. Storage passed 121 tests and the proposed R4c release passed 108.
+- **Decision** use `clip-audit` with the collector's final episode list. Require closed handoff, exclusive lease, dependency clearance, independent recovery evidence and approval of the exact cleanup plan before freeing any additional pixels.
 
 ## 2026-12-12 — Verified R4b storage handback (IDM-DRIVE-TRANCHE-ROUND4B-20261212)
 

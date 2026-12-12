@@ -468,6 +468,71 @@ def test_lossless_packs_round_trip_recording_and_original_loader(recording, tmp_
     assert idm.eviction_plan(store, REMOTE, root, expected_index=receipt["index_sha256"], closed=True)["apply"] is False
 
 
+@pytest.mark.parametrize("packed,nested", [(False, False), (True, True)])
+def test_clip_audit_restore_for_the_timed_reviewer(recording, tmp_path, monkeypatch, capsys, packed, nested):
+    from trueskate_ai.collection.skateboards import CATALOGUE
+    from trueskate_ai.idm.timed_recut import admitted_inputs
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts/ops"))
+    import drive_archive as cli
+
+    root, manifest, captures, take, _, bundle, _ = recording
+    if nested:
+        row_dir = bundle / "take"
+        row_dir.mkdir()
+        data = idm.read(bundle / "bundle.json")
+        row, = data["recordings"]
+        for key in ("frames", "labels", "pts"):
+            (bundle / row[key]).rename(row_dir / row[key])
+            row[key] = "take/" + row[key]
+        dump(bundle / "bundle.json", data)
+        (bundle / "skateboards.json").write_bytes(CATALOGUE.read_bytes())
+        admission = idm.read(take / "admission.json")
+        admission["bundle_digest"] = load_bundle(bundle / "bundle.json")[0]
+        dump(take / "admission.json", admission)
+    source, snapshot = idm.recording_index(root, manifest, captures, "take", closed=True)
+    store = Store()
+    receipt = ar.publish(store, REMOTE, root, source, snapshot, packed=packed)
+    dest = tmp_path / "clip-audit"
+    monkeypatch.setattr(ar, "Rclone", lambda *a, **kw: store)
+    cli.main(["--remote-root", "fixture:synthetic-idm", "restore", "--key", "recordings/round/take",
+              "--target", str(dest), "--profile", "clip-audit", "--expected-index", receipt["index_sha256"]])
+    result = json.loads(capsys.readouterr().out)
+    assert result["verified"] and result["files"] == 10 + int(nested)
+    restored = dest / take.relative_to(root)
+    assert all((restored / name).read_bytes() == (take / name).read_bytes()
+               for name in ("native.mp4", "plan.json", "receipts.json", "clock-evidence.json",
+                            "admission.json", "native_pts.json", "labels.json"))
+    assert (restored / "admitted-bundle/skateboards.json").exists() == nested
+    assert not list(dest.rglob("frames.npy")) and not (dest / "qual").exists()
+    original, row, pts, labels = admitted_inputs(restored)
+    assert original["id"] == row["id"] == "take" and len(pts) == 120
+    assert labels == idm.read(take / "labels.json")
+    if packed:
+        index = ar.load_remote_index(store, REMOTE)
+        selected = ar.members(index, idm.selection(index, "clip-audit"))
+        packs = ar.drive_packs.groups(selected)
+        assert result["downloaded_pack_bytes"] == sum(p["bytes"] for p in index["packs"] if p["name"] in packs)
+        frame, = [r for r in source["files"] if r["path"].endswith("/frames.npy")]
+        assert ar.drive_packs.pack_name(frame) not in packs
+
+
+@pytest.mark.parametrize("damage", ["plan.json", "admitted-bundle/pts.npy", "wrong-labels", "wrong-frame"])
+def test_clip_audit_refuses_incomplete_or_inconsistent_rows(recording, damage):
+    root, manifest, captures, take, _, _, _ = recording
+    index, _ = idm.recording_index(root, manifest, captures, "take", closed=True)
+    path = take.relative_to(root).as_posix()
+    files = {item["path"]: item for item in index["files"]}
+    if damage == "wrong-labels":
+        files[path + "/admitted-bundle/labels.json"]["sha256"] = "f" * 64
+    elif damage == "wrong-frame":
+        index["metadata"]["evictable"] = [path + "/native.mp4", path + "/admitted-bundle/pts.npy"]
+    else:
+        index["files"].remove(files[f"{path}/{damage}"])
+    with pytest.raises(ValueError):
+        idm.selection(index, "clip-audit")
+
+
 def test_pack_bad_cloud_bytes_source_change_and_duplicate_objects(tmp_path):
     root = tmp_path/"root"; root.mkdir(); (root/"example").write_bytes(b"original")
     idx, snap = ar.build_index(root, ["example"], "recording", {})

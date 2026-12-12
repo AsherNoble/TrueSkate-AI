@@ -265,6 +265,27 @@ def _recording_meta(index):
     return m
 
 
+def _clip_audit(index, meta):
+    """Supply timed_review.prepare with a single native take and its admitted timing."""
+    take = meta["recording_path"]
+    bundle = f"{take}/admitted-bundle"
+    frame, = [name for name in meta["evictable"] if name != f"{take}/native.mp4"]
+    # Older single-row bundles are flat. Production archives nest the row by ID.
+    row = str(PurePosixPath(frame).parent)
+    if row not in (bundle, f"{bundle}/{meta['recording_id']}") or frame != f"{row}/frames.npy":
+        raise ValueError("unexpected admitted frame layout for clip audit")
+    names = {f"{take}/{name}" for name in ("native.mp4", "labels.json", "native_pts.json",
+                                           "admission.json", "clock-evidence.json", "plan.json", "receipts.json")}
+    names.update((f"{bundle}/bundle.json", f"{row}/labels.json", f"{row}/pts.npy"))
+    catalogue = f"{bundle}/skateboards.json"
+    if any(item["path"] == catalogue for item in index["files"]):
+        names.add(catalogue)
+    selected = {item["path"]: item["sha256"] for item in archive.members(index, names)}
+    if selected[f"{take}/labels.json"] != selected[f"{row}/labels.json"]:
+        raise ValueError("clip audit requires matching original and admitted labels")
+    return list(selected)
+
+
 def selection(index, profile="full", *, files=None):
     if files is not None:
         if profile != "full":
@@ -280,6 +301,8 @@ def selection(index, profile="full", *, files=None):
     if profile == "audit":
         return [take + "/" + name for name in ("native.mp4", "labels.json", "native_pts.json",
                                                 "admission.json", "clock-evidence.json")]
+    if profile == "clip-audit":
+        return _clip_audit(index, m)
     if profile == "training":
         return [r["path"] for r in archive.members(index) if r["path"].startswith(take + "/admitted-bundle/")]
     raise ValueError("unknown restore profile")

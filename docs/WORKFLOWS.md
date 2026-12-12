@@ -178,15 +178,27 @@ qualify for a fresh-upload benchmark. This rate counts the bytes in each
 self-contained archive, including any shared proof files.
 
 ```bash
-# Laptop: use an isolated cache. Only native movie + review labels/times/proof.
+# Use a separate laptop cache per tranche. Basic native movie, labels, times and proof.
 PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py restore \
   --key "$KEY" --target "$AUDIT_CACHE" --profile audit --expected-index "$INDEX_SHA"
+# For the native clip reviewer and re-cut lists, use this profile instead.
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py restore \
+  --key "$KEY" --target "$AUDIT_CACHE" --profile clip-audit --expected-index "$INDEX_SHA"
 # Full restore for admission/assembly: preserves the original evidence-root topology.
 PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py restore \
   --key "$KEY" --target "$RESTORE_ROOT" --expected-index "$INDEX_SHA"
 PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py verify-recording \
   --key "$KEY" --target "$RESTORE_ROOT" --deep
 ```
+
+For `clip-audit`, use the recording receipt's key and index SHA-256. The cache
+contains the original native movie, admission, labels, native PTS, clock
+evidence, plan, receipts and the admitted bundle's manifest, row labels, row
+PTS and skateboard catalogue when present. It omits the training RGB arrays.
+Pass the restored take directory under `$AUDIT_CACHE` to the timed clip
+reviewer with the collector's matching final episode list. The list is a
+separate collector input. Use a reviewer supporting frame-free review and
+re-cut overrides. Keep the original admission and episode lists unchanged.
 
 On the rig pass the own `--rig-lease-owner` before these subcommands. Restore
 can reuse files that exactly match and refuses to overwrite differing local

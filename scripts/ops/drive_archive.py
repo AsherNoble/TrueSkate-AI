@@ -83,7 +83,8 @@ def main(argv=None):
     inspect.add_argument("--key", required=True)
     restore = sub.add_parser("restore", help="download and verify exact archive members into a local evidence/cache root")
     restore.add_argument("--key", required=True); restore.add_argument("--target", type=Path, required=True)
-    restore.add_argument("--profile", choices=("full", "audit", "training"), default="full")
+    restore.add_argument("--profile", choices=("full", "audit", "clip-audit", "training"), default="full",
+                         help="clip-audit restores the native movie and timed reviewer inputs without RGB arrays")
     restore.add_argument("--member", action="append", help="exact relative archive member(s), instead of a profile")
     restore.add_argument("--expected-index")
     verify = sub.add_parser("verify-recording", help="check a fully restored take with unchanged IDM data contracts")
