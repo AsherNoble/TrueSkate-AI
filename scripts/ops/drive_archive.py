@@ -32,7 +32,7 @@ def default_binary():
     return shutil.which("rclone") or str(Path.home() / ".local" / "bin" / "rclone")
 
 
-def archive_recording(args, store, recording_id, *, key=None):
+def archive_recording(args, store, recording_id, *, key=None, include_committed_index=False):
     index, snapshot = idm.recording_index(args.root, args.campaign_manifest, args.campaign_root,
                                          recording_id, closed=args.closed_campaign)
     target = archive.remote_path(args.remote_root, key or
@@ -44,7 +44,8 @@ def archive_recording(args, store, recording_id, *, key=None):
         return dict(archive=target, index_sha256=archive.identity(index), metadata=index["metadata"],
                     files=len(index["files"]), bytes=sum(x["bytes"] for x in index["files"]), planned=True)
     return archive.publish(store, target, args.root, index, snapshot, recheck=recheck, packed=getattr(args, "lossless_packs", False),
-                           pack_receipts=getattr(args, "pack_receipts", None))
+                           pack_receipts=getattr(args, "pack_receipts", None),
+                           include_committed_index=include_committed_index)
 
 
 def main(argv=None):

@@ -222,8 +222,8 @@ def publish_training_bundle(directory, handoff, store):
     if index["metadata"]["bundle_digest"] != bundle["digest"]:
         raise ValueError("training bundle loader digest differs")
     target = bundle_address(handoff)
-    receipt = ar.publish(store, target, root, index, snapshot)
-    raw = ar.canonical(ar.load_remote_index(store, target))
+    receipt = ar.publish(store, target, root, index, snapshot, include_committed_index=True)
+    raw = ar.canonical(receipt.pop("committed_index"))
     check_bundle_receipt(handoff, receipt, raw)
     closed_is_current(handoff)
     write_new(directory / "training-bundle.index", raw)
@@ -246,11 +246,10 @@ def drain(directory, handoff, store, *, limit, width, notify=lambda event, rid: 
         store.guard()
         closed_is_current(handoff)
         key = f"recordings/{handoff['tranche']}/{rid}"
-        receipt = archive_recording(args, store, rid, key=key)
-        # Read the ordinary committed index back before saving the local
-        # receipt. The receipt is the last local commit.
-        index = ar.load_remote_index(store, address(handoff, rid))
-        raw = ar.canonical(index)
+        receipt = archive_recording(args, store, rid, key=key, include_committed_index=True)
+        # The archive publisher verifies the remote index before returning it.
+        # Save that readback, then commit the independent local receipt.
+        raw = ar.canonical(receipt.pop("committed_index"))
         check_receipt(handoff, rid, receipt, raw)
         closed_is_current(handoff)
         write_new(receipts / (rid + ".index"), raw)

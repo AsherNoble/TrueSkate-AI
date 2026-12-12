@@ -306,8 +306,9 @@ def verify_payload(store, remote, index):
         verify_listing(index, store.list(remote_path(remote, PAYLOAD)))
 
 
-def publish(store, remote: str, root: Path, index: dict, snapshot: dict, *, recheck=None, packed=False, pack_receipts=None) -> dict:
-    """Upload without staging another copy; the canonical index is the commit marker."""
+def publish(store, remote: str, root: Path, index: dict, snapshot: dict, *, recheck=None, packed=False,
+            pack_receipts=None, include_committed_index=False) -> dict:
+    """Upload, verify the commit marker, and optionally return its readback to the receipt writer."""
     rows = members(index)
     if set(snapshot) != {row["path"] for row in rows} or not unchanged(root, snapshot):
         raise ValueError("archive source changed before upload")
@@ -338,10 +339,12 @@ def publish(store, remote: str, root: Path, index: dict, snapshot: dict, *, rech
         raise ValueError("source changed during archive upload; no commit published")
     if not found:
         store.copy_index(canonical(index), remote_path(remote, INDEX))
-    if load_remote_index(store, remote) != index:
+    committed = load_remote_index(store, remote)
+    if committed != index:
         raise ValueError("published index differs from checked archive")
     return dict(archive=remote, index_sha256=identity(index), files=len(rows),
                 bytes=sum(r["bytes"] for r in rows), verified=True,
+                **({"committed_index": committed} if include_committed_index else {}),
                 **({"copied_from_drive_bytes": reused} if reused else {}),
                 **({"stored_bytes": sum(p["bytes"] for p in index["packs"]), "encoding": drive_packs.SCHEMA}
                    if index["schema"] == drive_packs.SCHEMA else {}))

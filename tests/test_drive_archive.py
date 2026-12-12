@@ -23,6 +23,7 @@ def dump(path, data):
 class Store:
     def __init__(self):
         self.files = {}; self.events = []; self.after_copy = lambda: None
+        self.reads = []
         self.guard = lambda: None
 
     def list(self, remote, *, recursive=True, missing_ok=False):
@@ -36,6 +37,7 @@ class Store:
         return out
 
     def cat(self, path):
+        self.reads.append(path)
         return self.files[path]
 
     def copy_members(self, source, target, names):
@@ -228,6 +230,8 @@ def test_closed_tranche_drain_resumes_and_restores_exact_payload(recording, tmp_
         assert result["complete"] and result["verified"] == ["take"] and not result["errors"]
         receipt = json.loads((directory / "receipts/take.json").read_bytes())
         index = json.loads((directory / "receipts/take.index").read_bytes())
+        assert store.reads == [receipt["archive"] + "/" + ar.INDEX]
+        assert "committed_index" not in receipt
         assert ar.identity(index) == receipt["index_sha256"]
         restore = tmp_path / "restored"
         ar.restore(store, receipt["archive"], restore, expected_index=receipt["index_sha256"])
@@ -271,6 +275,8 @@ def test_tranche_training_bundle_is_verified_before_pixel_eviction(recording, tm
         receipt = json.loads((directory / "training-bundle-receipt.json").read_bytes())
         index = json.loads((directory / "training-bundle.index").read_bytes())
         assert receipt["archive"] == f"fixture:synthetic-idm/bundles/{digest}"
+        assert store.reads.count(receipt["archive"] + "/" + ar.INDEX) == 1
+        assert "committed_index" not in receipt
         assert receipt["index_sha256"] == ar.identity(index)
         restore = tmp_path / "training-restore"
         ar.restore(store, receipt["archive"], restore, expected_index=receipt["index_sha256"])
