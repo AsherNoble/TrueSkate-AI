@@ -167,11 +167,31 @@ def check_metadata(root, archives, plan):
             raise ValueError("retained sidecar changed")
 
 
-def check_cloud(store, archives):
+def check_cloud(store, archives, *, preflight=False):
+    """One fresh recursive listing per archive, including the preflighted index itself."""
     for remote, index in archives:
-        if archive.load_remote_index(store, remote) != index:
+        store.guard()
+        if index["schema"] != archive.SCHEMA or index["kind"] not in {"timed-bundle", "idm-retention"}:
+            raise ValueError("expected a plain verified retention or training archive")
+        if preflight and archive.load_remote_index(store, remote) != index:
             raise ValueError("Drive index changed since restore")
-        archive.verify_payload(store, remote, index)
+        raw = archive.canonical(index)
+        prefix = archive.PAYLOAD + "/"
+        commit = []
+        payload = []
+        for item in store.list(remote):
+            path = archive.relative(item["Path"])
+            if path == archive.INDEX:
+                commit.append(item)
+            elif path.startswith(prefix):
+                payload.append(dict(item, Path=path[len(prefix):]))
+            else:
+                raise ValueError("unexpected object in Drive archive")
+        if (len(commit) != 1 or commit[0].get("IsDir") or commit[0].get("Size") != len(raw)
+                or commit[0].get("Hashes", {}).get("sha256") != hashlib.sha256(raw).hexdigest()):
+            raise ValueError("missing, ambiguous or changed Drive index")
+        archive.verify_listing(index, payload)
+        store.guard()
 
 
 @contextmanager
@@ -269,7 +289,7 @@ def _run(directory, review_path, proof_sha, store, *, limit, apply=False, approv
         guard()
 
     guard()
-    check_cloud(store, archives)
+    check_cloud(store, archives, preflight=True)
     recheck()
     for group in plan["groups"]:
         pending, _ = group_state(root, folder, plan_sha, group)

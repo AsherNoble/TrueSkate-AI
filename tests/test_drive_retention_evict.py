@@ -109,6 +109,68 @@ def test_plan_hash_without_saved_dry_run_is_insufficient(batch, tmp_path):
     assert all(p.exists() for group in batch.groups for p in group)
 
 
+def test_each_name_gets_a_fresh_listing_including_the_verified_index(batch, monkeypatch):
+    plan = batch.invoke()
+    store = batch.store
+    reads = []
+    original = store.list
+
+    def observe(remote, **options):
+        reads.append((remote, options.get("recursive", True)))
+        return original(remote, **options)
+
+    monkeypatch.setattr(store, "list", observe)
+    store.reads.clear()
+    store.events.clear()
+    result = batch.apply(plan)
+    assert result["complete"] and len(result["removed"]) == 4
+    assert not store.events  # No upload or download of any payload during apply.
+    assert len(store.reads) == 2  # Direct canonical index readback at preflight.
+    for index in store.reads:
+        remote = index.removesuffix("/" + archive.INDEX)
+        assert reads.count((remote, False)) == 1
+        assert reads.count((remote, True)) == 1 + len(result["removed"])
+    assert len(reads) == 12
+
+
+@pytest.mark.parametrize("damage", ["duplicate-index", "index-size", "index-hash", "missing-index",
+                                    "duplicate-file", "missing-hash", "extra-file", "missing-file"])
+def test_changed_listing_between_links_preserves_last_copy(batch, monkeypatch, damage):
+    plan = batch.invoke()
+    combined, piece = batch.groups[0]
+    original = batch.store.list
+
+    def intervene(remote, **options):
+        items = original(remote, **options)
+        if piece.exists() or "/bundles/" not in remote or not options.get("recursive", True):
+            return items
+        commit, = [item for item in items if item["Path"] == archive.INDEX]
+        pixel, = [item for item in items if item["Path"].endswith("/frames.npy")]
+        if damage == "duplicate-index":
+            items.append(commit)
+        elif damage == "index-size":
+            commit["Size"] += 1
+        elif damage == "index-hash":
+            commit["Hashes"]["sha256"] = "0" * 64
+        elif damage == "missing-index":
+            items.remove(commit)
+        elif damage == "duplicate-file":
+            items.append(pixel)
+        elif damage == "missing-hash":
+            pixel.pop("Hashes")
+        elif damage == "extra-file":
+            items.append(dict(pixel, Path="other-name"))
+        else:
+            items.remove(pixel)
+        return items
+
+    monkeypatch.setattr(batch.store, "list", intervene)
+    with pytest.raises(ValueError):
+        batch.apply(plan)
+    assert combined.is_file() and not piece.exists()
+    assert all(group[0].exists() for group in batch.groups[1:])
+
+
 @pytest.mark.parametrize("damage", ["later-movie", "sidecar", "index", "proof", "cloud", "alias", "parent",
                                     "third-link", "missing", "replaced", "retouched", "review", "ledger",
                                     "queue-link", "lock-link"])
