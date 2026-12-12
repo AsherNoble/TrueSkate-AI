@@ -507,12 +507,12 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         previous,scene,proof=reuse
         same_reference=scene['park']['reference_sha256']==file_hash(args.park_reference)
         if scene['park']['park']==args.park and same_reference:
-            # The short reset at New Jersey can put a bright floor stripe
-            # under board 2 and trigger the overlay guard. Keep the strict
-            # idle and scenery checks. If the camera moved, take the existing
-            # fixed detour from the guarded starting view before any reset.
-            direct_reload=(bool(idle) and args.park=='SLS 2015: New Jersey'
-                           and scene['skateboard']['id']==args.skateboard==2)
+            # A short reset can put a stripe under board 2 at New Jersey or
+            # reverse board 0 at Double Infinity. On a moved view use the
+            # existing guarded detour before resetting these two pairs.
+            direct_reload=(bool(idle) and scene['skateboard']['id']==args.skateboard
+                           and (args.park,args.skateboard) in (('SLS 2015: New Jersey',2),
+                                                               ('Skatepark: Double Infinity',0)))
             if checked_park('reuse-park-start',reset_limit=0 if direct_reload else 1) is not None:
                 park_receipt=reuse_receipt(selector,previous,proof,'park')
             else:

@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-13 — Double Infinity marker stop and V4f closure (M1-RECURSIVE-ROUND4F-20261213)
+
+- **Ran** Recovered 70136 after WDA dropped out following disarm. Decoded all 10,481 frames, verified attachment cleanup and withheld the 180.298 s movie. Reviewed only the deck on 70120. Settled 70124 with capture paused.
+- **Result** V4f closed at 365 eligible clips from five takes. The first 73 Double Infinity clips bring all ten parks into the corpus. Preflight 70468 stopped before dispatch on a disabled marker option, as in V4d.
+- **Decision** Preserve the unused attempt. On a moved Double Infinity view with board 0, take the same guarded detour used for New Jersey board 2. All 79 collector tests passed offline. Confirm on a future repeat visit.
+
 ## 2026-12-13 — First saved movie overlap (M1-RECURSIVE-ROUND4F-20261213)
 
 - **Ran** Started the second Newark recording 44 seconds after the first transfer finished. Kept one recording per tunnel and two decode threads. Checked all 58 Drive objects for V4e through the storage handback.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** (operator: "go 2-min") 120 rows of 95 s plans: 60 procedural (40/10/10) and 60 human-derived (51/9 by source video) from IDM v2 labels of 391 new operator videos (`propose --variation mixed`: 230/230 accepted, 690 replays from 384 videos; 63 long plans). 30 cells × (2 + 2 alternating rows), quota 114 clips per cell (3420 ≈ 2 h). Bound to round-2 qualification-06 (image 07cba6), clean-fault cap 3, 1800 s tunnel (6 takes per batch), round-3 supervisor; round-2 supervisor off.
 - **Result** first 32 min (00:59–01:31 PST): 8 takes; admitted 39, 45, 45 clips (40000, 50000, 50005); 40063 withheld (no independent display phase, known class); 50196 setup timeout before gameplay, recovered clean and withheld. Two wrapper restarts by the coordinator (hardware-fault block, label worker start), then steady at ~1 take per 3.7 min (~16 takes/h, ~25 recorded gameplay min/h). Launch fixes: lease keeps the round-2 owner (firmware.py checks it); own jitter-candidate copy and `round3-` firmware log tag (round-2 log names collided). Nothing was flashed on the failed launches.
 - **Decision** collect to quota under the supervisor; no training until the operator reviews sample clips (worn decks included).
-
-## 2026-12-09 — Round-3 tooling for two-minute recordings; isolated mini-campaign passed
-
-- **Ran** (operator: "go 2-min") the campaign path for long plans: clip caps scale with plan length (20 per 42 s → 45 for 95 s), take-start margin = recording + 5 s, label-worker bound, `build_long_recording_plans.py procedural|convert`, `round_batch_timing.py`, and a round-3 wrapper (evidence `round3/`). Then an isolated mini-campaign (`mini-01`: 3 × 100 s rows, one cell, round-2 image and receiver) through the real wrapper, capture-ahead, label worker and admission.
-- **Result** 3/3 recorded, exact cleanup each time, phone empty after; 2 admitted (47 and 43 overlap clips, 600-frame clips included), 1 withheld: phone-clock held-out exchange off by 2.9 ms. This reason never appeared in round 2; the other 6 long takes were 0.0 ms. 900 s tunnel: 2 takes per batch (490 s). In the campaign, setup inside the recording took 13.4–14.1 s, so 100 s plans had only 0.9–1.2 s left at the end.
-- **Decision** two-minute rounds use 95 s plans (22 sequences; 19.5 s setup allowance). Ready for round 3; watch the held-out clock withholdings, and run the Step-5 sudo (1800 s tunnel, 6 takes per batch).
