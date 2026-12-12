@@ -6,6 +6,25 @@
 - **Next** Measure admission and archive throughput in V4c with two takes per tunnel.
 - **Link:** known gesture → labelled recording, expanding park coverage for IDM training.
 
+## December 12 recovery at The Berrics
+
+The first paired recording there finished. The second lost a foreground
+check and its cleanup held the attachment lock. Both movies were saved.
+After the original firmware was verified and disarmed, the first attachment
+was reconciled by its exact recording ID. That take later failed timing.
+The interrupted take remains withheld with a separate recovery receipt.
+
+Bright concrete looked like a selected menu tab to the old brightness
+check. Closing the ME panel hid the tabs, so the next route stayed in
+gameplay. The scenery check refused it. Starting directly from the visible
+Skateparks button worked. Both the Newark detour and The Berrics matched
+their references, then board 0 passed the independent recovery check.
+Keep the fixed routes and use one recording per tunnel.
+
+The rig evidence is in `M1-RECURSIVE-ROUND4D-20261212/heals/` under
+`rejected-200093-02`, `reviewed-200093-03` and `tabs-200093-04`. The private
+plan pool preserves the recovery scripts in `menu-client/d-04-checked-tabs/`.
+
 ## December 12 timing checks
 
 The original 5 ms limit, two independent timing anchors and both screenshot
