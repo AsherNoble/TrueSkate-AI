@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-12 — First two-take V4 tranche (M1-RECURSIVE-ROUND4C-20261212)
+
+- **Ran** collected four attempts with two takes per tunnel and two decode threads. Storage verified the admitted recording, restored it and replayed admission.
+- **Result** 73 validation clips passed. Two recordings lacked a unique supported timing phase and one hit a late USB completion. The first pair took 1,015 seconds. Closure through archive took another 21.9 minutes.
+- **Decision** Keep the three withholds. Measure the longer run across the other four new parks. The 1,099 verified clips span 18 distinct recordings and the combined corpus would contain 6,554 clips.
+
 ## 2026-12-12 — Paris stock screenshot matching (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
 
 - **Ran** checked 50 synthetic colour pairs from park previews and a complete tagged stock recording fixture, including a deliberately wrong dispatch image.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** timeline of coordinator-08 run-04 (3.26 h steady, 23 tunnel batches, 46 takes) from batch, supervisor and take file times. Each 900 s Wi-Fi tunnel batch took ~511 s for 2 takes: ~27 s start, ~125–150 s per take, ~175 s waiting for the last take's strict decode and phone cleanup. 14.1 takes/h, 9.9 gameplay min/h.
 - **Result** the fixed per-batch cost (start + final drain, ~205 s) is the main waste. Longer plans don't fit: in-recording setup is 9–10 s, so 58.5 s stop − 4 s reserve allows ≤ ~44.5 s. The held-frames gate would withhold two admitted round-2 takes (20045, 20046), so it was not deployed.
 - **Decision** release-08: up to 4 takes per tunnel with no new take after 7.5 min (drain still inside the tunnel), and up to 3 WDA launches when WDA is not ready. Plans stay 42 s. Collection is stopped by the consecutive-fault cap: SLS 2016 board-0's reversed grip check scores 12.19 > 12 on all 4 takes, which needs an operator decision.
-
-## 2026-12-07 — IDM collection round 2 started (M1-RECURSIVE-ROUND2-20261207)
-
-- **Ran** new campaign bound to its own image (07cba6, the 5 ms image + spin guard) by `recursive_round.py`: fresh 5 ms receiver, then isolated smokes until admitted clips covered 120/300/600 with a supported jittered spin (19005/06/07/10/11; 19011 gave the 600s). Manifest: 360 continuous spin-jittered procedural plans (12/cell, 33 clips/cell) plus 90 IDM-v1 human-derived replays interleaved by `extend_round_manifest.py --interleave` (+10 clips per plan; 1,890 clips target).
-- **Result** early smokes hit pre-dispatch time-budget faults and one receiver-list setup error; later smokes admitted 4 of 5. Screenshot menu checks are now advisory on recursive parks (recorded, RESET still refuses). The delivered human plans reused procedural template seeds 20100–20199, so they were rebuilt from fresh seeds 30000+.
-- **Decision** collect to quota with the round-1 coordinator/wrapper pattern; no training until the corpus is reviewed (see memory: review and wear first).
