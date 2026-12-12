@@ -7,6 +7,8 @@ Names: the **IDM** (inverse dynamics model, formerly Model 1) labels expert play
 V4 collection targets 17,361 new admitted clips across random, V2- and V3-derived recipes. The historical Drive offload passed verification and released the rig on December 12. Each closed tranche supplies its recordings and compact training bundle to storage before eviction. From V4c the collector also keeps the RGB frames needed to re-cut the training clips. On two training recordings, reusing those verified pixels reduced each laptop re-cut from about 75 seconds to under three with identical trainer input. Rig cycle savings are still to be measured.
 V3 labeled the 11.48 hours of human footage. Its moving paths can have bends too close together for the Pico. The replay builder checks complete excerpts at the 5 ms report rate and places executable ones in the collection plan.
 
+V4 training rotates window boundaries between epochs so overlapping clips contribute each 2 ms training position once. On the V3 training split, every rotation preserved all 3,008,419 distinct positions and kept context inside the original spans. This reduces frame inputs by about 68%. Validation accuracy and wall time still need measuring.
+
 ## Where we are
 
 **A learned kickflip was filmed on November 3.** Policy plan-07 played XR1 using live USB video and ESP32 Bluetooth touch. The operator confirmed episode 02 and called it a fluke. The HUD displayed KICKFLIP, then NOSE MANUAL. A different live WDA policy previously landed a stationary Varial and two Pop shove-its. Repeated intentional plain kickflips through WDA or the hand are still open.
