@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-13 — R4f verified handback (IDM-DRIVE-TRANCHE-ROUND4F-20261213)
+
+- **Ran** verified five recording archives and the training bundle, restored a full 189-file recording through ordinary admission and checked the protected evidence after reclaiming ten inactive original pixel files.
+- **Result** all 58 cloud objects matched, bringing A–F to 2,267 clips. Active work took 29.64 minutes. A service restart delayed independent checks and total elapsed time reached 54.46 minutes. The rig released with 75.35 GiB free.
+- **Decision** resume interrupted handbacks from receipts. Keep withheld movies and compact data. The proposed G release passed 541 offline tests and still needs a matching closed handoff.
+
 ## 2026-12-13 — R4e handback and earlier compact recovery (IDM-DRIVE-TRANCHE-ROUND4E-20261213)
 
 - **Ran** archived five E recordings, restored one through the original admission checks during training bundle publication, then independently restored A–D and verified their original loader digests.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** (operator: "run the recording tests") isolated XR2 takes with new continuous 100 s and 160 s plans (`build_long_recording_plans.py`; 24/40 sequences, same 5 ms firmware, spin jitter and checks) in 2-/3-minute recordings; recorder stop 1.5 s before the recording length. Three more one-minute limits had to be lifted first: the display observer (59 s), the timed player (60 s) and the native duration check (60 s).
 - **Result** 6 recordings, 0 recorder start failures, 0 stop timeouts, 0 attachments left behind, stock firmware restored each time. Stop replies took 0.1–0.2 s and returned about 100 bytes: the movie is pulled, not sent back in base64. 2 min: 278 MB, 43 s pull, 6,730 frames, about 162 s from stop to verified export. 3 min: 429 MB, 72–87 s pull, about 10,350 frames, about 265 s. Setup ~9–10 s, about 5 s left at the end. Rig RAM ≤ 4.9 GiB used, swap flat at 277 MB. Timing proof: 2 min, 2 of 3 passed (1 withheld: no display phase, 17 of 110 round-2 takes). 3 min, 1 of 2 passed (1 withheld: no equal-duration pair, 3 of 110 round-2 takes). A third 3-min take recorded and cleaned up, then failed its post-stop touch-anchor check on a WDA timeout.
 - **Decision** longer recordings are viable. Adopting them needs the operator's go: regenerate unstarted rows as 100 s plans through the manifest extension path, admission/campaign support for the long profiles, and the AGENTS.md/DEPLOYMENT.md one-minute rule changed. Recommend 2 min first. Live campaign resumed.
-
-## 2026-12-08 — Round-2 release-11: no empty callbacks, faster native decode, direct park detour
-
-- **Ran** release-11 on coordinator-14 (0.52 h, 9 takes, then the Step-0 PAUSE): a failed reuse-park reset goes straight to one alternate-park detour; a take callback that finds two stopped movies waits (until the batch cutoff) for the native worker instead of returning empty; the admission code identity no longer imports torch (−5.5 s per callback, identity hash unchanged); the per-batch native worker decodes with 2 threads (same strict ffprobe decode; idle bench 392 → 211 s); up to 5 takes per batch.
-- **Result** empty callbacks 7 → 0; native decode 155 s → 60–130 s per take; takes now start 1–8 s after the previous one ends. Rate 17.8 → 17.3 takes/h (12.5 → 12.1 gameplay min/h), but 4 of 9 takes were cell changes (board switch + session marker, 130–250 s setup) and the sample is short. Not done: one long-lived take process (it would weaken the one-take-per-callback fault isolation; the per-callback start-up work is now ~3 s plus imports). Step 4 found little to trim: the ~13 s before and ~17 s after each recording are touch-anchor clock calibrations and attachment proofs.
-- **Decision** keep release-11. Next lever is Step 5 (30-min tunnel, one operator sudo run) and fewer cell changes per hour; re-measure over ≥ 1 h after the Step-0 tests.
