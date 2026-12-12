@@ -4,6 +4,7 @@ from uuid import UUID
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -25,6 +26,8 @@ BIDIRECTIONAL_PROFILE='stock-anchored-bidirectional-v1'
 ABSOLUTE_PROFILE='stock-absolute-held-swap-phase-v1'
 ABSOLUTE_EQUAL_PAIR_PROFILE='stock-absolute-held-swap-phase-v2'
 ABSOLUTE_BOOKENDS_PROFILE='stock-absolute-held-swap-phase-v3'
+STOCK_BT709_BOOKENDS_PROFILE='stock-absolute-held-swap-phase-v3-bt709-full'
+BOOKENDS_PROFILES=(ABSOLUTE_BOOKENDS_PROFILE,STOCK_BT709_BOOKENDS_PROFILE)
 DIAGNOSTIC_ABSOLUTE_PROFILE='diagnostic-absolute-held-swap-phase-v1'
 DIAGNOSTIC_EQUAL_PAIR_PROFILE='diagnostic-absolute-held-swap-phase-v2'
 DIAGNOSTIC_BT709_PROFILE='diagnostic-absolute-held-swap-phase-v2-bt709-full'
@@ -410,13 +413,22 @@ def require_full_range_bt709(movie):
         stream,=container.streams.video
         ctx=stream.codec_context
         if ctx.pix_fmt not in ('yuv420p','yuvj420p') or not _bt709_tags(ctx):
-            raise ValueError('diagnostic requires full-range BT.709 video with sRGB transfer')
+            raise ValueError('display alignment requires full-range BT.709 video with sRGB transfer')
         return ctx.height,ctx.width
+
+
+def stock_profile(qualification):
+    """Choose once from the independent park check before recording any gameplay."""
+    if qualification.get('alignment_profile')!=DIAGNOSTIC_BT709_PROFILE:
+        return ABSOLUTE_BOOKENDS_PROFILE
+    if not qualification.get('park') or not re.fullmatch('[a-f0-9]{64}',qualification.get('reference_sha256') or ''):
+        raise ValueError('BT.709 stock profile needs a park-specific reference')
+    return STOCK_BT709_BOOKENDS_PROFILE
 
 
 def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     folder=Path(folder)
-    profiles=((BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE)
+    profiles=((BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,*BOOKENDS_PROFILES)
               if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE,DIAGNOSTIC_BT709_PROFILE))
     if alignment_profile is not None and alignment_profile not in profiles:
         raise ValueError('unsupported stock display alignment profile')
@@ -425,9 +437,10 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     movie=folder/'native.mp4'
     if UUID(exp['uuid'])!=uid or movie.stat().st_size!=exp['bytes'] or digest(movie)!=exp['sha256']:
         raise ValueError('display-clock native movie identity or bytes changed')
-    bt709=alignment_profile==DIAGNOSTIC_BT709_PROFILE
+    bookends=alignment_profile in BOOKENDS_PROFILES
+    bt709=alignment_profile in (DIAGNOSTIC_BT709_PROFILE,STOCK_BT709_BOOKENDS_PROFILE)
     if bt709:
-        if not (folder/'game-coast.json').is_file():
+        if not stock and not (folder/'game-coast.json').is_file():
             raise ValueError('BT.709 diagnostic requires both authenticated coast screenshots')
         source_shape=require_full_range_bt709(movie)
     if stock:
@@ -440,7 +453,7 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
                            reference_sha256=scene['reference_sha256'])
     else:
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
-    if alignment_profile==ABSOLUTE_BOOKENDS_PROFILE:
+    if bookends:
         native,pts,small,grids,marker_blocks=read_cadence_movie(folder,max_time_us,include_bookends=True)
     else:
         native,pts,small,grids=read_cadence_movie(folder,max_time_us)
@@ -449,15 +462,15 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
         # small images for motion and apply identical time masks and grid positions.
         grids=DeferredScopeGrids(folder,pts,source_shape,bt709=True)
     windows=load(folder/'marker-bookends.json')['windows']
-    absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,
+    absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,*BOOKENDS_PROFILES,
                                    DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE,DIAGNOSTIC_BT709_PROFILE)
     if absolute:
         phys,holds,trace_error,checks,hashes,bounds=physical_recording(folder,uid,windows,max_time_us/1e6,include_bounds=True)
-        paired=alignment_profile in (ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE,
+        paired=alignment_profile in (ABSOLUTE_EQUAL_PAIR_PROFILE,*BOOKENDS_PROFILES,
                                      DIAGNOSTIC_EQUAL_PAIR_PROFILE,DIAGNOSTIC_BT709_PROFILE)
         match=absolute_stock_match(folder,uid,native,pts,phys,bounds,trace_error,small,grids,max_time_us,stock=stock,
                                   bt709=bt709,allow_equal_pair=paired and len(holds)==2,
-                                  allow_single_hold=alignment_profile==ABSOLUTE_BOOKENDS_PROFILE and len(holds)==1)
+                                  allow_single_hold=bookends and len(holds)==1)
         if 'single_hold_phase' in match:
             independent=check_single_hold_bookends(marker_blocks,match['offset_s'],checks,
                         native['marker_fit']['heldout_max_absolute_ms'],max_time_us,trace_error)
@@ -492,8 +505,8 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
                                        else 'irregular-spacing')
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,**options)
     elif raw_stock or alignment_profile==BIDIRECTIONAL_PROFILE:
-        options={'stock_anchors':match['anchors']}
-        if alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,ABSOLUTE_BOOKENDS_PROFILE):
+        options={'stock_anchors':match['anchors'],'bt709':bt709}
+        if alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,*BOOKENDS_PROFILES):
             options['anchor_profile']=('single-hold-bookends' if 'single_hold_bookend_check' in match
                                        else 'equal-elapsed-pair' if 'equal_duration_elapsed_pair' in match
                                        else 'irregular-spacing')
@@ -745,7 +758,10 @@ def verify_stock(folder,max_time_us):
             raise ValueError('stock display diagnostic park or reference differs')
     elif canonical_park(scene['park'])!='Workshop':
         raise ValueError('legacy display diagnostic only qualifies Workshop')
-    result=measure(folder,max_time_us,stock=True,alignment_profile=manifest.get('alignment_profile'))
+    profile=manifest.get('alignment_profile')
+    if profile==STOCK_BT709_BOOKENDS_PROFILE and stock_profile(prior)!=profile:
+        raise ValueError('BT.709 stock profile needs its matching moving diagnostic')
+    result=measure(folder,max_time_us,stock=True,alignment_profile=profile)
     if result['run']!=manifest['run'] or result['display_evidence_sha256']['display.ktrace']==prior['display_sha256']:
         raise ValueError('stock display witness identity mismatch')
     return dict(result,witness_sha256=digest(folder/MANIFEST))

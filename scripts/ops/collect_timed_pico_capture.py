@@ -1160,6 +1160,7 @@ def _run_capture(args, rsd, event, resources):
             raise ValueError('stock display cadence needs its verified park prelude reference')
         qualification=cadence.qualify_diagnostic(prior_cadence,park=args.park,reference=args.park_reference,
                                                    cache_dir=getattr(args,'display_cadence_cache',None))
+        display_profile=cadence.stock_profile(qualification)
         if plan.get('timing_parent_sha256')==file_hash(args.plan):
             shutil.copyfile(args.plan,out/'source-plan.json')
     if args.pause_file.exists():
@@ -1434,7 +1435,7 @@ def _run_capture(args, rsd, event, resources):
         if prior_cadence:
             save(out/cadence.MANIFEST,dict(schema='xr2-stock-display-cadence-v1',run=marks.run,
                  recording_uuid=recording['uuid'],moving_diagnostic=qualification,prelude='cadence-prelude',
-                 alignment_profile=cadence.ABSOLUTE_BOOKENDS_PROFILE))
+                 alignment_profile=display_profile))
             metadata['frame_witness_source']=cadence.SOURCE
         if replaykit:
             # The operator can safely open Control Center only after the touch-anchor runs.

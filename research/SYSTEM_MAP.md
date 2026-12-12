@@ -7,6 +7,8 @@ Names: the **IDM** (inverse dynamics model, formerly Model 1) labels expert play
 V4 collection targets 17,361 new admitted clips across random, V2- and V3-derived recipes. The historical Drive offload passed verification and released the rig on December 12. Each closed tranche supplies its recordings and compact training bundle to storage before eviction. Budget for the exact compact frames after admission and for a full take while proof is pending. The collector keeps 50 GiB free and requires hard links when assembling the final bundle. From V4c the collector also keeps the RGB frames needed to re-cut the training clips. On two training recordings, reusing those verified pixels reduced each laptop re-cut from about 75 seconds to under three with identical trainer input. Rig cycle savings are still to be measured.
 V3 labeled the 11.48 hours of human footage. Its moving paths can have bends too close together for the Pico. The replay builder checks complete excerpts at the 5 ms report rate and places executable ones in the collection plan.
 
+Paris screenshots and video use different brightness conversions by default. For future Paris collection the [park diagnostic fixes the conversion](../docs/WORKFLOWS.md) before recording. The new stock check passed a synthetic recording and rejected the wrong screenshot. A live Paris recording still needs to pass.
+
 V4 training rotates window boundaries between epochs so overlapping clips contribute each 2 ms training position once. On the V3 training split, every rotation preserved all 3,008,419 distinct positions and kept context inside the original spans. This reduces frame inputs by about 68%. Validation accuracy and wall time still need measuring.
 
 ## Where we are

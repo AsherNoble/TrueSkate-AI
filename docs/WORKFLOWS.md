@@ -482,6 +482,15 @@ PYTHONPATH=src:scripts/ops python scripts/ops/probe_xr2_frame_witness.py \
 
 The collector records a single WDA push in the prelude. When the rolling game resumes, distinctive pauses in its display refreshes can identify exactly which native images were on screen. The 42-second plan preserves the five human-derived sequences, five random sequences and their finger assignments. Only Pico reports from the planned training intervals supply labels. The export checks each recording's own game images, display events, same-boot UIKit anchors and USB receipts. Campaign registration requires separate 120-, 300- and 600-frame episodes from the first admitted recording.
 
+The park diagnostic fixes the brightness conversion before the new recording starts.
+Only a park qualified with the tagged BT.709 diagnostic uses
+`stock-absolute-held-swap-phase-v3-bt709-full`. It compares the brightness of
+the tagged sRGB dispatch screenshot with the native full-range BT.709 luma
+plane on the same grid in the same request interval. Missing or conflicting
+tags fail the check. The four-level brightness limit, physical clock checks,
+bookends and 5 ms budget are unchanged. Replay the original profile recorded
+in each witness. Never try another conversion after a rejection.
+
 Start the bounded transaction with a fresh instance of the GUI launcher in the training Mac’s existing desktop session. This gave the sender enough time to replenish the Pico queue before its 100 ms watchdog expired. [Rig launcher](../scripts/ops/gui_run/README.md)
 
 The timed player needs the tested Pico firmware. After installing it, wait for XR2 to identify the Pico USB accessory and check eight advancing board-clock replies on the same boot before the neutral-report test. Finish the booking by restoring and verifying the saved firmware. The campaign command itself operates the recorder and player.
