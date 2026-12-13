@@ -355,6 +355,14 @@ actual space. A retention proof needs a fresh full download of the compact
 bundle, even for one selected ID. Use one compact-only review for the whole
 cleared set. Keep the prior approval and proof requirements for every batch.
 
+The sample download covers one original recording. During its admission
+check the verifier uploads the compact training bundle and reads back its
+index. That sample cannot prove recovery of the compact bundle. Even where
+labels match, recutting and packing can change both the frame and timestamp
+arrays. Check the distinct archive and member hashes for each proof.
+The sample verifier holds the active queue lock. Finish that verification
+before starting the compact supervisor, which requires both queues.
+
 When the bundle fits the time budget, the one-shot proof above is simplest.
 Otherwise use the staged command below with the **independently saved**
 training index hash. Have the storage supervisor own an empty private
