@@ -1054,7 +1054,7 @@ def board_probe(args, stage):
             raise RuntimeError(f'{stage} disarmed board clock check failed')
 
 
-def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver):
+def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, reader=None):
     """One foreground poll. Keep failure categories, never raw app names or endpoint details."""
     try:
         if broadcast_receiver is not None and broadcast_receiver.poll() is not None:
@@ -1063,7 +1063,8 @@ def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver):
             return 'screenshot-worker-failed'
         if pause.exists():
             return 'operator-pause'
-        if http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME:
+        request = reader.read if reader is not None else http
+        if request(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME:
             return 'other-foreground'
     except Exception as exc:
         return 'guard-read-timeout' if is_reply_timeout(exc) else 'guard-read-failed'
@@ -1073,19 +1074,30 @@ def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver):
 def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=None, after_disarm=None, broadcast_receiver=None):
     done = threading.Event()
     failures = []
+    reader = None
+    # Only the named capture may use a persistent connection for its read-only polls.
+    pilot = os.environ.get('TRUESKATE_WDA_FOREGROUND_TAKE')
+    if pilot and pilot == args.out.name:
+        from wda_foreground import ForegroundReader
+        reader = ForegroundReader(phone)
     def confirmed_disarm():
         done.set()
         after_disarm()
     def guard():
-        while not done.wait(.5):
-            reason = motion_guard_failure(args.pause_file, phone, witness_worker, broadcast_receiver)
-            if reason is None:
-                continue
-            # A request issued while armed can return during the closing helper switch.
-            if not done.is_set():
-                unsafe.set()
-                failures.append(reason)
-            return
+        try:
+            while not done.wait(.5):
+                reason = motion_guard_failure(args.pause_file, phone, witness_worker, broadcast_receiver,
+                                              reader=reader)
+                if reason is None:
+                    continue
+                # A request issued while armed can return during the closing helper switch.
+                if not done.is_set():
+                    unsafe.set()
+                    failures.append(reason)
+                return
+        finally:
+            if reader is not None:
+                reader.close()
     guard_thread = threading.Thread(target=guard,daemon=True)
     with board_port(args) as port:
         time.sleep(.25)
@@ -1110,6 +1122,11 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
             if failures:
                 try:
                     event_logger(args.out/'events.jsonl')('motion-guard-stopped',reason=failures[0])
+                except OSError:
+                    pass
+            if reader is not None and not guard_thread.is_alive():
+                try:
+                    event_logger(args.out/'events.jsonl')('foreground-read-counts',**reader.stats())
                 except OSError:
                     pass
     save(args.out/'player.json',result)

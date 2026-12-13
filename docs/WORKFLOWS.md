@@ -820,6 +820,15 @@ proposal index to `propose --prior-proposals` to preserve excerpt and seed diver
 `build_v4_tranche.py` consumes the qualified park references, indexes, checkpoint identities
 and previous closed handoffs and writes a finite manifest and the referenced plans.
 
+The optional `TRUESKATE_WDA_FOREGROUND_TAKE` setting takes one exact recording
+directory name in the isolated collector. During that playback only, the guard
+can reuse one HTTP connection. Every poll still sends a new read of
+`/wda/activeAppInfo` after the usual half-second wait. A timeout, broken
+connection, unreadable response or different foreground app stops play without
+a retry. Only the connection and poll counts and maximum reply time are logged.
+Leave the setting unset for the original transport. No menu, recording or
+dispatch commands use this connection.
+
 At handoff, keep the collector lease and pause the campaign after the native exports finish.
 When named label or pack reservations remain, or an interrupted callback left partial
 quota counts, give the closure command

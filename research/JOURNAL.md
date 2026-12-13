@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-13 — Reusing the WDA connection during one playback
+
+- **Ran** Sent 300 fresh foreground reads through each client to a local mock server. Checked broken connections, late replies and app changes.
+- **Result** One connection carried all 300 replies with reuse enabled, versus 300 connections before. The first failed poll still cancelled playback. Rig latency and admission rates remain unmeasured.
+- **Decision** Keep the original client by default. Allow an exact recording name to opt in on a future batch and record only counters and maximum reply latency.
+
 ## 2026-12-13 — Verified V4g archive and fresh schedules (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
 
 - **Ran** Matched the four V4g admissions to the storage receipts and checked 426 more schedules offline against the existing plan pool.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** the native pull/decode worker at 3 threads instead of 2 (per-batch `decode-threads` file read by the round wrapper; label worker unchanged, both nice 19) for 3.7 h, then 2 threads again for 1.8 h.
 - **Result** setup times did not change (start to play 9–13 s; cadence reset 0.6–1.3 s). 3 threads: 31 takes, 15 admitted, 12 withheld on timing (mostly no independently supported display phase), 10.5 admitted gameplay min/h. 2 threads: 16 takes, 12 admitted, 1 withheld, 17.5 min/h (9 takes/h, ~390 clips/h).
 - **Decision** keep 2 threads. Decode load during a recording costs display-phase evidence even when setup looks healthy.
-
-## 2026-12-09 — Round 3b switched to three-minute recordings (155 s plans)
-
-- **Ran** (operator: "yes 1.45x gameplay 3 minute recordings") new profile `continuous-155s-stock-v1` (38 sequences, 4 parents, same 19.5 s setup allowance as 95 s); 3-min batches (4 takes per 1800 s tunnel); one bounded retry on post-stop anchor status reads; `replan_round_rows.py`. Under PAUSE, 91 untouched 95 s rows → 70 three-minute rows in 24 cells (human-derived from the same IDM v2 proposals, procedural fresh seeds), manifest-02 with a ledger migration and audit. Worker receipts made before the swap named manifest-01 and blocked 4 batches; release-04 accepts them across a recorded migration.
-- **Result** first 3-min takes: 50018 and 40361 stopped before motion on GB 2024/1 scene faults (a mission banner; then lost foreground during the cadence reset), recovered clean. 40365, 50031 and 50036 ran clean: stop at ~167 s, anchors 15–18 s later with no WDA timeouts, pull ~87–96 s, decode 207 s, exact cleanup; 40365 admitted 73 clips. Take-to-take ~270–320 s. IDM check: v2 labels of the operator's footage are stationary (2 of 103,751 board contacts have a path sample; its validation path accuracy is 0–4% on the finger tracks). That is the model's output, not an export bug. Replay spin taps are jittered.
-- **Decision** keep 3-min rows (no recorder, attachment or post-stop faults). Next: v3 needs a fix for its movement head before human-derived replays carry flicks or curves.
