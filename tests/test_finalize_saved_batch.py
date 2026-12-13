@@ -1,7 +1,9 @@
 from contextlib import contextmanager
 import fcntl
+import os
 from pathlib import Path
 import sys
+import time
 import pytest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts/ops"))
@@ -200,7 +202,8 @@ def first_single(pair):
     result = control.parent / "result.json"
     save(result, dict(load(result), attempts=1))
     labels = Path(report["config"]["label_worker_control"]) / "worker-status.json"
-    save(labels, dict(load(labels), manifest_sha256=identity, processed={}))
+    save(labels, dict(load(labels), manifest_sha256=identity, processed={}, pid=os.getpid(),
+                      heartbeat_epoch_s=time.time()))
     return pair
 
 
@@ -216,6 +219,158 @@ def test_single_movie_requires_explicit_mode_and_intact_bytes(first_single):
     (capture / "last/native.mp4").write_bytes(b"other")
     with pytest.raises(ValueError, match="identity"):
         batch.next_batch_movie(**first_single, first_single=True)
+
+
+def test_first_idle_pair_needs_one_mode_and_enough_time(first_single):
+    assert batch.next_batch_movie(**first_single, idle_single=True) == "last"
+    with pytest.raises(ValueError, match="mode"):
+        batch.next_batch_movie(**first_single, first_single=True, idle_single=True)
+    for value in (1799, float("nan"), float("inf")):
+        assert batch.next_batch_movie(**dict(first_single, remaining_seconds=value), idle_single=True) is None
+    (first_single["capture"] / "last/cleanup-intent.json").touch()
+    with pytest.raises(ValueError, match="transfer"):
+        batch.next_batch_movie(**first_single, idle_single=True)
+
+
+@pytest.fixture
+def later_single(first_single):
+    root = first_single["capture"]
+    control, manifest = first_single["control"], first_single["manifest"]
+    source = load(manifest)
+    older = dict(id="older", park="old", skateboard=1)
+    source["recordings"].insert(0, older)
+    source["quotas"].insert(0, dict(park="old", skateboard=1, clips=73))
+    save(manifest, source)
+    identity = file_hash(manifest)
+    ledger = load(root / "campaign.json")
+    ledger["manifest_sha256"] = identity
+    ledger["recordings"]["older"] = "admitted"
+    save(root / "campaign.json", ledger)
+    (root / "older").mkdir()
+    save(root / "older/capture.json", {"status": "captured"})
+    save(root / "older/admission.json", {"status": "admitted", "episodes": [[0, 60]] * 73})
+    save(root / "older/labels.json", {})
+    save(root / "older/worker-registration.json", {"status": "admitted"})
+    save(root / "older/clock-evidence.json", {"status": "passed"})
+    report = load(control / "supervisor.json")
+    report["config"]["manifest_sha256"] = identity
+    save(control / "supervisor.json", report)
+    status = Path(report["config"]["label_worker_control"]) / "worker-status.json"
+    save(status, dict(load(status), manifest_sha256=identity, processed={"older": "admitted"}))
+    return first_single
+
+
+def test_idle_handoff_is_explicit_and_never_rewrites_receipts(later_single):
+    root = later_single["capture"]
+    before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    assert batch.next_batch_movie(**later_single) is None
+    assert batch.next_batch_movie(**later_single, first_single=True) is None
+    assert batch.next_batch_movie(**later_single, idle_single=True) == "last"
+    assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+    with pytest.raises(ValueError, match="mode"):
+        batch.next_batch_movie(**later_single, first_single=True, idle_single=True)
+    with pytest.raises(ValueError, match="mode"):
+        batch.next_batch_movie(**later_single, idle_single=1)
+
+
+def test_idle_single_prior_pack_must_be_complete(later_single):
+    root = later_single["capture"]
+    old = root / "older"
+    ledger = load(root / "campaign.json")
+    ledger["recordings"]["older"] = batch.PENDING
+    ledger["pending_exports"].insert(0, dict(id="older", park="old", skateboard=1, reserved_clips=73))
+    save(root / "campaign.json", ledger)
+    proof = load(old / "admission.json")
+    (old / "admission.json").unlink()
+    (old / "labels.json").unlink()
+    (old / "worker-registration.json").unlink()
+    assert batch.next_batch_movie(**later_single, idle_single=True) is None
+    save(old / "labels.json", {})
+    assert batch.next_batch_movie(**later_single, idle_single=True) is None
+    save(old / "worker-registration.json", {})
+    assert batch.next_batch_movie(**later_single, idle_single=True) is None
+    save(old / "worker-registration.json", {"status": "admitted"})
+    assert batch.next_batch_movie(**later_single, idle_single=True) is None
+    save(old / "admission.json", proof)
+    assert batch.next_batch_movie(**later_single, idle_single=True) == "last"
+    (old / "labels.json").unlink()
+    save(old / "clock-evidence.json", {"status": "withheld"})
+    assert batch.next_batch_movie(**later_single, idle_single=True) is None
+
+
+@pytest.mark.parametrize("reason", ["withheld", "fault", "missing", "skip", "board", "other-park",
+                                    "older-cell", "quota", "unknown", "work", "previous", "processed",
+                                    "extra", "stop", "epoch", "retry", "room", "threads", "transfer",
+                                    "stale", "future", "pid", "bad-status", "bad-receipt", "bad-clock"])
+def test_busy_or_out_of_order_single_does_not_overlap(later_single, reason):
+    root, manifest, control = (later_single[k] for k in ("capture", "manifest", "control"))
+    ledger, source = load(root / "campaign.json"), load(manifest)
+    report = load(control / "supervisor.json")
+    labels = Path(report["config"]["label_worker_control"]) / "worker-status.json"
+    state = load(labels)
+    raw = root / "last/raw-acquisition.json"
+    if reason == "withheld":
+        ledger["recordings"]["older"] = "withheld independent timing evidence"
+    if reason == "fault":
+        ledger["capture_failures"] = {"older": {}}
+    if reason == "missing":
+        del ledger["recordings"]["older"]
+    if reason == "skip":
+        source["recordings"].insert(1, dict(source["recordings"][0], id="spare"))
+    if reason == "board":
+        source["recordings"][-1]["skateboard"] = 1
+    if reason == "other-park":
+        source["recordings"][-1]["park"] = "different"
+    if reason == "older-cell":
+        source["recordings"][0].update(park="park", skateboard=0)
+    if reason == "quota":
+        source["quotas"][-1]["clips"] = 145
+    if reason == "unknown":
+        (root / "orphan").mkdir()
+        save(root / "orphan/recording.json", {})
+    if reason == "work":
+        state["active_action"] = "publish"
+    if reason == "previous":
+        save(raw, dict(load(raw), previous_raw={"id": "previous"}))
+    if reason == "processed":
+        state["processed"].clear()
+    if reason == "stale":
+        state["heartbeat_epoch_s"] -= 16
+    if reason == "future":
+        state["heartbeat_epoch_s"] += 60
+    if reason == "pid":
+        state.pop("pid")
+    if reason == "bad-status":
+        state["processed"]["older"] = "withheld"
+    if reason == "bad-receipt":
+        save(root / "older/worker-registration.json", {"status": "defer-to-main"})
+    if reason == "bad-clock":
+        save(root / "older/clock-evidence.json", {"status": "withheld"})
+    if reason == "extra":
+        save(raw, dict(load(raw), stopped_attachments=["saved", "unknown"]))
+    if reason == "stop":
+        (root / "STOP").touch()
+    if reason == "epoch":
+        ledger["physical_epoch"] = {"active": True}
+    if reason == "retry":
+        ledger["preflight_retry_recoveries"] = ["previous"]
+    if reason == "room":
+        later_single["room"] = 1
+    if reason == "threads":
+        report["config"]["worker_threads"] = 3
+    if reason == "transfer":
+        (root / "last/native.mp4").write_bytes(b"other")
+    save(manifest, source)
+    identity = file_hash(manifest)
+    report["config"]["manifest_sha256"] = identity
+    save(control / "supervisor.json", report)
+    save(root / "campaign.json", dict(ledger, manifest_sha256=identity))
+    save(labels, dict(state, manifest_sha256=identity))
+    if reason == "transfer":
+        with pytest.raises(ValueError, match="identity"):
+            batch.next_batch_movie(**later_single, idle_single=True)
+    else:
+        assert batch.next_batch_movie(**later_single, idle_single=True) is None
 
 
 @pytest.mark.parametrize("reason", ["park", "board", "quota", "label", "history", "earlier", "raw",

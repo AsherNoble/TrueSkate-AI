@@ -4,6 +4,7 @@ import fcntl
 import math
 import os
 from pathlib import Path
+import time
 from types import SimpleNamespace
 
 from collect_timed_pico_capture import file_hash, load
@@ -13,22 +14,90 @@ from fixed_scene_selector import LEASE
 from xr2_timed_paths.run_comparison import connection
 
 
-def next_batch_movie(capture, manifest, control, owner, *, remaining_seconds, room, first_single=False):
+def _idle_pair(capture, rows, quotas, rid, view, raw, labels):
+    """A single saved export at the start of a fresh park/board block.
+
+    An older worker pack may be awaiting ledger registration. It must
+    already be complete. No physical or proof work may be in progress.
+    """
+    state = view["state"]
+    pending = view["pending"]
+    index = next(i for i, row in enumerate(rows) if row["id"] == rid)
+    stamp = labels.get("heartbeat_epoch_s")
+    if (type(stamp) not in (int, float) or not 0 <= time.time() - stamp <= 15
+            or type(labels.get("pid")) is not int or labels["pid"] <= 0):
+        return False
+    if (index + 1 >= len(rows) or pending[-1]["id"] != rid
+            or state.get("physical_epoch") or state.get("preflight_retry_recoveries")
+            or labels.get("active_id") or labels.get("active_action")
+            or raw.get("previous_raw") is not None
+            or raw.get("stopped_attachments") != [raw["recording_uuid"]]):
+        return False
+
+    def cell(row):
+        return row["park"], row["skateboard"]
+
+    key = cell(rows[index])
+    quota = [q["clips"] for q in quotas if cell(q) == key]
+    if (len(quota) != 1 or type(quota[0]) is not int
+            or quota[0] < 2 * pending[-1]["reserved_clips"]
+            or cell(rows[index + 1]) != key or any(cell(r) == key for r in rows[:index])):
+        return False
+    # No earlier unassigned spare may be chosen instead of the next row.
+    earlier = {r["id"] for r in rows[:index]}
+    if set(state["recordings"]) != earlier | {rid}:
+        return False
+    waiting = {r["id"] for r in pending[:-1]}
+    if view["ready"] != waiting:
+        return False
+    expected = {rid}
+    for name in earlier:
+        status = state["recordings"][name]
+        if status == "quota filled":
+            continue
+        folder = capture / name
+        if (labels.get("processed", {}).get(name) != "admitted"
+                or not (folder / "worker-registration.json").is_file()
+                or load(folder / "worker-registration.json").get("status") != "admitted"
+                or not (folder / "admission.json").is_file()
+                or load(folder / "admission.json").get("status") != "admitted"
+                or not (folder / "labels.json").is_file()
+                or load(folder / "clock-evidence.json").get("status") != "passed"):
+            return False
+        if name in waiting:
+            if status != PENDING:
+                return False
+        elif status != "admitted":
+            return False
+        expected.add(name)
+    if (view["folders"] != expected or set(labels.get("processed", {})) != expected - {rid}
+            or any(p.parent.name not in expected for artifact in
+                   ("start-intent.json", "recording.json", "raw-acquisition.json", "capture.json", "admission.json")
+                   for p in capture.glob("*/" + artifact))):
+        return False
+    return True
+
+
+def next_batch_movie(capture, manifest, control, owner, *, remaining_seconds, room, first_single=False,
+                     idle_single=False):
     """Identify one verified saved movie for the next normal native worker.
 
     By default both tunnels take two recordings. A caller can instead request
     one handoff after the first single recording of a fresh tranche, with no
     other work pending and no park or board change. The transfer must already
-    be complete. None means drain the saved movie before another batch. The
+    be complete. The separate idle_single mode also accepts earlier clean,
+    fully processed recordings in other park/board blocks.
+    None means drain the saved movie before another batch. The
     caller also drains it if the next batch is cancelled.
     """
     from run_timed_pico_capture_ahead import (
         HANDOFF, attached_label_worker, native_transferred, rows_for, snapshot,
     )
 
-    if type(first_single) is not bool:
+    if (type(first_single) is not bool or type(idle_single) is not bool
+            or (first_single and idle_single)):
         raise ValueError("choose a supported native handoff mode")
-    attempts = 1 if first_single else 2
+    attempts = 1 if first_single or idle_single else 2
     capture, manifest, control = map(Path, (capture, manifest, control))
     if LEASE.read_text().strip() != owner:
         raise ValueError("lost collector lease before native handoff")
@@ -82,6 +151,16 @@ def next_batch_movie(capture, manifest, control, owner, *, remaining_seconds, ro
     if (labels / "STOP").exists():
         return None
     label_status = attached_label_worker(labels, config["label_worker_token"], identity, MAX_BACKLOG)
+    if idle_single:
+        if (type(report["attempts"]) is not int or type(config["max_new_captures"]) is not int
+                or len(calls) != 1 or not _idle_pair(capture, rows, load(manifest)["quotas"], rid, view,
+                                                    raw, label_status)):
+            return None
+        if (file_hash(manifest) != identity or LEASE.read_text().strip() != owner
+                or load(capture / "campaign.json") != view["state"]):
+            raise ValueError("manifest, campaign or collector lease changed during handoff")
+        if ((capture / "PAUSE").exists() or (capture / "STOP").exists() or (labels / "STOP").exists()):
+            return None
     if first_single:
         # This can happen at most once. A resumed or partially settled tranche
         # with earlier captures, even clean ones, must drain in the usual way.

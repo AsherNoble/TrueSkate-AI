@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-13 — V4g foreground stop and idle decode handoff (M1-RECURSIVE-ROUND4G-20261213)
+
+- **Ran** Reconciled two interrupted attempts. Preserved the six setup files for 70152 after True Skate left the foreground before recording. Closed the paused ledger with zero pending exports.
+- **Result** Four complete takes yielded 292 trainable clips. V4a–f have 2,267 verified clips. Across 190 offline tests the collector kept the two-thread ceiling, strict native decode, admission checks and single-take tunnel.
+- **Decision** On fresh park and board blocks, allow a fully transferred movie to finish decoding in the next tunnel only if the previous labels and packs are complete. Drain normally after a fault or withhold. Count time through storage release before judging the gain.
+
 ## 2026-12-13 — Double Infinity marker stop and V4f closure (M1-RECURSIVE-ROUND4F-20261213)
 
 - **Ran** Recovered 70136 after WDA dropped out following disarm. Decoded all 10,481 frames, verified attachment cleanup and withheld the 180.298 s movie. Reviewed only the deck on 70120. Settled 70124 with capture paused.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** round 3 stopped on its consecutive fault cap: 3 setup timeouts in a row (40006, 50199: the reply to the one-time cadence-reset tap lost within 2 s; 50112, 50196: earlier WDA status replies lost). XR2 had been up ~45 h. Operator: keep the cap, close round 3, start a new campaign. release-02: the tap is never repeated; a lost reply (now 4 s) is recorded (`cadence-reset-reply-lost`) and the unchanged scene matcher decides before motion; status reads retry once in budget; the pre-switch push may reply within 5 s and must still be acknowledged. Supervisor reboots XR2 (no passcode) after 24 h uptime at a batch boundary: restart, DDI mount, WDA relaunch, True Skate, Pico accessory and clock probe, heal.
 - **Result** round 3 final: 7 admitted takes, 288 clips (Inbound boards 0/1/2). Round 3b: round 3's 106 unstarted rows in 27 cells, quota 3054 clips, fresh ledger on the same binding, cap 3. Test reboot: back in ~3 min, every check passed, heal passed and takes resumed. First 3b takes (02:31–02:50 PST): 5 recorded with no setup faults (3 cadence-reset taps all acknowledged); 40069 admitted 45 clips; 50013 withheld (marker presentation fit exceeds clock budget); 3 awaiting admission.
 - **Decision** collect round 3b to quota under its supervisor; if the Pico is not listed after a reboot, the supervisor stops and asks the operator to replug it.
-
-## 2026-12-09 — IDM collection round 3 started on two-minute recordings (M1-RECURSIVE-ROUND3-20261209)
-
-- **Ran** (operator: "go 2-min") 120 rows of 95 s plans: 60 procedural (40/10/10) and 60 human-derived (51/9 by source video) from IDM v2 labels of 391 new operator videos (`propose --variation mixed`: 230/230 accepted, 690 replays from 384 videos; 63 long plans). 30 cells × (2 + 2 alternating rows), quota 114 clips per cell (3420 ≈ 2 h). Bound to round-2 qualification-06 (image 07cba6), clean-fault cap 3, 1800 s tunnel (6 takes per batch), round-3 supervisor; round-2 supervisor off.
-- **Result** first 32 min (00:59–01:31 PST): 8 takes; admitted 39, 45, 45 clips (40000, 50000, 50005); 40063 withheld (no independent display phase, known class); 50196 setup timeout before gameplay, recovered clean and withheld. Two wrapper restarts by the coordinator (hardware-fault block, label worker start), then steady at ~1 take per 3.7 min (~16 takes/h, ~25 recorded gameplay min/h). Launch fixes: lease keeps the round-2 owner (firmware.py checks it); own jitter-candidate copy and `round3-` firmware log tag (round-2 log names collided). Nothing was flashed on the failed launches.
-- **Decision** collect to quota under the supervisor; no training until the operator reviews sample clips (worn decks included).
