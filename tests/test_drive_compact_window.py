@@ -1,4 +1,4 @@
-"""Run the scoped E supervisor only on disposable evidence and simulated Drive."""
+"""Run the scoped storage supervisor only on disposable evidence and simulated Drive."""
 from datetime import datetime, timedelta, timezone
 import fcntl
 import inspect
@@ -14,7 +14,9 @@ from drive_compact_window import archive, queue, eviction, retention, verify
 
 
 @pytest.fixture
-def job(closed, monkeypatch):
+def job(closed, monkeypatch, request):
+    tranche = getattr(request, "param", window.WINDOW)
+    code = tranche.split("-")[0][-1]
     original, source_review, home, store = closed
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(verify.subprocess, "check_output", lambda *a, **kw: b"1")
@@ -28,7 +30,7 @@ def job(closed, monkeypatch):
     directory = original.rename(proof / "queue")
     review = dump(private / "review.json", dict(retention.read(source_review),
                   inactive_withheld_ids=[], protected_ids=["fault", "late"]))
-    owner = "codex drive-" + window.WINDOW
+    owner = "codex drive-" + tranche
     runtime = home / "trueskate-ai-runtime/tmp"
     runtime.mkdir(parents=True)
     marker = runtime / "RIG-BUSY-curved-recording"
@@ -44,12 +46,13 @@ def job(closed, monkeypatch):
     pins = (archive.identity(old), archive.identity(note))
     loader = Path(inspect.getfile(retention.load_bundle))
     scope = archive.identity(dict(review=retention.read(review), board=pins, loader=archive.digest(loader)))
-    monkeypatch.setattr(window, "SCOPES", {"round4c-20261212": scope})
-    active_root = root / "IDM-DRIVE-TRANCHE-ROUND4E-20261213"
+    scopes = "G_SCOPES" if tranche == window.G_WINDOW else "SCOPES"
+    monkeypatch.setattr(window, scopes, {"round4c-20261212": scope})
+    active_root = root / ("IDM-DRIVE-TRANCHE-" + tranche.upper())
     release = active_root / "verifier"
     release.mkdir(parents=True)
     monkeypatch.setattr(verify, "RELEASE", release)
-    current = root / "M1-RECURSIVE-ROUND4E-20261213"
+    current = root / ("M1-RECURSIVE-" + tranche.upper())
     target = root / "M1-RECURSIVE-ROUND4C-20261212"
     for campaign in (current, target):
         captures = campaign / "captures"
@@ -59,7 +62,7 @@ def job(closed, monkeypatch):
     manifest = dump(current / "manifest.json", dict(schema=queue.idm.CAMPAIGN, recordings=[dict(id="finished")]))
     ledger = dump(current / "captures/campaign.json", dict(recordings=dict(finished="admitted"),
                   manifest_sha256=archive.digest(manifest), pending_exports=[]))
-    bundle = current / "closed-v4e/bundle"
+    bundle = current / f"closed-v4{code}/bundle"
     progress = dict(smoke=True, stop=None, clips=1)
     restoration = dict(receipt_sha256="1"*64, clock_sha256="2"*64)
     handoff = dict(manifest=str(manifest), capture=str(ledger.parent), bundle_root=str(bundle),
@@ -69,11 +72,13 @@ def job(closed, monkeypatch):
     dump(bundle.parent / "handoff.json", handoff)
     result = dump(private / "result.json", dict(status=dict(stage="close", status="finished", progress=progress,
                   restoration=restoration), handoff=handoff, collector_released_at=now.isoformat(), safe_to_release=True))
+    if tranche == window.G_WINDOW:
+        monkeypatch.setattr(window, "G_RESULT", archive.digest(result))
     active_dir = active_root / "queue"
     for name in ("training-bundle.index", "training-bundle-receipt.json"):
         dump(active_dir / name, {})
     dump(active_dir / "handoff.json", dict(schema=queue.SCHEMA, root=str(root), remote_root=archive.DEFAULT_REMOTE,
-         tranche=window.WINDOW, manifest=str(manifest.relative_to(root)), ledger=str(ledger.relative_to(root)),
+         tranche=tranche, manifest=str(manifest.relative_to(root)), ledger=str(ledger.relative_to(root)),
          manifest_sha256=archive.digest(manifest), ledger_sha256=archive.digest(ledger), recording_ids=["finished"],
          bundle=dict(root=str(bundle), digest=handoff["bundle_digest"])))
     # Storage-only branches lack the newer collector. The combined release exercises the real checker.
@@ -93,6 +98,7 @@ def job(closed, monkeypatch):
                            pixels=target/"closed-v4c/bundle/take/frames.npy")
 
 
+@pytest.mark.parametrize("job", [window.WINDOW, window.G_WINDOW], indirect=True)
 def test_compact_only_reuses_all_proof_and_apply_gates(job):
     initial = job.board.read_bytes()
     original = {p:archive.digest(p) for p in job.target.rglob("*") if p.is_file()}
@@ -191,4 +197,22 @@ def test_changed_board_during_restoration_cannot_commit_proof(job):
     with pytest.raises(RuntimeError, match="unreviewed board"):
         job.run()
     assert not list(job.target.parent.rglob("restore-proof.json"))
+    assert job.pixels.stat().st_nlink == 2
+
+
+def test_window_owner_and_result_bind_separate_reviews(job):
+    pins = tuple(archive.identity(item) for item in
+                 (retention.read(job.board)["requests"][1], retention.read(job.board)["now"]))
+    review = retention.read(job.review)
+    earlier = "codex drive-" + window.WINDOW
+    later = "codex drive-" + window.G_WINDOW
+    assert window._scope(review, pins, window._window(earlier, archive.digest(job.result))[1])
+    with pytest.raises(ValueError, match="unreviewed"):
+        window._window(later, archive.digest(job.result))
+    with pytest.raises(ValueError, match="unreviewed"):
+        window._window("codex drive-round4h-20261213", window.G_RESULT)
+    with pytest.raises(ValueError, match="compact-only"):
+        window._scope(review, pins, window._window(later, window.G_RESULT)[1])
+    assert set(window.G_SCOPES) == {"round4e-20261213", "round4f-20261213"}
+    assert not set(window.G_SCOPES).intersection(window.SCOPES)
     assert job.pixels.stat().st_nlink == 2

@@ -1,4 +1,4 @@
-"""Supervisor-only A–D compact recovery during the exclusive E storage window.
+"""Supervisor-only compact recovery during reviewed exclusive storage windows.
 
 Each digest binds a private reviewed ID list, protected IDs, closure and bundle
 hashes, both historical board records and the exact target loader module.
@@ -29,35 +29,52 @@ SCOPES = {
 }
 
 
-def _scope(review, pins):
+# No owner or review can carry forward from the earlier A–D recovery.
+G_WINDOW = "round4g-20261213"
+G_RESULT = "54c4c9c94c6eeabcca3929b2e1525a3188d979d52009a0330b7a0e5cb1c42daf"
+G_SCOPES = {
+    "round4e-20261213": "2f868b6deeb8f7e8f7df0ac11aec782829b3b1639390b75420295760bf54bbe0",
+    "round4f-20261213": "ea7a8dec645cd95227cd9d4248d423fe2d66cf081fdad257c03d00e674d781b0",
+}
+
+
+def _window(owner, result_sha256):
+    if owner == "codex drive-" + WINDOW:
+        return WINDOW, SCOPES
+    if owner == "codex drive-" + G_WINDOW and result_sha256 == G_RESULT:
+        return G_WINDOW, G_SCOPES
+    raise ValueError("unreviewed compact storage window or result")
+
+
+def _scope(review, pins, scopes):
     name = review["tranche"]
     loader = eviction.regular(Path(inspect.getfile(retention.load_bundle)))
     fingerprint = archive.identity(dict(review=review, board=pins, loader=archive.digest(loader)))
-    if (name not in SCOPES or SCOPES[name] != fingerprint or not review["inactive_compact_ids"]
+    if (name not in scopes or scopes[name] != fingerprint or not review["inactive_compact_ids"]
             or review["inactive_withheld_ids"] or review["dependencies_cleared"] is not True):
         raise ValueError("not the agreed compact-only review, board and loader")
     return loader
 
 
-def _closed_window(directory, result, expected):
-    # The supervisor stages the E handback checker with each target release.
+def _closed_window(directory, result, expected, window):
+    # The supervisor stages the collector handback checker with each target release.
     from v4_handback import closed_result, check_settled
 
     if archive.digest(eviction.regular(result)) != expected:
-        raise ValueError("E result differs from independent copy")
+        raise ValueError("window result differs from independent copy")
     post = eviction.read(result)
     closure = closed_result(post)
     handoff = queue.read_handoff(directory)
     _, manifest, ledger = queue.closed_is_current(handoff)
     check_settled(closure, manifest.read_bytes(), ledger.read_bytes())
-    if (handoff["tranche"] != WINDOW or post["status"].get("stage") != "close"
+    if (handoff["tranche"] != window or post["status"].get("stage") != "close"
             or not post.get("collector_released_at")
             or closure["bundle_digest"] != handoff["bundle"]["digest"]
             or closure["bundle_root"] != handoff["bundle"]["root"]
             or closure["manifest"] != str(manifest) or closure["capture"] != str(ledger.parent)
             or eviction.read(Path(closure["bundle_root"]).parent / "handoff.json") != closure
             or not queue.progress(directory, handoff)["complete"]):
-        raise ValueError("require verified E closure and publication")
+        raise ValueError("require verified window closure and publication")
     stop = post.get("physical_stop")
     if stop is not None:
         rid = queue.segment(stop["recording"])
@@ -69,30 +86,31 @@ def _closed_window(directory, result, expected):
                 or stop.get("proof_sha256") != failure["proof_sha256"]
                 or archive.digest(proof) != failure["proof_sha256"]
                 or eviction.read(proof).get("status") != "clean-failed-capture"):
-            raise ValueError("unresolved E stop")
+            raise ValueError("unresolved collector stop")
 
 
 def step(directory, review_path, scratch, store, *, owner, seconds, result_path, result_sha256,
          board_pins, check_live, action="prove", proof_sha256=None, approved_plan=None,
          durable_auth_confirmed=False, previous_stage=None, download_bytes=None):
-    """One bounded step under an independently supervised, already verified E handoff.
+    """One bounded step under an independently supervised, already verified handoff.
 
-    check_live(tranche, ids) must return True only while the E sample proof,
+    check_live(tranche, ids) must return True only while the active sample proof,
     independent listings, process/reader checks and target clearance are current.
     A single apply step processes at most one reviewed frame pair.
     """
-    if (owner != "codex drive-" + WINDOW or not 0 < seconds <= 1800 or not callable(check_live)
+    window, scopes = _window(owner, result_sha256)
+    if (not 0 < seconds <= 1800 or not callable(check_live)
             or action not in ("prove", "download", "finish", "plan", "apply")):
-        raise ValueError("require bounded E supervisor")
+        raise ValueError("require bounded storage supervisor")
     if action == "apply" and (durable_auth_confirmed is not True or not archive._digest_ok(approved_plan)):
         raise ValueError("require durable access and approved live plan")
     home = Path.home()
     evidence = home / "trueskate-evidence"
     private = home / "trueskate-ai-releases"
-    active = evidence / ("IDM-DRIVE-TRANCHE-" + WINDOW.upper()) / "queue"
+    active = evidence / ("IDM-DRIVE-TRANCHE-" + window.upper()) / "queue"
     review = eviction.read(review_path)
     pins = tuple(board_pins)
-    loader = _scope(review, pins)
+    loader = _scope(review, pins, scopes)
     name = review["tranche"]
     ids = tuple(review["inactive_compact_ids"])
     capture = evidence / ("M1-RECURSIVE-" + name.upper()) / "captures"
@@ -124,7 +142,7 @@ def step(directory, review_path, scratch, store, *, owner, seconds, result_path,
             lease()
             store.guard()
             if os.path.lexists(pause) or check_live(name, ids) is not True:
-                raise RuntimeError("hold or lost E supervisor clearance")
+                raise RuntimeError("hold or lost storage supervisor clearance")
             if any(archive.signature(eviction.regular(p)) != sig for p, sig in signatures.items()):
                 raise RuntimeError("pinned compact input changed")
             for path, stream in locks:
@@ -138,7 +156,7 @@ def step(directory, review_path, scratch, store, *, owner, seconds, result_path,
                      Path(current["bundle"]["root"]).parent / "handoff.json",
                      active / "training-bundle.index", active / "training-bundle-receipt.json"):
             signatures[path] = archive.signature(eviction.regular(path))
-        _closed_window(active, result_path, result_sha256)
+        _closed_window(active, result_path, result_sha256, window)
         handoff = queue.read_handoff(directory)
         if (handoff["tranche"] != name or handoff["root"] != str(evidence)
                 or handoff["remote_root"] != archive.DEFAULT_REMOTE
@@ -166,5 +184,5 @@ def step(directory, review_path, scratch, store, *, owner, seconds, result_path,
                 stage.local(guarded, check_bytes=False)
                 result = retention.prove(directory, review_path, scratch, guarded, staged=stage)
         guard()
-        _closed_window(active, result_path, result_sha256)
+        _closed_window(active, result_path, result_sha256, window)
         return result
