@@ -1,12 +1,16 @@
 """Review or apply a bounded, verified V4 retention plan under an exclusive storage lease."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import copy
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import stat
+import threading
+import time
 
 from drive_archive import default_binary
 import drive_retention as retention
@@ -177,31 +181,66 @@ def check_metadata(root, archives, plan):
             raise ValueError("retained sidecar changed")
 
 
-def check_cloud(store, archives, *, preflight=False):
-    """One fresh recursive listing per archive, including the preflighted index itself."""
-    for remote, index in archives:
-        store.guard()
-        if index["schema"] != archive.SCHEMA or index["kind"] not in {"timed-bundle", "idm-retention"}:
-            raise ValueError("expected a plain verified retention or training archive")
-        if preflight and archive.load_remote_index(store, remote) != index:
+def _check_archive(store, remote, index, preflight):
+    """Read the actual index at preflight and include it in every fresh listing."""
+    store.guard()
+    if index["schema"] != archive.SCHEMA or index["kind"] not in {"timed-bundle", "idm-retention"}:
+        raise ValueError("expected a plain verified retention or training archive")
+    timing = dict(kind=index["kind"])
+    if preflight:
+        start = time.monotonic()
+        if archive.load_remote_index(store, remote) != index:
             raise ValueError("Drive index changed since restore")
-        raw = archive.canonical(index)
-        prefix = archive.PAYLOAD + "/"
-        commit = []
-        payload = []
-        for item in store.list(remote):
-            path = archive.relative(item["Path"])
-            if path == archive.INDEX:
-                commit.append(item)
-            elif path.startswith(prefix):
-                payload.append(dict(item, Path=path[len(prefix):]))
-            else:
-                raise ValueError("unexpected object in Drive archive")
-        if (len(commit) != 1 or commit[0].get("IsDir") or commit[0].get("Size") != len(raw)
-                or commit[0].get("Hashes", {}).get("sha256") != hashlib.sha256(raw).hexdigest()):
-            raise ValueError("missing, ambiguous or changed Drive index")
-        archive.verify_listing(index, payload)
+        timing["index_read_seconds"] = time.monotonic() - start
+    raw = archive.canonical(index)
+    prefix = archive.PAYLOAD + "/"
+    commit = []
+    payload = []
+    start = time.monotonic()
+    listing = store.list(remote)
+    timing["listing_seconds"] = time.monotonic() - start
+    for item in listing:
+        path = archive.relative(item["Path"])
+        if path == archive.INDEX:
+            commit.append(item)
+        elif path.startswith(prefix):
+            payload.append(dict(item, Path=path[len(prefix):]))
+        else:
+            raise ValueError("unexpected object in Drive archive")
+    if (len(commit) != 1 or commit[0].get("IsDir") or commit[0].get("Size") != len(raw)
+            or commit[0].get("Hashes", {}).get("sha256") != hashlib.sha256(raw).hexdigest()):
+        raise ValueError("missing, ambiguous or changed Drive index")
+    archive.verify_listing(index, payload)
+    store.guard()
+    return timing
+
+
+def check_cloud(store, archives, *, preflight=False, paired_reads=False):
+    """Join both read-only checks inside this one preflight or one name check."""
+    start = time.monotonic()
+    if paired_reads:
+        if len(archives) != 2 or {i["kind"] for _, i in archives} != {"timed-bundle", "idm-retention"}:
+            raise ValueError("paired reads require the compact and supplemental archives")
+        # The supervisor can keep mutable state, e.g. time of the last reader scan.
+        # Protect its callback even during the subprocess guard polls.
+        lock = threading.Lock()
+
+        def guard():
+            with lock:
+                store.guard()
+
+        def verify(pair):
+            reader = copy.copy(store)
+            reader.guard = guard
+            return _check_archive(reader, *pair, preflight)
+
         store.guard()
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(verify, archives))
+        store.guard()
+    else:
+        results = [_check_archive(store, remote, index, preflight) for remote, index in archives]
+    return dict(paired_reads=paired_reads, wall_seconds=time.monotonic() - start, archives=results)
 
 
 @contextmanager
@@ -272,12 +311,27 @@ def group_state(root, folder, plan_sha, group):
     return pending, interrupted
 
 
-def _run(directory, review_path, proof_sha, store, *, limit, apply=False, approved_plan=None):
+def _run(directory, review_path, proof_sha, store, *, limit, apply=False, approved_plan=None,
+         paired_reads=False, measure_reads=False):
     if limit < 1 or not archive._digest_ok(proof_sha):
         raise ValueError("require a positive group limit and independent restore-proof SHA-256")
     store.guard()
     review = read(review_path)
     root, folder, plan, archives = verified_plan(directory, review, proof_sha)
+    if paired_reads and (limit != 1 or review["inactive_withheld_ids"] or not review["inactive_compact_ids"]):
+        raise ValueError("paired reads require a single compact-only step")
+    timings = []
+
+    def cloud(phase, *, path=None):
+        timing = check_cloud(store, archives, preflight=phase == "preflight", paired_reads=paired_reads)
+        if measure_reads or paired_reads:
+            timings.append(dict(phase=phase, path=path, **timing))
+
+    def result(**fields):
+        if timings:
+            fields["cloud_checks"] = timings
+        return fields
+
     plan_sha = archive.identity(plan)
     preflight = folder / "eviction-plan.json"
     if apply and (approved_plan != plan_sha or read(preflight) != plan):
@@ -299,7 +353,7 @@ def _run(directory, review_path, proof_sha, store, *, limit, apply=False, approv
         guard()
 
     guard()
-    check_cloud(store, archives, preflight=True)
+    cloud("preflight")
     recheck()
     for group in plan["groups"]:
         pending, _ = group_state(root, folder, plan_sha, group)
@@ -311,7 +365,7 @@ def _run(directory, review_path, proof_sha, store, *, limit, apply=False, approv
     recheck()
     if not apply:
         save_record(preflight, plan)
-        return dict(apply=False, plan_sha256=plan_sha, plan=plan)
+        return result(apply=False, plan_sha256=plan_sha, plan=plan)
 
     processed, removed = 0, []
     for group in plan["groups"]:
@@ -321,7 +375,7 @@ def _run(directory, review_path, proof_sha, store, *, limit, apply=False, approv
         if processed >= limit:
             break
         if interrupted:
-            check_cloud(store, archives)
+            cloud("interrupted")
             recheck()
         for done, token in interrupted:
             if os.path.lexists(root / token["path"]):
@@ -331,7 +385,7 @@ def _run(directory, review_path, proof_sha, store, *, limit, apply=False, approv
             guard()
             with parent_directory(path) as parent:
                 before = check_pixel(parent, path.name, group, len(pending) - offset)
-                check_cloud(store, archives)
+                cloud("before_unlink", path=token["path"])
                 recheck()
                 save_record(intent, token)
                 guard()
@@ -348,8 +402,8 @@ def _run(directory, review_path, proof_sha, store, *, limit, apply=False, approv
         processed += 1
     recheck()
     remaining = sum(any(group_state(root, folder, plan_sha, group)) for group in plan["groups"])
-    return dict(apply=True, plan_sha256=plan_sha, removed=removed, pending_groups=remaining,
-                complete=remaining == 0)
+    return result(apply=True, plan_sha256=plan_sha, removed=removed, pending_groups=remaining,
+                  complete=remaining == 0)
 
 
 def main():

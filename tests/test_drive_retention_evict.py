@@ -109,6 +109,19 @@ def test_plan_hash_without_saved_dry_run_is_insufficient(batch, tmp_path):
     assert all(p.exists() for group in batch.groups for p in group)
 
 
+@pytest.mark.parametrize("batch,limit", [
+    ({}, 1),
+    (dict(inactive_compact_ids=[], inactive_withheld_ids=["late"], protected_ids=["take"]), 1),
+    (dict(inactive_withheld_ids=[], protected_ids=["late"]), 2),
+], indirect=["batch"])
+def test_paired_metadata_reads_reject_mixed_movies_or_multiple_groups(batch, limit):
+    with pytest.raises(ValueError, match="single compact-only step"):
+        eviction._run(batch.folder.parent.parent, batch.review, archive.identity(batch.proof),
+                      batch.store, limit=limit, paired_reads=True)
+    assert not (batch.folder / "eviction-plan.json").exists()
+    assert all(p.exists() for group in batch.groups for p in group)
+
+
 def test_each_name_gets_a_fresh_listing_including_the_verified_index(batch, monkeypatch):
     plan = batch.invoke()
     store = batch.store

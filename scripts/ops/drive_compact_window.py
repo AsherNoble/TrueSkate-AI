@@ -91,12 +91,15 @@ def _closed_window(directory, result, expected, window):
 
 def step(directory, review_path, scratch, store, *, owner, seconds, result_path, result_sha256,
          board_pins, check_live, action="prove", proof_sha256=None, approved_plan=None,
-         durable_auth_confirmed=False, previous_stage=None, download_bytes=None):
+         durable_auth_confirmed=False, previous_stage=None, download_bytes=None,
+         measure_reads=False, paired_reads=False):
     """One bounded step under an independently supervised, already verified handoff.
 
     check_live(tranche, ids) must return True only while the active sample proof,
     independent listings, process/reader checks and target clearance are current.
     A single apply step processes at most one reviewed frame pair.
+    Optional paired reads overlap only independent archive metadata checks.
+    Timings go to the supervisor result, outside the immutable plan.
     """
     window, scopes = _window(owner, result_sha256)
     if (not 0 < seconds <= 1800 or not callable(check_live)
@@ -104,6 +107,8 @@ def step(directory, review_path, scratch, store, *, owner, seconds, result_path,
         raise ValueError("require bounded storage supervisor")
     if action == "apply" and (durable_auth_confirmed is not True or not archive._digest_ok(approved_plan)):
         raise ValueError("require durable access and approved live plan")
+    if (measure_reads or paired_reads) and action not in ("plan", "apply"):
+        raise ValueError("metadata read options require a plan or apply step")
     home = Path.home()
     evidence = home / "trueskate-evidence"
     private = home / "trueskate-ai-releases"
@@ -171,7 +176,8 @@ def step(directory, review_path, scratch, store, *, owner, seconds, result_path,
         guarded.guard = guard
         if action in ("plan", "apply"):
             result = eviction._run(directory, review_path, proof_sha256, guarded, limit=1,
-                                   apply=action == "apply", approved_plan=approved_plan)
+                                   apply=action == "apply", approved_plan=approved_plan,
+                                   measure_reads=measure_reads, paired_reads=paired_reads)
         elif action == "prove":
             result = retention.prove(directory, review_path, scratch, guarded)
         else:

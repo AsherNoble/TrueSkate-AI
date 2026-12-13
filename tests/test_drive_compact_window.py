@@ -4,6 +4,7 @@ import fcntl
 import inspect
 from pathlib import Path
 import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -124,6 +125,94 @@ def test_compact_only_reuses_all_proof_and_apply_gates(job):
         else:
             assert archive.digest(path) == digest
     assert job.board.read_bytes() == initial
+
+
+def test_paired_reads_keep_exact_plan_and_fresh_barriers_per_name(job, monkeypatch):
+    sha = archive.identity(job.run())
+    original = job.run("plan", proof_sha256=sha)
+    serial = job.run("plan", proof_sha256=sha, measure_reads=True)
+    assert not serial["cloud_checks"][0]["paired_reads"]
+    assert "cloud_checks" not in original
+    store = job.store
+    listing = store.list
+    store.events.clear()
+    store.reads.clear()
+    barrier = threading.Barrier(2, timeout=5)
+    pair = original["plan"]["groups"][0]["paths"]
+    paths = [job.target.parent / name for name in pair]
+    calls = []
+
+    def observe(remote, **options):
+        recursive = options.get("recursive", True)
+        before = tuple(p.exists() for p in paths)
+        calls.append((remote, recursive, before))
+        barrier.wait()
+        rows = listing(remote, **options)
+        assert before == tuple(p.exists() for p in paths)
+        return rows
+
+    monkeypatch.setattr(store, "list", observe)
+    plan = job.run("plan", proof_sha256=sha, paired_reads=True)
+    assert serial["plan"] == original["plan"] == plan["plan"]
+    assert serial["plan_sha256"] == original["plan_sha256"] == plan["plan_sha256"]
+    assert plan["cloud_checks"][0]["paired_reads"]
+    store.reads.clear()
+    calls.clear()
+    result = job.run("apply", proof_sha256=sha, approved_plan=plan["plan_sha256"],
+                     durable_auth_confirmed=True, paired_reads=True)
+    assert not store.events and len(store.reads) == 2
+    assert len(calls) == 8
+    for index in store.reads:
+        remote = index.removesuffix("/" + archive.INDEX)
+        assert calls.count((remote, False, (True, True))) == 1
+        assert calls.count((remote, True, (True, True))) == 2
+        assert calls.count((remote, True, (True, False))) == 1
+    assert result["removed"] == list(reversed(pair))
+    checks = result["cloud_checks"]
+    assert [c["phase"] for c in checks] == ["preflight", "before_unlink", "before_unlink"]
+    assert [c["path"] for c in checks] == [None, *result["removed"]]
+    for check in checks:
+        assert check["paired_reads"]
+        assert [x["kind"] for x in check["archives"]] == ["idm-retention", "timed-bundle"]
+        for row in check["archives"]:
+            assert 0 <= row["listing_seconds"] <= check["wall_seconds"]
+            assert ("index_read_seconds" in row) == (check["phase"] == "preflight")
+
+
+@pytest.mark.parametrize("fault", ["bundle", "supplement", "lost_marker", "exception"])
+def test_paired_reads_fail_closed_and_recheck_before_resume(job, monkeypatch, fault):
+    with pytest.raises(ValueError, match="metadata read options"):
+        job.run(paired_reads=True)
+    sha = archive.identity(job.run())
+    plan = job.run("plan", proof_sha256=sha)
+    args = dict(proof_sha256=sha, approved_plan=plan["plan_sha256"],
+                paired_reads=True, durable_auth_confirmed=True)
+    combined, alias = [job.target.parent / name for name in plan["plan"]["groups"][0]["paths"]]
+    listing = job.store.list
+    marker = job.marker.read_bytes()
+
+    def intervene(remote, **options):
+        rows = listing(remote, **options)
+        if not alias.exists() and options.get("recursive", True):
+            if fault == "lost_marker":
+                job.marker.unlink(missing_ok=True)
+            elif fault == "exception":
+                raise TimeoutError("simulated Drive timeout")
+            elif ("/bundles/" in remote) == (fault == "bundle"):
+                rows[0]["Hashes"].clear()
+        return rows
+
+    with monkeypatch.context() as patch:
+        patch.setattr(job.store, "list", intervene)
+        with pytest.raises((OSError, RuntimeError, ValueError)):
+            job.run("apply", **args)
+    assert combined.is_file() and not alias.exists()
+    if fault == "lost_marker":
+        # A new lease needs a valid marker before resuming.
+        job.marker.write_bytes(marker)
+    resumed = job.run("apply", **args)
+    assert resumed["complete"] and resumed["removed"] == [plan["plan"]["groups"][0]["paths"][0]]
+    assert len(resumed["cloud_checks"]) == 2
 
 
 def test_compact_staged_restore_needs_independent_digest(job):

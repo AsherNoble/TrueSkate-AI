@@ -459,6 +459,27 @@ fifth pair. All timestamps and labels remained linked. See the G evidence
 folder's `retention/f` for the exact proof, plan and per-name intent and
 completion receipts. Later windows need their own release and review.
 
+### Measure compact metadata reads
+
+The scoped supervisor defaults to serial checks. For an independently
+reviewed compact window, `drive_compact_window.step` accepts
+`measure_reads=True` on `plan` and `apply`. Preserve the returned
+`cloud_checks` with the step log. Each entry records elapsed wall time
+and one recursive listing time per archive. At preflight it also records
+the combined root listing and canonical index download time per archive.
+These measurements include the client and guard overhead. They stay out
+of the plan and restore proof.
+
+The offline-tested option `paired_reads=True` includes those measurements.
+It runs up to two independent read-only checks together for the compact
+and supplemental archives while serializing calls to the supervisor guard.
+Both must finish and match before the next local check. Never reuse a
+listing for another path. A complete two-name step still makes ten reads,
+including two fresh recursive listings before each unlink. There is no
+parallel apply, change to the single-pair limit or movie support in this
+option. Keep existing release pins, worker caps and physical exclusions.
+Compare serial and paired dry runs before considering a live change.
+
 ### Review inactive V4 pixels before freeing rig space
 
 Keep the independently saved laptop copy of `restore-proof.json` and compute
