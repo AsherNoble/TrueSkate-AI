@@ -416,10 +416,11 @@ metadata locally. Any uncertainty leaves that recording on the rig.
 ### E storage window for earlier compact pairs
 
 The ordinary retention CLI still requires an unambiguous exclusive booking.
-The one-off supervisor function `drive_compact_window.step` is limited to
-the E archive window and the four previously reviewed A–D compact lists.
-It binds each complete review, protected IDs, exact original loader module
-and the two previously saved board fingerprints. It has no movie path.
+The supervisor function `drive_compact_window.step` binds each storage
+window separately. E accepts only the four reviewed A–D compact lists.
+G has separate result and scope checks described below. Both windows bind
+the complete review, protected IDs, exact original loader module and two
+previously saved board fingerprints. Neither accepts a movie for removal.
 The scheduled scratch task must still be deferred and yield to the marker.
 The old current note must still report free. Leave both untouched.
 
@@ -440,6 +441,23 @@ approved live plan digest and durable access confirmation. It can process
 at most one frame pair. Check free space after each group. A changed note,
 hold, active reader or missing check stops the operation. Preserve all
 uncleared data and complete the ordinary E handback when safe.
+
+### G storage window for earlier compact pairs
+
+The G guard additionally pins the exact closed G result and its lease owner.
+It accepts only the separately reviewed E or F compact scope under that
+window. The E window's earlier A–D scopes cannot be used in G. Each guard
+still requires a fresh dependency check and separate live plan review.
+A scope match alone grants no permission to remove files.
+
+The completed G window needed F only. All 17 F compact files and 13
+supplemental files restored. Rebuilding the five frame, five timestamp and
+five label links reproduced the original loader digest. The laptop matched
+both cloud listings and independently derived the dry plan. After review,
+one pair was released at a time until the 75 GiB target was reached on the
+fifth pair. All timestamps and labels remained linked. See the G evidence
+folder's `retention/f` for the exact proof, plan and per-name intent and
+completion receipts. Later windows need their own release and review.
 
 ### Review inactive V4 pixels before freeing rig space
 

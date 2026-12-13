@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-13 — R4g verified handback and F compact recovery (IDM-DRIVE-TRANCHE-ROUND4G-20261213)
+
+- **Ran** archived four G takes and the 292-clip bundle, restored 189 files through ordinary admission and checked 47 cloud objects independently. Restored F separately and matched the original loader and all 15 hard-link pairs.
+- **Result** A–G reached 2,559 verified clips. Releasing eight G originals left 72.29 GiB free. Five reviewed F frame pairs raised it to 75.17 GiB. Total elapsed time to release was 48.16 minutes.
+- **Decision** size future windows from actual disk readings. Keep E and G compact data, all sidecars, withheld movies and audit evidence. The E–G mix projects about 92 GiB more retained evidence after compact rotation.
+
 ## 2026-12-13 — R4f verified handback (IDM-DRIVE-TRANCHE-ROUND4F-20261213)
 
 - **Ran** verified five recording archives and the training bundle, restored a full 189-file recording through ordinary admission and checked the protected evidence after reclaiming ten inactive original pixel files.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** (operator: "go 2-min") the campaign path for long plans: clip caps scale with plan length (20 per 42 s → 45 for 95 s), take-start margin = recording + 5 s, label-worker bound, `build_long_recording_plans.py procedural|convert`, `round_batch_timing.py`, and a round-3 wrapper (evidence `round3/`). Then an isolated mini-campaign (`mini-01`: 3 × 100 s rows, one cell, round-2 image and receiver) through the real wrapper, capture-ahead, label worker and admission.
 - **Result** 3/3 recorded, exact cleanup each time, phone empty after; 2 admitted (47 and 43 overlap clips, 600-frame clips included), 1 withheld: phone-clock held-out exchange off by 2.9 ms. This reason never appeared in round 2; the other 6 long takes were 0.0 ms. 900 s tunnel: 2 takes per batch (490 s). In the campaign, setup inside the recording took 13.4–14.1 s, so 100 s plans had only 0.9–1.2 s left at the end.
 - **Decision** two-minute rounds use 95 s plans (22 sequences; 19.5 s setup allowance). Ready for round 3; watch the held-out clock withholdings, and run the Step-5 sudo (1800 s tunnel, 6 takes per batch).
-
-## 2026-12-08 — 2- and 3-minute native recordings work on XR2 (LONG-RECORDING-20261208)
-
-- **Ran** (operator: "run the recording tests") isolated XR2 takes with new continuous 100 s and 160 s plans (`build_long_recording_plans.py`; 24/40 sequences, same 5 ms firmware, spin jitter and checks) in 2-/3-minute recordings; recorder stop 1.5 s before the recording length. Three more one-minute limits had to be lifted first: the display observer (59 s), the timed player (60 s) and the native duration check (60 s).
-- **Result** 6 recordings, 0 recorder start failures, 0 stop timeouts, 0 attachments left behind, stock firmware restored each time. Stop replies took 0.1–0.2 s and returned about 100 bytes: the movie is pulled, not sent back in base64. 2 min: 278 MB, 43 s pull, 6,730 frames, about 162 s from stop to verified export. 3 min: 429 MB, 72–87 s pull, about 10,350 frames, about 265 s. Setup ~9–10 s, about 5 s left at the end. Rig RAM ≤ 4.9 GiB used, swap flat at 277 MB. Timing proof: 2 min, 2 of 3 passed (1 withheld: no display phase, 17 of 110 round-2 takes). 3 min, 1 of 2 passed (1 withheld: no equal-duration pair, 3 of 110 round-2 takes). A third 3-min take recorded and cleaned up, then failed its post-stop touch-anchor check on a WDA timeout.
-- **Decision** longer recordings are viable. Adopting them needs the operator's go: regenerate unstarted rows as 100 s plans through the manifest extension path, admission/campaign support for the long profiles, and the AGENTS.md/DEPLOYMENT.md one-minute rule changed. Recommend 2 min first. Live campaign resumed.
