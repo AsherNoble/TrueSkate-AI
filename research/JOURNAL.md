@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-13 — Verified V4g archive and fresh schedules (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
+
+- **Ran** Matched the four V4g admissions to the storage receipts and checked 426 more schedules offline against the existing plan pool.
+- **Result** All 47 archive objects matched. A 189-file restore passed ordinary admission. The 1,039 schedules use 4,156 unique parent seeds. All 72,702 same-finger gaps were at least 25 ms.
+- **Decision** Keep V4h's 15 plans fixed. Use the expanded pool from V4i. Recheck free space and include verification and cleanup in the rate.
+
 ## 2026-12-13 — V4g foreground stop and idle decode handoff (M1-RECURSIVE-ROUND4G-20261213)
 
 - **Ran** Reconciled two interrupted attempts. Preserved the six setup files for 70152 after True Skate left the foreground before recording. Closed the paused ledger with zero pending exports.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** (operator: "yes 1.45x gameplay 3 minute recordings") new profile `continuous-155s-stock-v1` (38 sequences, 4 parents, same 19.5 s setup allowance as 95 s); 3-min batches (4 takes per 1800 s tunnel); one bounded retry on post-stop anchor status reads; `replan_round_rows.py`. Under PAUSE, 91 untouched 95 s rows → 70 three-minute rows in 24 cells (human-derived from the same IDM v2 proposals, procedural fresh seeds), manifest-02 with a ledger migration and audit. Worker receipts made before the swap named manifest-01 and blocked 4 batches; release-04 accepts them across a recorded migration.
 - **Result** first 3-min takes: 50018 and 40361 stopped before motion on GB 2024/1 scene faults (a mission banner; then lost foreground during the cadence reset), recovered clean. 40365, 50031 and 50036 ran clean: stop at ~167 s, anchors 15–18 s later with no WDA timeouts, pull ~87–96 s, decode 207 s, exact cleanup; 40365 admitted 73 clips. Take-to-take ~270–320 s. IDM check: v2 labels of the operator's footage are stationary (2 of 103,751 board contacts have a path sample; its validation path accuracy is 0–4% on the finger tracks). That is the model's output, not an export bug. Replay spin taps are jittered.
 - **Decision** keep 3-min rows (no recorder, attachment or post-stop faults). Next: v3 needs a fix for its movement head before human-derived replays carry flicks or curves.
-
-## 2026-12-09 — Round 3 closed at 288 clips; round 3b continues with late-WDA tolerance and scheduled XR2 reboots (M1-RECURSIVE-ROUND3B-20261209)
-
-- **Ran** round 3 stopped on its consecutive fault cap: 3 setup timeouts in a row (40006, 50199: the reply to the one-time cadence-reset tap lost within 2 s; 50112, 50196: earlier WDA status replies lost). XR2 had been up ~45 h. Operator: keep the cap, close round 3, start a new campaign. release-02: the tap is never repeated; a lost reply (now 4 s) is recorded (`cadence-reset-reply-lost`) and the unchanged scene matcher decides before motion; status reads retry once in budget; the pre-switch push may reply within 5 s and must still be acknowledged. Supervisor reboots XR2 (no passcode) after 24 h uptime at a batch boundary: restart, DDI mount, WDA relaunch, True Skate, Pico accessory and clock probe, heal.
-- **Result** round 3 final: 7 admitted takes, 288 clips (Inbound boards 0/1/2). Round 3b: round 3's 106 unstarted rows in 27 cells, quota 3054 clips, fresh ledger on the same binding, cap 3. Test reboot: back in ~3 min, every check passed, heal passed and takes resumed. First 3b takes (02:31–02:50 PST): 5 recorded with no setup faults (3 cadence-reset taps all acknowledged); 40069 admitted 45 clips; 50013 withheld (marker presentation fit exceeds clock budget); 3 awaiting admission.
-- **Decision** collect round 3b to quota under its supervisor; if the Pico is not listed after a reboot, the supervisor stops and asks the operator to replug it.
