@@ -18,6 +18,10 @@ from test_v4_runtime import rig as rig
 
 @pytest.fixture
 def stopped(rig, monkeypatch):
+    return make_stopped(rig, monkeypatch)
+
+
+def make_stopped(rig, monkeypatch, *, spent=None):
     # Inject the process table so these offline fixtures do not inspect the host.
     import v4_cycle
 
@@ -25,13 +29,14 @@ def stopped(rig, monkeypatch):
     now = datetime.now(timezone.utc)
     start = now.isoformat()
     slug = "round4b-20261214"
-    one = dict(id="rid", park="park", skateboard=1)
+    one = dict(id=spent or "rid", park="park", skateboard=1)
+    rows = [one] + ([dict(one, id="recursive-3m155-00002")] if spent else [])
     original = dict(
         run="a" * 32,
         commit="b" * 40,
         cycles=[dict(tranche=slug, limit=73)],
         hours=12,
-        preview=dict(recordings=[one]),
+        preview=dict(recordings=rows),
         reclamation="reclaim",
         indexes={"stock": "pin"},
         prepared=start,
@@ -45,6 +50,8 @@ def stopped(rig, monkeypatch):
     current = dict(
         original, commit="c" * 40, previous_setup=dict(package=prior.name, key=key)
     )
+    if spent:
+        current["previous_setup"]["withhold_first"] = spent
     pkg = rig.releases / "renewed"
     pkg.mkdir()
     next_key = rt.write(pkg / "campaign.json", current)
@@ -113,10 +120,14 @@ def stopped(rig, monkeypatch):
     rt.write(seq / "estimate.json", dict(expected="first"))
     rt.write(seq / "gui.log", b"")
     identity = rt.write(root / "manifest.json", original["preview"])
-    pins = {"rid": rt.write(root / "plans/rid.json", dict(plan="fixed"))}
+    pins = {
+        r["id"]: rt.write(root / "plans" / (r["id"] + ".json"), dict(plan="fixed"))
+        for r in rows
+    }
     lease, _ = cycle.acquire(
         dict(
             owner=cycle.owner,
+            selector_root=str(cycle.selector),
             release_commit=original["commit"],
             plans=pins,
             manifest_sha256=identity,

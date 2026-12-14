@@ -100,12 +100,27 @@ def main():
     uart = ports[0]
     api["probe"](uart, txn / "original-preflight.json")
     api["verify_original"](txn)
-    tag = root.name.lower() + "-" + args.restore_receipt.parent.name + "-" + args.restore_receipt.stem
+    if "withheld" in book:
+        from v4_device.withheld import charge
+
+        ledger0 = charge(root, book, txn, lambda: guard(root))
+    tag = (
+        root.name.lower()
+        + "-"
+        + args.restore_receipt.parent.name
+        + "-"
+        + args.restore_receipt.stem
+    )
 
     def flash(mode):
         with (txn / (mode + ".log")).open("x") as sink:
             subprocess.run(
-                [sys.executable, str(Path(__file__).with_name("firmware.py")), mode, tag + "-" + mode],
+                [
+                    sys.executable,
+                    str(Path(__file__).with_name("firmware.py")),
+                    mode,
+                    tag + "-" + mode,
+                ],
                 timeout=220,
                 check=True,
                 stdout=sink,
@@ -132,6 +147,7 @@ def main():
         rsd=None,
         device_id_file="/usr/local/libexec/trueskate/xr2.udid",
     )
+
     def measure(phase, **kw):
         append(txn / "events.jsonl", dict(utc=utc(), phase=phase, **kw))
 
@@ -139,7 +155,11 @@ def main():
         guard(root)
         measure("install")
         flash("install")
-        print("installed", (txn / "install.log").read_text().strip().splitlines()[-1], flush=True)
+        print(
+            "installed",
+            (txn / "install.log").read_text().strip().splitlines()[-1],
+            flush=True,
+        )
         measure("usb")
         phone = txn / "phone"
         phone.mkdir()
@@ -292,12 +312,16 @@ def main():
         until = time.monotonic() + 20
         while True:
             status = label_control / "worker-status.json"
-            if status.exists() and json.loads(status.read_text()).get("worker_token") == label_token:
+            if (
+                status.exists()
+                and json.loads(status.read_text()).get("worker_token") == label_token
+            ):
                 break
             if label_proc.poll() is not None or time.monotonic() > until:
                 raise RuntimeError("persistent label worker failed to start")
             time.sleep(0.1)
-        for batch in range(1, min(180, len(book["plans"])) + 1):
+        budget = min(180, len(book["plans"])) - len(ledger0["capture_failures"])
+        for batch in range(1, budget + 1):
             remaining = finish_at - time.time()
             if remaining < 180 or (args.capture_root / "PAUSE").exists():
                 break
@@ -310,7 +334,11 @@ def main():
                 )
                 break
             try:
-                batch_timing(args.recording_minutes, args.tunnel_seconds, remaining_seconds=remaining - 180)
+                batch_timing(
+                    args.recording_minutes,
+                    args.tunnel_seconds,
+                    remaining_seconds=remaining - 180,
+                )
             except ValueError:
                 break  # no complete take fits before this callback's deadline
             measure("tunnel", batch=batch)
@@ -321,7 +349,9 @@ def main():
             with connection(connection_args, conn) as endpoint:
                 run = list(cmd)
                 timing = batch_timing(
-                    args.recording_minutes, args.tunnel_seconds, remaining_seconds=remaining - 180
+                    args.recording_minutes,
+                    args.tunnel_seconds,
+                    remaining_seconds=remaining - 180,
                 )
                 (batchdir / "timing.json").write_text(json.dumps(timing))
                 for key, value in (
@@ -365,7 +395,9 @@ def main():
                         run,
                         stdout=log,
                         stderr=subprocess.STDOUT,
-                        env=capture_env(batch, root, args.manifest, args.restore_receipt, ledger0),
+                        env=capture_env(
+                            batch, root, args.manifest, args.restore_receipt, ledger0
+                        ),
                     )
                 control = batchdir / "capture-ahead"
                 worker = json.loads((control / "supervisor.json").read_text())
@@ -390,7 +422,9 @@ def main():
                     flush=True,
                 )
                 if done.returncode or worker["status"] == "blocked":
-                    raise RuntimeError("deferred physical callback stopped; original will be restored")
+                    raise RuntimeError(
+                        "deferred physical callback stopped; original will be restored"
+                    )
                 if (
                     worker["status"] != "complete"
                     and worker.get("attempts", 0) == 0
@@ -426,7 +460,9 @@ def main():
                 measure("join-label-worker")
             finally:
                 if "label_proc" in locals() and label_proc.wait(timeout=600) != 0:
-                    raise RuntimeError("label worker exited with an error during handoff")
+                    raise RuntimeError(
+                        "label worker exited with an error during handoff"
+                    )
         measure("restored")
 
 

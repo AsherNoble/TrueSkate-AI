@@ -276,6 +276,13 @@ class Cycle:
             ("storage-handback", previous["storage"]),
         ]:
             write(self.desk / (name + ".json"), item)
+        extra = {}
+        if self.index == 0 and self.spec.get("previous_setup", {}).get(
+            "withhold_first"
+        ):
+            from v4_device.withheld import reference
+
+            extra["withheld"] = reference(self)
         pause = write(self.capture / "PAUSE", (STAGED + "\n").encode())
         return dict(
             owner=self.owner,
@@ -291,6 +298,7 @@ class Cycle:
             target=sum(q["clips"] for q in manifest["quotas"]),
             closure="closed-v" + self.name.removeprefix("round"),
             pause_sha256=pause,
+            **extra,
         )
 
     def acquire(self, base, deadline):
@@ -305,6 +313,9 @@ class Cycle:
         )
         try:
             end = min(time.time() + 120 * 60, deadline - 10 * 60)
+            if "withheld" in base:
+                end = min(end, base["withheld"]["physical_deadline"])
+                require(end - time.time() >= 600, "original physical window expired")
             booking = dict(
                 base, token=row["v4_token"], until=row["until"], physical_deadline=end
             )

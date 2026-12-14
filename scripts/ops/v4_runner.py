@@ -677,11 +677,13 @@ class Runner:
             )
             return dict(
                 ready=ready(self.rig, proof["deadline"]),
-                setup_only=True,
+                setup_only=not proof.get("withheld"),
+                withheld=proof.get("withheld"),
+                recording_starts=0,
                 prior_released=proof["released_at"],
                 deadline=proof["deadline"],
                 first=proof["cycle_start"],
-                physical_attempts=0,
+                physical_attempts=int(bool(proof.get("withheld"))),
                 files=len(proof["files"]),
                 alert_delay_seconds=delay,
             )

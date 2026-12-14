@@ -1,7 +1,8 @@
-"""Prove and preserve a failed WDA connection before one setup-only retry.
+"""Preserve a stopped setup without repeating an action or renewing a deadline.
 
-The retry keeps the same run, first start, deadline, reviewed plans and ceilings.
-It is unavailable after a scene action, recorder start or firmware transaction.
+A connection-only failure spends no attempt. A reviewed interruption after
+opening calibration spends the first ID and one fault. Neither path accepts
+a recorder start, ambiguous evidence or a repeated stop of the same kind.
 """
 
 from __future__ import annotations
@@ -41,8 +42,18 @@ def compatible(old, new):
     def scope(spec):
         return {k: v for k, v in spec.items() if k not in change}
 
+    failed = new.get("previous_setup", {}).get("withhold_first")
+    previous = old.get("previous_setup") or {}
+    if failed is not None:
+        from v4_predispatch import RID
+
+        rows = old["preview"]["recordings"]
+        require(
+            RID.fullmatch(failed) and len(rows) >= 2 and rows[0]["id"] == failed,
+            "only the inspected first ID can be withheld",
+        )
     require(
-        not old.get("previous_setup")
+        (not previous or (failed is not None and "withhold_first" not in previous))
         and scope(old) == scope(new)
         and old["commit"] != new["commit"],
         "one setup retry only, with unchanged scope",
@@ -64,8 +75,8 @@ def names(path):
     return {p.name for p in path.iterdir()}
 
 
-def never_started(root, cycle, owner, token):
-    """Reject unknown contents, even when a ledger claims the device is idle."""
+def never_started(root, cycle, owner, token, *, spent=None):
+    """No recorder or gameplay dispatch. A calibrated ID is always consumed."""
     desk = root / "controller"
     cap = root / "captures"
     scene = root / "heals/before-batch"
@@ -86,6 +97,7 @@ def never_started(root, cycle, owner, token):
             "release.tar.gz",
             "v4-owner.json",
         }
+        | ({"selector-state.json"} if spent else set())
         and names(desk)
         == {
             "booking.json",
@@ -104,9 +116,27 @@ def never_started(root, cycle, owner, token):
         }
         and names(cap)
         == {".round-binding-memo", "PAUSE", "campaign.json", "campaign.lock"}
-        and names(batch) == {"bind.log", "heal.log"}
+        | (
+            {spent, ".plan-preflight-cache", "offline-label-worker.lock"}
+            if spent
+            else set()
+        )
+        and names(batch)
+        == {"bind.log", "heal.log"}
+        | (
+            {
+                "wrapper.log",
+                "restore.json",
+                "restore-clock.json",
+                "restore-clock.bin",
+                "restore-transaction",
+            }
+            if spent
+            else set()
+        )
         and names(root / "heals") == {"before-batch"}
-        and names(scene) == {"connection", "heal.json"}
+        and names(scene)
+        == {"connection", "heal.json"} | ({"selector"} if spent else set())
         and names(scene / "connection") == {"tunnel.log", "wda.log"}
         and names(root / "logs") == {"controller.stdout", "controller.stderr"}
         and names(cycle) - {"projection.json"}
@@ -139,17 +169,27 @@ def never_started(root, cycle, owner, token):
         and result["collector_release_commit"] == booking["release_commit"]
         and result["safe_to_release"] is True
         and result["handoff"] is None
-        and result["error"] == "RuntimeError('scene selection failed')"
+        and result["error"]
+        == (
+            "ValueError('unexpected physical stop requires inspection')"
+            if spent
+            else "RuntimeError('scene selection failed')"
+        )
         and not result.get("pack_error")
         and not result.get("operator_hold")
         and result["status"] == read(desk / "status.json")
-        and result["status"]["stage"] == "heal"
+        and result["status"]["stage"] == ("verify-stop" if spent else "heal")
         and result["status"]["status"] == "blocked"
         and not result["status"].get("operator_hold")
-        and result["status"]["restoration"] is None
+        and (spent or result["status"]["restoration"] is None)
         and read(cycle / "gui-exit.json")["returncode"] == 0,
-        "not a stopped connection-only setup",
+        "not a stopped setup",
     )
+    if spent:
+        from v4_device.withheld import interrupted
+
+        interrupted(root, booking, manifest, state, result["status"], spent)
+        return booking
     require(
         set(state)
         == {
@@ -206,7 +246,8 @@ def reconcile_setup(runner, *, apply):
     )
     c = Cycle(runner.rig, prior, old, 0, runner.cycle.directory)
     runner.rig.idle(c.holds + runner.cycle.holds)
-    audit = folder / "setup-without-recording"
+    spent = link.get("withhold_first")
+    audit = folder / ("stopped-calibration" if spent else "setup-without-recording")
     start = read(folder / "started.json")
     require(
         start["key"] == link["key"]
@@ -226,7 +267,7 @@ def reconcile_setup(runner, *, apply):
         and state["completed"] == 0
         and state["status"] == "blocked"
         and state["tranche"] == c.slug
-        and state["incident"] in ("scene", "wda"),
+        and state["incident"] in (("capture",) if spent else ("scene", "wda")),
         "wrong incident",
     )
     root = audit / "collector" if os.path.lexists(audit / "collector") else c.root
@@ -255,7 +296,7 @@ def reconcile_setup(runner, *, apply):
         "prior cycle clock mismatch",
     )
     with locked(root / "captures/campaign.lock", existing=True):
-        booking = never_started(root, seq, c.owner, token)
+        booking = never_started(root, seq, c.owner, token, spent=spent)
         actual, _, pins, _ = runner.cycle.candidate(runner.records)
         require(
             actual == old["preview"] == read(root / "manifest.json")
@@ -279,6 +320,16 @@ def reconcile_setup(runner, *, apply):
             files=tree(root),
             control=tree(seq),
         )
+        if spent:
+            import time
+
+            require(
+                time.time() + 600
+                < booking["physical_deadline"]
+                <= when(start["deadline"]).timestamp(),
+                "original physical window is too short",
+            )
+            proof.update(withheld=spent, physical_deadline=booking["physical_deadline"])
         if os.path.lexists(audit / "intent.json"):
             require(
                 read(audit / "intent.json") == proof,
@@ -310,7 +361,10 @@ def reconcile_setup(runner, *, apply):
             and tree(audit / "cycle") == proof["control"],
             "preserved setup failed readback",
         )
-        write(audit / "preserved.json", dict(intent=intent, physical_attempts=0))
+        write(
+            audit / "preserved.json",
+            dict(intent=intent, physical_attempts=int(bool(spent))),
+        )
         c.directory.mkdir(mode=0o700, exist_ok=True)
         write(c.directory / "start.json", dict(opened, key=runner.key))
         write(c.directory / "estimate.json", read(audit / "cycle/estimate.json"))

@@ -222,6 +222,7 @@ def build(
     now=None,
     previous_setup=None,
     previous_key=None,
+    withhold_first=None,
 ):
     os.umask(0o077)
     now = now or datetime.now(timezone.utc)
@@ -251,7 +252,8 @@ def build(
         "wrong teacher inputs",
     )
     require(
-        (previous_setup is None) == (previous_key is None),
+        (previous_setup is None) == (previous_key is None)
+        and (previous_setup is not None or withhold_first is None),
         "supply both prior packet and identity",
     )
     old = campaign(previous_setup, previous_key) if previous_setup else None
@@ -315,6 +317,8 @@ def build(
             key=previous_key,
             package="v4-campaign-" + old["commit"][:10] + "-" + old["run"][:10],
         )
+        if withhold_first is not None:
+            spec["previous_setup"]["withhold_first"] = withhold_first
         compatible(old, spec)
     key = write(out / "campaign.json", spec)
     campaign(out, key)
@@ -340,6 +344,11 @@ if __name__ == "__main__":
     parser.add_argument("--mode", required=True, choices=("reclaim", "retain"))
     parser.add_argument("--previous-setup", type=Path)
     parser.add_argument("--previous-key")
+    parser.add_argument(
+        "--withhold-first",
+        metavar="ID",
+        help="After inspection, permanently exclude this stopped opening calibration and charge one fault",
+    )
     args = parser.parse_args()
     print(
         json.dumps(
@@ -353,6 +362,7 @@ if __name__ == "__main__":
                 args.rig_evidence,
                 previous_setup=args.previous_setup,
                 previous_key=args.previous_key,
+                withhold_first=args.withhold_first,
             )
         )
     )

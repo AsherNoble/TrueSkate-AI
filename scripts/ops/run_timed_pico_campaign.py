@@ -469,6 +469,17 @@ def reconcile_historical_empty_pending(root,rows,state,manifest):
     return repairs
 
 
+def record_clean_failure(state, rid, proof):
+    """Charge a proven, permanently withheld capture to the consecutive fault cap."""
+    failures = state['capture_failures']
+    if (rid in failures or load(proof)['status'] != 'clean-failed-capture'
+            or state['recordings'].get(rid) == 'admitted'
+            or any(row['id'] == rid for row in state.get('pending_exports', []))):
+        raise RuntimeError('missing, repeated or conflicting failed-capture proof')
+    failures[rid] = dict(status='permanently withheld', proof_sha256=file_hash(proof))
+    state['recordings'][rid] = 'failed capture; recovered clean; permanently withheld'
+
+
 def run(args):
     cache_dir=getattr(args,'plan_preflight_cache',None)
     if cache_dir is not None:
@@ -948,10 +959,7 @@ def run(args):
             if args.attachment_directory: command.extend(('--attachment-directory',args.attachment_directory))
             subprocess.run(command,check=True)
             proof=folder/'retry-recovery'/'proof.json'
-            if load(proof)['status']!='clean-failed-capture':
-                raise RuntimeError('missing positive clean failed-capture proof')
-            failures[rid]=dict(status='permanently withheld',proof_sha256=file_hash(proof))
-            state['recordings'][rid]='failed capture; recovered clean; permanently withheld'
+            record_clean_failure(state, rid, proof)
             save(ledger,state)
             consecutive_faults+=1
             last_capture=None  # the next capture performs the full qualified route
