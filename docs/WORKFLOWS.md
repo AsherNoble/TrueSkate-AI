@@ -25,6 +25,538 @@ to test a refactor. `--help` on each entrypoint describes its existing flags.
 | Corpus preview/progress | Supported | `scripts/train_dashboard.py` |
 | Pi/Pico UART inventory | Read-only preparation; no port opens/settings changes | `scripts/ops/pico_pi_preflight.py` ([bench guide](PI_PICO_BENCH.md)) |
 
+## Archive completed synthetic IDM recordings to Google Drive
+
+Drive is the long-term synthetic corpus, the rig holds a bounded working set,
+and Modal holds the current training bundle. Expert demos are a separate
+repository on the laptop and are **never** eligible for this offloader. Do not
+mount Drive over the capture directory. Do not run `rclone sync`, `move`,
+`delete` or `purge` against the archive.
+
+Use `rclone` v1.76.1 or compatible with the dedicated `drive.file` OAuth remote
+`trueskate-drive-personal:`. Its Personal-mode client is account-only and
+avoids the seven-day External Testing expiry; the prior `trueskate-drive:`
+pilot is separate and disposable. Keep the config private (mode 0600) and
+outside Git; no account-wide OAuth grants, public sharing, or refresh token
+in Modal. Reconnect the same dedicated client if authorization fails (do not
+create a new client over the existing archive). The CLI defaults to
+`trueskate-drive-personal:TrueSkate-AI-Archive/synthetic-idm`; set
+`TRUESKATE_ARCHIVE_REMOTE` to another compatible rclone remote only if it
+exposes SHA-256 in its listings. The operator accepts single-copy synthetic
+storage; OAuth scoping and transport hashes do not protect against provider-
+wide deletion or loss. Expert originals remain on the laptop.
+
+Run from a session worktree with the main checkout's Python and
+`PYTHONPATH=src:scripts/ops`. Define `EVIDENCE_ROOT`, `ROUND`, `RID`, `PYTHON`
+and, on the rig, the exact own booking/busy-marker text `LEASE_OWNER`. A rig
+transfer/restore/deep verification needs its own exclusive booking; the CLI
+refuses another owner's busy marker and stops a running copy if the lease is
+lost. Do not upload during active capture, decode or a competing training
+upload. No collection scheduling, recorder changes or service deployment are
+implicit in these commands.
+
+```bash
+# One explicitly closed, independently admitted recording. No data deleted.
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py \
+  --rig-lease-owner "$LEASE_OWNER" archive-recording --root "$EVIDENCE_ROOT" \
+  --campaign-manifest "$ROUND/manifest-03.json" --campaign-root "$ROUND/captures" \
+  --recording-id "$RID" --closed-campaign
+```
+
+Omit the lease argument on the laptop. The remote key is
+`recordings/<round-name>/<recording-id>`. The index lists each relative path,
+size and SHA-256, including the complete capture folder, its exact admitted
+bundle, closed ledger, source plan, and external receiver, qualification and
+linked deferred raw proof inputs. A failed or interrupted upload has **no
+commit marker**. Re-run the same command to resume without overwriting any
+differing archive content. Shared diagnostic dependencies are copied with the
+recording for portable full restore; they are not evicted from their original
+local shared locations. Their raw files may be deduplicated in a later version.
+
+For a bounded batch use `archive-campaign` with the same root/manifest/campaign
+arguments, `--closed-campaign --limit N --max-seconds SEC` (no recording id).
+`--plan` lists the admitted recording ids without transfer; `--start-after RID`
+continues after the last successful printed receipt. Save the receipts
+(archive key and `index_sha256`) in the laptop's private evidence directory,
+outside Drive: they are tiny and serve as independent integrity references
+even if the cloud index is changed. Always pass that recorded index digest
+when restoring or planning eviction. This is copy-only: no implicit eviction.
+The source ledger must be settled with no pending exports.
+
+Add `--lossless-packs` to `archive-recording` to group original files into
+standard ZIPs. Each file of at least 8 MiB has its own pack. Smaller media and
+metadata go in separate packs, so a label audit can skip the movies and frame
+arrays. Videos retain their original encoding. The uploader reads back every
+decompressed member and compares its SHA-256 with the source, checks each
+uploaded pack against Drive's SHA-256, then publishes the index. The receipt
+reports original bytes and stored pack bytes separately. A retry of an already
+committed recording retains its original layout.
+
+Use the same `inspect`, `restore` and `verify-recording` commands for either
+layout. Restore downloads only the packs needed for the selected members,
+checks their hashes and extracts only the requested paths. For a packed
+recording, use these commands in place of constructing a direct `files/` URL.
+Assembled timed bundles keep their existing layout for direct Modal staging.
+
+The optional `--pack-receipts` directory lets the worker copy one identical
+large ZIP from an earlier recording inside Drive while uploading the new
+packs. It checks the saved index against its independent receipt before reuse
+and checks the destination ZIPs against the newly built local packs. Each
+recording remains self-contained. A missing reference can be uploaded from
+the rig. Count repeated proof separately when measuring new source content.
+
+The bulk rig worker can upload up to four closed recordings at once under one
+rig booking. It first establishes the shared campaign folder with a verified
+recording. Each concurrent upload has its own destination, source checks,
+Drive SHA-256 comparison, index and receipt. The coordinator in
+`scripts/ops/drive_queue.py` stops starting copies after an error and waits for
+active children before releasing the rig. The deployed worker retries unfinished
+recordings individually and switches to one at a time after a transfer error.
+A rig pause also stops active copies and leaves originals in place.
+For packed uploads the worker limits each recording to four transfers with
+16 MiB chunks. An OS memory warning interrupts the larger group and caps
+later groups at two. The independent index readback still uses the ordinary
+Drive path when the uploader uses a verified folder ID to shorten lookups.
+
+For ongoing collection, use a separate closed campaign for each storage
+handoff. The collector finishes the native/label workers, settles the ledger
+with no pending exports, and releases its booking. Supply the exact admitted
+IDs and a unique tranche name. Do not add more recordings to this manifest or
+edit its ledger after enqueue. The storage queue freezes both file digests and
+refuses a changed source, incomplete ID list or conflicting handoff.
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_tranche_queue.py \
+  --queue "$PRIVATE_QUEUE_DIR" enqueue --root "$EVIDENCE_ROOT" \
+  --campaign-manifest "$MANIFEST" --campaign-root "$CAPTURES" \
+  --tranche "$TRANCHE" --closed-campaign \
+  --bundle-root "$COMPACT" --bundle-digest "$BUNDLE_SHA" \
+  --recording-id "$FIRST_ADMITTED_ID" --recording-id "$SECOND_ADMITTED_ID"
+# After acquiring the separate archive booking:
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_tranche_queue.py \
+  --queue "$PRIVATE_QUEUE_DIR" drain --rig-lease-owner "$LEASE_OWNER" \
+  --limit 12 --max-seconds 1800 --width 2
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_tranche_queue.py \
+  --queue "$PRIVATE_QUEUE_DIR" status
+```
+
+Repeat `--recording-id` for all admitted takes. For a training tranche, pass
+the immutable recut or compact training bundle and its ordinary `load_bundle`
+digest. The queue matches each included row's label and native-video identity
+to its admitted take. Each tranche has its own
+private queue directory and Drive destination. Drain always uses lossless
+packs and commits a local `.index` followed by a `.json` receipt for each
+verified take. The next drain continues only pending takes; an interrupted
+copy can be retried with the same key. Once the recordings are committed,
+drain publishes the exact training bundle at `bundles/<bundle_digest>` in the
+flat layout used by direct Modal staging, and saves `training-bundle.index`
+and `training-bundle-receipt.json`. `complete: true` confirms that every
+admitted ID and the supplied training bundle have verified receipts. Copy the
+small queue/receipts to the laptop for independent restoration references.
+
+#### Optional V4 admission check during bundle upload
+
+The storage supervisor can overlap the CPU portion of one deep restore
+with the final bundle upload. The ordinary CLI stays serial. Use this only
+with a positive collector postflight, a verified release containing the
+collector's `v4_handback` and storage modules, and the exclusive storage
+booking. A review, hold, missing stop field or outstanding export blocks it.
+Keep the rig on the collector's `round4` profile. Do not start a collector,
+another transfer, packing or cleanup during this step.
+
+1. Under the queue lock call `drive_tranche_queue.drain` with
+   `defer_bundle=True` for each bounded group. Wait for every worker to
+   finish. Check for zero errors and no pending recordings. Save the sample
+   index SHA-256 independently. Keep independent hashes of the exact
+   collector result and the validated `STORAGE-RELEASE.json` too.
+2. Release the queue lock while retaining the storage booking. Use a fresh
+   window if needed. Budget for the sample download plus the slower of
+   admission and bundle publication, including all checks. Pass a private
+   scratch parent outside the queue and evidence tree. Reserve 50 GiB,
+   the full unpacked sample, all downloaded packs and at least 256 MiB extra.
+3. Call the following supervisor function with the guarded Drive client.
+   It takes the queue lock itself. The supervisor's guard continues to
+   enforce pause requests, expiry and competing bookings.
+
+```python
+from drive_tranche_verify import finish
+
+sample_proof = finish(
+    queue_dir, store, private_scratch, owner=lease_owner, max_seconds=seconds_left,
+    result_path=collector_result, result_sha256=result_sha,
+    release_sha256=storage_release_sha, sample=recording_id, index_sha256=sample_index_sha,
+)
+```
+
+By default every scheduled reservation blocks this operation. For the
+October task confined to runtime scratch, the supervisor can also supply
+`reviewed_board=(scheduled_sha, free_note_sha)` to `finish`. Use the two
+independently reviewed hashes from the private storage record. Never
+generate clearance from the current board. The exact scheduled entry must
+still be nonexclusive and yield to the busy lock, and the legacy note must
+still say free. Recheck the board, active processes, dependencies and
+physical marker before using this option. A conflict or change requires
+fresh review. Leave both entries untouched.
+
+This option requires the closed V4 queue and verifier under their matching
+evidence folder, plus the private result copy and scratch under
+`trueskate-ai-releases`. It holds the campaign and label-worker locks
+throughout verification. It grants no cleanup permission. Plan on about
+53 GiB free for an A–D sized sample and calculate the actual requirement
+from the new index before downloading.
+
+The full download and hash checks finish before the isolated verifier
+starts. The training bundle receipt waits for the original admission digest
+and a fresh source check. Save the returned proof alongside the queue.
+Independently check the recording and bundle listings from the laptop as
+usual. Only a complete set of receipts and a positive deep proof may go
+forward to separately approved cleanup and actual booking release.
+
+On interruption, recheck the booking and closure before retrying. An
+already published remote bundle is matched against the source again. If a
+local receipt survived without the deep proof, perform the normal serial
+restore and admission. A remote index or queue completion flag alone never
+authorizes handback.
+
+For a training tranche, use the queue's separate eviction operation only
+after the collector confirms the inactive pixel files are free to leave:
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_tranche_queue.py \
+  --queue "$PRIVATE_QUEUE_DIR" evict --rig-lease-owner "$LEASE_OWNER" \
+  --limit 12 --max-seconds 1800
+```
+
+This is a dry run; an explicitly authorized eviction adds `--apply
+--durable-auth-confirmed`. It rechecks the published training bundle's exact
+Drive payload before calling the recording eviction verifier. Takes omitted
+from the recut bundle stay on the rig for review. Compact training bundle files
+are a separate local dependency and are not removed by this operation. Release
+the archive booking before allowing another collection batch. The queue runs
+only on explicitly enqueued closed tranches and does not discover live takes.
+
+For throughput, divide the sum of newly verified payload bytes by the time
+from the start of a group to its last receipt. Include idle time and retries.
+Previously committed takes and previously uploaded partial payloads do not
+qualify for a fresh-upload benchmark. This rate counts the bytes in each
+self-contained archive, including any shared proof files.
+
+```bash
+# Use a separate laptop cache per tranche. Basic native movie, labels, times and proof.
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py restore \
+  --key "$KEY" --target "$AUDIT_CACHE" --profile audit --expected-index "$INDEX_SHA"
+# For the native clip reviewer and re-cut lists, use this profile instead.
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py restore \
+  --key "$KEY" --target "$AUDIT_CACHE" --profile clip-audit --expected-index "$INDEX_SHA"
+# Full restore for admission/assembly: preserves the original evidence-root topology.
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py restore \
+  --key "$KEY" --target "$RESTORE_ROOT" --expected-index "$INDEX_SHA"
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py verify-recording \
+  --key "$KEY" --target "$RESTORE_ROOT" --deep
+```
+
+For `clip-audit`, use the recording receipt's key and index SHA-256. The cache
+contains the original native movie, admission, labels, native PTS, clock
+evidence, plan, receipts and the admitted bundle's manifest, row labels, row
+PTS and skateboard catalogue when present. It omits the training RGB arrays.
+Pass the restored take directory under `$AUDIT_CACHE` to the timed clip
+reviewer with the collector's matching final episode list. The list is a
+separate collector input. Use a reviewer supporting frame-free review and
+re-cut overrides. Keep the original admission and episode lists unchanged.
+
+On the rig pass the own `--rig-lease-owner` before these subcommands. Restore
+can reuse files that exactly match and refuses to overwrite differing local
+bytes. `--profile training` fetches just the unchanged per-recording admitted
+bundle; `--member PATH` selects exact paths from `inspect`. The ordinary
+assembler still independently re-verifies native/receiver evidence; restore
+full takes into the original evidence root before asking it to reassemble.
+A restored standalone tree preserves relative source paths; deep verification
+passes the relocated source-plan path to the ordinary registration checker
+without changing the archived original manifest. On the rig use the same
+dependencies as the capture release: append the existing release's
+`vendor` directory to `PYTHONPATH` if the runtime venv lacks PyAV (no install
+or deployment switch required). The training-only profile is not an
+alternative admission route.
+
+Only after a real restore passes the ordinary checks and the operator
+explicitly approves local deletion, inspect the eviction plan:
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py \
+  --rig-lease-owner "$LEASE_OWNER" evict --root "$EVIDENCE_ROOT" \
+  --key "$KEY" --expected-index "$INDEX_SHA" --closed-campaign
+```
+
+This defaults to dry-run and checks the complete cloud archive plus the exact
+local ledger and source paths. An operator-approved `--apply --durable-auth-confirmed`
+removes *only* the matching native
+movie and admitted RGB frames (keeps labels, PTS, receipts, small metadata and
+shared qualification evidence). A changed or unverified cloud/local member
+blocks deletion. Never evict an active campaign or a recording needed by a
+concurrent repack. Nothing removes a remote object. Rehydrate evicted bulk
+pixels before local reassembly/registration; preserve the retained small ledger
+and source plan. The authorized initial offload used this verifier for a bounded one-time
+eviction. Collection-time automatic eviction is **not enabled**.
+
+### Prove recovery of inactive V4 compact and withheld data
+
+After a settled collector handoff, use the existing verified queue, the actual
+collector release and its park profile. Acquire the exclusive archive booking.
+Keep the campaign paused. Confirm with the collector which synthetic IDs are
+clear of audit, staging, training and recovery dependencies. Record these in a
+private JSON review file with the following fields.
+
+| Fields | Source |
+| --- | --- |
+| `tranche`, `manifest_sha256`, `ledger_sha256`, `bundle_digest` | Closed collector handoff and queue |
+| `bundle_index_sha256` | Independently checked training bundle receipt |
+| `inactive_compact_ids`, `inactive_withheld_ids` | Explicit lists of cleared IDs, either may be empty |
+| `protected_ids` | List of IDs on hold. Omitted IDs stay outside the candidate list. |
+| `dependencies_cleared` | Set to `true` only after the dependency review |
+
+For withheld movies also include the evidence hashes generated by the
+[withheld-only review](#review-withheld-movies-separately). Do not repurpose
+an old ID list as a new clearance. Verify compact frames separately so a
+movie restore never requires another compact bundle download.
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_retention.py \
+  --queue "$PRIVATE_QUEUE_DIR" --review "$REVIEW_JSON" --scratch "$SCRATCH" \
+  --rig-lease-owner "$LEASE_OWNER" --max-seconds 1800
+```
+
+The proof uses the existing Drive training bundle. It checks both hard-link
+names for frames, PTS and labels, then archives piece manifests, catalogues,
+and each selected withheld movie with its export, native timeline and timing
+or fault proof. Scratch must fit all selected supplemental files plus the full
+training bundle when any compact ID is selected. The rig reserves 50 GiB plus
+256 MiB for overhead. Separate compact and withheld reviews can bound scratch.
+
+Keep `retention/<review SHA-256>/` from the queue on the laptop. The supplemental
+receipt commits the upload. Only `restore-proof.json` records a fresh round trip,
+including the ordinary loader digest when compact data was selected. Candidate
+bytes count each frame pair once plus each withheld movie. This command leaves
+all originals and sidecars in place. The collector still requires its normal
+storage handback after release. For later recovery to an empty directory, use
+the saved `supplemental-receipt.json` with the same release and park profile.
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_retention.py \
+  --restore-receipt "$SUPPLEMENTAL_RECEIPT" --scratch "$EMPTY_RESTORE_DIR" \
+  --rig-lease-owner "$LEASE_OWNER" --max-seconds 1800
+```
+
+### Fit retention work into a closed V4 handoff
+
+Finish the recording and training uploads under the exclusive storage booking.
+Check the independent Drive receipts, complete the ordinary deep sample restore
+and stop the transfer workers before any approved recording cleanup. Recheck
+actual space. A retention proof needs a fresh full download of the compact
+bundle, even for one selected ID. Use one compact-only review for the whole
+cleared set. Keep the prior approval and proof requirements for every batch.
+
+The sample download covers one original recording. During its admission
+check the verifier uploads the compact training bundle and reads back its
+index. That sample cannot prove recovery of the compact bundle. Even where
+labels match, recutting and packing can change both the frame and timestamp
+arrays. Check the distinct archive and member hashes for each proof.
+The sample verifier holds the active queue lock. Finish that verification
+before starting the compact supervisor, which requires both queues.
+
+When the bundle fits the time budget, the one-shot proof above is simplest.
+Otherwise use the staged command below with the **independently saved**
+training index hash. Have the storage supervisor own an empty private
+temporary directory outside both the evidence tree and the queue. Keep it
+through the bounded steps for this review. Reserve the whole bundle plus
+supplemental bytes, 256 MiB of overhead and the 50 GiB floor. Count any other
+working files separately. Splitting a download saves time on a retry but
+still needs space for the full bundle at finish.
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_retention_stage.py \
+  --queue "$PRIVATE_QUEUE_DIR" --review "$COMPACT_REVIEW_JSON" --scratch "$STAGE" \
+  --expected-bundle-index-sha256 "$BUNDLE_INDEX_SHA256" \
+  --rig-lease-owner "$LEASE_OWNER" --max-seconds "$SECONDS_LEFT" \
+  --download-bytes "$BYTE_BUDGET"
+```
+
+Each download covers whole files in index order. Save the returned
+`stage_sha256` independently. Repeat with `--previous-stage-sha256` set to
+that last digest. Check the lease, floor, available time and dependencies on
+each invocation. If a step leaves unreceipted files, stop and use clean
+scratch. Only completed steps are reusable. A stage hash cannot approve removal.
+
+Once `complete` is true, replace `--download-bytes "$BYTE_BUDGET"` with
+`--finish`, keeping the last stage hash. Finish checks every remote and local
+member, restores the supplemental archive, reconstructs exact piece links
+and runs the ordinary loader. Only the resulting `restore-proof.json` goes
+to the laptop for the separate review below. Release supervisor-owned scratch
+after proof and remeasure free space. Any unfinished stage still occupies disk.
+Use the pinned proof and exact plan to resume bounded removals without
+downloading the bundle again. Never start storage work while collection owns
+the rig. A lease deadline still ends the current window.
+
+### Review withheld movies separately
+
+Under a normal exclusive storage booking and queue lock, call
+`drive_withheld_review.draft(directory, pins, decisions, guard=guard)`.
+Supply the five independent closure and bundle fields in the table as
+`pins`. Use only explicitly nominated IDs from the collector. Each decision
+requires `inactive_synthetic` true and `active`, `human`, `audit`, `protected`,
+`overlength` and `uncertain` all explicitly false. The supervisor checks
+current ownership, holds and active dependencies throughout.
+
+The draft protects every other reserved ID. It checks the exact export,
+recording identity, cleanup, plan duration limit, rational presentation
+timestamps and terminal evidence. Missing data, unresolved links or
+conflicting evidence stop the group. The returned draft has
+`dependencies_cleared` false. Save it on the laptop. Only after checking
+the exact IDs, hashes and dependencies can a separate approved copy set
+that field to true. Keep the `withheld_evidence` map intact.
+
+Use the one-shot proof above for small groups. It rechecks each reviewed
+hash, archives and restores all selected movie bytes, timeline and supporting
+evidence, and leaves the sources intact. Retain the receipt and independently
+pin the restored proof before any separate dry run. Only the matching
+single-link native movie can go into a subsequent removal plan. Keep all
+metadata locally. Any uncertainty leaves that recording on the rig.
+
+### E storage window for earlier compact pairs
+
+The ordinary retention CLI still requires an unambiguous exclusive booking.
+The supervisor function `drive_compact_window.step` binds each storage
+window separately. E accepts only the four reviewed A–D compact lists.
+G has separate result and scope checks described below. Both windows bind
+the complete review, protected IDs, exact original loader module and two
+previously saved board fingerprints. Neither accepts a movie for removal.
+The scheduled scratch task must still be deferred and yield to the marker.
+The old current note must still report free. Leave both untouched.
+
+First finish E's own archive and independent checks. The supervisor must
+hold the physical lease, check actual running processes and open readers,
+and confirm E's deep proof and fresh Drive listings. Keep the live guard
+active through every action. Stage the pinned loader and E handback checker
+under E's verification folder. Use a private scratch and review directory
+under `trueskate-ai-releases`. Supply the independently saved E result hash,
+board fingerprints, active lease owner and at most 1,800 seconds.
+
+The function locks both queues and both campaigns. Its `check_live(tranche,
+ids)` callback must return true only while those independent checks and
+dependency clearance hold. Run `prove` or bounded `download` and `finish`
+actions before `plan`. Save each proof and inspect the actual plan on the
+laptop. The separate `apply` action needs the independent proof digest,
+approved live plan digest and durable access confirmation. It can process
+at most one frame pair. Check free space after each group. A changed note,
+hold, active reader or missing check stops the operation. Preserve all
+uncleared data and complete the ordinary E handback when safe.
+
+### G storage window for earlier compact pairs
+
+The G guard additionally pins the exact closed G result and its lease owner.
+It accepts only the separately reviewed E or F compact scope under that
+window. The E window's earlier A–D scopes cannot be used in G. Each guard
+still requires a fresh dependency check and separate live plan review.
+A scope match alone grants no permission to remove files.
+
+The completed G window needed F only. All 17 F compact files and 13
+supplemental files restored. Rebuilding the five frame, five timestamp and
+five label links reproduced the original loader digest. The laptop matched
+both cloud listings and independently derived the dry plan. After review,
+one pair was released at a time until the 75 GiB target was reached on the
+fifth pair. All timestamps and labels remained linked. See the G evidence
+folder's `retention/f` for the exact proof, plan and per-name intent and
+completion receipts. Later windows need their own release and review.
+
+### Measure compact metadata reads
+
+The scoped supervisor defaults to serial checks. For an independently
+reviewed compact window, `drive_compact_window.step` accepts
+`measure_reads=True` on `plan` and `apply`. Preserve the returned
+`cloud_checks` with the step log. Each entry records elapsed wall time
+and one recursive listing time per archive. At preflight it also records
+the combined root listing and canonical index download time per archive.
+These measurements include the client and guard overhead. They stay out
+of the plan and restore proof.
+
+The offline-tested option `paired_reads=True` includes those measurements.
+It runs up to two independent read-only checks together for the compact
+and supplemental archives while serializing calls to the supervisor guard.
+Both must finish and match before the next local check. Never reuse a
+listing for another path. A complete two-name step still makes ten reads,
+including two fresh recursive listings before each unlink. There is no
+parallel apply, change to the single-pair limit or movie support in this
+option. Keep existing release pins, worker caps and physical exclusions.
+Compare serial and paired dry runs before considering a live change.
+
+### Review inactive V4 pixels before freeing rig space
+
+Keep the independently saved laptop copy of `restore-proof.json` and compute
+its SHA-256 there. Use the same private review file, queue and collector
+release. Reconfirm the cleared IDs, protected IDs and any new dependencies
+with the collector. The command below checks the entire selection and saves
+`eviction-plan.json` alongside the proof. It leaves every pixel in place.
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_retention_evict.py \
+  --queue "$PRIVATE_QUEUE_DIR" --review "$REVIEW_JSON" \
+  --expected-proof-sha256 "$SAVED_PROOF_SHA256" \
+  --rig-lease-owner "$LEASE_OWNER" --max-seconds 1800
+```
+
+Both review and apply require the current exclusive board booking and matching
+physical marker. Keep the campaign closed with its `captures/PAUSE` intact.
+Either `PAUSE-drive-bulk` or the tranche flag (for example `PAUSE-drive-round4c`)
+in the runtime's `tmp` directory stops removal.
+
+Inspect the exact names, hashes and group IDs in the plan. Only after approval
+of that scope and confirmation of durable Drive access, repeat the command with
+`--apply`, `--approved-plan-sha256` set to the reviewed plan hash, and
+`--durable-auth-confirmed`. The default `--limit 1` processes one frame pair
+or one withheld movie. Each invocation reads the full canonical Drive indexes.
+Before each removal, one fresh recursive listing per archive rechecks the
+index and every payload size and SHA-256, including missing or duplicate
+objects. Local bytes, link count, review and lease are rechecked too. Keep PTS, labels,
+manifests, proofs and all other files. Human, active and review assets must
+stay outside the cleared IDs.
+
+Retain the per-name intent and completion receipts with the plan. After an
+interruption, recheck the dependencies, reacquire the exclusive lease and
+resume the same plan. Stop for review on any unexplained absence or change.
+Record actual free disk before the usual storage handback.
+
+### Direct Drive-to-Modal staging
+
+After the existing `assemble`/`compact` workflow validates a timed IDM bundle,
+archive it once (on the rig rather than the laptop if possible):
+
+```bash
+PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_archive.py \
+  --rig-lease-owner "$LEASE_OWNER" archive-bundle --bundle-root "$COMPACT"
+```
+
+The archive key is `bundles/<bundle_sha256>`. On the laptop invoke the
+separate CPU-only staging CLI; it runs in the **same existing data volume**
+that `train_trick_modal.py` consumes, not a new dataset or training job:
+
+```bash
+PYTHONPATH=src "$PYTHON" scripts/idm/stage_drive_bundle.py \
+  --bundle-hash "$BUNDLE_SHA" --volume "$TRUESKATE_IDM_DATA_VOLUME" \
+  --expected-index "$BUNDLE_INDEX_SHA" \
+  --max-seconds 1200 --approved-budget-usd 0.50 --plan
+# Remove --plan and add --allow-scoped-access-token only on explicit approval.
+```
+
+The plan checks every Drive member and shows the CPU reservation without
+refreshing or transmitting a credential or launching a function. Each
+explicitly approved run mints a short-lived token locally and gives only that
+token to Modal as an inline secret. The CPU worker downloads directly, checks
+all bytes and reconstructs the existing timed bundle digest, commits
+`/data/<bundle_sha256>`, and prints the same `bundle_hash` as the old upload
+command. It can resume verified files in `.drive-staging/`; do not run two
+jobs for the same bundle concurrently. The ordinary trainer then reads that
+hash and runs its original loader/validation checks. No GPU is launched by the
+staging command; any actual training still requires its separate budget.
+
 ## Train the recursive timed IDM
 
 Run from the session worktree with the main checkout's virtual environment,
