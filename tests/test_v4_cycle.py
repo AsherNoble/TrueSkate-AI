@@ -37,7 +37,8 @@ def test_full_elapsed_counts_recovery_and_only_sealed_clips(batch):
     partial = forecast([row], [146], total=1000, now=END, opened=START)
     assert partial["campaign"]["seconds"] == 3600
     overdue = forecast([row], [73], total=1000, now=END, opened=START)
-    assert overdue["over_initial_estimate"] and overdue["campaign"]["seconds"] > 0
+    assert overdue["over_initial_estimate"] and overdue["over_observed_range"]
+    assert overdue["campaign"] is overdue["target"] is None
     paused = forecast([row], [73], total=1000, now=END, opened=START, blocked="held")
     assert paused["target"] is paused["campaign"] is None
     actual = score(estimate, row)

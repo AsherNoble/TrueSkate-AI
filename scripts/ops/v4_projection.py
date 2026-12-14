@@ -27,12 +27,17 @@ def quantiles(values):
     )
 
 
+def _capped_seconds(seconds, clips, limit):
+    """Use the same proportional cost assumption before and after handback."""
+    return seconds * min(1, limit / clips)
+
+
 @lru_cache(maxsize=32)
 def paths(history, limits, storage=(), closed_clips=None):
     """Pair yield and elapsed cost. Scale down only if a smaller limit binds."""
     choices = []
     for n in limits:
-        choices.append(tuple((s * min(1, n / c), min(n, c)) for s, c in history))
+        choices.append(tuple((_capped_seconds(s, c, n), min(n, c)) for s, c in history))
     if storage:
         choices[0] = tuple((seconds, closed_clips) for seconds in storage)
     if len(history) ** len(limits) <= 8192:
@@ -73,8 +78,12 @@ def projection(
     storage = ()
     if closed_clips is not None:
         require(0 < closed_clips <= limits[0], "wrong partial closure")
+        # The start scenarios scaled the entire service interval, storage
+        # included. Reprice just that stage using the actual handback yield.
         storage = tuple(
-            r["storage_seconds"] for r in observed[-WINDOW:] if r.get("storage_seconds")
+            _capped_seconds(r["storage_seconds"], r["clips"], closed_clips)
+            for r in observed[-WINDOW:]
+            if r.get("storage_seconds")
         )
         require(storage, "no prior observed archive durations")
     combinations = paths(sample, tuple(limits), storage, closed_clips)
@@ -131,28 +140,29 @@ def launch_estimate(spec, history, started, deadline):
 
 
 def pauses(path, tranche, opened, now):
-    """Only count declared interruptions. Stop at the first resume of each incident."""
+    """Count each incident's overlap with this clock, including across handback."""
     if not opened or not path.exists():
         return 0
     first, end = when(opened), when(now)
     active = None
-    seconds = 0.0
+    stopped = timedelta()
     for raw in regular(path).read_bytes().splitlines():
         row = json.loads(raw)
         if row["tranche"] != tranche or row["event"] not in ("blocked", "resuming"):
             continue
         stamp = when(row["utc"])
-        if stamp < first or stamp > end:
+        if stamp > end:
             continue
         if row["event"] == "blocked" and active is None:
             active = stamp
         elif row["event"] == "resuming" and active is not None:
             require(stamp >= active, "reversed recovery clock")
-            seconds += (stamp - active).total_seconds()
+            if stamp > first:
+                stopped += stamp - max(first, active)
             active = None
     if active is not None:
-        seconds += (end - active).total_seconds()
-    return seconds
+        stopped += end - max(first, active)
+    return stopped.total_seconds()
 
 
 def accuracy(plan, row):

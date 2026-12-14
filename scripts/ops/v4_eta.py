@@ -57,10 +57,10 @@ def rates(rows):
 
 
 def forecast(observed, limits, *, total, now, opened=None, deadline=None, blocked=None):
-    """Only a handback counts as progress. Include all time since the first attempt.
+    """Price the full clip ceiling from verified releases.
 
-    The range reflects uncertainty in the observed rate, not a completion guarantee.
-    Include the open cycle as elapsed work with zero credit if it runs over estimate.
+    The caller advances the open-cycle start by declared stops. Historical costs
+    retain their waits. The separate service rate charges actual elapsed time.
     """
     require(
         observed and all(n > 0 for n in limits),
@@ -68,7 +68,8 @@ def forecast(observed, limits, *, total, now, opened=None, deadline=None, blocke
     )
     instant = when(now)
     rows = tuple((row["seconds"], row["clips"]) for row in observed[-WINDOW:])
-    average, fast, median, slow = rates(rows)
+    all_rates = rates(rows)
+    average = all_rates[0]
     elapsed = 0 if opened is None else (instant - when(opened)).total_seconds()
     require(elapsed >= 0 and (not elapsed or limits), "invalid active interval")
     done = sum(row["clips"] for row in observed)
@@ -91,22 +92,32 @@ def forecast(observed, limits, *, total, now, opened=None, deadline=None, blocke
     if blocked:
         return data
 
-    # Once past the estimate, price further work from the residuals of slower
-    # observed cycles. Never silently predict an already overdue task is done.
-    def seconds(rate, count):
-        if not limits or elapsed < limits[0] * rate:
-            return max(0, count * rate - elapsed)
-        excess = [
-            limits[0] * duration / clips - elapsed
+    data["over_initial_estimate"] = bool(limits and limits[0] * average <= elapsed)
+    first_limit = 0
+    first_rates = all_rates
+    if opened is not None and limits:
+        # Condition only the active cycle on still being unfinished. Apply
+        # the same support to the point estimate and every rate scenario.
+        first_limit = limits[0]
+        supported = tuple(
+            (duration, clips)
             for duration, clips in rows
-            if limits[0] * duration / clips > elapsed
-        ]
-        tail = sum(excess) / len(excess) if excess else limits[0] * average
-        return max(0, count - limits[0]) * rate + tail
+            if first_limit * duration / clips > elapsed
+        )
+        data["supporting_releases"] = len(supported)
+        data["over_observed_range"] = not supported
+        if not supported:
+            if deadline:
+                data["at_risk"] = None
+            return data
+        first_rates = rates(supported)
 
     def remaining(count):
-        mid = seconds(average, count)
-        estimates = sorted(seconds(r, count) for r in (fast, median, slow))
+        current = min(first_limit, count)
+        mid, *estimates = [
+            max(0, current * first + (count - current) * later - elapsed)
+            for first, later in zip(first_rates, all_rates, strict=True)
+        ]
         return {
             "seconds": round(mid, 1),
             "finish_at": (instant + timedelta(seconds=mid)).isoformat(),
@@ -115,7 +126,6 @@ def forecast(observed, limits, *, total, now, opened=None, deadline=None, blocke
 
     data["campaign"] = remaining(target) if target else None
     data["target"] = remaining(total - done) if total > done else None
-    data["over_initial_estimate"] = bool(limits and limits[0] * average <= elapsed)
     if deadline and target:
         data["at_risk"] = when(data["campaign"]["finish_at"]) > when(deadline)
     return data

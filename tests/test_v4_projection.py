@@ -65,6 +65,34 @@ def test_single_incident_only_subtracted_once(tmp_path):
     assert pauses(path, "y", at(5), at(80)) == 0
 
 
+def test_stop_overlapping_collector_release_only_counts_its_storage_portion(tmp_path):
+    path = tmp_path / "events.jsonl"
+    for time, event in [
+        (5, "blocked"),
+        (10, "resuming"),
+        (50, "blocked"),
+        (160, "blocked"),
+        (190, "resuming"),
+    ]:
+        rt.append(path, {"utc": at(time), "event": event, "tranche": "x"})
+    assert pauses(path, "x", at(100), at(125)) == 25
+    assert pauses(path, "x", at(100), at(350)) == 90
+    assert pauses(path, "x", at(0), at(350)) == 145
+    assert pauses(path, "x", at(190), at(350)) == 0
+
+
+def test_storage_keeps_paired_yield_when_repricing_a_short_handback():
+    rows = sample()
+    # At ten clips the two start scenarios scale to half and one third.
+    assert projection(rows, [10], now=at(0))["seconds"] == [50, 125, 200]
+    for limit in (10, 50):
+        result = projection(rows, [limit], now=at(0), closed_clips=10)
+        assert result["seconds"] == [15, 22.5, 30]
+        assert result["clips"] == [10] * 3
+    later = projection(rows, [50], now=at(20), opened=at(0), closed_clips=10)
+    assert later["scenarios"] == 1 and later["seconds"] == [10] * 3
+
+
 def test_reprice_from_actual_collector_closure_before_drive(batch, tmp_path):
     cycle = SimpleNamespace(slug="x", directory=tmp_path / "x")
     cycle.directory.mkdir()
@@ -76,6 +104,12 @@ def test_reprice_from_actual_collector_closure_before_drive(batch, tmp_path):
     assert offset == at(0)
     assert estimate["seconds"] == [15, 45, 75] and estimate["clips"] == [73] * 3
     assert estimate["basis"] == "since collector release"
+    for time, event in [(150, "blocked"), (210, "resuming")]:
+        rt.append(tmp_path / "events.jsonl", {"utc": at(time), "event": event, "tranche": "x"})
+    offset, estimate = live(sample(), [146], cycle, at(0), at(215), at(800), None)
+    assert offset == at(60)
+    assert estimate["stopped_seconds"] == 10 and estimate["service_seconds"] == 5
+    assert estimate["seconds"] == [25, 55, 85]
 
 
 def test_clock_includes_gaps_and_only_counts_released_work():
