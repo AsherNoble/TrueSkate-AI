@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-14 — Paris validation withheld at the independent clock gate (V4-RELIABILITY-20261214)
+
+- **Ran** Checked all three stored movies against the released rig receipts. Independent decoding matched all 14,570 presentation timestamps. The final 168.365-second recording had three eligible holds and nine native gaps.
+- **Result** Twelve candidate pairs gave no qualifying pattern for an absolute display phase. Withholding the entire 73-clip block cost 41.14 minutes including 9.22 minutes interrupted. The hardware cap was clear. No archive was published.
+- **Decision** Keep all three movies and exclude all three schedules. Limit the remaining validation to the three original Newark schedules. Keep the 5 ms rule and count this time against throughput.
+
 ## 2026-12-14 — XR2 foreground timeouts during Paris validation (V4-RELIABILITY-20261214)
 
 - **Ran** Used one persistent connection for the first scheduled Paris playback. The next fresh take used the original client. Both used the same two-second guard.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** archived the settled two-take tranche and 146-clip compact bundle in an exclusive storage booking, independently checked 25 cloud objects, and restored a full take through ordinary deep admission before approved pixel eviction.
 - **Result** 1.955 GB recording storage and 1.131 GB training bundle verified in 610 seconds; the 167-file restore reproduced its admission digest. Released with 97.38 GiB free after removing only the four matching inactive pixel files.
 - **Decision** retain both timing-withheld takes and local combined and per-recording files pending separate evidence and dependency review. Pass exact manifest, ledger, bundle and independent index hashes to the next collector.
-
-## 2026-12-12 — Lost rig connection during menu qualification (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
-
-- **Ran** checked both VPN paths, verified SSH and uptime on return, compared wireless logs with the WDA timeout and checked the saved menu receipts against the rig.
-- **Result** Wi-Fi disconnected at 07:57:27 UTC. The Mac stayed up through 99 failed joins and rejoined at 08:57:49 UTC. The Real tab had opened before the timeout. All 93 completed transitions passed review. The interrupted Los Angeles to Berrics route passed on fresh execution after disarm and scene checks.
-- **Decision** resume only missing cases. Prioritize an independent wired route and test it on site. [Manual recovery](../docs/RIG_RECOVERY.md) worked for status. Network wake remains untested.
