@@ -1,0 +1,539 @@
+"""Preserve an operator-reviewed, exhausted opening block without a handback.
+
+The laptop verifies a full pre-move backup. The rig takes the campaign lock,
+checks the original receipts and preserves the collector, including its PAUSE.
+No admission, recording, recovery, firmware or storage command runs here.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tarfile
+from contextlib import ExitStack
+from pathlib import Path
+
+# When delivered over SSH, validate the pinned installation before importing it.
+if __name__ == "__main__" and sys.flags.isolated and sys.argv[0] == "-":
+    launch = json.loads(sys.argv[1])
+    src = Path.home() / "trueskate-ai-releases" / launch["package"]
+
+    def pinned(path, key):
+        if (
+            path.resolve(strict=True) != path
+            or hashlib.sha256(path.read_bytes()).hexdigest() != key
+        ):
+            raise RuntimeError("release changed")
+
+    pinned(src / "campaign.json", launch["key"])
+    deployed = json.loads((src / "campaign.json").read_bytes())
+    for item, pin in deployed["files"].items():
+        pinned(src / "release" / item, pin)
+    os.environ["TRUESKATE_PARK_PROFILE"] = "round4"
+    sys.path[:0] = [str(src / "release/scripts/ops"), str(src / "release/src")]
+
+import itertools
+
+from v4_eta import when
+from v4_predispatch import RID, STOPPED
+from v4_runtime import (
+    digest,
+    encode,
+    locked,
+    read,
+    regular,
+    released,
+    require,
+    sha,
+    write,
+)
+from v4_timing import events, spans
+
+
+def backup(path, campaign_root, run_folder):
+    """Hash every file, including the released owner's second hard link."""
+    pins = {campaign_root: {}, run_folder: {}}
+    with tarfile.open(regular(path), "r:gz") as archive:
+        for item in archive:
+            target = Path(item.name)
+            require(
+                target.parts and target.parts[0] in pins and ".." not in target.parts,
+                "unexpected backup member",
+            )
+            if item.isdir():
+                continue
+            prefix = target.parts[0]
+            key = target.relative_to(prefix).as_posix()
+            require(key not in pins[prefix], "duplicate backup member")
+            if item.islnk():
+                require(
+                    key.endswith("controller/released-marker")
+                    and item.linkname == str(target.with_name("owner")),
+                    "unexpected backup link",
+                )
+                pin = pins[prefix][str(Path(key).with_name("owner"))]
+            else:
+                require(item.isfile(), "unexpected backup entry")
+                pin = hashlib.file_digest(
+                    archive.extractfile(item), "sha256"
+                ).hexdigest()
+            pins[prefix][key] = pin
+    require(all(pins.values()), "incomplete backup")
+    return {name: digest(encode(items)) for name, items in pins.items()}
+
+
+def rejected(folder):
+    from supervise_recursive_bulk import exact_cleanup
+
+    rows = events(folder / "events.jsonl")
+    actions = [e["event"] for e in rows]
+    checks = [e for e in rows if e["event"] == "dispatch-scene"]
+    require(
+        actions.count("start-intent") == actions.count("start-confirmed") == 1
+        and actions.count("verified-export") == 1
+        and actions[-1] == "stopped"
+        and "player-started" not in actions
+        and not any(
+            (folder / p).exists()
+            for p in ("player.json", "receipts.json", "admission.json")
+        )
+        and len(checks) == 10
+        and all(
+            e["verified"] is False
+            and e["error"] == "visible deck differs from the supplied deck reference"
+            for e in checks
+        )
+        and rows[-1]["error"]
+        == "settled stock scene did not match before the motion dispatch deadline",
+        "different rejection or possible gameplay",
+    )
+    require(
+        exact_cleanup(folder)["kind"] == "exact-owned-export-clean",
+        "missing exported recording or cleanup",
+    )
+    pts = read(folder / "native-clock.json")["pts"]
+    require(
+        len(pts) == len(read(folder / "native_pts.json")) > 0
+        and all(a < b for a, b in itertools.pairwise(pts)),
+        "inconsistent movie index",
+    )
+    return {
+        "checks": len(checks),
+        "frames": len(pts),
+        "export_sha256": sha(regular(folder / "native.mp4")),
+        "steps": [
+            {"event": x["event"], "seconds": round(y["host_s"] - x["host_s"], 6)}
+            for x, y in itertools.pairwise(rows)
+        ],
+    }
+
+
+def timing(folder, root, opened, blocked):
+    from v4_preflight import audit_name
+
+    moves = []
+    attempts = []
+    for row in events(folder / "events.jsonl"):
+        if row["event"] in ("phase", "resuming", "blocked"):
+            moves.append(
+                (
+                    row["utc"],
+                    {"resuming": "recovery", "blocked": "interrupted"}.get(
+                        row["event"], row["phase"]
+                    ),
+                )
+            )
+    for attempt in [folder / audit_name(i) / "collector" for i in range(3)] + [root]:
+        if not attempt.exists():
+            continue
+        controller = events(attempt / "controller/events.jsonl")
+        moves.extend((e["utc"], e["phase"]) for e in controller)
+        txn = attempt / "batch-01/restore-transaction/events.jsonl"
+        if txn.is_file():
+            start = next(e["utc"] for e in controller if e["phase"] == "collect")
+            end = next(e["utc"] for e in controller if e["phase"] == "verify-stop")
+            parts, totals = spans(
+                start, end, [(e["utc"], e["phase"]) for e in events(txn)], "pre-install"
+            )
+            attempts.append({"partitions": parts, "phase_seconds": totals})
+    parts, totals = spans(opened, blocked, moves, "prepare")
+    return {"partitions": parts, "phase_seconds": totals, "attempts": attempts}
+
+
+def inspect_stop(c, root, folder, key):
+    from supervise_recursive_bulk import restore_verified
+    from v4_device.withheld import disarmed, reference
+    from v4_preflight import withheld_ids
+
+    desk = root / "controller"
+    batch = root / "batch-01"
+    txn = batch / "restore-transaction"
+    cap = root / "captures"
+    start = read(folder / "started.json")
+    state = read(folder / "state.json")
+    launch = read(c.directory / "dispatch.json")
+    book = read(desk / "booking.json", launch["booking"])
+    local = read(desk / "result.json")
+    st = read(desk / "status.json")
+    manifest = read(root / "manifest.json", book["manifest_sha256"])
+    reserved = [row["id"] for row in manifest["recordings"]]
+    prior = withheld_ids(c.spec)
+    require(
+        start["key"] == key
+        and start["run"] == c.spec["run"] == state["run"]
+        and state["completed"] == 0
+        and state["status"] == "blocked"
+        and state["tranche"] == c.slug
+        and state["incident"] in ("capture", "scene", "stop")
+        and read(c.directory / "start.json")["key"] == key
+        and read(c.directory / "gui-exit.json")["returncode"] == 0
+        and read(root / "v4-owner.json") == c.identity
+        and book["release_commit"]
+        == local["collector_release_commit"]
+        == c.spec["commit"]
+        and book["owner"] == c.owner
+        and book["token"]
+        == launch["token"]
+        == local["token"]
+        == read(desk / "rig-lease.json")["v4_token"]
+        and local["safe_to_release"] is True
+        and local["handoff"] is None
+        and local["error"]
+        and not local.get("pack_error")
+        and not local.get("operator_hold")
+        and st == local["status"]
+        and not st.get("operator_hold")
+        and st["status"] == "blocked"
+        and st["stage"] == "verify-stop"
+        and st["wrapper_returncode"] == 1
+        and not st["progress"]
+        and regular(cap / "PAUSE").stat().st_size == 0
+        and st["restoration"]
+        == restore_verified(batch / "restore.json", batch / "restore-clock.json")
+        and read(txn / "persistent-label-worker/worker-status.json")["status"]
+        == "stopped",
+        "unsafe or uncertain terminal stop",
+    )
+    disarmed(batch / "restore-clock.json")
+    done = released(c.rig, desk, c.owner, book["token"])
+    require(
+        when(start["started"])
+        <= when(launch["utc"])
+        <= when(done)
+        <= when(state["utc"])
+        and manifest == c.spec["preview"]
+        and len(reserved) == len(set(reserved)) == 3
+        and all(RID.fullmatch(rid) for rid in reserved)
+        and set(reserved) == set(book["plans"])
+        and tuple(reserved[:-1]) == prior
+        and book["withheld"] == reference(c)
+        and not (set(reserved) & set(book["reserved_ids"])),
+        "changed block or previous debits",
+    )
+    ledger = read(cap / "campaign.json")
+    require(
+        ledger["manifest_sha256"] == book["manifest_sha256"]
+        and ledger["retry_clean_faults"] == 3
+        and set(ledger["recordings"]) == set(ledger["capture_failures"]) == set(prior)
+        and ledger["pending_exports"] == []
+        and not ledger.get("physical_epoch")
+        and not ledger.get("software_predispatch_failures")
+        and {p.name for p in cap.iterdir() if RID.fullmatch(p.name)} == set(reserved),
+        "different attempt ledger",
+    )
+    for rid in reserved:
+        require(
+            read(cap / rid / "plan.json")
+            == read(root / "plans" / (rid + ".json"), book["plans"][rid]),
+            "changed capture plan",
+        )
+    for rid in prior:
+        proof = read(
+            cap / rid / "retry-recovery/proof.json",
+            ledger["capture_failures"][rid]["proof_sha256"],
+        )
+        require(
+            proof["status"] == "clean-failed-capture"
+            and proof["recording_uuid"] is None
+            and ledger["capture_failures"][rid]["status"] == "permanently withheld"
+            and ledger["recordings"][rid]
+            == "failed capture; recovered clean; permanently withheld"
+            and not (cap / rid / "start-intent.json").exists(),
+            "unverified calibration debit",
+        )
+    rid = reserved[-1]
+    result = read(txn / "tunnel-batch-001/result.json")
+    require(
+        result["status"] == "blocked"
+        and result["reason"] == STOPPED + rid
+        and result["returncode"] == 1
+        and result["attempts"] == 0,
+        "unknown physical stop",
+    )
+    last = rejected(cap / rid)
+    times = timing(folder, root, start["started"], state["utc"])
+    require(len(times["attempts"]) == 3, "missing attempt timing")
+    receipt = {
+        "schema": "v4-failed-1",
+        "run": start["run"],
+        "key": key,
+        "tranche": c.slug,
+        "started": start["started"],
+        "deadline": start["deadline"],
+        "blocked": state["utc"],
+        "released_at": done,
+        "reserved_ids": reserved,
+        "clips": 0,
+        "reason": "deck-rejected",
+        "manifest_sha256": book["manifest_sha256"],
+        "recorders": 1,
+        "gameplay": 0,
+    }
+    return receipt, dict(**times, rejection=last)
+
+
+def settle_monitor(watch, folder, cycle, audit, apply):
+    state = watch.call()
+    require(
+        state["run"] == watch.run
+        and state["cycle"] == cycle
+        and state["next"] is None
+        and watch.phone.pending() is None,
+        "another campaign or pending alert",
+    )
+    if not state["closed"]:
+        phone = watch.phone.state()
+        incident = state["incident"]
+        require(
+            incident
+            and incident["sent"]
+            and phone["status"] in ("sent", "closed")
+            and incident["id"] == phone["sequence"],
+            "unresolved phone delivery",
+        )
+        if apply:
+            write(audit / "incident.json", state)
+            watch.report("finish", "done", cycle)
+            state = watch.call()
+    if apply:
+        sent = read(audit / "incident.json")
+        require(
+            state["run"] == watch.run == sent["run"]
+            and state["closed"]
+            and state["seq"] > sent["seq"]
+            and state["next"] is None
+            and state["delivered"] == sent["delivered"]
+            and watch.phone.pending() is None,
+            "could not verify closed monitor",
+        )
+        write(audit / "watch-closed.json", state)
+    return state["delivered"]
+
+
+def preserve(rig, package, key, watch, backed, apply):
+    from v4_cycle import Cycle, quiet
+    from v4_preflight import move_once, tree
+    from v4_release import campaign
+
+    spec = campaign(package, key)
+    folder = rig.evidence / ("V4-RUN-" + spec["run"])
+    tag = spec["cycles"][0]["tranche"].split("-")[0]
+    c = Cycle(rig, package, spec, 0, folder / tag)
+    audit = folder / "failed-cycle"
+    source = audit / "collector" if (audit / "collector").exists() else c.root
+    receipt_path = folder / "failed.json"
+    if receipt_path.exists():
+        receipt = read(receipt_path)
+        require(
+            receipt["run"] == spec["run"]
+            and receipt["key"] == key
+            and read(folder / "STOP") == backed
+            and read(audit / "watch-closed.json")["closed"]
+            and source == audit / "collector"
+            and digest(encode(tree(source))) == backed[c.root.name],
+            "previous disposition changed",
+        )
+        return receipt, read(audit / "timing.json")
+    holds = tuple(p for p in c.holds if p != folder / "STOP")
+    rig.idle(holds)
+    require(
+        not any(
+            os.path.lexists(p)
+            for p in (
+                c.proof,
+                c.control,
+                folder / "finished.json",
+                c.directory / "collector-result.json",
+                c.directory / "verified.json",
+            )
+        )
+        and not any(
+            (folder / x["tranche"].split("-")[0]).exists() for x in spec["cycles"][1:]
+        ),
+        "campaign advanced",
+    )
+    quiet(c.root)
+    with ExitStack() as locks:
+        for name in (
+            "campaign.lock",
+            "offline-label-worker.lock",
+            "attachment-transition.lock",
+        ):
+            locks.enter_context(locked(source / "captures" / name, existing=True))
+        proof, detail = inspect_stop(c, source, folder, key)
+        require(
+            digest(encode(tree(source))) == backed[c.root.name],
+            "backup differs from collector",
+        )
+        if not (audit / "intent.json").exists():
+            existing = tree(folder)
+            if "STOP" in existing:
+                require(read(folder / "STOP") == backed, "operator stop")
+                existing.pop("STOP")
+            require(
+                digest(encode(existing)) == backed[folder.name],
+                "backup differs from run",
+            )
+        else:
+            require(
+                read(audit / "intent.json") == {"backup": backed, "receipt": proof}
+                and read(folder / "STOP") == backed,
+                "different preservation in progress",
+            )
+        if not apply:
+            settle_monitor(watch, folder, tag, audit, False)
+            return proof, detail
+        rig.idle(holds)
+        write(folder / "STOP", backed)
+        audit.mkdir(mode=0o700, exist_ok=True)
+        intent = write(audit / "intent.json", {"backup": backed, "receipt": proof})
+        write(audit / "timing.json", detail)
+        move_once(c.root, audit / "collector")
+        require(
+            digest(encode(tree(audit / "collector"))) == backed[c.root.name],
+            "preserved collector differs",
+        )
+        sent = settle_monitor(watch, folder, tag, audit, True)
+        result = dict(**proof, intent=intent, delivered=sent)
+        write(receipt_path, result)
+        return result, detail
+
+
+def remote(launch):
+    from v4_heartbeat import Watch
+    from v4_runtime import Rig
+
+    rig = Rig()
+    folder = rig.evidence / ("V4-RUN-" + launch["run"])
+    config = rig.releases / launch["watch"] / "watch.json"
+    watch = Watch(config, folder, launch["run"]).protect()
+    with locked(rig.runtime / "tmp/v4-campaign.lock", existing=True):
+        result, detail = preserve(
+            rig,
+            rig.releases / launch["package"],
+            launch["key"],
+            watch,
+            launch["backup"],
+            launch["apply"],
+        )
+    print(json.dumps({"receipt": result, "timing": detail}))
+
+
+def main():
+    from v4_launch import transport
+    from v4_release import campaign
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ("packet", "backup", "pool"):
+        parser.add_argument("--" + arg, type=Path, required=True)
+    parser.add_argument("--key", required=True)
+    parser.add_argument("--watch-directory", required=True)
+    parser.add_argument("--ssh-host")
+    parser.add_argument("--apply-reviewed", action="store_true")
+    args = parser.parse_args()
+    spec = campaign(args.packet, args.key)
+    run = spec["run"]
+    slug = spec["cycles"][0]["tranche"]
+    name = "M1-RECURSIVE-" + slug.upper()
+    saved = backup(args.backup, name, "V4-RUN-" + run)
+    require(
+        re.fullmatch("v4-watch-[A-Za-z0-9-]+", args.watch_directory),
+        "invalid watch path",
+    )
+    launch = {
+        "package": "v4-campaign-" + spec["commit"][:10] + "-" + run[:10],
+        "key": args.key,
+        "run": run,
+        "watch": args.watch_directory,
+        "backup": saved,
+        "apply": args.apply_reviewed,
+    }
+    path = Path(__file__).resolve()
+    code = subprocess.check_output(
+        ["git", "show", "HEAD:scripts/ops/v4_failed.py"], cwd=path.parent
+    )
+    require(
+        code == regular(path).read_bytes(),
+        "commit the tested preservation procedure first",
+    )
+    cmd = shlex.join(
+        [
+            "/Users/training-server/trueskate-ai-runtime/.venv/bin/python",
+            "-IB",
+            "-",
+            json.dumps(launch),
+        ]
+    )
+    out = subprocess.run(
+        [*transport(args.ssh_host), cmd],
+        input=code,
+        stdout=subprocess.PIPE,
+        timeout=180,
+        check=True,
+    )
+    response = json.loads(out.stdout)
+    receipt = response["receipt"]
+    require(
+        receipt["run"] == run
+        and receipt["key"] == args.key
+        and receipt["tranche"] == slug
+        and receipt["clips"] == 0
+        and receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]],
+        "wrong failure receipt",
+    )
+    if args.apply_reviewed:
+        unsigned = {
+            k: v for k, v in receipt.items() if k not in ("intent", "delivered")
+        }
+        require(
+            receipt["intent"] == digest(encode({"backup": saved, "receipt": unsigned})),
+            "failure not tied to verified backup",
+        )
+        write(args.backup.parent / "failed.json", receipt)
+        write(args.backup.parent / "timing.json", response["timing"])
+        write(args.pool / ("withheld-" + run + ".json"), receipt)
+    print(
+        json.dumps(
+            {
+                "applied": args.apply_reviewed,
+                "held": receipt["reserved_ids"],
+                "frames": response["timing"]["rejection"]["frames"],
+                "phases": response["timing"]["phase_seconds"],
+                "delivered": receipt.get("delivered"),
+            }
+        )
+    )
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    if sys.flags.isolated and sys.argv[0] == "-":
+        remote(launch)
+    else:
+        main()

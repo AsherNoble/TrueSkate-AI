@@ -7,11 +7,11 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import subprocess
 import tarfile
+from pathlib import Path
 
 from v4_release import campaign, safe_relative
 from v4_runtime import regular, require
@@ -147,6 +147,20 @@ def acknowledge(action, run, output):
     return reply
 
 
+def transport(host):
+    if not host:
+        return ["tailscale", "ssh", "training-server@training-server"]
+    require(re.fullmatch("[a-zA-Z0-9.-]+", host), "invalid SSH host")
+    return [
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=8",
+        "training-server@" + host,
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packet", type=Path, required=True)
@@ -208,19 +222,9 @@ def main():
             *([args.service_folder] if service else []),
         ]
     )
-    transport = ["tailscale", "ssh", "training-server@training-server"]
-    if args.ssh_host:
-        require(re.fullmatch("[a-zA-Z0-9.-]+", args.ssh_host), "invalid SSH host")
-        transport = [
-            "ssh",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=8",
-            "training-server@" + args.ssh_host,
-        ]
+    connection = transport(args.ssh_host)
     result = subprocess.run(
-        [*transport, remote],
+        [*connection, remote],
         input=payload,
         timeout=900 if service else 210,
         stdout=subprocess.PIPE,
