@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-14 — V4 handback pricing and restart checks (V4-RELIABILITY-20261214)
+
+- **Ran** Priced storage for C–H from earlier releases and interrupted the two-cycle offline runner during booking release, upload, verification and alert cleanup.
+- **Result** Scaling storage by clip count underestimated all six intervals. Keeping full storage time reduced median absolute error from 20.75 to 17.07 minutes. The controller recovered completed bookings and refused uncertain ones. [Evidence](experiments/V4-RELIABILITY-20261214.md)
+- **Decision** Keep measured storage time for new campaigns. Preserve recorded forecasts, suspend unsupported estimates and leave collection off. Two consecutive live releases remain unproven.
+
 ## 2026-12-14 — Time between bookings explains much of V4 variability (V4-RELIABILITY-20261214)
 
 - **Ran** Reconciled 23 collector bookings for D–H with the five archive releases, then checked the interruption clocks for three stopped blocks.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** archived the 15 settled admits and 880-clip bundle in bounded exclusive windows, checked 172 Drive objects from the laptop, and reproduced the original admission digest on a full 188-file restore with the pinned collector.
 - **Result** 13.25 GB in recording archives and 8.18 GB in the training bundle. Archive and commit checks took 40.66 min, restore and admission took 12.36 min, and total handback time was 60.35 min. Verified removal of 30 approved inactive pixel files raised free space from 72.08 to 86.16 GiB.
 - **Decision** preserve the independent bundle index for direct Modal staging. Size later windows from measured free space and packing reserve. Measure combined and per-recording bundle retention by inode and keep withheld evidence pending separate authorization.
-
-## 2026-12-12 — Five new park display checks (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
-
-- **Ran** compared two withheld Paris recordings with swapped screenshot controls, then checked fresh timing in every new park.
-- **Result** All five passed with 2–5 anchors and 877–890 frames. Matching BT.709 luma resolved the Paris colour bias. New Jersey passed the same popup guard with the grey board.
-- **Decision** Keep the new brightness conversion specific to tagged diagnostics. Use the verified board for the last two V4c cells and retain all training gates. [Evidence](experiments/M1-ROUND4-PARK-ROUTES-20261211.md)
