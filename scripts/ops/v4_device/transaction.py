@@ -22,12 +22,20 @@ from xr2_timed_paths.run_comparison import connection
 from v4_device.context import IMAGE_SHA, PILOT, QUAL, active_root, guard
 
 
-def capture_env():
-    """Use ordinary WDA polls. Never start a diagnostic from a tranche name."""
+def capture_env(book=None):
+    """Use ordinary WDA polls. Only the pinned booking can enable an extra shot."""
     env = dict(os.environ)
     env["TRUESKATE_V4_GAME_RETURN"] = "1"
     env.pop("TRUESKATE_WDA_FOREGROUND_TAKE", None)
     env.pop("TRUESKATE_WDA_FOREGROUND_TIMING_TAKE", None)
+    env.pop("TRUESKATE_V4_ROLLING_SHOT", None)
+    if book is not None and "rolling_pair" in book:
+        require(
+            book["rolling_pair"] is True
+            and book["target"] == 73 and 1 <= len(book["plans"]) <= 3,
+            "invalid rolling screenshot booking",
+        )
+        env["TRUESKATE_V4_ROLLING_SHOT"] = "1"
     return env
 
 
@@ -374,7 +382,7 @@ def main():
                         run,
                         stdout=log,
                         stderr=subprocess.STDOUT,
-                        env=capture_env(),
+                        env=capture_env(book),
                         check=False,
                     )
                 control = batchdir / "capture-ahead"

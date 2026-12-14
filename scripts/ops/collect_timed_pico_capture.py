@@ -599,6 +599,41 @@ def cadence_dispatch_guard(args,phone,recording,deadline,expired,*,minimum=0.,as
     return budget()
 
 
+def _rolling_scene_shot(args,phone,recording,deadline,expired,assert_selection):
+    """One read-only sample during the unlabelled coast. Never substitutes for the reset check."""
+    started=time.monotonic()
+    limit=min(started+3.,deadline-2.)  # Preserve the ordinary pre-reset shot's minimum.
+    def guard():
+        return cadence_dispatch_guard(args,phone,recording,limit,expired,assert_selection=assert_selection)
+    folder=args.out/'cadence-prelude'
+    shot=folder/'rolling-shot.png'
+    proof=folder/'rolling-shot.json'
+    if not folder.is_dir() or folder.is_symlink() or proof.exists() or proof.is_symlink():
+        raise RuntimeError('rolling shot requires the original prelude and fresh evidence')
+    guard()
+    # Claim this recording's one request before sending it. A lost reply leaves
+    # the claim in place and cannot trigger a second attempt.
+    with shot.open('xb') as image:
+        sent=time.monotonic()
+        timeout=min(2.,limit-sent)
+        if timeout<=0 or expired.is_set() or args.pause_file.exists():
+            raise RuntimeError('rolling shot lost time budget or operator pause')
+        encoded=http(phone+'/screenshot',timeout=timeout)['value']
+        received=time.monotonic()
+        if received-sent>timeout:
+            raise TimeoutError('rolling screenshot exceeded its reply budget')
+        image.write(base64.b64decode(encoded,validate=True))
+    digest=verify_gameplay(shot,**idle_navigation_options(args))
+    guard()
+    checked=time.monotonic()
+    with proof.open('x') as stream:
+        json.dump(dict(recording_uuid=recording['uuid'],screenshot=shot.name,screenshot_sha256=digest,
+                       guard_start_host_s=started,request_start_host_s=sent,reply_end_host_s=received,
+                       guard_end_host_s=checked),stream,allow_nan=False)
+    if time.monotonic()>=limit:
+        raise RuntimeError('rolling shot exceeded its prelude budget')
+
+
 def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,event,*,assert_selection=None):
     """At most one unlabelled reset, after opening bookends and before dispatch.
 
@@ -609,6 +644,8 @@ def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,ev
     def guard(minimum=0.):
         return cadence_dispatch_guard(args,phone,recording,deadline,expired,
                                       minimum=minimum,assert_selection=assert_selection)
+    if os.getenv('TRUESKATE_V4_GAME_RETURN')=='1' and os.getenv('TRUESKATE_V4_ROLLING_SHOT')=='1':
+        _rolling_scene_shot(args,phone,recording,deadline,expired,assert_selection)
     remaining=guard(2.)
     shot=args.out/'cadence-reset-before.png'
     shot.write_bytes(base64.b64decode(http(phone+'/screenshot',timeout=min(2.,remaining))['value'],validate=True))

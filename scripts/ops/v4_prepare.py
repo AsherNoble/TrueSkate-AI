@@ -16,6 +16,7 @@ from trueskate_ai.collection.skateboards import PARKS, ROUND4_NEW_PARKS
 from v4_device.context import QUAL
 from v4_eta import when
 from v4_exclusions import (
+    PAIR,
     check_selection,
     exclusions,
     from_pool,
@@ -233,6 +234,7 @@ def build(
     guard_stop=None,
     validation_after=None,
     finish_by=None,
+    rolling_pair=False,
 ):
     os.umask(0o077)
     now = now or datetime.now(UTC)
@@ -277,6 +279,13 @@ def build(
         and not (withhold_first and guard_stop),
         "supply both prior packet and identity",
     )
+    if rolling_pair:
+        require(
+            validation_after is None and previous_setup is None
+            and hours <= 4 and mode == "reclaim" and list(limits) == [73, 73]
+            and failures,
+            "rolling pilot requires a new four-hour maximum, two 73-clip cycles and reclaim",
+        )
     old = campaign(previous_setup, previous_key) if previous_setup else None
     cycles = []
     for i, limit in enumerate(limits):
@@ -293,14 +302,15 @@ def build(
     cells = (
         validation_cells(failures, validation_after)
         if validation_after is not None
-        else ()
+        else PAIR if rolling_pair else ()
     )
     if cells:
         require(
             list(limits) == [73] * len(cells) and hours <= 8, "invalid validation scope"
         )
-        launch_before = min(launch_before, when(finish_by) - timedelta(hours=hours))
-        require(now < launch_before, "insufficient time before validation cutoff")
+        if finish_by is not None:
+            launch_before = min(launch_before, when(finish_by) - timedelta(hours=hours))
+            require(now < launch_before, "insufficient time before validation cutoff")
         for park, board in cells:
             require(
                 sum(
@@ -364,6 +374,9 @@ def build(
             spec[flag] = True
     if failures:
         spec["failures"] = failures
+    if rolling_pair:
+        spec["rolling_pair"] = True
+        validation(spec)
     if validation_after is not None:
         spec.update(validation_after=validation_after, finish_by=finish_by)
         validation(spec)
@@ -413,6 +426,10 @@ if __name__ == "__main__":
         metavar="ID",
         help="Preserve an already charged, exported foreground timeout",
     )
+    parser.add_argument(
+        "--rolling-pair", action="store_true",
+        help="Only for a separately approved Paris and Newark rolling screenshot pilot",
+    )
     parser.add_argument("--validation-after", metavar="FAILED_RUN")
     parser.add_argument("--finish-by", metavar="UTC")
     parser.add_argument(
@@ -439,6 +456,7 @@ if __name__ == "__main__":
                 guard_stop=args.guard_stop,
                 validation_after=args.validation_after,
                 finish_by=args.finish_by,
+                rolling_pair=args.rolling_pair,
             )
         )
     )

@@ -114,6 +114,12 @@ For that case alone, the original approval covered one unused Newark block. The 
 
 Both validation cells have now exhausted their schedules. For the Newark outcome the final preservation also requires three fully verified exports, three independent timing refusals, and the exact three original plan hashes. Its `spent_plans` closes the Paris allowance. All nine IDs across the original attempt and the two validations stay excluded. No December 14 packet has permission to resume. See the [results and limitations](../research/experiments/V4-RELIABILITY-20261214.md).
 
+### Rolling screenshot pilot
+
+Use `--rolling-pair` only for an explicitly approved fresh pilot. It requires `--limits 73 73`, `--mode reclaim`, and at most four hours. Paris and Newark use board 2, in that order, with at most three unused schedules each. The pilot cannot inherit the December 14 cutoff or the prior six schedules. Leave any new unresolved failure stopped with its evidence in place. No earlier approval can release its IDs.
+
+Before each reset, the unlabelled rolling interval gets one additional guarded screenshot. It has a three-second budget inside the existing dispatch deadline. A lost reply cannot trigger another screenshot attempt. The image and its timing record remain under `cadence-prelude/`. The original reset check, final scene, calibration, movie and physical display proofs are still mandatory. The controller must verify and release the first archive before starting the second. This test measures timing yield and handoff reliability. The per-archive verification cost is large relative to a single 73-clip cycle.
+
 ## Collect the receipts
 
 After a verified release, set `LAST` to the lowercase, undated name of the last completed tranche and `RCLONE` to the absolute laptop executable. This command reads the rig, independently checks both Drive listings and only then publishes verified handbacks into the laptop pool. It can be repeated with the same inputs.

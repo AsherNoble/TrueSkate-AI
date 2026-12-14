@@ -112,6 +112,8 @@ def campaign(root, key):
         sha(regular(root / "release.tar.gz")) == packet["archive_sha256"],
         "changed collector archive",
     )
+    if "rolling_pair" in packet:
+        require(bool(packet.get("failures")), "missing prior stopped runs")
     if "failures" in packet or "validation_after" in packet:
         from v4_exclusions import check_selection, exclusions, validation
 

@@ -213,6 +213,29 @@ def validation_cells(failures, ref):
 
 
 def validation(spec):
+    if "rolling_pair" in spec:
+        # A separate finite pilot has no continuation or unspent allowance
+        # from the previous validation. Its first blocked cycle ends the test.
+        require(
+            spec["rolling_pair"] is True
+            and not {"validation_after", "finish_by", "previous_setup"}.intersection(spec)
+            and [c["limit"] for c in spec["cycles"]] == [73, 73]
+            and type(spec["hours"]) is int
+            and 1 <= spec["hours"] <= 4
+            and spec["reclamation"] == "reclaim"
+            and when(spec["prepared"]) < when(spec["launch_before"]),
+            "invalid rolling screenshot pilot",
+        )
+        failures = spec["failures"]
+        lost = exclusions(failures, set())
+        require(
+            failures
+            and spec["run"] not in {f["run"] for f in failures}
+            and all(when(f["blocked"]) <= when(spec["prepared"]) for f in failures),
+            "rolling pilot requires fresh schedules after the stopped runs",
+        )
+        check_selection(spec["preview"], PAIR[0], lost)
+        return PAIR
     ref = spec.get("validation_after")
     if ref is None:
         return (None,) * len(spec["cycles"])

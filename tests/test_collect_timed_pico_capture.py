@@ -824,6 +824,117 @@ def test_nonworkshop_cadence_reset_is_owned_bounded_and_unlabelled(tmp_path,monk
         assert not (tmp_path/'labels.json').exists() and not (tmp_path/'before-dispatch.png').exists()
 
 
+@pytest.mark.parametrize('game,probe',[(None,None),('1',None),(None,'1'),('yes','1'),('1','0'),('1','1')])
+def test_rolling_shot_is_opt_in_and_never_supplies_the_reset_reference(tmp_path,monkeypatch,game,probe):
+    import threading
+    for name,value in [('TRUESKATE_V4_GAME_RETURN',game),('TRUESKATE_V4_ROLLING_SHOT',probe)]:
+        if value is None:monkeypatch.delenv(name,raising=False)
+        else:monkeypatch.setenv(name,value)
+    enabled=game==probe=='1'
+    uid=str(uuid.uuid4())
+    args=SimpleNamespace(out=tmp_path,park='Skatepark: Inbound',allow_idle_navigation=True,
+                         park_reference=tmp_path/'reference.png',pause_file=tmp_path/'PAUSE')
+    args.park_reference.write_bytes(b'original')
+    prelude=tmp_path/'cadence-prelude'
+    prelude.mkdir()
+    calls=[];events=[];verified=[]
+    now=[10.]
+    monkeypatch.setattr(capture,'time',SimpleNamespace(monotonic=lambda:now[0]))
+    def request(url,payload=None,timeout=0):
+        assert 0<timeout<=4
+        calls.append(url)
+        now[0]+=.1
+        if url=='phone/wda/video':return dict(value=dict(uuid=uid))
+        if url=='phone/wda/activeAppInfo':return dict(value=dict(bundleId=capture.GAME))
+        if url=='phone/screenshot':
+            assert payload is None and timeout<=2
+            if enabled and not verified:return dict(value='cm9sbGluZw==')
+            return dict(value='ZnJlc2g=')
+        if url=='base/window/rect':return dict(value=dict(width=414,height=896))
+        assert url=='base/wda/touchAndHold' and payload==dict(x=207,y=50,duration=.05)
+        return dict(value=None)
+    def verify(path,*,allow_idle_navigation):
+        assert allow_idle_navigation
+        verified.append(path.read_bytes())
+        return capture.file_hash(path)
+    def moved(path,reference,**kwargs):
+        assert path.read_bytes()==b'fresh' and reference==args.park_reference
+        raise ValueError('moved')
+    monkeypatch.setattr(capture,'http',request)
+    monkeypatch.setattr(capture,'verify_gameplay',verify)
+    monkeypatch.setattr(capture,'verify_workshop',moved)
+    capture.restore_cadence_dispatch_start(args,'phone','base',dict(uuid=uid),25.,threading.Event(),
+        lambda name,**kw:events.append((name,kw)),assert_selection=lambda:calls.append('selection'))
+    guard=['selection','phone/wda/video','phone/wda/activeAppInfo']
+    assert calls==((guard+['phone/screenshot']+guard if enabled else [])+
+                   guard+['phone/screenshot']+guard+['base/window/rect']+guard+['base/wda/touchAndHold']+guard)
+    assert verified==([b'rolling',b'fresh'] if enabled else [b'fresh'])
+    assert [name for name,_ in events]==['cadence-reset-intent','cadence-reset-acknowledged']
+    assert events[0][1]['screenshot_sha256']==hashlib.sha256(b'fresh').hexdigest()
+    if enabled:
+        proof=capture.load(prelude/'rolling-shot.json')
+        assert proof['recording_uuid']==uid and proof['screenshot']=='rolling-shot.png'
+        assert proof['screenshot_sha256']==capture.file_hash(prelude/proof['screenshot'])
+        assert [proof[key+'_host_s'] for key in ('guard_start','request_start','reply_end','guard_end')]==pytest.approx(
+            [10.,10.2,10.3,10.5])
+    else:
+        assert not list(prelude.iterdir())
+
+
+@pytest.mark.parametrize('failure',[
+    'pause','expired','foreign','foreground','lease','timeout','long-reply','three-seconds',
+    'dispatch-reserve','overlay','bad-image','prior-shot','prior-proof'])
+def test_rolling_shot_failure_stops_before_reset_without_retry(tmp_path,monkeypatch,failure):
+    import threading
+    monkeypatch.setenv('TRUESKATE_V4_GAME_RETURN','1')
+    monkeypatch.setenv('TRUESKATE_V4_ROLLING_SHOT','1')
+    uid=str(uuid.uuid4())
+    args=SimpleNamespace(out=tmp_path,park='Skatepark: Inbound',pause_file=tmp_path/'PAUSE')
+    prelude=tmp_path/'cadence-prelude'
+    prelude.mkdir()
+    image=prelude/'rolling-shot.png';proof=prelude/'rolling-shot.json'
+    if failure=='prior-shot':image.write_bytes(b'old')
+    if failure=='prior-proof':proof.write_bytes(b'old')
+    now=[10.];shots=[];expired=threading.Event()
+    deadline=12.5 if failure=='dispatch-reserve' else 30.
+    monkeypatch.setattr(capture,'time',SimpleNamespace(monotonic=lambda:now[0]))
+    def selected():
+        if shots and failure=='lease':raise RuntimeError('lease lost')
+    def request(url,payload=None,timeout=0):
+        assert 0<timeout<=min(13.,deadline-2.)-now[0] and payload is None
+        if url=='phone/wda/video':
+            return dict(value=dict(uuid=str(uuid.uuid4()) if shots and failure=='foreign' else uid))
+        if url=='phone/wda/activeAppInfo':
+            return dict(value=dict(bundleId='other' if shots and failure=='foreground' else capture.GAME))
+        assert url=='phone/screenshot' and not shots
+        shots.append(timeout)
+        if failure=='timeout':raise TimeoutError('lost reply')
+        if failure=='pause':args.pause_file.touch()
+        if failure=='expired':expired.set()
+        now[0]+=2.1 if failure=='long-reply' else .4
+        return dict(value='!' if failure=='bad-image' else 'cm9sbGluZw==')
+    def verify(path):
+        if failure=='overlay':raise ValueError('overlay')
+        if failure=='three-seconds':now[0]+=2.7
+        if failure=='dispatch-reserve':now[0]+=.2
+        return capture.file_hash(path)
+    monkeypatch.setattr(capture,'http',request)
+    monkeypatch.setattr(capture,'verify_gameplay',verify)
+    def attempt():
+        capture.restore_cadence_dispatch_start(args,'phone','base',dict(uuid=uid),deadline,expired,
+            lambda *a,**kw:pytest.fail('unexpected reset event'),assert_selection=selected)
+    with pytest.raises((TimeoutError,RuntimeError,ValueError,FileExistsError)):
+        attempt()
+    if failure=='timeout':
+        with pytest.raises(FileExistsError):attempt()
+    if failure=='prior-shot':assert image.read_bytes()==b'old'
+    if failure=='prior-proof':assert proof.read_bytes()==b'old'
+    else:assert not proof.exists()
+    assert shots==([] if failure.startswith('prior-') else [.5 if failure=='dispatch-reserve' else 2.])
+    assert not (tmp_path/'cadence-reset-before.png').exists()
+    assert not (tmp_path/'cadence-reset-intent.json').exists()
+
+
 def test_nonworkshop_scenery_gate_ignores_rotated_board_but_requires_all_four_upper_patches(tmp_path,monkeypatch):
     import cv2
     import numpy as np

@@ -117,6 +117,32 @@ def test_reviewed_pair_checks_original_deadline_and_ceiling(failed):
             check_selection(m, cell, set())
 
 
+def test_rolling_pair_is_fresh_bounded_and_cannot_resume_an_old_validation(failed):
+    cell = dict(park=PAIR[0][0], skateboard=PAIR[0][1])
+    spec = dict(
+        run="c" * 32, rolling_pair=True, failures=[failed], reclamation="reclaim",
+        cycles=[dict(limit=73, tranche="round4" + c + "-20261214") for c in "ij"],
+        hours=4, prepared="2026-12-14T05:00:00Z", launch_before="2026-12-14T06:00:00Z",
+        preview=dict(
+            quotas=[dict(cell, clips=73)],
+            recordings=[dict(cell, id=f"recursive-v2-3m155-10001{i}") for i in range(3)],
+        ),
+    )
+    assert validation(spec) == PAIR
+    for change in (
+        dict(rolling_pair=1), dict(hours=5), dict(hours=0), dict(previous_setup={}),
+        dict(validation_after=failed["run"]), dict(finish_by=failed["deadline"]),
+        dict(run=failed["run"]), dict(failures=[]), dict(reclamation="retain"),
+        dict(prepared=failed["started"]), dict(cycles=spec["cycles"][:1]),
+        dict(cycles=[dict(limit=73), dict(limit=74)]),
+    ):
+        with pytest.raises(Blocked):
+            validation(dict(spec, **change))
+    spec["preview"]["recordings"][0]["id"] = failed["reserved_ids"][0]
+    with pytest.raises(Blocked, match="failed recording"):
+        validation(spec)
+
+
 def test_effective_rate_counts_failed_work_and_does_not_double_charge(failed):
     rows = [
         {

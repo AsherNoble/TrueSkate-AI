@@ -80,10 +80,24 @@ def test_campaign_cannot_enable_the_completed_transport_pilot(monkeypatch):
         "TRUESKATE_WDA_FOREGROUND_TIMING_TAKE",
     ):
         monkeypatch.setenv(name, RID)
+    monkeypatch.setenv("TRUESKATE_V4_ROLLING_SHOT", "1")
     env = transaction.capture_env()
+    assert "TRUESKATE_V4_ROLLING_SHOT" not in env
     assert "TRUESKATE_WDA_FOREGROUND_TAKE" not in env
     assert "TRUESKATE_WDA_FOREGROUND_TIMING_TAKE" not in env
     assert env["TRUESKATE_V4_GAME_RETURN"] == "1"
+
+
+def test_rolling_shot_only_uses_a_bounded_booking(monkeypatch):
+    key = "TRUESKATE_V4_ROLLING_SHOT"
+    monkeypatch.setenv(key, "inherited")
+    book = dict(rolling_pair=True, target=73, plans={str(i): "b" * 64 for i in range(3)})
+    assert transaction.capture_env(book)[key] == "1"
+    assert key not in transaction.capture_env({})
+    for change in (dict(rolling_pair=1), dict(target=74), dict(plans={}),
+                   dict(plans=dict(book["plans"], other="c" * 64))):
+        with pytest.raises(rt.Blocked, match="rolling"):
+            transaction.capture_env(dict(book, **change))
 
 
 @pytest.fixture
