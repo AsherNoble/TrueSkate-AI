@@ -326,7 +326,7 @@ PYTHONPATH=src:scripts/ops "$PYTHON" scripts/ops/drive_retention.py \
 ```
 
 The proof uses the existing Drive training bundle. It checks both hard-link
-names for frames, PTS and labels, then archives piece manifests, catalogues,
+names for frames, PTS and labels, then archives per-recording manifests, catalogues,
 and each selected withheld movie with its export, native timeline and timing
 or fault proof. Scratch must fit all selected supplemental files plus the full
 training bundle when any compact ID is selected. The rig reserves 50 GiB plus
@@ -388,7 +388,7 @@ scratch. Only completed steps are reusable. A stage hash cannot approve removal.
 
 Once `complete` is true, replace `--download-bytes "$BYTE_BUDGET"` with
 `--finish`, keeping the last stage hash. Finish checks every remote and local
-member, restores the supplemental archive, reconstructs exact piece links
+member, restores the supplemental archive, reconstructs exact per-recording links
 and runs the ordinary loader. Only the resulting `restore-proof.json` goes
 to the laptop for the separate review below. Release supervisor-owned scratch
 after proof and remeasure free space. Any unfinished stage still occupies disk.

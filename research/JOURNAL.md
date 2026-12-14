@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-14 — V4h settled offline and archived (V4-RELIABILITY-20261214)
+
+- **Ran** Reconciled H03 without a new take. Reopened the closed bundle, restored 169 files for 70168, repeated deep admission and checked all 27 cloud objects from the laptop and rig.
+- **Result** Two recordings contributed 146 clips. The reversed deck, timing failure and pre-dispatch menu refusal contributed zero. Reclaiming four verified originals left 73.09 GiB free. A–H reached 2,705 clips in 48.87 active campaign hours including recovery.
+- **Decision** Keep the protected evidence. Run the controller from the rig with the 155-second V4 profile, three-minute recording cap, one take per tunnel and separate storage release.
+
 ## 2026-12-13 — Reusing the WDA connection during one playback
 
 - **Ran** Sent 300 fresh foreground reads through each client to a local mock server. Checked broken connections, late replies and app changes.
@@ -93,7 +99,7 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran** archived six admitted recordings and 438 clips. The laptop matched all 69 Drive objects. A full 190-file restore reproduced the admission digest on the rig. No model was scored.
 - **Result** publication took 20m23s at 41.4 GB/h of source data, deep restore took 12m23s, and handback took 44m18s overall. Reclaiming the 12 verified inactive original pixel files freed 6.36 GiB. The final check found 73.08 GiB free and matched all 13 preserved preflight files for 70464.
-- **Decision** use actual free space for the next batch. Keep the compact pieces, timestamps, proof files and withheld recordings. The October reservation blocked the optional overlap, so the sample check ran separately.
+- **Decision** use actual free space for the next batch. Keep the compact recording bundles, timestamps, proof files and withheld recordings. The October reservation blocked the optional overlap, so the sample check ran separately.
 
 ## 2026-12-13 — Double Infinity preflight and V4d archive (M1-RECURSIVE-ROUND4D-20261212)
 
@@ -141,7 +147,7 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran** archived the 15 settled admits and 880-clip bundle in bounded exclusive windows, checked 172 Drive objects from the laptop, and reproduced the original admission digest on a full 188-file restore with the pinned collector.
 - **Result** 13.25 GB in recording archives and 8.18 GB in the training bundle. Archive and commit checks took 40.66 min, restore and admission took 12.36 min, and total handback time was 60.35 min. Verified removal of 30 approved inactive pixel files raised free space from 72.08 to 86.16 GiB.
-- **Decision** preserve the independent bundle index for direct Modal staging. Size later windows from measured free space and packing reserve. Measure compact and piece retention by inode and keep withheld evidence pending separate authorization.
+- **Decision** preserve the independent bundle index for direct Modal staging. Size later windows from measured free space and packing reserve. Measure combined and per-recording bundle retention by inode and keep withheld evidence pending separate authorization.
 
 ## 2026-12-12 — Five new park display checks (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
 
@@ -159,7 +165,7 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran** archived the settled two-take tranche and 146-clip compact bundle in an exclusive storage booking, independently checked 25 cloud objects, and restored a full take through ordinary deep admission before approved pixel eviction.
 - **Result** 1.955 GB recording storage and 1.131 GB training bundle verified in 610 seconds; the 167-file restore reproduced its admission digest. Released with 97.38 GiB free after removing only the four matching inactive pixel files.
-- **Decision** retain both timing-withheld takes and local compact/piece files pending separate evidence and dependency review. Pass exact manifest, ledger, bundle and independent index hashes to the next collector.
+- **Decision** retain both timing-withheld takes and local combined and per-recording files pending separate evidence and dependency review. Pass exact manifest, ledger, bundle and independent index hashes to the next collector.
 
 ## 2026-12-12 — Lost rig connection during menu qualification (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
 
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** recomputed the training spans for the 17 closed V4a and V4b recordings using the original labels and timestamps. Compared the resulting file sizes with both verified Drive indexes.
 - **Result** all 1,026 clips matched. Reserving one compact copy with 16 MiB overhead per recording used 8.94 GiB of the space budget versus 17.61 GiB for full timelines. No change to admission or training bytes.
 - **Decision** reserve compact sizes after admission and 3 GiB per pending or new take. Retain 2 GiB of scratch space, the 50 GiB floor and checks on each recording. Require hard links at V4 closure to prevent a second full copy.
-
-## 2026-12-12 — Training bundle gates tranche eviction
-
-- **Ran** bound the supplied recut/compact bundle's loader digest and original label/video identities to its closed tranche, then tested interruption, exact restore and corrupted training-payload refusal.
-- **Result** queue completion requires independent recording and training bundle receipts; the exact restored bundle digest matches the Modal staging verifier. Eviction rejected a missing or corrupt bundle. All 40 targeted archive/queue tests passed.
-- **Decision** publish every tranche's ready training bundle before evicting its admitted frame arrays. Preserve takes omitted by recut for separate review.
