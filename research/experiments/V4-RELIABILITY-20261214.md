@@ -1,9 +1,9 @@
 # V4 reliability and archive handoff
 
 - **Question** Can a bounded V4 campaign survive a laptop disconnect and report its own progress or stop?
-- **Result** H03 closed offline. Real failures stopped safely and reached the alert provider. Two synthetic cycles finished across injected interruptions.
+- **Result** H03 closed offline with 146 clips. The three later blocks stopped safely with zero. Two synthetic cycles finished through interruptions. Two consecutive live releases remain unproven.
 - **Decision** Keep collection off between explicit launches. Count progress only at a verified storage release.
-- **Next** Reduce foreground timeouts and independently verify display timing before increasing concurrency.
+- **Next** Investigate missing gameplay timing patterns and foreground timeouts before another launch. Keep one take per tunnel and two decode threads.
 - **Link** [Screen and gesture recordings for the IDM](../SYSTEM_MAP.md) · [Run and recovery procedure](../../docs/V4_CAMPAIGN.md)
 
 ## Ownership
@@ -18,21 +18,39 @@ After the restore check, 433 redundant development files were removed from the r
 - The next Double Infinity block spent two schedules during calibration returns. On the third, all ten deck checks refused gameplay. The single exported recording reproduced 1,194 frames. Zero clips in 114.91 minutes, including 94.14 minutes interrupted. The three IDs remain withheld.
 - On Paris, both HTTP clients encountered the same two-second foreground limit. The controller preserved the first movie after inspection and recovered the second timeout automatically. The third playback completed. Twelve candidate pairs from three eligible display holds and nine native gaps produced no qualifying phase pattern. The 5 ms requirement stayed in force. Independent decoding matched all 14,570 frame timestamps across the three withheld movies.
 - Paris cost 41.14 minutes, including 9.22 minutes interrupted. On the final attempt, the native phase lasted 235.89 seconds and waiting for the label worker took 268.07 seconds. The monitor stayed quiet during automatic recovery and sent a separate alert at the final settlement stop.
+- Newark completed three playbacks in 45.56 minutes. The first failed the helper marker fit. The others lacked a unique game display time. The laptop decoded 10,032, 10,090 and 10,063 frames and matched all 30,185 timestamps. The native export phase accounted for 672.4 seconds and the final label wait for 292.8 seconds. Cleanup, stock restore, disarm and booking release all checked out.
 
-The two failed blocks have complete private backups and no storage handback. A failed opening block consumes its schedules and leaves the archive sequence unchanged. The remaining validation cell uses only the three approved Newark schedules and the same final time limit.
+All three failed blocks have private pre-move backups. The rig and laptop agree on nine permanently spent IDs and zero pending exports. No failed attempt created a storage handback or moved the archive sequence beyond H. The two 73-clip validations used all six approved schedules. Both are closed to further use.
+
+## Why the completed movies were withheld
+
+| Take | Native frames | What failed |
+| --- | ---: | --- |
+| Paris 100200 | 10,095 | 3 physical holds and 9 native gaps gave 12 possible pairs, with no distinctive pattern. |
+| Newark 100204 | 10,032 | The maximum held-out marker error was 7.788 ms. All 67 held-out codes missed the 5 ms limit. |
+| Newark 100208 | 10,090 | 6 holds and 16 gaps gave 30 pairs, with no distinctive pattern. |
+| Newark 100214 | 10,063 | 3 holds and 6 gaps gave 6 pairs, with no distinctive pattern. |
+
+On the three gameplay failures the display clock itself was precise to within 0.08 ms. Before any motion or foreground filtering, no group of mutually connected possible offsets had more than two pairs, and both always had the same duration. Removing pairs cannot create the required signature. For three or more bounded holds the signature needs at least two different durations or at least three anchors with uneven spacing. The one- and two-hold exceptions remain unchanged.
+
+On 100204 the phone logged 28 opening and 139 closing markers about two refreshes after the display-link target. Of those, 28 and 22 respectively appeared among the distinct matched movie codes. At movie frames 148, 176 and 10,010, the differences between movie and display intervals jumped by one refresh. The other three movies had no sustained two-refresh delay. All logged requests preceded their targets. This distinguishes the marker failure from the three missing game patterns. It does not locate the underlying cause. [Earlier XR2 runs](XR2-FRAME-GENERATIONS-20261128.md) also showed changes in presentation delay with explicit pacing.
+
+On private training copies, the full verifier reproduced all four original errors. After verifying acquisition, the new check ruled out the three impossible game alignments in 0.39–1.20 seconds each on the laptop, including the movie hash. The marker failure still took the ordinary path. The shortcut can only withhold. Every potential admission still requires the full pixel, timing and foreground checks. A failed marker fit now reports phone and matched counts and interval jumps from the existing decode when available. Neither change has been measured on the rig.
 
 ## Reading the estimates
 
-Through H, the eight releases contain 2,705 verified clips from 40 admitted recordings. They took 48.87 active hours through storage release, or 55.35 clips per hour. Including gaps between those releases gives 48.39 clips per hour. Adding the two separately preserved failures to active service gives 52.55 per hour. This counts 9,363 extra seconds with no credit.
+Through H, the eight releases contain 2,705 verified clips from 40 admitted recordings. They took 48.87 active hours through storage release, or 55.35 clips per hour. Including gaps between those releases gives 48.39 clips per hour. The three separately preserved failures add 12,096 seconds of service with zero credit. That brings the rate to 51.79 per hour over 52.23 active hours. Across the latest eight attempts the rate was 38.07. From A to the Newark stop, including launch gaps, it was 44.07.
 
 For each of B through H, we forecast its duration from earlier releases only. Pricing the full quota gave a median absolute error of 5.65 hours. Allowing earlier partial closures gave 3.07 hours. The corresponding 10th–90th percentile bands covered zero and four of the seven actual durations. A run can also stop without any archive. The controller suspends its finish estimate on an unresolved stop.
 
-At the first ten outcomes, the 14,656 remaining clips would take about 279 active hours at the combined rate. In 1,000 resamples of those ten attempts, the middle 80% ranged from 158 to 452 hours. This is a capacity estimate conditional on continued operation. It excludes time waiting between future launches. Retained evidence still needs room above the protected disk floor.
+The original two-block estimate assumed two releases with 146 clips. Its median was 103.50 minutes and 15 of 64 historical scenarios exceeded the cutoff. The second block stopped 100.77 minutes after the first launch, including 14.08 minutes between blocks. Neither archive was released, so this observation has no release-time score. The full 146-clip shortfall remains.
+
+At the combined rate, the 14,656 remaining clips would take about 283 active hours. In 1,000 resamples of the eleven attempts, the middle 80% ranged from 159 to 486 hours. This is conditional on resumed operation. Retained evidence still needs room above the protected disk floor. Free space at the final readback was 69.51 GiB against a 63 GiB minimum for preflight.
 
 ## Failure and restart checks
 
 The offline two-cycle rehearsal runs the real archive queue, receipt verification, sample restore, reclamation, release and independent readback using synthetic captures and a local store. One run lost an upload reply and restarted after each of the six worker exits across both cycles. It retained the original start and deadline. Each cycle produced one capture and one reclamation receipt covering two original files. Restart checks include a partially moved timeout audit. They verify the same original clocks, spent IDs, cleanup intents and booking releases before advancing.
 
-An independent Worker and the rig share a single scheduled ntfy notice per incident. Status and provider readback confirmed distinct deliveries and cancellation of pending alarms on closure. The first WDA stop needed manual reconciliation after a provider failure. Later runs used the prearranged notice. A provider receipt cannot establish that the handset displayed the alert.
+An independent Worker and the rig share a single scheduled ntfy notice per incident. The provider acknowledged seven distinct incidents across the three stopped runs, four, two and one respectively. The last readback confirmed closure and no pending alert. The first WDA stop needed manual reconciliation after a provider failure. Later runs used the prearranged notice. A provider receipt cannot establish that the handset displayed the alert.
 
-Use the private `INDEX.md` for packet identities, forecast inputs, full evidence, delivery records and backup recovery. Do not reuse a validation packet. No training, fleet restart or main-branch merge was part of this work.
+The post-run laptop changes, including the faster refusal, missing-snapshot readback, incident reconciliation and recent-outcome report, are for the next reviewed release. The stopped rig packets remain pinned to the code they used. Use the private `INDEX.md` for packet identities, forecast inputs, full evidence, delivery records and backup recovery. Do not reuse a validation packet. No training, fleet restart or main-branch merge was part of this work.

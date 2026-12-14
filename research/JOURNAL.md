@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-14 — Newark validation spent the remaining three schedules (V4-RELIABILITY-20261214)
+
+- **Ran** Checked all three withheld movies and matched 30,185 native timestamps. Replayed the four completed Paris and Newark timing refusals from laptop backups.
+- **Result** One Newark fit missed 5 ms on all 67 held-out codes. The other two had no distinctive game display pattern. All four original refusals reproduced. The new early check found the three impossible alignments in about a second each. [Results](experiments/V4-RELIABILITY-20261214.md)
+- **Decision** Keep collection off. Both validation blocks yielded zero and the rig is released. Keep the nine spent IDs excluded. Resolve the timing and foreground issues before another launch.
+
 ## 2026-12-14 — Paris validation withheld at the independent clock gate (V4-RELIABILITY-20261214)
 
 - **Ran** Checked all three stored movies against the released rig receipts. Independent decoding matched all 14,570 presentation timestamps. The final 168.365-second recording had three eligible holds and nine native gaps.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** reviewed the 672 screenshots of fixed park and board selections, then verified every review against the completed report.
 - **Result** 154 park switches, 50 board switches, 18 setup moves and four combined cases passed. This covers all 100 ordered park pairs and 36 board pairs. The controller confirmed disarm and released the rig.
 - **Decision** use the [revised category routes](experiments/M1-ROUND4-PARK-ROUTES-20261211.md) and require separate display timing evidence for each additional park.
-
-## 2026-12-12 — First verified closed V4a storage handoff (IDM-DRIVE-TRANCHE-ROUND4A-20261211)
-
-- **Ran** archived the settled two-take tranche and 146-clip compact bundle in an exclusive storage booking, independently checked 25 cloud objects, and restored a full take through ordinary deep admission before approved pixel eviction.
-- **Result** 1.955 GB recording storage and 1.131 GB training bundle verified in 610 seconds; the 167-file restore reproduced its admission digest. Released with 97.38 GiB free after removing only the four matching inactive pixel files.
-- **Decision** retain both timing-withheld takes and local combined and per-recording files pending separate evidence and dependency review. Pass exact manifest, ledger, bundle and independent index hashes to the next collector.
