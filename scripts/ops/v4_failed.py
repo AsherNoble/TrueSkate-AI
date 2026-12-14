@@ -411,6 +411,237 @@ def settled_block(c, root, book, local, ledger, reserved):
     return report, remaining_validation(c, book, reserved, progress)
 
 
+CAP = "predispatch-timeout-cap"
+
+
+def timeout_trace(take):
+    """The last GET connected but supplied no completed headers, body or parsed reply."""
+    from v4_guard_stop import timeout
+
+    rows = events(take / "events.jsonl")
+    tags = [row["event"] for row in rows]
+    order = ["start-intent", "start-confirmed", "player-started",
+             "motion-guard-stopped", "foreground-read-counts", "verified-export", "stopped"]
+    error = "lost helper foreground"
+    result = read(take / "receipts.json")["summary"]
+    dispatch = [row for row in rows if row["event"] == "dispatch-scene"]
+    require(
+        timeout(take)
+        and [tag for tag in tags if tag in order] == order
+        and dispatch and dispatch[-1]["verified"] is True
+        and dispatch[-1]["host_s"] <= rows[tags.index("player-started")]["host_s"]
+        and rows[-1]["error"] == result["error"] == error
+        and result["error_type"] == "RuntimeError"
+        and not any(os.path.lexists(take / path) for path in (
+            "player.json", "clock-evidence.json", "labels.json",
+            "worker-registration.json", "admitted-bundle",
+        )),
+        "not a single interrupted foreground read",
+    )
+    _, began, played, stopped, summary, exported, _ = (rows[tags.index(t)] for t in order)
+    polls = summary["poll_host_monotonic_s"]
+    http = summary["poll_http_host_monotonic_s"]
+    require(
+        1 <= len(polls) == len(http) == summary["polls"] <= 360
+        and summary["completed"] == len(polls) - 1
+        and summary["omitted_poll_times"] == 0
+        and began["uuid"].upper() == exported["uuid"]
+        and stopped["host_s"] <= summary["host_s"] <= exported["host_s"] <= rows[-1]["host_s"],
+        "missing or contradictory foreground evidence",
+    )
+    prior = played["host_s"]
+    longest = 0
+    for (start, end), (connect, headers, body) in zip(polls[:-1], http[:-1], strict=True):
+        require(
+            None not in (start, end, connect, headers, body)
+            and prior <= start <= connect <= headers <= body <= end and end - start <= 2,
+            "earlier foreground read incomplete or late",
+        )
+        prior = end
+        longest = max(longest, round(1000 * (end - start)))
+    start, end = polls[-1]
+    connect, headers, body = http[-1]
+    require(
+        end is headers is body is None
+        and start is not None and connect is not None
+        and prior <= start <= connect <= start + 2 <= stopped["host_s"]
+        and summary["max_completed_ms"] == longest,
+        "not the reviewed foreground timeout",
+    )
+    return exported
+
+
+def predispatch_timeout(take, callback, park):
+    """A single acknowledged reset followed by a failed read before any gameplay."""
+    rows = events(take / "events.jsonl")
+    tags = [row["event"] for row in rows]
+    order = ["start-intent", "start-confirmed", "game-reentry-foreground", "cadence-reset-intent",
+             "cadence-reset-acknowledged", "verified-export", "stopped"]
+    log, failure, _ = regular(callback).read_bytes().partition(b"TimeoutError: timed out")
+    stack = re.findall(rb'File "[^"\n]+", line [0-9]+, in (\w+)', log)
+    expected_stack = (
+        b"main run_capture _run_capture verify_dispatched_scene http urlopen open "
+        b"_open _call_chain http_open do_open getresponse begin _read_status readinto"
+    ).split()
+    require(
+        [tag for tag in tags if tag in order] == order
+        and not set(tags).intersection({
+            "cadence-reset-not-needed", "cadence-reset-reply-lost", "dispatch-scene",
+            "player-started", "player-finished", "motion-guard-stopped",
+            "board-disarmed", "foreground-read-counts", "closing-witness-finished",
+        })
+        and tags[-1] == "stopped" and rows[-1]["error"] == "timed out"
+        and failure and stack[-len(expected_stack):] == expected_stack
+        and b"encoded = http(phone+'/screenshot',timeout=min(2.,remaining))" in log
+        and not any(take.glob("before-dispatch*"))
+        and not any(os.path.lexists(take / name) for name in (
+            "player.json", "receipts.json", "raw-acquisition.json", "capture.json",
+            "admission.json", "labels.json", "clock-evidence.json", "worker-registration.json",
+            "admitted-bundle", "cadence-reset-after.png",
+        )),
+        "not the reviewed predispatch screenshot timeout",
+    )
+    _, began, _, intent, ack, exported, _ = (rows[tags.index(t)] for t in order)
+    uid = read(take / "recording.json")["uuid"]
+    expected = dict(recording_uuid=uid, park=park, unlabelled=True,
+                    coordinate=[207, 50], duration_s=.05,
+                    reference_sha256=sha(regular(take / "park-reference.png")),
+                    screenshot_sha256=sha(regular(take / "cadence-reset-before.png")))
+    require(
+        began["uuid"] == ack["recording_uuid"] == uid and uid.upper() == exported["uuid"]
+        and read(take / "cadence-reset-intent.json") == expected
+        and intent == dict(expected, event="cadence-reset-intent", host_s=intent["host_s"])
+        and intent["host_s"] < ack["host_s"] < exported["host_s"] <= rows[-1]["host_s"]
+        and "before_dispatch" not in read(take / "scene.json"),
+        "changed or ambiguous reset",
+    )
+    return exported
+
+
+def capped_block(c, root, book, local, ledger, reserved):
+    """Archive only. Neither the recovery gate nor its consecutive cap can be bypassed."""
+    from collect_timed_pico_capture import native_decode_material
+    from recover_timed_capture_retry import failed_capture_evidence
+    from run_timed_pico_capture_ahead import (
+        consecutive_fault_cap, independently_recovered_predispatch, snapshot
+    )
+    from supervise_recursive_bulk import exact_cleanup
+    from v4_device.withheld import disarmed
+    from v4_guard_stop import active, guard_folder
+    from v4_preflight import tree
+
+    mf, cap = root / "manifest.json", root / "captures"
+    manifest = read(mf, book["manifest_sha256"])
+    rows = manifest["recordings"]
+    debit = active(c)
+    audits = [guard_folder(c, i) for i in (1, 2)]
+    txn = root / "batch-01/restore-transaction"
+    batch = txn / "tunnel-batch-001"
+    worker = read(batch / "capture-ahead/supervisor.json")
+    terminal = events(c.directory.parent / "events.jsonl")[-1]
+    config = worker["config"]
+    command = config["forward"]
+    def option(name):
+        require(command.count(name) == 1, "ambiguous callback")
+        return command[command.index(name) + 1]
+
+    require(
+        c.index == 0 and book["target"] == 73 and local["status"]["wrapper_returncode"] == 1
+        and terminal["event"] == "blocked" and terminal["code"] == "stop"
+        and terminal["reason"] == "physical safety check requires inspection"
+        and terminal["tranche"] == c.slug
+        and local["status"]["progress"] is None and not local.get("physical_stop")
+        and local["error"] == "ValueError('unexpected physical stop requires inspection')"
+        and book["token"] == read(root / "controller/gui-started.json")["token"]
+        and debit and debit == book["withheld"] and [*debit["earlier"], debit["id"]] == reserved[:2]
+        and book["physical_deadline"] <= debit["physical_deadline"]
+        and sorted(c.directory.parent.glob(c.name + "-guard-*")) == audits
+        and list(txn.glob("tunnel-batch-*")) == [batch]
+        and read(batch / "result.json") == dict(status="blocked", reason="consecutive hardware fault cap",
+                                               attempts=1, returncode=2)
+        and worker["status"] == "blocked" and worker["reason"] == "consecutive hardware fault cap"
+        and worker["attempts"] == len(worker["invocations"]) == 1
+        and config["manifest_sha256"] == book["manifest_sha256"]
+        and option("--rig-owner") == c.owner and option("--retry-clean-faults") == "3"
+        and set(ledger["recordings"]) == set(ledger["capture_failures"]) == set(reserved)
+        and independently_recovered_predispatch(cap, ledger, reserved[2:])
+        and consecutive_fault_cap(cap, rows, ledger),
+        "not the reviewed terminal guard cap",
+    )
+    last, = worker["invocations"]
+    view = snapshot(mf, cap, rows, max_pending=24)
+    require(
+        last["status"] == "returned" and last["returncode"] == 0
+        and last["new_capture_ids"] == reserved[2:]
+        and last["after_clips"] == last["before_clips"] == 0
+        and view["state"] == ledger and not view["pending"] and not view["clips"]
+        and view["faults"] == set(reserved) and not view["native_pending"],
+        "unverified terminal callback",
+    )
+    profile = c.selector / "release/config/xr2_fixed_selector_round4.json"
+    qualification = c.selector / "qualification/qualification.json"
+    require(
+        option("--selector-profile") == str(profile)
+        and option("--selector-qualification") == str(qualification)
+        and option("--attachment-directory") == "tmp/Attachments"
+        and sha(regular(qualification)) == book["selector_qualification_sha256"],
+        "changed terminal selector",
+    )
+    previous = None
+    launch = when(read(c.directory / "dispatch.json")["utc"])
+    for index, path in enumerate(audits, 1):
+        old = path / "collector"
+        intent = read(path / "intent.json", read(path / "preserved.json")["intent"])
+        old_desk = old / "controller"
+        done = when(intent["released_at"])
+        require(
+            intent["key"] == c.identity["campaign"] and intent["manifest"] == book["manifest_sha256"]
+            and book["physical_deadline"] <= intent["physical_deadline"]
+            and (previous is None or previous < done) and done <= launch
+            and intent["released_at"] == released(c.rig, old_desk, c.owner,
+                                                  read(old_desk / "booking.json")["token"])
+            and all(tree(cap / rid) == tree(old / "captures" / rid) for rid in reserved[:index]),
+            "prior released guard changed",
+        )
+        previous = done
+    reports, uuids = [], set()
+    for row in rows:
+        rid = row["id"]
+        take = cap / rid
+        failure = ledger["capture_failures"][rid]
+        proof = read(take / "retry-recovery/proof.json", failure["proof_sha256"])
+        exported = (
+            predispatch_timeout(take, batch / "capture-ahead/campaign-0001.log", row["park"])
+            if rid == reserved[-1] else timeout_trace(take)
+        )
+        identity = failed_capture_evidence(
+            take, row["park"], row["skateboard"], profile, qualification,
+            rig_owner=c.owner, attachment_directory=option("--attachment-directory"),
+        )
+        movie = native_decode_material(take, exported["uuid"])
+        pts = read(take / "native_pts.json")
+        disarmed(take / "clock-postflight.json")
+        disarmed(take / "retry-recovery/clock-retry.json")
+        require(
+            ledger["recordings"][rid] == "failed capture; recovered clean; permanently withheld"
+            and failure["status"] == "permanently withheld"
+            and proof["status"] == "clean-failed-capture"
+            and proof["recording_uuid"] == exported["uuid"]
+            and exported["uuid"] not in uuids
+            and read(take / "stop.json") == dict(uuid=exported["uuid"], confirmed=True)
+            and read(take / "start-intent.json")["attachment_directory"] == "tmp/Attachments"
+            and not read(take / "recording.json").get("recovered_start")
+            and all(proof[k] == v for k, v in identity.items())
+            and exact_cleanup(take)["kind"] == "exact-owned-export-clean"
+            and movie["frames"] == exported["frames"] and 0 < pts[-1] - pts[0] <= 180,
+            "unverified terminal export or recovery",
+        )
+        uuids.add(exported["uuid"])
+        reports.append(dict(id=rid, frames=movie["frames"], export_sha256=movie["movie_sha256"]))
+    require(len({item["export_sha256"] for item in reports}) == 3, "repeated guard movie")
+    return dict(**reports[-1], guards=reports[:-1])
+
+
 def rolling_plan(spec, package, published):
     """Rebuild the selected cell from the packet and any published first handback."""
     from build_v4_tranche import RECIPES
@@ -455,13 +686,14 @@ def rolling_plan(spec, package, published):
     return manifest, pins, sorted(reserved)
 
 
-def rolling_shot(take):
+def rolling_shot(take, *, before_reset=False):
     """Require this recording's one guarded sample before its physical dispatch."""
     folder = take / "cadence-prelude"
     proof = read(folder / "rolling-shot.json")
     rows = events(take / "events.jsonl")
     entered = [r for r in rows if r["event"] == "game-reentry-foreground"]
-    played = [r for r in rows if r["event"] == "player-started"]
+    boundary = "cadence-reset-intent" if before_reset else "player-started"
+    played = [r for r in rows if r["event"] == boundary]
     began, sent, replied, checked = (
         proof[name + "_host_s"]
         for name in ("guard_start", "request_start", "reply_end", "guard_end")
@@ -538,7 +770,7 @@ def rolling_origin(c, start):
     return old
 
 
-def rolling_proof(c, root, folder, key, book, start, state, launch, published_pin):
+def rolling_proof(c, root, folder, key, book, start, state, launch, published_pin, *, capped=False):
     """The scheduler and recorder must agree on the same exhausted pilot arm."""
     from v4_cycle import sealed
     from v4_eta import observation
@@ -575,7 +807,7 @@ def rolling_proof(c, root, folder, key, book, start, state, launch, published_pi
         and type(state["completed"]) is int
         and bool(c.index) == (published_pin is not None)
         and state["observed"] == observed
-        and state["incident"] == "capture"
+        and state["incident"] == ("stop" if capped else "capture")
         and start["commit"] == spec["commit"]
         and opened["tranche"] == c.slug
         and when(origin["prepared"]) <= began < when(origin["launch_before"])
@@ -593,7 +825,10 @@ def rolling_proof(c, root, folder, key, book, start, state, launch, published_pi
         "different pilot, clock, booking or plans",
     )
     for rid in pins:
-        rolling_shot(root / "captures" / rid)
+        if capped and rid == manifest["recordings"][-1]["id"]:
+            rolling_shot(root / "captures" / rid, before_reset=True)
+        else:
+            rolling_shot(root / "captures" / rid)
     return {
         "schema": "v4-rolling-failed-1",
         "rolling_cycle": c.index,
@@ -625,11 +860,15 @@ def inspect_stop(c, root, folder, key, published_pin=None):
     prior = withheld_ids(c.spec)
     settled = st["stage"] == "settle"
     pilot = c.spec.get("rolling_pair")
+    capped = (
+        pilot is True and st["stage"] == "verify-stop" and state["incident"] == "stop"
+        and state.get("incident_detail") is None and state["phase"] == "capture"
+    )
     require(
         start["key"] == key
         and start["run"] == c.spec["run"] == state["run"]
         and state["completed"] == (c.index if pilot else 0)
-        and (not pilot or settled)
+        and (not pilot or settled or capped)
         and state["status"] == "blocked"
         and state["tranche"] == c.slug
         and state["incident"] in ("capture", "scene", "stop")
@@ -689,7 +928,15 @@ def inspect_stop(c, root, folder, key, published_pin=None):
             == read(root / "plans" / (rid + ".json"), book["plans"][rid]),
             "changed capture plan",
         )
-    if settled:
+    if capped:
+        last = capped_block(c, root, book, local, ledger, reserved)
+        continuation = rolling_proof(
+            c, root, folder, key, book, start, state, launch, published_pin, capped=True
+        )
+        continuation["failure_proofs"] = {
+            rid: ledger["capture_failures"][rid]["proof_sha256"] for rid in reserved
+        }
+    elif settled:
         last, continuation = settled_block(c, root, book, local, ledger, reserved)
         if pilot:
             continuation = rolling_proof(
@@ -736,7 +983,7 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         folder, root, continuation.get("started", start["started"]), state["utc"],
         **({"cycle": c} if pilot else {}),
     )
-    wrappers = 1 + (len(last["guards"]) if settled else len(prior))
+    wrappers = len(reserved) if capped else 1 + (len(last["guards"]) if settled else len(prior))
     require(len(times["attempts"]) == wrappers, "missing attempt timing")
     receipt = {
         "schema": "v4-failed-1",
@@ -749,16 +996,33 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         "released_at": done,
         "reserved_ids": reserved,
         "clips": 0,
-        "reason": "timing-withheld" if settled else "deck-rejected",
+        "reason": CAP if capped else "timing-withheld" if settled else "deck-rejected",
         "manifest_sha256": book["manifest_sha256"],
-        "recorders": len(reserved) if settled else 1,
-        "gameplay": len(reserved) if settled else 0,
+        "recorders": len(reserved) if settled or capped else 1,
+        "gameplay": 2 if capped else len(reserved) if settled else 0,
         **continuation,
     }
     return receipt, dict(**times, rejection=last)
 
 
-def settle_monitor(watch, folder, cycle, audit, apply):
+def cap_delivery(state, audit, run, cycle):
+    """A lost finish reply may replay only a previously confirmed stop alert."""
+    sent = read(audit / "incident.json") if state["closed"] else state
+    require(
+        sent["run"] == state["run"] == run and sent["cycle"] == state["cycle"] == cycle
+        and sent["closed"] is False and sent["next"] is state["next"] is None
+        and sent["incident"] and sent["incident"]["reason"] == "stop"
+        and sent["incident"]["sent"] is True
+        and sent["delivered"] == state["delivered"] > 0
+        and (not state["closed"] or (
+            state["phase"] == "done" and state["incident"] is None
+            and state["seq"] > sent["seq"]
+        )),
+        "missing delivered fault-cap alert",
+    )
+
+
+def settle_monitor(watch, folder, cycle, audit, apply, *, capped=False):
     state = watch.call()
     require(
         state["run"] == watch.run
@@ -767,6 +1031,8 @@ def settle_monitor(watch, folder, cycle, audit, apply):
         and watch.phone.pending() is None,
         "another campaign or pending alert",
     )
+    if capped:
+        cap_delivery(state, audit, watch.run, cycle)
     if not state["closed"]:
         phone = watch.phone.state()
         incident = state["incident"]
@@ -787,6 +1053,8 @@ def settle_monitor(watch, folder, cycle, audit, apply):
             state = watch.call()
     if apply:
         sent = read(audit / "incident.json")
+        if capped:
+            cap_delivery(state, audit, watch.run, cycle)
         require(
             state["run"] == watch.run == sent["run"]
             and state["closed"]
@@ -831,6 +1099,13 @@ def preserve(rig, package, key, watch, backed, apply, *, published_pin=None):
             if index:
                 prior = spec["cycles"][0]["tranche"].split("-")[0]
                 read(folder / prior / "verified.json", published_pin)
+            if receipt.get("reason") == CAP:
+                cap_delivery(monitor, audit, spec["run"], tag)
+                reviewed, detail = inspect_stop(c, source, folder, key, published_pin)
+                require(
+                    reviewed == saved["receipt"] and detail == read(audit / "timing.json"),
+                    "changed terminal guard archive",
+                )
         require(
             receipt["run"] == spec["run"]
             and receipt["key"] == key
@@ -896,11 +1171,12 @@ def preserve(rig, package, key, watch, backed, apply, *, published_pin=None):
                 and read(folder / "STOP") == backed,
                 "different preservation in progress",
             )
+        options = {"capped": True} if proof.get("reason") == CAP else {}
         if not apply:
-            settle_monitor(watch, folder, tag, audit, False)
+            settle_monitor(watch, folder, tag, audit, False, **options)
             return proof, detail
         if spec.get("rolling_pair") and not (audit / "intent.json").exists():
-            settle_monitor(watch, folder, tag, audit, False)
+            settle_monitor(watch, folder, tag, audit, False, **options)
         rig.idle(holds)
         write(folder / "STOP", backed)
         audit.mkdir(mode=0o700, exist_ok=True)
@@ -911,7 +1187,7 @@ def preserve(rig, package, key, watch, backed, apply, *, published_pin=None):
             digest(encode(tree(audit / "collector"))) == backed[c.root.name],
             "preserved collector differs",
         )
-        sent = settle_monitor(watch, folder, tag, audit, True)
+        sent = settle_monitor(watch, folder, tag, audit, True, **options)
         result = dict(**proof, intent=intent, delivered=sent)
         write(receipt_path, result)
         return result, detail

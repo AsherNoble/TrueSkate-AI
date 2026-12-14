@@ -56,11 +56,23 @@ def rolling_stop(row):
     plans = row.get("spent_plans")
     index = row.get("rolling_cycle")
     previous = row.get("previous_verified")
+    guards = row.get("failure_proofs")
     return (
         row["schema"] == "v4-rolling-failed-1"
-        and row["reason"] == "timing-withheld"
+        and (
+            (row["reason"] == "timing-withheld" and row["gameplay"] == 3
+             and "failure_proofs" not in row)
+            or (
+                row["reason"] == "predispatch-timeout-cap" and row["gameplay"] == 2
+                and index == 0
+                and isinstance(guards, dict) and set(guards) == set(row["reserved_ids"])
+                and all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)
+                        for v in guards.values())
+                and len(set(guards.values())) == 3
+            )
+        )
         and row["clips"] == 0
-        and row["gameplay"] == row["recorders"] == len(row["reserved_ids"]) == 3
+        and row["recorders"] == len(row["reserved_ids"]) == 3
         and PROVENANCE.intersection(row) == {"mode", "spent_plans"}
         and row["mode"] == "reclaim"
         and type(index) is int
@@ -238,6 +250,12 @@ def on_rig(evidence, failures):
             check_selection(manifest, PAIR[item["rolling_cycle"]], set())
             for rid, pin in item["spent_plans"].items():
                 read(path / "collector/plans" / (rid + ".json"), pin)
+            if item["reason"] == "predispatch-timeout-cap":
+                from v4_failed import cap_delivery
+
+                cap_delivery(monitor, path, item["run"], tag)
+                for rid, pin in item["failure_proofs"].items():
+                    read(path / "collector/captures" / rid / "retry-recovery/proof.json", pin)
             if item["rolling_cycle"]:
                 from v4_names import TRANCHES, position
 
