@@ -51,6 +51,65 @@ def within(parent, row):
     )
 
 
+def rolling_stop(row):
+    """An exhausted pilot spends all three plans and never creates a parent."""
+    plans = row.get("spent_plans")
+    index = row.get("rolling_cycle")
+    previous = row.get("previous_verified")
+    return (
+        row["schema"] == "v4-rolling-failed-1"
+        and row["reason"] == "timing-withheld"
+        and row["clips"] == 0
+        and row["gameplay"] == row["recorders"] == len(row["reserved_ids"]) == 3
+        and PROVENANCE.intersection(row) == {"mode", "spent_plans"}
+        and row["mode"] == "reclaim"
+        and type(index) is int
+        and index in (0, 1)
+        and (
+            (not index and "previous_verified" not in row)
+            or (
+                index
+                and isinstance(previous, str)
+                and re.fullmatch("[0-9a-f]{64}", previous)
+            )
+        )
+        and isinstance(plans, dict)
+        and set(plans) == set(row["reserved_ids"])
+        and all(
+            isinstance(pin, str) and re.fullmatch("[0-9a-f]{64}", pin)
+            for pin in plans.values()
+        )
+        and when(row["deadline"]) - when(row["campaign_started"])
+        in {timedelta(hours=n) for n in range(1, 5)}
+        and when(row["campaign_started"]) <= when(row["started"]) < when(row["deadline"])
+        and when(row["started"]) < when(row["released_at"]) <= when(row["blocked"])
+        and (when(row["campaign_started"]) < when(row["started"])) == bool(index)
+    )
+
+
+def valid_stop(item):
+    if item["schema"] == "v4-rolling-failed-1":
+        return rolling_stop(item)
+    return (
+        item["schema"] == "v4-failed-1"
+        and not {"rolling_cycle", "previous_verified", "campaign_started"}.intersection(item)
+        and item["clips"] == 0
+        and (
+            (
+                item["reason"] == "deck-rejected"
+                and item["gameplay"] == 0
+                and item["recorders"] == 1
+                and (opening(item) or closed_rejection(item))
+            )
+            or (
+                item["reason"] == "timing-withheld"
+                and item["gameplay"] == item["recorders"] == 3
+                and item.get("mode") in ("retain", "reclaim")
+            )
+        )
+    )
+
+
 def exclusions(failures, reserved):
     seen = set()
     lost = set()
@@ -60,21 +119,7 @@ def exclusions(failures, reserved):
         require(
             re.fullmatch("[a-f0-9]{32}", run)
             and run not in seen
-            and item["schema"] == "v4-failed-1"
-            and item["clips"] == 0
-            and (
-                (
-                    item["reason"] == "deck-rejected"
-                    and item["gameplay"] == 0
-                    and item["recorders"] == 1
-                    and (opening(item) or closed_rejection(item))
-                )
-                or (
-                    item["reason"] == "timing-withheld"
-                    and item["gameplay"] == item["recorders"] == 3
-                    and item.get("mode") in ("retain", "reclaim")
-                )
-            )
+            and valid_stop(item)
             and item["delivered"] >= 1
             and len(ids) == len(set(ids)) == 3
             and all(RID.fullmatch(rid) for rid in ids)
@@ -93,7 +138,7 @@ def exclusions(failures, reserved):
         seen.add(run)
     by_run = {row["run"]: row for row in failures}
     for row in failures:
-        if opening(row):
+        if opening(row) or row["schema"] == "v4-rolling-failed-1":
             continue
         parent = by_run.get(row.get("validation_after"))
         require(
@@ -184,6 +229,28 @@ def on_rig(evidence, failures):
             and monitor["next"] is None,
             "failed campaign proof changed",
         )
+        if item.get("schema") == "v4-rolling-failed-1":
+            tag = dated_name(item["tranche"])
+            require(
+                rolling_stop(item) and monitor["cycle"] == tag,
+                "invalid rolling stop",
+            )
+            check_selection(manifest, PAIR[item["rolling_cycle"]], set())
+            for rid, pin in item["spent_plans"].items():
+                read(path / "collector/plans" / (rid + ".json"), pin)
+            if item["rolling_cycle"]:
+                from v4_names import TRANCHES, position
+
+                require(position(tag) > 0, "missing prior rolling cycle")
+                tag = TRANCHES[position(tag) - 1]
+                prior = read(
+                    path.parent / tag / "verified.json", item["previous_verified"]
+                )
+                require(
+                    dated_name(prior["tranche"]) == tag
+                    and when(prior["storage"]["released_at"]) <= when(item["started"]),
+                    "changed rolling pilot handback",
+                )
 
 
 def validation_cells(failures, ref):
@@ -192,6 +259,7 @@ def validation_cells(failures, ref):
     require(
         len(sources) == 1
         and "spent_plans" not in sources[0]
+        and sources[0].get("schema") != "v4-rolling-failed-1"
         and (sources[0]["reason"] == "timing-withheld" or opening(sources[0]))
         and not any(f.get("validation_after") == ref for f in failures),
         "missing or already consumed validation reference",

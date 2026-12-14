@@ -1,0 +1,334 @@
+"""Offline terminal pilot preservation. The second arm has its own clock and debit."""
+
+import shutil
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
+import run_timed_pico_capture_ahead as ahead
+import supervise_recursive_bulk as bulk
+import v4_cycle
+import v4_failed as recovery
+import v4_prepare
+import v4_release
+import v4_schedule
+from test_v4_exclusions import failed
+from test_v4_failed import withheld_video
+from test_v4_handback import batch
+from v4_device import withheld
+from v4_eta import effective, observation, when
+from v4_exclusions import PAIR, exclusions, on_rig, validation_cells
+from v4_preflight import tree
+from v4_runtime import Blocked, digest, encode, read, replace, write
+
+__all__ = ["failed", "withheld_video", "batch"]
+
+
+def put(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return write(path, data)
+
+
+def stamp(minutes):
+    return f"2026-12-14T05:{minutes:02d}:00Z"
+
+
+def manifest(i):
+    cell = dict(park=PAIR[i][0], skateboard=2)
+    return {
+        "quotas": [dict(cell, clips=73)],
+        "recordings": [dict(cell, id=f"recursive-v2-3m155-2000{i}{n}") for n in range(3)],
+    }
+
+
+def paris_release(evidence, folder, batch, spec, key):
+    """Use a real sealed handback, including immutable capture and ledger bytes."""
+    slug = spec["cycles"][0]["tranche"]
+    root = evidence / ("M1-RECURSIVE-" + slug.upper())
+    result, gate, _, _ = batch
+    ids = [row["id"] for row in spec["preview"]["recordings"]]
+    pin = put(root / "manifest.json", spec["preview"])
+    ledger = put(root / "captures/campaign.json", {
+        "manifest_sha256": pin, "pending_exports": [],
+        "recordings": {ids[0]: "admitted"},
+    })
+    put(root / "captures/PAUSE", b"")
+    h = result["handoff"]
+    h.update(manifest_sha256=pin, ledger_sha256=ledger, recording_ids=ids[:1],
+             reserved_ids=ids, manifest=str(root / "manifest.json"),
+             capture=str(root / "captures"), bundle_root=str(root / "closed/bundle"))
+    h["admitted"][0]["id"] = ids[0]
+    put(root / "closed/handoff.json", h)
+    result.update(collector_release_commit=spec["commit"], collector_released_at=stamp(8))
+    gate.update(mode="reclaim", released_at=stamp(10), tranche=slug,
+                manifest_sha256=pin, ledger_sha256=ledger)
+    item = dict(collector=result, storage=gate, tranche=slug, started=stamp(1))
+    phase = folder / "round4i"
+    put(phase / "verified.json", item)
+    put(phase / "start.json", dict(key=key, tranche=slug, utc=stamp(1)))
+    put(phase / "collector-result.json", result)
+    put(evidence / ("IDM-DRIVE-TRANCHE-" + slug.upper()) / "storage-handback.json", gate)
+    return item
+
+
+@pytest.fixture
+def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
+    def make(i, retry=False, lost_finish=False):
+        run = "c" * 32
+        folder = tmp_path / ("V4-RUN-" + run)
+        tag = ("round4i", "round4j")[i]
+        packet = tmp_path / "packet"
+        phase = folder / tag
+        prior = [dict(tranche="round4h-20261213", collector=dict(handoff=dict(capture=str(tmp_path / "A/captures"))))]
+        spec = dict(
+            run=run, commit="1" * 40, archive_sha256="2" * 64, rolling_pair=True,
+            failures=[failed], reclamation="reclaim", prior=prior, preview=manifest(0),
+            cycles=[dict(limit=73, tranche="round4" + t + "-20261214") for t in "ij"],
+            hours=4, prepared=stamp(0), launch_before=stamp(5),
+            indexes={}, teachers={}, parks={},
+        )
+        plans = {
+            row["id"]: digest(encode(row)) for n in range(2)
+            for row in manifest(n)["recordings"]
+        }
+        spec["indexes"] = {k + ".json": p for k, p in plans.items()}
+        old = dict(spec, commit="3" * 40)
+        old_path = tmp_path / ("v4-campaign-" + old["commit"][:10] + "-" + run[:10])
+        if retry:
+            old_key = put(old_path / "campaign.json", old)
+            spec.update(prepared=stamp(4), launch_before=stamp(25),
+                        previous_setup=dict(scene_retry="newark-current",
+                                            package=old_path.name, key=old_key))
+        key = put(packet / "campaign.json", spec)
+        rig = SimpleNamespace(evidence=tmp_path, runtime=tmp_path, idle=lambda holds: None,
+                              releases=tmp_path)
+        c = v4_cycle.Cycle(rig, packet, spec, i, phase)
+        first = paris_release(tmp_path, folder, batch, spec, key) if i else None
+        history = [*prior, first] if i else prior
+        reserved = set(first["collector"]["handoff"]["reserved_ids"]) if i else set()
+
+        def choose(root, sources, indexes, parks, teachers, limit, *, cell):
+            assert sources == history and cell == PAIR[i] and root == c.root
+            m = manifest(i)
+            return m, {}, {r["id"]: plans[r["id"]] for r in m["recordings"]}
+
+        monkeypatch.setattr(v4_schedule, "choose", choose)
+        monkeypatch.setattr(v4_schedule, "history", lambda rows, ev: (rows, reserved.copy()))
+        monkeypatch.setattr(v4_prepare, "previous", lambda pool, tag: history)
+        monkeypatch.setattr(v4_release, "campaign", lambda p, k: read(p / "campaign.json", k))
+        monkeypatch.setattr(v4_cycle, "quiet", lambda root: None)
+        monkeypatch.setattr(withheld, "disarmed", lambda path: None)
+        monkeypatch.setattr(bulk, "restore_verified", lambda *args: "restored")
+        monkeypatch.setattr(recovery, "released", lambda *args: stamp(29))
+        m, pins, held = recovery.rolling_plan(spec, packet, first)
+        opening = stamp(11 if i else 1)
+        book = dict(
+            owner=c.owner, release_commit=spec["commit"], release_tar_sha256=spec["archive_sha256"],
+            manifest_sha256=put(c.root / "manifest.json", m), token="token", target=73,
+            reserved_ids=held, plans=pins, rolling_pair=True,
+            prior_tranche=first["tranche"] if i else "round4h-20261213",
+            physical_deadline=when(stamp(59)).timestamp(),
+        )
+        put(c.root / "v4-owner.json", c.identity)
+        put(phase / "dispatch.json", dict(booking=put(c.desk / "booking.json", book),
+                                         token="token", utc=stamp(12)))
+        put(phase / "start.json", dict(key=key, utc=opening, tranche=c.slug))
+        put(phase / "gui-exit.json", dict(returncode=0))
+        started = dict(key=key, run=run, commit=spec["commit"],
+                       started=stamp(0), deadline="2026-12-14T09:00:00Z")
+        if retry:
+            audit = folder / "setup-without-recording"
+            put(audit / "started.json", dict(started, key=old_key, commit=old["commit"]))
+            started["previous"] = old_key
+            put(audit / "collector/manifest.json", old["preview"])
+            put(audit / "collector/controller/events.jsonl", encode(dict(utc=stamp(2), phase="heal")))
+            put(audit / "cycle/start.json", dict(key=old_key, utc=stamp(1)))
+            intent = put(audit / "intent.json", dict(key=old_key, replacement=key,
+                cycle_start=stamp(1), released_at=stamp(3),
+                deadline=started["deadline"], manifest=digest(encode(old["preview"])),
+                files=tree(audit / "collector"), control=tree(audit / "cycle")))
+            put(audit / "preserved.json", dict(intent=intent, physical_attempts=0))
+        put(folder / "started.json", started)
+        put(folder / "state.json", dict(run=run, completed=i, status="blocked", tranche=c.slug,
+            incident="capture", observed=[observation(first)] if i else [], utc=stamp(30)))
+        put(folder / "events.jsonl", encode(dict(event="blocked", phase="capture",
+            tranche=c.slug, utc=stamp(30))))
+        progress = dict(clips=0, smoke=True, complete=False, recordings=3, stop=None)
+        status = dict(stage="settle", status="blocked", restoration="restored",
+                      wrapper_returncode=0, progress=progress)
+        put(c.desk / "rig-lease.json", dict(v4_token="token"))
+        put(c.desk / "status.json", status)
+        put(c.desk / "result.json", dict(status=status, collector_release_commit=spec["commit"],
+            token="token", safe_to_release=True, handoff=None,
+            error="RuntimeError('no admitted clips for handoff')"))
+        txn = c.root / "batch-01/restore-transaction"
+        put(txn / "persistent-label-worker/worker-status.json", dict(status="stopped"))
+        put(txn / "events.jsonl", encode(dict(utc=stamp(15), phase="capture")))
+        put(c.desk / "events.jsonl", encode(dict(utc=stamp(13), phase="collect"))
+            + encode(dict(utc=stamp(26), phase="settle")))
+        for name in ("campaign.lock", "offline-label-worker.lock", "attachment-transition.lock", "PAUSE"):
+            put(c.capture / name, b"")
+        for n, row in enumerate(m["recordings"], 1):
+            rid = row["id"]
+            take = c.capture / rid
+            shutil.copytree(withheld_video, take)
+            put(c.root / "plans" / (rid + ".json"), row)
+            put(take / "plan.json", row)
+            put(take / "recording.json", dict(uuid=rid))
+            put(take / "events.jsonl", encode(dict(event="game-reentry-foreground",
+                recording_uuid=rid, host_s=1)) + encode(dict(event="player-started", host_s=5)))
+            shot = take / "cadence-prelude/rolling-shot.png"
+            put(shot.with_suffix(".json"), dict(recording_uuid=rid, screenshot=shot.name,
+                screenshot_sha256=put(shot, b"shot"), guard_start_host_s=2,
+                request_start_host_s=2.1, reply_end_host_s=3, guard_end_host_s=4))
+            put(txn / f"tunnel-batch-{n:03d}/result.json", dict(status="stopped",
+                reason=ahead.HANDOFF, attempts=1, returncode=0))
+        ledger = dict(manifest_sha256=book["manifest_sha256"], pending_exports=[],
+            retry_clean_faults=3, capture_failures={},
+            recordings=dict.fromkeys(pins, "withheld independent timing evidence"))
+        put(c.capture / "campaign.json", ledger)
+        monkeypatch.setattr(ahead, "rows_for", lambda *a: [])
+        monkeypatch.setattr(ahead, "snapshot", lambda *a, **k: dict(state=ledger, pending=[], faults=[]))
+        monkeypatch.setattr(ahead, "consecutive_fault_cap", lambda *a: False)
+        monkeypatch.setattr(bulk, "quotas", lambda *a: {})
+        monkeypatch.setattr(bulk, "campaign_progress", lambda *a: progress)
+        saved = {p.name: digest(encode(tree(p))) for p in (folder, c.root)}
+        status = dict(run=run, cycle=tag, next=None, delivered=1, seq=5,
+                      incident=dict(id="s", sent=True), closed=False)
+
+        def close(*args):
+            assert args == ("finish", "done", tag) and not status["closed"]
+            status.update(seq=6, closed=True)
+            if lost_finish:
+                raise ConnectionError("finish acknowledgment lost")
+
+        watch = SimpleNamespace(run=run, call=status.copy, report=close, phone=SimpleNamespace(
+            state=lambda: dict(sequence="s", status="sent"), pending=lambda: None))
+
+        def preserve(apply=False):
+            published = recovery.published_first(tmp_path, spec, tag)
+            return recovery.preserve(rig, packet, key, watch, saved, apply,
+                published_pin=digest(encode(published)) if published else None)
+
+        return c, first, preserve
+
+    return make
+
+
+@pytest.mark.parametrize("i", [0, 1])
+@pytest.mark.parametrize("retry", [False, True])
+def test_terminal_rolling_closure_and_replay(stopped, tmp_path, i, retry):
+    c, first, preserve = stopped(i, retry)
+    original = tmp_path / c.spec["previous_setup"]["package"] if retry else None
+    preview, _ = preserve()
+    assert c.root.exists()
+    key = c.identity["campaign"]
+    recovery.check_receipt(preview, c.spec, key, package=c.package, published=first, original=original)
+    receipt, timing = preserve(True)
+    assert (receipt, timing) == preserve(True)
+    assert not c.root.exists()
+    assert receipt["rolling_cycle"] == i
+    assert receipt["clips"] == 0
+    assert set(receipt["spent_plans"]) == set(receipt["reserved_ids"])
+    assert not {"validation_after", "remaining_plans"}.intersection(receipt)
+    assert len(timing["attempts"]) == 1
+    assert sum(timing["phase_seconds"].values()) == (19 if i else 30) * 60
+    assert ("heal" in timing["phase_seconds"]) == (retry and i == 0)
+    recovery.check_receipt(receipt, c.spec, key, package=c.package, published=first, original=original)
+    failures = [*c.spec["failures"], receipt]
+    assert len(exclusions(failures, set())) == 6
+    on_rig(tmp_path, failures)
+    with pytest.raises(Blocked):
+        validation_cells(failures, receipt["run"])
+    if first:
+        row = observation(first)
+        effective([row], [receipt], None, stamp(45), total=1000)
+        assert read(c.directory.parent / "round4i/verified.json") == first
+
+
+@pytest.mark.parametrize("wrong", [
+    "tranche", "early", "elapsed", "first", "unpublished", "wrong-commit",
+    "wrong-shot", "late-shot", "moved-shot", "pending", "spare", "setup", "backup",
+])
+def test_wrong_pilot_stop_keeps_all_originals(stopped, tmp_path, wrong):
+    c, first, preserve = stopped(1, retry=True)
+    folder = c.directory.parent
+    phase = folder / "round4i"
+    rid = manifest(1)["recordings"][0]["id"]
+    shot = c.capture / rid / "cadence-prelude/rolling-shot.json"
+    if wrong == "tranche":
+        replace(folder / "state.json", dict(read(folder / "state.json"), completed=0))
+    if wrong == "early":
+        replace(c.directory / "start.json", dict(read(c.directory / "start.json"), utc=stamp(8)))
+    if wrong == "elapsed":
+        replace(folder / "started.json", dict(read(folder / "started.json"), deadline=stamp(59)))
+    if wrong == "first":
+        replace(phase / "verified.json", dict(first, started=stamp(3)))
+    if wrong == "unpublished":
+        import v4_prepare
+        from unittest.mock import patch
+        with patch.object(v4_prepare, "previous", return_value=c.spec["prior"]):
+            with pytest.raises(Blocked, match="publish the verified"):
+                preserve(True)
+        assert c.root.exists() and not (folder / "STOP").exists()
+        return
+    if wrong == "wrong-commit":
+        first["collector"]["collector_release_commit"] = "f" * 40
+    if wrong == "wrong-shot":
+        replace(shot, dict(read(shot), recording_uuid="other"))
+    if wrong == "late-shot":
+        replace(shot, dict(read(shot), guard_end_host_s=6))
+    if wrong == "moved-shot":
+        replace(shot.with_suffix(".png"), b"changed")
+    if wrong == "pending":
+        ledger = c.capture / "campaign.json"
+        replace(ledger, dict(read(ledger), pending_exports=[rid]))
+    if wrong == "spare":
+        replace(c.root / "plans" / (rid + ".json"), dict(changed=True))
+    if wrong == "setup":
+        old = folder / "setup-without-recording/preserved.json"
+        replace(old, dict(read(old), physical_attempts=1))
+    if wrong == "backup":
+        put(folder / "after-backup", b"changed")
+    with pytest.raises(Blocked):
+        preserve(True)
+    assert c.root.exists() and not (folder / "failed-cycle").exists()
+    assert not (folder / "STOP").exists()
+
+
+def test_receipt_can_never_mint_a_continuation(stopped):
+    c, first, preserve = stopped(1)
+    receipt, _ = preserve(True)
+    plans = dict.fromkeys(receipt["reserved_ids"], "9" * 64)
+    for change in (
+        dict(validation_after=c.spec["failures"][0]["run"]), dict(remaining_plans=plans),
+        dict(rolling_cycle=0), dict(rolling_cycle=True), dict(mode="retain"),
+        dict(previous_verified=None), dict(spent_plans={}), dict(gameplay=1),
+        dict(schema="v4-failed-1"), dict(recorders=2),
+    ):
+        with pytest.raises(Blocked):
+            exclusions([*c.spec["failures"], dict(receipt, **change)], set())
+    for change in (dict(spent_plans=plans), dict(previous_verified="b" * 64),
+                   dict(manifest_sha256="e" * 64), dict(started=stamp(3))):
+        with pytest.raises(Blocked):
+            recovery.check_receipt(dict(receipt, **change), c.spec, c.identity["campaign"],
+                                   package=c.package, published=first)
+    with pytest.raises(Blocked):
+        exclusions([receipt], set(receipt["reserved_ids"]))
+
+
+def test_lost_finish_keeps_only_the_current_arm_in_the_audit(stopped):
+    c, first, preserve = stopped(1, retry=True, lost_finish=True)
+    folder = c.directory.parent
+    with pytest.raises(ConnectionError):
+        preserve(True)
+    assert not c.root.exists() and not (folder / "failed.json").exists()
+    assert read(folder / "round4i/verified.json") == first
+    receipt, _ = preserve(True)
+    assert read(folder / "failed.json") == receipt
+    assert receipt["delivered"] == 1
+    assert read(folder / "state.json")["status"] == "blocked"
+    assert not (folder / "finished.json").exists()

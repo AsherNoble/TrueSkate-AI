@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 from contextlib import ExitStack
+from datetime import timedelta
 from pathlib import Path
 
 # When delivered over SSH, validate the pinned installation before importing it.
@@ -134,13 +135,15 @@ def rejected(folder):
     }
 
 
-def timing(folder, root, opened, blocked):
+def timing(folder, root, opened, blocked, *, cycle=None):
     from v4_preflight import audit_name
 
     moves = []
     attempts = []
     for row in events(folder / "events.jsonl"):
-        if row["event"] in ("phase", "resuming", "blocked"):
+        if (cycle is None or row["tranche"] == cycle.slug) and row["event"] in (
+            "phase", "resuming", "blocked"
+        ):
             moves.append(
                 (
                     row["utc"],
@@ -149,8 +152,13 @@ def timing(folder, root, opened, blocked):
                     ),
                 )
             )
-    previous = [folder / audit_name(i) / "collector" for i in range(3)]
-    previous.extend(p / "collector" for p in sorted(folder.glob("round4*-guard-*")))
+    # A scene-only replacement belongs to Paris. Its setup has no recorder
+    # transaction and can never be a Newark debit on the second arm.
+    previous = [] if cycle else [folder / audit_name(i) / "collector" for i in range(3)]
+    if cycle and not cycle.index and cycle.spec.get("previous_setup"):
+        previous.append(folder / audit_name(0) / "collector")
+    tag = cycle.name if cycle else "round4*"
+    previous.extend(p / "collector" for p in sorted(folder.glob(tag + "-guard-*")))
     for attempt in [*previous, root]:
         if not attempt.exists():
             continue
@@ -397,10 +405,207 @@ def settled_block(c, root, book, local, ledger, reserved):
     report = dict(checked[finished[-1]], guards=faults)
     if len(checked) > 1:
         report["timing_rejections"] = checked
+    if getattr(c, "spec", {}).get("rolling_pair"):
+        # An exhausted pilot never delegates an unused allowance to a new run.
+        return report, {}
     return report, remaining_validation(c, book, reserved, progress)
 
 
-def inspect_stop(c, root, folder, key):
+def rolling_plan(spec, package, published):
+    """Rebuild the selected cell from the packet and any published first handback."""
+    from build_v4_tranche import RECIPES
+    from v4_exclusions import check_selection, exclusions, validation
+    from v4_schedule import choose, history
+
+    index = int(published is not None)
+    cell = validation(spec)[index]
+    prior = list(spec["prior"])
+    if published is not None:
+        expected = {r["id"] for r in spec["preview"]["recordings"]}
+        handoff = published["collector"]["handoff"]
+        require(
+            published["tranche"] == spec["cycles"][0]["tranche"]
+            and published["collector"]["collector_release_commit"] == spec["commit"]
+            and published["storage"]["mode"] == spec["reclamation"]
+            and handoff["manifest_sha256"] == digest(encode(spec["preview"]))
+            and set(handoff["reserved_ids"]) == expected,
+            "different first pilot handback",
+        )
+        prior.append(published)
+    evidence = Path(prior[0]["collector"]["handoff"]["capture"]).parent.parent
+    sources, reserved = history(prior, evidence)
+    reserved.update(exclusions(spec["failures"], reserved))
+    slug = spec["cycles"][index]["tranche"]
+    manifest, _, pins = choose(
+        evidence / ("M1-RECURSIVE-" + slug.upper()),
+        sources,
+        {k: package / "inputs" / (k + ".json") for k in RECIPES},
+        spec["parks"],
+        spec["teachers"],
+        73,
+        cell=cell,
+    )
+    check_selection(manifest, cell, reserved)
+    require(
+        (index or manifest == spec["preview"])
+        and len(pins) == 3
+        and all(spec["indexes"][rid + ".json"] == pin for rid, pin in pins.items()),
+        "unrecognized rolling pilot allocation",
+    )
+    return manifest, pins, sorted(reserved)
+
+
+def rolling_shot(take):
+    """Require this recording's one guarded sample before its physical dispatch."""
+    folder = take / "cadence-prelude"
+    proof = read(folder / "rolling-shot.json")
+    rows = events(take / "events.jsonl")
+    entered = [r for r in rows if r["event"] == "game-reentry-foreground"]
+    played = [r for r in rows if r["event"] == "player-started"]
+    began, sent, replied, checked = (
+        proof[name + "_host_s"]
+        for name in ("guard_start", "request_start", "reply_end", "guard_end")
+    )
+    require(
+        len(entered) == len(played) == 1
+        and entered[0]["recording_uuid"] == proof["recording_uuid"]
+        == read(take / "recording.json")["uuid"]
+        and proof["screenshot"] == "rolling-shot.png"
+        and regular(folder / "rolling-shot.png").stat().st_size > 0
+        and proof["screenshot_sha256"] == sha(folder / "rolling-shot.png")
+        and entered[0]["host_s"] <= began <= sent <= replied <= checked
+        <= played[0]["host_s"]
+        and replied - sent <= 2 and checked - began < 3,
+        "unverified rolling screenshot or dispatch clock",
+    )
+
+
+def original_packet(spec, path):
+    """A setup-only replacement inherits the original launch window and stop."""
+    from v4_preflight import compatible
+    from v4_release import campaign
+
+    link = spec.get("previous_setup")
+    if link is None:
+        require(path is None, "unexpected prior packet")
+        return spec
+    require(path is not None, "provide the original scene-only packet")
+    old = campaign(path, link["key"])
+    compatible(old, spec)
+    require(
+        link["package"] == "v4-campaign-" + old["commit"][:10] + "-" + old["run"][:10],
+        "wrong original pilot packet",
+    )
+    return old
+
+
+def rolling_origin(c, start):
+    from v4_names import dated_name
+    from v4_preflight import audit_name, tree
+
+    link = c.spec.get("previous_setup")
+    if not link:
+        require("previous" not in start, "missing original setup packet")
+        return c.spec
+    path = c.rig.releases / link["package"]
+    require(path.parent == c.rig.releases, "invalid setup path")
+    old = original_packet(c.spec, path)
+    folder = c.directory.parent / audit_name(0)
+    saved = read(folder / "preserved.json")
+    proof = read(folder / "intent.json", saved["intent"])
+    before = read(folder / "started.json")
+    first = dated_name(old["cycles"][0]["tranche"])
+    opening = read(c.directory.parent / first / "start.json")
+    original = read(folder / "cycle/start.json")
+    require(
+        saved["physical_attempts"] == 0
+        and before["key"] == proof["key"] == link["key"]
+        and before["commit"] == old["commit"]
+        and proof["replacement"] == start["key"] == opening["key"]
+        and original["key"] == link["key"]
+        and proof["cycle_start"] == original["utc"] == opening["utc"]
+        and when(before["started"]) <= when(original["utc"])
+        <= when(proof["released_at"]) <= when(c.spec["prepared"])
+        and start == dict(
+            before, key=proof["replacement"], previous=link["key"], commit=c.spec["commit"]
+        )
+        and proof["deadline"] == start["deadline"]
+        and proof["manifest"] == digest(encode(old["preview"]))
+        and proof["files"] == tree(folder / "collector")
+        and proof["control"] == tree(folder / "cycle"),
+        "changed scene retry or original pilot clock",
+    )
+    return old
+
+
+def rolling_proof(c, root, folder, key, book, start, state, launch, published_pin):
+    """The scheduler and recorder must agree on the same exhausted pilot arm."""
+    from v4_cycle import sealed
+    from v4_eta import observation
+    from v4_names import dated_name
+
+    spec = c.spec
+    origin = rolling_origin(c, start)
+    began = when(start["started"])
+    deadline = when(start["deadline"])
+    opened = read(c.directory / "start.json")
+    published = None
+    observed = []
+    if c.index:
+        slug = spec["cycles"][0]["tranche"]
+        phase = folder / dated_name(slug)
+        require(published_pin, "publish the verified first arm before preservation")
+        published = read(phase / "verified.json", published_pin)
+        first = read(phase / "start.json")
+        proof = c.rig.evidence / ("IDM-DRIVE-TRANCHE-" + slug.upper())
+        require(
+            first["key"] == key and first["tranche"] == slug
+            and first["utc"] == published["started"]
+            and published["collector"] == read(phase / "collector-result.json")
+            and published["storage"] == read(proof / "storage-handback.json")
+            and began <= when(first["utc"]) < when(published["storage"]["released_at"])
+            <= when(opened["utc"]),
+            "missing or changed first pilot release",
+        )
+        sealed(published)
+        observed.append(observation(published))
+    manifest, pins, reserved = rolling_plan(spec, c.package, published)
+    require(
+        type(c.index) is int and c.index in (0, 1)
+        and type(state["completed"]) is int
+        and bool(c.index) == (published_pin is not None)
+        and state["observed"] == observed
+        and state["incident"] == "capture"
+        and start["commit"] == spec["commit"]
+        and opened["tranche"] == c.slug
+        and when(origin["prepared"]) <= began < when(origin["launch_before"])
+        and when(spec["prepared"]) <= when(launch["utc"])
+        and deadline == began + timedelta(hours=spec["hours"])
+        and began <= when(opened["utc"]) <= when(launch["utc"]) < deadline
+        and when(launch["utc"]).timestamp() < book["physical_deadline"]
+        <= deadline.timestamp() - 600
+        and book["rolling_pair"] is True
+        and book["release_tar_sha256"] == spec["archive_sha256"]
+        and book["prior_tranche"] == (published or spec["prior"][-1])["tranche"]
+        and book["reserved_ids"] == reserved and book["plans"] == pins
+        and book["manifest_sha256"] == digest(encode(manifest))
+        and read(root / "manifest.json") == manifest,
+        "different pilot, clock, booking or plans",
+    )
+    for rid in pins:
+        rolling_shot(root / "captures" / rid)
+    return {
+        "schema": "v4-rolling-failed-1",
+        "rolling_cycle": c.index,
+        "campaign_started": start["started"],
+        "started": opened["utc"] if c.index else start["started"],
+        "spent_plans": pins,
+        "mode": "reclaim",
+        **({"previous_verified": published_pin} if c.index else {}),
+    }
+
+
+def inspect_stop(c, root, folder, key, published_pin=None):
     from supervise_recursive_bulk import restore_verified
     from v4_device.withheld import disarmed, reference
     from v4_preflight import withheld_ids
@@ -419,10 +624,12 @@ def inspect_stop(c, root, folder, key):
     reserved = [row["id"] for row in manifest["recordings"]]
     prior = withheld_ids(c.spec)
     settled = st["stage"] == "settle"
+    pilot = c.spec.get("rolling_pair")
     require(
         start["key"] == key
         and start["run"] == c.spec["run"] == state["run"]
-        and state["completed"] == 0
+        and state["completed"] == (c.index if pilot else 0)
+        and (not pilot or settled)
         and state["status"] == "blocked"
         and state["tranche"] == c.slug
         and state["incident"] in ("capture", "scene", "stop")
@@ -459,7 +666,7 @@ def inspect_stop(c, root, folder, key):
         <= when(launch["utc"])
         <= when(done)
         <= when(state["utc"])
-        and manifest == c.spec["preview"]
+        and (pilot or manifest == c.spec["preview"])
         and len(reserved) == len(set(reserved)) == 3
         and all(RID.fullmatch(rid) for rid in reserved)
         and set(reserved) == set(book["plans"])
@@ -484,6 +691,10 @@ def inspect_stop(c, root, folder, key):
         )
     if settled:
         last, continuation = settled_block(c, root, book, local, ledger, reserved)
+        if pilot:
+            continuation = rolling_proof(
+                c, root, folder, key, book, start, state, launch, published_pin
+            )
     else:
         require(
             st["stage"] == "verify-stop"
@@ -521,7 +732,10 @@ def inspect_stop(c, root, folder, key):
         )
         last = rejected(cap / rid)
         continuation = rejected_validation(c, book, reserved)
-    times = timing(folder, root, start["started"], state["utc"])
+    times = timing(
+        folder, root, continuation.get("started", start["started"]), state["utc"],
+        **({"cycle": c} if pilot else {}),
+    )
     wrappers = 1 + (len(last["guards"]) if settled else len(prior))
     require(len(times["attempts"]) == wrappers, "missing attempt timing")
     receipt = {
@@ -586,20 +800,37 @@ def settle_monitor(watch, folder, cycle, audit, apply):
     return state["delivered"]
 
 
-def preserve(rig, package, key, watch, backed, apply):
+def preserve(rig, package, key, watch, backed, apply, *, published_pin=None):
     from v4_cycle import Cycle, quiet
     from v4_preflight import move_once, tree
     from v4_release import campaign
 
     spec = campaign(package, key)
     folder = rig.evidence / ("V4-RUN-" + spec["run"])
-    tag = spec["cycles"][0]["tranche"].split("-")[0]
-    c = Cycle(rig, package, spec, 0, folder / tag)
+    index = int(published_pin is not None)
+    require(not index or spec.get("rolling_pair") is True, "unexpected prior handback")
+    tag = spec["cycles"][index]["tranche"].split("-")[0]
+    c = Cycle(rig, package, spec, index, folder / tag)
     audit = folder / "failed-cycle"
     source = audit / "collector" if (audit / "collector").exists() else c.root
     receipt_path = folder / "failed.json"
     if receipt_path.exists():
         receipt = read(receipt_path)
+        if spec.get("rolling_pair"):
+            saved = read(audit / "intent.json", receipt["intent"])
+            monitor = read(audit / "watch-closed.json")
+            require(
+                receipt == dict(saved["receipt"], intent=receipt["intent"],
+                                delivered=monitor["delivered"])
+                and saved["backup"] == backed and monitor["run"] == spec["run"]
+                and monitor["next"] is None and monitor["cycle"] == tag
+                and receipt["rolling_cycle"] == index
+                and receipt.get("previous_verified") == published_pin,
+                "different pilot disposition",
+            )
+            if index:
+                prior = spec["cycles"][0]["tranche"].split("-")[0]
+                read(folder / prior / "verified.json", published_pin)
         require(
             receipt["run"] == spec["run"]
             and receipt["key"] == key
@@ -624,7 +855,8 @@ def preserve(rig, package, key, watch, backed, apply):
             )
         )
         and not any(
-            (folder / x["tranche"].split("-")[0]).exists() for x in spec["cycles"][1:]
+            os.path.lexists(folder / x["tranche"].split("-")[0])
+            for x in spec["cycles"][index + 1:]
         ),
         "campaign advanced",
     )
@@ -644,7 +876,7 @@ def preserve(rig, package, key, watch, backed, apply):
             "attachment-transition.lock",
         ):
             locks.enter_context(locked(source / "captures" / name, existing=True))
-        proof, detail = inspect_stop(c, source, folder, key)
+        proof, detail = inspect_stop(c, source, folder, key, published_pin)
         require(
             digest(encode(tree(source))) == backed[c.root.name],
             "backup differs from collector",
@@ -667,6 +899,8 @@ def preserve(rig, package, key, watch, backed, apply):
         if not apply:
             settle_monitor(watch, folder, tag, audit, False)
             return proof, detail
+        if spec.get("rolling_pair") and not (audit / "intent.json").exists():
+            settle_monitor(watch, folder, tag, audit, False)
         rig.idle(holds)
         write(folder / "STOP", backed)
         audit.mkdir(mode=0o700, exist_ok=True)
@@ -703,14 +937,41 @@ def remote(launch):
             watch,
             launch["backup"],
             launch["apply"],
+            published_pin=launch.get("published_pin"),
         )
     print(json.dumps({"receipt": result, "timing": detail}))
 
 
-def check_receipt(receipt, spec, key):
+def check_receipt(receipt, spec, key, *, package=None, published=None, original=None):
     """Match a rig receipt to the packet, including the approval it consumed."""
+    if spec.get("rolling_pair"):
+        from v4_exclusions import rolling_stop
+
+        manifest, pins, _ = rolling_plan(spec, package, published)
+        origin = original_packet(spec, original)
+        index = int(published is not None)
+        began = when(receipt["campaign_started"])
+        require(
+            rolling_stop(receipt)
+            and receipt["run"] == spec["run"] and receipt["key"] == key
+            and receipt["tranche"] == spec["cycles"][index]["tranche"]
+            and receipt["rolling_cycle"] == index
+            and receipt["reserved_ids"] == [x["id"] for x in manifest["recordings"]]
+            and receipt["spent_plans"] == pins
+            and receipt["manifest_sha256"] == digest(encode(manifest))
+            and when(origin["prepared"]) <= began < when(origin["launch_before"])
+            and when(receipt["deadline"]) == began + timedelta(hours=spec["hours"])
+            and (not index or (
+                receipt["previous_verified"] == digest(encode(published))
+                and began <= when(published["started"])
+                < when(published["storage"]["released_at"]) <= when(receipt["started"])
+            )),
+            "wrong rolling stop receipt",
+        )
+        return
     require(
-        receipt["run"] == spec["run"]
+        receipt["schema"] == "v4-failed-1"
+        and receipt["run"] == spec["run"]
         and receipt["key"] == key
         and receipt["tranche"] == spec["cycles"][0]["tranche"]
         and receipt["clips"] == 0
@@ -724,6 +985,26 @@ def check_receipt(receipt, spec, key):
     )
 
 
+def published_first(pool, spec, tag):
+    """The first handback must already be verified and published before a second stop."""
+    from v4_exclusions import from_pool
+    from v4_names import dated_name
+    from v4_prepare import previous
+
+    names = [dated_name(c["tranche"]) for c in spec["cycles"]]
+    require(tag in names, "unknown stopped pilot arm")
+    prior = previous(pool, tag)
+    require(
+        prior[:len(spec["prior"])] == spec["prior"]
+        and len(prior) == len(spec["prior"]) + names.index(tag)
+        and not any((pool / (tag + "-" + name + ".json")).exists()
+                    for name in ("started", "result", "storage-handback"))
+        and [f for f in from_pool(pool) if f["run"] != spec["run"]] == spec["failures"],
+        "publish the verified first arm and retain the original exclusion ledger",
+    )
+    return prior[-1] if tag != names[0] else None
+
+
 def main():
     from v4_exclusions import exclusions
     from v4_launch import transport
@@ -735,11 +1016,22 @@ def main():
     parser.add_argument("--key", required=True)
     parser.add_argument("--watch-directory", required=True)
     parser.add_argument("--ssh-host")
+    parser.add_argument("--stopped-tranche", help="Second rolling arm only, e.g. round4j")
+    parser.add_argument("--original-packet", type=Path, help="Original pilot before a scene-only retry")
     parser.add_argument("--apply-reviewed", action="store_true")
     args = parser.parse_args()
     spec = campaign(args.packet, args.key)
     run = spec["run"]
     slug = spec["cycles"][0]["tranche"]
+    published = None
+    if spec.get("rolling_pair"):
+        original_packet(spec, args.original_packet)
+        tag = args.stopped_tranche or slug.split("-")[0]
+        published = published_first(args.pool, spec, tag)
+        rolling_plan(spec, args.packet, published)
+        slug = spec["cycles"][int(published is not None)]["tranche"]
+    else:
+        require(args.stopped_tranche is args.original_packet is None, "not a rolling pilot")
     name = "M1-RECURSIVE-" + slug.upper()
     saved = backup(args.backup, name, "V4-RUN-" + run)
     require(
@@ -753,6 +1045,7 @@ def main():
         "watch": args.watch_directory,
         "backup": saved,
         "apply": args.apply_reviewed,
+        "published_pin": digest(encode(published)) if published else None,
     }
     path = Path(__file__).resolve()
     code = subprocess.check_output(
@@ -780,7 +1073,8 @@ def main():
     require(out.stdout.strip(), "no preservation receipt, check the remote error")
     response = json.loads(out.stdout)
     receipt = response["receipt"]
-    check_receipt(receipt, spec, args.key)
+    check_receipt(receipt, spec, args.key, package=args.packet, published=published,
+                  original=args.original_packet)
     if args.apply_reviewed:
         unsigned = {
             k: v for k, v in receipt.items() if k not in ("intent", "delivered")
@@ -793,7 +1087,10 @@ def main():
         exclusions([*spec.get("failures", []), receipt], set())
         write(args.backup.parent / "failed.json", receipt)
         write(args.backup.parent / "timing.json", response["timing"])
-        write(args.pool / ("withheld-" + run + ".json"), receipt)
+        with locked(args.pool / "v4-receive.lock"):
+            if spec.get("rolling_pair"):
+                require(published_first(args.pool, spec, tag) == published, "pool changed")
+            write(args.pool / ("withheld-" + run + ".json"), receipt)
     print(
         json.dumps(
             {
@@ -809,6 +1106,7 @@ def main():
 
 if __name__ == "__main__":
     os.umask(0o077)
+    os.environ["TRUESKATE_PARK_PROFILE"] = "round4"
     if sys.flags.isolated and sys.argv[0] == "-":
         remote(launch)
     else:
