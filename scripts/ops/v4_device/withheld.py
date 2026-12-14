@@ -54,6 +54,7 @@ def evidence(folder, row, selector):
             "delete_phone_recordings.py.log",
             "events.jsonl",
             "anchors-before",
+            "anchors-before-plan.json",
             "retry-recovery",
         }
         and not names(folder / "retry-recovery")
@@ -89,6 +90,7 @@ def evidence(folder, row, selector):
             "complete",
             "session-ended",
         ]
+        and read(anchor / "plan.json") == read(folder / "anchors-before-plan.json")
         and read(anchor / "player.json")["status"] == "passed"
         and read(anchor / "anchor-check.json")["observations"],
         "incomplete opening calibration",

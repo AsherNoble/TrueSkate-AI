@@ -125,6 +125,8 @@ def interruption(rig, monkeypatch):
         "plan.json",
     ):
         put(anchors, name)
+    rt.replace(anchors / "plan.json", dict(anchor="before"))
+    put(row, "anchors-before-plan.json", dict(anchor="before"))
     put(anchors, "anchor-check.json", dict(observations=[1]))
     put(anchors, "player.json", dict(status="passed"))
     put(
@@ -301,3 +303,10 @@ def test_live_recheck_and_permanent_debit(interruption, monkeypatch, bad):
     assert not consecutive_fault_cap(current.capture, rows, state)
     state["capture_failures"].update(b={}, c={})
     assert consecutive_fault_cap(current.capture, rows, state)
+
+
+def test_different_anchor_plan_is_not_a_recoverable_stop(interruption):
+    runner, cycle = interruption
+    rt.replace(cycle.capture / RID / "anchors-before-plan.json", dict(anchor="other"))
+    with pytest.raises(rt.Blocked, match="calibration"):
+        setup.reconcile_setup(runner, apply=False)
