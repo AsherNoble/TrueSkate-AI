@@ -187,7 +187,9 @@ def pipeline(rig, recording, batch, monkeypatch):
     result, gate, *_ = batch
     prior = {
         "tranche": "round4a-20261214",
-        "collector": result,
+        "collector": dict(
+            result, collector_released_at=(now - timedelta(hours=2)).isoformat()
+        ),
         "started": (now - timedelta(hours=3)).isoformat(),
         "storage": dict(
             gate,
@@ -208,6 +210,7 @@ def pipeline(rig, recording, batch, monkeypatch):
         "run": run,
         "commit": commit,
         "prior": [prior],
+        "fixed_storage": True,
         "cycles": [{"tranche": "round4" + t + "-20261214", "limit": 1} for t in "bc"],
         "hours": 12,
         "prepared": now.isoformat(),
@@ -252,19 +255,21 @@ def pipeline(rig, recording, batch, monkeypatch):
                 for mod in (v4_storage, v4_storage.verifier, v4_reclaim):
                     monkeypatch.setattr(mod, "RELEASE", c.verifier)
                 digest = rt.sha(c.control / "storage-plan.json")
-                storage = v4_storage.Storage(rig, c.control, digest)
-                if action == "copy":
-                    try:
-                        storage.run_copy()
-                    except rt.Blocked as exc:
-                        if (
-                            not faults.get("retry")
-                            or str(exc) != "incomplete recording upload"
-                        ):
-                            raise
-                        return 1
-                else:
-                    v4_reclaim.finish(storage, digest, "reclaim")
+                # Both installed storage CLIs hold this lock until worker exit.
+                with rt.locked(c.control / ".storage.lock"):
+                    storage = v4_storage.Storage(rig, c.control, digest)
+                    if action == "copy":
+                        try:
+                            storage.run_copy()
+                        except rt.Blocked as exc:
+                            if (
+                                not faults.get("retry")
+                                or str(exc) != "incomplete recording upload"
+                            ):
+                                raise
+                            return 1
+                    else:
+                        v4_reclaim.finish(storage, digest, "reclaim")
             if faults.get("cut") == (c.name, action):
                 faults.pop("cut")
                 raise RuntimeError("power interruption")
@@ -354,6 +359,12 @@ def test_verified_cycles_survive_delivery_failure_and_interruption(pipeline, cut
         assert len(timing["failed_storage_attempts"]) == int(i == 0)
         mirrors.append(output)
     report = v4_receive.campaign_performance(runner.spec, mirrors)
+    # A one-clip cap scales capture by 1/73 and keeps the full storage hour.
+    per_cycle = 3600 + 3600 / 73
+    assert report["launch"]["archive"]["seconds"] == [round(2 * per_cycle, 2)] * 3
+    assert report["cycles"][0]["score"]["closure"]["seconds"] == [
+        round(per_cycle, 2)
+    ] * 3
     assert (
         report["verified"] == 2
         and report["before_deadline"]
@@ -379,3 +390,143 @@ def test_verified_cycles_survive_delivery_failure_and_interruption(pipeline, cut
     assert len(
         [event for event, *_ in runner.watch.events if event == "blocked"]
     ) == len(cuts)
+
+
+@pytest.mark.parametrize("action", ["capture", "copy", "verify"])
+def test_done_before_marker_rename_recovers_the_original_release(
+    pipeline, monkeypatch, action
+):
+    create, store, counts, _, ids = pipeline
+    runner = create()
+    rig = runner.rig
+    target = runner.make_cycle(1)
+    rename = Path.rename
+    stopped = []
+
+    def interrupt(path, destination):
+        if path != rig.marker:
+            return rename(path, destination)
+        location = destination.parent
+        selected = (
+            location == target.desk
+            if action == "capture"
+            else (
+                location.parent == target.proof
+                and location.name.startswith(action + "-")
+            )
+        )
+        if selected:
+            assert destination.name == "released-marker"
+            booking = rt.read(rig.board)["requests"][-1]
+            assert booking["status"] == "done"
+            lease = rt.read(location / "rig-lease.json")
+            assert booking["v4_token"] == lease["v4_token"]
+            stopped.append((location, booking))
+            raise RuntimeError("lost power before marker rename")
+        return rename(path, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", interrupt)
+        with pytest.raises(RuntimeError, match="before marker rename"):
+            runner.run()
+    ((location, done),) = stopped
+    owner = location / "owner"
+    assert owner.samefile(rig.marker) and not (location / "released-marker").exists()
+    before = store.files.copy()
+    if action != "capture":
+        assert not (target.directory / (action + "-1.exit")).exists()
+
+    resumed = create()
+    assert resumed.run(resume=True)["verified"] == 2
+    assert resumed.status()["completed"] == 2 and not rig.marker.exists()
+    assert owner.samefile(location / "released-marker")
+    assert [
+        row for row in rt.read(rig.board)["requests"]
+        if row.get("v4_token") == done["v4_token"]
+    ] == [done]
+    assert rt.released(rig, location, done["who"], done["v4_token"]) == done["done_at"]
+    assert counts["round4b", "capture"] == counts["round4c", "capture"] == 1
+    assert counts["round4c", "copy"] == 1 + int(action == "copy")
+    assert counts["round4c", "verify"] == 1 + int(action == "verify")
+    if action == "capture":
+        collector = resumed.records[-1]["collector"]
+        assert collector["collector_released_at"] == done["done_at"]
+    else:
+        assert store.files == before
+    for i, rid in enumerate(ids):
+        cycle = resumed.make_cycle(i)
+        assert not (cycle.capture / rid / "native.mp4").exists()
+        evictions = cycle.proof / "queue/evictions.jsonl"
+        assert len(evictions.read_bytes().splitlines()) == 1
+
+
+@pytest.mark.parametrize("action", ["copy", "verify"])
+def test_running_storage_booking_requires_review(pipeline, monkeypatch, action):
+    create, _, counts, *_ = pipeline
+    runner = create()
+    rig = runner.rig
+    target = runner.make_cycle(0)
+    write = rt.write
+
+    def interrupt(path, data, **options):
+        if path == rig.board:
+            row = data["requests"][-1]
+            if row["status"] == "done" and row["need"] == "Closed V4 " + action:
+                raise RuntimeError("lost power before board release")
+        return write(path, data, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rt, "write", interrupt)
+        with pytest.raises(RuntimeError, match="before board release"):
+            runner.run()
+    booking = rt.read(rig.board)["requests"][-1]
+    assert booking["status"] == "running"
+    (location,) = [
+        p.parent
+        for p in target.proof.glob(action + "-*/rig-lease.json")
+        if rt.read(p) == booking
+    ]
+    assert rig.marker.samefile(location / "owner")
+    calls, reports = counts.copy(), runner.watch.events.copy()
+    with pytest.raises(rt.Blocked):
+        create().run(resume=True)
+    assert rt.read(rig.board)["requests"][-1] == booking
+    assert rig.marker.samefile(location / "owner")
+    assert counts == calls and runner.watch.events == reports
+
+
+@pytest.mark.parametrize("action", ["copy", "verify"])
+def test_missing_exit_cannot_override_a_permanent_storage_failure(
+    pipeline, monkeypatch, action
+):
+    create, store, counts, _, ids = pipeline
+    runner = create()
+    target = runner.make_cycle(0)
+    listing = store.list
+
+    def rejected():
+        raise RuntimeError("immutable remote conflict")
+
+    def incomplete(*args, **kwargs):
+        if (target.proof / "storage-result.json").is_file():
+            return []
+        return listing(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        if action == "copy":
+            patch.setattr(store, "after_copy", rejected)
+        else:
+            patch.setattr(store, "list", incomplete)
+        failure = "incomplete recording upload" if action == "copy" else "Drive listing"
+        with pytest.raises(rt.Blocked, match=failure):
+            runner.run()
+    status = rt.read(target.proof / "storage-status.json")
+    assert status["phase"] == "failed" and status["retryable"] is False
+    assert status["action"] == action and not runner.rig.marker.exists()
+    assert not (target.directory / (action + "-1.exit")).exists()
+    calls, reports = counts.copy(), runner.watch.events.copy()
+    with pytest.raises(rt.Blocked, match="unresolved Drive failure"):
+        create().run(resume=True)
+    assert counts == calls and runner.watch.events == reports
+    assert not (target.directory / (action + "-2.json")).exists()
+    assert (target.capture / ids[0] / "native.mp4").is_file()
