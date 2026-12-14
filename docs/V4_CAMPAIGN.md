@@ -156,6 +156,16 @@ For an authorized maintenance check, run `v4_foreground_check.py` from a dedicat
 
 The sample checks the same app every half second after a reply. It ends after 250 reads, three minutes, a two-second read failure, a foreground change or a hold, whichever comes first. Confirm `receipt.json` and the matching released marker under `V4-FOREGROUND-<ticket>`. After a lost reply inspect evidence and the board first. A check of the runner alone is weaker evidence than a check during play. Neither clears a stop or authorizes another capture.
 
+For a short control measurement, `--compare-health` alternates the normal foreground read with a static reply in the order app, static, static, app. Only the app reply identifies the foreground. A clean three-minute stop can have `complete=false` if fewer than 250 requests fit. Inspect the stop reason, counts and app match together.
+
+### Temporary XR2 testing app comparison
+
+This separate operation needs specific approval for an app replacement. It never starts a recording, sends a gesture, activates the game or changes the service pointer. Use a private versioned release and the original service record. Run `v4_identity_trial.prepare` under the controller with an empty new ticket, the exact unsigned library and an absolute deadline. Only signing uses the logged-in desktop. Independently read back both signatures, profile coverage, original app and stage receipt under the campaign lock. Pin its digest on the laptop.
+
+Launch `trial` once on the rig with that digest, the same ticket and deadline, and the full release revision. A one-hour exclusive booking covers the original check, temporary install, idle comparison and restoration. The comparison itself ends at the first error, three minutes or 250 total reads. Each step verifies the paired phone and test profile. A running service or ambiguous connection prevents replacement. The short empty sessions identify each build and close before the timed requests. The original runner comes directly from the verified signed service folder. The timing helper stays installed throughout.
+
+After a lost connection, inspect `V4-IDENTITY-<ticket>` and the board. Do not repeat a launch. A `restore-required.json` records the intent before the swap. Require `original-verified.json`, the original live revision, matching release marker and board and the unchanged service proof before declaring success. If the worker died with a pending restoration, `recover` can only use its existing unexpired booking. It checks the installed version without another install if an attempt to restore is already logged. An unverified restore keeps the booking for human intervention. A successful comparison never clears a collection stop.
+
 ## Signing and service checks
 
 Keep a healthy WDA service running. If readiness has expired, use the existing operator account in the signed-in Xcode session on the rig. Keep the same team, XR2 and app identities. The runner, its nested test and the timing helper all need coverage through the deadline. In the rig's desktop session, use the installed release path as `RIG_PACKET`, its packet digest as `KEY` and a fresh `V4-XR2-<date>-<attempt>` evidence folder name as `SERVICES`.
