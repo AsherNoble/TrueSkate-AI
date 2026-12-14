@@ -25,6 +25,7 @@ REVIEWED_BOARD = (
     "727fa0df9e95669d0225927200b555052820e6d31ffaf99bce5651e1c19d8b52",
 )
 FLOOR = 50 * 2**30
+STORAGE_RESERVE = 8 * 2**30
 
 
 class Blocked(RuntimeError):

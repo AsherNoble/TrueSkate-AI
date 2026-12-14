@@ -7,7 +7,7 @@ The operator approves the park pool, recording profile, cycle limits, time budge
 - Develop and test in a laptop worktree. Commit the tested code. Keep private packets, credentials and evidence outside Git.
 - Check the rig board, root recording tunnel, existing holds, power, Wi-Fi, XR2 and Pico connection. The operator must resolve any system prompt. Keep an existing healthy WDA service running.
 - Keep the reviewed ten-park selector, qualified display cadence, eligible V2/V3 and random plans and every preceding storage release. Never reuse a reserved recording ID. Use the approved 155-second profile with a three-minute recording limit, one recording per tunnel and two decode threads. Other profiles retain their own limits.
-- Check free disk against the 50 GiB floor **plus** scratch, bundle and rejected recordings. Preflight requires at least 63 GiB free, and the collector checks available space again before each tunnel. Check the existing Drive authorization. `retain` skips reclamation. `reclaim` permits only previously approved inactive original files after proof. Both modes require archive verification.
+- Check free disk against the 50 GiB floor **plus** scratch, bundle and rejected recordings. Preflight requires at least 63 GiB free. Before each tunnel the collector reserves the same 50 GiB floor, 8 GiB for the subsequent storage copy, 2 GiB for scratch and 3 GiB per new take. Pending exports and unbuilt compact files cost extra. A storage release cannot fund its own initial copy. Check the existing Drive authorization. `retain` skips reclamation. `reclaim` permits only previously approved inactive original files after proof. Both modes require archive verification.
 
 ## Prepare and check on the laptop
 

@@ -34,6 +34,7 @@ from v4_names import dated_name
 from v4_release import check_files
 from v4_runtime import (
     REVIEWED_BOARD,
+    STORAGE_RESERVE,
     Blocked,
     Lease,
     Rig,
@@ -586,7 +587,7 @@ class Storage:
             )
             pending = queue.progress(self.work, ticket)["pending"]
             if pending:
-                self.rig.free(8 * 2**30)
+                self.rig.free(STORAGE_RESERVE)
                 self.event("recordings", pending=len(pending))
                 state = queue.drain(
                     self.work,
@@ -658,7 +659,7 @@ class Storage:
     def run_copy(self):
         path = self.proof / "storage-result.json"
         if not os.path.lexists(path):
-            self.rig.free(8 * 2**30)
+            self.rig.free(STORAGE_RESERVE)
             write(path, self.execute(self.copy, 75, width=2))
         receipt = read(path)
         require(
@@ -706,7 +707,7 @@ def main():
                 "Eligible for storage",
                 stage.slug,
                 len(stage.closed["admitted"]),
-                stage.rig.free(8 * 2**30),
+                stage.rig.free(STORAGE_RESERVE),
             )
 
 

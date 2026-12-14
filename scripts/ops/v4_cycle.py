@@ -74,10 +74,15 @@ def quiet(root):
         raise RuntimeError("GUI still running or pid reused")
 
 
-def stop_reason(capture, status, book):
+def stop_reason(capture, status, book, *, error=None):
     """Report only fixed labels. Keep raw XR2 errors in the private evidence."""
     if status.get("operator_hold"):
         return "operator hold on the collector"
+    if (
+        status.get("stage") == "bind"
+        and error == "RuntimeError('insufficient room for a complete take')"
+    ):
+        return "insufficient room for a complete take"
     if status.get("stage") == "verify-stop":
         from v4_device.withheld import ERROR, activation_error
         from v4_predispatch import RID
@@ -545,7 +550,9 @@ class Cycle:
             stopped = candidate(self, local)
             if stopped:
                 raise ForegroundStop(stopped)
-            raise RuntimeError(stop_reason(self.capture, status, book))
+            raise RuntimeError(
+                stop_reason(self.capture, status, book, error=local.get("error"))
+            )
         result = dict(
             local, collector_evidence=str(self.desk), collector_released_at=done
         )

@@ -51,19 +51,42 @@ def test_recipe_identity_and_source_exclusion():
     assert list(sub["gesture_files"])==["b"]
 
 
+def test_first_take_leaves_enough_for_storage_before_reclamation(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import v4_capture_space as disk
+    from v4_runtime import Blocked, Rig, STORAGE_RESERVE
+
+    ledger = tmp_path / "campaign.json"
+    ledger.write_text(json.dumps(dict(recordings={}, pending_exports=[])))
+    before = ledger.read_bytes()
+    usage = SimpleNamespace(free=63 * disk.GIB - 1)
+    monkeypatch.setattr(disk.shutil, "disk_usage", lambda _: usage)
+    assert disk.batch_room(tmp_path) == 0
+    assert ledger.read_bytes() == before
+    usage.free += 1
+    assert disk.batch_room(tmp_path) == 1
+    usage.free -= disk.TAKE + disk.SCRATCH
+    rig = Rig(tmp_path)
+    assert rig.free(STORAGE_RESERVE) == 58 * disk.GIB
+    usage.free -= 1
+    with pytest.raises(Blocked, match="scratch"):
+        rig.free(STORAGE_RESERVE)
+
+
 @pytest.mark.parametrize("extra,room", [(-1,0), (0,1), (3*1024**3-1,1), (3*1024**3,2), (20*1024**3,2)])
-def test_space_keeps_floor_scratch_pending_and_new_takes(tmp_path, monkeypatch, extra, room):
+def test_space_keeps_storage_scratch_pending_and_new_takes(tmp_path, monkeypatch, extra, room):
     from types import SimpleNamespace
     import v4_capture_space as disk
     # No trustworthy PTS or frame count exists for the pending export.
     ledger = dict(recordings={"held":"withheld", "open":"pending"}, pending_exports=[{"id":"open"}])
     (tmp_path / "campaign.json").write_text(json.dumps(ledger))
-    free = (50+2+3+3) * 1024**3 + extra
+    free = (50+8+2+3+3) * 1024**3 + extra
     monkeypatch.setattr(disk.shutil, "disk_usage", lambda *_: SimpleNamespace(free=free))
     assert disk.batch_room(tmp_path) == room
 
 
-def test_admitted_space_uses_real_recut_and_rechecks_changed_bytes(tmp_path):
+def test_admitted_space_uses_real_recut_and_rechecks_changed_bytes(tmp_path, monkeypatch):
+    from types import SimpleNamespace
     import numpy as np
     import v4_capture_space as disk
     from trueskate_ai.idm.timed_contacts import SCHEMA
@@ -94,7 +117,11 @@ def test_admitted_space_uses_real_recut_and_rechecks_changed_bytes(tmp_path):
     (folder/"admitted-bundle"/"bundle.json").write_text(json.dumps(dict(recordings=[row])))
     expected = len(unique)*(128*288*3+8) + len(data) + 16*1024**2
     assert disk.reservation(tmp_path) == expected
-    assert disk.reservation(tmp_path) == expected
+    usage = SimpleNamespace(free=63 * disk.GIB + expected - 1)
+    monkeypatch.setattr(disk.shutil, "disk_usage", lambda _: usage)
+    assert disk.batch_room(tmp_path) == 0
+    usage.free += 1
+    assert disk.batch_room(tmp_path) == 1
     (folder/"labels.json").write_bytes(data+b" ")
     with pytest.raises(ValueError,match="disagrees with admission"):
         disk.reservation(tmp_path)

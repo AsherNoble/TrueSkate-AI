@@ -148,6 +148,49 @@ def test_no_repeated_dispatch_and_no_foreign_release(cycle):
     assert cycle.release_collector(token) == done
 
 
+@pytest.mark.parametrize(
+    "stage,error,code",
+    [
+        ("bind", "RuntimeError('insufficient room for a complete take')", "disk"),
+        ("preflight", "RuntimeError('insufficient room for a complete take')", "capture"),
+        ("bind", "RuntimeError('insufficient room for a complete take: private')", "capture"),
+    ],
+)
+def test_only_exact_bind_space_refusal_reports_disk(cycle, monkeypatch, stage, error, code):
+    import time
+    from v4_runner import report_failure
+
+    monkeypatch.setattr(vc, "quiet", lambda root: None)
+    lease, _ = cycle.acquire(
+        {"owner": cycle.owner, "release_commit": cycle.spec["commit"]},
+        time.time() + 3600,
+    )
+    token = lease.row["v4_token"]
+    status = {"status": "blocked", "stage": stage}
+    rt.write(cycle.desk / "gui-started.json", {"token": token})
+    rt.write(cycle.desk / "status.json", status)
+    rt.write(
+        cycle.desk / "result.json",
+        dict(
+            token=token,
+            safe_to_release=True,
+            status=status,
+            error=error,
+            handoff=None,
+            collector_release_commit=cycle.spec["commit"],
+        ),
+    )
+    (cycle.capture / "PAUSE").touch()
+    with pytest.raises(RuntimeError) as stopped:
+        cycle.collector_result()
+    assert report_failure("capture", str(stopped.value)) == code
+    assert "private" not in str(stopped.value)
+    assert not cycle.rig.marker.exists()
+    assert not (cycle.directory / "collector-result.json").exists()
+    with pytest.raises(rt.Blocked, match="never re-dispatch"):
+        cycle.stage([])
+
+
 def test_restore_or_missing_stopped_worker_cannot_release(cycle, monkeypatch):
     import time
 
