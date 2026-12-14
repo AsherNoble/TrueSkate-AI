@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -114,6 +115,38 @@ print(json.dumps(dict(detached=p.pid,run=spec["run"],log=log.name,package=name))
 """
 
 
+def acknowledge(action, run, output):
+    """The Tailscale SSH client can exit zero after a remote exception."""
+    rows = output.splitlines()
+    require(rows, "rig returned no receipt, check status before doing anything again")
+    reply = json.loads(rows[-1])
+    require(isinstance(reply, dict), "unknown rig response")
+    if action in ("run", "resume"):
+        require(
+            reply.get("run") == run
+            and type(reply.get("detached")) is int
+            and reply["detached"] > 1,
+            "no detached controller receipt, check status",
+        )
+    elif action in ("install", "check"):
+        require(type(reply.get("ready")) is bool, "incomplete rig check")
+    elif action == "status":
+        require(
+            reply.get("run") == run
+            and reply.get("status") in ("running", "blocked", "finished"),
+            "wrong campaign status",
+        )
+    else:
+        require(
+            reply.get("ready") is True
+            and reply.get("idle") is True
+            and reply.get("game") is True
+            and reply.get("replies", 0) >= 5,
+            "no service verification",
+        )
+    return reply
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packet", type=Path, required=True)
@@ -182,9 +215,15 @@ def main():
             "training-server@" + args.ssh_host,
         ]
     result = subprocess.run(
-        [*transport, remote], input=payload, timeout=900 if service else 210
+        [*transport, remote],
+        input=payload,
+        timeout=900 if service else 210,
+        stdout=subprocess.PIPE,
     )
-    raise SystemExit(result.returncode)
+    if result.returncode:
+        raise SystemExit(result.returncode)
+    reply = acknowledge(args.action, spec["run"], result.stdout)
+    print(json.dumps(reply), flush=True)
 
 
 if __name__ == "__main__":

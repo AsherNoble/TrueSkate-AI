@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import v4_runtime as rt
-from v4_launch import BOOT, packet
+from v4_launch import BOOT, packet, acknowledge
 
 
 def fixture(root):
@@ -70,6 +70,28 @@ def test_bootstrap_transfers_pinned_files_and_refuses_overwrite(tmp_path):
     (base / "campaign/release/scripts/ops/unknown.py").touch()
     assert invoke("run", b"").returncode != 0
     assert not list((base / "campaign").glob("runner-*.log"))
+
+
+def test_zero_ssh_exit_is_not_a_receipt():
+    for action in (
+        "check",
+        "install",
+        "status",
+        "resume",
+        "run",
+        "verify-services",
+        "install-services",
+    ):
+        for output in (b"", b"{}", b'{"run":"other","detached":12}'):
+            with pytest.raises(rt.Blocked):
+                acknowledge(action, "current", output)
+    assert acknowledge("check", "current", b'{"ready":false}') == dict(ready=False)
+    assert (
+        acknowledge(
+            "resume", "current", b'{"ready":true}\n{"detached":12,"run":"current"}'
+        )["detached"]
+        == 12
+    )
 
 
 def test_integrity_checked_again_at_transfer(tmp_path):
