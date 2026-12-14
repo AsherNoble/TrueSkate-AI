@@ -294,10 +294,29 @@ class Lease:
         rows = [
             r for r in state["requests"] if r.get("v4_token") == self.row["v4_token"]
         ]
-        require(rows == [self.row], "cannot release another booking")
-        rows[0].update(status="done", done_at=utc(), done_note=note)
-        self._identity()
-        write(self.rig.board, state, previous=previous)
+        require(
+            len(rows) == 1
+            and self.row["status"] == "running"
+            and self.row["exclusive"] is True,
+            "cannot release another booking",
+        )
+        row = rows[0]
+        if encode(row) == encode(self.row):
+            row.update(status="done", done_at=utc(), done_note=note)
+            self._identity()
+            write(self.rig.board, state, previous=previous)
+        else:
+            # A crash can leave our completed row but the original marker.
+            # Replay only the rename, preserving the first completion time.
+            expected = dict(
+                self.row, status="done", done_at=row.get("done_at"), done_note=note
+            )
+            require(encode(row) == encode(expected), "cannot release another booking")
+            _release_time(row)
+            check_board(state)
+            self.rig.holds(self.holds)
+            require(sha(regular(self.rig.board)) == previous, "changed rig board")
+            sync_dir(self.rig.board.parent)
         self._identity()
         self.rig.marker.rename(self.released)
         sync_dir(self.rig.marker.parent)
@@ -323,11 +342,17 @@ def released(rig, directory, owner, token):
         and rows[0]["status"] == "done",
         "release row missing",
     )
-    row = rows[0]
-    require(
-        datetime.fromisoformat(row["earliest"])
-        <= datetime.fromisoformat(row["done_at"])
-        <= datetime.now(UTC),
-        "invalid release time",
-    )
+    return _release_time(rows[0])
+
+
+def _release_time(row):
+    try:
+        valid = (
+            datetime.fromisoformat(row["earliest"])
+            <= datetime.fromisoformat(row["done_at"])
+            <= datetime.now(UTC)
+        )
+    except (KeyError, TypeError, ValueError):
+        valid = False
+    require(valid, "invalid release time")
     return row["done_at"]

@@ -1,10 +1,12 @@
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import v4_runtime as rt
+from v4_cycle import Cycle
 
 
 @pytest.fixture()
@@ -66,6 +68,80 @@ def test_hold_expiry_and_marker_swap(rig):
     with pytest.raises(rt.Blocked):
         lease.release("must not remove")
     assert rig.marker.exists()
+
+
+@pytest.fixture()
+def interrupted_release(rig, monkeypatch):
+    lease = rt.Lease(rig, rig.evidence)
+    token = lease.acquire("collector", "record", 20)["v4_token"]
+    cycle = SimpleNamespace(rig=rig, desk=rig.evidence, owner="collector", holds=())
+
+    def crash(source, target):
+        assert source == rig.marker and target == lease.released
+        raise SystemExit("before rename")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", crash)
+        with pytest.raises(SystemExit, match="before rename"):
+            Cycle.release_collector(cycle, token)
+    assert rt.read(rig.board)["requests"][-1]["status"] == "done"
+    assert rig.marker.samefile(lease.owner_file) and not lease.released.exists()
+    return cycle, token
+
+
+def test_resume_release_without_rewriting_completion(rig, interrupted_release):
+    cycle, token = interrupted_release
+    board = rig.board.stat()
+    done = rt.read(rig.board)["requests"][-1]["done_at"]
+    assert Cycle.release_collector(cycle, token) == done
+    assert not rig.marker.exists()
+    assert (cycle.desk / "released-marker").samefile(cycle.desk / "owner")
+    assert Cycle.release_collector(cycle, token) == done
+    assert rig.board.stat().st_ino == board.st_ino
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "note",
+        "duration",
+        "duplicate",
+        "competing",
+        "early",
+        "future",
+        "invalid",
+        "hold",
+        "marker",
+    ],
+)
+def test_resume_release_rejects_conflicts(rig, interrupted_release, change):
+    cycle, token = interrupted_release
+    board = rt.read(rig.board)
+    row = board["requests"][-1]
+    if change == "note":
+        row["done_note"] = "another reason"
+    elif change == "duration":
+        row["minutes"] += 1
+    elif change == "duplicate":
+        board["requests"].append(row.copy())
+    elif change == "competing":
+        board["requests"].append({"status": "running", "v4_token": "other"})
+    elif change == "early":
+        row["done_at"] = "2000-01-01T00:00:00+00:00"
+    elif change == "future":
+        row["done_at"] = "2999-01-01T00:00:00+00:00"
+    elif change == "invalid":
+        row["done_at"] = "unknown"
+    elif change == "hold":
+        rig.stop.touch()
+    elif change == "marker":
+        rig.marker.unlink()
+        rig.marker.write_bytes((cycle.desk / "owner").read_bytes())
+    rt.replace(rig.board, board)
+    with pytest.raises(rt.Blocked):
+        Cycle.release_collector(cycle, token)
+    assert rt.read(rig.board) == board
+    assert rig.marker.exists() and not (cycle.desk / "released-marker").exists()
 
 
 def test_file_guards(tmp_path):
