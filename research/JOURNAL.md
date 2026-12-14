@@ -33,7 +33,7 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran** Used one persistent connection for the first scheduled Paris playback. The next fresh take used the original client. Both used the same two-second guard.
 - **Result** The first client completed 41 of 42 reads, with 178 ms median and 1,253 ms maximum completed latency. The two playbacks stopped after 34.54 and 11.00 seconds. Both exports cleared and remained withheld. The second stop recovered automatically.
-- **Decision** Do not enable the one-take experiment by tranche name. Keep the guard and fault cap unchanged. A timeout on both clients leaves phone and link latency unresolved.
+- **Decision** Leave the persistent client disabled for V4. An offline replay showed that two short reads could return a valid reply after 2.255 seconds. Check total elapsed time and keep the same limit and fault cap. Phone and link latency remain unresolved.
 
 ## 2026-12-14 — Opening V4i attempt preserved after three stops (V4-RELIABILITY-20261214)
 

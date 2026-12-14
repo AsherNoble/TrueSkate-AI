@@ -47,6 +47,69 @@ def test_motion_guard_always_uses_one_bounded_read(tmp_path,monkeypatch,reply,re
     assert requests==[('phone/wda/activeAppInfo',2)]
 
 
+@pytest.mark.parametrize('elapsed,reply,reason',[
+    (2., {'value':{'bundleId':capture.GAME}}, None),
+    (2.001, {'value':{'bundleId':capture.GAME}}, 'guard-read-timeout'),
+    (2.25, {'value':{'bundleId':'another-app'}}, 'other-foreground'),
+    (2.25, {'value':{}}, 'guard-read-failed'),
+    (2.25, ConnectionRefusedError(), 'guard-read-failed'),
+    (2.25, TimeoutError(), 'guard-read-timeout'),
+])
+def test_ordinary_guard_times_the_whole_poll_once(monkeypatch,tmp_path,elapsed,reply,reason):
+    now=[0.]
+    requests=[]
+    def request(url,*,timeout):
+        requests.append((url,timeout))
+        # Header and body reads each finish within the socket timeout.
+        for _ in range(2):
+            assert elapsed/2 < timeout
+            now[0]+=elapsed/2
+        if isinstance(reply,Exception):
+            raise reply
+        return reply
+    monkeypatch.setattr(capture,'time',SimpleNamespace(monotonic=lambda:now[0]))
+    monkeypatch.setattr(capture,'http',request)
+    timing=capture.PollTiming()
+    assert capture.motion_guard_failure(tmp_path/'PAUSE','phone',None,None,timing=timing)==reason
+    assert requests==[('phone/wda/activeAppInfo',2)]
+    assert timing.stats()==dict(polls=1,completed=int(reason is None),
+        max_completed_ms=2000 if reason is None else 0,omitted_poll_times=0,
+        poll_host_monotonic_s=[[0.,None if isinstance(reply,Exception) else elapsed]])
+
+
+def test_v4_late_foreground_cancels_before_publishing_ordinary_poll_times(tmp_path,monkeypatch):
+    monkeypatch.setenv('TRUESKATE_V4_GAME_RETURN','1')
+    monkeypatch.delenv('TRUESKATE_WDA_FOREGROUND_TAKE',raising=False)
+    unsafe=capture.threading.Event()
+    port=SimpleNamespace(reset_input_buffer=silence)
+    monkeypatch.setattr(capture,'board_port',lambda a:capture.nullcontext(port))
+    monkeypatch.setattr(capture.sched.timed,'physical_step',lambda *a,**k:5000)
+    ticks=iter([4.,4.125,5.,7.25])
+    monkeypatch.setattr(capture,'time',SimpleNamespace(monotonic=lambda:next(ticks),sleep=silence))
+    requests=[]
+    def http(url,*,timeout):
+        requests.append((url,timeout))
+        return {'value':{'bundleId':capture.GAME}}
+    log=tmp_path/'events.jsonl'
+    def play(port,**kw):
+        assert unsafe.wait(4)
+        assert not log.exists()
+        port.fileno()
+    monkeypatch.setattr(capture,'http',http)
+    monkeypatch.setattr(capture,'play',play)
+    args=SimpleNamespace(pause_file=tmp_path/'PAUSE',out=tmp_path)
+    plan=dict(gestures=[],duration_ms=4000,board_phase_us=0)
+    with pytest.raises(RuntimeError,match='lost helper foreground'):
+        capture.run_player(args,plan,'private-host',unsafe)
+    assert requests==[('private-host/wda/activeAppInfo',2)]*2
+    stop,stats=map(json.loads,log.read_text().splitlines())
+    assert stop['event']=='motion-guard-stopped' and stop['reason']=='guard-read-timeout'
+    assert isinstance(stats.pop('host_s'),float)
+    assert stats==dict(event='foreground-read-counts',polls=2,completed=1,max_completed_ms=125,
+                       poll_host_monotonic_s=[[4.,4.125],[5.,7.25]],omitted_poll_times=0)
+    assert 'private-host' not in log.read_text() and capture.GAME not in log.read_text()
+
+
 def test_motion_guard_cancels_before_reporting_even_if_play_raises(tmp_path,monkeypatch):
     unsafe=capture.threading.Event()
     args=SimpleNamespace(pause_file=tmp_path/'PAUSE',out=tmp_path)

@@ -22,6 +22,7 @@ from bench_pico_disarmed_link import run as check_board
 from collect_pico_gestures import start_recording, verify_gameplay, verify_workshop
 from play_pico_kickflip import run as play
 from record_pico_kickflips import GAME, RUNNER, http, is_reply_timeout, wda_read
+from wda_foreground import PLAYBACK_POLL_S, PollTiming
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.workshop_bookends import Bookends
@@ -1055,7 +1056,7 @@ def board_probe(args, stage):
             raise RuntimeError(f'{stage} disarmed board clock check failed')
 
 
-def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, reader=None):
+def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, reader=None, timing=None):
     """One foreground poll. Keep failure categories, never raw app names or endpoint details."""
     try:
         if broadcast_receiver is not None and broadcast_receiver.poll() is not None:
@@ -1064,9 +1065,26 @@ def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, re
             return 'screenshot-worker-failed'
         if pause.exists():
             return 'operator-pause'
-        request = reader.read if reader is not None else http
-        if request(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME:
+        url = phone+'/wda/activeAppInfo'
+        if reader is not None:
+            reply = reader.read(url, timeout=PLAYBACK_POLL_S)
+            return None if reply['value']['bundleId'] == GAME else 'other-foreground'
+        # urllib's timeout applies to each socket operation. A reply can arrive
+        # late even if no individual read times out. Never retry during motion.
+        start = time.monotonic()
+        if timing is not None:
+            timing.begin(start)
+        reply = http(url, timeout=PLAYBACK_POLL_S)
+        end = time.monotonic()
+        if timing is not None:
+            timing.received(end)
+        # Only a valid game reply can become a recoverable late response.
+        if reply['value']['bundleId'] != GAME:
             return 'other-foreground'
+        if end - start > PLAYBACK_POLL_S:
+            return 'guard-read-timeout'
+        if timing is not None:
+            timing.complete(end - start)
     except Exception as exc:
         return 'guard-read-timeout' if is_reply_timeout(exc) else 'guard-read-failed'
     return None
@@ -1086,6 +1104,9 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
             reader = ForegroundReader(phone, retain_times=True)
         else:
             reader = ForegroundReader(phone)
+    timing = None
+    if reader is None and os.getenv('TRUESKATE_V4_GAME_RETURN') == '1':
+        timing = PollTiming()
     def confirmed_disarm():
         done.set()
         after_disarm()
@@ -1093,7 +1114,7 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
         try:
             while not done.wait(.5):
                 reason = motion_guard_failure(args.pause_file, phone, witness_worker, broadcast_receiver,
-                                              reader=reader)
+                                              reader=reader, timing=timing)
                 if reason is None:
                     continue
                 # A request issued while armed can return during the closing helper switch.
@@ -1130,9 +1151,10 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
                     event_logger(args.out/'events.jsonl')('motion-guard-stopped',reason=failures[0])
                 except OSError:
                     pass
-            if reader is not None and not guard_thread.is_alive():
+            measured = reader if reader is not None else timing
+            if measured is not None and not guard_thread.is_alive():
                 try:
-                    event_logger(args.out/'events.jsonl')('foreground-read-counts',**reader.stats())
+                    event_logger(args.out/'events.jsonl')('foreground-read-counts',**measured.stats())
                 except OSError:
                     pass
     save(args.out/'player.json',result)

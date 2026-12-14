@@ -19,14 +19,11 @@ from types import SimpleNamespace
 
 from v4_predispatch import RID, STOPPED
 from v4_runtime import Blocked, locked, read, regular, require, sha, write
+from wda_foreground import PLAYBACK_POLL_S
 
 from v4_device.context import QUAL
 
 ERROR = "helper did not become the foreground app"
-# Same value as the timeout of each foreground poll during playback. The poll in
-# collect_timed_pico_capture.motion_guard_failure has no named constant, so a
-# test ties this one to it.
-PLAYBACK_POLL_S = 2
 
 
 def events(path, key):
