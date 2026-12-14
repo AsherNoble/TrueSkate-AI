@@ -173,15 +173,29 @@ def timing(folder, root, opened, blocked):
 
 
 def remaining_validation(c, book, reserved, progress):
-    """Pin the unspent sibling from the original two-cell validation packet."""
+    """Return unused plans or close out the exact final allocation, with no new authority."""
     from build_v4_tranche import RECIPES
     from v4_exclusions import PAIR, check_selection, validation
     from v4_schedule import choose, history
 
+    cells = validation(c.spec)
     require(
-        validation(c.spec) == PAIR and c.index == 0 and c.item["limit"] == 73,
-        "no unused validation block",
+        cells in (PAIR, PAIR[1:]) and c.index == 0 and c.item["limit"] == 73,
+        "not a reviewed validation block",
     )
+    if cells == PAIR[1:]:
+        ref = c.spec["validation_after"]
+        prior = next(row for row in c.spec["failures"] if row["run"] == ref)
+        require(
+            book["plans"] == prior["remaining_plans"]
+            and set(reserved) == set(book["plans"]),
+            "not the entire remaining allocation",
+        )
+        return {
+            "validation_after": ref,
+            "spent_plans": book["plans"],
+            "mode": c.spec["reclamation"],
+        }
     closed, _ = history(c.spec["prior"], c.rig.evidence)
     held = set(book["reserved_ids"])
     check_selection(c.spec["preview"], PAIR[0], held)
@@ -234,8 +248,12 @@ def timing_withheld(take):
         == export["sha256"]
         == sha(regular(take / "native.mp4"))
         and proof["receipts_sha256"] == sha(regular(take / "receipts.json"))
-        and not os.path.lexists(take / "admission.json")
+        and not any(
+            os.path.lexists(take / name)
+            for name in ("admission.json", "labels.json", "worker-registration.json")
+        )
         and len(pts) > 1
+        and all(a < b for a, b in itertools.pairwise(pts))
         and 0 < pts[-1] - pts[0] <= 180,
         "unverified independent timing rejection",
     )
@@ -262,14 +280,17 @@ def settled_block(c, root, book, local, ledger, reserved):
     mf = root / "manifest.json"
     txn = root / "batch-01/restore-transaction"
     progress = local["status"]["progress"]
-    prior = reserved[:-1]
-    rid = reserved[-1]
+    # Every guard stop closed a wrapper. All later movie rejections belong
+    # to one wrapper with one independent transfer and cleanup per tunnel.
     debit = active(c)
+    prior = [*debit["earlier"], debit["id"]] if debit else []
+    finished = reserved[len(prior) :]
+    tunnels = [txn / f"tunnel-batch-{n:03d}" for n in range(1, len(finished) + 1)]
     require(
         book["target"] == 73
         and debit == book.get("withheld")
-        and debit
-        and [*debit["earlier"], debit["id"]] == prior
+        and prior == reserved[: len(prior)]
+        and finished
         and local["status"]["wrapper_returncode"] == 0
         and local["error"] == "RuntimeError('no admitted clips for handoff')"
         and not local.get("physical_stop")
@@ -283,10 +304,16 @@ def settled_block(c, root, book, local, ledger, reserved):
         }
         and set(ledger["recordings"]) == set(reserved)
         and set(ledger["capture_failures"]) == set(prior)
-        and ledger["recordings"][rid] == "withheld independent timing evidence"
-        and list(txn.glob("tunnel-batch-*")) == [txn / "tunnel-batch-001"]
-        and read(txn / "tunnel-batch-001/result.json")
-        == {"status": "stopped", "reason": HANDOFF, "attempts": 1, "returncode": 0},
+        and all(
+            ledger["recordings"][rid] == "withheld independent timing evidence"
+            for rid in finished
+        )
+        and sorted(txn.glob("tunnel-batch-*")) == tunnels
+        and all(
+            read(path / "result.json")
+            == {"status": "stopped", "reason": HANDOFF, "attempts": 1, "returncode": 0}
+            for path in tunnels
+        ),
         "unexpected or unreviewed settlement",
     )
     require(
@@ -332,8 +359,11 @@ def settled_block(c, root, book, local, ledger, reserved):
                 "first_to_last_seconds": round(pts[-1] - pts[0], 6),
             }
         )
-    last = timing_withheld(cap / rid)
-    return dict(last, guards=faults), remaining_validation(c, book, reserved, progress)
+    checked = {rid: timing_withheld(cap / rid) for rid in finished}
+    report = dict(checked[finished[-1]], guards=faults)
+    if len(checked) > 1:
+        report["timing_rejections"] = checked
+    return report, remaining_validation(c, book, reserved, progress)
 
 
 def inspect_stop(c, root, folder, key):
@@ -458,7 +488,8 @@ def inspect_stop(c, root, folder, key):
         )
         last = rejected(cap / rid)
     times = timing(folder, root, start["started"], state["utc"])
-    require(len(times["attempts"]) == 3, "missing attempt timing")
+    wrappers = 1 + (len(last["guards"]) if settled else len(prior))
+    require(len(times["attempts"]) == wrappers, "missing attempt timing")
     receipt = {
         "schema": "v4-failed-1",
         "run": start["run"],

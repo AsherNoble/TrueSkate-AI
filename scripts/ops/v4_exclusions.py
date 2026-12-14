@@ -32,6 +32,7 @@ def exclusions(failures, reserved):
                     and item["gameplay"] == 0
                     and item["recorders"] == 1
                     and "remaining_plans" not in item
+                    and "spent_plans" not in item
                     and "validation_after" not in item
                 )
                 or (
@@ -56,23 +57,45 @@ def exclusions(failures, reserved):
         dated_name(item["tranche"])
         lost.update(ids)
         seen.add(run)
+    by_run = {row["run"]: row for row in failures}
     for row in failures:
         if row["reason"] != "timing-withheld":
             continue
-        parent = [p for p in failures if p["run"] == row.get("validation_after")]
-        plans = row.get("remaining_plans", {})
+        parent = by_run.get(row.get("validation_after"))
         require(
-            len(parent) == 1
-            and parent[0]["reason"] == "deck-rejected"
-            and dated_name(parent[0]["tranche"]) == dated_name(row["tranche"])
-            and when(parent[0]["blocked"])
+            parent is not None
+            and dated_name(parent["tranche"]) == dated_name(row["tranche"])
+            and when(parent["blocked"])
             <= when(row["started"])
             < when(row["deadline"])
-            <= when(parent[0]["deadline"])
+            <= when(parent["deadline"])
             and when(row["deadline"]) <= when(row["started"]) + timedelta(hours=8)
+            and sum(f.get("validation_after") == parent["run"] for f in failures) == 1,
+            "unbound or repeated validation",
+        )
+        if "spent_plans" in row:
+            require(
+                parent["reason"] == "timing-withheld"
+                and row["mode"] == parent["mode"]
+                and isinstance(row["spent_plans"], dict)
+                and row["spent_plans"] == parent.get("remaining_plans")
+                and set(row["spent_plans"]) == set(row["reserved_ids"])
+                and "remaining_plans" not in row,
+                "final block must exhaust exactly the original allowance",
+            )
+            continue
+        plans = row.get("remaining_plans")
+        # A future failed block can overlap these *proposed* IDs only if
+        # that block accounts for the entire original mapping above.
+        child = next(
+            (f for f in failures if f.get("validation_after") == row["run"]), None
+        )
+        spent = set(child["reserved_ids"]) if child else set()
+        require(
+            parent["reason"] == "deck-rejected"
             and isinstance(plans, dict)
             and 1 <= len(plans) <= 3
-            and not lost.intersection(plans)
+            and lost.intersection(plans) == spent
             and all(
                 RID.fullmatch(k) and re.fullmatch("[0-9a-f]{64}", v)
                 for k, v in plans.items()
@@ -126,6 +149,7 @@ def validation_cells(failures, ref):
     sources = [f for f in failures if f["run"] == ref]
     require(
         len(sources) == 1
+        and "spent_plans" not in sources[0]
         and not any(f.get("validation_after") == ref for f in failures),
         "missing or already consumed validation reference",
     )

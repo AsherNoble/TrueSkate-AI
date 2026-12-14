@@ -267,6 +267,9 @@ def withheld_video(tmp_path, monkeypatch):
         "clock",
         "receipt",
         "admission",
+        "labels",
+        "worker-registration",
+        "repeated-pts",
         "limit",
         "position",
         "duration",
@@ -283,8 +286,10 @@ def test_withheld_timing_requires_the_entire_receipt(withheld_video, wrong):
         replace(take / "native.mp4", b"changed")
     if wrong == "receipt":
         replace(take / "receipts.json", {"changed": 1})
-    if wrong == "admission":
-        write(take / "admission.json", {})
+    if wrong in ("admission", "labels", "worker-registration"):
+        write(take / (wrong + ".json"), {})
+    if wrong == "repeated-pts":
+        replace(take / "native_pts.json", [1, 2, 2, 169])
     if wrong == "clock":
         replace(path, dict(read(path), status="passed"))
     if wrong == "limit":
@@ -419,6 +424,87 @@ def test_timing_hold_can_only_spend_the_unfinished_sibling(tmp_path, bad, monkey
         timing, policy = inspect()
         assert len(timing["guards"]) == 2 and timing["frames"] == 15
         assert policy == {"remaining_plans": {"new": "checked"}}
+
+
+def test_single_wrapper_verifies_each_failed_clock_before_charging_all_plans(
+    tmp_path, withheld_video, monkeypatch
+):
+    import shutil
+
+    import run_timed_pico_capture_ahead as ahead
+    import supervise_recursive_bulk as bulk
+    import v4_guard_stop as guard
+    from v4_runtime import replace
+
+    ids = [f"recursive-v2-3m155-20000{n}" for n in range(3)]
+    root = tmp_path / "collector"
+    cap = root / "captures"
+    txn = root / "batch-01/restore-transaction"
+    cap.mkdir(parents=True)
+    manifest = {"recordings": [{"id": rid} for rid in ids], "quotas": []}
+    write(root / "manifest.json", manifest)
+    for i, rid in enumerate(ids, 1):
+        shutil.copytree(withheld_video, cap / rid)
+        tunnel = txn / f"tunnel-batch-{i:03d}"
+        tunnel.mkdir(parents=True)
+        write(
+            tunnel / "result.json",
+            {
+                "status": "stopped",
+                "reason": ahead.HANDOFF,
+                "attempts": 1,
+                "returncode": 0,
+            },
+        )
+    ledger = {
+        "recordings": dict.fromkeys(ids, "withheld independent timing evidence"),
+        "capture_failures": {},
+    }
+    progress = {
+        "clips": 0,
+        "smoke": True,
+        "complete": False,
+        "recordings": 3,
+        "stop": None,
+    }
+    result = {
+        "status": {"progress": progress, "wrapper_returncode": 0},
+        "error": "RuntimeError('no admitted clips for handoff')",
+    }
+    cycle = SimpleNamespace(root=root)
+    monkeypatch.setattr(guard, "active", lambda c: None)
+    monkeypatch.setattr(ahead, "rows_for", lambda p: [])
+    monkeypatch.setattr(
+        ahead,
+        "snapshot",
+        lambda *a, **kw: {"state": ledger, "pending": [], "faults": []},
+    )
+    monkeypatch.setattr(ahead, "consecutive_fault_cap", lambda *a: False)
+    monkeypatch.setattr(bulk, "campaign_progress", lambda *a: progress)
+    monkeypatch.setattr(bulk, "quotas", lambda *a: {})
+    monkeypatch.setattr(
+        failed, "remaining_validation", lambda *args: {"spent_plans": ids}
+    )
+
+    def inspect():
+        return failed.settled_block(cycle, root, {"target": 73}, result, ledger, ids)
+
+    detail, policy = inspect()
+    assert detail["guards"] == [] and list(detail["timing_rejections"]) == ids
+    assert policy == {"spent_plans": ids}
+    tunnel = txn / "tunnel-batch-002/result.json"
+    ok = read(tunnel)
+    replace(tunnel, dict(ok, attempts=2))
+    with pytest.raises(Blocked):
+        inspect()
+    replace(tunnel, ok)
+    replace(cap / ids[0] / "cleanup.json", {"remaining_uuids": ["not empty"]})
+    with pytest.raises(Blocked):
+        inspect()
+    replace(cap / ids[0] / "cleanup.json", {"remaining_uuids": []})
+    write(cap / ids[1] / "admission.json", {})
+    with pytest.raises(Blocked):
+        inspect()
 
 
 def test_timing_prices_both_guard_exits_then_direct_settlement(tmp_path):

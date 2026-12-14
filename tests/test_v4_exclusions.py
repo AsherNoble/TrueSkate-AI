@@ -137,7 +137,8 @@ def test_effective_rate_counts_failed_work_and_does_not_double_charge(failed):
         effective(rows, [failed, failed], None, time, total=400)
 
 
-def test_only_the_pinned_unspent_cell_can_follow_a_fully_withheld_block(failed):
+@pytest.fixture
+def remaining_spec(failed):
     plans = {f"recursive-v2-3m155-10002{i}": str(i) * 64 for i in range(3)}
     stop = dict(
         failed,
@@ -173,6 +174,18 @@ def test_only_the_pinned_unspent_cell_can_follow_a_fully_withheld_block(failed):
         "preview": preview,
         "indexes": {k + ".json": v for k, v in plans.items()},
     }
+    return spec
+
+
+def test_only_the_pinned_unspent_cell_can_follow_a_fully_withheld_block(
+    failed, remaining_spec
+):
+    spec = remaining_spec
+    stop = spec["failures"][0]
+    preview = spec["preview"]
+    plans = stop["remaining_plans"]
+    cell = PAIR[1]
+    fields = {"park": cell[0], "skateboard": cell[1]}
     assert len(exclusions(spec["failures"], set())) == 6
     assert validation(spec) == (cell,)
     for changed in (
@@ -200,6 +213,61 @@ def test_only_the_pinned_unspent_cell_can_follow_a_fully_withheld_block(failed):
     ):
         with pytest.raises(Blocked):
             validation(dict(spec, **changed))
+
+
+def test_terminal_validation_reserves_every_plan_without_authorizing_another(
+    remaining_spec,
+):
+    from types import SimpleNamespace
+
+    from v4_exclusions import validation_cells
+    from v4_failed import remaining_validation
+
+    spec = remaining_spec
+    first, opening = spec["failures"]
+    pins = first["remaining_plans"]
+    ids = sorted(pins)
+    cycle = SimpleNamespace(index=0, spec=spec, item=spec["cycles"][0])
+    result = remaining_validation(cycle, {"plans": pins}, ids, {})
+    assert result == {
+        "validation_after": first["run"],
+        "spent_plans": pins,
+        "mode": "reclaim",
+    }
+    with pytest.raises(Blocked, match="entire remaining allocation"):
+        remaining_validation(cycle, {"plans": dict(pins, extra="1" * 64)}, ids, {})
+    last = {k: v for k, v in first.items() if k != "remaining_plans"}
+    last.update(
+        result,
+        run=spec["run"],
+        reserved_ids=ids,
+        started="2026-12-14T05:25:00Z",
+        blocked="2026-12-14T06:30:00Z",
+        released_at="2026-12-14T06:29:58Z",
+        deadline="2026-12-14T10:25:00Z",
+    )
+    all_rows = [last, opening, first]
+    held = exclusions(all_rows, set())
+    assert len(held) == 9 and held.issuperset(ids)
+    for row in all_rows:
+        with pytest.raises(Blocked):
+            validation_cells(all_rows, row["run"])
+    for change in (
+        {"spent_plans": dict(pins, extra="0" * 64)},
+        {"spent_plans": {**pins, ids[-1]: "e" * 64}},
+        {"reserved_ids": ids[1:] + ["recursive-v2-3m155-200000"]},
+        {"remaining_plans": pins},
+        {"mode": "retain"},
+        {"deadline": "2026-12-14T11:16:00Z"},
+        {"validation_after": opening["run"]},
+        {"validation_after": "e" * 32},
+    ):
+        with pytest.raises(Blocked):
+            exclusions([opening, first, dict(last, **change)], set())
+    with pytest.raises(Blocked):
+        exclusions([last, opening], set())
+    with pytest.raises(Blocked):
+        exclusions(all_rows, {ids[0]})
 
 
 def test_effective_range_preserves_all_failure_samples_and_open_time(failed):
