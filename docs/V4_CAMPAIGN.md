@@ -46,8 +46,26 @@ v4_campaign status
 - `completed` counts verified releases. `eta.closure` estimates when the remaining archives can close, including possible shortfalls. Its three time and clip estimates are the 10th, 50th and 90th percentiles of historical scenarios. They are descriptive. `exceeding_deadline` counts scenarios beyond the cutoff.
 - `eta.campaign` prices the full clip ceiling. `eta.target` prices the remaining overall V4 target at the measured rate. Neither promises those clips. Check `interrupted_seconds`, `elapsed_seconds`, disk and the calendar rate. A blocked run has no credible finish time. No remaining observations means the estimate is out of range.
 - `eta.service` also counts separately preserved failures with zero yield and all elapsed time on the current cycle. On new releases, `service.variability.remaining_hours` gives the 10th, 50th and 90th percentiles for the whole outstanding target. Each of 1,000 scenarios resamples complete attempts with their time and yield together. The current elapsed work counts once. `no_release` counts samples with no yield. A null percentile means no finite completion for that part of the range. A small history may miss rare failures. Check this rate when comparing campaigns. `eta.calendar` includes the additional time between launches.
+- `eta.outcomes` shows all completed attempts and the most recent eight in time order. Each separately preserved failure counts as an attempt with zero clips. `zero_yield_streak` counts consecutive failures at the end of the history. The current open attempt only adds time to `eta.service` until its outcome is settled.
+- `status` reads local rig receipts even if the monitor is unreachable. When the final snapshot is missing or stale, `recovered_from_receipts` means the controller verified every completed cycle and reconstructed the response without restarting work. Confirm the monitor separately. A missing handback, conflicting final totals or a newer unresolved collection incident prevents that reconstruction.
 - The rig refreshes status roughly every 40 seconds. It checks for real worker progress separately. When stopping, leave the supervisor, workers, marker and firmware restore path intact. Place an operator hold at `/Users/training-server/trueskate-ai-runtime/tmp/PAUSE-v4` on the rig. Wait for a safe boundary and verified disarm. Never remove a booking based on its age.
 - The controller settles all queues, reopens the immutable training bundle and releases the collector before the storage worker can take ownership. Storage keeps receipts for verified copies, a deep sample restore, fresh remote inventory and serial reclamation. The only original files eligible are the admitted synthetic `native.mp4` and matching original `frames.npy`. Keep compact frames, withheld recordings, labels, clocks, logs and expert data. A new cycle requires actual release of both bookings.
+
+### Check progress from the laptop while the rig is offline
+
+With the paths and environment above, rebuild the report from the last reconciled laptop receipts. The rig evidence path identifies the paths expected in those receipts. The command makes no remote connection or changes.
+
+```sh
+"$PY" "$OPS/v4_timing.py" --pool "$POOL" --rig-evidence /Users/training-server/trueskate-evidence
+```
+
+Check `as_of` before relying on the report. It ends at the latest known storage release or preserved stop. `service` counts the full duration of those attempts. `calendar` includes time between them. Use the remaining hours as a capacity estimate conditional on resuming work. `backtest` compares release forecasts with later verified releases, using only earlier observations to predict each one. Stopped attempts have no release time to score.
+
+### Early timing refusal
+
+For a fresh 155-second stock recording the V4 collector can rule out an impossible display clock before a second pixel pass. The first full native decode, original timestamps, export hash, cleanup, scene prelude and same-recording display trace are still required. The check considers every possible timing match before motion or foreground filtering. If none of those groups could ever give the required pattern, keep the movie and withhold the entire recording. Uncertain cases and all possible admissions use the full verifier. The 5 ms limit, the one- and two-hold rules, old exports and Drive verification are unchanged.
+
+For a failed marker fit, inspect `marker_diagnostic` in the new `clock-evidence.json` when available. It separates the phone's positive presentations from distinct codes matched in the movie. It counts delays near two refreshes and reports up to eight transitions per marker period where the movie interval and observed display interval differ by over half a refresh. These are diagnostic measurements for a 60 Hz display. A requested display time cannot establish when a game frame appeared.
 
 ## Interrupted work
 
@@ -83,6 +101,8 @@ If the first validation cell has two verified timeout debits and then a complete
 
 For that case alone, the original approval covered one unused Newark block. The continuation used `--validation-after "$WITHHELD_RUN" --finish-by "$ORIGINAL_DEADLINE" --limits 73`. Its plan IDs and bytes, board, park, storage mode and latest possible finish must match the unspent allowance. Reusing the first reference, requesting a new pair or extending the deadline fails. A live fault cap still requires operator review.
 
+Both validation cells have now exhausted their schedules. For the Newark outcome the final preservation also requires three fully verified exports, three independent timing refusals, and the exact three original plan hashes. Its `spent_plans` closes the Paris allowance. All nine IDs across the original attempt and the two validations stay excluded. No December 14 packet has permission to resume. See the [results and limitations](../research/experiments/V4-RELIABILITY-20261214.md).
+
 ## Collect the receipts
 
 After a verified release, set `LAST` to the last completed tranche and `RCLONE` to the absolute laptop executable. This command reads the rig, independently checks both Drive listings and only then publishes verified handbacks into the laptop pool. It can be repeated with the same inputs.
@@ -96,7 +116,7 @@ Read `<tranche>-archive/timing.json` for the wall-time partition, outages, inter
 
 ## Independent incident delivery
 
-The installed monitor uses one Workers script and a SQLite Durable Object. The rig only sends heartbeats and reads receipts. The service has no rig credentials or command channel. A normal close cancels the future notice. A stop replaces it with an incident under the same sequence ID. No periodic reminders are sent. For an outage the Worker checks after five minutes. The independently scheduled ntfy message remains valid even if both computers lose power. Its delay is 300 to 525 seconds from the last successful reservation, subject to the free quota. A provider receipt cannot establish handset delivery.
+The installed monitor uses one Workers script and a SQLite Durable Object. The rig only sends heartbeats and reads receipts. The service has no rig credentials or command channel. A normal close cancels the future notice. A stop replaces it with an incident under the same sequence ID. No periodic reminders are sent. For an outage the Worker checks after five minutes. The independently scheduled ntfy message remains valid even if both computers lose power. Its delay is 300 to 525 seconds from the last successful reservation, subject to the free quota. A provider receipt cannot establish handset delivery. If the notification acknowledgment was lost, reconcile the exact sequence with the provider and Worker before rearming. A delayed confirmation alone is no reason to send another alert.
 
 Use the existing deployment. A new approved installation needs Wrangler on `PATH`, Workers Scripts write access (`workers_scripts:write`) and the existing `NTFY_TOPIC` from the private laptop environment. The installed OAuth grant also includes `offline_access` for renewal. It has no other optional Cloudflare scope. Supply the account ID only to the deployment command. The restricted login needs no account listing. Keep the bearer key and topic outside Git. For an in-place upgrade, use the existing private folder and append `--update`. Preserve the endpoint and key.
 

@@ -24,7 +24,7 @@ from trueskate_ai.idm.timed_contacts import SCHEMA, validate_labels
 from .acquisition_clock import digest, load
 from .analyze import PHONE_XY_TOLERANCE, analyze_trace, completed, contacts, delta_ms, expected, phone_contacts
 from .clock_envelope import fit, phone_exchanges, read_lines, usb_exchanges
-from .game_witness import fit_bookends, verify_game
+from .game_witness import MarkerFitError, fit_bookends, verify_game
 
 
 def connected(rows):
@@ -440,6 +440,16 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),
                     contacts=rows,valid_intervals_us=intervals)
         return proof,validate_labels(labels)
     except (ValueError,FileNotFoundError,KeyError,IndexError) as e:
+        if (isinstance(e,MarkerFitError) and fresh_transfer
+                and plan.get('timing_profile')=='continuous-155s-stock-v1'):
+            # Optional context must never obscure or change a refusal.
+            try:
+                detail=e.diagnostic()
+                if detail:
+                    serialize(detail)
+                    proof['marker_diagnostic']=detail
+            except (KeyError,TypeError,ValueError,ArithmeticError,IndexError):
+                pass
         return proof|dict(status='withheld',reason=str(e)),None
 
 

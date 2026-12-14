@@ -151,3 +151,69 @@ def test_slips_small_in_withheld_error_stay_visible_in_the_fit(tmp_path, fits, e
         assert drift_ms == pytest.approx(REFRESH_MS, abs=0.2)
     else:
         assert model["all_unique_max_absolute_ms"] * 1000 > BUDGET_US
+
+
+def rejected_with_targets(folder, *, duplicate=False):
+    decoded = recording(folder, 28, 22)
+    log = folder / "phone.jsonl"
+    events = [json.loads(row) for row in log.read_text().splitlines()]
+    slow = set(range(OPENING_CODE, OPENING_CODE + 28)) | set(range(CLOSING_CODE, CLOSING_CODE + 22))
+    # The last closing presentation is real but outside the matched movie.
+    slow.add(CLOSING_CODE + CLOSING)
+    requests = [
+        dict(kind="display_request", run="r", frame_id=r["frame_id"],
+             link_target_s=r["presented_uptime_s"] - REFRESH * (1 + (r["frame_id"] in slow)))
+        for r in events if r["kind"] == "presented"
+    ]
+    if duplicate:
+        requests.append(requests[-1])
+    with log.open("a") as f:
+        for r in requests:
+            f.write(json.dumps(r) + "\n")
+    with pytest.raises(gw.MarkerFitError, match="marker presentation fit exceeds clock budget") as err:
+        gw.fit_bookends(folder, BUDGET_US, decoded=decoded)
+    return err.value
+
+
+def test_failed_fit_keeps_distinct_logged_and_matched_counts(tmp_path):
+    detail = rejected_with_targets(tmp_path).diagnostic()
+    assert detail["heldout_codes"] == 67 and detail["fit_codes"] == 133
+    assert detail["all_unique_max_absolute_ms"] >= detail["heldout_max_absolute_ms"] > 5
+    for name, count, lost in (("opening", OPENING, 28), ("closing", CLOSING, 22)):
+        window = detail[name]
+        assert window["presented"] == count + 1 and window["matched"] == count
+        assert window["two_refresh_presentations"] == lost + int(name == "closing")
+        assert window["two_refresh_matches"] == lost and window["jumps"] == 1
+        jump, = window["first_jumps"]
+        assert jump["target_to_display_ms"] == pytest.approx([REFRESH_MS*2, REFRESH_MS], abs=.001)
+        assert jump["pts_minus_display_interval_ms"] == pytest.approx(REFRESH_MS, abs=.001)
+        assert jump["pts_minus_target_interval_ms"] == pytest.approx(0, abs=.001)
+    json.dumps(detail, allow_nan=False)
+
+
+def test_ambiguous_targets_never_change_the_refusal(tmp_path):
+    assert rejected_with_targets(tmp_path, duplicate=True).diagnostic() is None
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_marker_detail_only_attached_to_a_new_refusal(tmp_path, monkeypatch, fresh):
+    import collect_timed_pico_capture as acquisition
+    from xr2_timed_paths import export_game_labels as export
+    from xr2_timed_paths.frame_witness import cadence
+
+    failure = rejected_with_targets(tmp_path)
+    def reject(*_args, **_kwargs):
+        raise failure
+    monkeypatch.setattr(cadence, "verify_stock", reject)
+    monkeypatch.setattr(acquisition, "verify_plan", lambda p: None)
+    (tmp_path / "native.mp4").write_bytes(b"fixture")
+    fixtures = {
+        "scene.json": {}, "receipts.json": {},
+        "capture.json": dict(status="captured", touch_anchors=True, frame_witness_source=cadence.SOURCE),
+        "plan.json": dict(schema=export.SCHEDULE, timing_profile="continuous-155s-stock-v1"),
+    }
+    for name, data in fixtures.items():
+        (tmp_path / name).write_text(json.dumps(data))
+    proof, labels = export.compute(tmp_path, tmp_path, fresh_transfer={"verified": True} if fresh else None)
+    assert proof["status"] == "withheld" and proof["reason"] == str(failure) and labels is None
+    assert proof.get("marker_diagnostic") == (failure.diagnostic() if fresh else None)
