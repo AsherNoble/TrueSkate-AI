@@ -30,7 +30,7 @@ from v4_cycle import Cycle, sealed
 from v4_eta import effective, forecast, observation, score, when
 from v4_heartbeat import Watch
 from v4_names import dated_name
-from v4_projection import accuracy, calendar, live, projection
+from v4_projection import accuracy, calendar, launch_estimate, live, projection
 from v4_release import campaign
 from v4_runtime import (
     Blocked,
@@ -641,6 +641,9 @@ class Runner:
                     run=self.spec["run"],
                     started=now.isoformat(),
                     deadline=self.deadline,
+                    launch=launch_estimate(
+                        self.spec, self.observed, now.isoformat(), self.deadline
+                    ),
                     commit=self.spec["commit"],
                 ),
             )
@@ -754,6 +757,7 @@ class Runner:
         horizon = (
             datetime.now(timezone.utc) + timedelta(hours=self.spec["hours"])
         ).isoformat()
+        self.deadline = horizon
         return dict(
             ready=ready(self.rig, horizon),
             alert_delay_seconds=alert_delay,

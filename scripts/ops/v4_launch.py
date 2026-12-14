@@ -98,20 +98,26 @@ check(not service)
 if action in ("check","status"):
     sys.exit(subprocess.run(args+[action],cwd=root,env=env).returncode)
 pending=False
+preflight=None
 if action=="resume" and spec.get("previous_setup"):
     started=Path.home()/"trueskate-evidence"/("V4-RUN-"+spec["run"])/"started.json"
     pending=json.loads(started.read_bytes())["key"]!=key
 if action=="run" or pending:
     result=subprocess.run(args+["check"],cwd=root,env=env,stdout=subprocess.PIPE,check=True)
-    print(result.stdout.decode(),flush=True)
-    check(json.loads(result.stdout.splitlines()[-1])["ready"] is True)
+    checked=json.loads(result.stdout.splitlines()[-1])
+    check(checked["ready"] is True)
     check(action=="resume" or not spec.get("previous_setup"))
+    if action=="run":
+        preflight=checked["eta"]
+        check(preflight["closure"]["seconds"] and preflight["campaign"]["seconds"]>0)
 check(action in ("run","resume"))
 log=root/("runner-"+str(time.time_ns())+".log")
 with log.open("xb") as out:
     p=subprocess.Popen(args+[action],cwd=root,env=env,stdin=subprocess.DEVNULL,
                        stdout=out,stderr=subprocess.STDOUT,close_fds=True,start_new_session=True)
-print(json.dumps(dict(detached=p.pid,run=spec["run"],log=log.name,package=name)),flush=True)
+receipt=dict(detached=p.pid,run=spec["run"],log=log.name,package=name)
+if preflight is not None:receipt["preflight_eta"]=preflight
+print(json.dumps(receipt),flush=True)
 """
 
 
@@ -128,6 +134,13 @@ def acknowledge(action, run, output):
             and reply["detached"] > 1,
             "no detached controller receipt, check status",
         )
+        if action == "run":
+            require(
+                isinstance(reply.get("preflight_eta"), dict)
+                and reply["preflight_eta"].get("closure")
+                and reply["preflight_eta"].get("campaign"),
+                "missing launch estimate, check status without redispatching",
+            )
     elif action in ("install", "check"):
         require(type(reply.get("ready")) is bool, "incomplete rig check")
     elif action == "status":

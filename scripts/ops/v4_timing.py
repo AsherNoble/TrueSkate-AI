@@ -218,7 +218,7 @@ def campaign_performance(spec, folders):
     """
     from build_v4_tranche import TARGET
     from v4_eta import forecast, score
-    from v4_projection import accuracy, projection
+    from v4_projection import accuracy, launch_estimate, projection
 
     require(len(folders) == len(spec["cycles"]) > 0, "need every independent handback")
     initial = read(folders[0] / "started.json")
@@ -229,17 +229,9 @@ def campaign_performance(spec, folders):
     started, deadline = initial["started"], initial["deadline"]
     limits = [x["limit"] for x in spec["cycles"]]
     history = list(map(observation, spec["prior"]))
-    estimate = projection(history, limits, now=started, deadline=deadline)
-    quota = forecast(history, limits, total=TARGET, now=started, deadline=deadline)[
-        "campaign"
-    ]
-    launch = {
-        "run": spec["run"],
-        "started": started,
-        "deadline": deadline,
-        "archive": estimate,
-        "ceiling": quota,
-    }
+    launch = launch_estimate(spec, history, started, deadline)
+    require(initial.get("launch", launch) == launch, "original launch estimate changed")
+    estimate, quota = launch["archive"], launch["ceiling"]
     previous = when(started)
     reserved = {
         r for failure in spec.get("failures", []) for r in failure["reserved_ids"]
@@ -317,6 +309,7 @@ def campaign_performance(spec, folders):
     clips = sum(x["clips"] for x in released)
     return {
         "launch": launch,
+        "launch_recorded_by_runner": "launch" in initial,
         "cycles": released,
         "released": previous.isoformat(),
         "seconds": seconds,

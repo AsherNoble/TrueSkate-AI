@@ -114,6 +114,22 @@ def projection(
     )
 
 
+def launch_estimate(spec, history, started, deadline):
+    """Price only the original history before the first booking, once per launch."""
+    from build_v4_tranche import TARGET
+
+    limits = [cycle["limit"] for cycle in spec["cycles"]]
+    return {
+        "run": spec["run"],
+        "started": started,
+        "deadline": deadline,
+        "archive": projection(history, limits, now=started, deadline=deadline),
+        "ceiling": forecast(
+            history, limits, total=TARGET, now=started, deadline=deadline
+        )["campaign"],
+    }
+
+
 def pauses(path, tranche, opened, now):
     """Only count declared interruptions. Stop at the first resume of each incident."""
     if not opened or not path.exists():

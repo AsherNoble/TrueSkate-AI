@@ -100,3 +100,43 @@ def test_integrity_checked_again_at_transfer(tmp_path):
     rt.replace(root / "inputs/test.json", {"changed": True})
     with pytest.raises(rt.Blocked):
         packet(root, spec, key)
+
+
+def test_detached_launch_returns_the_preflight_estimate_without_starting_twice(
+    tmp_path,
+):
+    home = tmp_path.resolve()
+    pkg = home / "trueskate-ai-releases/campaign"
+    spec, _ = fixture(pkg)
+    pkg.chmod(0o700)
+    runner = "scripts/ops/v4_runner.py"
+    estimate = dict(
+        closure=dict(seconds=[100, 200, 300], exceeding_deadline=1),
+        campaign=dict(seconds=250),
+    )
+    check = rt.encode(dict(ready=True, eta=estimate))
+    code = (
+        "import sys\n"
+        "assert sys.flags.isolated\n"
+        "if sys.argv[-1] == 'check':\n"
+        f"    sys.stdout.buffer.write({check!r})\n"
+        "else:\n"
+        "    assert sys.argv[-1] == 'run'\n"
+    ).encode()
+    spec["files"][runner] = rt.replace(pkg / "release" / runner, code)
+    spec["run"] = "a" * 32
+    key = rt.replace(pkg / "campaign.json", spec)
+    result = subprocess.run(
+        [sys.executable, "-IB", "-c", BOOT, "campaign", "run", key, "", "watch"],
+        env=dict(os.environ, HOME=str(home)),
+        timeout=15,
+        input=b"",
+        capture_output=True,
+        check=True,
+    )
+    answer = acknowledge("run", spec["run"], result.stdout)
+    assert answer["preflight_eta"] == estimate
+    assert len(list(pkg.glob("runner-*.log"))) == 1
+    del answer["preflight_eta"]
+    with pytest.raises(rt.Blocked, match="check status without redispatching"):
+        acknowledge("run", spec["run"], rt.encode(answer))
