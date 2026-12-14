@@ -420,7 +420,8 @@ def test_watch_lost_heartbeat_shares_alert_id_and_finish_cancels(channel, monkey
 
     def mock(payload=None):
         if payload:
-            remote.update(payload, closed=payload["event"] == "finish")
+            remote.update(payload, closed=payload["event"] == "finish",
+                          next=None, incident=None)
         return dict(remote)
 
     watch = Watch(config, folder, RUN)

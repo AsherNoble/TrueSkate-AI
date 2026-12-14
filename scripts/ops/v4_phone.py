@@ -129,8 +129,8 @@ class Phone:
         (data,) = self.request("GET", ROOT + "v1/account")
         return duration(seconds, data["stats"]["messages_remaining"])
 
-    def recent(self, *, scheduled=True):
-        start = math.floor(self.clock()) - 1800
+    def recent(self, *, scheduled=True, since=None):
+        start = math.floor(self.clock()) - 1800 if since is None else since
         include = "&scheduled=1" if scheduled else ""
         return self.request(
             "GET", self.url + "/json?poll=1" + include + "&since=" + str(start)
@@ -153,10 +153,10 @@ class Phone:
         require(len(times) <= 1, "multiple pending notices for this run")
         return round(times[0] - now, 1) if times else None
 
-    def cached(self, seq, *, scheduled=True):
+    def cached(self, seq, *, scheduled=True, since=None):
         rows = [
             m
-            for m in self.recent(scheduled=scheduled)
+            for m in self.recent(scheduled=scheduled, since=since)
             if m.get("sequence_id") == seq and m.get("event") == "message"
         ]
         require(len(rows) <= 1, "multiple phone messages for one incident")
@@ -210,6 +210,33 @@ class Phone:
             "phone receipt unavailable",
         )
         return receipt
+
+    def interrupted_arm(self, data):
+        """Prove delivery if a new reservation expired before Worker registration."""
+        require(
+            data["run"] == self.run
+            and data["status"] in ("arming", "armed", "expired"),
+            "unexpected unregistered phone state",
+        )
+        # A kill after POST but before saving its receipt leaves due == 0.
+        # The first possible delivery is one lifetime after the arming intent.
+        now = self.clock()
+        due = data["due"] or data["updated"] + data["lifetime"]
+        if data["status"] != "expired" and due > now + 15:
+            return None  # Refresh the same still-live reservation.
+        # The Worker never saw this ID. Ask only for already delivered rows
+        # from the reservation window, including a short clock-skew allowance.
+        since = math.floor(max(now - 24 * 3600, min(data["updated"], due) - 90))
+        row = self.cached(data["sequence"], scheduled=False, since=since)
+        require(
+            row
+            and row.get("id")
+            and row["id"] == data.get("message", row["id"])
+            and type(row.get("time")) is int
+            and since <= row["time"] <= self.clock(),
+            "unregistered phone delivery unconfirmed",
+        )
+        return data["sequence"]
 
     def arm(self, seq, seconds, cycle, phase, *, confirmed=None):
         data = self.state()
@@ -309,4 +336,10 @@ class Phone:
             require(message["id"] == data.get("message"), "unexpected pending alert")
             self.request("DELETE", self.url + "/" + seq)
             require(not self.cached(seq), "scheduled notification still pending")
+        elif message:
+            delivered = self.cached(seq, scheduled=False)
+            require(
+                delivered and delivered["id"] == message["id"],
+                "due phone alert remains queued",
+            )
         return self.save(data, "closed")

@@ -128,6 +128,76 @@ class Watch:
             result["phone_in_seconds"] = self.phone.pending()
         return result
 
+    def reconcile_phone(self, current, remote, seq, confirmed):
+        """Account for a kill between reserving the phone and notifying the Worker."""
+        data = self.phone.state()
+        if not data:
+            require(
+                not current and remote["closed"] and self.phone.pending() is None,
+                "missing local phone reservation",
+            )
+            return seq, None
+        previous = int(data["sequence"].rsplit("-", 1)[1])
+        accepted = 0 if remote["closed"] else remote["seq"]
+        if previous <= accepted:
+            require(
+                current.get("standby") == data["sequence"],
+                "heartbeat and phone ownership differ",
+            )
+            return seq, confirmed
+        # The phone POST may have completed before the next local heartbeat
+        # was saved, or the saved heartbeat never reached the Worker.
+        require(
+            previous == seq
+            or (
+                current.get("event") in ("start", "resume")
+                and current["standby"] == data["sequence"]
+                and current["seq"] >= previous
+            ),
+            "unexpected unregistered phone sequence",
+        )
+        return max(seq, previous + 1), self.phone.interrupted_arm(data)
+
+    def transmit(self, payload):
+        try:
+            ack = self.call(payload)
+        except (OSError, RuntimeError, ValueError):
+            if payload["event"] not in ("start", "resume", "finish"):
+                raise
+            ack = self.call()
+        return self.acknowledge(payload, ack)
+
+    def acknowledge(self, payload, ack):
+        finished = payload["event"] == "finish"
+        require(
+            ack.get("run") == self.run == payload["run"]
+            and type(ack.get("seq")) is int
+            and ack.get("seq") == payload["seq"]
+            and ack.get("cycle") == payload["cycle"]
+            and ack.get("phase") == payload["phase"]
+            and ack.get("closed") is finished,
+            "stale heartbeat receipt",
+        )
+        if finished:
+            require(
+                "next" in ack
+                and ack["next"] is None
+                and "incident" in ack
+                and ack["incident"] is None,
+                "monitor did not close",
+            )
+            # Keep the independently scheduled alert until the exact finish
+            # has been accepted. Cleanup can replay after a lost DELETE reply.
+            if self.phone is not None:
+                require(
+                    (self.phone.state() or {}).get("sequence") == payload["standby"]
+                    and self.phone.close() == payload["standby"]
+                    and self.phone.pending() is None,
+                    "unresolved phone closure",
+                )
+        replace(self.folder / (self.state.stem + "-ack.json"), ack)
+        return ack
+
     def report(self, event, phase, cycle, code=""):
         current = read(self.state) if self.state.exists() else {}
         require(
@@ -135,7 +205,33 @@ class Watch:
         )
         seq = current.get("seq", 0) + 1
         confirmed = None
+        if event == "finish":
+            remote = self.call()
+            require(
+                current and remote.get("run") == self.run and phase == "done",
+                "no matching active monitor",
+            )
+            if self.phone is not None:
+                require(
+                    current.get("standby")
+                    and (self.phone.state() or {}).get("sequence") == current["standby"],
+                    "different phone reservation at finish",
+                )
+            if remote["closed"] or current["event"] == "finish":
+                require(
+                    current["event"] == "finish"
+                    and current["cycle"] == cycle
+                    and current["phase"] == phase,
+                    "no matching finish intent",
+                )
+                if remote["closed"]:
+                    return self.acknowledge(current, remote)
+                # A late first request can win the race with a retry. The
+                # Worker accepts exact replays within its 90-second window.
+                if abs(time.time_ns() // 1_000_000 - current["sent"]) <= 90_000:
+                    return self.transmit(current)
         if event in ("start", "resume"):
+            require(current.get("event") != "finish", "finish already requested")
             remote = self.call()
             if not remote["closed"]:
                 require(self.run == remote["run"], "another run owns the monitor")
@@ -161,6 +257,7 @@ class Watch:
             if event in ("start", "resume"):
                 from v4_eta import when
 
+                seq, confirmed = self.reconcile_phone(current, remote, seq, confirmed)
                 deadline = when(
                     read(self.folder / "started.json")["deadline"]
                 ).timestamp()
@@ -177,7 +274,7 @@ class Watch:
                     # publish could not be acknowledged. Keep the same ID.
                     delivery["standby"] = current["standby"]
             elif event == "finish":
-                delivery["standby"] = self.phone.close()
+                delivery["standby"] = current["standby"]
             else:
                 raise ValueError("unexpected watch event")
         payload = dict(
@@ -191,17 +288,7 @@ class Watch:
             **delivery,
         )
         replace(self.state, payload)
-        ack = self.call(payload)
-        require(
-            ack["run"] == self.run
-            and ack["seq"] == seq
-            and ack["cycle"] == cycle
-            and ack["phase"] == phase
-            and ack["closed"] == (event == "finish"),
-            "stale heartbeat receipt",
-        )
-        replace(self.folder / (self.state.stem + "-ack.json"), ack)
-        return ack
+        return self.transmit(payload)
 
 
 def probe(config, folder, local=False):
