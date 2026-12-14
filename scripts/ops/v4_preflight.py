@@ -109,7 +109,7 @@ def never_started(root, cycle, owner, token):
         and names(scene) == {"connection", "heal.json"}
         and names(scene / "connection") == {"tunnel.log", "wda.log"}
         and names(root / "logs") == {"controller.stdout", "controller.stderr"}
-        and names(cycle)
+        and names(cycle) - {"projection.json"}
         == {"dispatch.json", "estimate.json", "gui-exit.json", "gui.log", "start.json"},
         "unexpected files, preserve this attempt for review",
     )

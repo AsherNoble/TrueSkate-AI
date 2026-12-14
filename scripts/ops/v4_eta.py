@@ -25,7 +25,11 @@ def observation(record):
     end = record["storage"]["released_at"]
     seconds = (when(end) - when(record["started"])).total_seconds()
     require(seconds > 0 and 0 < trainable <= clips, "invalid completed work")
+    closed = record["collector"].get("collector_released_at")
+    storage = None if not closed else (when(end) - when(closed)).total_seconds()
+    require(storage is None or 0 < storage <= seconds, "inconsistent service times")
     return dict(
+        storage_seconds=storage,
         tranche=record["tranche"],
         started=record["started"],
         released=end,

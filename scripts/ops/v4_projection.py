@@ -1,0 +1,249 @@
+"""Historical service scenarios for partial closures and their observed accuracy.
+
+A ceiling is not a promise. Price the remaining clip target separately from
+the time to the next releases, which can contain fewer clips than requested.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from functools import lru_cache
+from itertools import product
+import json
+from math import ceil
+import random
+from statistics import median
+
+from v4_eta import WINDOW, forecast, observation, when
+from v4_runtime import read, regular, require
+
+
+def quantiles(values):
+    ordered = sorted(values)
+    return (
+        ordered[ceil(0.1 * len(ordered)) - 1],
+        median(ordered),
+        ordered[ceil(0.9 * len(ordered)) - 1],
+    )
+
+
+@lru_cache(maxsize=32)
+def paths(history, limits, storage=(), closed_clips=None):
+    """Pair yield and elapsed cost. Scale down only if a smaller limit binds."""
+    choices = []
+    for n in limits:
+        choices.append(tuple((s * min(1, n / c), min(n, c)) for s, c in history))
+    if storage:
+        choices[0] = tuple((seconds, closed_clips) for seconds in storage)
+    if len(history) ** len(limits) <= 8192:
+        return tuple(product(*choices))
+    rng = random.Random(438)
+    return tuple(tuple(rng.choice(batch) for batch in choices) for _ in range(4096))
+
+
+def projection(
+    observed,
+    limits,
+    *,
+    now,
+    opened=None,
+    deadline=None,
+    stopped=0,
+    blocked=False,
+    closed_clips=None,
+):
+    """Use observed cycle variation, including repairs, uploads and serial cleanup.
+
+    An open incident suspends any ETA. A recognized delay in the current cycle
+    consumes the wall budget, never brings the remaining work closer to done.
+    """
+    if blocked or not limits:
+        return None
+    sample = tuple((row["seconds"], row["clips"]) for row in observed[-WINDOW:])
+    require(
+        sample
+        and all(s > 0 and c > 0 for s, c in sample)
+        and all(n > 0 for n in limits),
+        "invalid service observations",
+    )
+    at = when(now)
+    elapsed = 0 if not opened else (at - when(opened)).total_seconds()
+    require(0 <= stopped <= elapsed, "invalid stopped interval")
+    age = elapsed - stopped
+    storage = ()
+    if closed_clips is not None:
+        require(0 < closed_clips <= limits[0], "wrong partial closure")
+        storage = tuple(
+            r["storage_seconds"] for r in observed[-WINDOW:] if r.get("storage_seconds")
+        )
+        require(storage, "no prior observed archive durations")
+    combinations = paths(sample, tuple(limits), storage, closed_clips)
+    basis = "since collector release" if storage else "since cycle start"
+    # Discard first-cycle durations already contradicted by elapsed service.
+    valid = [p for p in combinations if p[0][0] > age]
+    if not valid:
+        return dict(
+            basis=basis,
+            observations=len(storage or sample),
+            scenarios=0,
+            over_observed_range=True,
+            service_seconds=round(age, 2),
+            stopped_seconds=round(stopped, 2),
+            finish_at=None,
+            seconds=None,
+            clips=None,
+        )
+    totals = [sum(s for s, _ in path) - age for path in valid]
+    counts = [sum(c for _, c in path) for path in valid]
+    bands = quantiles(totals)
+    return dict(
+        basis=basis,
+        observations=len(storage or sample),
+        scenarios=len(valid),
+        over_observed_range=False,
+        service_seconds=round(age, 2),
+        stopped_seconds=round(stopped, 2),
+        seconds=[round(t, 2) for t in bands],
+        clips=list(quantiles(counts)),
+        finish_at=[(at + timedelta(seconds=t)).isoformat() for t in bands],
+        exceeding_deadline=sum(
+            t > (when(deadline) - at).total_seconds() for t in totals
+        )
+        if deadline
+        else None,
+    )
+
+
+def pauses(path, tranche, opened, now):
+    """Only count declared interruptions. Stop at the first resume of each incident."""
+    if not opened or not path.exists():
+        return 0
+    first, end = when(opened), when(now)
+    active = None
+    seconds = 0.0
+    for raw in regular(path).read_bytes().splitlines():
+        row = json.loads(raw)
+        if row["tranche"] != tranche or row["event"] not in ("blocked", "resuming"):
+            continue
+        stamp = when(row["utc"])
+        if stamp < first or stamp > end:
+            continue
+        if row["event"] == "blocked" and active is None:
+            active = stamp
+        elif row["event"] == "resuming" and active is not None:
+            require(stamp >= active, "reversed recovery clock")
+            seconds += (stamp - active).total_seconds()
+            active = None
+    if active is not None:
+        seconds += (end - active).total_seconds()
+    return seconds
+
+
+def accuracy(plan, row):
+    if not plan or not plan["seconds"]:
+        return None
+    low, point, high = plan["seconds"]
+    return dict(
+        seconds=plan["seconds"],
+        actual_seconds=row["seconds"],
+        within=low <= row["seconds"] <= high,
+        absolute_error_seconds=round(abs(point - row["seconds"]), 2),
+        clips=plan["clips"],
+        actual_clips=row["clips"],
+    )
+
+
+def live(rows, limits, cycle, opened, now, deadline, incident):
+    events = cycle.directory.parent / "events.jsonl"
+    stopped = pauses(events, cycle.slug, opened, now)
+    # The long-run rate model is a quota scenario. Do not subtract downtime
+    # from the work left to do. The handback clock can use the actual yield.
+    offset = (when(opened) + timedelta(seconds=stopped)).isoformat() if opened else None
+    handback = cycle.directory / "collector-result.json"
+    closed = None
+    if (
+        opened
+        and not incident
+        and handback.is_file()
+        and any(r.get("storage_seconds") for r in rows[-WINDOW:])
+    ):
+        result = read(handback)
+        if result.get("collector_released_at"):
+            from v4_handback import closed_result
+
+            closed = closed_result(result)["progress"]["clips"]
+            opened = result["collector_released_at"]
+            stopped = pauses(events, cycle.slug, opened, now)
+    return offset, projection(
+        rows,
+        limits,
+        now=now,
+        opened=opened,
+        deadline=deadline,
+        blocked=incident,
+        stopped=stopped,
+        closed_clips=closed,
+    )
+
+
+def calendar(observed, now):
+    """Also expose gaps when a series of bounded campaigns is not continuous."""
+    elapsed = (when(now) - when(observed[0]["started"])).total_seconds()
+    service = sum(r["seconds"] for r in observed)
+    if elapsed < service - 0.01:
+        return None
+    return dict(
+        hours=round(elapsed / 3600, 3),
+        released_per_hour=round(sum(r["clips"] for r in observed) * 3600 / elapsed, 2),
+        hours_outside_closed_cycles=round((elapsed - service) / 3600, 3),
+    )
+
+
+def replay(records, pool, total):
+    """Use only earlier verified completions to estimate each subsequent tranche."""
+    observed = []
+    comparisons = []
+    for record in records:
+        row = observation(record)
+        if observed:
+            tag = row["tranche"].split("-")[0]
+            start = read(pool / (tag + "-started.json"))
+            cap = start["target"]
+            require(
+                start["token"] == row["started"] and row["clips"] <= cap,
+                "unbound original target",
+            )
+            guess = projection(observed, [cap], now=row["started"])
+            rate = forecast(observed, [cap], total=total, now=row["started"])[
+                "campaign"
+            ]
+            lo, _, hi = rate["rate_scenarios_hours"]
+            dur = row["seconds"]
+            comparisons.append(
+                dict(
+                    tranche=row["tranche"],
+                    prior=len(observed),
+                    limit=cap,
+                    full_expected_seconds=rate["seconds"],
+                    full_within=lo <= dur / 3600 <= hi,
+                    full_absolute_error_seconds=round(abs(rate["seconds"] - dur), 2),
+                    closure=accuracy(guess, row),
+                )
+            )
+        observed.append(row)
+    require(comparisons, "need two completed cycles to test a forecast")
+    return dict(
+        observations=observed,
+        calendar=calendar(observed, observed[-1]["released"]),
+        comparisons=comparisons,
+        cycles=len(comparisons),
+        within_rate=sum(c["full_within"] for c in comparisons),
+        within_closure=sum(c["closure"]["within"] for c in comparisons),
+        rate_median_absolute_error_h=round(
+            median(c["full_absolute_error_seconds"] for c in comparisons) / 3600, 3
+        ),
+        closure_median_absolute_error_h=round(
+            median(c["closure"]["absolute_error_seconds"] for c in comparisons) / 3600,
+            3,
+        ),
+    )

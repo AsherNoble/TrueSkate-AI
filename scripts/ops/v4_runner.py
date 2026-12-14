@@ -30,6 +30,7 @@ from v4_cycle import Cycle, sealed
 from v4_eta import forecast, observation, score, when
 from v4_heartbeat import Watch
 from v4_names import dated_name
+from v4_projection import accuracy, calendar, live, projection
 from v4_release import campaign
 from v4_runtime import (
     Blocked,
@@ -197,15 +198,35 @@ class Runner:
         print(json.dumps(row), flush=True)
 
     def eta(self):
-        return forecast(
+        limits = [c["limit"] for c in self.spec["cycles"][self.index :]]
+        now = utc()
+        offset, closure = live(
             self.observed,
-            [c["limit"] for c in self.spec["cycles"][self.index :]],
+            limits,
+            self.cycle,
+            self.opened,
+            now,
+            self.deadline,
+            self.incident,
+        )
+        estimate = forecast(
+            self.observed,
+            limits,
             total=TARGET,
-            now=utc(),
-            opened=self.opened,
+            now=now,
+            opened=offset,
             deadline=self.deadline,
             blocked=self.incident,
         )
+        estimate.update(closure=closure, calendar=calendar(self.observed, now))
+        if self.opened:
+            estimate["interrupted_seconds"] = round(
+                (when(offset) - when(self.opened)).total_seconds(), 2
+            )
+            estimate["elapsed_seconds"] = round(
+                (when(now) - when(self.opened)).total_seconds(), 2
+            )
+        return estimate
 
     def snapshot(self, status):
         replace(
@@ -446,6 +467,11 @@ class Runner:
         row = observation(record)
         prediction = read(c.directory / "estimate.json")
         scorecard = score(prediction, row)
+        initial = read(c.directory / "projection.json")
+        scorecard.update(
+            closure=accuracy(initial["estimate"], row),
+            reconstructed=initial["reconstructed"],
+        )
         write(c.directory / "accuracy.json", scorecard)
         self.records.append(record)
         self.observed.append(row)
@@ -547,7 +573,6 @@ class Runner:
             )
             self.deadline = start["deadline"]
             self.phase = "recover"
-            self.log("resuming")
             self.reconcile()
         else:
             now = datetime.now(timezone.utc)
@@ -572,6 +597,7 @@ class Runner:
                 if resume:
                     self.allowed()
                     self.resume_ready()
+                    self.log("resuming")
                 self.report("start")
                 self.active = True
                 self.snapshot("running")
@@ -596,6 +622,20 @@ class Runner:
                     deadline=self.deadline,
                 )
                 write(c.directory / "estimate.json", prediction)
+                write(
+                    c.directory / "projection.json",
+                    dict(
+                        reconstructed=bool(
+                            self.spec.get("previous_setup") and self.index == 0
+                        ),
+                        estimate=projection(
+                            self.observed,
+                            [c.item["limit"]],
+                            now=self.opened,
+                            deadline=self.deadline,
+                        ),
+                    ),
+                )
                 self.accept(self.one())
             self.phase = "done"
             self.report("finish")
