@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-14 — Paris connection failures (V4-147-20261214)
+
+- **Ran** Retried the empty scene setup via Inbound and ran three fresh Paris schedules. Replayed historical costs at two simultaneous Drive uploads.
+- **Result** Two foreground checks timed out during play and the last screenshot timed out before play. The controller released the rig with zero clips. The estimated clean rate rises from 106 to 160 per hour when two recordings share an archive. [Pilot and assumptions](experiments/V4-147-20261214.md)
+- **Decision** Leave the stopped packet closed to dispatch. Measure connection delays without recording. Keep the original timing and safety limits.
+
 ## 2026-12-14 — V4 service clock (V4-147-20261214)
 
 - **Ran** Replayed the eight releases and three zero-yield attempts, excluding only the 69,934.609908 seconds between H02 release and H03 start.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** checked 50 synthetic colour pairs from park previews and a complete tagged stock recording fixture, including a deliberately wrong dispatch image.
 - **Result** The old conversion alone exceeded four intensity levels on all five Paris pairs. Matching BT.709 luma kept all five within 0.01. The wrong image still failed and both marker checks passed on the correct one.
 - **Decision** For future captures choose the conversion once from the independent park diagnostic. Only Paris has the new tag. Preserve the current release, historical receipts and 5 ms limit.
-
-## 2026-12-12 — Offline V4 recovery and native clip audits (IDM-DRIVE-RETENTION-20261212)
-
-- **Ran** reconciled 17 compact pairs and 12 withheld paths, tested recovery across two windows and interrupted cleanup on synthetic fixtures, and checked native clip review against 254 saved recording indexes.
-- **Result** each training member downloaded once. Recovery reproduced the loader digest, links and withheld bytes. The latest collector matched all 1,026 A+B windows. Storage passed 144 tests and the R4c overlay passed 216.
-- **Decision** use one compact proof per cleared set and separate movie proofs. Keep the full restore, exclusive booking, exact plan approval and fresh cloud checks before removal. Use `clip-audit` with the collector's final episode list.
