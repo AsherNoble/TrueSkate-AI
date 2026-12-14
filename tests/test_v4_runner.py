@@ -4,6 +4,7 @@ import sys
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -139,11 +140,173 @@ def test_two_cycles_and_finite_completion(env):
         and summary["trainable"] == 144
     )
     assert rt.read(sim.folder / "state.json")["eta"]["verified"] == 219
+    assert create().status() == rt.read(sim.folder / "state.json")
     assert watch.events[-1][:2] == ("finish", "done")
     assert all(k == 1 for k in counts.values())
     for resume in (True, False):
         with pytest.raises(rt.Blocked):
             create().run(resume)
+
+
+@pytest.mark.parametrize("stale", ["running", "blocked", "missing"])
+def test_status_after_final_snapshot_failure_is_read_only(env, monkeypatch, stale):
+    create, counts, _, watch = env
+    sim = create()
+    save = sim.snapshot
+
+    def interrupt(status):
+        if status != "finished":
+            save(status)
+        elif stale == "blocked":
+            raise OSError("final snapshot failed")
+
+    monkeypatch.setattr(sim, "snapshot", interrupt)
+    if stale == "blocked":
+        with pytest.raises(OSError, match="final snapshot"):
+            sim.run()
+    else:
+        sim.run()
+    state = sim.folder / "state.json"
+    if stale == "missing":
+        state.unlink()
+    else:
+        assert rt.read(state)["status"] == stale
+
+    def evidence():
+        return {
+            p: p.read_bytes() for p in sim.rig.evidence.rglob("*") if p.is_file()
+        }
+
+    before, operations, events = evidence(), counts.copy(), watch.events.copy()
+    reader = create()
+    reader.watch = None
+    report = reader.status()
+    assert report["status"] == "finished" and report["phase"] == "done"
+    assert report["recovered_from_receipts"] and report["pid"] is None
+    assert report["snapshot_incident"] == sim.incident
+    assert report["completed"] == 2 and report["observed"] == sim.observed[-2:]
+    assert report["eta"]["verified"] == 219
+    assert report["eta"]["outcomes"]["total"]["released"] == 3
+    assert reader.index == 0 and reader.status() == report
+    assert evidence() == before and counts == operations and watch.events == events
+    with pytest.raises(rt.Blocked, match="cannot restart"):
+        reader.run(resume=True)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "missing",
+        "torn",
+        "run",
+        "key",
+        "completed",
+        "verified",
+        "trainable",
+        "utc",
+        "cycle",
+        "collector",
+        "handback",
+        "unreleased",
+        "other-run",
+        "wrong-snapshot-total",
+        "later-incident",
+    ],
+)
+def test_status_refuses_unproven_completion(env, change):
+    create, *_ = env
+    sim = create()
+    final = sim.run()
+    receipt = sim.folder / "finished.json"
+    cycle = sim.make_cycle(0)
+    verified = cycle.directory / "verified.json"
+    gate = cycle.proof / "storage-handback.json"
+    if change == "missing":
+        receipt.unlink()
+    elif change == "torn":
+        rt.replace(receipt, b'{"completed":2,')
+    elif change in final:
+        final[change] = sim.spec["prepared"] if change == "utc" else 0
+        rt.replace(receipt, final)
+    elif change == "cycle":
+        verified.unlink()
+    elif change == "collector":
+        rt.replace(cycle.directory / "collector-result.json", {})
+    elif change == "handback":
+        rt.replace(gate, {})
+    elif change == "unreleased":
+        row = dict(rt.read(gate), rig_released=False)
+        rt.replace(gate, row)
+        rt.replace(verified, dict(rt.read(verified), storage=row))
+    elif change == "other-run":
+        rt.replace(sim.folder / "state.json", {"status": "running", "run": "b" * 32})
+    else:
+        state = rt.read(sim.folder / "state.json")
+        if change == "wrong-snapshot-total":
+            state["eta"]["verified"] += 1
+        else:
+            state.update(
+                status="blocked", phase="capture", incident="restore", utc=rt.utc()
+            )
+        rt.replace(sim.folder / "state.json", state)
+    with pytest.raises(rt.Blocked):
+        create().status()
+
+
+def test_preflight_and_live_outcomes_leave_launch_and_scoring_alone(env, monkeypatch):
+    create, *_ = env
+    sim = create()
+    stamp = datetime.fromisoformat(sim.spec["prepared"])
+    sim.spec.update(
+        reserved_before=0,
+        failures=[
+            {
+                "started": (stamp - timedelta(minutes=40)).isoformat(),
+                "blocked": (stamp - timedelta(minutes=10)).isoformat(),
+                "clips": 0,
+            }
+        ],
+    )
+    sim.key = rt.replace(sim.package / "campaign.json", sim.spec)
+    sim.cycle = sim.make_cycle(0)
+    sim.watch.phone = SimpleNamespace(budget=lambda _: 300)
+    monkeypatch.setattr("v4_services.ready", lambda *_: True)
+    monkeypatch.setattr(
+        sim.cycle, "preflight", lambda _: ({"quotas": []}, None, {}, set())
+    )
+    before = sim.check()["eta"]["outcomes"]
+    assert before["zero_yield_streak"] == 1 and before["total"]["failed"] == 1
+    sim.run()
+    after = sim.status()["eta"]["outcomes"]
+    assert after["zero_yield_streak"] == 0 and after["total"]["released"] == 3
+    assert after["total"]["failed_seconds"] == 1800
+    assert "outcomes" not in rt.read(sim.folder / "started.json")["launch"]
+    for name in ("estimate.json", "projection.json", "accuracy.json"):
+        assert b"outcomes" not in (sim.cycle.directory / name).read_bytes()
+
+
+@pytest.mark.parametrize("failure", ["outcomes", "forecast"])
+def test_report_failure_does_not_mask_an_incident(env, monkeypatch, failure):
+    create, counts, _, watch = env
+    sim = create()
+
+    def unavailable(*_):
+        raise RuntimeError("unavailable history")
+
+    if failure == "outcomes":
+        monkeypatch.setattr(run, "recent_outcomes", unavailable)
+    else:
+        original = sim.eta
+        monkeypatch.setattr(
+            sim, "eta", lambda: unavailable() if sim.incident else original()
+        )
+    sim.rig.stop.touch()
+    with pytest.raises(rt.Blocked):
+        sim.run()
+    state = create().status()
+    assert state["status"] == "blocked" and state["incident"] == "held"
+    assert not counts and watch.events[-1][-1] == "held"
+    assert state["eta"]["outcomes"] is None
 
 
 @pytest.mark.parametrize(

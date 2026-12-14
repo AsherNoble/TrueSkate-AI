@@ -26,7 +26,7 @@ if __name__ == "__main__" and sys.flags.isolated:
 
 from build_v4_tranche import TARGET
 from v4_cycle import Cycle, sealed
-from v4_eta import effective, forecast, observation, score, when
+from v4_eta import effective, forecast, observation, recent_outcomes, score, when
 from v4_heartbeat import Watch
 from v4_names import dated_name
 from v4_projection import accuracy, calendar, launch_estimate, live, projection
@@ -35,6 +35,7 @@ from v4_runtime import (
     Blocked,
     Rig,
     append,
+    encode,
     locked,
     read,
     regular,
@@ -197,6 +198,30 @@ class Runner:
         append(self.folder / "events.jsonl", row)
         print(json.dumps(row), flush=True)
 
+    def outcomes(self, observed):
+        # This is operator context only. A reporting failure must never
+        # stop work or replace the incident that caused a blocked snapshot.
+        try:
+            return recent_outcomes(observed, self.spec.get("failures"))
+        except Exception:
+            return None
+
+    def history(self, observed, opened, now, incident):
+        data = {
+            "calendar": calendar(observed, now),
+            "outcomes": self.outcomes(observed),
+        }
+        if self.spec.get("failures"):
+            data["service"] = effective(
+                observed,
+                self.spec["failures"],
+                opened,
+                now,
+                total=TARGET,
+                blocked=bool(incident),
+            )
+        return data
+
     def eta(self):
         limits = [c["limit"] for c in self.spec["cycles"][self.index :]]
         now = utc()
@@ -218,16 +243,10 @@ class Runner:
             deadline=self.deadline,
             blocked=self.incident,
         )
-        estimate.update(closure=closure, calendar=calendar(self.observed, now))
-        if self.spec.get("failures"):
-            estimate["service"] = effective(
-                self.observed,
-                self.spec["failures"],
-                self.opened,
-                now,
-                total=TARGET,
-                blocked=bool(self.incident),
-            )
+        estimate.update(
+            closure=closure,
+            **self.history(self.observed, self.opened, now, self.incident),
+        )
         if self.opened:
             estimate["interrupted_seconds"] = round(
                 (when(offset) - when(self.opened)).total_seconds(), 2
@@ -238,6 +257,15 @@ class Runner:
         return estimate
 
     def snapshot(self, status):
+        try:
+            estimate = self.eta()
+        except Exception:
+            if status != "blocked":
+                raise
+            # Preserve the stop even when its timing inputs are unavailable.
+            estimate = dict(
+                blocked=self.incident, campaign=None, target=None, outcomes=None
+            )
         replace(
             self.folder / "state.json",
             {
@@ -250,10 +278,114 @@ class Runner:
                 "completed": self.index,
                 "incident": self.incident,
                 "incident_detail": self.incident_detail,
-                "eta": self.eta(),
+                "eta": estimate,
                 "observed": self.observed[-self.index :] if self.index else [],
             },
         )
+
+    def status(self):
+        """Read receipts only. Never replay a transition to repair a stale snapshot."""
+        try:
+            path = self.folder / "state.json"
+            state = read(path) if os.path.lexists(path) else None
+            if state is not None:
+                require(
+                    state["run"] == self.spec["run"]
+                    and state["status"] in ("running", "blocked", "finished"),
+                    "different owner or unknown campaign status",
+                )
+            terminal = self.folder / "finished.json"
+            if not os.path.lexists(terminal):
+                require(
+                    state and state["status"] != "finished",
+                    "missing snapshot or unproven completion",
+                )
+                return state
+            return self.finished_status(read(terminal), state)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise Blocked("incomplete or invalid campaign status") from exc
+
+    def finished_status(self, final, state):
+        start = read(self.folder / "started.json")
+        require(
+            start["run"] == final["run"] == self.spec["run"]
+            and start["key"] == final["key"] == self.key
+            and start["commit"] == self.spec["commit"],
+            "different terminal owner",
+        )
+        rows = []
+        previous = when(start["started"])
+        for i in range(len(self.spec["cycles"])):
+            c = self.make_cycle(i)
+            opened = read(c.directory / "start.json")
+            verified = read(c.directory / "verified.json")
+            require(
+                opened["key"] == c.identity["campaign"] == self.key
+                and opened["tranche"] == verified["tranche"] == c.slug
+                and opened["utc"] == verified["started"]
+                and previous <= when(opened["utc"])
+                and verified["collector"] == read(c.directory / "collector-result.json")
+                and verified["storage"] == read(c.proof / "storage-handback.json"),
+                "inconsistent terminal cycle",
+            )
+            sealed(verified)
+            row = observation(verified)
+            require(row["clips"] <= c.item["limit"], "cycle exceeds its limit")
+            rows.append(row)
+            previous = when(row["released"])
+        require(
+            previous <= when(final["utc"]) <= when(utc())
+            and encode(final) == encode(self.completion(rows, final["utc"])),
+            "inconsistent terminal totals or time",
+        )
+        observed = [*map(observation, self.spec["prior"]), *rows]
+        if state and state["status"] == "finished":
+            require(
+                state["phase"] == "done"
+                and state["completed"] == len(rows)
+                and state["tranche"] == rows[-1]["tranche"]
+                and state["observed"] == rows
+                and state["eta"]["verified"] == sum(r["clips"] for r in observed)
+                and state["eta"]["trainable"] == sum(r["trainable"] for r in observed)
+                and state["incident"] is None,
+                "contradictory finished snapshot",
+            )
+            return state
+        if state and state["status"] == "blocked":
+            require(
+                state["phase"] == "done" or when(state["utc"]) <= when(final["utc"]),
+                "newer incident contradicts completion",
+            )
+        # finished.json is durable before the final log and snapshot. Rebuild
+        # only the response, without claiming that this reader owns the run.
+        now = final["utc"]
+        eta = forecast(observed, [], total=TARGET, now=now, deadline=start["deadline"])
+        eta.update(closure=None, **self.history(observed, None, now, None))
+        return {
+            "run": final["run"],
+            "pid": None,
+            "phase": "done",
+            "tranche": rows[-1]["tranche"],
+            "status": "finished",
+            "utc": now,
+            "completed": len(rows),
+            "incident": None,
+            "incident_detail": None,
+            "eta": eta,
+            "observed": rows,
+            "recovered_from_receipts": True,
+            "snapshot_incident": state.get("incident") if state else None,
+        }
+
+    def completion(self, rows, stamp):
+        return {
+            "run": self.spec["run"],
+            "key": self.key,
+            "completed": len(rows),
+            "verified": sum(r["clips"] for r in rows),
+            "trainable": sum(r["trainable"] for r in rows),
+            "utc": stamp,
+        }
 
     def report(self, event, code=""):
         """Recover a lost finish acknowledgment without opening another incident."""
@@ -706,14 +838,7 @@ class Runner:
             self.phase = "done"
             self.report("finish")
             self.active = False
-            final = {
-                "run": self.spec["run"],
-                "key": self.key,
-                "completed": self.index,
-                "verified": sum(r["clips"] for r in self.observed[-self.index :]),
-                "trainable": sum(r["trainable"] for r in self.observed[-self.index :]),
-                "utc": utc(),
-            }
+            final = self.completion(self.observed[-self.index :], utc())
             write(self.folder / "finished.json", final)
             self.log("finished", verified=final["verified"])
             self.snapshot("finished")
@@ -753,6 +878,7 @@ class Runner:
                 + int(bool(proof.get("withheld"))),
                 "files": len(proof["files"]),
                 "alert_delay_seconds": delay,
+                "eta": {"outcomes": self.outcomes(self.observed)},
             }
         for i in range(len(self.spec["cycles"])):
             cycle = self.make_cycle(i)
@@ -812,7 +938,11 @@ def main():
     )
     spec = campaign(args.package, args.key)
     folder = rig.evidence / ("V4-RUN-" + spec["run"])
-    watch = Watch(args.watch, folder, spec["run"]).protect()
+    watch = (
+        None
+        if args.action == "status"
+        else Watch(args.watch, folder, spec["run"]).protect()
+    )
     runner = Runner(rig, args.package, args.key, spec, watch)
     if args.action in ("install-services", "verify-services", "renew-test-profile"):
         from v4_service_check import service
@@ -849,7 +979,7 @@ def main():
         print(json.dumps(result), flush=True)
         return
     if args.action == "status":
-        print(json.dumps(read(folder / "state.json")), flush=True)
+        print(json.dumps(runner.status()), flush=True)
         return
     with locked(rig.runtime / "tmp/v4-campaign.lock"):
         if args.action == "check":
