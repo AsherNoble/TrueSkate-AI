@@ -200,3 +200,24 @@ def test_only_the_pinned_unspent_cell_can_follow_a_fully_withheld_block(failed):
     ):
         with pytest.raises(Blocked):
             validation(dict(spec, **changed))
+
+
+def test_effective_range_preserves_all_failure_samples_and_open_time(failed):
+    from v4_runtime import encode
+    from v4_eta import service_range
+
+    sample = ((3600, 100), (3600, 0))
+    before = service_range(sample, 0, 300)
+    later = service_range(sample, 3600, 300)
+    assert before["remaining_hours"] == [3, 6, None]
+    assert later["remaining_hours"] == [4.5, 9, None]
+    assert before["no_release"] == later["no_release"] > 100
+    assert before["samples"] == 1000 and before["attempts"] == 2
+    assert b"null" in encode(later)
+    assert service_range(sample, 0, 0)["remaining_hours"] == [0, 0, 0]
+    rows = [
+        dict(started="2026-12-14T01:00:00Z", released="2026-12-14T02:00:00Z", clips=100)
+    ]
+    args = (rows, [failed], "2026-12-14T05:00:00Z", "2026-12-14T06:00:00Z")
+    assert effective(*args, total=400)["variability"] == later
+    assert effective(*args, total=400, blocked=True)["variability"] is None

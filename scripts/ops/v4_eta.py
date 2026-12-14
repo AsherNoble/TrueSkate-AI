@@ -137,6 +137,43 @@ def score(prediction, actual):
     )
 
 
+@lru_cache(maxsize=32)
+def service_samples(history):
+    """Resample whole attempts. A failed campaign costs time and produces zero."""
+    rng = random.Random(438)
+    totals = []
+    for _ in range(1000):
+        sample = rng.choices(history, k=len(history))
+        totals.append((sum(t for t, _ in sample), sum(n for _, n in sample)))
+    return tuple(totals)
+
+
+def service_range(history, open_seconds, remaining):
+    """An open cycle contributes its actual cost once to every scenario.
+
+    Do not discard all-failure samples or pretend they have a finite finish.
+    Unbounded percentiles are null in the serialized report.
+    """
+    values = []
+    no_yield = 0
+    for spent, clips in service_samples(history):
+        if clips == 0:
+            no_yield += 1
+            values.append(None if remaining else 0)
+        else:
+            values.append((spent + open_seconds) * remaining / clips / 3600)
+    values.sort(key=lambda x: (x is None, x))
+    return {
+        "attempts": len(history),
+        "samples": len(values),
+        "no_release": no_yield,
+        "remaining_hours": [
+            round(values[i], 2) if values[i] is not None else None
+            for i in (99, 499, 899)
+        ],
+    }
+
+
 def effective(observed, failures, started, now, *, total, blocked=False):
     """All launched work, including archived zero-yield attempts and an open cycle.
 
@@ -160,7 +197,22 @@ def effective(observed, failures, started, now, *, total, blocked=False):
         last = stop
     count = sum(r["clips"] for r in observed)
     require(service > 0 and count > 0, "missing released history")
+    history = tuple(
+        (duration, clips)
+        for _, duration, clips in sorted(
+            [
+                (a, (b - a).total_seconds(), row["clips"])
+                for (a, b), row in zip(spans, observed, strict=True)
+            ]
+            + [(a, (b - a).total_seconds(), 0) for a, b in stops]
+        )
+    )
+    open_seconds = (end - when(started)).total_seconds() if started else 0
+    remaining = max(0, total - count)
     return {
+        "variability": None
+        if blocked
+        else service_range(history, open_seconds, remaining),
         "failed_attempts": len(stops),
         "failed_seconds": round(
             sum((stop - first).total_seconds() for first, stop in stops), 2
@@ -169,5 +221,5 @@ def effective(observed, failures, started, now, *, total, blocked=False):
         "released_per_hour": round(count * 3600 / service, 2),
         "remaining_hours_at_rate": None
         if blocked
-        else round(max(0, total - count) * service / count / 3600, 2),
+        else round(remaining * service / count / 3600, 2),
     }
