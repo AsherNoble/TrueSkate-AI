@@ -91,7 +91,7 @@ args=[sys.executable,"-IBu",str(runner),"--package",str(root),"--key",key,
 env=dict(HOME=str(Path.home()),PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
          LC_ALL="C",TRUESKATE_PARK_PROFILE="round4",OMP_NUM_THREADS="2",OPENBLAS_NUM_THREADS="1",
          VECLIB_MAXIMUM_THREADS="2",PYTHONDONTWRITEBYTECODE="1")
-if action in ("install-services","verify-services"):
+if action in ("install-services","verify-services","renew-test-profile"):
     check(len(service)==1)
     sys.exit(subprocess.run(args+["--service-folder",service[0],action],cwd=root,env=env).returncode)
 check(not service)
@@ -166,6 +166,7 @@ def main():
             "resume",
             "status",
             "verify-services",
+            "renew-test-profile",
             "install-services",
         ),
     )
@@ -174,7 +175,11 @@ def main():
         re.fullmatch(r"v4-watch-[a-z0-9-]+", args.watch_directory),
         "unexpected watch directory",
     )
-    service = args.action in ("verify-services", "install-services")
+    service = args.action in (
+        "verify-services",
+        "install-services",
+        "renew-test-profile",
+    )
     require(
         service == (args.service_folder is not None)
         and (

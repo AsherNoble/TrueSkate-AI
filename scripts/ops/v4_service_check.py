@@ -165,7 +165,7 @@ def probe(cfg, guard, get, post, close, measure=clock):
         close(base)
 
 
-def service(rig, name, deadline, holds, *, replace_apps=False):
+def service(rig, name, deadline, holds, *, replace_apps=False, renew_test=False):
     """The caller supplies the campaign's stop files. No new recording, tap or USB command."""
     from xr2_timed_paths.run_comparison import connection
     from record_pico_kickflips import http
@@ -214,14 +214,19 @@ def service(rig, name, deadline, holds, *, replace_apps=False):
         ok = False
         try:
             guard()
-            if replace_apps:
-                with connection(cfg, out, require_wda=False) as ep:
-                    guard()
-                    require(
-                        products(folder, cfg, deadline) == expires,
-                        "signed apps changed",
-                    )
+            from v4_xctest import confirm
+
+            with connection(cfg, out, require_wda=False) as ep:
+                guard()
+                require(
+                    products(folder, cfg, deadline) == expires, "signed apps changed"
+                )
+                if replace_apps:
                     install(folder, cfg, out, ep, get, guard)
+                if renew_test or replace_apps:
+                    guard()
+                    refused(get)
+                test = confirm(folder, cfg, ep, out, renew_test or replace_apps)
             guard()
             with connection(cfg, out):
                 result = probe(cfg, guard, get, post, close)
@@ -238,6 +243,7 @@ def service(rig, name, deadline, holds, *, replace_apps=False):
                 expires=expires,
                 signed=sha(regular(folder / "signed.json")),
                 check=out.name,
+                xctest=test,
                 token=booking["v4_token"],
                 released=done,
             ),

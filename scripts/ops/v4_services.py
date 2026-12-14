@@ -142,6 +142,9 @@ def products(folder, cfg, deadline):
         begin = raw.index(b"<?xml")
         doc = plistlib.loads(raw[begin : raw.index(b"</plist>", begin) + 8])
         result[name] = coverage(doc, proof["team"], bundle, cfg.udid, deadline)
+    from v4_xctest import product
+
+    result["xctest"] = product(folder, cfg, deadline)
     return result
 
 
@@ -173,6 +176,14 @@ def ready(rig, deadline):
         "unknown XR2 service check",
     )
     done = released(rig, work, OWNER, receipt["token"])
+    test = read(work / "test-profile.json")
+    require(
+        test["status"] in ("present", "installed")
+        and test["sha256"]
+        == receipt["xctest"]
+        == read(folder / "test-profile.json")["sha256"],
+        "unverified XCTest profile",
+    )
     require(
         receipt["released"] == done
         and when(read(work / "rig-lease.json")["earliest"])

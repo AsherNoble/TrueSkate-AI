@@ -727,6 +727,7 @@ def main():
             "status",
             "install-services",
             "verify-services",
+            "renew-test-profile",
         ),
     )
     args = parser.parse_args()
@@ -745,7 +746,7 @@ def main():
     folder = rig.evidence / ("V4-RUN-" + spec["run"])
     watch = Watch(args.watch, folder, spec["run"]).protect()
     runner = Runner(rig, args.package, args.key, spec, watch)
-    if args.action in ("install-services", "verify-services"):
+    if args.action in ("install-services", "verify-services", "renew-test-profile"):
         from v4_service_check import service
 
         require(args.service_folder, "missing XR2 builds")
@@ -777,6 +778,7 @@ def main():
             deadline,
             holds,
             replace_apps=args.action == "install-services",
+            renew_test=args.action == "renew-test-profile",
         )
         print(json.dumps(result), flush=True)
         return

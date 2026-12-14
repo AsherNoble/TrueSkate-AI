@@ -153,4 +153,7 @@ def stage(rig, folder, originals, deadline):
         stamp["sources"][app.name] = sha(regular(source / app.stem))
     stamp["timing_library"] = wda_library(folder / APPS[0])
     write(folder / "signed.json", stamp)
+    from v4_xctest import stage_test
+
+    stage_test(folder, cfg, deadline, catalog, identities)
     return products(folder, cfg, deadline)

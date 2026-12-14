@@ -49,6 +49,65 @@ def test_revision_must_be_in_the_live_framework_not_the_debug_symbols(tmp_path):
     assert vs.wda_library(tmp_path) == digest
 
 
+def test_separate_test_bundle_profile_requires_matching_code_and_certificate():
+    from v4_xctest import check_nested
+
+    cfg = SimpleNamespace(runner="app", udid="intended")
+    doc = profile()
+    doc["Entitlements"].update(
+        {
+            "application-identifier": "team.app.xctrunner",
+            "keychain-access-groups": ["team.*"],
+        }
+    )
+    ent = dict(
+        doc["Entitlements"], **{"keychain-access-groups": ["team.app.xctrunner"]}
+    )
+    expiry = check_nested(doc, ent, b"cert", "team", cfg, date(12).isoformat())
+    assert expiry
+    for who, cert in (
+        (ent, b"other"),
+        (dict(ent, **{"application-identifier": "team.app"}), b"cert"),
+        (dict(ent, **{"keychain-access-groups": ["other"]}), b"cert"),
+    ):
+        with pytest.raises(rt.Blocked):
+            check_nested(doc, who, cert, "team", cfg, date(12).isoformat())
+
+
+def test_profile_install_is_exact_idempotent_and_requires_on_device_readback():
+    import asyncio
+    from v4_xctest import ensure
+
+    class Device:
+        def __init__(self):
+            self.rows = [SimpleNamespace(buf=b"expired")]
+            self.calls = 0
+
+        async def copy_all(self):
+            return list(self.rows)
+
+        async def install(self, data):
+            self.calls += 1
+            self.rows.append(SimpleNamespace(buf=data.read()))
+            return dict(Status=0)
+
+    client = Device()
+    with pytest.raises(ValueError):
+        asyncio.run(ensure(client, b"fresh", False))
+    assert client.calls == 0
+    assert asyncio.run(ensure(client, b"fresh", True)) == "installed"
+    for allow in (True, False):
+        assert asyncio.run(ensure(client, b"fresh", allow)) == "present"
+    assert client.calls == 1 and [x.buf for x in client.rows] == [b"expired", b"fresh"]
+
+    async def lost(data):
+        return dict(Status=0)
+
+    client.install = lost
+    with pytest.raises(RuntimeError):
+        asyncio.run(ensure(client, b"other", True))
+
+
 def test_profile_selection_needs_cert_and_device_through_deadline():
     ident = hashlib.sha1(b"cert").hexdigest().upper()
     docs = [
@@ -107,7 +166,10 @@ def test_ready_requires_two_launch_proofs_and_real_release(rig, monkeypatch):
     expires = {app: date(24).isoformat() for app in vs.APPS}
     monkeypatch.setattr(vs, "config", lambda r: None)
     monkeypatch.setattr(vs, "products", lambda *args: expires)
+    rt.write(folder / "test-profile.json", dict(sha256="current"))
+    rt.write(work / "test-profile.json", dict(sha256="current", status="present"))
     body = dict(
+        xctest="current",
         signed=rt.write(folder / "signed.json", {}),
         token=row["v4_token"],
         released=done,
@@ -128,6 +190,7 @@ def test_ready_requires_two_launch_proofs_and_real_release(rig, monkeypatch):
     assert vs.ready(rig, deadline)
     assert not vs.ready(rig, date(48).isoformat())
     for update in (
+        dict(xctest="expired"),
         dict(replies=4),
         dict(game=False),
         dict(idle=False),
