@@ -1080,7 +1080,12 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
     pilot = os.environ.get('TRUESKATE_WDA_FOREGROUND_TAKE')
     if pilot and pilot == args.out.name:
         from wda_foreground import ForegroundReader
-        reader = ForegroundReader(phone)
+        timed_take = os.environ.get('TRUESKATE_WDA_FOREGROUND_TIMING_TAKE')
+        if (timed_take == pilot and len(pilot) <= 80
+                and all(c.isascii() and (c.isalnum() or c in '-_') for c in pilot)):
+            reader = ForegroundReader(phone, retain_times=True)
+        else:
+            reader = ForegroundReader(phone)
     def confirmed_disarm():
         done.set()
         after_disarm()

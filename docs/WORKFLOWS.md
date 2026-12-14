@@ -1357,9 +1357,17 @@ directory name in the isolated collector. During that playback only, the guard
 can reuse one HTTP connection. Every poll still sends a new read of
 `/wda/activeAppInfo` after the usual half-second wait. A timeout, broken
 connection, unreadable response or different foreground app stops play without
-a retry. Only the connection and poll counts and maximum reply time are logged.
-Leave the setting unset for the original transport. No menu, recording or
-dispatch commands use this connection.
+a retry. By default the receipt contains only connection and poll counts
+and the maximum reply time. Leave the setting unset for the original
+transport. No menu, recording or dispatch commands use this connection.
+
+A separate diagnostic requires `TRUESKATE_WDA_FOREGROUND_TIMING_TAKE`
+to match that same single recording name. After playback and guard shutdown,
+the existing counts event can include up to 360 host-monotonic request start
+and response-read end pairs in seconds. An absent end is recorded as null.
+The omitted count covers any later requests. These intervals describe the
+client, with no phone-side execution timestamp. They do not authorize a
+capture or affect independent timing or admission decisions.
 
 At handoff, keep the collector lease and pause the campaign after the native exports finish.
 When named label or pack reservations remain, or an interrupted callback left partial

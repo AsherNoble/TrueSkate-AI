@@ -1,6 +1,7 @@
 """Disposable copies, an in-memory Drive and a scratch-only admission process."""
 from datetime import datetime, timedelta, timezone
 import json
+import os
 import fcntl
 from pathlib import Path
 import subprocess
@@ -292,7 +293,19 @@ drive_tranche_verify._child(stage, sha)
         return original(source, target, names)
     job.store.copy_members = transfer
     before = {p: archive.signature(p) for p in job.root.rglob("*") if p.is_file()}
+    if not retry:
+        monkeypatch.setenv("TRUESKATE_DRIVE_MEASURE_SAMPLE", "1")
+    else:
+        monkeypatch.delenv("TRUESKATE_DRIVE_MEASURE_SAMPLE", raising=False)
     proof = job.finish()
+    if retry:
+        assert "sample_timings" not in proof
+    else:
+        parts = proof["sample_timings"]
+        assert parts["before_join_seconds"] > 0 and parts["wait_for_child_seconds"] >= 0
+        assert parts["before_join_seconds"] + parts["wait_for_child_seconds"] <= proof["publish_and_admission_seconds"]
+        assert parts["child"]["child_seconds"] <= proof["publish_and_admission_seconds"]
+        assert "child" not in proof["admission"]
     assert proof["admission"]["checked"] and proof["admission"]["deep"]
     assert proof["restore"]["index_sha256"] == job.args["index_sha256"]
     assert proof["bundle_index_sha256"] == archive.digest(job.directory / "training-bundle.index")
@@ -303,10 +316,37 @@ drive_tranche_verify._child(stage, sha)
         assert job.store.files == committed
 
 
-def test_real_isolated_worker_rejects_synthetic_movie_without_capture_proof(job):
+@pytest.mark.parametrize("lazy", [False, True])
+def test_real_isolated_worker_rejects_synthetic_movie_without_capture_proof(job, monkeypatch, lazy):
+    monkeypatch.setenv("TRUESKATE_DRIVE_LAZY_SAMPLE","1" if lazy else "0")
     with pytest.raises(RuntimeError, match="deep sample verifier failed"):
         job.finish()
     assert_incomplete(job)
+
+
+@pytest.mark.parametrize("requested, capped", [("1","1"),("2","2"),("4","2"),(None,"2")])
+def test_lazy_sample_has_a_private_bounded_decode_without_memos(tmp_path, monkeypatch, requested, capped):
+    monkeypatch.delenv("TRUESKATE_DRIVE_LAZY_SAMPLE", raising=False)
+    removed = ("TRUESKATE_NATIVE_DECODE_CACHE","TRUESKATE_STOCK_WITNESS_CACHE",
+               "TRUESKATE_NATIVE_HWACCEL","TRUESKATE_PRIME_DISPATCH_GRIDS",
+               "TRUESKATE_STREAM_SCENERY")
+    for key in removed:
+        monkeypatch.setenv(key,"1")
+    for key in ("TRUESKATE_NATIVE_DECODE_THREADS","TRUESKATE_SWSCALE_THREADS"):
+        if requested:
+            monkeypatch.setenv(key,requested)
+        else:
+            monkeypatch.delenv(key,raising=False)
+    monkeypatch.setattr(subprocess,"Popen",lambda command,**kwargs: (command,kwargs))
+    default,base=verify._start(tmp_path,"a"*64)
+    assert base["env"] is None
+    monkeypatch.setenv("TRUESKATE_DRIVE_LAZY_SAMPLE","1")
+    argv,opts=verify._start(tmp_path,"a"*64)
+    assert argv==default and argv[1:3]==["-I","-B"] and opts["cwd"]==tmp_path
+    env=opts["env"]
+    assert all(key not in env and os.environ[key]=="1" for key in removed)
+    assert env["TRUESKATE_NATIVE_DECODE_THREADS"]==env["TRUESKATE_SWSCALE_THREADS"]==capped
+    assert env["TRUESKATE_LAZY_SCOPE_GRIDS"]=="1"
 
 
 def test_rechecks_source_after_waiting_for_admission(job):
@@ -350,3 +390,74 @@ def test_interruption_reaps_child_and_refuses_receipt(job, problem, monkeypatch)
         job.finish()
     assert len(children) == 1 and children[0].returncode is not None
     assert_incomplete(job)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_child_timing_cannot_change_positive_proof(job, monkeypatch, enabled):
+    import assemble_timed_pico_corpus as assembler
+    monkeypatch.setenv("TRUESKATE_DRIVE_MEASURE_SAMPLE", "1" if enabled else "0")
+    monkeypatch.setenv("TRUESKATE_NATIVE_DECODE_THREADS", "2")
+    monkeypatch.delenv("TRUESKATE_SWSCALE_THREADS", raising=False)
+    monkeypatch.setenv("TRUESKATE_LAZY_SCOPE_GRIDS", "1")
+    monkeypatch.setattr(assembler, "verify_export", lambda take: json.loads((take/"labels.json").read_bytes()))
+    checked = []
+
+    def inline(stage, sha):
+        verify._child(stage, sha)
+        checked.append((stage/"checked.json").read_bytes())
+        assert (stage/"child-timing.json").exists() == enabled
+        return SimpleNamespace(poll=lambda: 0, wait=lambda: 0)
+
+    monkeypatch.setattr(verify, "_start", inline)
+    proof = job.finish()
+    assert checked == [archive.canonical(proof["admission"])]
+    assert set(proof["admission"]) == {"recording", "bundle_digest", "files", "split", "deep", "checked"}
+    assert proof["admission"]["deep"] is True and proof["admission"]["checked"] is True
+    assert ("sample_timings" in proof) == enabled
+    if enabled:
+        child = proof["sample_timings"]["child"]
+        assert child["native_threads"] == "2" and child["scaler_threads"] == "unset" and child["lazy"]
+        assert child["child_seconds"] <= proof["publish_and_admission_seconds"]
+        assert sum(child[k+"_seconds"] for k in ("members","loader","registered")) <= child["child_seconds"]+1e-6
+
+
+@pytest.mark.parametrize("problem", ["missing-proof", "refused", "missing-time", "index", "oversize",
+                                     "extra", "negative", "bad-setting", "boolean", "duration", "nan", "slow"])
+def test_timing_never_supplies_a_proof_or_waives_review(job, monkeypatch, problem):
+    import assemble_timed_pico_corpus as assembler
+    monkeypatch.setenv("TRUESKATE_DRIVE_MEASURE_SAMPLE", "1")
+    monkeypatch.setattr(assembler, "verify_export", lambda take: json.loads((take/"labels.json").read_bytes()))
+
+    def inline(stage, sha):
+        verify._child(stage, sha)
+        t = stage/"child-timing.json"
+        data = json.loads(t.read_bytes())
+        if problem == "missing-proof":
+            (stage/"checked.json").unlink()
+        elif problem == "refused":
+            p = stage/"checked.json"
+            p.write_bytes(archive.canonical(dict(json.loads(p.read_bytes()), deep=False)))
+        elif problem == "missing-time":
+            t.unlink()
+        elif problem == "oversize":
+            t.write_bytes(b" " * 1025)
+        elif problem == "nan":
+            t.write_text(json.dumps(dict(data,members_seconds=float("nan"))))
+        else:
+            data.update({"index": {"index_sha256": "0"*64}, "extra": {"unrecognized": 1},
+                         "negative": {"members_seconds": -.001}, "bad-setting": {"scaler_threads": "unknown"},
+                         "boolean": {"loader_seconds": True}, "duration": {"child_seconds": 0.},
+                         "slow": {"registered_seconds": 6000.}}[problem])
+            t.write_bytes(archive.canonical(data))
+        return SimpleNamespace(poll=lambda: 0, wait=lambda: 0)
+
+    monkeypatch.setattr(verify, "_start", inline)
+    with pytest.raises((ValueError,FileNotFoundError)):
+        job.finish()
+    assert_incomplete(job)
+
+
+def test_child_timing_only_reports_a_bounded_thread_enum(monkeypatch):
+    for raw in ("1", "2", "3", "4", "anything-else"):
+        monkeypatch.setenv("TRUESKATE_SWSCALE_THREADS", raw)
+        assert verify._thread_setting("TRUESKATE_SWSCALE_THREADS") == (raw if raw.isdigit() else "other")

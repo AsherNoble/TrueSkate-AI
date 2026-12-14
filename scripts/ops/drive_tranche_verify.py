@@ -113,19 +113,67 @@ def _evidence_lease(directory, scratch, result, owner, seconds, pins):
         yield check
 
 
+def _thread_setting(key):
+    value = os.environ.get(key)
+    return "unset" if value is None else value if value in ("1","2","3","4") else "other"
+
+
+def _read_child_timing(stage, expected_index, parent_elapsed):
+    # This file can never substitute for a fresh checked.json admission proof.
+    path = regular(stage / "child-timing.json")
+    if path.stat().st_size > 1024:
+        raise ValueError("oversized child timing")
+    raw = path.read_bytes()
+    data = json.loads(raw)
+    durations = ("members_seconds", "loader_seconds", "registered_seconds", "child_seconds")
+    flags = ("native_threads", "scaler_threads")
+    if (type(data) is not dict or set(data) != {*durations, *flags, "lazy", "index_sha256"}
+            or data["index_sha256"] != expected_index or type(data["lazy"]) is not bool
+            or any(data[key] not in ("1","2","3","4","unset","other") for key in flags)
+            or any(type(data[key]) is not float or not 0 <= data[key] <= parent_elapsed for key in durations)
+            or sum(data[key] for key in durations[:3]) > data["child_seconds"] + 1e-6
+            or archive.canonical(data) != raw):
+        raise ValueError("invalid child timing")
+    return {k: data[k] for k in (*durations, *flags, "lazy")}
+
+
 def _child(stage, expected_index):
+    measure = os.environ.get("TRUESKATE_DRIVE_MEASURE_SAMPLE") == "1"
+    if measure:
+        started = time.monotonic()
+        parts = {}
     index = archive.validate_index(json.loads((stage / "sample.index").read_bytes()))
     if archive.identity(index) != expected_index:
         raise ValueError("sample index changed before deep verification")
-    proof = idm.verify_restored_recording(stage / "restore", index, deep=True)
+    options = {"timings": parts} if measure else {}
+    proof = idm.verify_restored_recording(stage / "restore", index, deep=True, **options)
     with (stage / "checked.json").open("xb") as out:
         out.write(archive.canonical(proof))
+    if measure:
+        parts.update(child_seconds=time.monotonic()-started, index_sha256=expected_index,
+                     native_threads=_thread_setting("TRUESKATE_NATIVE_DECODE_THREADS"),
+                     scaler_threads=_thread_setting("TRUESKATE_SWSCALE_THREADS"),
+                     lazy=os.environ.get("TRUESKATE_LAZY_SCOPE_GRIDS") == "1")
+        with (stage / "child-timing.json").open("xb") as out:
+            out.write(archive.canonical(parts))
 
 
 def _start(stage, expected_index):
+    env = None
+    if os.environ.get("TRUESKATE_DRIVE_LAZY_SAMPLE") == "1":
+        # Match the bounded collector's existing lazy scope implementation.
+        # Restore verification must reproduce the raw movie, without memos.
+        env = os.environ.copy()
+        for key in ("TRUESKATE_NATIVE_DECODE_CACHE", "TRUESKATE_STOCK_WITNESS_CACHE",
+                    "TRUESKATE_NATIVE_HWACCEL", "TRUESKATE_PRIME_DISPATCH_GRIDS",
+                    "TRUESKATE_STREAM_SCENERY"):
+            env.pop(key, None)
+        env["TRUESKATE_LAZY_SCOPE_GRIDS"] = "1"
+        for key in ("TRUESKATE_NATIVE_DECODE_THREADS", "TRUESKATE_SWSCALE_THREADS"):
+            env[key] = "1" if env.get(key) == "1" else "2"
     return subprocess.Popen(
         [sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(stage), expected_index],
-        cwd=stage, start_new_session=True, stdin=subprocess.DEVNULL,
+        cwd=stage, start_new_session=True, stdin=subprocess.DEVNULL, env=env,
     )
 
 
@@ -265,17 +313,22 @@ def _finish(directory, store, stage_parent, bounded, result_path, result_sha256,
             guard()
             split = time.monotonic()
             proof = {}
+            timings = {}
 
             def join():
+                joining = time.monotonic()
                 while child.poll() is None:
                     guard()
                     time.sleep(0.25)
                 guard()
+                timings.update(before_join_seconds=joining-split, wait_for_child_seconds=time.monotonic()-joining)
                 admission = json.loads(regular(stage / "checked.json").read_bytes())
                 if (admission["checked"] is not True or admission["deep"] is not True
                         or admission["recording"] != sample or admission["files"] != restored["files"]
                         or admission["bundle_digest"] != index["metadata"]["bundle_digest"]):
                     raise ValueError("deep verification identity mismatch")
+                if os.environ.get("TRUESKATE_DRIVE_MEASURE_SAMPLE") == "1":
+                    timings["child"] = _read_child_timing(stage, index_sha256, time.monotonic()-split)
                 preflight()
                 proof.update(recording=sample, restore=restored, admission=admission,
                              collector_commit=pins["collector"], verifier_sha256=pins["collector_verifier_sha256"],
@@ -293,6 +346,8 @@ def _finish(directory, store, stage_parent, bounded, result_path, result_sha256,
                 raise RuntimeError("missing positive sample proof or bundle receipt")
             proof.update(bundle_index_sha256=archive.digest(regular(directory / "training-bundle.index")),
                          publish_and_admission_seconds=time.monotonic()-split)
+            if os.environ.get("TRUESKATE_DRIVE_MEASURE_SAMPLE") == "1":
+                proof["sample_timings"] = timings
             return proof
 
 

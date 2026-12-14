@@ -205,3 +205,77 @@ def test_wrong_take_keeps_original_guard(monkeypatch, tmp_path, selection):
         capture.run_player(args, dict(gestures=[], duration_ms=2000, board_phase_us=0), "phone", unsafe)
     assert calls == [("phone" + wda.PATH, 2)]
     assert json.loads((tmp_path / "events.jsonl").read_text())["reason"] == "guard-read-timeout"
+
+
+def test_foreground_timing_windows_are_bounded_and_private(monkeypatch):
+    host = "http://local.invalid:8801"
+    starts = []
+    ticks = iter(t for i in range(361) for t in (float(i), i + .125))
+    class Socket:
+        sock = None
+        def request(self, *args, **kwargs):
+            self.sock = object()
+            starts.append(1)
+        def getresponse(self):
+            return nullcontext(SimpleNamespace(status=200, read=lambda: b'{"value":{"bundleId":"private-app"}}'))
+        def close(self):
+            pass
+    monkeypatch.setattr(wda, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    monkeypatch.setattr(wda, "HTTPConnection", lambda *a, **kw: Socket())
+    client = wda.ForegroundReader(host, retain_times=True)
+    for _ in range(361):
+        client.read(host + wda.PATH, timeout=2)
+    assert "poll_host_monotonic_s" not in client.stats()
+    client.close()
+    stats = client.stats()
+    assert next(ticks, None) is None and len(starts) == stats["polls"] == 361
+    windows = stats["poll_host_monotonic_s"]
+    assert len(windows) == 360 and stats["omitted_poll_times"] == 1
+    assert windows[0] == [0., .125] and windows[-1] == [359., 359.125]
+    assert "private-app" not in json.dumps(stats) and "local.invalid" not in json.dumps(stats)
+
+
+def test_foreground_timing_no_second_read_on_failure(monkeypatch):
+    ticks = iter([123.])
+    def fail(*a, **kw):
+        raise TimeoutError
+    socket = SimpleNamespace(sock=None, request=fail, close=lambda: None)
+    monkeypatch.setattr(wda, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    monkeypatch.setattr(wda, "HTTPConnection", lambda *a, **kw: socket)
+    host = "http://local.invalid:8801"
+    client = wda.ForegroundReader(host, retain_times=True)
+    with pytest.raises(TimeoutError):
+        client.read(host + wda.PATH, timeout=2)
+    with pytest.raises(ValueError):
+        client.read(host + wda.PATH, timeout=2)
+    client.close()
+    assert client.stats()["poll_host_monotonic_s"] == [[123., None]]
+    assert client.completed == 0 and client.polls == 1
+
+
+def test_foreground_timing_requires_both_exact_names(monkeypatch):
+    class Selected(Exception):
+        pass
+    choices = []
+    def reader(*a, **kwargs):
+        choices.append(kwargs.get("retain_times", False))
+        raise Selected
+    def no_board(*a, **kwargs):
+        choices.append(None)
+        raise Selected
+    monkeypatch.setattr(wda, "ForegroundReader", reader)
+    monkeypatch.setattr(capture, "board_port", no_board)
+    args = SimpleNamespace(out=Path("take-001"))
+    for first, second, expected in [
+        ("take-001", "take-001", True),
+        ("take-001", "take-002", False),
+        ("take-001", "*", False),
+        ("take-001", "", False),
+        ("take-002", "take-001", None),
+        ("", "take-001", None),
+    ]:
+        monkeypatch.setenv("TRUESKATE_WDA_FOREGROUND_TAKE", first)
+        monkeypatch.setenv("TRUESKATE_WDA_FOREGROUND_TIMING_TAKE", second)
+        with pytest.raises(Selected):
+            capture.run_player(args, {}, "unused", Event())
+        assert choices.pop() is expected
