@@ -26,8 +26,10 @@ def put(path, row):
     return rt.write(path, row)
 
 
-@pytest.mark.parametrize("count", [0, 1, 2])
-def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count):
+@pytest.mark.parametrize(
+    "count,recorded", [(0, False), (1, False), (2, False), (1, True), (2, True)]
+)
+def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded):
     ids = ["recursive-v3-3m155-100002", "recursive-3m155-100003"][:count]
     home = tmp_path.resolve()
     packages = home / "trueskate-ai-releases"
@@ -37,6 +39,8 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count):
         spec["previous_setup"] = (
             dict(withhold_first=ids[0]) if count == 1 else dict(withheld_ids=ids)
         )
+    if recorded:
+        spec["previous_setup"] = {"guard": ids[0], "withheld_ids": [ids[0]]}
     key = put(pkg / "campaign.json", spec)
     root = home / "trueskate-evidence"
     storage_dir = root / ("IDM-DRIVE-TRANCHE-" + SLUG.upper())
@@ -59,6 +63,8 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count):
         prior = cycle.parent / (
             "stopped-calibration" if not i else "stopped-calibration-02"
         )
+        if recorded:
+            prior = cycle.parent / f"round4i-guard-{i + 1:02d}"
         files = {}
         for name in (
             "controller/events.jsonl",
@@ -68,8 +74,9 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count):
         intent = put(
             prior / "intent.json",
             dict(
-                replacement=key if i + 1 == count else "previous",
-                key="previous",
+                recorded=recorded,
+                replacement=key if i + 1 == count or recorded else "previous",
+                key=key if recorded and i else "previous",
                 withheld=spent,
                 earlier=ids[:i],
                 files=files,
@@ -78,8 +85,15 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count):
         put(prior / "preserved.json", dict(physical_attempts=1, intent=intent))
         proof = put(
             c / "captures" / spent / "retry-recovery/proof.json",
-            dict(reviewed_stop=intent),
+            dict(recording_uuid="protected")
+            if recorded
+            else dict(reviewed_stop=intent),
         )
+        if recorded:
+            put(
+                prior / "collector/captures" / spent / "retry-recovery/proof.json",
+                dict(recording_uuid="protected"),
+            )
         ledger.setdefault("capture_failures", {})[spent] = dict(proof_sha256=proof)
         put(c / "captures" / spent / "anchors-before/phone-clock.jsonl", b"sensitive")
     put(c / "captures/campaign.json", ledger)
@@ -132,9 +146,15 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count):
 
     data = export()
     assert b"sensitive" not in b"".join(data.values())
-    if count == 2:
+    if recorded:
+        for i, rid in enumerate(ids):
+            assert json.loads(data[f"guard-{i + 1:02d}.json"]) == dict(
+                id=rid, attempts=1, recording_starts=1
+            )
+        assert "calibration.json" not in data
+    if count == 2 and not recorded:
         assert json.loads(data["calibration-02.json"])["id"] == ids[1]
-    if ids:
+    if ids and not recorded:
         spent = ids[0]
         assert json.loads(data["calibration.json"]) == dict(
             id=spent, attempts=1, recording_starts=0
