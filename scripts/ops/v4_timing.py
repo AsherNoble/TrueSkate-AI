@@ -325,3 +325,63 @@ def campaign_performance(spec, folders):
         "closure": accuracy(estimate, {"seconds": seconds, "clips": clips}),
         "quota_difference_seconds": round(seconds - quota["seconds"], 2),
     }
+
+
+def closed_history(pool, rig_evidence):
+    """Summarize the laptop's last reconciled state without contacting the rig."""
+    from build_v4_tranche import TARGET
+    from v4_eta import effective, recent_outcomes
+    from v4_exclusions import exclusions, from_pool
+    from v4_names import TRANCHES
+    from v4_prepare import previous
+    from v4_projection import calendar, replay
+    from v4_schedule import history
+
+    suffix = "-storage-handback.json"
+    tags = {p.name.removesuffix(suffix) for p in pool.glob("round4*" + suffix)}
+    count = len(tags)
+    require(
+        0 < count < len(TRANCHES) and tags == set(TRANCHES[:count]),
+        "incomplete or nonconsecutive archive receipts",
+    )
+    records = previous(pool, TRANCHES[count])
+    _, reserved = history(records, rig_evidence)
+    failures = from_pool(pool)
+    excluded = exclusions(failures, reserved)
+    rows = list(map(observation, records))
+    require(
+        all(when(a["released"]) <= when(b["started"]) for a, b in pairwise(rows)),
+        "release history is out of order",
+    )
+    through = max([rows[-1]["released"], *(f["blocked"] for f in failures)], key=when)
+    outcomes = recent_outcomes(rows, failures)
+    check = replay(records, pool, TARGET) if count > 1 else None
+    return {
+        "as_of": through,
+        "last_archive": rows[-1]["tranche"],
+        "verified": outcomes["total"]["clips"],
+        "remaining": max(0, TARGET - outcomes["total"]["clips"]),
+        "recordings": sum(r["recordings"] for r in rows),
+        "withheld_reservations": len(excluded),
+        "outcomes": outcomes,
+        "service": effective(rows, failures, None, through, total=TARGET),
+        "calendar": calendar(rows, through),
+        "backtest": (
+            None if check is None else {
+                k: v for k, v in check.items()
+                if k not in ("comparisons", "observations", "calendar")
+            }
+        ),
+    }
+
+
+if __name__ == "__main__":
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description=closed_history.__doc__)
+    parser.add_argument("--pool", type=Path, required=True)
+    parser.add_argument("--rig-evidence", type=Path, required=True,
+                        help="Expected rig path in the receipts, checked as text only")
+    args = parser.parse_args()
+    print(json.dumps(closed_history(args.pool, args.rig_evidence), indent=2))

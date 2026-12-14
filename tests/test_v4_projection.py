@@ -10,10 +10,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import v4_runtime as rt
 from test_v4_handback import batch
+from test_v4_exclusions import failed
+from v4_timing import closed_history
 from v4_projection import accuracy, calendar, live, pauses, projection, replay
 
 # Imported fixtures must remain visible to pytest.
-__all__ = ["batch"]
+__all__ = ["batch", "failed"]
 
 
 def at(seconds):
@@ -125,3 +127,61 @@ def test_many_planned_cycles_remain_bounded_and_repeatable():
     result = projection(rows, [40] * 12, now=at(0))
     assert result["scenarios"] == 4096
     assert result == projection(rows, [40] * 12, now=at(0))
+
+
+def archive(pool, batch, tag, start):
+    from copy import deepcopy
+
+    result, gate = deepcopy(batch[:2])
+    slug = tag + "-20260101"
+    root = pool / "rig" / ("M1-RECURSIVE-" + slug.upper())
+    h = result["handoff"]
+    h["recording_ids"] = [tag]
+    h["reserved_ids"] = [tag]
+    h["admitted"][0]["id"] = tag
+    h.update(manifest=str(root / "manifest.json"), capture=str(root / "captures"))
+    gate.update(tranche=slug, released_at=at(start + 300))
+    if tag == "round4a":
+        result.update(token=at(start), settlement_token=at(start + 120))
+        rt.write(pool / "initial-result.json", result)
+    else:
+        result.update(collector_released_at=at(start + 120))
+        rt.write(pool / (tag + "-started.json"), dict(token=at(start), target=73))
+        rt.write(pool / (tag + "-result.json"), result)
+    rt.write(pool / (tag + "-storage-handback.json"), gate)
+
+
+def test_history_report_prices_confirmed_failures_without_another_launch(tmp_path, batch, failed):
+    archive(tmp_path, batch, "round4a", 0)
+    archive(tmp_path, batch, "round4b", 400)
+    before = {p.name:p.read_bytes() for p in tmp_path.glob("*.json")}
+    report = closed_history(tmp_path, tmp_path / "rig")
+    assert report["as_of"] == failed["blocked"]
+    assert report["last_archive"] == "round4b-20260101"
+    assert report["verified"] == 146 and report["recordings"] == 2
+    assert report["withheld_reservations"] == 3
+    assert report["outcomes"]["zero_yield_streak"] == 1
+    assert report["service"]["failed_seconds"] == 3600
+    assert report["service"]["released_per_hour"] == round(146 * 3600 / 4200, 2)
+    assert report["backtest"]["cycles"] == 1
+    assert {p.name:p.read_bytes() for p in tmp_path.glob("*.json")} == before
+    with pytest.raises(rt.Blocked, match="wrong history root"):
+        closed_history(tmp_path, tmp_path / "other")
+
+
+def test_history_report_rejects_gaps_and_reversed_releases(tmp_path, batch):
+    archive(tmp_path, batch, "round4b", 0)
+    with pytest.raises(rt.Blocked, match="nonconsecutive"):
+        closed_history(tmp_path, tmp_path / "rig")
+    archive(tmp_path, batch, "round4a", 400)
+    with pytest.raises(rt.Blocked, match="out of order"):
+        closed_history(tmp_path, tmp_path / "rig")
+
+
+def test_history_report_with_a_single_release_has_no_backtest(tmp_path, batch):
+    archive(tmp_path, batch, "round4a", 0)
+    report = closed_history(tmp_path, tmp_path / "rig")
+    assert report["backtest"] is None and report["as_of"] == at(300)
+    assert report["service"]["variability"]["attempts"] == 1
+    assert report["service"]["failed_seconds"] == 0
+    assert report["verified"] == 73

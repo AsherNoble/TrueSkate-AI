@@ -232,7 +232,7 @@ def effective(observed, failures, started, now, *, total, blocked=False):
     Count a pending cycle once, with no credit until archive handback. Time
     between different campaigns stays in the separate calendar rate.
     """
-    if not failures:
+    if failures is None:
         return None
     end = when(now)
     spans = [(when(r["started"]), when(r["released"])) for r in observed]
