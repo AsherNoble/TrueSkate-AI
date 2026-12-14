@@ -210,14 +210,18 @@ class Phone:
         )
         return receipt
 
-    def arm(self, seq, seconds, cycle, phase):
+    def arm(self, seq, seconds, cycle, phase, *, confirmed=None):
         data = self.state()
-        if data and data["status"] in ("arming", "armed"):
+        if data and data["sequence"] == confirmed:
+            # The authenticated Worker can still prove the exact delivery
+            # after the provider's recent feed no longer includes it.
+            require(self.pending() is None, "phone reservation still pending")
+        elif data and data["status"] in ("arming", "armed"):
             return self.refresh(cycle, phase, first=True)
-        if data and data["status"] in ("notifying", "expired"):
+        elif data and data["status"] in ("notifying", "expired"):
             # A failed publish can leave the fallback queued. Local expiry
-            # also starts 15 seconds early. Only the delivered feed proves
-            # that this sequence has fired, even after its scheduled time.
+            # also starts 15 seconds early. Without a Worker receipt, check
+            # the delivered feed even after the scheduled time.
             require(self.pending() is None, "phone reservation still pending")
             row = self.cached(data["sequence"], scheduled=False)
             require(
@@ -226,6 +230,11 @@ class Phone:
                 and type(row.get("time")) is int
                 and 0 < row["time"] <= self.clock(),
                 "prior phone delivery unconfirmed",
+            )
+        if data:
+            require(
+                seq > int(data["sequence"].rsplit("-", 1)[1]),
+                "cannot reuse a phone sequence",
             )
         lifetime = self.budget(seconds)
         data = {

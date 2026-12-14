@@ -294,6 +294,71 @@ def test_stale_receipt_does_not_resend_after_provider_cache_expires(channel):
     assert client.calls.count("POST") == 1
 
 
+@pytest.mark.parametrize("local", ["armed", "notifying", "expired"])
+@pytest.mark.parametrize("condition", ["exact", "wrong-id", "unsent", "pending",
+                                       "no-count", "other-run", "alarm", "no-alarm-field"])
+def test_resume_after_provider_history_ages_out(channel, monkeypatch, local, condition):
+    from datetime import datetime, timedelta
+    from v4_heartbeat import Watch
+
+    load, client = channel
+    folder = load().path.parent
+    cfg = folder / "watch.json"
+    rt.write(cfg, {"key": "c" * 64, "endpoint": "https://trueskate-v4-watch.test.workers.dev"})
+    rt.write(folder / "started.json", {"deadline": (datetime.now(UTC) + timedelta(hours=3)).isoformat()})
+    remote = {"closed": True}
+
+    def call(payload=None):
+        if payload is not None:
+            remote.update(payload, closed=False, incident=None)
+        return dict(remote)
+
+    watch = Watch(cfg, folder, RUN)
+    watch.phone = load()
+    monkeypatch.setattr(watch, "call", call)
+    first = watch.report("start", "capture", TAG)["standby"]
+    load().save(load().state(), local)
+    client.now += 4000
+    client.rows.clear()
+    remote.update(delivered=1, next=None, incident={"id": first, "sent": True})
+    if condition == "wrong-id":
+        remote["incident"]["id"] += "0"
+    elif condition == "unsent":
+        remote["incident"]["sent"] = False
+    elif condition == "no-count":
+        remote["delivered"] = 0
+    elif condition == "pending":
+        client.rows.append({"event":"message", "sequence_id":first, "time":client.now + 120, "id":"pending"})
+    elif condition == "other-run":
+        remote["run"] = "b" * 32
+    elif condition == "alarm":
+        remote["next"] = client.now + 20
+    elif condition == "no-alarm-field":
+        del remote["next"]
+    if condition != "exact":
+        with pytest.raises(rt.Blocked):
+            watch.report("start", "recover", TAG)
+        assert client.calls.count("POST") == 1
+        assert load().state()["sequence"] == first
+        assert remote["seq"] == 1
+    else:
+        reply = watch.report("start", "recover", TAG)
+        assert reply["seq"] == 2 and reply["event"] == "resume"
+        assert reply["standby"] == "v4-" + RUN[:16] + "-2"
+        assert len(client.rows) == 1 and client.rows[0]["time"] > client.now
+        assert client.calls.count("POST") == 2
+    assert "DELETE" not in client.calls
+
+
+def test_confirmed_delivery_cannot_reuse_a_sequence(channel):
+    load, client = channel
+    seq = load().arm(3, 3600, TAG, "capture")
+    client.rows.clear()
+    with pytest.raises(rt.Blocked, match="cannot reuse"):
+        load().arm(3, 3600, TAG, "recover", confirmed=seq)
+    assert client.calls.count("POST") == 1
+
+
 def test_watch_lost_heartbeat_shares_alert_id_and_finish_cancels(channel, monkeypatch):
     from datetime import datetime, timedelta
 

@@ -134,12 +134,23 @@ class Watch:
             not current or current["run"] == self.run, "different local heartbeat owner"
         )
         seq = current.get("seq", 0) + 1
+        confirmed = None
         if event in ("start", "resume"):
             remote = self.call()
             if not remote["closed"]:
                 require(self.run == remote["run"], "another run owns the monitor")
                 event = "resume"
                 seq = max(seq, remote["seq"] + 1)
+                incident = remote.get("incident") or {}
+                if (
+                    incident.get("sent") is True
+                    and type(remote.get("delivered")) is int
+                    and remote["delivered"] > 0
+                    and "next" in remote
+                    and remote["next"] is None
+                    and incident.get("id") == current.get("standby")
+                ):
+                    confirmed = incident.get("id")
             else:
                 require(
                     event == "start" and remote.get("run") != self.run,
@@ -154,7 +165,7 @@ class Watch:
                     read(self.folder / "started.json")["deadline"]
                 ).timestamp()
                 delivery["standby"] = self.phone.arm(
-                    seq, deadline - time.time(), cycle, phase
+                    seq, deadline - time.time(), cycle, phase, confirmed=confirmed
                 )
             elif event == "beat":
                 delivery["standby"] = self.phone.refresh(cycle, phase)
