@@ -382,6 +382,30 @@ class Runner:
         return process.returncode
 
     def collect(self):
+        from v4_guard_stop import active, ForegroundStop
+        from v4_preflight import reconcile_setup
+
+        for attempt in range(3):
+            try:
+                return self.collect_once()
+            except ForegroundStop as stop:
+                self.allowed()
+                latest = active(self.cycle)
+                previous = [*latest["earlier"], latest["id"]] if latest else []
+                require(
+                    attempt < 2 and len(previous) < 2 and stop.rid not in previous,
+                    "consecutive hardware fault cap",
+                )
+                self.step(
+                    "recover",
+                    action="preserve verified foreground timeout",
+                    recording=stop.rid,
+                )
+                reconcile_setup(self, apply=True, automatic=[*previous, stop.rid])
+                self.allowed()
+        raise Blocked("consecutive hardware fault cap")
+
+    def collect_once(self):
         c = self.cycle
         if not os.path.lexists(c.directory / "dispatch.json"):
             self.step("prepare")
@@ -695,7 +719,7 @@ class Runner:
                 ready=ready(self.rig, proof["deadline"]),
                 setup_only=not proof.get("withheld"),
                 withheld=proof.get("withheld"),
-                recording_starts=0,
+                recording_starts=int(bool(proof.get("recorded"))),
                 prior_released=proof["released_at"],
                 deadline=proof["deadline"],
                 first=proof["cycle_start"],

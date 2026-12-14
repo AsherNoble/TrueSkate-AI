@@ -323,7 +323,12 @@ class Cycle:
         extra = {}
         from v4_preflight import withheld_ids
 
-        if self.index == 0 and withheld_ids(self.spec):
+        from v4_guard_stop import active
+
+        exported = active(self)
+        if exported:
+            extra["withheld"] = exported
+        elif self.index == 0 and withheld_ids(self.spec):
             from v4_device.withheld import reference
 
             extra["withheld"] = reference(self)
@@ -504,6 +509,11 @@ class Cycle:
             if scene.is_file() and read(scene).get("error") == WDA:
                 raise RuntimeError("WebDriverAgent failed before XR2 scene selection")
         if not local.get("handoff") or local.get("error"):
+            from v4_guard_stop import candidate, ForegroundStop
+
+            stopped = candidate(self, local)
+            if stopped:
+                raise ForegroundStop(stopped)
             raise RuntimeError(stop_reason(self.capture, status, book))
         result = dict(
             local, collector_evidence=str(self.desk), collector_released_at=done

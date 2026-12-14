@@ -144,9 +144,17 @@ def export(home, key, run, commit, slug):
             )
     output["runner.jsonl"] = b"".join(emitted)
     old = run_dir / "setup-without-recording"
-    if spec.get("previous_setup") and slug == spec["cycles"][0]["tranche"]:
-        link = spec["previous_setup"]
-        ids = link.get("withheld_ids", [])
+    link = spec.get("previous_setup") if slug == spec["cycles"][0]["tranche"] else None
+    guards = sorted(run_dir.glob(tag + "-guard-*"))
+    if guards or link:
+        link = link or {}
+        if guards:
+            check(len(guards) <= 2 and (not link or link.get("guard")))
+            ids = [json.loads(raw(p / "intent.json"))["withheld"] for p in guards]
+            check(not link or link["guard"] == ids[0])
+        else:
+            check(not link.get("guard"))
+            ids = link.get("withheld_ids", [])
         if "withhold_first" in link:
             check(not ids)
             ids = [link["withhold_first"]]
@@ -160,6 +168,10 @@ def export(home, key, run, commit, slug):
             label_suffix = f"-{i + 1:02d}" if i else ""
             archived = run_dir / ("stopped-calibration" + label_suffix)
             prefix = "calibration" + label_suffix
+            if guards:
+                prefix = f"guard-{i + 1:02d}"
+                archived = run_dir / (tag + "-" + prefix)
+                check(archived == guards[i])
             saved = json.loads(raw(archived / "preserved.json"))
             body = raw(archived / "intent.json")
             check(
@@ -192,10 +204,24 @@ def export(home, key, run, commit, slug):
             check(
                 hashlib.sha256(body).hexdigest()
                 == ledger["capture_failures"][spent]["proof_sha256"]
-                and json.loads(body)["reviewed_stop"] == saved["intent"]
+                and (
+                    not guards
+                    or (
+                        intent["recorded"] is True
+                        and json.loads(body)["recording_uuid"]
+                        and body
+                        == raw(
+                            archived
+                            / "collector/captures"
+                            / spent
+                            / "retry-recovery/proof.json"
+                        )
+                    )
+                )
+                and (guards or json.loads(body)["reviewed_stop"] == saved["intent"])
             )
             output[prefix + ".json"] = encode(
-                dict(id=spent, attempts=1, recording_starts=0)
+                dict(id=spent, attempts=1, recording_starts=int(bool(guards)))
             )
     h = record["collector"]["handoff"]
     check(

@@ -428,21 +428,37 @@ def charge(root, book, txn, guard):
             require(tree(other) == tree(original), "previous withheld evidence changed")
             record_clean_failure(state, prior, other / "retry-recovery/proof.json")
         shutil.copytree(previous, folder, symlinks=True)
-        identity, files = evidence(folder, row, root.parent / QUAL)
-        require(files == tree(previous), "incomplete calibration copy")
-        guard()
         path = folder / "retry-recovery/proof.json"
-        write(
-            path,
-            dict(
-                status="clean-failed-capture",
-                scene=checked["scene"],
-                **identity,
-                inspection=sha(regular(inspection / "checked.json")),
-                reviewed_stop=book["withheld"]["intent"],
-                disarmed=sha(regular(txn / "original-preflight.json")),
-            ),
-        )
+        if book["withheld"].get("recorded"):
+            from supervise_recursive_bulk import exact_cleanup
+            from v4_guard_stop import timeout
+
+            ledger_before = read(previous.parent / "campaign.json")
+            require(
+                tree(folder) == tree(previous)
+                and timeout(folder)
+                and exact_cleanup(folder)["kind"] == "exact-owned-export-clean"
+                and read(path, ledger_before["capture_failures"][rid]["proof_sha256"])[
+                    "recording_uuid"
+                ],
+                "original timeout evidence changed",
+            )
+            guard()
+        else:
+            identity, files = evidence(folder, row, root.parent / QUAL)
+            require(files == tree(previous), "incomplete calibration copy")
+            guard()
+            write(
+                path,
+                dict(
+                    status="clean-failed-capture",
+                    scene=checked["scene"],
+                    **identity,
+                    inspection=sha(regular(inspection / "checked.json")),
+                    reviewed_stop=book["withheld"]["intent"],
+                    disarmed=sha(regular(txn / "original-preflight.json")),
+                ),
+            )
         record_clean_failure(state, rid, path)
         write(ledger, state, previous=pin)
         require(read(ledger) == state, "failed to carry forward stopped attempt")

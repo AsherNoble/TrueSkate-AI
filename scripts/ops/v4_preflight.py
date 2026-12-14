@@ -57,6 +57,15 @@ def compatible(old, new):
         return {k: v for k, v in spec.items() if k not in change}
 
     before, after = withheld_ids(old), withheld_ids(new)
+    guard = (new.get("previous_setup") or {}).get("guard")
+    require(
+        not (old.get("previous_setup") or {}).get("guard")
+        and (
+            not guard
+            or (not before and after == (guard,) and old["cycles"][0]["limit"] == 73)
+        ),
+        "guard recovery requires one verified opening fault",
+    )
     if after:
         from v4_predispatch import RID
 
@@ -249,26 +258,40 @@ def move_once(src, dst):
         sync_dir(dst.parent)
 
 
-def reconcile_setup(runner, *, apply):
+def reconcile_setup(runner, *, apply, automatic=None):
+    from v4_guard_stop import guard_folder
+
     spec = runner.spec
-    link = spec["previous_setup"]
     folder = runner.folder
-    prior = runner.rig.releases / link["package"]
-    require(
-        prior.parent == runner.rig.releases and prior.name != runner.package.name,
-        "unexpected prior packet path",
-    )
-    old = campaign(prior, link["key"])
-    compatible(old, spec)
-    require(
-        prior.name == "v4-campaign-" + old["commit"][:10] + "-" + old["run"][:10],
-        "prior packet path mismatch",
-    )
-    c = Cycle(runner.rig, prior, old, 0, runner.cycle.directory)
+    if automatic is None:
+        link = spec["previous_setup"]
+        prior = runner.rig.releases / link["package"]
+        require(
+            prior.parent == runner.rig.releases and prior.name != runner.package.name,
+            "unexpected prior packet path",
+        )
+        old = campaign(prior, link["key"])
+        compatible(old, spec)
+        require(
+            prior.name == "v4-campaign-" + old["commit"][:10] + "-" + old["run"][:10],
+            "prior packet path mismatch",
+        )
+        c = Cycle(runner.rig, prior, old, 0, runner.cycle.directory)
+        ids = withheld_ids(spec)
+        recorded = bool(link.get("guard"))
+    else:
+        c = runner.cycle
+        link = {"key": runner.key}
+        old = spec
+        ids = tuple(automatic)
+        require(
+            c.index == runner.index and 1 <= len(ids) <= 2 and c.item["limit"] == 73,
+            "invalid automatic guard recovery",
+        )
+        recorded = True
     runner.rig.idle(c.holds + runner.cycle.holds)
-    ids = withheld_ids(spec)
     spent = ids[-1] if ids else None
-    audit = folder / audit_name(len(ids))
+    audit = guard_folder(c, len(ids)) if recorded else folder / audit_name(len(ids))
     start = read(folder / "started.json")
     require(
         start["key"] == link["key"]
@@ -285,10 +308,21 @@ def reconcile_setup(runner, *, apply):
     state = read(folder / "state.json")
     require(
         state["run"] == spec["run"]
-        and state["completed"] == 0
-        and state["status"] == "blocked"
+        and state["completed"] == c.index
         and state["tranche"] == c.slug
-        and state["incident"] in (("capture",) if spent else ("scene", "wda")),
+        and (
+            (
+                automatic is not None
+                and state["status"] == "running"
+                and state["incident"] is None
+            )
+            or (
+                automatic is None
+                and state["status"] == "blocked"
+                and state["incident"]
+                in (("capture", "scene") if spent else ("scene", "wda"))
+            )
+        ),
         "wrong incident",
     )
     root = audit / "collector" if os.path.lexists(audit / "collector") else c.root
@@ -317,16 +351,22 @@ def reconcile_setup(runner, *, apply):
         "prior cycle clock mismatch",
     )
     with locked(root / "captures/campaign.lock", existing=True):
-        booking = never_started(
-            root, seq, c.owner, token, spent=spent, earlier=ids[:-1]
-        )
-        if ids[:-1]:
-            from v4_device.withheld import verify_charged
+        if recorded:
+            from v4_guard_stop import inspect
 
-            verify_charged(root, booking, folder, ids[:-1], link["key"])
+            booking = inspect(c, root, seq, ids)
+        else:
+            booking = never_started(
+                root, seq, c.owner, token, spent=spent, earlier=ids[:-1]
+            )
+            if ids[:-1]:
+                from v4_device.withheld import verify_charged
+
+                verify_charged(root, booking, folder, ids[:-1], link["key"])
         actual, _, pins, _ = runner.cycle.candidate(runner.records)
         require(
-            actual == old["preview"] == read(root / "manifest.json")
+            actual == read(root / "manifest.json")
+            and (c.index or actual == old["preview"])
             and pins == booking["plans"]
             and names(root / "plans") == {rid + ".json" for rid in pins}
             and all(
@@ -361,6 +401,8 @@ def reconcile_setup(runner, *, apply):
                 earlier=list(ids[:-1]),
                 physical_deadline=booking["physical_deadline"],
             )
+        if recorded:
+            proof["recorded"] = True
         if os.path.lexists(audit / "intent.json"):
             require(
                 read(audit / "intent.json") == proof,
@@ -369,7 +411,8 @@ def reconcile_setup(runner, *, apply):
         if not apply:
             return proof
         require(
-            when(spec["prepared"]) <= when(utc()) < when(spec["launch_before"]),
+            automatic is not None
+            or when(spec["prepared"]) <= when(utc()) < when(spec["launch_before"]),
             "replacement launch window expired",
         )
         audit.mkdir(mode=0o700, exist_ok=True)
@@ -381,7 +424,7 @@ def reconcile_setup(runner, *, apply):
         move_once(c.root, audit / "collector")
         if (audit / "cycle").exists() and c.directory.exists():
             require(
-                names(c.directory) <= {"start.json", "estimate.json"}
+                names(c.directory) <= {"start.json", "estimate.json", "projection.json"}
                 and (audit / "preserved.json").is_file(),
                 "unexpected files while restoring a setup reservation",
             )
@@ -399,8 +442,15 @@ def reconcile_setup(runner, *, apply):
         c.directory.mkdir(mode=0o700, exist_ok=True)
         write(c.directory / "start.json", dict(opened, key=runner.key))
         write(c.directory / "estimate.json", read(audit / "cycle/estimate.json"))
-        replace(
-            folder / "started.json",
-            dict(start, commit=spec["commit"], key=runner.key, previous=link["key"]),
-        )
+        if automatic is not None:
+            write(
+                c.directory / "projection.json", read(audit / "cycle/projection.json")
+            )
+        else:
+            replace(
+                folder / "started.json",
+                dict(
+                    start, commit=spec["commit"], key=runner.key, previous=link["key"]
+                ),
+            )
         return proof

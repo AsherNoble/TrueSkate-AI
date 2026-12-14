@@ -14,11 +14,18 @@ from run_timed_pico_capture_ahead import CONCURRENT_FAULT, CONTROLLED
 
 def verified_recovered_stop(manifest, capture, transaction, owner):
     """Verify a cleanly withheld last take before settling its earlier exports offline."""
+    if not (capture/"PAUSE").is_file() or LEASE.read_text().strip() != owner:
+        raise ValueError("recovery requires the paused collector lease")
+    return recovered_stop_evidence(manifest, capture, transaction, owner)
+
+
+def recovered_stop_evidence(manifest, capture, transaction, owner):
+    """Read-only proof check. Never acquires, releases or acts under a lease."""
     from recover_timed_capture_retry import failed_capture_evidence
     from run_timed_pico_capture_ahead import consecutive_fault_cap, rows_for, snapshot
 
-    if not (capture/"PAUSE").is_file() or LEASE.read_text().strip() != owner:
-        raise ValueError("recovery requires the paused collector lease")
+    if not (capture/"PAUSE").is_file():
+        raise ValueError("recheck requires a paused campaign")
     batches = sorted(transaction.glob("tunnel-batch-*"))
     if not batches:
         raise ValueError("no physical batch to reconcile")

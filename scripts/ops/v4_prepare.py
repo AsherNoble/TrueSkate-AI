@@ -225,6 +225,7 @@ def build(
     previous_setup=None,
     previous_key=None,
     withhold_first=None,
+    guard_stop=None,
     validation_after=None,
     finish_by=None,
 ):
@@ -264,7 +265,11 @@ def build(
     )
     require(
         (previous_setup is None) == (previous_key is None)
-        and (previous_setup is not None or withhold_first is None),
+        and (
+            previous_setup is not None
+            or (withhold_first is None and guard_stop is None)
+        )
+        and not (withhold_first and guard_stop),
         "supply both prior packet and identity",
     )
     old = campaign(previous_setup, previous_key) if previous_setup else None
@@ -354,6 +359,9 @@ def build(
             key=previous_key,
             package="v4-campaign-" + old["commit"][:10] + "-" + old["run"][:10],
         )
+        if guard_stop:
+            spec["previous_setup"]["guard"] = guard_stop
+            withhold_first = guard_stop
         if withhold_first is not None:
             spec["previous_setup"]["withheld_ids"] = [
                 *withheld_ids(old),
@@ -384,6 +392,11 @@ if __name__ == "__main__":
     parser.add_argument("--mode", required=True, choices=("reclaim", "retain"))
     parser.add_argument("--previous-setup", type=Path)
     parser.add_argument("--previous-key")
+    parser.add_argument(
+        "--guard-stop",
+        metavar="ID",
+        help="Preserve an already charged, exported foreground timeout",
+    )
     parser.add_argument("--validation-after", metavar="FAILED_RUN")
     parser.add_argument("--finish-by", metavar="UTC")
     parser.add_argument(
@@ -407,6 +420,7 @@ if __name__ == "__main__":
                 previous_setup=args.previous_setup,
                 previous_key=args.previous_key,
                 withhold_first=args.withhold_first,
+                guard_stop=args.guard_stop,
                 validation_after=args.validation_after,
                 finish_by=args.finish_by,
             )
