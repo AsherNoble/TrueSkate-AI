@@ -55,6 +55,40 @@ def timeline(root):
             stops.append(e)
         if e["event"] == "joined-worker" and e["returncode"] != 0:
             failed.append(e)
+    # Keep an interrupted pre-recorder transaction out of the next device
+    # session. Its wall time and the pause both belong in the cycle total.
+    stopped_calibration = None
+    if (root / "calibration.json").exists():
+        receipt = read(root / "calibration.json")
+        prior = events(root / "calibration-controller.jsonl")
+        start = next(e["utc"] for e in prior if e["phase"] == "collect")
+        finish = next(e["utc"] for e in prior if e["phase"] == "verify-stop")
+        require(
+            receipt["attempts"] == 1
+            and receipt["recording_starts"] == 0
+            and when(row["started"])
+            <= when(start)
+            < when(finish)
+            <= when(row["released"]),
+            "unproven stopped calibration",
+        )
+        intervals, charged = spans(
+            start,
+            finish,
+            [
+                (e["utc"], e["phase"])
+                for e in events(root / "calibration-transaction.jsonl")
+            ],
+            "pre-install",
+        )
+        stopped_calibration = dict(receipt, partitions=intervals, phase_seconds=charged)
+        for e in prior:
+            moves.append(
+                (
+                    e["utc"],
+                    "interrupted capture" if e["phase"] == "collect" else e["phase"],
+                )
+            )
     controller = events(root / "controller.jsonl")
     if (root / "setup.jsonl").exists():
         require(
@@ -156,6 +190,7 @@ def timeline(root):
         device_spans_until_pack=physical,
         device_seconds_until_pack=details,
         attempts=attempts,
+        stopped_calibration=stopped_calibration,
         nested_sample_timing={
             k: sample[k]
             for k in (

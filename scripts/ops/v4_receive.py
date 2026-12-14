@@ -146,8 +146,42 @@ def export(home, key, run, commit, slug):
     output["runner.jsonl"] = b"".join(emitted)
     old = run_dir / "setup-without-recording"
     if spec.get("previous_setup") and slug == spec["cycles"][0]["tranche"]:
-        output["setup.jsonl"] = raw(old / "collector/controller/events.jsonl")
-        output["setup-preserved.json"] = raw(old / "preserved.json")
+        spent = spec["previous_setup"].get("withhold_first")
+        if not spent or old.exists():
+            output["setup.jsonl"] = raw(old / "collector/controller/events.jsonl")
+            output["setup-preserved.json"] = raw(old / "preserved.json")
+        if spent:
+            archived = run_dir / "stopped-calibration"
+            saved = json.loads(raw(archived / "preserved.json"))
+            body = raw(archived / "intent.json")
+            check(
+                saved["physical_attempts"] == 1
+                and hashlib.sha256(body).hexdigest() == saved["intent"]
+            )
+            intent = json.loads(body)
+            check(intent["replacement"] == key and intent["withheld"] == spent)
+            for label, path in {
+                "controller": "controller/events.jsonl",
+                "transaction": "batch-01/restore-transaction/events.jsonl",
+            }.items():
+                body = raw(archived / "collector" / path)
+                check(hashlib.sha256(body).hexdigest() == intent["files"][path])
+                output["calibration-" + label + ".jsonl"] = body
+            ledger = json.loads(output["ledger.json"])
+            check(
+                re.fullmatch(r"recursive-(?:v[23]-)?3m155-[0-9]{5,6}", spent)
+                and spent in ledger["capture_failures"]
+                and spent not in record["collector"]["handoff"]["recording_ids"]
+            )
+            body = raw(root / "captures" / spent / "retry-recovery/proof.json")
+            check(
+                hashlib.sha256(body).hexdigest()
+                == ledger["capture_failures"][spent]["proof_sha256"]
+                and json.loads(body)["reviewed_stop"] == saved["intent"]
+            )
+            output["calibration.json"] = encode(
+                dict(id=spent, attempts=1, recording_starts=0)
+            )
     h = record["collector"]["handoff"]
     check(
         0 < len(h["reserved_ids"]) <= 180

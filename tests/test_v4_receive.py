@@ -26,11 +26,14 @@ def put(path, row):
     return rt.write(path, row)
 
 
-def test_ssh_export_only_selected_receipts_and_timings(tmp_path):
+@pytest.mark.parametrize("spent", [None, "recursive-v3-3m155-100002"])
+def test_ssh_export_only_selected_receipts_and_timings(tmp_path, spent):
     home = tmp_path.resolve()
     packages = home / "trueskate-ai-releases"
     pkg = packages / ("v4-campaign-" + COMMIT[:10] + "-" + RUN[:10])
     spec = dict(run=RUN, commit=COMMIT, cycles=[dict(tranche=SLUG)])
+    if spent:
+        spec["previous_setup"] = dict(withhold_first=spent)
     key = put(pkg / "campaign.json", spec)
     root = home / "trueskate-evidence"
     storage_dir = root / ("IDM-DRIVE-TRANCHE-" + SLUG.upper())
@@ -48,7 +51,26 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path):
     )
     put(c / "controller/events.jsonl", dict(utc=rt.utc(), phase="collect"))
     put(c / "manifest.json", {})
-    put(c / "captures/campaign.json", {})
+    ledger = {}
+    if spent:
+        prior = cycle.parent / "stopped-calibration"
+        files = {}
+        for name in (
+            "controller/events.jsonl",
+            "batch-01/restore-transaction/events.jsonl",
+        ):
+            files[name] = put(prior / "collector" / name, dict(phase="capture"))
+        intent = put(
+            prior / "intent.json", dict(replacement=key, withheld=spent, files=files)
+        )
+        put(prior / "preserved.json", dict(physical_attempts=1, intent=intent))
+        proof = put(
+            c / "captures" / spent / "retry-recovery/proof.json",
+            dict(reviewed_stop=intent),
+        )
+        ledger["capture_failures"] = {spent: dict(proof_sha256=proof)}
+        put(c / "captures" / spent / "anchors-before/phone-clock.jsonl", b"sensitive")
+    put(c / "captures/campaign.json", ledger)
     put(c / "batch-01/restore-transaction/events.jsonl", {})
     put(
         cycle.parent / "events.jsonl",
@@ -70,6 +92,8 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path):
         mode="reclaim",
     )
     collector = dict(handoff=dict(reserved_ids=[RID], recording_ids=[RID]))
+    if spent:
+        collector["handoff"]["reserved_ids"].append(spent)
     put(cycle / "verified.json", dict(tranche=SLUG, storage=gate, collector=collector))
     for name in ("estimate.json", "accuracy.json", "start.json"):
         put(cycle / name, {})
@@ -97,6 +121,15 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path):
 
     data = export()
     assert b"sensitive" not in b"".join(data.values())
+    if spent:
+        assert json.loads(data["calibration.json"]) == dict(
+            id=spent, attempts=1, recording_starts=0
+        )
+        assert (
+            "calibration-controller.jsonl" in data
+            and "calibration-transaction.jsonl" in data
+        )
+        assert "setup.jsonl" not in data
     measured = json.loads(data["takes/" + RID + ".json"])["measured"]
     assert (
         measured["recorder"][0]["reply_s"] == 1
@@ -280,3 +313,36 @@ def test_untrusted_receipt_does_not_enter_pool(mirror, change):
     with pytest.raises((rt.Blocked, ValueError, KeyError)):
         recv.verify(root, spec, "pinned", SLUG, store)
     assert not (root / "independent-cloud-verification.json").exists()
+
+
+def test_spent_calibration_and_pause_are_separate_from_fresh_session(mirror):
+    root, spec, store, record = mirror
+    base = datetime.fromisoformat(record["started"])
+
+    def stamp(seconds):
+        return (base + timedelta(seconds=seconds)).isoformat()
+
+    put(root / "calibration.json", dict(id=RID, attempts=1, recording_starts=0))
+    for t, name in [(245, "bind"), (250, "collect"), (275, "verify-stop")]:
+        rt.append(root / "calibration-controller.jsonl", dict(utc=stamp(t), phase=name))
+    for t, name in [(251, "install"), (255, "capture"), (265, "restore")]:
+        rt.append(
+            root / "calibration-transaction.jsonl", dict(utc=stamp(t), phase=name)
+        )
+    rt.append(
+        root / "runner.jsonl",
+        dict(utc=stamp(276), phase="capture", event="blocked", code="capture"),
+    )
+    rt.append(
+        root / "runner.jsonl", dict(utc=stamp(295), phase="recover", event="resuming")
+    )
+    recv.verify(root, spec, "pinned", SLUG, store)
+    times = rt.read(root / "timing.json")
+    assert times["stopped_calibration"]["phase_seconds"]["capture"] == 10
+    assert times["phase_seconds"]["interrupted capture"] == 25
+    assert times["phase_seconds"]["interrupted"] == 219
+    assert times["device_seconds_until_pack"]["native"] == 300
+    assert sum(times["device_seconds_until_pack"].values()) == 1360
+    assert sum(p["seconds"] for p in times["partitions"]) == pytest.approx(
+        times["seconds"]
+    )
