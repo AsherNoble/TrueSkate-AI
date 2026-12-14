@@ -138,7 +138,34 @@ def test_late_resume_leaves_old_delivery_alone(channel):
     assert len(client.rows) == 1 and client.calls.count("POST") == 1
 
 
-@pytest.mark.parametrize("status", ["notifying", "expired"])
+def test_slow_immediate_failure_cannot_mistake_a_queued_alert_for_delivery(
+    channel, monkeypatch
+):
+    load, client = channel
+    seq = load().arm(1, 3600, TAG, "prepare")
+    client.now = client.rows[0]["time"] - 16
+    original = client.open
+
+    def slow(req, timeout):
+        if req.method == "POST":
+            client.reject = True
+        if client.reject:
+            client.now += 6  # Each request is still below its seven-second timeout.
+        return original(req, timeout)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(client, "open", slow)
+        with pytest.raises(rt.Blocked, match="receipt"):
+            load().incident(TAG, "capture", "wda")
+    client.reject = False
+    assert load().state()["status"] == "notifying" and load().pending() == 4
+    with pytest.raises(rt.Blocked, match="pending"):
+        load().arm(2, 3600, TAG, "recover")
+    assert [row["sequence_id"] for row in client.rows] == [seq]
+    assert client.calls.count("POST") == 2 and "DELETE" not in client.calls
+
+
+@pytest.mark.parametrize("status", ["notifying", "expired", "sent"])
 def test_rearm_waits_for_delivery_of_the_reserved_alert(channel, status):
     load, client = channel
     seq = load().arm(1, 3600, TAG, "prepare")
@@ -148,6 +175,9 @@ def test_rearm_waits_for_delivery_of_the_reserved_alert(channel, status):
         with pytest.raises(rt.Blocked, match="receipt"):
             load().incident(TAG, "capture", "scene")
         client.reject = False
+    elif status == "sent":
+        # Prior versions could mark a fallback sent before actual delivery.
+        load().save(load().state(), "sent")
     else:
         client.now = fallback["time"] - 10
         with pytest.raises(rt.Blocked, match="expired"):
@@ -182,6 +212,17 @@ def test_unknown_phone_state_cannot_replace_a_reservation(channel):
     with pytest.raises(rt.Blocked, match="phone state"):
         load().arm(2, 3600, TAG, "recover")
     assert client.calls.count("POST") == 1
+
+
+def test_local_close_cannot_hide_a_pending_reservation_on_resume(channel):
+    load, client = channel
+    seq = load().arm(1, 3600, TAG, "prepare")
+    load().save(load().state(), "closed")
+    with pytest.raises(rt.Blocked, match="pending"):
+        load().arm(2, 3600, TAG, "recover")
+    assert load().state()["sequence"] == seq and client.calls.count("POST") == 1
+    client.rows.clear()
+    assert load().arm(2, 3600, TAG, "recover") != seq
 
 
 def test_real_server_if_configured(tmp_path, monkeypatch):
@@ -294,7 +335,7 @@ def test_stale_receipt_does_not_resend_after_provider_cache_expires(channel):
     assert client.calls.count("POST") == 1
 
 
-@pytest.mark.parametrize("local", ["armed", "notifying", "expired"])
+@pytest.mark.parametrize("local", ["armed", "notifying", "expired", "sent"])
 @pytest.mark.parametrize("condition", ["exact", "wrong-id", "unsent", "pending",
                                        "no-count", "other-run", "alarm", "no-alarm-field"])
 def test_resume_after_provider_history_ages_out(channel, monkeypatch, local, condition):

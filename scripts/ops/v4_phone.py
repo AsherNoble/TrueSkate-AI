@@ -196,8 +196,9 @@ class Phone:
         try:
             (receipt,) = self.request("POST", self.url, body, headers)
         except Blocked:
-            # No blind retransmission after a lost response.
-            receipt = self.cached(seq)
+            # The old fallback has the same sequence and may be seconds
+            # from firing. Only a delivered row can confirm an immediate POST.
+            receipt = self.cached(seq, scheduled=bool(due))
         require(
             receipt
             and receipt.get("event") == "message"
@@ -212,30 +213,26 @@ class Phone:
 
     def arm(self, seq, seconds, cycle, phase, *, confirmed=None):
         data = self.state()
-        if data and data["sequence"] == confirmed:
-            # The authenticated Worker can still prove the exact delivery
-            # after the provider's recent feed no longer includes it.
-            require(self.pending() is None, "phone reservation still pending")
-        elif data and data["status"] in ("arming", "armed"):
-            return self.refresh(cycle, phase, first=True)
-        elif data and data["status"] in ("notifying", "expired"):
-            # A failed publish can leave the fallback queued. Local expiry
-            # also starts 15 seconds early. Without a Worker receipt, check
-            # the delivered feed even after the scheduled time.
-            require(self.pending() is None, "phone reservation still pending")
-            row = self.cached(data["sequence"], scheduled=False)
-            require(
-                row
-                and row.get("id")
-                and type(row.get("time")) is int
-                and 0 < row["time"] <= self.clock(),
-                "prior phone delivery unconfirmed",
-            )
         if data:
+            delivered = data["sequence"] == confirmed
+            if not delivered and data["status"] in ("arming", "armed"):
+                return self.refresh(cycle, phase, first=True)
             require(
                 seq > int(data["sequence"].rsplit("-", 1)[1]),
                 "cannot reuse a phone sequence",
             )
+            require(self.pending() is None, "phone reservation still pending")
+            # Even a local "sent" may be a queued fallback under clock skew.
+            # Exact Worker confirmation survives expiry of the delivered feed.
+            if not delivered and data["status"] != "closed":
+                row = self.cached(data["sequence"], scheduled=False)
+                require(
+                    row
+                    and row.get("id")
+                    and type(row.get("time")) is int
+                    and 0 < row["time"] <= self.clock(),
+                    "prior phone delivery unconfirmed",
+                )
         lifetime = self.budget(seconds)
         data = {
             "run": self.run,
