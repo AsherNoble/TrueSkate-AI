@@ -388,7 +388,9 @@ def run(port, *, phase_ms=0., reset=False, lead_ticks=30, evidence_path=None, ne
         cancel = host.cancel_packet()
         if cancel:
             try:
-                os.write(port.fileno(), b'\0' + cancel)
+                # A concurrent foreground stop must not interrupt emergency cleanup.
+                cancel_fd = getattr(port, 'cancel_fileno', port.fileno)
+                os.write(cancel_fd(), b'\0' + cancel)
             except OSError:
                 pass
         if receipt_sink is not None and host.ledger is not None:
