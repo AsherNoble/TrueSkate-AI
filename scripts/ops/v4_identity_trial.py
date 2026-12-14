@@ -18,7 +18,7 @@ from v4_eta import when
 from v4_foreground_check import bounded, check_idle, idle_request, runner_if_refused
 from v4_identity_device import install, require_refusal, verify_target, wait_refusal
 from v4_identity_sample import compare
-from v4_identity_stage import DIAG_REVISION, RECEIPT, stage, validate, validate_original
+from v4_identity_stage import DIAG_REVISION, RECEIPT, desktop_signer, stage, validate, validate_original
 from v4_runtime import Lease, append, locked, read, regular, require, sha, utc, write
 from v4_service_check import GAME
 from v4_services import APPS, REVISION, config, ready
@@ -48,13 +48,13 @@ def _folder(rig, ticket, deadline):
 
 
 def prepare(rig, ticket, binary, deadline):
-    """Run on the logged-in desktop. No phone contact."""
+    """Keep the rig lock and board checks in this process. No phone contact."""
     with locked(rig.runtime / "tmp/v4-campaign.lock"):
         rig.idle()
         rig.free()
         folder = _folder(rig, ticket, deadline)
         folder.mkdir(mode=0o700)
-        source = stage(rig, folder, binary, deadline)
+        source = stage(rig, folder, binary, deadline, signer=desktop_signer(rig, folder))
         require(validate(rig, folder, deadline) == source, "staging readback failed")
         rig.idle()
         return sha(regular(folder / RECEIPT))

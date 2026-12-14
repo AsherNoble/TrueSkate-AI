@@ -226,3 +226,31 @@ def test_readback_pins_both_apps_and_rollback_ignores_diagnostic_damage(setup, c
             st.validate_original(s.rig, s.folder, s.deadline)
     else:
         assert st.validate_original(s.rig, s.folder, s.deadline) == s.old
+
+
+@pytest.mark.parametrize("receipt", ["signed", "failed"])
+def test_desktop_only_signs_private_copy(setup, monkeypatch, receipt):
+    s = setup
+    prior = st.subprocess.run
+
+    def desktop(args, **kwargs):
+        if args[0] != "/usr/bin/open":
+            return prior(args, **kwargs)
+        assert args[-1].startswith(str(s.app))
+        assert not any("RIG-BOARD" in arg for arg in args)
+        compile(args[args.index("-c") + 1], "<desktop>", "exec")
+        if receipt == "signed":
+            prior(["/usr/bin/codesign", *args[args.index("--force"):]], **kwargs)
+        rt.write(Path(args[args.index("--stdout") + 1]), receipt.encode())
+
+    monkeypatch.setattr(st.subprocess, "run", desktop)
+    signer = st.desktop_signer(s.rig, s.folder)
+    with pytest.raises(rt.Blocked):
+        signer(s.product, "invalid")
+    if receipt == "signed":
+        assert st.stage(s.rig, s.folder, library(), s.deadline, signer=signer) == s.old
+        assert s.signatures == [s.app / st.FRAME, s.app / st.TEST, s.app]
+    else:
+        with pytest.raises(rt.Blocked, match="desktop signing failed"):
+            st.stage(s.rig, s.folder, library(), s.deadline, signer=signer)
+        assert not (s.folder / st.RECEIPT).exists()

@@ -170,8 +170,35 @@ def _diagnostic(folder, deadline, source, payload):
     )
 
 
-def stage(rig, folder, binary, deadline):
-    """GUI only. Copy the verified baseline, sign inside-out, never change CURRENT."""
+def desktop_signer(rig, folder):
+    """Keep board access in the controller. Only codesign needs the login keychain."""
+    app = folder / APPS[0]
+
+    def desktop(package, identity, *flags):
+        require(package in (app / FRAME, app / TEST, app)
+                and package.resolve(strict=True) == package, "unexpected signing target")
+        with tempfile.TemporaryDirectory(dir=folder) as temp:
+            scratch = Path(temp)
+            script = (
+                "import subprocess,sys\n"
+                "subprocess.run(['/usr/bin/codesign',*sys.argv[1:]],check=True,timeout=40)\n"
+                "print('signed')"
+            )
+            output = scratch / "result"
+            subprocess.run(
+                ["/usr/bin/open", "-W", "-n", str(rig.runtime / "staging/gui_run/gui_run.app"),
+                 "--stdout", str(output), "--stderr", str(scratch / "error"), "--args",
+                 str(rig.runtime / ".venv/bin/python"), "-IBu", "-c", script,
+                 "--force", "--sign", identity, "--timestamp=none", *flags, str(package)],
+                capture_output=True, check=True, timeout=60,
+            )
+            require(regular(output).read_text().strip() == "signed", "desktop signing failed")
+
+    return desktop
+
+
+def stage(rig, folder, binary, deadline, *, signer=sign):
+    """Copy the verified baseline, sign inside-out, never change CURRENT."""
     _private(rig, folder)
     require(not any(folder.iterdir()) and when(utc()) < when(deadline), "staging refused")
     raw = binary if isinstance(binary, bytes) else regular(Path(binary)).read_bytes()
@@ -198,7 +225,7 @@ def stage(rig, folder, binary, deadline):
                 write(path, plistlib.dumps(ent))
                 flags = ["--entitlements", str(path), "--generate-entitlement-der"]
             require(when(utc()) < when(deadline), "staging expired")
-            sign(package, identity, *flags)
+            signer(package, identity, *flags)
     diag = _diagnostic(folder, deadline, source, payload)
     require(_source(rig, folder, deadline)[2] == source[2], "original changed during signing")
     write(folder / RECEIPT, dict(
