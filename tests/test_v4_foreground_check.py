@@ -29,7 +29,7 @@ class Clock:
         self.t += s
 
 
-def probe(monkeypatch, sequence, guard=lambda: None):
+def probe(monkeypatch, sequence, guard=lambda: None, compare_health=False):
     clock = Clock()
     client = fc.V4PollTiming()
     calls = []
@@ -45,10 +45,33 @@ def probe(monkeypatch, sequence, guard=lambda: None):
 
     monkeypatch.setattr(client, "request", request)
     result = fc.sample("http://fixture:8100", "runner", guard, timing=client,
-                       clock=clock.now, sleep=clock.sleep)
+                       clock=clock.now, sleep=clock.sleep, compare_health=compare_health)
     assert "not-for-logs" not in json.dumps(result)
     assert "private-app" not in json.dumps(result)
     return result, calls
+
+
+@pytest.mark.parametrize("response", [b"wrong", b"<!DOCTYPE html><html><title>Health Check</title><body><p>I-AM-ALIVE</p></body></html>"])
+def test_maintenance_control_is_separate_from_screen_checks(monkeypatch, response):
+    from io import BytesIO
+
+    sent = []
+
+    def control(self, request, timeout):
+        sent.append((request.full_url, request.get_method(), timeout))
+        return BytesIO(response)
+
+    from urllib.request import OpenerDirector
+    monkeypatch.setattr(OpenerDirector, "open", control)
+    monkeypatch.setattr(fc, "POLL_COUNT", 8)
+    result, requests = probe(monkeypatch, [(.125, fc.GAME)], compare_health=True)
+    if response == b"wrong":
+        assert len(sent) == len(requests) == 1
+        assert result["completed"] == 1 and result["stop"] == "read-failed"
+        return
+    assert result["methods"] == ["foreground", "health", "health", "foreground"] * 2
+    assert result["completed"] == 8 and len(requests) == 4
+    assert sent == [("http://fixture:8100/health", "GET", 2)] * 4
 
 
 def test_limits_and_stable_app(monkeypatch):
@@ -174,7 +197,8 @@ def test_guarded_lease_and_release(tmp_path, monkeypatch, case):
             return {"value": {"ready": True}, "sessionId": "other"}
         return {"value": IDLE[path]}
 
-    def sample(url, runner, guard):
+    def sample(url, runner, guard, *, compare_health):
+        assert not compare_health
         assert url == "http://fixture:8100" and runner == "runner"
         guard()
         ops.append("sample")

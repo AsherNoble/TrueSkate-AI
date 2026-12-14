@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 from http.client import HTTPConnection
 from pathlib import Path
 from urllib.error import URLError
+from urllib.request import Request
 
 if __name__ == "__main__" and sys.flags.isolated:
     here = Path(__file__).resolve()
@@ -92,13 +93,27 @@ def check_idle(get):
     )
 
 
-def sample(url, runner, guard, *, timing=None, clock=time.monotonic, sleep=time.sleep):
-    """Use the same half-second gap and socket budget as the production client."""
+def health(timing, origin):
+    """Time a static reply on the same idle server. Never used for foreground safety."""
+    request = Request(origin + "/health", headers={"Content-Type": "application/json"})
+    with timing._opener.open(request, timeout=PLAYBACK_POLL_S) as reply:
+        body = reply.read()
+        timing._mark(2)
+    require(
+        body == b"<!DOCTYPE html><html><title>Health Check</title><body><p>I-AM-ALIVE</p></body></html>",
+        "unexpected health response",
+    )
+
+
+def sample(url, runner, guard, *, timing=None, clock=time.monotonic, sleep=time.sleep,
+           compare_health=False):
+    """Sample foreground, or interleave static controls during idle maintenance only."""
     timing = timing if timing is not None else V4PollTiming()
     started = clock()
     reference = None
     stop = "sample-limit"
-    for _ in range(POLL_COUNT):
+    methods = []
+    for index in range(POLL_COUNT):
         guard()
         sleep(.5)
         guard()
@@ -106,11 +121,16 @@ def sample(url, runner, guard, *, timing=None, clock=time.monotonic, sleep=time.
         if begin - started + PLAYBACK_POLL_S >= MAX_SPAN:
             stop = "time-limit"
             break
+        control = compare_health and index % 4 in (1, 2)
+        methods.append("health" if control else "foreground")
         timing.begin(begin)
         try:
             with bounded(PLAYBACK_POLL_S):
-                result = timing.request(url + PATH, timeout=PLAYBACK_POLL_S)
-                app = result["value"]["bundleId"]
+                if control:
+                    health(timing, url)
+                else:
+                    result = timing.request(url + PATH, timeout=PLAYBACK_POLL_S)
+                    app = result["value"]["bundleId"]
                 end = clock()
         except Exception as exc:
             stop = ("timeout" if isinstance(getattr(exc, "reason", exc), TimeoutError)
@@ -120,14 +140,15 @@ def sample(url, runner, guard, *, timing=None, clock=time.monotonic, sleep=time.
         if end - begin >= PLAYBACK_POLL_S:
             stop = "timeout"
             break
-        if app not in (GAME, runner) or (reference is not None and app != reference):
-            stop = "foreground-changed-or-unexpected"
-            break
-        reference = app
+        if not control:
+            if app not in (GAME, runner) or (reference is not None and app != reference):
+                stop = "foreground-changed-or-unexpected"
+                break
+            reference = app
         timing.complete(end - begin)
     return dict(
         timing.stats(), elapsed_s=round(clock() - started, 6), stop=stop,
-        game=reference == GAME, complete=timing.completed == POLL_COUNT,
+        game=reference == GAME, complete=timing.completed == POLL_COUNT, methods=methods,
     )
 
 
@@ -161,7 +182,7 @@ def runner_if_refused(cfg, out, endpoint, get, guard):
             finish(child)
 
 
-def run(rig, ticket, cutoff, commit):
+def run(rig, ticket, cutoff, commit, *, compare_health=False):
     from xr2_timed_paths.run_comparison import connection
 
     require(
@@ -202,7 +223,7 @@ def run(rig, ticket, cutoff, commit):
                 guard()
                 launch = resources.enter_context(runner_if_refused(cfg, out, ep, get, guard))
                 check_idle(get)
-                result = sample(url, runner, guard)
+                result = sample(url, runner, guard, compare_health=compare_health)
                 write(out / "sample.json", result)
                 check_idle(get)
             guard()
@@ -220,6 +241,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("ticket", "cutoff", "commit"):
         parser.add_argument("--" + arg, required=True)
+    parser.add_argument("--compare-health", action="store_true")
     os.umask(0o077)
     os.environ["NO_PROXY"] = "*"
     os.environ["no_proxy"] = "*"
