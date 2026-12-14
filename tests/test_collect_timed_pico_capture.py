@@ -108,6 +108,8 @@ def test_v4_late_foreground_cancels_before_publishing_ordinary_poll_times(tmp_pa
     assert isinstance(stats.pop('host_s'),float)
     assert stats==dict(event='foreground-read-counts',polls=2,completed=1,max_completed_ms=125,
                        poll_http_host_monotonic_s=[[None]*3,[None]*3],
+                       poll_socket_host_monotonic_s=[[None]*2,[None]*2],
+                       poll_tcp_counters=[None,None],
                        poll_host_monotonic_s=[[4.,4.125],[4.125,6.375]],omitted_poll_times=0)
     assert 'private-host' not in log.read_text() and capture.GAME not in log.read_text()
 

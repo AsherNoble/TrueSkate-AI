@@ -1,7 +1,10 @@
 """One playback's read-only foreground polls. No commands or retries."""
 from http.client import HTTPConnection
 import json
+import socket
 from socket import MSG_PEEK
+import struct
+import sys
 import threading
 import time
 from urllib.parse import urlsplit
@@ -123,6 +126,27 @@ class PollTiming:
         return result
 
 
+def _tcp_counters(sock):
+    """One local snapshot of this fresh connection, without reading or sending any data.
+
+    Send buffer bytes (including in-flight), unacked segments, TX retransmitted
+    bytes, RX bytes, TX retransmitted packets. Never substitute one unit for another.
+    Missing socket options and short structures are handled by the caller.
+    """
+    if sys.platform == "darwin":
+        # <netinet/tcp.h> tcp_connection_info, through tcpi_txretransmitpackets.
+        raw = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_CONNECTION_INFO, 112)
+        fields = struct.unpack("=4B13I7Q", raw)
+        return [fields[11], None, fields[19], fields[21], fields[23]]
+    if sys.platform == "linux":
+        # <linux/tcp.h> tcp_info prefix through tcpi_bytes_retrans. On older
+        # kernels the prefix may be shorter. Do not reinterpret a partial row.
+        raw = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 216)
+        unacked, packets, received, retransmitted = struct.unpack("=24xI72xI24xQ72xQ", raw)
+        return [None, unacked, retransmitted, received, packets]
+    return None
+
+
 class V4PollTiming(PollTiming):
     """Time ordinary urllib GETs without sharing a socket or installing a global opener."""
 
@@ -130,7 +154,10 @@ class V4PollTiming(PollTiming):
         super().__init__()
         self._deadline = deadline
         self._http_steps = [[None, None, None] for _ in self._times]
+        self._socket_steps = [[None, None] for _ in self._times]
+        self._counters = [None] * len(self._times)
         mark = self._mark
+        socket_step = self._socket_step
 
         class Connection(HTTPConnection):
             def connect(self):
@@ -145,11 +172,16 @@ class V4PollTiming(PollTiming):
             def getresponse(self):
                 # readline() can time out after silently consuming partial headers.
                 # Peek once on this socket without consuming bytes or sending a GET.
+                socket_step(0)  # urllib has finished sending the request
+                seen = False
                 try:
                     if not self.sock.recv(1, MSG_PEEK):
                         raise ValueError("empty foreground response")
+                    seen = True
                 except TimeoutError as exc:
                     raise NoReplyTimeout from exc
+                finally:
+                    socket_step(1 if seen else None, self.sock)
                 return super().getresponse()
 
         class Handler(HTTPHandler):
@@ -179,6 +211,21 @@ class V4PollTiming(PollTiming):
         except Exception:
             pass
 
+    def _socket_step(self, stage, sock=None):
+        # No extra read, timer, retry, or file activity. Keep even a partial
+        # first byte distinct from a proven silent timeout. Diagnostics never
+        # classify the reply or affect the independent playback deadline.
+        try:
+            i = self.polls - 1
+            if not 0 <= i < len(self._socket_steps):
+                return
+            if stage is not None:
+                self._socket_steps[i][stage] = time.monotonic()
+            if sock is not None:
+                self._counters[i] = _tcp_counters(sock)
+        except Exception:
+            pass
+
     def request(self, url, *, timeout):
         parts = urlsplit(url)
         if (timeout != PLAYBACK_POLL_S or parts.scheme != "http" or not parts.hostname
@@ -195,6 +242,8 @@ class V4PollTiming(PollTiming):
         result = super().stats(include_times=include_times)
         if include_times:
             result["poll_http_host_monotonic_s"] = self._http_steps[:self.polls]
+            result["poll_socket_host_monotonic_s"] = self._socket_steps[:self.polls]
+            result["poll_tcp_counters"] = self._counters[:self.polls]
         return result
 
 

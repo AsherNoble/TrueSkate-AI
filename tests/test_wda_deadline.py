@@ -272,8 +272,15 @@ def test_silent_or_partial_timeout_on_real_socket(monkeypatch, tmp_path):
             worker = Thread(target=server.serve_forever, args=(.01,), daemon=True)
             worker.start()
             try:
-                return capture.motion_guard_failure(tmp_path / "pause",
-                    f"http://127.0.0.1:{server.server_port}", None, None, timing=wda.V4PollTiming())
+                timing = wda.V4PollTiming()
+                reason = capture.motion_guard_failure(tmp_path / "pause",
+                    f"http://127.0.0.1:{server.server_port}", None, None, timing=timing)
+                sent, first = timing.stats()["poll_socket_host_monotonic_s"][0]
+                assert sent is not None and (first is not None) == bool(data)
+                counters = timing.stats()["poll_tcp_counters"][0]
+                if counters is not None:
+                    assert (counters[3] > 0) == bool(data)
+                return reason
             finally:
                 release.set()
                 server.shutdown()

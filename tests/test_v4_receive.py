@@ -242,6 +242,29 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
         export()
     rt.replace(take / "native_pts.json", [13.0, 13.02, 13.044])
     stats = rt.read(take / "events.jsonl")
+    extra = {
+        "poll_socket_host_monotonic_s": [[1.03, 1.15], [1.70, None]],
+        "poll_tcp_counters": [[0, None, 0, 170, 0], None],
+    }
+    rt.replace(take / "events.jsonl", {**stats, **extra})
+    updated = json.loads(export()["takes/" + RID + ".json"])["measured"]
+    assert updated["foreground"] == {**measured["foreground"], **extra}
+    for bad in (
+        {"poll_socket_host_monotonic_s": [[1.03, "sensitive"], [1.70, None]]},
+        {"poll_socket_host_monotonic_s": [[1.03, True], [1.70, None]]},
+        {"poll_socket_host_monotonic_s": [[1.03, 1.15]]},
+        {"poll_tcp_counters": [[0, None, 0, "sensitive", 0], None]},
+        {"poll_tcp_counters": [[0, None, 0, -1, 0], None]},
+        {"poll_tcp_counters": [[0, None, 0, True, 0], None]},
+        {"poll_tcp_counters": [[0, None, 0, 2**64, 0], None]},
+        {"poll_tcp_counters": [[0, 0, 170, 0], None]},
+        {"poll_tcp_counters": [None]},
+        {"poll_tcp_counters": [None] * 361, "poll_host_monotonic_s": [[1, 2]] * 361,
+         "poll_http_host_monotonic_s": None, "poll_socket_host_monotonic_s": None},
+    ):
+        rt.replace(take / "events.jsonl", {**stats, **extra, **bad})
+        with pytest.raises(ValueError):
+            export()
     stats["poll_http_host_monotonic_s"][0][1] = "sensitive"
     rt.replace(take / "events.jsonl", stats)
     with pytest.raises(ValueError):

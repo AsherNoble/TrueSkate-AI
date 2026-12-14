@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
 from pathlib import Path
+import struct
 import sys
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -69,15 +70,20 @@ def test_v4_urllib_gets_keep_fresh_sockets_and_never_follow_redirects(endpoint, 
     assert headers["Content-Type"] == "application/json"
     stats = timing.stats()
     assert stats["polls"] == 3 and stats["completed"] == 2
-    for (start, end), (connected, headers_at, body) in zip(
-        stats["poll_host_monotonic_s"], stats["poll_http_host_monotonic_s"], strict=True
+    for (start, end), (connected, headers_at, body), (sent, first) in zip(
+        stats["poll_host_monotonic_s"], stats["poll_http_host_monotonic_s"],
+        stats["poll_socket_host_monotonic_s"], strict=True
     ):
-        assert start <= connected <= headers_at
+        assert start <= connected <= sent <= first <= headers_at
         if end is not None:
             assert headers_at <= body <= end
     assert stats["poll_http_host_monotonic_s"][-1][-1] is None
     assert stats["poll_host_monotonic_s"][-1][-1] is None
     assert host not in json.dumps(stats) and capture.GAME not in json.dumps(stats)
+    assert len(stats["poll_tcp_counters"]) == 3
+    for counters in stats["poll_tcp_counters"]:
+        if counters is not None:
+            assert len(counters) == 5 and counters[3] > 0
 
 
 @pytest.mark.parametrize("failure,reason,steps", [
@@ -102,7 +108,7 @@ def test_v4_urllib_substeps_and_original_deadline(tmp_path, monkeypatch, failure
         body = b"{"
     length = len(body) + int(failure == "truncated")
     response = f"HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n".encode() + body
-    connections, sends = [], []
+    connections, sends, peeks, samples = [], [], [], []
 
     class Stream(BytesIO):
         def readline(self, *args):
@@ -119,24 +125,41 @@ def test_v4_urllib_substeps_and_original_deadline(tmp_path, monkeypatch, failure
 
     def peek(n, flags):
         assert n == 1 and flags == wda.MSG_PEEK
+        peeks.append(n)
+        now[0] = .4
         if failure == "silent":
             raise TimeoutError
         return b"" if failure == "empty" else response[:1]
+
+    def unavailable(sock):
+        samples.append(1)
+        raise TimeoutError("diagnostic unavailable")
+
+    def send(data):
+        sends.append(data)
+        now[0] = .25
 
     def connect(conn):
         connections.append(conn.timeout)
         if failure == "connect":
             raise TimeoutError
         now[0] = .125
-        conn.sock = SimpleNamespace(sendall=sends.append, recv=peek, makefile=lambda mode: Stream(response),
+        conn.sock = SimpleNamespace(sendall=send, recv=peek, makefile=lambda mode: Stream(response),
                                     close=lambda: None)
 
+    monkeypatch.setattr(wda, "_tcp_counters", unavailable)
     monkeypatch.setattr(wda.HTTPConnection, "connect", connect)
     timing = wda.V4PollTiming()
     assert capture.motion_guard_failure(tmp_path / "pause", "http://localhost:8100", None, None,
                                         timing=timing) == reason
     assert connections == [2] and len(sends) == int(failure != "connect")
+    assert len(peeks) == len(sends) == len(samples)
     stats = timing.stats()
+    assert stats["poll_socket_host_monotonic_s"] == [[
+        None if failure == "connect" else .25,
+        None if failure in ("connect", "silent", "empty") else .4,
+    ]]
+    assert stats["poll_tcp_counters"] == [None]
     assert stats["poll_http_host_monotonic_s"] == [steps]
     assert stats["poll_host_monotonic_s"] == [[0., None if failure == "malformed" else steps[2]]]
     assert stats["completed"] == int(reason is None)
@@ -156,6 +179,7 @@ def test_v4_stage_clock_failure_cannot_change_the_guard(tmp_path, endpoint, monk
     assert checks == [None, "other-foreground", "guard-read-timeout"]
     assert len(requests) == 3
     assert timing.stats()["poll_http_host_monotonic_s"] == [[None] * 3] * 3
+    assert timing.stats()["poll_socket_host_monotonic_s"] == [[None, None]] * 3
 
 
 def test_v4_stage_rows_are_bounded_with_the_parent_windows():
@@ -163,10 +187,55 @@ def test_v4_stage_rows_are_bounded_with_the_parent_windows():
     for i in range(361):
         timing.begin(i)
         timing._mark(0)
+        timing._socket_step(0)
     stats = timing.stats()
     assert len(stats["poll_http_host_monotonic_s"]) == len(stats["poll_host_monotonic_s"]) == 360
+    assert len(stats["poll_tcp_counters"]) == len(stats["poll_socket_host_monotonic_s"]) == 360
     assert stats["omitted_poll_times"] == 1
     assert "poll_http_host_monotonic_s" not in timing.stats(include_times=False)
+    assert "poll_socket_host_monotonic_s" not in timing.stats(include_times=False)
+    assert "poll_tcp_counters" not in timing.stats(include_times=False)
+
+
+@pytest.mark.parametrize("platform,kind", [
+    ("darwin", "valid"), ("linux", "valid"), ("darwin", "short"),
+    ("linux", "short"), ("freebsd", "unknown"), ("darwin", "missing"),
+])
+def test_v4_portable_tcp_counters(monkeypatch, platform, kind):
+    calls = []
+    options = SimpleNamespace(IPPROTO_TCP=6, TCP_CONNECTION_INFO=262, TCP_INFO=11)
+    if kind == "missing":
+        del options.TCP_CONNECTION_INFO
+    monkeypatch.setattr(wda, "socket", options)
+    monkeypatch.setattr(wda, "sys", SimpleNamespace(platform=platform))
+
+    def getsockopt(level, opt, size):
+        calls.append((level, opt, size))
+        data = bytearray(size)
+        if platform == "darwin":
+            struct.pack_into("=I", data, 32, 120)
+            struct.pack_into("=Q", data, 72, 119)
+            struct.pack_into("=Q", data, 88, 2**33)
+            struct.pack_into("=Q", data, 104, 2)
+        else:
+            struct.pack_into("=I", data, 24, 3)
+            struct.pack_into("=I", data, 100, 2)
+            struct.pack_into("=Q", data, 128, 2**33)
+            struct.pack_into("=Q", data, 208, 119)
+        return bytes(data if kind == "valid" else data[:-1])
+
+    timing = wda.V4PollTiming()
+    timing.begin(1.)
+    timing._socket_step(1, SimpleNamespace(getsockopt=getsockopt))
+    if kind in ("missing", "unknown"):
+        assert not calls
+    else:
+        assert calls == ([(6, 262, 112)] if platform == "darwin" else [(6, 11, 216)])
+    row = timing.stats()["poll_tcp_counters"][0]
+    if kind != "valid":
+        assert row is None
+    else:
+        assert row == ([120, None] if platform == "darwin" else [None, 3]) + [119, 2**33, 2]
 
 
 def test_each_poll_checks_new_body_and_stops_on_changed_app(endpoint, tmp_path):

@@ -287,24 +287,48 @@ def export(home, key, run, commit, slug):
                             "max_completed_ms",
                             "poll_host_monotonic_s",
                             "poll_http_host_monotonic_s",
+                            "poll_socket_host_monotonic_s",
+                            "poll_tcp_counters",
                             "omitted_poll_times",
                         )
                         if k in event
                     }
-                    http = measured["foreground"].get("poll_http_host_monotonic_s")
-                    if http is not None:
+                    for field, width in (
+                        ("poll_http_host_monotonic_s", 3),
+                        ("poll_socket_host_monotonic_s", 2),
+                    ):
+                        stages = measured["foreground"].get(field)
+                        if stages is None:
+                            continue
                         check(
-                            isinstance(http, list)
-                            and len(http) <= 360
-                            and len(http) == len(event["poll_host_monotonic_s"])
+                            isinstance(stages, list)
+                            and len(stages) <= 360
+                            and len(stages) == len(event["poll_host_monotonic_s"])
                             and all(
-                                isinstance(stages, list)
-                                and len(stages) == 3
+                                isinstance(row, list)
+                                and len(row) == width
                                 and all(
                                     t is None or (type(t) in (int, float) and math.isfinite(t))
-                                    for t in stages
+                                    for t in row
                                 )
-                                for stages in http
+                                for row in stages
+                            )
+                        )
+                    counters = measured["foreground"].get("poll_tcp_counters")
+                    if counters is not None:
+                        check(
+                            isinstance(counters, list)
+                            and len(counters) <= 360
+                            and len(counters) == len(event["poll_host_monotonic_s"])
+                            and all(
+                                row is None or (
+                                    isinstance(row, list) and len(row) == 5
+                                    and all(
+                                        x is None or (type(x) is int and 0 <= x < 2**64)
+                                        for x in row
+                                    )
+                                )
+                                for row in counters
                             )
                         )
         # The observer can stay open during export on an interrupted take.
