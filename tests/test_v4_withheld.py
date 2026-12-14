@@ -2,12 +2,14 @@
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import v4_preflight as setup
 import v4_runtime as rt
+from fixed_scene_selector import GAME, Selector
 from test_v4_preflight import make_stopped
 from test_v4_runtime import rig
 
@@ -27,6 +29,30 @@ def put(folder, name, value=b""):
 
 def log(key, steps):
     return b"".join(rt.encode({key: x}) for x in steps)
+
+
+REPLIES = {
+    "/wda/locked": False,
+    "/wda/video": None,
+    "/wda/activeAppInfo": {"bundleId": GAME},
+}
+FOREGROUND = "/wda/activeAppInfo"
+
+
+def idle_selector(guard, reply=lambda path: REPLIES[path]):
+    """The real Selector.check_idle without its menu profile or a phone."""
+    selector = object.__new__(Selector)
+    selector.phone = "http://phone"
+    selector.guard = guard
+    selector.asked = []
+
+    def request(url, *, timeout):
+        path = url.removeprefix(selector.phone)
+        selector.asked.append((path, timeout))
+        return {"value": reply(path)}
+
+    selector.request = request
+    return selector
 
 
 @pytest.fixture
@@ -278,7 +304,7 @@ def test_live_recheck_and_permanent_debit(interruption, monkeypatch, bad):
         put(old, "unexpected")
 
     def recover():
-        w.inspect_idle(root, book, shot, None, lambda x: "tmp/Attachments", guard)
+        w.inspect_idle(root, book, shot, None, lambda x: "tmp/Attachments", idle_selector(guard))
         put(
             root,
             "heals/before-batch/heal.json",
@@ -310,6 +336,213 @@ def test_live_recheck_and_permanent_debit(interruption, monkeypatch, bad):
     assert not consecutive_fault_cap(current.capture, rows, state)
     state["capture_failures"].update(b={}, c={})
     assert consecutive_fault_cap(current.capture, rows, state)
+
+
+@pytest.fixture
+def idle(tmp_path, monkeypatch):
+    """Run the real check_idle on simulated time. Log every call in its real order.
+
+    reply(n, path) returns the seconds one request of the nth check takes. It may
+    advance the clock itself and raise, or return a (seconds, value) pair.
+    """
+    import collect_timed_pico_capture as capture
+
+    now = [100.0]
+    calls = []
+    folder = tmp_path / "batch-01/inspection"
+    folder.parent.mkdir()
+    shot = tmp_path / "shot.png"
+    rt.write(shot, b"shot")
+
+    def service_for(args, endpoint):
+        def service(name):
+            calls.append("list")
+            now[0] += 30  # Time outside the guard must never count against it.
+            (args.out / (name + ".log")).write_text("listing")
+            return {"remaining_uuids": []}
+
+        return service
+
+    def scene(*args, **kw):
+        calls.append("scene")
+        now[0] += 30
+        return {"valid": True}
+
+    monkeypatch.setattr(capture, "service_for", service_for)
+    monkeypatch.setattr(capture, "validate_scene", scene)
+    monkeypatch.setattr(
+        w, "source", lambda *a: (tmp_path, {"id": RID, "park": "p", "skateboard": 0})
+    )
+    monkeypatch.setattr(w, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def run(reply):
+        def answer(path):
+            took = reply(calls.count("guard"), path)
+            took, value = took if isinstance(took, tuple) else (took, REPLIES[path])
+            now[0] += took
+            return value
+
+        selector = idle_selector(lambda: calls.append("guard"), answer)
+        original = selector.request
+        result.asked = selector.asked
+        try:
+            w.inspect_idle(
+                tmp_path,
+                {"token": "t"},
+                shot,
+                None,
+                lambda key: "tmp/Attachments",
+                selector,
+            )
+        finally:
+            # Later menu actions must use the selector's own request again.
+            assert selector.request is original
+
+    result = SimpleNamespace(run=run, calls=calls, folder=folder, now=now)
+    return result
+
+
+ORDER = ["guard", "list", "guard", "scene", "list", "guard"]
+STAGES = ["before-source", "before-scene", "before-menu"]
+ASKED = [(path, 3) for path in REPLIES]
+
+
+def foreground(seconds):
+    return lambda n, path: seconds if path == FOREGROUND else 0.0
+
+
+def test_recovery_limit_is_the_playback_poll_timeout(tmp_path):
+    import collect_timed_pico_capture as capture
+
+    seen = []
+
+    def read(url, *, timeout):
+        seen.append(timeout)
+        return {"value": {"bundleId": capture.GAME}}
+
+    assert (
+        capture.motion_guard_failure(
+            tmp_path / "PAUSE",
+            "http://phone",
+            None,
+            None,
+            reader=SimpleNamespace(read=read),
+        )
+        is None
+    )
+    assert seen == [w.PLAYBACK_POLL_S]
+
+
+@pytest.mark.parametrize("seconds", [1.9, 2.0])
+def test_replies_within_the_limit_keep_every_check(idle, seconds):
+    idle.run(foreground(seconds))
+    assert idle.calls == ORDER
+    assert idle.asked == ASKED * 3
+    assert set(rt.read(idle.folder / "checked.json")) == {
+        "id",
+        "scene",
+        "shot",
+        "listings",
+        "token",
+    }
+    assert rt.read(idle.folder / "guard-timing.json") == {
+        "token": "t",
+        "limit_s": 2,
+        "guards": [
+            {
+                "stage": s,
+                "elapsed_s": seconds,
+                "foreground_s": seconds,
+                "outcome": "passed",
+            }
+            for s in STAGES
+        ],
+    }
+
+
+@pytest.mark.parametrize("slow", [1, 2, 3])
+def test_slow_reply_refuses_at_once_and_keeps_its_time(idle, slow):
+    with pytest.raises(rt.Blocked, match=rf"{STAGES[slow - 1]} took 2\.500 s"):
+        idle.run(lambda n, path: foreground(2.5 if n == slow else 1.9)(n, path))
+    ends = [i for i, call in enumerate(ORDER) if call == "guard"]
+    assert idle.calls == ORDER[: ends[slow - 1] + 1]
+    assert idle.asked == ASKED * slow
+    assert not (idle.folder / "checked.json").exists()
+    rows = rt.read(idle.folder / "guard-timing.json")["guards"]
+    assert [r["outcome"] for r in rows] == ["passed"] * (slow - 1) + ["slow"]
+    assert rows[-1]["foreground_s"] == 2.5
+
+
+@pytest.mark.parametrize("failed", [1, 2, 3])
+@pytest.mark.parametrize("seconds", [0.1, 2.5])
+@pytest.mark.parametrize("lost", REPLIES)
+def test_guard_failure_keeps_its_own_error_and_time(idle, failed, seconds, lost):
+    error = TimeoutError("lost reply")
+
+    def reply(n, path):
+        if n == failed and path == lost:
+            idle.now[0] += seconds
+            raise error
+        return 0.0
+
+    with pytest.raises(TimeoutError) as caught:
+        idle.run(reply)
+    assert caught.value is error and idle.calls.count("guard") == failed
+    sent = list(REPLIES).index(lost) + 1
+    assert idle.asked == ASKED * (failed - 1) + ASKED[:sent]
+    assert not (idle.folder / "checked.json").exists()
+    assert rt.read(idle.folder / "guard-timing.json")["guards"][-1] == {
+        "stage": STAGES[failed - 1],
+        "elapsed_s": seconds,
+        "foreground_s": None,
+        "outcome": "TimeoutError",
+    }
+
+
+def test_slow_wrong_app_keeps_the_selector_error(idle):
+    with pytest.raises(RuntimeError, match="True Skate lost foreground"):
+        idle.run(
+            lambda n, path: (2.5, {"bundleId": "other"}) if path == FOREGROUND else 0.0
+        )
+    (row,) = rt.read(idle.folder / "guard-timing.json")["guards"]
+    assert row["foreground_s"] == 2.5 and row["outcome"] == "RuntimeError"
+
+
+def test_a_check_that_never_reads_the_foreground_is_refused():
+    class Other:
+        phone, request = "http://phone", None
+
+        def check_idle(self):
+            pass
+
+    rows = []
+    with pytest.raises(rt.Blocked, match="never timed the foreground"):
+        w.timed_guard(Other(), "before-menu", rows)
+    assert rows[0]["outcome"] == "untimed"
+
+
+def test_unwritable_evidence_never_hides_the_slow_reply(idle, monkeypatch):
+    def full(*args, **kw):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(w, "write", full)
+    with pytest.raises(rt.Blocked, match=r"before-source took 2\.500 s"):
+        idle.run(foreground(2.5))
+
+
+@pytest.mark.parametrize(
+    "times", [(0.8, 0.8, 0.8), (2.5, 0.1, 0.1), (0.1, 2.5, 0.1)]
+)
+def test_limit_covers_only_the_foreground_request(idle, times):
+    """A total over 2 s is healthy while the foreground reply itself is quick."""
+    took = dict(zip(REPLIES, times, strict=True))
+    idle.run(lambda n, path: took[path])
+    assert idle.calls == ORDER and idle.asked == ASKED * 3
+    assert (idle.folder / "checked.json").exists()
+    for row in rt.read(idle.folder / "guard-timing.json")["guards"]:
+        assert row["outcome"] == "passed"
+        assert row["elapsed_s"] == pytest.approx(sum(times))
+        assert row["foreground_s"] == pytest.approx(times[-1])
 
 
 def test_different_anchor_plan_is_not_a_recoverable_stop(interruption):

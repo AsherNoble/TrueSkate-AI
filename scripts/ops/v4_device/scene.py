@@ -86,9 +86,7 @@ def main():
             if "withheld" in booking:
                 from v4_device.withheld import inspect_idle
 
-                inspect_idle(
-                    root, booking, out / shot["path"], endpoint, opt, s.check_idle
-                )
+                inspect_idle(root, booking, out / shot["path"], endpoint, opt, s)
             shot = reviewed_reset_exit(s, root, out, record, shot)
             require_tabs(s, SEL, out, record, shot)
             via = (

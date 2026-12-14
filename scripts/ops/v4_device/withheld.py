@@ -11,15 +11,22 @@ import json
 import os
 import re
 import shutil
+import time
+from contextlib import suppress
+from copy import copy
 from pathlib import Path
 from types import SimpleNamespace
 
 from v4_predispatch import RID, STOPPED
-from v4_runtime import locked, read, regular, require, sha, write
+from v4_runtime import Blocked, locked, read, regular, require, sha, write
 
 from v4_device.context import QUAL
 
 ERROR = "helper did not become the foreground app"
+# Same value as the timeout of each foreground poll during playback. The poll in
+# collect_timed_pico_capture.motion_guard_failure has no named constant, so a
+# test ties this one to it.
+PLAYBACK_POLL_S = 2
 
 
 def events(path, key):
@@ -338,17 +345,91 @@ def source(root, book):
     return old / "captures" / rid, row
 
 
-def inspect_idle(root, book, shot, endpoint, opt, guard):
+def timed_guard(selector, stage, rows):
+    """Run one selector.check_idle. Refuse if its foreground reply was slow.
+
+    Playback polls only the foreground app, so only that reply is judged. The
+    total, with the lease and two other requests, is diagnostic. A call that
+    raises keeps its own exception, however long it took.
+
+    Time the request from here. The qualified profile digest covers the bytes of
+    fixed_scene_selector.py, so any edit there voids the park qualification.
+    """
+    foreground = None
+    outcome = "passed"
+
+    def timed(url, *args, **kw):
+        nonlocal foreground
+        if url != selector.phone + "/wda/activeAppInfo":
+            return selector.request(url, *args, **kw)
+        sent = time.monotonic()
+        reply = selector.request(url, *args, **kw)
+        foreground = time.monotonic() - sent
+        return reply
+
+    # Observe one read-only check without changing the live menu client.
+    probe = copy(selector)
+    probe.request = timed
+    start = time.monotonic()
+    try:
+        probe.check_idle()
+        if foreground is None:
+            outcome = "untimed"
+        elif foreground > PLAYBACK_POLL_S:
+            outcome = "slow"
+    except BaseException as exc:
+        outcome = type(exc).__name__[:80]
+        raise
+    finally:
+        rows.append(
+            {
+                "stage": stage,
+                "elapsed_s": round(time.monotonic() - start, 6),
+                "foreground_s": None if foreground is None else round(foreground, 6),
+                "outcome": outcome,
+            }
+        )
+    require(foreground is not None, f"idle check {stage} never timed the foreground")
+    require(
+        outcome == "passed",
+        f"foreground reply {stage} took {foreground:.3f} s, over the {PLAYBACK_POLL_S} s playback limit",
+    )
+
+
+def inspect_idle(root, book, shot, endpoint, opt, selector):
     """Check the same independently validated scene before the first menu action."""
+    folder = root / "batch-01/inspection"
+    rows = []
+    try:
+        _inspect_idle(
+            root,
+            book,
+            shot,
+            endpoint,
+            opt,
+            lambda stage: timed_guard(selector, stage, rows),
+            folder,
+        )
+    finally:
+        # Diagnostic only. At most three rows. Losing this file must never hide
+        # the original refusal, whose message already carries a slow time.
+        with suppress(OSError, Blocked):
+            folder.mkdir(mode=0o700, exist_ok=True)
+            write(
+                folder / "guard-timing.json",
+                {"token": book["token"], "limit_s": PLAYBACK_POLL_S, "guards": rows},
+            )
+
+
+def _inspect_idle(root, book, shot, endpoint, opt, guard, folder):
     from collect_timed_pico_capture import (
         checked_attachments,
         service_for,
         validate_scene,
     )
 
-    guard()
+    guard("before-source")
     previous, row = source(root, book)
-    folder = root / "batch-01/inspection"
     folder.mkdir(mode=0o700)
     args = SimpleNamespace(
         out=folder,
@@ -361,7 +442,7 @@ def inspect_idle(root, book, shot, endpoint, opt, guard):
     )
     service = service_for(args, endpoint)
     checked_attachments(args, service)
-    guard()
+    guard("before-scene")
     scene = validate_scene(
         regular(shot),
         previous / "park-reference.png",
@@ -372,7 +453,7 @@ def inspect_idle(root, book, shot, endpoint, opt, guard):
         skateboard_reference=previous / "skateboard-reference.png",
     )
     checked_attachments(args, service)
-    guard()
+    guard("before-menu")
     write(
         folder / "checked.json",
         {
