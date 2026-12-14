@@ -184,6 +184,80 @@ def irregular_anchor_pattern(anchors):
             len(times)>=3 and len(set(np.diff(times)))>=2)
 
 
+def _phase_intervals(pts,physical,hold_bounds,max_residual_s,motion,eligible_holds):
+    """Enumerate feasible clock offsets using exactly the same arithmetic in both paths."""
+    period=float(np.median(np.diff(physical)))
+    if not .014<=period<=.019:
+        raise ValueError('expected measured 60 Hz display cadence')
+    def ticks(t):
+        d=np.diff(t); n=np.rint(d/period).astype(int)
+        return np.where((n>=1)&(abs(n*period-d)<=.0045),n,0)
+    ns,gs=ticks(pts),ticks(physical)
+    gaps=np.flatnonzero((ns>=2)&(ns<=12))
+    # Bound the speculative cross product. Full matching always has motion
+    # evidence and still enumerates every possible pair.
+    if motion is None and len(gaps)*len(hold_bounds)>8192:
+        return None
+    pairs=[]
+    for j,(previous,following) in hold_bounds.items():
+        if not 0<=j<len(gs) or not 2<=gs[j]<=12 or not previous<physical[j]<following:
+            raise ValueError('invalid repeated physical swap bounds')
+        if eligible_holds is not None and j not in eligible_holds:
+            continue
+        for k in gaps[ns[gaps]==gs[j]]:
+            k=int(k)
+            if k==0 or k+2>=len(pts) or (motion is not None and not motion[k-1:k+2].all()):
+                continue
+            a,b=float(physical[j]-pts[k]),float(physical[j+1]-pts[k+1])
+            lo,hi=max(a,b)-max_residual_s,min(a,b)+max_residual_s
+            if lo<=hi:
+                pairs.append((lo,hi,k,int(j),a,b))
+    pairs.sort()
+    return period,gs,gaps,pairs
+
+
+def _phase_components(pairs):
+    groups=[]
+    for pair in pairs:
+        if not groups or pair[0]>groups[-1][1]:
+            groups.append([pair[0],pair[1],[pair]])
+        else:
+            groups[-1][1]=max(groups[-1][1],pair[1])
+            groups[-1][2].append(pair)
+    return groups
+
+
+def phase_impossible(pts, physical, hold_bounds, max_residual_s):
+    """Prove no subset of the clock pairs can supply an irregular pattern.
+
+    Motion and foreground checks can only remove pairs, so a full component
+    lies inside a component here. Any three pairs merit the full check, even
+    with regular spacing. Fewer than three bound holds can use special rules.
+    """
+    if not isinstance(hold_bounds, dict) or len(hold_bounds) < 3:
+        return False
+    try:
+        if not (4 <= len(pts) <= 16384 and 4 <= len(physical) <= 16384
+                and len(hold_bounds) < len(physical) and 0 < max_residual_s <= .005):
+            return False
+        pts, physical = np.asarray(pts, float), np.asarray(physical, float)
+        with np.errstate(invalid='raise', over='raise'):
+            if any(t.ndim != 1 or not np.isfinite(t).all() or np.any(np.diff(t) <= 0)
+                   for t in (pts, physical)):
+                return False
+            if any(not isinstance(j, (int, np.integer)) or not np.isfinite((a, b)).all()
+                   for j, (a, b) in hold_bounds.items()):
+                return False
+            intervals = _phase_intervals(pts, physical, hold_bounds, max_residual_s, None, None)
+        if intervals is None:
+            return False
+        _, refreshes, _, pairs = intervals
+        return all(len(group) <= 2 and len({refreshes[p[3]] for p in group}) == 1
+                   for _, _, group in _phase_components(pairs))
+    except (ValueError, TypeError, IndexError, ArithmeticError, MemoryError):
+        return False
+
+
 def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,trace_error,*,eligible_holds=None,allow_equal_pair=False,allow_single_hold=False,prepare_scope=None):
     """Find a unique absolute clock phase even when the movie skips fresh frames.
 
@@ -199,30 +273,8 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
             or not all(np.isfinite(a).all() for a in (pts,physical,delta))
             or min(np.diff(pts))<=0 or min(np.diff(physical))<=0):
         raise ValueError('invalid absolute clock evidence')
-    period=float(np.median(np.diff(physical)))
-    if not .014<=period<=.019:
-        raise ValueError('expected measured 60 Hz display cadence')
-    def ticks(t):
-        d=np.diff(t); n=np.rint(d/period).astype(int)
-        return np.where((n>=1)&(abs(n*period-d)<=.0045),n,0)
-    ns,gs=ticks(pts),ticks(physical)
     motion=(delta>=.65).sum(axis=1)>=3
-    gaps=np.flatnonzero((ns>=2)&(ns<=12))
-    pairs=[]
-    for j,(previous,following) in hold_bounds.items():
-        if not 0<=j<len(gs) or not 2<=gs[j]<=12 or not previous<physical[j]<following:
-            raise ValueError('invalid repeated physical swap bounds')
-        if eligible_holds is not None and j not in eligible_holds:
-            continue
-        for k in gaps[ns[gaps]==gs[j]]:
-            k=int(k)
-            if k==0 or k+2>=len(pts) or not motion[k-1:k+2].all():
-                continue
-            a,b=float(physical[j]-pts[k]),float(physical[j+1]-pts[k+1])
-            lo,hi=max(a,b)-max_residual_s,min(a,b)+max_residual_s
-            if lo<=hi:
-                pairs.append((lo,hi,k,int(j),a,b))
-    pairs.sort()
+    period,gs,gaps,pairs=_phase_intervals(pts,physical,hold_bounds,max_residual_s,motion,eligible_holds)
     # The new profile may use exactly two equal-duration physical holds if
     # their independently measured elapsed separation identifies ONE ordered
     # pair of moving native gaps. Enumerate every candidate, not a best score.
@@ -251,13 +303,7 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
             # so no discarded single-hold option meets the two-hold requirement.
             groups=[[max(a[0],b[0]),min(a[1],b[1]),[a,b]]]
     if equal_pair is None:
-        groups=[]
-        for pair in pairs:
-            if not groups or pair[0]>groups[-1][1]:
-                groups.append([pair[0],pair[1],[pair]])
-            else:
-                groups[-1][1]=max(groups[-1][1],pair[1])
-                groups[-1][2].append(pair)
+        groups=_phase_components(pairs)
     def rows(group):
         return [dict(native_frame=k,game_index=j,refreshes=int(gs[j])) for _,_,k,j,_,_ in group]
     # The optional caller may prefetch original pixels for the union of every
