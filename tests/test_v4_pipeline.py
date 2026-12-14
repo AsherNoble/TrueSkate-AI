@@ -279,9 +279,21 @@ def pipeline(rig, recording, batch, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "cut", [None, ("round4b", "capture"), ("round4b", "verify"), ("round4c", "copy")]
+    "cuts",
+    [
+        (),
+        (("round4b", "capture"),),
+        (("round4b", "verify"),),
+        (("round4c", "copy"),),
+        tuple(
+            (name, phase)
+            for name in ("round4b", "round4c")
+            for phase in ("capture", "copy", "verify")
+        ),
+    ],
+    ids=["lost-reply", "after-capture", "after-reclaim", "after-copy", "all-six-exits"],
 )
-def test_verified_cycles_survive_delivery_failure_and_interruption(pipeline, cut):
+def test_verified_cycles_survive_delivery_failure_and_interruption(pipeline, cuts):
     create, store, counts, faults, ids = pipeline
 
     def lost_ack():
@@ -289,13 +301,22 @@ def test_verified_cycles_survive_delivery_failure_and_interruption(pipeline, cut
         raise RuntimeError("rclone copyto failed (exit 5): connection reset")
 
     store.after_copy = lost_ack
-    faults.update(cut=cut, retry=True)
+    faults.update(retry=True)
     runner = create()
-    if cut:
+    original = None
+    for index, cut in enumerate(cuts):
+        faults["cut"] = cut
         with pytest.raises(RuntimeError, match="power interruption"):
-            runner.run()
+            runner.run(resume=bool(index))
+        assert "cut" not in faults
+        if original is None:
+            original = rt.read(runner.folder / "started.json")
+        assert original == rt.read(runner.folder / "started.json")
         runner = create()
-    result = runner.run(resume=bool(cut))
+    result = runner.run(resume=bool(cuts))
+    if original:
+        assert rt.read(runner.folder / "started.json") == original
+        assert runner.deadline == original["deadline"]
     assert (
         result["completed"] == 2
         and result["verified"] == 2
@@ -309,6 +330,12 @@ def test_verified_cycles_survive_delivery_failure_and_interruption(pipeline, cut
         assert counts[c.name, "capture"] == counts[c.name, "verify"] == 1
         assert not (c.capture / rid / "native.mp4").exists()
         assert (c.capture / rid / "admission.json").exists()
+        log = c.proof / "queue/evictions.jsonl"
+        assert len(log.read_bytes().splitlines()) == 1
+        receipt = rt.read(c.proof / "originals" / (rid + ".done"))
+        assert receipt["observed_absent"]
+        assert receipt["queue_receipt"]["recording"] == rid
+        assert len(receipt["queue_receipt"]["files"]) == 2
         data = v4_receive.export(
             runner.rig.home,
             runner.key,
@@ -351,4 +378,4 @@ def test_verified_cycles_survive_delivery_failure_and_interruption(pipeline, cut
     assert not runner.rig.marker.exists()
     assert len(
         [event for event, *_ in runner.watch.events if event == "blocked"]
-    ) == int(bool(cut))
+    ) == len(cuts)
