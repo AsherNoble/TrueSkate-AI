@@ -12,7 +12,6 @@ import inspect
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import subprocess
 
@@ -262,17 +261,8 @@ def export(home, key, run, commit, slug):
 
 
 def fetch(spec, key, slug, host=None):
-    transport = ["tailscale", "ssh", "training-server@training-server"]
-    if host:
-        require(re.fullmatch("[a-zA-Z0-9.-]+", host), "bad SSH host")
-        transport = [
-            "ssh",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=8",
-            "training-server@" + host,
-        ]
+    from v4_launch import transport
+
     script = (
         inspect.getsource(export)
         + """
@@ -294,7 +284,7 @@ sys.stdout.write(json.dumps({k:base64.b64encode(v).decode() for k,v in items.ite
         ]
     )
     result = subprocess.run(
-        [*transport, command],
+        [*transport(host), command],
         input=script.encode(),
         stdout=subprocess.PIPE,
         timeout=150,
