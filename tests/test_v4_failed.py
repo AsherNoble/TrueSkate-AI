@@ -231,3 +231,181 @@ def test_rejected_scene_produces_specific_safe_incident(
     rejection[-1]["error"] = "helper did not become the foreground app"
     assert "foreground" in alert(stop_reason(cap, {"stage": "verify-stop"}, book))
     assert notice(tmp_path, "different", "scene") == REASONS["scene"]
+
+
+@pytest.fixture
+def withheld_video(tmp_path, monkeypatch):
+    import finalize_deferred_native as native
+
+    take = tmp_path / "take"
+    take.mkdir()
+    pin = write(take / "native.mp4", b"stock")
+    proof = {
+        "schema": "pico-independent-video-clock-v1",
+        "max_position_error": 0.02,
+        "max_time_us": 5000,
+        "status": "withheld",
+        "video_sha256": pin,
+        "receipts_sha256": write(take / "receipts.json", {}),
+    }
+    write(take / "export.json", {"sha256": pin})
+    write(take / "native_pts.json", [1, 2, 169])
+    write(take / "cleanup.json", dict(remaining_uuids=[]))
+    write(take / "clock-evidence.json", proof)
+    monkeypatch.setattr(
+        native,
+        "verify_deferred_finalization",
+        lambda p: {"capture": {"status": "captured"}},
+    )
+    return take
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        "video",
+        "clock",
+        "receipt",
+        "admission",
+        "limit",
+        "position",
+        "duration",
+        "pending",
+    ],
+)
+def test_withheld_timing_requires_the_entire_receipt(withheld_video, wrong):
+    from v4_runtime import replace
+
+    take = withheld_video
+    assert failed.timing_withheld(take)["first_to_last_seconds"] == 168
+    path = take / "clock-evidence.json"
+    if wrong == "video":
+        replace(take / "native.mp4", b"changed")
+    if wrong == "receipt":
+        replace(take / "receipts.json", {"changed": 1})
+    if wrong == "admission":
+        write(take / "admission.json", {})
+    if wrong == "clock":
+        replace(path, dict(read(path), status="passed"))
+    if wrong == "limit":
+        replace(path, dict(read(path), max_time_us=5100))
+    if wrong == "position":
+        replace(path, dict(read(path), max_position_error=0.021))
+    if wrong == "duration":
+        replace(take / "native_pts.json", [0, 181])
+    if wrong == "pending":
+        replace(take / "cleanup.json", dict(remaining_uuids=["unsettled"]))
+    with pytest.raises(Blocked):
+        failed.timing_withheld(take)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "valid",
+        "nonzero",
+        "cap",
+        "pending",
+        "different",
+        "ambiguous",
+        "credit",
+        "worker",
+    ],
+)
+def test_timing_hold_can_only_spend_the_unfinished_sibling(tmp_path, bad, monkeypatch):
+    import v4_guard_stop as guard
+    import supervise_recursive_bulk as bulk
+    import run_timed_pico_capture_ahead as ahead
+    from v4_runtime import replace
+
+    ids = ["recursive-3m155-0000" + str(i) for i in (1, 2, 3)]
+    root = tmp_path / "collector"
+    c = SimpleNamespace(root=root)
+    cap = root / "captures"
+    cap.mkdir(parents=True)
+    write(
+        root / "manifest.json",
+        {"quotas": [], "recordings": [{"id": rid} for rid in ids]},
+    )
+    ledger = dict(
+        recordings={}, capture_failures={}, retry_clean_faults=3, pending_exports=[]
+    )
+    for i, rid in enumerate(ids[:2], 1):
+        take = cap / rid
+        (take / "retry-recovery").mkdir(parents=True)
+        events = write(take / "events.jsonl", b"")
+        pin = write(
+            take / "retry-recovery/proof.json",
+            dict(
+                status="clean-failed-capture",
+                events_sha256=events,
+                recording_uuid="original",
+            ),
+        )
+        write(take / "export.json", {"uuid": "original"})
+        write(take / "native_pts.json", [0, 2])
+        ledger["capture_failures"][rid] = dict(
+            status="permanently withheld", proof_sha256=pin
+        )
+        ledger["recordings"][rid] = (
+            "failed capture; recovered clean; permanently withheld"
+        )
+    ledger["recordings"][ids[-1]] = "withheld independent timing evidence"
+    last = root / "batch-01/restore-transaction/tunnel-batch-001"
+    last.mkdir(parents=True)
+    write(
+        last / "result.json",
+        dict(
+            status="stopped",
+            reason=ahead.HANDOFF,
+            attempts=1,
+            returncode=int(bad == "worker"),
+        ),
+    )
+    charged = dict(earlier=ids[:1], id=ids[1])
+    book = dict(target=73, withheld=charged)
+    progress = dict(
+        clips=int(bad == "nonzero"), complete=False, recordings=3, smoke=True, stop=None
+    )
+    local = dict(
+        status=dict(progress=progress, wrapper_returncode=0),
+        error="RuntimeError('no admitted clips for handoff')",
+    )
+    monkeypatch.setattr(
+        ahead,
+        "snapshot",
+        lambda *a, **kw: dict(
+            state=ledger, pending=[1] if bad == "pending" else [], faults=ids[:2]
+        ),
+    )
+    monkeypatch.setattr(ahead, "consecutive_fault_cap", lambda *a: bad == "cap")
+    monkeypatch.setattr(ahead, "rows_for", lambda *a: [])
+    monkeypatch.setattr(bulk, "campaign_progress", lambda *a: progress)
+    monkeypatch.setattr(bulk, "quotas", lambda *a: {})
+    monkeypatch.setattr(
+        bulk, "exact_cleanup", lambda *a: {"kind": "exact-owned-export-clean"}
+    )
+    monkeypatch.setattr(guard, "timeout", lambda *a: bad != "ambiguous")
+    monkeypatch.setattr(guard, "active", lambda *a: charged)
+    monkeypatch.setattr(guard, "guard_folder", lambda *a: tmp_path)
+    monkeypatch.setattr(failed, "timing_withheld", lambda *a: dict(frames=15))
+    monkeypatch.setattr(
+        failed,
+        "remaining_validation",
+        lambda *a: dict(remaining_plans={"new": "checked"}),
+    )
+    if bad == "different":
+        replace(cap / ids[0] / "export.json", {"uuid": "different"})
+    if bad == "credit":
+        ledger["recordings"][ids[-1]] = "admitted"
+
+    def inspect():
+        return failed.settled_block(c, root, book, local, ledger, ids)
+
+    if bad != "valid":
+        with pytest.raises(Blocked):
+            inspect()
+    else:
+        timing, policy = inspect()
+        assert len(timing["guards"]) == 2 and timing["frames"] == 15
+        assert policy == {"remaining_plans": {"new": "checked"}}

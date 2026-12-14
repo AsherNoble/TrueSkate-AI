@@ -149,7 +149,9 @@ def timing(folder, root, opened, blocked):
                     ),
                 )
             )
-    for attempt in [folder / audit_name(i) / "collector" for i in range(3)] + [root]:
+    previous = [folder / audit_name(i) / "collector" for i in range(3)]
+    previous.extend(p / "collector" for p in sorted(folder.glob("round4*-guard-*")))
+    for attempt in [*previous, root]:
         if not attempt.exists():
             continue
         controller = events(attempt / "controller/events.jsonl")
@@ -164,6 +166,166 @@ def timing(folder, root, opened, blocked):
             attempts.append({"partitions": parts, "phase_seconds": totals})
     parts, totals = spans(opened, blocked, moves, "prepare")
     return {"partitions": parts, "phase_seconds": totals, "attempts": attempts}
+
+
+def remaining_validation(c, book, reserved, progress):
+    """Pin the unspent sibling from the original two-cell validation packet."""
+    from build_v4_tranche import RECIPES
+    from v4_exclusions import PAIR, check_selection, validation
+    from v4_schedule import choose, history
+
+    require(
+        validation(c.spec) == PAIR and c.index == 0 and c.item["limit"] == 73,
+        "no unused validation block",
+    )
+    closed, _ = history(c.spec["prior"], c.rig.evidence)
+    held = set(book["reserved_ids"])
+    check_selection(c.spec["preview"], PAIR[0], held)
+    # allocation consumes reservation and admission lists. This block has
+    # spent schedules but no admissions and never enters the archive history.
+    spent = dict(
+        manifest_sha256=book["manifest_sha256"],
+        reserved_ids=reserved,
+        admitted=[],
+        progress=progress,
+    )
+    manifest, _, pins = choose(
+        c.root,
+        [*closed, spent],
+        {k: c.package / "inputs" / (k + ".json") for k in RECIPES},
+        c.spec["parks"],
+        c.spec["teachers"],
+        73,
+        cell=PAIR[1],
+    )
+    check_selection(manifest, PAIR[1], held | set(reserved))
+    require(
+        1 <= len(pins) <= 3
+        and all(c.spec["indexes"][rid + ".json"] == pin for rid, pin in pins.items()),
+        "next plans are outside the approved packet",
+    )
+    return dict(
+        validation_after=c.spec["validation_after"],
+        remaining_plans=pins,
+        mode=c.spec["reclamation"],
+    )
+
+
+def timing_withheld(take):
+    """A complete physical take can still fail its independent display clock."""
+    from finalize_deferred_native import verify_deferred_finalization
+
+    media = verify_deferred_finalization(take)
+    proof = read(take / "clock-evidence.json")
+    pts = read(take / "native_pts.json")
+    export = read(take / "export.json")
+    require(
+        media["capture"]["status"] == "captured"
+        and read(take / "cleanup.json")["remaining_uuids"] == []
+        and proof["schema"] == "pico-independent-video-clock-v1"
+        and proof["status"] == "withheld"
+        and proof["max_time_us"] == 5000
+        and proof["max_position_error"] == 0.02
+        and proof["video_sha256"]
+        == export["sha256"]
+        == sha(regular(take / "native.mp4"))
+        and proof["receipts_sha256"] == sha(regular(take / "receipts.json"))
+        and not os.path.lexists(take / "admission.json")
+        and len(pts) > 1
+        and 0 < pts[-1] - pts[0] <= 180,
+        "unverified independent timing rejection",
+    )
+    return dict(
+        frames=len(pts),
+        first_to_last_seconds=round(pts[-1] - pts[0], 6),
+        export_sha256=export["sha256"],
+        timing_sha256=sha(regular(take / "clock-evidence.json")),
+    )
+
+
+def settled_block(c, root, book, local, ledger, reserved):
+    from run_timed_pico_capture_ahead import (
+        HANDOFF,
+        consecutive_fault_cap,
+        rows_for,
+        snapshot,
+    )
+    from supervise_recursive_bulk import campaign_progress, exact_cleanup, quotas
+    from v4_guard_stop import active, guard_folder, timeout
+    from v4_preflight import tree
+
+    cap = root / "captures"
+    mf = root / "manifest.json"
+    txn = root / "batch-01/restore-transaction"
+    progress = local["status"]["progress"]
+    prior = reserved[:-1]
+    rid = reserved[-1]
+    debit = active(c)
+    require(
+        book["target"] == 73
+        and debit == book.get("withheld")
+        and debit
+        and [*debit["earlier"], debit["id"]] == prior
+        and local["status"]["wrapper_returncode"] == 0
+        and local["error"] == "RuntimeError('no admitted clips for handoff')"
+        and not local.get("physical_stop")
+        and progress
+        == dict(
+            clips=0, complete=False, recordings=len(reserved), smoke=True, stop=None
+        )
+        and set(ledger["recordings"]) == set(reserved)
+        and set(ledger["capture_failures"]) == set(prior)
+        and ledger["recordings"][rid] == "withheld independent timing evidence"
+        and list(txn.glob("tunnel-batch-*")) == [txn / "tunnel-batch-001"]
+        and read(txn / "tunnel-batch-001/result.json")
+        == dict(status="stopped", reason=HANDOFF, attempts=1, returncode=0),
+        "unexpected or unreviewed settlement",
+    )
+    require(
+        not consecutive_fault_cap(cap, read(mf)["recordings"], ledger),
+        "reached fault cap",
+    )
+    if root == c.root:
+        # These two checks reopen plans by their original absolute paths.
+        # On replay after rename, the preservation intent and the before-move
+        # backup must both match every byte in the moved collector instead.
+        rows = rows_for(mf)
+        view = snapshot(mf, cap, rows, max_pending=24)
+        require(
+            view["state"] == ledger
+            and not view["pending"]
+            and len(view["faults"]) == len(prior)
+            and progress == campaign_progress(mf, cap, quotas(read(mf)["quotas"])),
+            "unresolved work or different progress",
+        )
+    faults = []
+    for i, spent in enumerate(prior, 1):
+        take = cap / spent
+        old = guard_folder(c, i) / "collector"
+        failure = ledger["capture_failures"][spent]
+        proof = read(take / "retry-recovery/proof.json", failure["proof_sha256"])
+        require(
+            failure["status"] == "permanently withheld"
+            and ledger["recordings"][spent]
+            == "failed capture; recovered clean; permanently withheld"
+            and proof["status"] == "clean-failed-capture"
+            and proof["recording_uuid"] == read(take / "export.json")["uuid"]
+            and proof["events_sha256"] == sha(regular(take / "events.jsonl"))
+            and timeout(take)
+            and exact_cleanup(take)["kind"] == "exact-owned-export-clean"
+            and tree(take) == tree(old / "captures" / spent),
+            "unbound guard debit",
+        )
+        pts = read(take / "native_pts.json")
+        faults.append(
+            dict(
+                id=spent,
+                frames=len(pts),
+                first_to_last_seconds=round(pts[-1] - pts[0], 6),
+            )
+        )
+    last = timing_withheld(cap / rid)
+    return dict(last, guards=faults), remaining_validation(c, book, reserved, progress)
 
 
 def inspect_stop(c, root, folder, key):
@@ -184,6 +346,7 @@ def inspect_stop(c, root, folder, key):
     manifest = read(root / "manifest.json", book["manifest_sha256"])
     reserved = [row["id"] for row in manifest["recordings"]]
     prior = withheld_ids(c.spec)
+    settled = st["stage"] == "settle"
     require(
         start["key"] == key
         and start["run"] == c.spec["run"] == state["run"]
@@ -210,9 +373,6 @@ def inspect_stop(c, root, folder, key):
         and st == local["status"]
         and not st.get("operator_hold")
         and st["status"] == "blocked"
-        and st["stage"] == "verify-stop"
-        and st["wrapper_returncode"] == 1
-        and not st["progress"]
         and regular(cap / "PAUSE").stat().st_size == 0
         and st["restoration"]
         == restore_verified(batch / "restore.json", batch / "restore-clock.json")
@@ -231,8 +391,6 @@ def inspect_stop(c, root, folder, key):
         and len(reserved) == len(set(reserved)) == 3
         and all(RID.fullmatch(rid) for rid in reserved)
         and set(reserved) == set(book["plans"])
-        and tuple(reserved[:-1]) == prior
-        and book["withheld"] == reference(c)
         and not (set(reserved) & set(book["reserved_ids"])),
         "changed block or previous debits",
     )
@@ -240,7 +398,6 @@ def inspect_stop(c, root, folder, key):
     require(
         ledger["manifest_sha256"] == book["manifest_sha256"]
         and ledger["retry_clean_faults"] == 3
-        and set(ledger["recordings"]) == set(ledger["capture_failures"]) == set(prior)
         and ledger["pending_exports"] == []
         and not ledger.get("physical_epoch")
         and not ledger.get("software_predispatch_failures")
@@ -253,30 +410,45 @@ def inspect_stop(c, root, folder, key):
             == read(root / "plans" / (rid + ".json"), book["plans"][rid]),
             "changed capture plan",
         )
-    for rid in prior:
-        proof = read(
-            cap / rid / "retry-recovery/proof.json",
-            ledger["capture_failures"][rid]["proof_sha256"],
-        )
+    continuation = {}
+    if settled:
+        last, continuation = settled_block(c, root, book, local, ledger, reserved)
+    else:
         require(
-            proof["status"] == "clean-failed-capture"
-            and proof["recording_uuid"] is None
-            and ledger["capture_failures"][rid]["status"] == "permanently withheld"
-            and ledger["recordings"][rid]
-            == "failed capture; recovered clean; permanently withheld"
-            and not (cap / rid / "start-intent.json").exists(),
-            "unverified calibration debit",
+            st["stage"] == "verify-stop"
+            and st["wrapper_returncode"] == 1
+            and not st["progress"]
+            and tuple(reserved[:-1]) == prior
+            and book["withheld"] == reference(c)
+            and set(ledger["recordings"])
+            == set(ledger["capture_failures"])
+            == set(prior),
+            "different opening calibration debits",
         )
-    rid = reserved[-1]
-    result = read(txn / "tunnel-batch-001/result.json")
-    require(
-        result["status"] == "blocked"
-        and result["reason"] == STOPPED + rid
-        and result["returncode"] == 1
-        and result["attempts"] == 0,
-        "unknown physical stop",
-    )
-    last = rejected(cap / rid)
+        for rid in prior:
+            proof = read(
+                cap / rid / "retry-recovery/proof.json",
+                ledger["capture_failures"][rid]["proof_sha256"],
+            )
+            require(
+                proof["status"] == "clean-failed-capture"
+                and proof["recording_uuid"] is None
+                and ledger["capture_failures"][rid]["status"] == "permanently withheld"
+                and ledger["recordings"][rid]
+                == "failed capture; recovered clean; permanently withheld"
+                and not (cap / rid / "start-intent.json").exists(),
+                "unverified calibration debit",
+            )
+        rid = reserved[-1]
+        result = read(txn / "tunnel-batch-001/result.json")
+        require(
+            result["status"] == "blocked"
+            and result["reason"] == STOPPED + rid
+            and result["returncode"] == 1
+            and result["attempts"] == 0,
+            "unknown physical stop",
+        )
+        last = rejected(cap / rid)
     times = timing(folder, root, start["started"], state["utc"])
     require(len(times["attempts"]) == 3, "missing attempt timing")
     receipt = {
@@ -290,10 +462,11 @@ def inspect_stop(c, root, folder, key):
         "released_at": done,
         "reserved_ids": reserved,
         "clips": 0,
-        "reason": "deck-rejected",
+        "reason": "timing-withheld" if settled else "deck-rejected",
         "manifest_sha256": book["manifest_sha256"],
-        "recorders": 1,
-        "gameplay": 0,
+        "recorders": len(reserved) if settled else 1,
+        "gameplay": len(reserved) if settled else 0,
+        **continuation,
     }
     return receipt, dict(**times, rejection=last)
 
@@ -379,6 +552,14 @@ def preserve(rig, package, key, watch, backed, apply):
         "campaign advanced",
     )
     quiet(c.root)
+    if source != c.root:
+        quiet(source)
+        require(
+            not os.path.lexists(c.root)
+            and read(audit / "intent.json")["backup"] == backed
+            and read(folder / "STOP") == backed,
+            "unverified collector move",
+        )
     with ExitStack() as locks:
         for name in (
             "campaign.lock",
@@ -494,7 +675,7 @@ def main():
         [*transport(args.ssh_host), cmd],
         input=code,
         stdout=subprocess.PIPE,
-        timeout=180,
+        timeout=420,
         check=True,
     )
     response = json.loads(out.stdout)
