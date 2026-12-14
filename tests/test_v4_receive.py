@@ -26,14 +26,17 @@ def put(path, row):
     return rt.write(path, row)
 
 
-@pytest.mark.parametrize("spent", [None, "recursive-v3-3m155-100002"])
-def test_ssh_export_only_selected_receipts_and_timings(tmp_path, spent):
+@pytest.mark.parametrize("count", [0, 1, 2])
+def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count):
+    ids = ["recursive-v3-3m155-100002", "recursive-3m155-100003"][:count]
     home = tmp_path.resolve()
     packages = home / "trueskate-ai-releases"
     pkg = packages / ("v4-campaign-" + COMMIT[:10] + "-" + RUN[:10])
     spec = dict(run=RUN, commit=COMMIT, cycles=[dict(tranche=SLUG)])
-    if spent:
-        spec["previous_setup"] = dict(withhold_first=spent)
+    if ids:
+        spec["previous_setup"] = (
+            dict(withhold_first=ids[0]) if count == 1 else dict(withheld_ids=ids)
+        )
     key = put(pkg / "campaign.json", spec)
     root = home / "trueskate-evidence"
     storage_dir = root / ("IDM-DRIVE-TRANCHE-" + SLUG.upper())
@@ -52,8 +55,10 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, spent):
     put(c / "controller/events.jsonl", dict(utc=rt.utc(), phase="collect"))
     put(c / "manifest.json", {})
     ledger = {}
-    if spent:
-        prior = cycle.parent / "stopped-calibration"
+    for i, spent in enumerate(ids):
+        prior = cycle.parent / (
+            "stopped-calibration" if not i else "stopped-calibration-02"
+        )
         files = {}
         for name in (
             "controller/events.jsonl",
@@ -61,14 +66,21 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, spent):
         ):
             files[name] = put(prior / "collector" / name, dict(phase="capture"))
         intent = put(
-            prior / "intent.json", dict(replacement=key, withheld=spent, files=files)
+            prior / "intent.json",
+            dict(
+                replacement=key if i + 1 == count else "previous",
+                key="previous",
+                withheld=spent,
+                earlier=ids[:i],
+                files=files,
+            ),
         )
         put(prior / "preserved.json", dict(physical_attempts=1, intent=intent))
         proof = put(
             c / "captures" / spent / "retry-recovery/proof.json",
             dict(reviewed_stop=intent),
         )
-        ledger["capture_failures"] = {spent: dict(proof_sha256=proof)}
+        ledger.setdefault("capture_failures", {})[spent] = dict(proof_sha256=proof)
         put(c / "captures" / spent / "anchors-before/phone-clock.jsonl", b"sensitive")
     put(c / "captures/campaign.json", ledger)
     put(c / "batch-01/restore-transaction/events.jsonl", {})
@@ -92,8 +104,7 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, spent):
         mode="reclaim",
     )
     collector = dict(handoff=dict(reserved_ids=[RID], recording_ids=[RID]))
-    if spent:
-        collector["handoff"]["reserved_ids"].append(spent)
+    collector["handoff"]["reserved_ids"].extend(ids)
     put(cycle / "verified.json", dict(tranche=SLUG, storage=gate, collector=collector))
     for name in ("estimate.json", "accuracy.json", "start.json"):
         put(cycle / name, {})
@@ -121,7 +132,10 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, spent):
 
     data = export()
     assert b"sensitive" not in b"".join(data.values())
-    if spent:
+    if count == 2:
+        assert json.loads(data["calibration-02.json"])["id"] == ids[1]
+    if ids:
+        spent = ids[0]
         assert json.loads(data["calibration.json"]) == dict(
             id=spent, attempts=1, recording_starts=0
         )
@@ -338,7 +352,7 @@ def test_spent_calibration_and_pause_are_separate_from_fresh_session(mirror):
     )
     recv.verify(root, spec, "pinned", SLUG, store)
     times = rt.read(root / "timing.json")
-    assert times["stopped_calibration"]["phase_seconds"]["capture"] == 10
+    assert times["stopped_calibrations"][0]["phase_seconds"]["capture"] == 10
     assert times["phase_seconds"]["interrupted capture"] == 25
     assert times["phase_seconds"]["interrupted"] == 219
     assert times["device_seconds_until_pack"]["native"] == 300

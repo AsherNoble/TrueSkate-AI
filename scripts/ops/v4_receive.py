@@ -146,12 +146,21 @@ def export(home, key, run, commit, slug):
     output["runner.jsonl"] = b"".join(emitted)
     old = run_dir / "setup-without-recording"
     if spec.get("previous_setup") and slug == spec["cycles"][0]["tranche"]:
-        spent = spec["previous_setup"].get("withhold_first")
-        if not spent or old.exists():
+        link = spec["previous_setup"]
+        ids = link.get("withheld_ids", [])
+        if "withhold_first" in link:
+            check(not ids)
+            ids = [link["withhold_first"]]
+        check(len(ids) <= 2 and len(set(ids)) == len(ids))
+        if not ids or old.exists():
             output["setup.jsonl"] = raw(old / "collector/controller/events.jsonl")
             output["setup-preserved.json"] = raw(old / "preserved.json")
-        if spent:
-            archived = run_dir / "stopped-calibration"
+        expected = key
+        for i in reversed(range(len(ids))):
+            spent = ids[i]
+            label_suffix = f"-{i + 1:02d}" if i else ""
+            archived = run_dir / ("stopped-calibration" + label_suffix)
+            prefix = "calibration" + label_suffix
             saved = json.loads(raw(archived / "preserved.json"))
             body = raw(archived / "intent.json")
             check(
@@ -159,17 +168,24 @@ def export(home, key, run, commit, slug):
                 and hashlib.sha256(body).hexdigest() == saved["intent"]
             )
             intent = json.loads(body)
-            check(intent["replacement"] == key and intent["withheld"] == spent)
+            check(
+                intent["replacement"] == expected
+                and intent["withheld"] == spent
+                and intent.get("earlier", []) == ids[:i]
+            )
+            if i:
+                expected = intent["key"]
             for label, path in {
                 "controller": "controller/events.jsonl",
                 "transaction": "batch-01/restore-transaction/events.jsonl",
             }.items():
                 body = raw(archived / "collector" / path)
                 check(hashlib.sha256(body).hexdigest() == intent["files"][path])
-                output["calibration-" + label + ".jsonl"] = body
+                output[prefix + "-" + label + ".jsonl"] = body
             ledger = json.loads(output["ledger.json"])
             check(
                 re.fullmatch(r"recursive-(?:v[23]-)?3m155-[0-9]{5,6}", spent)
+                and spent in record["collector"]["handoff"]["reserved_ids"]
                 and spent in ledger["capture_failures"]
                 and spent not in record["collector"]["handoff"]["recording_ids"]
             )
@@ -179,7 +195,7 @@ def export(home, key, run, commit, slug):
                 == ledger["capture_failures"][spent]["proof_sha256"]
                 and json.loads(body)["reviewed_stop"] == saved["intent"]
             )
-            output["calibration.json"] = encode(
+            output[prefix + ".json"] = encode(
                 dict(id=spent, attempts=1, recording_starts=0)
             )
     h = record["collector"]["handoff"]

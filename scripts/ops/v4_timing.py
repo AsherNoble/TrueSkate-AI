@@ -57,19 +57,20 @@ def timeline(root):
             failed.append(e)
     # Keep an interrupted pre-recorder transaction out of the next device
     # session. Its wall time and the pause both belong in the cycle total.
-    stopped_calibration = None
-    if (root / "calibration.json").exists():
-        receipt = read(root / "calibration.json")
-        prior = events(root / "calibration-controller.jsonl")
+    stopped_calibrations = []
+    last_stop = when(row["started"])
+    for prefix in ("calibration", "calibration-02"):
+        if not (root / (prefix + ".json")).exists():
+            continue
+        receipt = read(root / (prefix + ".json"))
+        prior = events(root / (prefix + "-controller.jsonl"))
         start = next(e["utc"] for e in prior if e["phase"] == "collect")
         finish = next(e["utc"] for e in prior if e["phase"] == "verify-stop")
         require(
             receipt["attempts"] == 1
             and receipt["recording_starts"] == 0
-            and when(row["started"])
-            <= when(start)
-            < when(finish)
-            <= when(row["released"]),
+            and (prefix == "calibration" or stopped_calibrations)
+            and last_stop <= when(start) < when(finish) <= when(row["released"]),
             "unproven stopped calibration",
         )
         intervals, charged = spans(
@@ -77,11 +78,14 @@ def timeline(root):
             finish,
             [
                 (e["utc"], e["phase"])
-                for e in events(root / "calibration-transaction.jsonl")
+                for e in events(root / (prefix + "-transaction.jsonl"))
             ],
             "pre-install",
         )
-        stopped_calibration = dict(receipt, partitions=intervals, phase_seconds=charged)
+        last_stop = when(finish)
+        stopped_calibrations.append(
+            dict(receipt, partitions=intervals, phase_seconds=charged)
+        )
         for e in prior:
             moves.append(
                 (
@@ -190,7 +194,7 @@ def timeline(root):
         device_spans_until_pack=physical,
         device_seconds_until_pack=details,
         attempts=attempts,
-        stopped_calibration=stopped_calibration,
+        stopped_calibrations=stopped_calibrations,
         nested_sample_timing={
             k: sample[k]
             for k in (
