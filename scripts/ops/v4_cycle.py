@@ -161,6 +161,16 @@ def environment(rig):
     }
 
 
+def start_reserve(plans):
+    """Space to attempt the first three plans, as v4_capture_space.batch_room counts it.
+
+    Two unproved movies can each hold a full 3 GiB take while the next one
+    needs its own. Finished takes kept about 610 MiB each in V4e to V4g.
+    """
+    takes = min(3, plans)
+    return (13 + 3 * (takes - 1)) * GIB + (takes - 1) * 640 * 2**20
+
+
 class Cycle:
     def __init__(self, rig, package, spec, index, directory):
         self.rig, self.spec, self.package = rig, spec, package
@@ -296,7 +306,9 @@ class Cycle:
         if self.spec["reclamation"] == "reclaim":
             durable_auth(self.rig.home)
         self.rig.free(13 * GIB)
-        return self.candidate(prior)
+        chosen = self.candidate(prior)
+        self.rig.free(start_reserve(len(chosen[2])))
+        return chosen
 
     def stage(self, prior):
         require(

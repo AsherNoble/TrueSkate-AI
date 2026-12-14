@@ -286,3 +286,17 @@ def test_controller_needs_the_temporary_runner_before_opening_a_run(cycle, monke
     with pytest.raises(rt.Blocked, match="absent"):
         r.run()
     assert not r.folder.exists()
+
+
+def test_launch_reserves_room_for_the_first_three_attempts(cycle, monkeypatch):
+    from v4_capture_space import SCRATCH, TAKE
+
+    first = rt.STORAGE_RESERVE + SCRATCH + TAKE
+    assert [vc.start_reserve(n) for n in (1, 2, 3, 6)] == [
+        first, first + TAKE + 640 * 2**20, *[first + 2 * (TAKE + 640 * 2**20)] * 2
+    ]
+    # The December 15 pilot began with 66.1 GiB and could try only one of three.
+    monkeypatch.setattr(rt.shutil, "disk_usage", lambda path: type("U", (), {"free": int(66.1 * 2**30)}))
+    cycle.rig.free(vc.start_reserve(1))
+    with pytest.raises(rt.Blocked, match="scratch"):
+        cycle.rig.free(vc.start_reserve(3))
