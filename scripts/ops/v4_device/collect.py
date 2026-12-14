@@ -176,7 +176,7 @@ def collect(root):
             pause.unlink()
             guard(False)
             if logged(
-                "heal.log", Path(__file__).with_name("scene.py"), "before-batch", rows[0]["id"], manifest
+                "heal.log", Path(__file__).with_name("scene.py"), "before-batch", book.get("withheld", {}).get("id", rows[0]["id"]), manifest
             ):
                 raise RuntimeError("scene selection failed")
             guard(False)

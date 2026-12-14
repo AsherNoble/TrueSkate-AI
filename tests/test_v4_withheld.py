@@ -299,6 +299,10 @@ def test_live_recheck_and_permanent_debit(interruption, monkeypatch, bad):
     assert setup.tree(old) == dry["files"]
     with pytest.raises(rt.Blocked):
         w.charge(root, book, txn, guard)
+    w.verify_charged(root, book, runner.folder, (RID,), runner.key)
+    put(current.capture / RID, "unexpected")
+    with pytest.raises(rt.Blocked):
+        w.verify_charged(root, book, runner.folder, (RID,), runner.key)
     rows = [dict(id=x) for x in (RID, "b", "c")]
     assert not consecutive_fault_cap(current.capture, rows, state)
     state["capture_failures"].update(b={}, c={})
@@ -310,3 +314,101 @@ def test_different_anchor_plan_is_not_a_recoverable_stop(interruption):
     rt.replace(cycle.capture / RID / "anchors-before-plan.json", dict(anchor="other"))
     with pytest.raises(rt.Blocked, match="calibration"):
         setup.reconcile_setup(runner, apply=False)
+
+
+def test_second_fault_cannot_repeat_or_reset_the_first_or_buy_a_third(interruption):
+    runner, _ = interruption
+    initial = runner.spec
+    row = initial["preview"]["recordings"][0]
+    rows = [row] + [dict(row, id=f"recursive-3m155-0000{i}") for i in range(2, 5)]
+    original = dict(initial, preview=dict(recordings=rows))
+    ids = [r["id"] for r in rows]
+    after = dict(original, commit="d" * 40, previous_setup=dict(withheld_ids=ids[:2]))
+    setup.compatible(original, after)
+    for selected in (ids[1:2], ids[:1], ids[1::-1], ids[:3], [], [ids[0], ids[2]]):
+        with pytest.raises(rt.Blocked):
+            setup.compatible(
+                original, dict(after, previous_setup=dict(withheld_ids=selected))
+            )
+    with pytest.raises(rt.Blocked):
+        setup.compatible(
+            after,
+            dict(after, commit="e" * 40, previous_setup=dict(withheld_ids=ids[:3])),
+        )
+
+
+def test_interruption_at_return_needs_complete_original_helper_data(
+    interruption, monkeypatch
+):
+    import xr2_timed_paths.analyze as analysis
+    import xr2_timed_paths.clock_envelope as clocks
+
+    runner, c = interruption
+    folder = c.capture / RID
+    anchor = folder / "anchors-before"
+    for path in (
+        anchor / "anchor-check.json",
+        folder / "clock-preflight.json",
+        folder / "clock-preflight.bin",
+    ):
+        path.unlink()
+    rt.replace(
+        anchor / "events.jsonl",
+        log(
+            "event",
+            [
+                "board-preflight",
+                "playback-start",
+                "playback-finished",
+                "board-postflight",
+                "complete",
+            ],
+        ),
+    )
+    rt.replace(anchor / "player.json", dict(status="passed", board_boot_challenge=12))
+    for role in ("preflight", "postflight"):
+        rt.replace(anchor / f"clock-{role}.json", CLOCK)
+    rt.replace(
+        folder / "events.jsonl",
+        dict(
+            event="stopped",
+            error="Command '['/xr2_touch_timeline/run_helper_pilot.py', '--phase-anchors', 'anchors-before-test']' returned non-zero exit status 1.",
+        ),
+    )
+    logpath = (
+        c.root
+        / "batch-01/restore-transaction/tunnel-batch-001/capture-ahead/campaign-0001.log"
+    )
+    checked = dict(
+        usb_matches_schedule=True,
+        raw_lifts_match=True,
+        phone_endpoints_within_tolerance=True,
+        all_usb_positions_resolved=True,
+        observations=[1, 2, 3, 4],
+    )
+    monkeypatch.setattr(analysis, "analyze_trace", lambda p: checked)
+    calls = []
+    monkeypatch.setattr(
+        clocks,
+        "usb_exchanges",
+        lambda probes, expected_boot: calls.append(expected_boot),
+    )
+    with pytest.raises(rt.Blocked, match="activation"):
+        setup.reconcile_setup(runner, apply=False)
+    rt.replace(
+        logpath,
+        logpath.read_bytes()
+        + b'\nhttp(base+"/wda/apps/activate",{"bundleId":original})\nurllib.error.HTTPError: HTTP Error 400',
+    )
+    assert setup.reconcile_setup(runner, apply=False)["withheld"] == RID
+    assert calls == [12, 12] and not (anchor / "anchor-check.json").exists()
+    for name in (
+        "usb_matches_schedule",
+        "raw_lifts_match",
+        "phone_endpoints_within_tolerance",
+        "all_usb_positions_resolved",
+    ):
+        checked[name] = False
+        with pytest.raises(rt.Blocked, match="calibration"):
+            setup.reconcile_setup(runner, apply=False)
+        checked[name] = True

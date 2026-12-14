@@ -310,7 +310,7 @@ def build(
         preview=preview,
     )
     if old:
-        from v4_preflight import compatible
+        from v4_preflight import compatible, withheld_ids
 
         spec["run"] = old["run"]
         spec["previous_setup"] = dict(
@@ -318,7 +318,10 @@ def build(
             package="v4-campaign-" + old["commit"][:10] + "-" + old["run"][:10],
         )
         if withhold_first is not None:
-            spec["previous_setup"]["withhold_first"] = withhold_first
+            spec["previous_setup"]["withheld_ids"] = [
+                *withheld_ids(old),
+                withhold_first,
+            ]
         compatible(old, spec)
     key = write(out / "campaign.json", spec)
     campaign(out, key)
@@ -345,7 +348,9 @@ if __name__ == "__main__":
     parser.add_argument("--previous-setup", type=Path)
     parser.add_argument("--previous-key")
     parser.add_argument(
+        "--withhold-stop",
         "--withhold-first",
+        dest="withhold_first",
         metavar="ID",
         help="After inspection, permanently exclude this stopped opening calibration and charge one fault",
     )

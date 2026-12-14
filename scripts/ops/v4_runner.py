@@ -683,7 +683,7 @@ class Runner:
                 prior_released=proof["released_at"],
                 deadline=proof["deadline"],
                 first=proof["cycle_start"],
-                physical_attempts=int(bool(proof.get("withheld"))),
+                physical_attempts=len(proof.get("earlier", [])) + int(bool(proof.get("withheld"))),
                 files=len(proof["files"]),
                 alert_delay_seconds=delay,
             )

@@ -1,8 +1,8 @@
 """Preserve a stopped setup without repeating an action or renewing a deadline.
 
-A connection-only failure spends no attempt. A reviewed interruption after
-opening calibration spends the first ID and one fault. Neither path accepts
-a recorder start, ambiguous evidence or a repeated stop of the same kind.
+A connection-only failure spends no attempt. Each reviewed opening calibration
+spends its ID and a fault. No route permits replaying a consumed ID, an
+ambiguous recorder start or a restart at the fault cap.
 """
 
 from __future__ import annotations
@@ -29,6 +29,20 @@ from v4_runtime import (
 WDA = "RuntimeError('bounded XR2 WDA launch failed, see wda.log')"
 
 
+def withheld_ids(spec):
+    link = spec.get("previous_setup") or {}
+    if "withhold_first" in link:
+        require("withheld_ids" not in link, "ambiguous exclusions")
+        return (link["withhold_first"],)
+    return tuple(link.get("withheld_ids", ()))
+
+
+def audit_name(count):
+    if not count:
+        return "setup-without-recording"
+    return "stopped-calibration" if count == 1 else f"stopped-calibration-{count:02d}"
+
+
 def compatible(old, new):
     change = {
         "commit",
@@ -42,21 +56,26 @@ def compatible(old, new):
     def scope(spec):
         return {k: v for k, v in spec.items() if k not in change}
 
-    failed = new.get("previous_setup", {}).get("withhold_first")
-    previous = old.get("previous_setup") or {}
-    if failed is not None:
+    before, after = withheld_ids(old), withheld_ids(new)
+    if after:
         from v4_predispatch import RID
 
         rows = old["preview"]["recordings"]
         require(
-            RID.fullmatch(failed) and len(rows) >= 2 and rows[0]["id"] == failed,
-            "only the inspected first ID can be withheld",
+            len(after) == len(before) + 1
+            and after[:-1] == before
+            and len(after) < min(3, len(rows))
+            and len(set(after)) == len(after)
+            and all(RID.fullmatch(rid) for rid in after)
+            and tuple(r["id"] for r in rows[: len(after)]) == after
+            and len({(r["park"], r["skateboard"]) for r in rows[: len(after)]}) == 1,
+            "must consume the next inspected calibration below the fault and plan caps",
         )
     require(
-        (not previous or (failed is not None and "withhold_first" not in previous))
+        (after or not old.get("previous_setup"))
         and scope(old) == scope(new)
         and old["commit"] != new["commit"],
-        "one setup retry only, with unchanged scope",
+        "setup already retried or changed scope",
     )
 
 
@@ -75,7 +94,7 @@ def names(path):
     return {p.name for p in path.iterdir()}
 
 
-def never_started(root, cycle, owner, token, *, spent=None):
+def never_started(root, cycle, owner, token, *, spent=None, earlier=()):
     """No recorder or gameplay dispatch. A calibrated ID is always consumed."""
     desk = root / "controller"
     cap = root / "captures"
@@ -117,7 +136,7 @@ def never_started(root, cycle, owner, token, *, spent=None):
         and names(cap)
         == {".round-binding-memo", "PAUSE", "campaign.json", "campaign.lock"}
         | (
-            {spent, ".plan-preflight-cache", "offline-label-worker.lock"}
+            {spent, *earlier, ".plan-preflight-cache", "offline-label-worker.lock"}
             if spent
             else set()
         )
@@ -134,6 +153,7 @@ def never_started(root, cycle, owner, token, *, spent=None):
             if spent
             else set()
         )
+        | ({"inspection"} if earlier else set())
         and names(root / "heals") == {"before-batch"}
         and names(scene)
         == {"connection", "heal.json"} | ({"selector"} if spent else set())
@@ -188,7 +208,7 @@ def never_started(root, cycle, owner, token, *, spent=None):
     if spent:
         from v4_device.withheld import interrupted
 
-        interrupted(root, booking, manifest, state, result["status"], spent)
+        interrupted(root, booking, manifest, state, result["status"], spent, earlier)
         return booking
     require(
         set(state)
@@ -246,8 +266,9 @@ def reconcile_setup(runner, *, apply):
     )
     c = Cycle(runner.rig, prior, old, 0, runner.cycle.directory)
     runner.rig.idle(c.holds + runner.cycle.holds)
-    spent = link.get("withhold_first")
-    audit = folder / ("stopped-calibration" if spent else "setup-without-recording")
+    ids = withheld_ids(spec)
+    spent = ids[-1] if ids else None
+    audit = folder / audit_name(len(ids))
     start = read(folder / "started.json")
     require(
         start["key"] == link["key"]
@@ -296,7 +317,13 @@ def reconcile_setup(runner, *, apply):
         "prior cycle clock mismatch",
     )
     with locked(root / "captures/campaign.lock", existing=True):
-        booking = never_started(root, seq, c.owner, token, spent=spent)
+        booking = never_started(
+            root, seq, c.owner, token, spent=spent, earlier=ids[:-1]
+        )
+        if ids[:-1]:
+            from v4_device.withheld import verify_charged
+
+            verify_charged(root, booking, folder, ids[:-1], link["key"])
         actual, _, pins, _ = runner.cycle.candidate(runner.records)
         require(
             actual == old["preview"] == read(root / "manifest.json")
@@ -329,7 +356,11 @@ def reconcile_setup(runner, *, apply):
                 <= when(start["deadline"]).timestamp(),
                 "original physical window is too short",
             )
-            proof.update(withheld=spent, physical_deadline=booking["physical_deadline"])
+            proof.update(
+                withheld=spent,
+                earlier=list(ids[:-1]),
+                physical_deadline=booking["physical_deadline"],
+            )
         if os.path.lexists(audit / "intent.json"):
             require(
                 read(audit / "intent.json") == proof,

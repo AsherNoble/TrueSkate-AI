@@ -277,9 +277,9 @@ class Cycle:
         ]:
             write(self.desk / (name + ".json"), item)
         extra = {}
-        if self.index == 0 and self.spec.get("previous_setup", {}).get(
-            "withhold_first"
-        ):
+        from v4_preflight import withheld_ids
+
+        if self.index == 0 and withheld_ids(self.spec):
             from v4_device.withheld import reference
 
             extra["withheld"] = reference(self)

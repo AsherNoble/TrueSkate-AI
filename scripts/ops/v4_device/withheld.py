@@ -32,6 +32,8 @@ def evidence(folder, row, selector):
 
     files = tree(folder)
     require(RID.fullmatch(row["id"]) and folder.name == row["id"], "wrong stopped ID")
+    anchor = folder / "anchors-before"
+    ended = os.path.lexists(anchor / "anchor-check.json")
     connections = {p for p in names(folder) if re.fullmatch("connection-[0-9]+", p)}
     require(
         len(connections) == 1
@@ -48,8 +50,6 @@ def evidence(folder, row, selector):
             "plan.json",
             "clock-menu-preflight.bin",
             "clock-menu-preflight.json",
-            "clock-preflight.bin",
-            "clock-preflight.json",
             "attachments-before.json",
             "delete_phone_recordings.py.log",
             "events.jsonl",
@@ -57,6 +57,7 @@ def evidence(folder, row, selector):
             "anchors-before-plan.json",
             "retry-recovery",
         }
+        | ({"clock-preflight.bin", "clock-preflight.json"} if ended else set())
         and not names(folder / "retry-recovery")
         and all(
             re.fullmatch(r"[0-9]{5}-[a-z0-9-]+\.png", name)
@@ -64,11 +65,9 @@ def evidence(folder, row, selector):
         ),
         "unexpected capture files or prior recovery",
     )
-    anchor = folder / "anchors-before"
     require(
         names(anchor)
         == {
-            "anchor-check.json",
             "clock-postflight.bin",
             "clock-postflight.json",
             "clock-preflight.bin",
@@ -81,6 +80,7 @@ def evidence(folder, row, selector):
             "pull_phone_file.py.log",
             "receipts.json",
         }
+        | ({"anchor-check.json"} if ended else set())
         and events(anchor / "events.jsonl", "event")
         == [
             "board-preflight",
@@ -88,23 +88,26 @@ def evidence(folder, row, selector):
             "playback-finished",
             "board-postflight",
             "complete",
-            "session-ended",
         ]
+        + (["session-ended"] if ended else [])
         and read(anchor / "plan.json") == read(folder / "anchors-before-plan.json")
         and read(anchor / "player.json")["status"] == "passed"
-        and read(anchor / "anchor-check.json")["observations"],
+        and (not ended or read(anchor / "anchor-check.json")["observations"]),
         "incomplete opening calibration",
     )
     before = read(folder / "attachments-before.json")
     event = read(folder / "events.jsonl")
     require(
         event["event"] == "stopped"
-        and event["error"] == ERROR
+        and (event["error"] == ERROR if ended else activation_error(event["error"]))
         and before["remaining_uuids"] == []
         and before["locations"] == ["tmp/Attachments"],
         "uncertain recorder state or a different failure",
     )
-    disarmed(folder / "clock-preflight.json")
+    if ended:
+        disarmed(folder / "clock-preflight.json")
+    else:
+        validate_anchors(anchor)
     identity = failed_capture_evidence(
         folder,
         row["park"],
@@ -119,6 +122,45 @@ def evidence(folder, row, selector):
     return identity, files
 
 
+def activation_error(message):
+    """The helper exited after writing its data but before returning to the game."""
+    return (
+        message.startswith("Command '[")
+        and "/xr2_touch_timeline/run_helper_pilot.py'" in message
+        and "'--phase-anchors'" in message
+        and "'anchors-before-" in message
+        and message.endswith("returned non-zero exit status 1.")
+    )
+
+
+def validate_anchors(anchor):
+    # The parent never got to validate the completed helper data. Run the
+    # same four independent checks offline. Do not fabricate a success event.
+    from xr2_timed_paths.analyze import analyze_trace
+    from xr2_timed_paths.clock_envelope import usb_exchanges
+
+    check = analyze_trace(anchor)
+    require(
+        all(
+            check[k]
+            for k in (
+                "usb_matches_schedule",
+                "raw_lifts_match",
+                "phone_endpoints_within_tolerance",
+                "all_usb_positions_resolved",
+            )
+        )
+        and len(check["observations"]) == 4,
+        "opening calibration did not validate",
+    )
+    probes = [anchor / f"clock-{stage}.json" for stage in ("preflight", "postflight")]
+    for probe in probes:
+        disarmed(probe)
+    usb_exchanges(
+        probes, expected_boot=read(anchor / "player.json")["board_boot_challenge"]
+    )
+
+
 def disarmed(path):
     summary = read(path)["summary"]
     require(
@@ -129,21 +171,21 @@ def disarmed(path):
     )
 
 
-def interrupted(root, booking, manifest, state, status, spent):
+def interrupted(root, booking, manifest, state, status, spent, earlier):
     """Require the original stopped transaction and both independent stop records."""
     from supervise_recursive_bulk import restore_verified
 
     batch = root / "batch-01"
     txn = batch / "restore-transaction"
     tunnel = txn / "tunnel-batch-001"
-    row = manifest["recordings"][0]
+    row = manifest["recordings"][len(earlier)]
     require(
         row["id"] == spent
-        and len(manifest["recordings"]) >= 2
+        and len(manifest["recordings"]) > len(earlier) + 1
         and state["manifest_sha256"] == booking["manifest_sha256"]
         and state["retry_clean_faults"] == 3
-        and state["recordings"] == {}
-        and state["capture_failures"] == {}
+        and set(state["recordings"]) == set(earlier)
+        and set(state["capture_failures"]) == set(earlier)
         and state["pending_exports"] == []
         and not state.get("physical_epoch")
         and not state.get("software_predispatch_failures")
@@ -193,26 +235,81 @@ def interrupted(root, booking, manifest, state, status, spent):
         "changed opening plan",
     )
     evidence(folder, row, Path(booking["selector_root"]))
+    if not (folder / "anchors-before/anchor-check.json").exists():
+        log = regular(tunnel / "capture-ahead/campaign-0001.log").read_bytes()
+        require(
+            b'http(base+"/wda/apps/activate",{"bundleId":original})' in log
+            and b"urllib.error.HTTPError: HTTP Error 400" in log,
+            "unconfirmed game activation error",
+        )
+
+
+def verify_charged(root, booking, run, earlier, previous_key):
+    """Check the existing failure debit against its separate preserved original."""
+    from v4_preflight import audit_name, tree
+
+    # With a three-fault cap at most one debit can precede a recoverable stop.
+    (rid,) = earlier
+    archive = run / audit_name(len(earlier))
+    prior = booking["withheld"]
+    saved = read(archive / "preserved.json")
+    intent = read(archive / "intent.json", saved["intent"])
+    expected = archive / "collector"
+    state = read(root / "captures/campaign.json")
+    folder = root / "captures" / rid
+    proof = read(
+        folder / "retry-recovery/proof.json",
+        state["capture_failures"][rid]["proof_sha256"],
+    )
+    material = tree(folder)
+    del material["retry-recovery/proof.json"]
+    require(
+        str(archive) == prior["audit"]
+        and saved["physical_attempts"] == 1
+        and intent["withheld"] == prior["id"] == rid
+        and prior["intent"] == saved["intent"] == proof["reviewed_stop"]
+        and intent["replacement"] == previous_key
+        and intent["manifest"] == booking["manifest_sha256"]
+        and intent["physical_deadline"]
+        == prior["physical_deadline"]
+        >= booking["physical_deadline"]
+        and intent["files"] == tree(expected)
+        and intent["control"] == tree(archive / "cycle")
+        and material == tree(expected / "captures" / rid)
+        and state["recordings"][rid]
+        == "failed capture; recovered clean; permanently withheld"
+        and state["capture_failures"][rid]["status"] == "permanently withheld"
+        and proof["status"] == "clean-failed-capture"
+        and proof["recording_uuid"] is None
+        and proof["inspection"]
+        == sha(regular(root / "batch-01/inspection/checked.json"))
+        and proof["disarmed"]
+        == sha(regular(root / "batch-01/restore-transaction/original-preflight.json")),
+        "the previous fault or its original evidence changed",
+    )
 
 
 def reference(cycle):
-    from v4_preflight import tree
+    from v4_preflight import audit_name, tree, withheld_ids
 
     link = cycle.spec["previous_setup"]
-    audit = cycle.directory.parent / "stopped-calibration"
+    ids = withheld_ids(cycle.spec)
+    audit = cycle.directory.parent / audit_name(len(ids))
     preserved = read(audit / "preserved.json")
     intent = read(audit / "intent.json", preserved["intent"])
     require(
         preserved["physical_attempts"] == 1
         and intent["key"] == link["key"]
         and intent["replacement"] == cycle.identity["campaign"]
-        and intent["withheld"] == link["withhold_first"]
+        and intent["withheld"] == ids[-1]
+        and tuple(intent.get("earlier", [])) == ids[:-1]
         and intent["files"] == tree(audit / "collector")
         and intent["control"] == tree(audit / "cycle"),
         "changed preservation receipt",
     )
     return dict(
         id=intent["withheld"],
+        earlier=list(ids[:-1]),
         audit=str(audit),
         intent=preserved["intent"],
         physical_deadline=intent["physical_deadline"],
@@ -226,10 +323,13 @@ def source(root, book):
     rid = info["id"]
     audit = Path(info["audit"])
     proof = read(audit / "intent.json", info["intent"])
-    row = read(root / "manifest.json", book["manifest_sha256"])["recordings"][0]
+    row = read(root / "manifest.json", book["manifest_sha256"])["recordings"][
+        len(info["earlier"])
+    ]
     old = audit / "collector"
     require(
         rid == row["id"] == proof["withheld"]
+        and info["earlier"] == proof["earlier"]
         and book["manifest_sha256"] == proof["manifest"]
         and proof["physical_deadline"] >= book["physical_deadline"]
         and proof["files"] == tree(old),
@@ -321,6 +421,12 @@ def charge(root, book, txn, guard):
             and not os.path.lexists(folder),
             "changed bound campaign or ID already charged",
         )
+        for prior in book["withheld"]["earlier"]:
+            other = capture / prior
+            original = previous.parent / prior
+            shutil.copytree(original, other, symlinks=True)
+            require(tree(other) == tree(original), "previous withheld evidence changed")
+            record_clean_failure(state, prior, other / "retry-recovery/proof.json")
         shutil.copytree(previous, folder, symlinks=True)
         identity, files = evidence(folder, row, root.parent / QUAL)
         require(files == tree(previous), "incomplete calibration copy")
