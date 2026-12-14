@@ -2,6 +2,7 @@
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,8 +15,9 @@ from v4_exclusions import (
     from_pool,
     on_rig,
     validation,
+    validation_cells,
 )
-from v4_runtime import Blocked, replace, write
+from v4_runtime import Blocked, encode, replace, write
 
 
 @pytest.fixture
@@ -218,9 +220,6 @@ def test_only_the_pinned_unspent_cell_can_follow_a_fully_withheld_block(
 def test_terminal_validation_reserves_every_plan_without_authorizing_another(
     remaining_spec,
 ):
-    from types import SimpleNamespace
-
-    from v4_exclusions import validation_cells
     from v4_failed import remaining_validation
 
     spec = remaining_spec
@@ -268,6 +267,372 @@ def test_terminal_validation_reserves_every_plan_without_authorizing_another(
         exclusions([last, opening], set())
     with pytest.raises(Blocked):
         exclusions(all_rows, {ids[0]})
+
+
+def deck_child(parent, plans, **changes):
+    """A rejected validation deck, started inside its parent's approval."""
+    row = {
+        k: v
+        for k, v in parent.items()
+        if k not in ("remaining_plans", "spent_plans", "validation_after", "mode")
+    }
+    row.update(
+        run="e" * 32,
+        reason="deck-rejected",
+        gameplay=0,
+        recorders=1,
+        reserved_ids=sorted(plans),
+        validation_after=parent["run"],
+        spent_plans=plans,
+        mode="reclaim",
+        started="2026-12-14T05:25:00Z",
+        released_at="2026-12-14T06:29:58Z",
+        blocked="2026-12-14T06:30:00Z",
+        deadline="2026-12-14T10:25:00Z",
+    )
+    return dict(row, **changes)
+
+
+PARIS = {f"recursive-v2-3m155-10003{i}": str(i) * 64 for i in range(3)}
+
+
+def test_opening_deck_rejection_closes_the_parent_and_the_unused_cell(
+    failed, remaining_spec
+):
+    child = deck_child(failed, PARIS)
+    for rows in ([failed, child], [child, failed]):
+        assert len(exclusions(rows, set())) == 6
+        for row in rows:
+            with pytest.raises(Blocked, match="already consumed"):
+                validation_cells(rows, row["run"])
+    # The unused Newark schedules stay ordinary stock. They are not spendable
+    # through either reference.
+    timing = remaining_spec["failures"][0]
+    later = {
+        "started": "2026-12-14T06:40:00Z",
+        "released_at": "2026-12-14T07:29:59Z",
+        "blocked": "2026-12-14T07:30:00Z",
+        "deadline": "2026-12-14T10:00:00Z",
+    }
+    for ref in (child["run"], failed["run"]):
+        final = dict(timing, **later, validation_after=ref)
+        with pytest.raises(Blocked, match="unbound or repeated"):
+            exclusions([failed, child, final], set())
+        spec = dict(
+            remaining_spec, failures=[failed, child], validation_after=ref, run="9" * 32
+        )
+        with pytest.raises(Blocked):
+            validation(spec)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"validation_after": None},
+        {"validation_after": "a" * 31},
+        {"validation_after": ["a" * 32]},
+        {"validation_after": "f" * 32},
+        {"validation_after": "e" * 32},
+        {"spent_plans": None},
+        {"spent_plans": {}},
+        {"spent_plans": sorted(PARIS)},
+        {"spent_plans": dict(list(PARIS.items())[:2])},
+        {"spent_plans": dict(PARIS, extra="1" * 64)},
+        {"spent_plans": dict.fromkeys(PARIS, "short")},
+        {"spent_plans": dict.fromkeys(PARIS, 7)},
+        {"remaining_plans": PARIS},
+        {"mode": "other"},
+        {"gameplay": 1},
+        {"recorders": 3},
+        {"tranche": "round4j-20261214"},
+        {"started": "2026-12-14T03:59:59Z"},
+        {"deadline": "2026-12-14T15:00:01Z"},
+        {"deadline": "2026-12-14T13:25:01Z"},
+        *({"drop": key} for key in ("validation_after", "spent_plans", "mode")),
+    ],
+)
+def test_malformed_deck_provenance_blocks_the_whole_ledger(failed, change):
+    child = deck_child(failed, PARIS, **change)
+    child.pop(child.pop("drop", None), None)
+    with pytest.raises(Blocked):
+        exclusions([failed, child], set())
+
+
+def test_only_one_child_can_consume_a_parent(failed):
+    child = deck_child(failed, PARIS)
+    plans = {f"recursive-v2-3m155-10004{i}": str(i) * 64 for i in range(3)}
+    again = deck_child(failed, plans, run="f" * 32)
+    with pytest.raises(Blocked, match="unbound or repeated"):
+        exclusions([failed, child, again], set())
+    # A closed child cannot start a chain of its own.
+    nested = deck_child(
+        child,
+        plans,
+        run="f" * 32,
+        started="2026-12-14T06:40:00Z",
+        blocked="2026-12-14T07:30:00Z",
+        released_at="2026-12-14T07:29:59Z",
+        deadline="2026-12-14T10:00:00Z",
+    )
+    with pytest.raises(Blocked, match="unbound or repeated"):
+        exclusions([failed, child, nested], set())
+
+
+def test_missing_provenance_cannot_reopen_the_parent_or_pose_as_an_opening(failed):
+    child = deck_child(failed, PARIS)
+    for key in ("validation_after", "spent_plans", "mode"):
+        del child[key]
+    for rows in ([failed, child], [child, failed]):
+        # The IDs remain excluded, but neither row can authorize another run.
+        assert len(exclusions(rows, set())) == 6
+        for row in rows:
+            with pytest.raises(Blocked, match="unrecorded validation"):
+                validation_cells(rows, row["run"])
+    # This run outlives the original cutoff, so it cannot be that validation.
+    separate = dict(child, deadline="2026-12-14T15:00:01Z")
+    for row in (failed, separate):
+        assert validation_cells([failed, separate], row["run"]) == PAIR
+
+
+def test_final_deck_rejection_must_consume_the_exact_remainder(failed, remaining_spec):
+    first = remaining_spec["failures"][0]
+    pins = first["remaining_plans"]
+    ids = sorted(pins)
+    last = deck_child(first, pins)
+    rows = [last, failed, first]
+    assert len(exclusions(rows, set())) == 9
+    for row in rows:
+        with pytest.raises(Blocked, match="already consumed"):
+            validation_cells(rows, row["run"])
+    other = {**dict(list(pins.items())[:2]), "recursive-v2-3m155-200000": "a" * 64}
+    for change in (
+        {"spent_plans": {**pins, ids[-1]: "e" * 64}},
+        {"spent_plans": other, "reserved_ids": sorted(other)},
+        {"spent_plans": PARIS, "reserved_ids": sorted(PARIS)},
+        {"mode": "retain"},
+        {"validation_after": failed["run"]},
+        {"deadline": "2026-12-14T11:15:01Z"},
+    ):
+        with pytest.raises(Blocked):
+            exclusions([failed, first, dict(last, **change)], set())
+    # Dropping provenance cannot disguise consumption of a pinned remainder.
+    bare = {
+        k: v
+        for k, v in last.items()
+        if k not in ("validation_after", "spent_plans", "mode")
+    }
+    with pytest.raises(Blocked):
+        exclusions([failed, first, bare], set())
+
+
+@pytest.fixture
+def stopped_deck(tmp_path, failed, remaining_spec, monkeypatch):
+    """Build a third-schedule deck stop for an ordinary or a validation packet."""
+    import supervise_recursive_bulk as bulk
+    import v4_failed
+    from v4_device import withheld
+    from v4_predispatch import STOPPED
+
+    monkeypatch.setattr(bulk, "restore_verified", lambda *a: "restored")
+    monkeypatch.setattr(withheld, "disarmed", lambda *a: None)
+    monkeypatch.setattr(withheld, "reference", lambda c: "calibrations")
+    monkeypatch.setattr(v4_failed, "released", lambda *a: "2026-12-14T06:29:58Z")
+    monkeypatch.setattr(v4_failed, "rejected", lambda p: {"frames": 2})
+    monkeypatch.setattr(v4_failed, "timing", lambda *a: {"attempts": [{}] * 3})
+
+    def make(kind):
+        first = remaining_spec["failures"][0]
+        spec = {k: v for k, v in remaining_spec.items() if k != "validation_after"}
+        spec.update(run="e" * 32, commit="1" * 40)
+        pins = first["remaining_plans"] if kind == "remainder" else PARIS
+        if kind == "remainder":
+            spec["validation_after"] = first["run"]
+        else:
+            spec["failures"] = [failed] if kind == "opening" else []
+            cell = dict(zip(("park", "skateboard"), PAIR[0], strict=True))
+            spec["preview"] = {
+                "quotas": [dict(cell, clips=73)],
+                "recordings": [dict(cell, id=rid) for rid in PARIS],
+            }
+        if kind == "opening":
+            spec.update(validation_after=failed["run"], cycles=spec["cycles"] * 2)
+        ids = sorted(pins)
+        folder = tmp_path / kind
+        phase, root = folder / "phase", folder / "collector"
+        cap, desk = root / "captures", root / "controller"
+        txn = root / "batch-01/restore-transaction"
+        for path in (
+            *(cap / rid / "retry-recovery" for rid in ids),
+            *(phase, desk, root / "plans"),
+            *(txn / "tunnel-batch-001", txn / "persistent-label-worker"),
+        ):
+            path.mkdir(parents=True)
+        pins = {
+            rid: write(root / "plans" / (rid + ".json"), {"id": rid}) for rid in ids
+        }
+        for rid in ids:
+            write(cap / rid / "plan.json", {"id": rid})
+        spec["indexes"] = {rid + ".json": pin for rid, pin in pins.items()}
+        if kind == "remainder":
+            spec["failures"] = [dict(first, remaining_plans=pins), failed]
+        spec["previous_setup"] = {"withheld_ids": ids[:2]}
+        key = "8" * 64
+        manifest = write(root / "manifest.json", spec["preview"])
+        book = {
+            "manifest_sha256": manifest,
+            "release_commit": spec["commit"],
+            "owner": "codex",
+            "token": "t",
+            "plans": pins,
+            "reserved_ids": sorted(exclusions(spec["failures"], set())),
+            "withheld": "calibrations",
+            "target": 73,
+        }
+        status = {
+            "stage": "verify-stop",
+            "status": "blocked",
+            "restoration": "restored",
+            "wrapper_returncode": 1,
+            "progress": None,
+        }
+        proofs = {
+            rid: write(
+                cap / rid / "retry-recovery/proof.json",
+                {"status": "clean-failed-capture", "recording_uuid": None},
+            )
+            for rid in ids[:2]
+        }
+        started = {
+            "key": key,
+            "run": spec["run"],
+            "started": "2026-12-14T05:25:00Z",
+            "deadline": "2026-12-14T10:25:00Z",
+        }
+        slug = spec["cycles"][0]["tranche"]
+        files = {
+            folder / "started.json": started,
+            folder / "state.json": {
+                "run": spec["run"],
+                "completed": 0,
+                "status": "blocked",
+                "tranche": slug,
+                "incident": "scene",
+                "utc": "2026-12-14T06:30:00Z",
+            },
+            phase / "dispatch.json": {
+                "booking": write(desk / "booking.json", book),
+                "token": "t",
+                "utc": "2026-12-14T05:30:00Z",
+            },
+            phase / "start.json": {"key": key},
+            phase / "gui-exit.json": {"returncode": 0},
+            root / "v4-owner.json": "identity",
+            desk / "rig-lease.json": {"v4_token": "t"},
+            desk / "status.json": status,
+            desk / "result.json": {
+                "status": status,
+                "collector_release_commit": spec["commit"],
+                "token": "t",
+                "safe_to_release": True,
+                "handoff": None,
+                "error": "stopped",
+            },
+            cap / "PAUSE": b"",
+            txn / "persistent-label-worker/worker-status.json": {"status": "stopped"},
+            txn / "tunnel-batch-001/result.json": {
+                "status": "blocked",
+                "reason": STOPPED + ids[-1],
+                "returncode": 1,
+                "attempts": 0,
+            },
+            cap / "campaign.json": {
+                "manifest_sha256": manifest,
+                "retry_clean_faults": 3,
+                "pending_exports": [],
+                "recordings": dict.fromkeys(
+                    ids[:2], "failed capture; recovered clean; permanently withheld"
+                ),
+                "capture_failures": {
+                    rid: {"status": "permanently withheld", "proof_sha256": pin}
+                    for rid, pin in proofs.items()
+                },
+            },
+        }
+        for path, value in files.items():
+            write(path, value)
+        cycle = SimpleNamespace(
+            index=0,
+            spec=spec,
+            slug=slug,
+            item=spec["cycles"][0],
+            directory=phase,
+            identity="identity",
+            owner="codex",
+            rig=None,
+        )
+        return cycle, book, lambda: v4_failed.inspect_stop(cycle, root, folder, key)
+
+    return make
+
+
+def test_ordinary_deck_receipt_keeps_its_original_fields(stopped_deck, failed):
+    from v4_failed import check_receipt
+
+    cycle, _, inspect = stopped_deck("ordinary")
+    receipt, _ = inspect()
+    assert set(receipt) == set(failed) - {"intent", "delivered"}
+    check_receipt(receipt, cycle.spec, "8" * 64)
+    final = dict(receipt, intent="7" * 64, delivered=1)
+    assert validation_cells([final], final["run"]) == PAIR
+
+
+@pytest.mark.parametrize("kind", ["opening", "remainder"])
+def test_preserved_validation_deck_stop_consumes_its_approval(stopped_deck, kind):
+    from v4_failed import check_receipt
+
+    cycle, book, inspect = stopped_deck(kind)
+    spec = cycle.spec
+    assert len(validation(spec)) == (2 if kind == "opening" else 1)
+    receipt, _ = inspect()
+    assert receipt["reason"] == "deck-rejected"
+    assert receipt["validation_after"] == spec["validation_after"]
+    assert receipt["spent_plans"] == book["plans"] and receipt["mode"] == "reclaim"
+    assert "remaining_plans" not in receipt
+    check_receipt(receipt, spec, "8" * 64)
+    rows = [*spec["failures"], dict(receipt, intent="7" * 64, delivered=1)]
+    exclusions(rows, set())
+    for row in rows:
+        with pytest.raises(Blocked, match="already consumed"):
+            validation_cells(rows, row["run"])
+    # A reply that lost or changed its parent never reaches the laptop ledger.
+    for change in (
+        {"validation_after": None},
+        {"validation_after": "0" * 32},
+        {"spent_plans": dict.fromkeys(book["plans"], "0" * 64)},
+    ):
+        with pytest.raises(Blocked, match="wrong failure receipt"):
+            check_receipt(dict(receipt, **change), spec, "8" * 64)
+
+
+@pytest.mark.parametrize("kind", ["opening", "remainder"])
+def test_rejected_validation_cannot_claim_other_plans(stopped_deck, kind):
+    from v4_failed import rejected_validation
+
+    cycle, book, _ = stopped_deck(kind)
+    ids = sorted(book["plans"])
+    assert rejected_validation(cycle, book, ids)["spent_plans"] == book["plans"]
+    for wrong, reserved in (
+        (dict(book, plans={**book["plans"], ids[0]: "0" * 64}), ids),
+        (dict(book, plans=dict(list(book["plans"].items())[:2])), ids),
+        (dict(book, reserved_ids=ids[:1]), ids),
+        (book, ids[:2]),
+        (book, ids[::-1]),
+    ):
+        with pytest.raises(Blocked):
+            rejected_validation(cycle, wrong, reserved)
+    cycle.index = 1
+    with pytest.raises(Blocked, match="reviewed validation block"):
+        rejected_validation(cycle, book, ids)
 
 
 def test_effective_range_preserves_all_failure_samples_and_open_time(failed):

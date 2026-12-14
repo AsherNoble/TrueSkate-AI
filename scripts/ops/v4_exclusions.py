@@ -13,6 +13,42 @@ from v4_runtime import read, regular, require
 # Each cell has two previously verified full takes. Never override the
 # normal deficit-based choice unless an explicit small validation is requested.
 PAIR = (("SLS 2025 Paris", 2), ("SLS 2016 Newark", 2))
+PROVENANCE = {"validation_after", "spent_plans", "remaining_plans", "mode"}
+
+
+def opening(row):
+    """An ordinary deck rejection, the only kind that can start a validation."""
+    return row["reason"] == "deck-rejected" and not PROVENANCE.intersection(row)
+
+
+def closed_rejection(item):
+    """A rejected validation deck names its parent and every plan it consumed."""
+    plans = item.get("spent_plans")
+    parent = item.get("validation_after")
+    return (
+        PROVENANCE.intersection(item) == PROVENANCE - {"remaining_plans"}
+        and isinstance(parent, str)
+        and re.fullmatch("[a-f0-9]{32}", parent)
+        and item["mode"] in ("retain", "reclaim")
+        and isinstance(plans, dict)
+        and set(plans) == set(item["reserved_ids"])
+        and all(
+            isinstance(pin, str) and re.fullmatch("[0-9a-f]{64}", pin)
+            for pin in plans.values()
+        )
+    )
+
+
+def within(parent, row):
+    """Whether a run fits the scope and original cutoff of its parent."""
+    return (
+        dated_name(parent["tranche"]) == dated_name(row["tranche"])
+        and when(parent["blocked"])
+        <= when(row["started"])
+        < when(row["deadline"])
+        <= when(parent["deadline"])
+        and when(row["deadline"]) <= when(row["started"]) + timedelta(hours=8)
+    )
 
 
 def exclusions(failures, reserved):
@@ -31,9 +67,7 @@ def exclusions(failures, reserved):
                     item["reason"] == "deck-rejected"
                     and item["gameplay"] == 0
                     and item["recorders"] == 1
-                    and "remaining_plans" not in item
-                    and "spent_plans" not in item
-                    and "validation_after" not in item
+                    and (opening(item) or closed_rejection(item))
                 )
                 or (
                     item["reason"] == "timing-withheld"
@@ -59,20 +93,28 @@ def exclusions(failures, reserved):
         seen.add(run)
     by_run = {row["run"]: row for row in failures}
     for row in failures:
-        if row["reason"] != "timing-withheld":
+        if opening(row):
             continue
         parent = by_run.get(row.get("validation_after"))
         require(
             parent is not None
-            and dated_name(parent["tranche"]) == dated_name(row["tranche"])
-            and when(parent["blocked"])
-            <= when(row["started"])
-            < when(row["deadline"])
-            <= when(parent["deadline"])
-            and when(row["deadline"]) <= when(row["started"]) + timedelta(hours=8)
+            and "spent_plans" not in parent
+            and within(parent, row)
             and sum(f.get("validation_after") == parent["run"] for f in failures) == 1,
             "unbound or repeated validation",
         )
+        if row["reason"] == "deck-rejected":
+            # The whole approval ends here. An opening parent never pinned a
+            # remainder. Any other parent must have all of its plans consumed.
+            require(
+                opening(parent)
+                or (
+                    row["mode"] == parent["mode"]
+                    and row["spent_plans"] == parent.get("remaining_plans")
+                ),
+                "rejected deck must exhaust exactly the original allowance",
+            )
+            continue
         if "spent_plans" in row:
             require(
                 parent["reason"] == "timing-withheld"
@@ -150,8 +192,22 @@ def validation_cells(failures, ref):
     require(
         len(sources) == 1
         and "spent_plans" not in sources[0]
+        and (sources[0]["reason"] == "timing-withheld" or opening(sources[0]))
         and not any(f.get("validation_after") == ref for f in failures),
         "missing or already consumed validation reference",
+    )
+    # A deck rejection without provenance looks like an ordinary opening. If it
+    # could have spent an earlier opening's unclaimed approval, use neither.
+    spent = [f.get("validation_after") for f in failures]
+    roots = [f for f in failures if opening(f)]
+    require(
+        not any(
+            ref in (a["run"], b["run"]) and a["run"] not in spent and within(a, b)
+            for a in roots
+            for b in roots
+            if a is not b
+        ),
+        "deck rejection may be an unrecorded validation",
     )
     return PAIR[1:] if sources[0]["reason"] == "timing-withheld" else PAIR
 

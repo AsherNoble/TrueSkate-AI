@@ -172,30 +172,64 @@ def timing(folder, root, opened, blocked):
     return {"partitions": parts, "phase_seconds": totals, "attempts": attempts}
 
 
-def remaining_validation(c, book, reserved, progress):
-    """Return unused plans or close out the exact final allocation, with no new authority."""
-    from build_v4_tranche import RECIPES
-    from v4_exclusions import PAIR, check_selection, validation
-    from v4_schedule import choose, history
+def reviewed(c):
+    """Re-derive the cells approved by the packet. The pinned release supplies these rules."""
+    from v4_exclusions import PAIR, validation
 
     cells = validation(c.spec)
     require(
         cells in (PAIR, PAIR[1:]) and c.index == 0 and c.item["limit"] == 73,
         "not a reviewed validation block",
     )
-    if cells == PAIR[1:]:
-        ref = c.spec["validation_after"]
-        prior = next(row for row in c.spec["failures"] if row["run"] == ref)
-        require(
-            book["plans"] == prior["remaining_plans"]
-            and set(reserved) == set(book["plans"]),
-            "not the entire remaining allocation",
-        )
-        return {
-            "validation_after": ref,
-            "spent_plans": book["plans"],
-            "mode": c.spec["reclamation"],
-        }
+    return cells
+
+
+def exhausted(c, book, reserved):
+    """Bind every consumed plan to its parent. This receipt cannot start another run."""
+    ref = c.spec["validation_after"]
+    prior = next(row for row in c.spec["failures"] if row["run"] == ref)
+    require(
+        set(reserved) == set(book["plans"])
+        and (
+            prior["reason"] == "deck-rejected"
+            or book["plans"] == prior["remaining_plans"]
+        ),
+        "not the entire remaining allocation",
+    )
+    return {
+        "validation_after": ref,
+        "spent_plans": book["plans"],
+        "mode": c.spec["reclamation"],
+    }
+
+
+def rejected_validation(c, book, reserved):
+    """A rejected deck closes its whole approval, including any cell that never ran."""
+    if "validation_after" not in c.spec:
+        return {}
+    from v4_exclusions import check_selection
+
+    cells = reviewed(c)
+    check_selection(c.spec["preview"], cells[0], set(book["reserved_ids"]))
+    require(
+        [row["id"] for row in c.spec["preview"]["recordings"]] == reserved
+        and all(
+            c.spec["indexes"].get(rid + ".json") == pin
+            for rid, pin in book["plans"].items()
+        ),
+        "rejected plans are outside the approved packet",
+    )
+    return exhausted(c, book, reserved)
+
+
+def remaining_validation(c, book, reserved, progress):
+    """Return unused plans or close out the exact final allocation, with no new authority."""
+    from build_v4_tranche import RECIPES
+    from v4_exclusions import PAIR, check_selection
+    from v4_schedule import choose, history
+
+    if reviewed(c) == PAIR[1:]:
+        return exhausted(c, book, reserved)
     closed, _ = history(c.spec["prior"], c.rig.evidence)
     held = set(book["reserved_ids"])
     check_selection(c.spec["preview"], PAIR[0], held)
@@ -448,7 +482,6 @@ def inspect_stop(c, root, folder, key):
             == read(root / "plans" / (rid + ".json"), book["plans"][rid]),
             "changed capture plan",
         )
-    continuation = {}
     if settled:
         last, continuation = settled_block(c, root, book, local, ledger, reserved)
     else:
@@ -487,6 +520,7 @@ def inspect_stop(c, root, folder, key):
             "unknown physical stop",
         )
         last = rejected(cap / rid)
+        continuation = rejected_validation(c, book, reserved)
     times = timing(folder, root, start["started"], state["utc"])
     wrappers = 1 + (len(last["guards"]) if settled else len(prior))
     require(len(times["attempts"]) == wrappers, "missing attempt timing")
@@ -673,7 +707,25 @@ def remote(launch):
     print(json.dumps({"receipt": result, "timing": detail}))
 
 
+def check_receipt(receipt, spec, key):
+    """Match a rig receipt to the packet, including the approval it consumed."""
+    require(
+        receipt["run"] == spec["run"]
+        and receipt["key"] == key
+        and receipt["tranche"] == spec["cycles"][0]["tranche"]
+        and receipt["clips"] == 0
+        and receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]]
+        and receipt.get("validation_after") == spec.get("validation_after")
+        and all(
+            spec["indexes"].get(rid + ".json") == pin
+            for rid, pin in receipt.get("spent_plans", {}).items()
+        ),
+        "wrong failure receipt",
+    )
+
+
 def main():
+    from v4_exclusions import exclusions
     from v4_launch import transport
     from v4_release import campaign
 
@@ -728,14 +780,7 @@ def main():
     require(out.stdout.strip(), "no preservation receipt, check the remote error")
     response = json.loads(out.stdout)
     receipt = response["receipt"]
-    require(
-        receipt["run"] == run
-        and receipt["key"] == args.key
-        and receipt["tranche"] == slug
-        and receipt["clips"] == 0
-        and receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]],
-        "wrong failure receipt",
-    )
+    check_receipt(receipt, spec, args.key)
     if args.apply_reviewed:
         unsigned = {
             k: v for k, v in receipt.items() if k not in ("intent", "delivered")
@@ -744,6 +789,8 @@ def main():
             receipt["intent"] == digest(encode({"backup": saved, "receipt": unsigned})),
             "failure not tied to verified backup",
         )
+        # Reject an unusable receipt before it can enter the laptop ledger.
+        exclusions([*spec.get("failures", []), receipt], set())
         write(args.backup.parent / "failed.json", receipt)
         write(args.backup.parent / "timing.json", response["timing"])
         write(args.pool / ("withheld-" + run + ".json"), receipt)
