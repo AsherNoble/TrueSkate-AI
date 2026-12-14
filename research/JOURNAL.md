@@ -7,8 +7,8 @@ them. Link a record only when one exists. Current state lives in
 
 ## 2026-12-14 — V4 handback pricing and restart checks (V4-RELIABILITY-20261214)
 
-- **Ran** Priced storage for C–H from earlier releases. Interrupted the two-cycle offline runner during launch, booking release, upload, verification and alert cleanup.
-- **Result** Scaling storage by clip count underestimated all six intervals. Keeping full storage time reduced median absolute error from 20.75 to 17.07 minutes. The controller recovered completed bookings. Failed alert registration blocked dispatch. A process ID alone no longer confirms a launch. [Evidence](experiments/V4-RELIABILITY-20261214.md)
+- **Ran** Priced storage for C–H and replayed the six overlapping release pairs B–C through G–H using only earlier history. Interrupted the two-cycle offline runner from launch through alert cleanup.
+- **Result** Keeping full storage time cut median absolute error from 20.75 to 17.07 minutes. The six pair forecasts missed by a median 3.32 hours at launch and 2.64 at the second start. Four of six fell inside each range. Failed alert registration blocked dispatch. [Evidence](experiments/V4-RELIABILITY-20261214.md)
 - **Decision** Keep measured storage time for new campaigns. Preserve recorded forecasts, suspend unsupported estimates and leave collection off. Two consecutive live releases remain unproven.
 
 ## 2026-12-14 — Time between bookings explains much of V4 variability (V4-RELIABILITY-20261214)

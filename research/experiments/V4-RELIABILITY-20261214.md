@@ -47,6 +47,16 @@ H spent 52.72 minutes inside collector bookings and 79.15 minutes from collector
 
 For each of B through H, we forecast its duration from earlier releases only. Pricing the full quota gave a median absolute error of 5.645 hours. Allowing earlier partial closures gave 3.069 hours. The corresponding 10th–90th percentile bands covered zero and four of the seven actual durations. A run can also stop without any archive. The controller suspends its finish estimate on an unresolved stop.
 
+We also replayed all six consecutive pairs from B–C through G–H. Each pair used its two original ceilings and only observations available before the first launch. We measured from that launch through the second storage release, including the gap between bookings. Five pairs finished later than the median forecast. G–H took 28.01 hours against an estimate of 6.38. The pairs overlap and all ended in releases. They give no estimate of how often an unattended run will stop.
+
+| Forecast | Median absolute error | Inside the 10th–90th percentile range |
+| --- | ---: | ---: |
+| Full clip ceiling at first launch | 10.05 h | 0 of 6 |
+| Possible partial closures at first launch | 3.32 h | 4 of 6 |
+| Revised at the start of the second booking | 2.64 h | 4 of 6 |
+
+The revision improved four pairs. Both partial-closure estimates missed B–C and G–H. Keep updating after each release and show the full range. These were separate launches. Only the offline rehearsal below exercised two successive handoffs under one controller.
+
 The original two-block estimate assumed two releases with 146 clips. Its median was 103.50 minutes and 15 of 64 historical scenarios exceeded the cutoff. The second block stopped 100.77 minutes after the first launch, including 14.08 minutes between blocks. Neither archive was released, so this observation has no release-time score. The full 146-clip shortfall remains.
 
 For C through H, we also estimated storage from earlier handbacks only. Keeping the whole measured storage interval gave a median absolute error of 17.07 minutes and covered four of six actual times. Scaling it down with the clip count underestimated all six, gave 20.75 minutes of median error and covered two. New launches scale only collection when the clip limit binds and the storage interval is known. Both original validation estimates still reproduce exactly.
