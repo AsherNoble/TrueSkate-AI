@@ -610,7 +610,12 @@ def remote(launch):
     from v4_heartbeat import Watch
     from v4_runtime import Rig
 
+    from v4_device.context import PILOT
+
     rig = Rig()
+    # The installed independent clock checker uses the same PyAV build as
+    # the pinned collector. Reopen its smoke proof without a new installation.
+    sys.path.append(str(rig.evidence / PILOT / "inbound-load-and-pilot-01/deps"))
     folder = rig.evidence / ("V4-RUN-" + launch["run"])
     config = rig.releases / launch["watch"] / "watch.json"
     watch = Watch(config, folder, launch["run"]).protect()
@@ -678,6 +683,7 @@ def main():
         timeout=420,
         check=True,
     )
+    require(out.stdout.strip(), "no preservation receipt, check the remote error")
     response = json.loads(out.stdout)
     receipt = response["receipt"]
     require(
