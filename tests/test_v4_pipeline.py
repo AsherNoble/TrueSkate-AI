@@ -1,0 +1,320 @@
+"""Two-cycle offline rehearsal with the real storage queue, release and readback.
+
+Only the phone, rig load sensors, movie exporter, notification and network are
+substituted. Recovery must use the same leases, recordings and cloud objects.
+"""
+
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
+import assemble_timed_pico_corpus as assembler
+import v4_cycle
+import v4_reclaim
+import v4_receive
+import v4_runtime as rt
+import v4_runner
+import v4_storage
+from v4_release import install
+from trueskate_ai.idm.timed_dataset import load_bundle
+from test_drive_archive import recording as recording, Store
+from test_v4_runtime import rig as rig
+from test_v4_handback import batch as batch
+from test_v4_runner import FakeWatch
+from test_v4_release import archive
+
+
+def put(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return rt.write(path, data)
+
+
+def stage_take(c, source, rid):
+    """Construct an independently admissible synthetic recording with a distinct ID."""
+    c.own(c.root)
+    c.desk.mkdir()
+    c.capture.mkdir()
+    take = c.capture / rid
+    shutil.copytree(source / "round/captures/take", take)
+    put(c.root / "plan.json", rt.read(source / "round/plan.json"))
+    manifest = rt.read(source / "round/manifest.json")
+    manifest["recordings"][0]["id"] = rid
+    pin = put(c.root / "manifest.json", manifest)
+    put(
+        c.capture / "campaign.json",
+        dict(manifest_sha256=pin, recordings={rid: "admitted"}, pending_exports=[]),
+    )
+    for name in (
+        "campaign.lock",
+        "offline-label-worker.lock",
+        "attachment-transition.lock",
+        "PAUSE",
+    ):
+        (c.capture / name).touch()
+    put(c.root / "release.tar.gz", (c.package / "release.tar.gz").read_bytes())
+    bundle = take / "admitted-bundle"
+    (bundle / rid).mkdir()
+    (bundle / "frames.npy").rename(bundle / rid / "frames.npy")
+    content = rt.read(bundle / "bundle.json")
+    content["recordings"][0].update(id=rid, group=rid, frames=rid + "/frames.npy")
+    rt.replace(bundle / "bundle.json", content)
+    identity, _ = load_bundle(bundle / "bundle.json")
+    admission = take / "admission.json"
+    rt.replace(admission, dict(rt.read(admission), id=rid, bundle_digest=identity))
+    return dict(
+        owner=c.owner,
+        manifest_sha256=pin,
+        release_commit=c.spec["commit"],
+        release_tar_sha256=c.spec["archive_sha256"],
+        plans={rid: "synthetic"},
+        target=1,
+    )
+
+
+def record(c):
+    book = rt.read(c.desk / "booking.json")
+    (rid,) = book["plans"]
+    token = book["token"]
+    put(c.desk / "gui-started.json", dict(token=token, pid=999999999))
+    rt.append(c.desk / "events.jsonl", dict(utc=rt.utc(), phase="collect"))
+    root = c.root / "batch-01"
+    txn = root / "restore-transaction"
+    put(txn / "events.jsonl", dict(phase="capture", utc=rt.utc()))
+    receipt = put(root / "restore.json", dict(restored=True))
+    clock = put(
+        root / "restore-clock.json", dict(status="passed", received=8, armed=False)
+    )
+    proof = dict(receipt_sha256=receipt, clock_sha256=clock)
+    take = c.capture / rid
+    bundle = c.root / ("closed-v" + c.name.removeprefix("round")) / "bundle"
+    shutil.copytree(take / "admitted-bundle", bundle)
+    identity, _ = load_bundle(bundle / "bundle.json")
+    progress = dict(clips=1, stop=None, complete=True, smoke=True)
+    handoff = dict(
+        manifest=str(c.root / "manifest.json"),
+        capture=str(c.capture),
+        manifest_sha256=book["manifest_sha256"],
+        ledger_sha256=rt.sha(c.capture / "campaign.json"),
+        bundle_digest=identity,
+        bundle_root=str(bundle),
+        restoration=proof,
+        progress=progress,
+        recording_ids=[rid],
+        reserved_ids=[rid],
+        admitted=[
+            dict(
+                id=rid,
+                clips=1,
+                trainable_clips=1,
+                admission_sha256=rt.sha(take / "admission.json"),
+            )
+        ],
+    )
+    put(bundle.parent / "handoff.json", handoff)
+    rt.append(c.desk / "events.jsonl", dict(utc=rt.utc(), phase="close"))
+    status = dict(
+        stage="close", status="finished", progress=progress, restoration=proof
+    )
+    put(c.desk / "status.json", status)
+    put(
+        c.desk / "result.json",
+        dict(
+            token=token,
+            collector_release_commit=c.spec["commit"],
+            handoff=handoff,
+            safe_to_release=True,
+            error=None,
+            pack_error=None,
+            status=status,
+            reopened_loader_digest=identity,
+        ),
+    )
+
+
+@pytest.fixture
+def pipeline(rig, recording, batch, monkeypatch):
+    monkeypatch.setenv("HOME", str(rig.home))
+    monkeypatch.setenv("TRUESKATE_PARK_PROFILE", "round4")
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda _: SimpleNamespace(free=72 * 2**30)
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "check_output",
+        lambda *a, **kw: "1 idle" if kw.get("text") else b"1",
+    )
+    monkeypatch.setattr(v4_reclaim, "inactive", lambda *a: None)
+    monkeypatch.setattr(v4_reclaim, "durable_auth", lambda *a: None)
+    monkeypatch.setattr(
+        assembler, "verify_export", lambda f: rt.read(f / "labels.json")
+    )
+    board = rt.read(rig.board)
+    board["requests"][0].update(
+        who="test",
+        need=f"Tidy {rig.runtime}/tmp: skip anything modified in the last 48 h. Stops if the busy lock appears.",
+    )
+    board["now"].update(
+        until="free from yesterday",
+        what="busy lock released",
+        fine_alongside="anything booked below",
+    )
+    rt.replace(rig.board, board)
+    pins = tuple(
+        rt.digest(rt.encode(obj)) for obj in (board["requests"][0], board["now"])
+    )
+    for mod in (rt, v4_storage):
+        monkeypatch.setattr(mod, "REVIEWED_BOARD", pins)
+    source = recording[0]
+    shutil.copytree(source / "qual", rig.evidence / "qual")
+    now = datetime.now(timezone.utc)
+    result, gate, *_ = batch
+    prior = dict(
+        tranche="round4a-20261214",
+        collector=result,
+        started=(now - timedelta(hours=3)).isoformat(),
+        storage=dict(
+            gate,
+            tranche="round4a-20261214",
+            released_at=(now - timedelta(hours=1)).isoformat(),
+        ),
+    )
+    commit = "c" * 40
+    run = "a" * 32
+    pkg = rig.releases / ("v4-campaign-" + commit[:10] + "-" + run[:10])
+    pkg.mkdir(mode=0o700, parents=True)
+    packet = archive(pkg)
+    files = install(packet, rt.sha(packet), pkg / "release")
+    ids = ["recursive-v3-3m155-123450", "recursive-v2-3m155-123451"]
+    preview = rt.read(source / "round/manifest.json")
+    preview["recordings"][0]["id"] = ids[0]
+    spec = dict(
+        run=run,
+        commit=commit,
+        prior=[prior],
+        cycles=[dict(tranche="round4" + t + "-20261214", limit=1) for t in "bc"],
+        hours=12,
+        prepared=now.isoformat(),
+        launch_before=(now + timedelta(hours=2)).isoformat(),
+        reclamation="reclaim",
+        files=files,
+        archive_sha256=rt.sha(packet),
+        preview=preview,
+        indexes={rid + ".json": "synthetic" for rid in ids},
+    )
+    key = put(pkg / "campaign.json", spec)
+    watch = FakeWatch(spec)
+    store = Store()
+    counts = Counter()
+
+    def client(*a, guard, **kw):
+        store.guard = guard
+        return store
+
+    def child(stage, index):
+        v4_storage.verifier._child(stage, index)
+        return SimpleNamespace(poll=lambda: 0, wait=lambda: 0)
+
+    monkeypatch.setattr(v4_storage.archive, "Rclone", client)
+    monkeypatch.setattr(v4_storage.verifier, "_start", child)
+    monkeypatch.setattr(v4_runner.time, "sleep", lambda _: None)
+    faults = {}
+
+    class RehearsalCycle(v4_cycle.Cycle):
+        def stage(self, records):
+            assert len(records) == self.index + 1
+            return stage_take(self, source, ids[self.index])
+
+    class Controller(v4_runner.Runner):
+        def child(self, command, action, log, *, env=None, supervise=None):
+            c = self.cycle
+            counts[c.name, action] += 1
+            if action == "capture":
+                supervise()
+                record(c)
+            else:
+                for mod in (v4_storage, v4_storage.verifier, v4_reclaim):
+                    monkeypatch.setattr(mod, "RELEASE", c.verifier)
+                digest = rt.sha(c.control / "storage-plan.json")
+                storage = v4_storage.Storage(rig, c.control, digest)
+                if action == "copy":
+                    try:
+                        storage.run_copy()
+                    except rt.Blocked as exc:
+                        if (
+                            not faults.get("retry")
+                            or str(exc) != "incomplete recording upload"
+                        ):
+                            raise
+                        return 1
+                else:
+                    v4_reclaim.finish(storage, digest, "reclaim")
+            if faults.get("cut") == (c.name, action):
+                faults.pop("cut")
+                raise RuntimeError("power interruption")
+            return 0
+
+    monkeypatch.setattr(v4_runner, "Cycle", RehearsalCycle)
+
+    def factory():
+        return Controller(rig, pkg, key, spec, watch)
+
+    return factory, store, counts, faults, ids
+
+
+@pytest.mark.parametrize(
+    "cut", [None, ("round4b", "capture"), ("round4b", "verify"), ("round4c", "copy")]
+)
+def test_verified_cycles_survive_delivery_failure_and_interruption(pipeline, cut):
+    create, store, counts, faults, ids = pipeline
+
+    def lost_ack():
+        store.after_copy = lambda: None
+        raise RuntimeError("rclone copyto failed (exit 5): connection reset")
+
+    store.after_copy = lost_ack
+    faults.update(cut=cut, retry=True)
+    runner = create()
+    if cut:
+        with pytest.raises(RuntimeError, match="power interruption"):
+            runner.run()
+        runner = create()
+    result = runner.run(resume=bool(cut))
+    assert (
+        result["completed"] == 2
+        and result["verified"] == 2
+        and result["trainable"] == 2
+    )
+    assert counts["round4b", "copy"] == 2 and counts["round4c", "copy"] == 1
+    store.guard = lambda: None
+    for i, rid in enumerate(ids):
+        c = runner.make_cycle(i)
+        assert counts[c.name, "capture"] == counts[c.name, "verify"] == 1
+        assert not (c.capture / rid / "native.mp4").exists()
+        assert (c.capture / rid / "admission.json").exists()
+        data = v4_receive.export(
+            runner.rig.home,
+            runner.key,
+            runner.spec["run"],
+            runner.spec["commit"],
+            c.slug,
+        )
+        output = runner.rig.home / ("received-" + c.name)
+        v4_receive.stage(output, data)
+        checked = v4_receive.verify(output, runner.spec, runner.key, c.slug, store)
+        assert checked == runner.records[i + 1]
+        timing = rt.read(output / "timing.json")
+        assert sum(p["seconds"] for p in timing["partitions"]) == pytest.approx(
+            timing["seconds"]
+        )
+        assert len(timing["failed_storage_attempts"]) == int(i == 0)
+    assert not runner.rig.marker.exists()
+    assert len(
+        [event for event, *_ in runner.watch.events if event == "blocked"]
+    ) == int(bool(cut))
