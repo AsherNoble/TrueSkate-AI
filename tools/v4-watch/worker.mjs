@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import { claim, delivered, due, receive, summary, tick } from "./state.mjs"
-import { publish } from "./notify.mjs"
+import { category, outbound, publish } from "./notify.mjs"
 
 export class RigWatch extends DurableObject {
   constructor(ctx, env) {
@@ -31,13 +31,43 @@ export class RigWatch extends DurableObject {
     return this.persist(next)
   }
 
+  async transport() {
+    // Exercise the real reconciliation URL from the same Durable Object runtime.
+    // With attempts > 1 the first request is always a GET. Forbid every write.
+    const state = { incident: { attempts: 2, opened: Date.now(), id: "probe" } }
+    let result = { step: "request", status: 0 }
+    try {
+      await publish(this.env.NTFY_TOPIC, state, async (url, options) => {
+        if (options.method || options.body) throw Error("read-only probe")
+        const response = await outbound(url, options)
+        result = { status: response.status, step: "reconcile" }
+        if (response.ok) await response.text()
+        return { ok: false, status: response.status }
+      })
+    } catch (err) { result.failed = category(err) }
+    return result
+  }
+
   async alarm() {
     const now = Date.now()
     const s = tick(this.current(), now)
     if (!s || s.closed) return
     const next = claim(s, now)
     if (!next) {
-      // A delivered alert has no new alarm. After six attempts keep failure visible.
+      // Reconcile once after the last attempt. A successful POST can lose
+      // its response, or the rig can have delivered on the same sequence.
+      if (s.incident?.attempts >= 6 && !s.incident.sent && !s.probe) {
+        const id = s.incident.id
+        let found = false
+        try {
+          found = await publish(this.env.NTFY_TOPIC, { ...s, last: { ...s.last, standby: id } }, outbound)
+        } catch {}
+        const current = this.current()
+        if (current?.incident?.id !== id || current.incident.sent) return
+        current.incident.due = null
+        await this.persist(found ? delivered(current, id) : current)
+        return
+      }
       if (s.incident?.attempts >= 6 && !s.incident.sent) s.incident.due = null
       await this.persist(s)
       return
@@ -50,8 +80,8 @@ export class RigWatch extends DurableObject {
       let result = { step: "request", status: 0 }
       const note = (step, status, code) => { result = { step, status, code } }
       let sent = false
-      try { sent = await publish(this.env.NTFY_TOPIC, next, fetch, note) }
-      catch (error) { result.failed = error?.name === "TimeoutError" ? "timeout" : "transport" }
+      try { sent = await publish(this.env.NTFY_TOPIC, next, outbound, note) }
+      catch (error) { result.failed = category(error) }
       if (!sent) {
         const updated = this.current()
         if (updated?.incident?.id === id && !updated.incident.sent &&
@@ -79,9 +109,13 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url)
     if (!authorized(request, env.WATCH_KEY) ||
-        !["/rig", "/probe"].includes(url.pathname) || url.search ||
+        !["/rig", "/probe", "/transport"].includes(url.pathname) || url.search ||
         !["GET", "POST"].includes(request.method)) return new Response(null, { status: 404 })
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(env.NTFY_TOPIC ?? "")) return new Response(null, { status: 503 })
+    if (url.pathname === "/transport") {
+      if (request.method !== "GET") return new Response(null, { status: 405 })
+      return Response.json(await env.WATCH.getByName("v4-probe").transport(), { headers: { "Cache-Control": "no-store" } })
+    }
     const probe = url.pathname === "/probe"
     const stub = env.WATCH.getByName(probe ? "v4-probe" : "v4-rig")
     let result

@@ -21,8 +21,11 @@ export const silent = 300_000
 
 export function valid(e, now) {
   return e && typeof e === "object" && !Array.isArray(e) &&
-    Object.keys(e).sort().join() === "code,cycle,event,phase,run,sent,seq" &&
+    Object.keys(e).filter(key => key !== "standby").sort().join() === "code,cycle,event,phase,run,sent,seq" &&
     typeof e.run === "string" && /^[0-9a-f]{32}$/.test(e.run) &&
+    (!Object.hasOwn(e, "standby") || (typeof e.standby === "string" &&
+      /^v4-[a-f0-9]{16}-[1-9][0-9]{0,8}$/.test(e.standby) &&
+      e.standby.startsWith("v4-" + e.run.slice(0, 16) + "-"))) &&
     typeof e.cycle === "string" && /^round4[a-z]{1,2}$/.test(e.cycle) &&
     Number.isSafeInteger(e.seq) && e.seq > 0 && e.seq < 1e9 &&
     Number.isSafeInteger(e.sent) && Math.abs(e.sent - now) <= 90_000 &&
@@ -33,14 +36,14 @@ export function valid(e, now) {
 
 function open(s, reason, now) {
   if (s.incident) return s
-  const id = "v4-" + s.run.slice(0, 16) + "-" + s.seq
+  const id = s.last.standby ?? ("v4-" + s.run.slice(0, 16) + "-" + s.seq)
   return { ...s, incident: { id, reason, opened: now, attempts: 0, due: now, sent: false } }
 }
 
 export function receive(s, e, now, probe = false) {
   if (!valid(e, now)) throw Error("invalid")
   if (s?.run === e.run && e.seq === s.seq) {
-    if (Object.keys(e).every(k => s.last[k] === e[k])) return s
+    if (Object.keys(s.last).length === Object.keys(e).length && Object.keys(e).every(k => s.last[k] === e[k])) return s
     throw Error("conflicting replay")
   }
   if (e.event === "start") {
@@ -49,6 +52,8 @@ export function receive(s, e, now, probe = false) {
   } else if (!s || s.run !== e.run || s.closed || e.seq <= s.seq || e.sent < s.last.sent) {
     throw Error("stale")
   }
+  if (probe && e.standby) throw Error("silent probes cannot arm a phone")
+  if (!["resume", "start"].includes(e.event) && s.last?.standby !== e.standby) throw Error("changed delivery owner")
   const wasBlocked = s.last?.event === "blocked"
   if (wasBlocked && e.event === "beat") throw Error("explicit resolution required")
   const next = { ...s, last: e, seq: e.seq, seen: now, closed: e.event === "finish",

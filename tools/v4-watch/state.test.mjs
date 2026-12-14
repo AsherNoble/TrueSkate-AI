@@ -44,6 +44,7 @@ test("restarted missed alarm joins the same open incident until recovery", () =>
 test("a lost response is checked in the cached feed before sending again", async () => {
   let posts = 0, stored
   const server = async (_, options) => {
+    assert.equal(options.redirect, "manual")
     if (!options.method) return new Response(JSON.stringify(stored))
     posts++
     stored = { sequence_id: options.headers["X-Sequence-ID"], message: options.body }
@@ -73,4 +74,42 @@ test("the probe is isolated, short and silent", () => {
   assert.equal(due(probe), now + 9000)
   assert.equal(claim(tick(probe, now + 9000), now + 9000).probe, true)
   assert.equal(started.probe, false)
+})
+
+test("prearmed ntfy and the Worker share one alert ID through an outage", async () => {
+  const standby = "v4-" + start.run.slice(0, 16) + "-1"
+  const s = receive(null, { ...start, standby }, now)
+  assert.throws(() => receive(null, { ...start, standby }, now, true))
+  assert.throws(() => receive(s, { ...start, event: "beat", seq: 2 }, now))
+  assert.throws(() => receive(s, start, now))
+  assert.throws(() => receive(null, { ...start, standby: "other" }, now))
+  const stopped = claim(tick(s, due(s)), due(s))
+  assert.equal(stopped.incident.id, standby)
+  let rows = []
+  const read = async (url, opts) => {
+    assert.equal(opts.method, undefined)
+    assert.equal(opts.redirect, "manual")
+    assert.ok(!url.includes("scheduled="))
+    return new Response(rows.map(r => JSON.stringify(r)).join("\n"))
+  }
+  assert.equal(await publish("test-only", stopped, read), false)
+  rows.push({ event: "message_delete", sequence_id: standby })
+  assert.equal(await publish("test-only", stopped, read), false)
+  rows.push({ event: "message", sequence_id: standby })
+  assert.equal(await publish("test-only", stopped, read), true)
+  const b = receive(stopped, { ...blocked, standby, sent: due(s) }, due(s))
+  assert.equal(b.incident.id, standby)
+  const sent = delivered(b, standby)
+  assert.equal(due(sent), null)
+})
+
+test("quota failures expose only the operation and status", async () => {
+  const notes = []
+  const s = claim(receive(started, blocked, now), now)
+  const ok = await publish("test-only", s, async (url, opts) => {
+    assert.equal(opts.redirect, "manual")
+    return new Response(JSON.stringify({ code: 42908, topic: "private" }), { status: 429 })
+  }, (...fields) => notes.push(fields))
+  assert.equal(ok, false)
+  assert.deepEqual(notes.at(-1), ["publish", 429, 42908])
 })
