@@ -105,7 +105,7 @@ if action=="resume" and spec.get("previous_setup"):
 if action=="run" or pending:
     result=subprocess.run(args+["check"],cwd=root,env=env,stdout=subprocess.PIPE,check=True)
     checked=json.loads(result.stdout.splitlines()[-1])
-    check(checked["ready"] is True)
+    check(checked["ready"] is True and checked.get("run",spec["run"])==spec["run"])
     check(action=="resume" or not spec.get("previous_setup"))
     if action=="run":
         preflight=checked["eta"]
@@ -142,7 +142,10 @@ def acknowledge(action, run, output):
                 "missing launch estimate, check status without redispatching",
             )
     elif action in ("install", "check"):
-        require(type(reply.get("ready")) is bool, "incomplete rig check")
+        require(
+            type(reply.get("ready")) is bool and reply.get("run", run) == run,
+            "incomplete or mismatched rig check",
+        )
     elif action == "status":
         require(
             reply.get("run") == run

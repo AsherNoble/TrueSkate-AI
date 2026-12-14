@@ -88,7 +88,11 @@ def test_zero_ssh_exit_is_not_a_receipt():
         for output in (b"", b"{}", b'{"run":"other","detached":12}'):
             with pytest.raises(rt.Blocked):
                 acknowledge(action, "current", output)
+    # Older installed packets only provided readiness. New receipts name the run.
     assert acknowledge("check", "current", b'{"ready":false}') == {"ready": False}
+    for action in ("install", "check"):
+        with pytest.raises(rt.Blocked, match="rig check"):
+            acknowledge(action, "current", b'{"ready":true,"run":"wrong"}')
     assert (
         acknowledge(
             "resume", "current", b'{"ready":true}\n{"detached":12,"run":"current"}'

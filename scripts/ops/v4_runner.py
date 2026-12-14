@@ -820,11 +820,7 @@ class Runner:
             self.phase = "recover"
             self.reconcile()
         else:
-            now = datetime.now(UTC)
-            require(
-                when(self.spec["prepared"]) <= now < when(self.spec["launch_before"]),
-                "launch window expired",
-            )
+            now = self.launch_time()
             self.folder.mkdir(mode=0o700)
             self.deadline = (now + timedelta(hours=self.spec["hours"])).isoformat()
             write(
@@ -895,7 +891,23 @@ class Runner:
             self.fault(exc)
             raise
 
+    def launch_time(self):
+        now = datetime.now(UTC)
+        require(
+            when(self.spec["prepared"]) <= now < when(self.spec["launch_before"]),
+            "outside campaign launch window",
+        )
+        return now
+
     def check(self):
+        # A slow preflight can cross the cutoff. Do not report readiness
+        # for a packet that the detached controller can no longer start.
+        self.launch_time()
+        result = self.readiness()
+        self.launch_time()
+        return dict(result, run=self.spec["run"], launch_before=self.spec["launch_before"])
+
+    def readiness(self):
         from v4_services import ready
 
         if self.spec.get("previous_setup"):

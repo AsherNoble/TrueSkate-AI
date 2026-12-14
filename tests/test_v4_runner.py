@@ -364,6 +364,43 @@ def test_preflight_and_live_use_same_storage_price_as_launch(env, fixed, expecte
     )
 
 
+@pytest.mark.parametrize("stage", ["future", "expired", "during-check"])
+def test_readiness_must_still_be_inside_launch_window(env, monkeypatch, stage):
+    create, calls, _, watch = env
+    sim = create()
+    sim.spec["reserved_before"] = 0
+    now = run.when(sim.spec["prepared"])
+
+    class Clock:
+        @staticmethod
+        def now(zone):
+            return now
+
+    monkeypatch.setattr(run, "datetime", Clock)
+    if stage == "future":
+        now -= timedelta(seconds=1)
+    elif stage == "expired":
+        now = run.when(sim.spec["launch_before"])
+
+    def services(*args):
+        nonlocal now
+        assert stage == "during-check"
+        now = run.when(sim.spec["launch_before"])
+        return True
+
+    monkeypatch.setattr("v4_services.ready", services)
+    watch.phone = SimpleNamespace(budget=lambda _: 300)
+    monkeypatch.setattr(
+        sim.cycle, "preflight", lambda _: ({"quotas": []}, None, {}, set())
+    )
+    with pytest.raises(rt.Blocked, match="launch window"):
+        sim.check()
+    assert not watch.events and not calls and not sim.folder.exists()
+    with pytest.raises(rt.Blocked, match="launch window"):
+        sim.run()
+    assert not sim.folder.exists()
+
+
 def test_preflight_and_live_outcomes_leave_launch_and_scoring_alone(env, monkeypatch):
     create, *_ = env
     sim = create()
@@ -385,7 +422,10 @@ def test_preflight_and_live_outcomes_leave_launch_and_scoring_alone(env, monkeyp
     monkeypatch.setattr(
         sim.cycle, "preflight", lambda _: ({"quotas": []}, None, {}, set())
     )
-    before = sim.check()["eta"]["outcomes"]
+    preflight = sim.check()
+    assert preflight["run"] == sim.spec["run"]
+    assert preflight["launch_before"] == sim.spec["launch_before"]
+    before = preflight["eta"]["outcomes"]
     assert before["zero_yield_streak"] == 1 and before["total"]["failed"] == 1
     sim.run()
     after = sim.status()["eta"]["outcomes"]
