@@ -7,13 +7,13 @@ The operator approves the park pool, recording profile, cycle limits, time budge
 - Develop and test in a laptop worktree. Commit the tested code. Keep private packets, credentials and evidence outside Git.
 - Check the rig board, root recording tunnel, existing holds, power, Wi-Fi, XR2 and Pico connection. The operator must resolve any system prompt. Keep an existing healthy WDA service running.
 - Keep the reviewed ten-park selector, qualified display cadence, eligible V2/V3 and random plans and every preceding storage release. Never reuse a reserved recording ID. Use the approved 155-second profile with a three-minute recording limit, one recording per tunnel and two decode threads. Other profiles retain their own limits.
-- Check free disk against the 50 GiB floor **plus** scratch, bundle and rejected recordings. Check the existing Drive authorization. `retain` skips reclamation. `reclaim` permits only previously approved inactive original files after proof. Both modes require archive verification.
+- Check free disk against the 50 GiB floor **plus** scratch, bundle and rejected recordings. Preflight requires at least 63 GiB free, and the collector checks available space again before each tunnel. Check the existing Drive authorization. `retain` skips reclamation. `reclaim` permits only previously approved inactive original files after proof. Both modes require archive verification.
 
 ## Prepare and check on the laptop
 
-Use absolute paths. Set `MAIN` to the main checkout, `WT` to the session worktree, `POOL` to the private reviewed plan pool, `EVIDENCE` to this campaign's private laptop evidence folder and `PACKET` to a fresh directory inside it. Set `WATCH_DIR` to the existing monitor directory **name** under the rig releases. Use the next unallocated tranche and only the approved limits. The I/J example below is already allocated.
+Use absolute paths. Set `MAIN` to the main checkout, `WT` to the session worktree, `POOL` to the private reviewed plan pool, `EVIDENCE` to this campaign's private laptop evidence folder and `PACKET` to a fresh directory inside it. Set `WATCH_DIR` to the existing monitor directory **name** under the rig releases. Set `FIRST` to the next unallocated tranche name and `HOURS` to the approved whole hours. Set `MODE` to `retain` or the approved `reclaim`. Put only the approved clip ceilings in the shell array `LIMITS`, one per cycle. Use a distinct evidence folder for every campaign. Never replay the December 14 validation packets.
 
-```sh
+```zsh
 umask 077
 PY="$MAIN/.venv/bin/python"
 OPS="$WT/scripts/ops"
@@ -21,7 +21,7 @@ export PYTHONPATH="$WT/src:$OPS"
 export TRUESKATE_PARK_PROFILE=round4
 "$PY" "$OPS/v4_prepare.py" --pool "$POOL" --out "$PACKET" \
   --rig-evidence /Users/training-server/trueskate-evidence \
-  --first round4i --limits 146 292 --hours 12 --mode reclaim \
+  --first "$FIRST" --limits "${LIMITS[@]}" --hours "$HOURS" --mode "$MODE" \
   > "$EVIDENCE/packet-receipt.json"
 KEY=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["key"])' "$EVIDENCE/packet-receipt.json")
 RUN=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["run"])' "$EVIDENCE/packet-receipt.json")
@@ -77,7 +77,7 @@ v4_preserve
 
 After explicit operator review, `v4_preserve --apply-reviewed` locks the campaign, verifies both trees, the exact exported video, empty recorder receipts, restoration, disarm, released booking and delivered stop. It saves `STOP` on the failed run, moves the original collector intact into `failed-cycle/collector`, closes the old monitor and records the three spent IDs in the laptop pool. The run stays blocked and contributes zero. Use the same command to reconcile a lost reply. Never resume this failed packet.
 
-The approved two-cycle validation uses a new packet with `--validation-after "$FAILED_RUN" --finish-by "$CUTOFF" --limits 73 73`. Use a timezone-aware cutoff no later than the original deadline. Set whole hours so the launch fits inside both the approval and cutoff. The first cycle uses Paris and the second uses Newark, both on slot 2. Each reserves at most three fresh schedules. The archive names still advance only on actual releases. Never reuse this approval for a further campaign.
+The December 14 two-cycle validation used a new packet with `--validation-after "$FAILED_RUN" --finish-by "$CUTOFF" --limits 73 73`. Use a timezone-aware cutoff no later than the original deadline. Set whole hours so the launch fits inside both the approval and cutoff. The first cycle specified Paris and the second specified Newark, both on slot 2. Each reserves at most three fresh schedules. The archive names still advance only on actual releases. Never reuse this approval for a further campaign.
 
 If the first validation cell has two verified timeout debits and then a complete movie with rejected timing, the same preservation command can check that outcome. It requires zero admitted clips, no outstanding work, a clear hardware fault counter, matching original and deferred exports, disarm and full release. It independently derives the remaining plans from the original packet. A failed cycle never produces a storage handback or advances the archive name.
 
@@ -98,7 +98,7 @@ Read `<tranche>-archive/timing.json` for the wall-time partition, outages, inter
 
 The installed monitor uses one Workers script and a SQLite Durable Object. The rig only sends heartbeats and reads receipts. The service has no rig credentials or command channel. A normal close cancels the future notice. A stop replaces it with an incident under the same sequence ID. No periodic reminders are sent. For an outage the Worker checks after five minutes. The independently scheduled ntfy message remains valid even if both computers lose power. Its delay is 300 to 525 seconds from the last successful reservation, subject to the free quota. A provider receipt cannot establish handset delivery.
 
-Use the existing deployment. A new approved installation needs Wrangler on `PATH`, Workers Scripts write access and the existing `NTFY_TOPIC` from the private laptop environment. Supply the account ID only to the deployment command. The restricted login needs no account listing. Keep the bearer key and topic outside Git. For an in-place upgrade, use the existing private folder and append `--update`. Preserve the endpoint and key.
+Use the existing deployment. A new approved installation needs Wrangler on `PATH`, Workers Scripts write access (`workers_scripts:write`) and the existing `NTFY_TOPIC` from the private laptop environment. The installed OAuth grant also includes `offline_access` for renewal. It has no other optional Cloudflare scope. Supply the account ID only to the deployment command. The restricted login needs no account listing. Keep the bearer key and topic outside Git. For an in-place upgrade, use the existing private folder and append `--update`. Preserve the endpoint and key.
 
 ```sh
 CLOUDFLARE_ACCOUNT_ID="$ACCOUNT" "$PY" "$WT/tools/v4-watch/deploy.py" \

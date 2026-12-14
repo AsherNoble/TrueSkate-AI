@@ -31,7 +31,7 @@ At the first ten outcomes, the 14,656 remaining clips would take about 279 activ
 
 ## Failure and restart checks
 
-The offline two-cycle rehearsal runs the real archive queue, receipt verification, sample restore, reclamation, release and independent readback using synthetic captures and a local store. Injected failures cover a lost upload reply, interruptions after capture and copy, and a restart after reclamation. Restart checks include a partially moved timeout audit. They verify the same original clocks, spent IDs, cleanup intents and booking releases before advancing.
+The offline two-cycle rehearsal runs the real archive queue, receipt verification, sample restore, reclamation, release and independent readback using synthetic captures and a local store. One run lost an upload reply and restarted after each of the six worker exits across both cycles. It retained the original start and deadline. Each cycle produced one capture and one reclamation receipt covering two original files. Restart checks include a partially moved timeout audit. They verify the same original clocks, spent IDs, cleanup intents and booking releases before advancing.
 
 An independent Worker and the rig share a single scheduled ntfy notice per incident. Status and provider readback confirmed distinct deliveries and cancellation of pending alarms on closure. The first WDA stop needed manual reconciliation after a provider failure. Later runs used the prearranged notice. A provider receipt cannot establish that the handset displayed the alert.
 
