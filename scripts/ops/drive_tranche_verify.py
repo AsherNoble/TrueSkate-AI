@@ -178,17 +178,25 @@ def _start(stage, expected_index):
 
 
 def _stop(child):
-    if child.poll() is None:
-        # The only subprocess group we own is the scratch verifier.
+    if child.poll() is not None:
+        child.wait()
+        return
+    # Only the scratch verifier runs in this new process group. On macOS
+    # the group can disappear between poll and killpg, even with EPERM.
+    try:
+        os.killpg(child.pid, signal.SIGTERM)
         try:
-            os.killpg(child.pid, signal.SIGTERM)
-            try:
-                child.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    child.wait()
+            child.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.wait(timeout=3)
+    except (PermissionError, ProcessLookupError) as exc:
+        # A signal error is benign only after reaping the exact child. Never
+        # retry an uncertain group ID or wait indefinitely for a live worker.
+        try:
+            child.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            raise exc from None
 
 
 def _check_source(directory, handoff, result, provenance, sample):

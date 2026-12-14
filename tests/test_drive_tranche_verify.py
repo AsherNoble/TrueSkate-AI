@@ -357,6 +357,38 @@ def test_rechecks_source_after_waiting_for_admission(job):
     assert_incomplete(job)
 
 
+@pytest.mark.parametrize("signal_error", [PermissionError, ProcessLookupError])
+@pytest.mark.parametrize("phase", ["term", "kill"])
+@pytest.mark.parametrize("exited", [False, True])
+def test_stop_requires_positive_exit_on_group_signal_error(monkeypatch, signal_error, phase, exited):
+    sent, waits = [], []
+    def signal_group(pid, sig):
+        assert pid == 101
+        sent.append(sig)
+        if phase == "term" or sig == verify.signal.SIGKILL:
+            raise signal_error("signal failed")
+    def wait(timeout):
+        waits.append(timeout)
+        if not exited or (phase == "kill" and len(waits) == 1):
+            raise subprocess.TimeoutExpired("verify sample", timeout)
+        return 0
+    child = SimpleNamespace(poll=lambda: None, pid=101, wait=wait)
+    monkeypatch.setattr(verify.os, "killpg", signal_group)
+    def interrupted():
+        try:
+            raise RuntimeError("collector changed")
+        finally:
+            verify._stop(child)
+    if exited:
+        with pytest.raises(RuntimeError, match="collector changed"):
+            interrupted()
+    else:
+        with pytest.raises(signal_error, match="signal failed"):
+            interrupted()
+    assert sent == [verify.signal.SIGTERM] + ([verify.signal.SIGKILL] if phase == "kill" else [])
+    assert waits == [3] * len(sent)
+
+
 @pytest.mark.parametrize("problem", ["lost", "transfer", "failed", "incomplete", "changed", "competing"])
 def test_interruption_reaps_child_and_refuses_receipt(job, problem, monkeypatch):
     children = []
