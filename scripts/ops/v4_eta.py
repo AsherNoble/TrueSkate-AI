@@ -1,0 +1,133 @@
+"""Estimate end-to-end V4 service time from released cycles, including failed work."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from functools import lru_cache
+import random
+
+from v4_handback import check_release
+from v4_runtime import require
+
+WINDOW = 8
+
+
+def when(value):
+    instant = datetime.fromisoformat(value)
+    require(instant.tzinfo is not None, "expected an absolute clock")
+    return instant
+
+
+def observation(record):
+    h = check_release(record["collector"], record["storage"], record["tranche"])
+    clips = h["progress"]["clips"]
+    trainable = sum(r["trainable_clips"] for r in h["admitted"])
+    end = record["storage"]["released_at"]
+    seconds = (when(end) - when(record["started"])).total_seconds()
+    require(seconds > 0 and 0 < trainable <= clips, "invalid completed work")
+    return dict(
+        tranche=record["tranche"],
+        started=record["started"],
+        released=end,
+        seconds=seconds,
+        clips=clips,
+        trainable=trainable,
+        recordings=len(h["recording_ids"]),
+        reserved=len(h["reserved_ids"]),
+        clips_per_hour=round(clips * 3600 / seconds, 2),
+    )
+
+
+def ratio(rows):
+    return sum(seconds for seconds, clips in rows) / sum(
+        clips for seconds, clips in rows
+    )
+
+
+@lru_cache(maxsize=32)
+def rates(rows):
+    """Pair whole cycle durations with their yield, including outliers and retries."""
+    rng = random.Random(438)
+    estimates = sorted(ratio(rng.choices(rows, k=len(rows))) for _ in range(1000))
+    return ratio(rows), estimates[100], estimates[500], estimates[899]
+
+
+def forecast(observed, limits, *, total, now, opened=None, deadline=None, blocked=None):
+    """Only a handback counts as progress. Include all time since the first attempt.
+
+    The range reflects uncertainty in the observed rate, not a completion guarantee.
+    Include the open cycle as elapsed work with zero credit if it runs over estimate.
+    """
+    require(
+        observed and all(n > 0 for n in limits),
+        "need completed service times and positive limits",
+    )
+    instant = when(now)
+    rows = tuple((row["seconds"], row["clips"]) for row in observed[-WINDOW:])
+    average, fast, median, slow = rates(rows)
+    elapsed = 0 if opened is None else (instant - when(opened)).total_seconds()
+    require(elapsed >= 0 and (not elapsed or limits), "invalid active interval")
+    done = sum(row["clips"] for row in observed)
+    target = sum(limits)
+    data = dict(
+        as_of=now,
+        verified=done,
+        trainable=sum(row["trainable"] for row in observed),
+        windows=len(rows),
+        observed_hours=round(sum(t for t, _ in rows) / 3600, 3),
+        clips_per_hour=round(3600 / average, 2),
+        campaign_remaining_ceiling=target,
+        remaining_to_target=max(0, total - done),
+        open_seconds=round(elapsed, 2),
+        deadline=deadline,
+        blocked=blocked,
+        campaign=None,
+        target=None,
+    )
+    if blocked:
+        return data
+
+    # Once past the estimate, price further work from the residuals of slower
+    # observed cycles. Never silently predict an already overdue task is done.
+    def seconds(rate, count):
+        if not limits or elapsed < limits[0] * rate:
+            return max(0, count * rate - elapsed)
+        excess = [
+            limits[0] * duration / clips - elapsed
+            for duration, clips in rows
+            if limits[0] * duration / clips > elapsed
+        ]
+        tail = sum(excess) / len(excess) if excess else limits[0] * average
+        return max(0, count - limits[0]) * rate + tail
+
+    def remaining(count):
+        mid = seconds(average, count)
+        estimates = sorted(seconds(r, count) for r in (fast, median, slow))
+        return dict(
+            seconds=round(mid, 1),
+            finish_at=(instant + timedelta(seconds=mid)).isoformat(),
+            rate_scenarios_hours=[round(n / 3600, 3) for n in estimates],
+        )
+
+    data["campaign"] = remaining(target) if target else None
+    data["target"] = remaining(total - done) if total > done else None
+    data["over_initial_estimate"] = bool(limits and limits[0] * average <= elapsed)
+    if deadline and target:
+        data["at_risk"] = when(data["campaign"]["finish_at"]) > when(deadline)
+    return data
+
+
+def score(prediction, actual):
+    """Preserve the prediction made before collection, even on a short closure."""
+    seconds = actual["seconds"]
+    expected = prediction["campaign"]["seconds"]
+    return dict(
+        tranche=actual["tranche"],
+        expected_seconds=expected,
+        actual_seconds=seconds,
+        difference_seconds=round(seconds - expected, 3),
+        expected_ceiling=prediction["campaign_remaining_ceiling"],
+        verified=actual["clips"],
+        full_quota=actual["clips"] >= prediction["campaign_remaining_ceiling"],
+        error_fraction=round(abs(seconds - expected) / seconds, 4),
+    )

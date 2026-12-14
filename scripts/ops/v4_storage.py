@@ -9,6 +9,7 @@ import argparse
 from contextlib import ExitStack
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -130,6 +131,14 @@ def serial_restore(work, store, scratch, plan, pins):
                 bundle_index_sha256=sha(regular(work / "training-bundle.index")))
 
 
+def transient_upload(message):
+    # Only a positive transport failure merits automatic retry. Never retry a
+    # failed identity, duplicate, space, permission, admission or receipt check.
+    return isinstance(message,str) and bool(re.fullmatch(
+        r"rclone [a-z0-9-]+ (?:exceeded its wall-clock limit|failed \(exit 5\): .*)",
+        message, re.DOTALL))
+
+
 class Storage:
     def __init__(self, rig, control, plan_sha256):
         self.rig = rig
@@ -155,6 +164,14 @@ class Storage:
         self.holds = (self.capture / "STOP", self.capture.parent / "STOP", self.capture.parent / "PAUSE",
                       rig.runtime / "tmp/PAUSE-drive-bulk", rig.runtime / ("tmp/PAUSE-drive-" + self.name),
                       self.proof / "STOP", self.proof / "PAUSE", control / "STOP", control / "PAUSE")
+        if "supervisor" in self.plan:
+            scope = self.plan["supervisor"]
+            folder = rig.evidence / ("V4-RUN-" + scope["run"])
+            require(re.fullmatch("[0-9a-f]{32}",scope["run"]) and
+                    read(folder/"started.json",scope["started_sha256"])["run"]==scope["run"],
+                    "unbound controller inputs")
+            self.holds += tuple(p/k for p in (folder,folder/self.name,control.parent)
+                                for k in ("STOP","PAUSE"))
         self.idle()
         require(self.closed["recording_ids"] == self.plan["recording_ids"] and
                 self.plan["sample"] in self.closed["recording_ids"] and 1 <= len(self.closed["recording_ids"]) <= 40,
@@ -201,7 +218,10 @@ class Storage:
                 self.guard()
                 check_closed(self.closed)
         except BaseException as error:
+            details=lease.directory / "failures.json"
+            messages = list(read(details).values()) if details.exists() else [str(error)]
             self.event("failed", action=action.__name__, reason=type(error).__name__,
+                       lease=location.name, retryable=bool(messages) and all(map(transient_upload,messages)),
                        elapsed=time.monotonic() - started)
             raise
         finally:
