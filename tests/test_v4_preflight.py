@@ -24,7 +24,7 @@ def stopped(rig, monkeypatch):
     return make_stopped(rig, monkeypatch)
 
 
-def make_stopped(rig, monkeypatch, *, spent=None):
+def make_stopped(rig, monkeypatch, *, spent=None, scene_retry=False):
     # Inject the process table so these offline fixtures do not inspect the host.
     import v4_cycle
 
@@ -33,6 +33,8 @@ def make_stopped(rig, monkeypatch, *, spent=None):
     start = now.isoformat()
     slug = "round4b-20261214"
     one = {"id": spent or "rid", "park": "park", "skateboard": 1}
+    if scene_retry:
+        one.update(park="SLS 2025 Paris", skateboard=2)
     rows = [one] + ([dict(one, id="recursive-3m155-00002")] if spent else [])
     original = {
         "run": "a" * 32,
@@ -45,6 +47,8 @@ def make_stopped(rig, monkeypatch, *, spent=None):
         "prepared": start,
         "launch_before": (now + timedelta(hours=4)).isoformat(),
     }
+    if scene_retry:
+        original["rolling_pair"] = True
     prior = rig.releases / ("v4-campaign-" + "b" * 10 + "-" + "a" * 10)
     prior.mkdir(parents=True)
     original["archive_sha256"] = rt.write(prior / "release.tar.gz", b"release")
@@ -53,6 +57,8 @@ def make_stopped(rig, monkeypatch, *, spent=None):
     current = dict(
         original, commit="c" * 40, previous_setup={"package": prior.name, "key": key}
     )
+    if scene_retry:
+        current["previous_setup"]["scene_retry"] = "newark-current"
     if spent:
         current["previous_setup"]["withhold_first"] = spent
     pkg = rig.releases / "renewed"
@@ -132,12 +138,25 @@ def make_stopped(rig, monkeypatch, *, spent=None):
             "owner": cycle.owner,
             "selector_root": str(cycle.selector),
             "release_commit": original["commit"],
+            **({"rolling_pair": True, "target": 73} if scene_retry else {}),
             "plans": pins,
             "manifest_sha256": identity,
         },
         datetime.fromisoformat(deadline).timestamp(),
     )
     token = lease.row["v4_token"]
+    if scene_retry:
+        (scene / "connection/wda.log").unlink()
+        (scene / "selector").mkdir()
+        rt.write(scene / "selector/card.png", b"reviewed")
+        state = rt.write(root / "selector-state.json", {"ready": False})
+        rt.replace(scene / "heal.json", dict(
+            rid="rid", park=one["park"], skateboard=2,
+            status="failed", error=setup.SCENERY,
+        ))
+        rt.replace(root / "batch-01/heal.log", ("failed " + setup.SCENERY).encode())
+        material = [rt.sha(scene / "heal.json"), state, setup.tree(scene / "selector")]
+        monkeypatch.setattr(setup, "NEWARK_SCENE", rt.digest(rt.encode(material)))
     rt.write(
         cap / "campaign.json",
         {
@@ -188,6 +207,32 @@ def make_stopped(rig, monkeypatch, *, spent=None):
         records=[],
         cycle=other,
     ), cycle
+
+
+@pytest.mark.parametrize("change", ["none", "shot", "ledger", "wrapper", "link"])
+def test_only_reviewed_newark_refusal_can_restore_the_same_start(rig, monkeypatch, change):
+    runner, c = make_stopped(rig, monkeypatch, scene_retry=True)
+    opened = rt.read(c.directory / "start.json")
+    initial = rt.read(runner.folder / "started.json")
+    if change == "shot":
+        (c.root / "heals/before-batch/selector/card.png").write_bytes(b"other")
+    elif change == "ledger":
+        path = c.capture / "campaign.json"
+        rt.replace(path, dict(rt.read(path), recordings={"rid": "pending"}))
+    elif change == "wrapper":
+        (c.root / "batch-01/wrapper.log").touch()
+    elif change == "link":
+        runner.spec["previous_setup"]["scene_retry"] = "other"
+    if change != "none":
+        with pytest.raises(rt.Blocked):
+            setup.reconcile_setup(runner, apply=True)
+        assert c.root.is_dir() and rt.read(runner.folder / "started.json") == initial
+        return
+    proof = setup.reconcile_setup(runner, apply=False)
+    assert proof == setup.reconcile_setup(runner, apply=True)
+    assert rt.read(runner.folder / "started.json")["deadline"] == initial["deadline"]
+    assert rt.read(c.directory / "start.json") == dict(opened, key=runner.key)
+    assert rt.read(runner.folder / "setup-without-recording/preserved.json")["physical_attempts"] == 0
 
 
 def test_no_renewed_services_no_resume(stopped):

@@ -215,10 +215,20 @@ def validation_cells(failures, ref):
 def validation(spec):
     if "rolling_pair" in spec:
         # A separate finite pilot has no continuation or unspent allowance
-        # from the previous validation. Its first blocked cycle ends the test.
+        # from the previous validation. A reviewed scene-only replacement
+        # keeps the original clock and can never carry a physical attempt.
+        link = spec.get("previous_setup")
         require(
             spec["rolling_pair"] is True
-            and not {"validation_after", "finish_by", "previous_setup"}.intersection(spec)
+            and not {"validation_after", "finish_by"}.intersection(spec)
+            and (
+                "previous_setup" not in spec
+                or (
+                    type(link) is dict
+                    and set(link) == {"key", "package", "scene_retry"}
+                    and link["scene_retry"] == "newark-current"
+                )
+            )
             and [c["limit"] for c in spec["cycles"]] == [73, 73]
             and type(spec["hours"]) is int
             and 1 <= spec["hours"] <= 4

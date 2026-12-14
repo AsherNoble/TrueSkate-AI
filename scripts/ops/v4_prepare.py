@@ -281,7 +281,7 @@ def build(
     )
     if rolling_pair:
         require(
-            validation_after is None and previous_setup is None
+            validation_after is None and not withhold_first and not guard_stop
             and hours <= 4 and mode == "reclaim" and list(limits) == [73, 73]
             and failures,
             "rolling pilot requires a new four-hour maximum, two 73-clip cycles and reclaim",
@@ -388,6 +388,8 @@ def build(
             "key": previous_key,
             "package": "v4-campaign-" + old["commit"][:10] + "-" + old["run"][:10],
         }
+        if rolling_pair:
+            spec["previous_setup"]["scene_retry"] = "newark-current"
         if guard_stop:
             spec["previous_setup"]["guard"] = guard_stop
             withhold_first = guard_stop

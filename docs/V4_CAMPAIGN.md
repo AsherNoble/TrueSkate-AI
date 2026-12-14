@@ -120,6 +120,8 @@ Use `--rolling-pair` only for an explicitly approved fresh pilot. It requires `-
 
 Before each reset, the unlabelled rolling interval gets one additional guarded screenshot. It has a three-second budget inside the existing dispatch deadline. A lost reply cannot trigger another screenshot attempt. The image and its timing record remain under `cadence-prelude/`. The original reset check, final scene, calibration, movie and physical display proofs are still mandatory. The controller must verify and release the first archive before starting the second. This test measures timing yield and handoff reliability. The per-archive verification cost is large relative to a single 73-clip cycle.
 
+A single setup retry is available for the reviewed Newark menu refusal. The original seven images, failed selector state and scene record must match, with no wrapper, recording, calibration debit or gameplay dispatch. Prepare the same rolling pair with `--previous-setup` and `--previous-key`. Check the original deadline, zero recorder starts and open incident before resuming. The verified replacement enters Inbound before Paris so that selecting the current park cannot leave the same moved camera view. Both scenery checks and all final board checks remain mandatory.
+
 ## Collect the receipts
 
 After a verified release, set `LAST` to the lowercase, undated name of the last completed tranche and `RCLONE` to the absolute laptop executable. This command reads the rig, independently checks both Drive listings and only then publishes verified handbacks into the laptop pool. It can be repeated with the same inputs.

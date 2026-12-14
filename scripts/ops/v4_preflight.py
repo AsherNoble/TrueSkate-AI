@@ -14,6 +14,8 @@ from v4_cycle import Cycle, quiet
 from v4_eta import when
 from v4_release import campaign
 from v4_runtime import (
+    digest,
+    encode,
     locked,
     read,
     regular,
@@ -27,6 +29,13 @@ from v4_runtime import (
 )
 
 WDA = "RuntimeError('bounded XR2 WDA launch failed, see wda.log')"
+
+
+# Reviewed setup. The menu showed Newark as the current location and
+# five checks returned the unchanged, moved view. Bind the refusal, selector
+# state and all seven original images before permitting the alternate route.
+NEWARK_SCENE = "ef93927e6eb4424e2a23eba5cabf4abd2eae034350eaae47c43856c0a8ccf297"
+SCENERY = "ValueError('fixed park route did not reach verified scenery')"
 
 
 def withheld_ids(spec):
@@ -57,7 +66,16 @@ def compatible(old, new):
         return {k: v for k, v in spec.items() if k not in change}
 
     before, after = withheld_ids(old), withheld_ids(new)
-    guard = (new.get("previous_setup") or {}).get("guard")
+    link = new.get("previous_setup") or {}
+    guard = link.get("guard")
+    if old.get("rolling_pair") or "scene_retry" in link:
+        require(
+            old.get("rolling_pair") is True
+            and link.get("scene_retry") == "newark-current"
+            and set(link) == {"key", "package", "scene_retry"}
+            and not before and not after,
+            "not the reviewed scene-only replacement",
+        )
     require(
         not (old.get("previous_setup") or {}).get("guard")
         and (
@@ -103,11 +121,12 @@ def names(path):
     return {p.name for p in path.iterdir()}
 
 
-def never_started(root, cycle, owner, token, *, spent=None, earlier=()):
+def never_started(root, cycle, owner, token, *, spent=None, earlier=(), scene_retry=False):
     """No recorder or gameplay dispatch. A calibrated ID is always consumed."""
     desk = root / "controller"
     cap = root / "captures"
     scene = root / "heals/before-batch"
+    require(not scene_retry or not (spent or earlier), "unexpected prior attempt")
     batch = root / "batch-01"
     require(
         names(root)
@@ -125,7 +144,7 @@ def never_started(root, cycle, owner, token, *, spent=None, earlier=()):
             "release.tar.gz",
             "v4-owner.json",
         }
-        | ({"selector-state.json"} if spent else set())
+        | ({"selector-state.json"} if spent or scene_retry else set())
         and names(desk)
         == {
             "booking.json",
@@ -165,8 +184,8 @@ def never_started(root, cycle, owner, token, *, spent=None, earlier=()):
         | ({"inspection"} if earlier else set())
         and names(root / "heals") == {"before-batch"}
         and names(scene)
-        == {"connection", "heal.json"} | ({"selector"} if spent else set())
-        and names(scene / "connection") == {"tunnel.log", "wda.log"}
+        == {"connection", "heal.json"} | ({"selector"} if spent or scene_retry else set())
+        and names(scene / "connection") == ({"tunnel.log"} if scene_retry else {"tunnel.log", "wda.log"})
         and names(root / "logs") == {"controller.stdout", "controller.stderr"}
         and names(cycle) - {"projection.json"}
         == {"dispatch.json", "estimate.json", "gui-exit.json", "gui.log", "start.json"},
@@ -231,8 +250,29 @@ def never_started(root, cycle, owner, token, *, spent=None, earlier=()):
         and state["manifest_sha256"] == booking["manifest_sha256"]
         and state["retry_clean_faults"] == 3
         and state["recordings"] == {}
-        and state["capture_failures"] == {}
-        and failure
+        and state["capture_failures"] == {},
+        "unconfirmed WDA refusal or evidence of a physical action",
+    )
+    if scene_retry:
+        material = [
+            sha(regular(scene / "heal.json")),
+            sha(regular(root / "selector-state.json")),
+            tree(scene / "selector"),
+        ]
+        require(
+            booking.get("rolling_pair") is True
+            and booking.get("target") == 73
+            and failure["rid"] == expected["id"]
+            and failure["park"] == expected["park"] == "SLS 2025 Paris"
+            and failure["skateboard"] == expected["skateboard"] == 2
+            and failure["status"] == "failed" and failure["error"] == SCENERY
+            and regular(batch / "heal.log").read_text().strip() == "failed " + SCENERY
+            and digest(encode(material)) == NEWARK_SCENE,
+            "unverified Newark scene refusal",
+        )
+        return booking
+    require(
+        failure
         == {
             "rid": expected["id"],
             "park": expected["park"],
@@ -359,7 +399,8 @@ def reconcile_setup(runner, *, apply, automatic=None):
             booking = inspect(c, root, seq, ids)
         else:
             booking = never_started(
-                root, seq, c.owner, token, spent=spent, earlier=ids[:-1]
+                root, seq, c.owner, token, spent=spent, earlier=ids[:-1],
+                scene_retry=link.get("scene_retry") == "newark-current",
             )
             if ids[:-1]:
                 from v4_device.withheld import verify_charged

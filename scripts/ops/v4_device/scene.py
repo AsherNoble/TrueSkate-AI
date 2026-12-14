@@ -15,13 +15,38 @@ from xr2_timed_paths.run_comparison import connection
 from v4_device.context import PILOT, QUAL, active_root
 from v4_device.context import guard as supervised
 from v4_device.navigation import confirm_park, require_tabs, reviewed_reset_exit
+from v4_exclusions import PAIR, check_selection
+from v4_runtime import regular, require
+
+
+def first_park(booking, campaign, entry):
+    """Only a reviewed Paris setup retry may change the initial park."""
+    if "scene_retry" not in booking:
+        return (
+            "SLS 2016 Newark"
+            if entry["park"] != "SLS 2016 Newark"
+            else "Skatepark: Inbound"
+        )
+    rows = campaign["recordings"]
+    require(
+        booking["scene_retry"] == "newark-current"
+        and booking.get("rolling_pair") is True
+        and booking["target"] == 73
+        and "withheld" not in booking
+        and entry == rows[0]
+        and set(booking["plans"]) == {r["id"] for r in rows},
+        "invalid scene retry booking",
+    )
+    check_selection(campaign, PAIR[0], set(booking["reserved_ids"]))
+    return "Skatepark: Inbound"
 
 
 def main():
     root = active_root()
     pilot = root.parent / PILOT
     SEL = root.parent / QUAL / "release/config/xr2_fixed_selector_round4.json"
-    OWNER = supervised(root)["owner"]
+    booking = supervised(root)
+    OWNER = booking["owner"]
     old = json.loads(
         (
             pilot / "inbound-load-and-pilot-01/third-capture-transaction/command.json"
@@ -31,9 +56,8 @@ def main():
     label, rid, manifest = sys.argv[1], sys.argv[2], Path(sys.argv[3])
     if label != "before-batch" or manifest != root / "manifest.json":
         raise ValueError("invalid scene or manifest")
-    entry = next(
-        r for r in json.loads(manifest.read_text())["recordings"] if r["id"] == rid
-    )
+    campaign = json.loads(manifest.read_text())
+    entry = next(r for r in campaign["recordings"] if r["id"] == rid)
     park, slot = entry["park"], int(entry["skateboard"])
     state = root / "selector-state.json"
     out = root / "heals" / label
@@ -41,7 +65,7 @@ def main():
     (out / "connection").mkdir()
 
     def guard():
-        if supervised(root)["owner"] != OWNER or LEASE.read_text().strip() != OWNER:
+        if supervised(root) != booking or LEASE.read_text().strip() != OWNER:
             raise RuntimeError("collection lease lost or paused")
 
     def redness(receipt, point):
@@ -62,6 +86,7 @@ def main():
         device_id_file="/usr/local/libexec/trueskate/xr2.udid",
     )
     try:
+        via = first_park(booking, campaign, entry)
         with connection(cfg, out / "connection") as endpoint:
             url = "http://" + cfg.phone_ip + ":8100"
             seed_state(
@@ -82,19 +107,20 @@ def main():
                 time.sleep(4)
             shot = s.shot("heal-before")
             record["steps"].append({"before": shot})
-            booking = supervised(root)
+            guard()
             if "withheld" in booking:
                 from v4_device.withheld import inspect_idle
 
                 inspect_idle(root, booking, out / shot["path"], endpoint, opt, s)
             shot = reviewed_reset_exit(s, root, out, record, shot)
             require_tabs(s, SEL, out, record, shot)
-            via = (
-                "SLS 2016 Newark" if park != "SLS 2016 Newark" else "Skatepark: Inbound"
-            )
             inputs = json.loads((root / "controller" / "park-inputs.json").read_text())
             if entry["park_reference"] != inputs[park]["park_reference"]:
                 raise ValueError("different target reference")
+            if "scene_retry" in booking:
+                start = regular(Path(inputs[via]["park_reference"]))
+                target = regular(Path(entry["park_reference"]))
+                require(not start.samefile(target), "identical retry park references")
             for destination in (via, park):
                 receipt = s.select_park(destination)
                 record["steps"].append(receipt)

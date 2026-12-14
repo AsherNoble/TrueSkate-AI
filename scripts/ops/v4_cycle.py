@@ -360,9 +360,11 @@ class Cycle:
         from v4_guard_stop import active
         from v4_preflight import withheld_ids
 
+        exported = active(self)
         if self.spec.get("rolling_pair"):
             extra["rolling_pair"] = True
-        exported = active(self)
+            if self.index == 0 and not exported and self.spec.get("previous_setup"):
+                extra["scene_retry"] = self.spec["previous_setup"]["scene_retry"]
         if exported:
             extra["withheld"] = exported
         elif self.index == 0 and withheld_ids(self.spec):
