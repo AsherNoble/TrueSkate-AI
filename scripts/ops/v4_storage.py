@@ -58,7 +58,8 @@ def source(rig, slug, result, pins):
             all(r["trainable_clips"] > 0 for r in handoff["admitted"]), "unrepresented admission")
     history = result.get("never_dispatched")
     if history:
-        retained = root / ("batch-" + path.name.split("-")[-1]) / "never-dispatched" / history["id"]
+        batch = "batch-01" if path.name == "controller" else "batch-" + path.name.split("-")[-1]
+        retained = root / batch / "never-dispatched" / queue.segment(history["id"])
         require(history["dispatch"] is False and history["retry"] is False and
                 history["preserved"] == str(retained) and history["sha256"] and
                 all(sha(archive.member(retained, k)) == v for k, v in history["sha256"].items()),

@@ -96,6 +96,11 @@ def _reject_unresolved_rows(manifest, capture):
     for rid, disposition in state["recordings"].items():
         if disposition == "quota filled" and rid not in view["folders"]:
             continue
+        if (disposition.startswith("incomplete preflight") and rid not in view["folders"] and
+                (capture.parent / "batch-01/never-dispatched/evidence.json").is_file()):
+            from v4_predispatch import preserved
+            preserved(manifest, capture, state, rid)
+            continue
         if rid not in view["folders"] or disposition.startswith("incomplete preflight") or (
                 disposition.startswith("incomplete selection") or disposition == "quota filled"):
             raise ValueError("unresolved settlement disposition")
