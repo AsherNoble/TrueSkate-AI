@@ -132,12 +132,11 @@ def main():
         rsd=None,
         device_id_file="/usr/local/libexec/trueskate/xr2.udid",
     )
+    def measure(phase, **kw):
+        append(txn / "events.jsonl", dict(utc=utc(), phase=phase, **kw))
+
     try:
         guard(root)
-
-        def measure(phase, **kw):
-            append(txn / "events.jsonl", dict(utc=utc(), phase=phase, **kw))
-
         measure("install")
         flash("install")
         print("installed", (txn / "install.log").read_text().strip().splitlines()[-1], flush=True)
@@ -416,10 +415,15 @@ def main():
                 (label_control / "STOP").touch()
         finally:
             try:
-                flash("restore")
-                api["probe"](uart, args.restore_clock)
-                write(args.restore_receipt, {"restored": True})
-                print("Original image verified and disarmed", flush=True)
+                try:
+                    measure("restore")
+                finally:
+                    # A telemetry error must never suppress the return to stock.
+                    flash("restore")
+                    api["probe"](uart, args.restore_clock)
+                    write(args.restore_receipt, {"restored": True})
+                    print("Original image verified and disarmed", flush=True)
+                measure("join-label-worker")
             finally:
                 if "label_proc" in locals() and label_proc.wait(timeout=600) != 0:
                     raise RuntimeError("label worker exited with an error during handoff")

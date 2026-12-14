@@ -1,0 +1,282 @@
+"""Exercise the read-only exporter, local verification, timeline and plan pool."""
+
+from datetime import datetime, timedelta
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
+import v4_runtime as rt
+import v4_receive as recv
+import v4_reclaim as reclaim
+import v4_storage as storage
+from test_drive_archive import recording as recording
+from test_v4_storage import closed as closed
+
+RID = "recursive-v2-3m155-100001"
+SLUG = "round4i-20261214"
+RUN = "f" * 32
+COMMIT = "b" * 40
+
+
+def put(path, row):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return rt.write(path, row)
+
+
+def test_ssh_export_only_selected_receipts_and_timings(tmp_path):
+    home = tmp_path.resolve()
+    packages = home / "trueskate-ai-releases"
+    pkg = packages / ("v4-campaign-" + COMMIT[:10] + "-" + RUN[:10])
+    spec = dict(run=RUN, commit=COMMIT, cycles=[dict(tranche=SLUG)])
+    key = put(pkg / "campaign.json", spec)
+    root = home / "trueskate-evidence"
+    storage_dir = root / ("IDM-DRIVE-TRANCHE-" + SLUG.upper())
+    cycle = root / ("V4-RUN-" + RUN) / "round4i"
+    c = root / ("M1-RECURSIVE-" + SLUG.upper())
+    take = c / "captures" / RID
+    put(
+        take / "events.jsonl",
+        dict(event="foreground-read-counts", host_s=2, completed=1, token="sensitive"),
+    )
+    put(take / "native.mp4", b"sensitive")
+    put(
+        take / "recorder-timing.jsonl",
+        dict(host_s=2, step="stop", reply_s=1, other="sensitive"),
+    )
+    put(c / "controller/events.jsonl", dict(utc=rt.utc(), phase="collect"))
+    put(c / "manifest.json", {})
+    put(c / "captures/campaign.json", {})
+    put(c / "batch-01/restore-transaction/events.jsonl", {})
+    put(
+        cycle.parent / "events.jsonl",
+        dict(
+            utc=rt.utc(),
+            event="blocked",
+            phase="prepare",
+            tranche=SLUG,
+            reason="sensitive",
+        ),
+    )
+    put(cycle.parent / "started.json", {})
+    put(cycle.parent / "heartbeat.json", b"sensitive")
+    gate = dict(
+        tranche=SLUG,
+        rig_released=True,
+        lease="verify-test",
+        released_at=rt.utc(),
+        mode="reclaim",
+    )
+    collector = dict(handoff=dict(reserved_ids=[RID], recording_ids=[RID]))
+    put(cycle / "verified.json", dict(tranche=SLUG, storage=gate, collector=collector))
+    for name in ("estimate.json", "accuracy.json", "start.json"):
+        put(cycle / name, {})
+    put(storage_dir / "storage-handback.json", gate)
+    for name in (
+        "storage-result.json",
+        "storage-events.jsonl",
+        "sample-restore.json",
+        "verify-test/inventory.json",
+        "queue/handoff.json",
+        "queue/training-bundle.index",
+        "queue/training-bundle-receipt.json",
+        "queue/receipts/" + RID + ".index",
+        "queue/receipts/" + RID + ".json",
+        "originals/" + RID + ".intent",
+        "originals/" + RID + ".done",
+        "verifier-" + COMMIT[:10] + "/STORAGE-RELEASE.json",
+    ):
+        put(storage_dir / name, {})
+    put(pkg / "storage-round4i/collector-result.json", collector)
+    put(pkg / "storage-round4i/storage-plan.json", {})
+
+    def export():
+        return recv.export(home, key, RUN, COMMIT, SLUG)
+
+    data = export()
+    assert b"sensitive" not in b"".join(data.values())
+    measured = json.loads(data["takes/" + RID + ".json"])["measured"]
+    assert (
+        measured["recorder"][0]["reply_s"] == 1
+        and measured["foreground"]["completed"] == 1
+    )
+    rt.append(
+        cycle.parent / "events.jsonl",
+        dict(utc=rt.utc(), event="resuming", phase="recover", tranche=SLUG),
+    )
+    assert export() == data
+    mirror = home / "mirror"
+    recv.stage(mirror, {"estimate.json": data["estimate.json"]})
+    recv.stage(mirror, data)
+    recv.stage(mirror, export())
+    with pytest.raises(rt.Blocked):
+        recv.stage(mirror, {"estimate.json": b"different"})
+    (take / "events.jsonl").unlink()
+    (take / "events.jsonl").symlink_to(cycle.parent / "heartbeat.json")
+    with pytest.raises(ValueError):
+        export()
+
+
+@pytest.mark.parametrize(
+    "name", ["../outside.json", "/outside.json", "foreign.py", "sub/../../data.json"]
+)
+def test_unsafe_delivery_path_never_published(tmp_path, name):
+    with pytest.raises(rt.Blocked):
+        recv.stage(tmp_path / "private", {name: b"x"})
+
+
+@pytest.fixture
+def mirror(closed, monkeypatch):
+    step, store = closed
+    monkeypatch.setattr(reclaim, "RELEASE", storage.RELEASE)
+    monkeypatch.setattr(reclaim, "inactive", lambda *a: None)
+    monkeypatch.setattr(reclaim, "durable_auth", lambda *a: None)
+    beginning = datetime.fromisoformat(
+        step.result["collector_released_at"]
+    ) - timedelta(minutes=30)
+
+    def instant(seconds):
+        return (beginning + timedelta(seconds=seconds)).isoformat()
+
+    def series(pairs):
+        return b"".join(rt.encode(dict(utc=instant(t), phase=s)) for t, s in pairs)
+
+    root = step.rig.home / "mirror"
+    run_dir = step.rig.evidence / ("V4-RUN-" + RUN)
+    pointer = dict(run=RUN, commit=COMMIT, key="pinned")
+    signature = put(run_dir / "started.json", pointer)
+    version = storage.RELEASE / "STORAGE-RELEASE.json"
+    pins = dict(rt.read(version), storage=COMMIT)
+    pin = rt.replace(version, pins)
+    plan = dict(
+        step.plan,
+        release_sha256=pin,
+        supervisor=dict(run=RUN, started_sha256=signature),
+    )
+    plan_key = rt.replace(step.control / "storage-plan.json", plan)
+    step = storage.Storage(step.rig, step.control, plan_key)
+    step.run_copy()
+    gate = reclaim.finish(step, plan_key, "reclaim")
+    verified = dict(
+        tranche=SLUG, collector=step.result, storage=gate, started=instant(0)
+    )
+    material = {
+        "version/STORAGE-RELEASE.json": rt.encode(pins),
+        "control/storage-plan.json": rt.encode(plan),
+        "control/collector-result.json": (
+            step.control / "collector-result.json"
+        ).read_bytes(),
+        "verified.json": rt.encode(verified),
+        "started.json": rt.encode(pointer),
+        "start.json": rt.encode(dict(utc=instant(0), tranche=SLUG, key="pinned")),
+        "setup.jsonl": series([(12, "preflight"), (20, "heal")]),
+        "setup-preserved.json": rt.encode(dict(physical_attempts=0)),
+        "runner.jsonl": rt.encode(
+            dict(utc=instant(40), phase="capture", code="wda", event="blocked")
+        )
+        + rt.encode(dict(utc=instant(240), phase="recover", event="resuming")),
+        "controller.jsonl": series(
+            [(300, "preflight"), (400, "collect"), (1600, "settle"), (1760, "close")]
+        ),
+        "transaction.jsonl": series(
+            [(430, "install"), (440, "capture"), (1200, "native"), (1500, "restored")]
+        ),
+        "takes/take.json": rt.encode(
+            dict(
+                events=[
+                    dict(host_s=t, event=e)
+                    for t, e in (
+                        (1, "start-intent"),
+                        (5, "start-confirmed"),
+                        (172, "display-observer-closed"),
+                    )
+                ]
+            )
+        ),
+        "ledger.json": (step.capture / "campaign.json").read_bytes(),
+        "manifest.json": (step.capture.parent / "manifest.json").read_bytes(),
+        "accuracy.json": b"{}",
+        "inventory.json": (step.proof / gate["lease"] / "inventory.json").read_bytes(),
+    }
+    for name in (
+        "storage-result.json",
+        "storage-handback.json",
+        "storage-events.jsonl",
+        "sample-restore.json",
+        "queue/handoff.json",
+        "queue/training-bundle.index",
+        "queue/training-bundle-receipt.json",
+        "queue/receipts/take.json",
+        "queue/receipts/take.index",
+        "originals/take.intent",
+        "originals/take.done",
+    ):
+        material[name] = (step.proof / name).read_bytes()
+    recv.stage(root, material)
+    prior = [
+        dict(collector=dict(handoff=dict(reserved_ids=[str(i)]))) for i in range(8)
+    ]
+    monkeypatch.setattr(recv, "previous", lambda p, t: prior)
+    spec = dict(
+        run=RUN,
+        commit=COMMIT,
+        cycles=[dict(tranche=SLUG, limit=73)],
+        reclamation="reclaim",
+        files={},
+        prior=prior,
+        preview=rt.read(root / "manifest.json"),
+        archive_sha256=pins["collector_release_tar_sha256"],
+        indexes={"take.json": "plan"},
+    )
+    return root, spec, store, verified
+
+
+def test_laptop_verifies_real_fixture_before_publication(mirror):
+    root, spec, store, record = mirror
+    report = recv.verify(root, spec, "pinned", SLUG, store)
+    assert report == record and recv.verify(root, spec, "pinned", SLUG, store) == report
+    times = rt.read(root / "timing.json")
+    assert times["attempts"][0]["confirmed_to_close_seconds"] == 167
+    assert (
+        times["phase_seconds"]["interrupted"] == 200
+        and times["blocked"][0]["code"] == "wda"
+    )
+    assert sum(part["seconds"] for part in times["partitions"]) == pytest.approx(
+        times["seconds"]
+    )
+    assert times["device_seconds_until_pack"]["native"] == 300
+    pool = root / "pool"
+    pool.mkdir()
+    recv.publish(pool, spec, report)
+    recv.publish(pool, spec, report)
+    assert rt.read(pool / "round4i-started.json")["token"] == record["started"]
+    assert rt.read(pool / "round4i-result.json") == report["collector"]
+    assert rt.read(pool / "round4i-storage-handback.json") == report["storage"]
+    rt.replace(pool / "round4i-result.json", {})
+    with pytest.raises(rt.Blocked, match="conflicting"):
+        recv.publish(pool, spec, report)
+
+
+@pytest.mark.parametrize(
+    "change", ["build", "local", "remote", "cleanup", "inventory", "launcher"]
+)
+def test_untrusted_receipt_does_not_enter_pool(mirror, change):
+    root, spec, store, record = mirror
+    if change == "build":
+        spec["files"] = {"new": "foreign"}
+    elif change == "local":
+        rt.replace(root / "ledger.json", {})
+    elif change == "remote":
+        store.files[next(iter(store.files))] += b"bad"
+    elif change == "cleanup":
+        path = root / "originals/take.done"
+        rt.replace(path, dict(rt.read(path), observed_absent=False))
+    elif change == "inventory":
+        rt.replace(root / "inventory.json", {})
+    elif change == "launcher":
+        rt.replace(root / "started.json", {})
+    with pytest.raises((rt.Blocked, ValueError, KeyError)):
+        recv.verify(root, spec, "pinned", SLUG, store)
+    assert not (root / "independent-cloud-verification.json").exists()
