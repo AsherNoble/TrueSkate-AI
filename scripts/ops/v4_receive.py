@@ -509,6 +509,8 @@ def publish(pool, spec, record):
             "result": record["collector"],
             "storage-handback": record["storage"],
         }
+        if spec.get("fixed_storage"):
+            rows["started"]["fixed_storage"] = True
         for name, value in rows.items():
             p = pool / (tag + "-" + name + ".json")
             require(

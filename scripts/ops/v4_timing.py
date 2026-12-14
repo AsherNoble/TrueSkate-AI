@@ -263,7 +263,11 @@ def campaign_performance(spec, folders):
         require(timings == read(folder / "timing.json"), "timing record changed")
         early = read(folder / "projection.json")
         planned = projection(
-            history, [cycle["limit"]], now=row["started"], deadline=deadline
+            history,
+            [cycle["limit"]],
+            now=row["started"],
+            deadline=deadline,
+            fixed_storage=spec.get("fixed_storage", False),
         )
         prepared = forecast(
             history,

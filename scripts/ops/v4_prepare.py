@@ -358,6 +358,9 @@ def build(
         "reserved_before": len(reserved),
         "preview": preview,
     }
+    # A setup retry must retain the original launch estimate and scoring.
+    if old is None or old.get("fixed_storage"):
+        spec["fixed_storage"] = True
     if failures:
         spec["failures"] = failures
     if validation_after is not None:

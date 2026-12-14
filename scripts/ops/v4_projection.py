@@ -27,17 +27,25 @@ def quantiles(values):
     )
 
 
-def _capped_seconds(seconds, clips, limit):
-    """Use the same proportional cost assumption before and after handback."""
-    return seconds * min(1, limit / clips)
+def _capped_seconds(seconds, clips, limit, fixed):
+    """Keep any fixed archive interval paired with its own collector time."""
+    if limit >= clips:
+        return seconds
+    return fixed + (seconds - fixed) * (limit / clips)
 
 
 @lru_cache(maxsize=32)
-def paths(history, limits, storage=(), closed_clips=None):
+def paths(history, limits, storage=(), closed_clips=None, *, fixed=()):
     """Pair yield and elapsed cost. Scale down only if a smaller limit binds."""
+    charges = fixed or (0,) * len(history)
     choices = []
     for n in limits:
-        choices.append(tuple((_capped_seconds(s, c, n), min(n, c)) for s, c in history))
+        choices.append(
+            tuple(
+                (_capped_seconds(s, c, n, archive), min(n, c))
+                for (s, c), archive in zip(history, charges, strict=True)
+            )
+        )
     if storage:
         choices[0] = tuple((seconds, closed_clips) for seconds in storage)
     if len(history) ** len(limits) <= 8192:
@@ -56,6 +64,7 @@ def projection(
     stopped=0,
     blocked=False,
     closed_clips=None,
+    fixed_storage=False,
 ):
     """Use observed cycle variation, including repairs, uploads and serial cleanup.
 
@@ -64,7 +73,8 @@ def projection(
     """
     if blocked or not limits:
         return None
-    sample = tuple((row["seconds"], row["clips"]) for row in observed[-WINDOW:])
+    recent = observed[-WINDOW:]
+    sample = tuple((row["seconds"], row["clips"]) for row in recent)
     require(
         sample
         and all(s > 0 and c > 0 for s, c in sample)
@@ -75,18 +85,25 @@ def projection(
     elapsed = 0 if not opened else (at - when(opened)).total_seconds()
     require(0 <= stopped <= elapsed, "invalid stopped interval")
     age = elapsed - stopped
+    fixed = ()
+    if fixed_storage:
+        # Older handbacks may lack a separate storage clock. In that case
+        # retain the original proportional estimate for that observation.
+        fixed = tuple(row.get("storage_seconds") or 0 for row in recent)
+        require(
+            all(0 <= s <= r["seconds"] for s, r in zip(fixed, recent, strict=True)),
+            "invalid observed archive duration",
+        )
     storage = ()
     if closed_clips is not None:
         require(0 < closed_clips <= limits[0], "wrong partial closure")
-        # The start scenarios scaled the entire service interval, storage
-        # included. Reprice just that stage using the actual handback yield.
+        # After collector release the forecast only needs measured archive
+        # intervals. Keep the whole interval even for a small handback.
         storage = tuple(
-            _capped_seconds(r["storage_seconds"], r["clips"], closed_clips)
-            for r in observed[-WINDOW:]
-            if r.get("storage_seconds")
+            r["storage_seconds"] for r in recent if r.get("storage_seconds")
         )
         require(storage, "no prior observed archive durations")
-    combinations = paths(sample, tuple(limits), storage, closed_clips)
+    combinations = paths(sample, tuple(limits), storage, closed_clips, fixed=fixed)
     basis = "since collector release" if storage else "since cycle start"
     # Discard first-cycle durations already contradicted by elapsed service.
     valid = [p for p in combinations if p[0][0] > age]
@@ -132,7 +149,13 @@ def launch_estimate(spec, history, started, deadline):
         "run": spec["run"],
         "started": started,
         "deadline": deadline,
-        "archive": projection(history, limits, now=started, deadline=deadline),
+        "archive": projection(
+            history,
+            limits,
+            now=started,
+            deadline=deadline,
+            fixed_storage=bool(spec.get("fixed_storage", False)),
+        ),
         "ceiling": forecast(
             history, limits, total=TARGET, now=started, deadline=deadline
         )["campaign"],
@@ -179,7 +202,7 @@ def accuracy(plan, row):
     }
 
 
-def live(rows, limits, cycle, opened, now, deadline, incident):
+def live(rows, limits, cycle, opened, now, deadline, incident, *, fixed_storage=False):
     events = cycle.directory.parent / "events.jsonl"
     stopped = pauses(events, cycle.slug, opened, now)
     # The long-run rate model is a quota scenario. Do not subtract downtime
@@ -209,6 +232,7 @@ def live(rows, limits, cycle, opened, now, deadline, incident):
         blocked=incident,
         stopped=stopped,
         closed_clips=closed,
+        fixed_storage=fixed_storage,
     )
 
 
@@ -237,11 +261,16 @@ def replay(records, pool, total):
             tag = row["tranche"].split("-")[0]
             start = read(pool / (tag + "-started.json"))
             cap = start["target"]
+            fixed_storage = start.get("fixed_storage", False)
             require(
-                start["token"] == row["started"] and row["clips"] <= cap,
+                start["token"] == row["started"]
+                and row["clips"] <= cap
+                and type(fixed_storage) is bool,
                 "unbound original target",
             )
-            guess = projection(observed, [cap], now=row["started"])
+            guess = projection(
+                observed, [cap], now=row["started"], fixed_storage=fixed_storage
+            )
             rate = forecast(observed, [cap], total=total, now=row["started"])[
                 "campaign"
             ]

@@ -344,6 +344,26 @@ def test_status_refuses_unproven_completion(env, change):
         create().status()
 
 
+@pytest.mark.parametrize("fixed, expected", [(False, 3600), (True, 5400)])
+def test_preflight_and_live_use_same_storage_price_as_launch(env, fixed, expected):
+    create, *_ = env
+    sim = create()
+    sim.deadline = (datetime.now(UTC) + timedelta(hours=4)).isoformat()
+    sim.observed[0].update(clips=146, storage_seconds=1800)
+    if fixed:
+        sim.spec["fixed_storage"] = True
+    before = sim.eta()
+    launch = run.launch_estimate(sim.spec, sim.observed, before["as_of"], sim.deadline)
+    assert before["fixed_storage"] is fixed
+    assert before["closure"] == launch["archive"]
+    assert before["closure"]["seconds"] == [expected] * 3
+    sim.opened = before["as_of"]
+    during = sim.eta()
+    assert during["closure"]["seconds"][1] == pytest.approx(
+        expected - during["elapsed_seconds"], abs=0.02
+    )
+
+
 def test_preflight_and_live_outcomes_leave_launch_and_scoring_alone(env, monkeypatch):
     create, *_ = env
     sim = create()

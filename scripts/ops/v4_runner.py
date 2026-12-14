@@ -233,6 +233,7 @@ class Runner:
             now,
             self.deadline,
             self.incident,
+            fixed_storage=self.spec.get("fixed_storage", False),
         )
         estimate = forecast(
             self.observed,
@@ -247,6 +248,8 @@ class Runner:
             closure=closure,
             **self.history(self.observed, self.opened, now, self.incident),
         )
+        if closure is not None:
+            estimate["fixed_storage"] = self.spec.get("fixed_storage", False)
         if self.opened:
             estimate["interrupted_seconds"] = round(
                 (when(offset) - when(self.opened)).total_seconds(), 2
@@ -875,6 +878,7 @@ class Runner:
                             [c.item["limit"]],
                             now=self.opened,
                             deadline=self.deadline,
+                            fixed_storage=self.spec.get("fixed_storage", False),
                         ),
                     },
                 )

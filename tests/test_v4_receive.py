@@ -320,8 +320,11 @@ def mirror(closed, monkeypatch):
     return root, spec, store, verified
 
 
-def test_laptop_verifies_real_fixture_before_publication(mirror):
+@pytest.mark.parametrize("fixed_storage", [False, True])
+def test_laptop_verifies_real_fixture_before_publication(mirror, fixed_storage):
     root, spec, store, record = mirror
+    if fixed_storage:
+        spec["fixed_storage"] = True
     report = recv.verify(root, spec, "pinned", SLUG, store)
     assert report == record and recv.verify(root, spec, "pinned", SLUG, store) == report
     times = rt.read(root / "timing.json")
@@ -338,7 +341,10 @@ def test_laptop_verifies_real_fixture_before_publication(mirror):
     pool.mkdir()
     recv.publish(pool, spec, report)
     recv.publish(pool, spec, report)
-    assert rt.read(pool / "round4i-started.json")["token"] == record["started"]
+    start = rt.read(pool / "round4i-started.json")
+    assert start["token"] == record["started"]
+    assert ("fixed_storage" in start) is fixed_storage
+    assert start.get("fixed_storage", False) is fixed_storage
     assert rt.read(pool / "round4i-result.json") == report["collector"]
     assert rt.read(pool / "round4i-storage-handback.json") == report["storage"]
     rt.replace(pool / "round4i-result.json", {})
