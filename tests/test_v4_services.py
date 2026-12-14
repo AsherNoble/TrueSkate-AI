@@ -1,0 +1,229 @@
+"""XR2 renewal and readiness, entirely synthetic. No external connections."""
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+import hashlib
+import sys
+from urllib import error
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
+import v4_runtime as rt
+import v4_services as vs
+import v4_service_check as check
+from v4_renew import select_profile
+from test_v4_runtime import rig as rig
+
+
+def date(hours):
+    return datetime.now(timezone.utc) + timedelta(hours=hours)
+
+
+def profile(hours=48):
+    return dict(
+        TeamIdentifier=["team"],
+        ApplicationIdentifierPrefix=["team"],
+        ProvisionedDevices=["intended"],
+        DeveloperCertificates=[b"cert"],
+        ExpirationDate=date(hours).replace(tzinfo=None),
+        CreationDate=date(-1).replace(tzinfo=None),
+        Entitlements={
+            "application-identifier": "team.app",
+            "com.apple.developer.team-identifier": "team",
+            "get-task-allow": True,
+        },
+    )
+
+
+def test_profile_selection_needs_cert_and_device_through_deadline():
+    ident = hashlib.sha1(b"cert").hexdigest().upper()
+    docs = [
+        ("stale", profile(-1)),
+        ("valid", profile()),
+        ("short", profile(11)),
+        ("other", dict(profile(72), ProvisionedDevices=["other"])),
+    ]
+
+    def select(source, keys):
+        return select_profile(
+            source, keys, "team", "app", "INTENDED", date(12).isoformat()
+        )
+
+    assert select(docs, [ident])[1:] == ("valid", ident)
+    for source, keys in ((docs, []), (docs[2:], [ident]), (docs, ["foreign"])):
+        with pytest.raises(rt.Blocked):
+            select(source, keys)
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["team", "bundle", "wildcard", "device", "expires", "future", "distribution"],
+)
+def test_coverage_is_exact(change):
+    doc = profile()
+    if change in ("wildcard", "bundle"):
+        doc["Entitlements"]["application-identifier"] = "team." + (
+            "*" if change == "wildcard" else "other"
+        )
+    if change == "team":
+        doc["TeamIdentifier"] = ["other"]
+    if change == "future":
+        doc["CreationDate"] = date(1).replace(tzinfo=None)
+    if change == "distribution":
+        doc["Entitlements"]["get-task-allow"] = False
+    if change == "expires":
+        doc = profile(4)
+    if change == "device":
+        doc["ProvisionedDevices"] = ["other"]
+    with pytest.raises(rt.Blocked):
+        vs.coverage(doc, "team", "app", "intended", date(12).isoformat())
+
+
+def test_ready_requires_two_launch_proofs_and_real_release(rig, monkeypatch):
+    deadline = date(12).isoformat()
+    assert not vs.ready(rig, deadline)
+    folder = rig.evidence / "V4-XR2-test"
+    folder.mkdir(mode=0o700)
+    work = folder / "check-000000000000"
+    work.mkdir()
+    lease = rt.Lease(rig, work)
+    row = lease.acquire(vs.OWNER, "test", 5)
+    start = rt.utc()
+    done = lease.release("tested")
+    expires = {app: date(24).isoformat() for app in vs.APPS}
+    monkeypatch.setattr(vs, "config", lambda r: None)
+    monkeypatch.setattr(vs, "products", lambda *args: expires)
+    body = dict(
+        signed=rt.write(folder / "signed.json", {}),
+        token=row["v4_token"],
+        released=done,
+        check=work.name,
+        checked=start,
+        revision=vs.REVISION,
+        game=True,
+        idle=True,
+        replies=5,
+        expires=expires,
+    )
+
+    def put(data):
+        key = rt.replace(folder / "working.json", data)
+        rt.replace(rig.runtime / vs.CURRENT, dict(folder=folder.name, receipt=key))
+
+    put(body)
+    assert vs.ready(rig, deadline)
+    assert not vs.ready(rig, date(48).isoformat())
+    for update in (
+        dict(replies=4),
+        dict(game=False),
+        dict(idle=False),
+        dict(revision="unknown"),
+        dict(token="other"),
+        dict(signed="changed"),
+    ):
+        put(dict(body, **update))
+        with pytest.raises(rt.Blocked):
+            vs.ready(rig, deadline)
+    put(body)
+    rig.stop.touch()
+    with pytest.raises(rt.Blocked):
+        vs.ready(rig, deadline)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        dict(value=dict(ready=True)),
+        dict(value=dict(ready=False)),
+        TimeoutError(),
+        error.URLError(TimeoutError()),
+        error.URLError("lost"),
+    ],
+)
+def test_running_or_uncertain_wda_never_replaced(reply):
+    def get(path):
+        assert path == "/status"
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    with pytest.raises(rt.Blocked):
+        check.refused(get)
+
+
+def test_refused_socket_is_positive_evidence():
+    def get(path):
+        raise error.URLError(ConnectionRefusedError())
+
+    check.refused(get)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "ok",
+        "session",
+        "timing",
+        "clock",
+        "locked",
+        "recording",
+        "foreground",
+        "revision",
+    ],
+)
+def test_live_checks_without_recording_or_gestures(case):
+    cfg = SimpleNamespace(helper="helper", runner="runner", phone_ip="synthetic")
+    events = []
+    app = check.GAME if case != "foreground" else "unexpected"
+    owned = "other" if case == "session" else None
+
+    def get(path):
+        if path == "/status":
+            return dict(value=dict(ready=True), sessionId=owned)
+        if path == "/wda/video":
+            return dict(value=123 if case == "recording" else None)
+        if path == "/wda/locked":
+            return dict(value=case == "locked")
+        if path == "/wda/activeAppInfo":
+            return dict(value=dict(bundleId=app))
+        assert path == "/session/owned/wda/actionTiming"
+        return dict(
+            value=dict(
+                schema_version=1,
+                enabled=case == "timing",
+                build_revision=vs.REVISION if case != "revision" else "other",
+            )
+        )
+
+    def post(path, params):
+        nonlocal app, owned
+        events.append(path)
+        if path == "/session":
+            owned = "owned"
+            return dict(value=dict(sessionId=owned))
+        assert path in [
+            "/session/owned/wda/apps/" + x for x in ("terminate", "launch", "activate")
+        ]
+        if not path.endswith("terminate"):
+            app = params["bundleId"]
+
+    def measure(ip, run, token, guard):
+        assert app == "helper" and len(token) == 64 and run.startswith("v4-check-")
+        return 3 if case == "clock" else 5
+
+    def probe():
+        return check.probe(cfg, lambda: None, get, post, events.append, measure)
+
+    if case == "ok":
+        assert probe()["replies"] == 5
+    else:
+        with pytest.raises(rt.Blocked):
+            probe()
+    if case in ("session", "locked", "recording", "foreground"):
+        assert not events
+    else:
+        assert events[-1] == "/session/owned" and app == check.GAME
+        if case in ("timing", "revision"):
+            assert events == ["/session", "/session/owned"]
