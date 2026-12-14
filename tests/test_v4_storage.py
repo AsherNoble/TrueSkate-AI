@@ -19,7 +19,16 @@ import assemble_timed_pico_corpus as assembler
 
 @pytest.fixture
 def closed(recording, tmp_path, monkeypatch):
-    root, _, _, _, _, _, bundle_id = recording
+    root, _, _, original, _, folder, _ = recording
+    from trueskate_ai.idm.timed_dataset import load_bundle
+    (folder / "take").mkdir()
+    (folder / "frames.npy").rename(folder / "take/frames.npy")
+    manifest = json.loads((folder / "bundle.json").read_bytes())
+    manifest["recordings"][0]["frames"] = "take/frames.npy"
+    (folder / "bundle.json").write_bytes(rt.encode(manifest))
+    bundle_id, _ = load_bundle(folder / "bundle.json")
+    admission = json.loads((original / "admission.json").read_bytes())
+    (original / "admission.json").write_bytes(rt.encode(dict(admission, bundle_digest=bundle_id)))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("TRUESKATE_PARK_PROFILE", "round4")
     monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: b"1")
@@ -142,3 +151,77 @@ def test_independent_inventory_checks_remote_objects_and_local_binding(closed):
     (stage.proof / "sample-restore.json").write_bytes(b'{}')
     with pytest.raises(rt.Blocked, match="receipts differ"):
         inventory(*args)
+
+
+@pytest.fixture
+def verified(closed, monkeypatch):
+    import v4_reclaim as reclaim
+    stage, store = closed
+    monkeypatch.setattr(reclaim, "RELEASE", storage.RELEASE)
+    monkeypatch.setattr(reclaim, "inactive", lambda *a: None)
+    monkeypatch.setattr(reclaim, "durable_auth", lambda *a: None)
+    stage.run_copy()
+    key = rt.sha(stage.control / "storage-plan.json")
+    return stage, store, lambda mode="reclaim", **kw: reclaim.finish(stage, key, mode, **kw)
+
+
+def test_preview_reclaim_and_restart(verified):
+    stage, store, finish = verified
+    saved = dict(store.files)
+    take = stage.capture / "take"
+    native = take / "native.mp4"
+    assert finish("preview")["originals"]["files"] == 2 and native.exists()
+    assert not (stage.proof / "storage-handback.json").exists()
+    gate = finish()
+    assert gate["originals"]["files_absent"] == 2
+    assert not native.exists() and not (take / "admitted-bundle/take/frames.npy").exists()
+    assert (take / "admission.json").is_file() and (take / "admitted-bundle/labels.json").is_file()
+    assert (Path(stage.closed["bundle_root"]) / "take/frames.npy").exists()
+    assert store.files == saved and gate == finish()
+    assert not stage.rig.marker.exists()
+
+
+@pytest.mark.parametrize("reason", ["independent", "changed", "absent", "busy", "linked"])
+def test_reclaim_refuses_unverified_or_active_pixels(verified, monkeypatch, reason):
+    import v4_reclaim as reclaim
+    stage, store, finish = verified
+    take = stage.capture / "take"
+    native = take / "native.mp4"
+    args = {}
+    if reason == "independent":
+        args["independent"] = {"verified": True}
+    if reason == "changed":
+        native.write_bytes(b"modified")
+    if reason == "absent":
+        native.unlink()
+    if reason == "busy":
+        monkeypatch.setattr(reclaim, "inactive", lambda *a: rt.require(False, "busy"))
+    if reason == "linked":
+        (take / "alias").hardlink_to(native)
+    with pytest.raises((rt.Blocked, ValueError)):
+        finish(**args)
+    assert (take / "admitted-bundle/take/frames.npy").exists()
+    assert not (stage.proof / "storage-handback.json").exists() and not stage.rig.marker.exists()
+
+
+@pytest.mark.parametrize("after", [1, 2])
+def test_reconcile_crash_between_unlink_and_queue_receipt(verified, monkeypatch, after):
+    stage, store, finish = verified
+    original = Path.unlink
+    removed = []
+
+    def unlink(path, *args, **kwargs):
+        original(path, *args, **kwargs)
+        if path.name in ("native.mp4", "frames.npy"):
+            removed.append(path)
+            if len(removed) == after:
+                raise InterruptedError("injected interruption after unlink")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", unlink)
+        with pytest.raises(InterruptedError):
+            finish()
+    assert not (stage.proof / "storage-handback.json").exists()
+    gate = finish()
+    assert gate["originals"]["removed_this_attempt"] == 2 - after
+    assert not stage.rig.marker.exists() and gate == finish()
