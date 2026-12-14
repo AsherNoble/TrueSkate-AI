@@ -293,6 +293,7 @@ def test_verified_cycles_survive_delivery_failure_and_interruption(pipeline, cut
     )
     assert counts["round4b", "copy"] == 2 and counts["round4c", "copy"] == 1
     store.guard = lambda: None
+    mirrors = []
     for i, rid in enumerate(ids):
         c = runner.make_cycle(i)
         assert counts[c.name, "capture"] == counts[c.name, "verify"] == 1
@@ -314,6 +315,23 @@ def test_verified_cycles_survive_delivery_failure_and_interruption(pipeline, cut
             timing["seconds"]
         )
         assert len(timing["failed_storage_attempts"]) == int(i == 0)
+        mirrors.append(output)
+    report = v4_receive.campaign_performance(runner.spec, mirrors)
+    assert (
+        report["verified"] == 2
+        and report["before_deadline"]
+        and report["shortfall"] == 0
+    )
+    assert sum(report["phase_seconds"].values()) == pytest.approx(
+        report["seconds"], abs=0.01
+    )
+    assert sum(r["failed_storage_attempts"] for r in report["cycles"]) == 1
+    assert report["closure"]["actual_seconds"] == report["seconds"]
+    with pytest.raises(rt.Blocked):
+        v4_receive.campaign_performance(runner.spec, mirrors[::-1])
+    rt.replace(mirrors[0] / "estimate.json", {"seconds": 1})
+    with pytest.raises(rt.Blocked):
+        v4_receive.campaign_performance(runner.spec, mirrors)
     assert not runner.rig.marker.exists()
     assert len(
         [event for event, *_ in runner.watch.events if event == "blocked"]

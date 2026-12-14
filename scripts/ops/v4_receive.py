@@ -21,7 +21,7 @@ from v4_names import dated_name, position
 from v4_prepare import previous
 from v4_release import campaign, safe_relative
 from v4_runtime import encode, locked, read, regular, require, sha, utc, write
-from v4_timing import timeline
+from v4_timing import campaign_performance, timeline
 
 
 def export(home, key, run, commit, slug):
@@ -505,6 +505,7 @@ def main():
     spec = campaign(args.packet, args.key)
     last = position(args.through) - len(spec["prior"])
     require(0 <= last < len(spec["cycles"]), "unknown endpoint")
+    mirrors = []
     for cycle in spec["cycles"][: last + 1]:
         slug = cycle["tranche"]
         folder = args.evidence / (dated_name(slug) + "-archive")
@@ -513,6 +514,7 @@ def main():
             folder, spec, args.key, slug, archive.Rclone(args.rclone, timeout=480)
         )
         publish(args.pool, spec, record)
+        mirrors.append(folder)
         row = read(folder / "timing.json")
         print(
             json.dumps(
@@ -524,6 +526,24 @@ def main():
                         "trainable",
                         "seconds",
                         "clips_per_hour",
+                    )
+                }
+            )
+        )
+
+    if len(mirrors) == len(spec["cycles"]):
+        report = campaign_performance(spec, mirrors)
+        write(args.evidence / ("v4-run-" + spec["run"] + "-performance.json"), report)
+        print(
+            json.dumps(
+                {
+                    k: report[k]
+                    for k in (
+                        "seconds",
+                        "verified",
+                        "shortfall",
+                        "before_deadline",
+                        "closure",
                     )
                 }
             )

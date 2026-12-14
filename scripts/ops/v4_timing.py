@@ -208,3 +208,124 @@ def timeline(root):
         },
         accuracy=read(root / "accuracy.json"),
     )
+
+
+def campaign_performance(spec, folders):
+    """Score the launch estimate from the pre-launch history at the last storage release.
+
+    Keep a short closure and its true yield together. No subsequent cycle, live
+    progress, calendar gap before launch or simulated sample can enter the estimate.
+    """
+    from build_v4_tranche import TARGET
+    from v4_eta import forecast, score
+    from v4_projection import accuracy, projection
+
+    require(len(folders) == len(spec["cycles"]) > 0, "need every independent handback")
+    initial = read(folders[0] / "started.json")
+    require(
+        initial["run"] == spec["run"] and initial["commit"] == spec["commit"],
+        "different launch",
+    )
+    started, deadline = initial["started"], initial["deadline"]
+    limits = [x["limit"] for x in spec["cycles"]]
+    history = list(map(observation, spec["prior"]))
+    estimate = projection(history, limits, now=started, deadline=deadline)
+    quota = forecast(history, limits, total=TARGET, now=started, deadline=deadline)[
+        "campaign"
+    ]
+    launch = {
+        "run": spec["run"],
+        "started": started,
+        "deadline": deadline,
+        "archive": estimate,
+        "ceiling": quota,
+    }
+    previous = when(started)
+    reserved = {
+        r for failure in spec.get("failures", []) for r in failure["reserved_ids"]
+    }
+    reserved.update(
+        r for row in spec["prior"] for r in row["collector"]["handoff"]["reserved_ids"]
+    )
+    released = []
+    phases = defaultdict(float)
+    for folder, cycle in zip(folders, spec["cycles"], strict=True):
+        item = read(folder / "verified.json")
+        row = observation(item)
+        gate = read(folder / "independent-cloud-verification.json")
+        spent = item["collector"]["handoff"]["reserved_ids"]
+        require(
+            read(folder / "started.json") == initial
+            and row["tranche"] == cycle["tranche"]
+            and row["clips"] <= cycle["limit"]
+            and when(row["started"]) >= previous
+            and not reserved.intersection(spent)
+            and gate["bundle_index_sha256"] == item["storage"]["bundle_index_sha256"],
+            "wrong timing, overlapping IDs or unverified Drive archive",
+        )
+        reserved.update(spent)
+        timings = timeline(folder)
+        require(timings == read(folder / "timing.json"), "timing record changed")
+        early = read(folder / "projection.json")
+        planned = projection(
+            history, [cycle["limit"]], now=row["started"], deadline=deadline
+        )
+        prepared = forecast(
+            history,
+            [cycle["limit"]],
+            total=TARGET,
+            now=row["started"],
+            deadline=deadline,
+        )
+        actual = score(prepared, row)
+        actual.update(
+            closure=accuracy(planned, row), reconstructed=early["reconstructed"]
+        )
+        require(
+            early["estimate"] == planned
+            and read(folder / "estimate.json") == prepared
+            and timings["accuracy"] == actual,
+            "forecast changed after launch",
+        )
+        phases["launch and transitions"] += (
+            when(row["started"]) - previous
+        ).total_seconds()
+        for span in timings["partitions"]:
+            phases[span["phase"]] += span["seconds"]
+        previous = when(row["released"])
+        released.append(
+            {
+                "tranche": row["tranche"],
+                "clips": row["clips"],
+                "recordings": row["recordings"],
+                "trainable": row["trainable"],
+                "reserved": row["reserved"],
+                "recording_intents": sum(a["attempted"] for a in timings["attempts"]),
+                "recordings_started": sum(a["confirmed"] for a in timings["attempts"]),
+                "interrupted_recordings": len(timings["stopped_recordings"]),
+                "interrupted_calibrations": len(timings["stopped_calibrations"]),
+                "blocked": len(timings["blocked"]),
+                "failed_storage_attempts": len(timings["failed_storage_attempts"]),
+                "seconds": row["seconds"],
+                "storage_seconds": row["storage_seconds"],
+                "score": actual,
+            }
+        )
+        history.append(row)
+    seconds = (previous - when(started)).total_seconds()
+    require(abs(sum(phases.values()) - seconds) < 1e-4, "incomplete campaign wall time")
+    clips = sum(x["clips"] for x in released)
+    return {
+        "launch": launch,
+        "cycles": released,
+        "released": previous.isoformat(),
+        "seconds": seconds,
+        "verified": clips,
+        "shortfall": sum(limits) - clips,
+        "trainable": sum(x["trainable"] for x in released),
+        "before_deadline": previous <= when(deadline),
+        "clips_per_hour": round(clips * 3600 / seconds, 2),
+        "phase_seconds": {k: round(v, 3) for k, v in phases.items()},
+        "closure": accuracy(estimate, {"seconds": seconds, "clips": clips}),
+        "quota_difference_seconds": round(seconds - quota["seconds"], 2),
+    }
