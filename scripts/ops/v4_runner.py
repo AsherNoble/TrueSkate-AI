@@ -662,6 +662,38 @@ class Runner:
             self.log("verified", score=scorecard, trainable=row["trainable"])
             self.snapshot("running")
 
+    def read_cycle_start(self):
+        """Recover the original cost clock before checking or rearming a retry."""
+        cycle = self.cycle
+        start = cycle.directory / "start.json"
+        estimate = cycle.directory / "estimate.json"
+        if not os.path.lexists(start):
+            # A new cycle or a guard audit mid-move can have no local start.
+            require(
+                self.opened is None
+                and not any(
+                    os.path.lexists(cycle.directory / name)
+                    for name in (
+                        "dispatch.json", "estimate.json", "projection.json",
+                        "collector-result.json", "verified.json",
+                    )
+                ),
+                "missing cycle start",
+            )
+            return
+        row = read(start)
+        campaign = read(self.folder / "started.json")
+        require(
+            row["key"] == self.key
+            and row["tranche"] == cycle.slug
+            and (self.opened is None or row["utc"] == self.opened)
+            and when(campaign["started"]) <= when(row["utc"]) <= when(utc())
+            and when(row["utc"]) < when(self.deadline)
+            and (not os.path.lexists(estimate) or read(estimate)["as_of"] == row["utc"]),
+            "cycle start changed",
+        )
+        self.opened = row["utc"]
+
     def reconcile(self):
         # A crash just after a later GUI exit can leave its own marker present.
         # Reconcile only that physical exit first. Older release checks require
@@ -693,12 +725,12 @@ class Runner:
                 require(not os.path.lexists(self.rig.marker), "guard release missing")
         while self.index < len(self.spec["cycles"]):
             self.cycle = c = self.make_cycle(self.index)
+            self.read_cycle_start()
             path = c.directory / "verified.json"
             if not os.path.lexists(path):
                 break
             # A stale progress file is never authority to advance.
             prior = read(path)
-            self.opened = read(c.directory / "start.json")["utc"]
             result = read(c.directory / "collector-result.json")
             require(
                 prior["collector"] == result and c.collector_result() == result,
@@ -797,6 +829,8 @@ class Runner:
                 if resume:
                     self.allowed()
                     self.resume_ready()
+                    # Guard recovery can restore a missing start from the audit.
+                    self.read_cycle_start()
                     self.log("resuming")
                 self.report("start")
                 self.active = True
@@ -808,12 +842,7 @@ class Runner:
                 start = c.directory / "start.json"
                 if not os.path.lexists(start):
                     write(start, {"utc": utc(), "tranche": c.slug, "key": self.key})
-                row = read(start)
-                require(
-                    row["key"] == self.key and row["tranche"] == c.slug,
-                    "cycle start changed",
-                )
-                self.opened = row["utc"]
+                self.read_cycle_start()
                 prediction = forecast(
                     self.observed,
                     [c.item["limit"]],

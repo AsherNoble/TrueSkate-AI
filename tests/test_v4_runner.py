@@ -423,6 +423,72 @@ def test_resume_uses_full_receipts_and_never_redispatches(env, point):
         )
 
 
+@pytest.mark.parametrize("ready", [True, False])
+def test_retry_cost_visible_before_rearming_or_dispatch(env, monkeypatch, ready):
+    create, counts, edits, watch = env
+    edits.update(crash="round4b-copy")
+    first = create()
+    with pytest.raises(RuntimeError, match="interruption"):
+        first.run()
+    started = rt.read(first.cycle.directory / "start.json")["utc"]
+    blocked = rt.read(first.folder / "state.json")["utc"]
+    previous = list(watch.events)
+    later = run.when(blocked) + timedelta(seconds=1500)
+    monkeypatch.setattr(run, "utc", lambda: later.isoformat())
+    retry = create()
+    if ready:
+        # Inspect the very first running snapshot before entering the next step.
+        snapshot = retry.snapshot
+
+        def inspect(status):
+            if status == "running":
+                snapshot(status)
+                initial.append(retry.status())
+                raise rt.Blocked("capture initial snapshot")
+            snapshot(status)
+
+        initial = []
+        monkeypatch.setattr(retry, "snapshot", inspect)
+        with pytest.raises(rt.Blocked, match="initial snapshot"):
+            retry.run(resume=True)
+        assert len(initial) == 1
+        state = initial[0]
+    else:
+        def refused():
+            raise rt.Blocked("unresolved Drive failure")
+
+        monkeypatch.setattr(retry, "resume_ready", refused)
+        with pytest.raises(rt.Blocked, match="unresolved Drive failure"):
+            retry.run(resume=True)
+        state = retry.status()
+        assert state["status"] == "blocked" and watch.events == previous
+    assert state["eta"]["elapsed_seconds"] == round(
+        (later - run.when(started)).total_seconds(), 2
+    )
+    assert state["eta"]["interrupted_seconds"] >= 1500
+    assert retry.opened == started and retry.deadline == first.deadline
+    assert counts["round4b-copy"] == 1 and not counts["round4b-verify"]
+
+
+@pytest.mark.parametrize("change", ["key", "tranche", "utc", "missing"])
+def test_bad_start_cannot_rearm_an_existing_cycle(env, change):
+    create, counts, edits, watch = env
+    edits.update(crash="round4b-copy")
+    first = create()
+    with pytest.raises(RuntimeError, match="interruption"):
+        first.run()
+    before = list(watch.events)
+    path = first.cycle.directory / "start.json"
+    if change == "missing":
+        path.unlink()
+    else:
+        stamp = first.deadline if change == "utc" else "foreign"
+        rt.replace(path, {**rt.read(path), change: stamp})
+    with pytest.raises(rt.Blocked, match="cycle start"):
+        create().run(resume=True)
+    assert watch.events == before and not counts["round4b-verify"]
+
+
 def test_one_known_failure_recovers_without_page_or_duplicate_capture(env):
     create, counts, edits, watch = env
     edits.update(fail=1, retry=True)
