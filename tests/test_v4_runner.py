@@ -213,3 +213,20 @@ def test_stop_switch_suppresses_capture_and_estimate(env):
         sim.run()
     assert not counts and watch.events[-1][-1] == "held"
     assert rt.read(sim.folder / "state.json")["eta"]["campaign"] is None
+
+
+def test_replaying_first_release_keeps_second_incident_until_rearmed(env):
+    create, counts, edits, watch = env
+    edits.update(crash="round4c-copy")
+    sim = create()
+    with pytest.raises(RuntimeError, match="interruption"):
+        sim.run()
+    state = sim.folder / "state.json"
+    previous = rt.read(state)
+    assert previous["status"] == "blocked" and previous["completed"] == 1
+    after = create()
+    after.deadline = rt.read(sim.folder / "started.json")["deadline"]
+    after.reconcile()
+    assert rt.read(state) == previous
+    assert watch.events[-1][0] == "blocked" and after.index == 1
+    assert counts["round4b-capture"] == 1 and counts["round4c-capture"] == 1

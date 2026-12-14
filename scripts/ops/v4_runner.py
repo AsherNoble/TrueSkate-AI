@@ -382,7 +382,7 @@ class Runner:
         return process.returncode
 
     def collect(self):
-        from v4_guard_stop import active, ForegroundStop
+        from v4_guard_stop import ForegroundStop, next_ids
         from v4_preflight import reconcile_setup
 
         for attempt in range(3):
@@ -390,18 +390,14 @@ class Runner:
                 return self.collect_once()
             except ForegroundStop as stop:
                 self.allowed()
-                latest = active(self.cycle)
-                previous = [*latest["earlier"], latest["id"]] if latest else []
-                require(
-                    attempt < 2 and len(previous) < 2 and stop.rid not in previous,
-                    "consecutive hardware fault cap",
-                )
+                require(attempt < 2, "consecutive hardware fault cap")
+                debits = next_ids(self.cycle, stop.rid)
                 self.step(
                     "recover",
                     action="preserve verified foreground timeout",
                     recording=stop.rid,
                 )
-                reconcile_setup(self, apply=True, automatic=[*previous, stop.rid])
+                reconcile_setup(self, apply=True, automatic=debits)
                 self.allowed()
         raise Blocked("consecutive hardware fault cap")
 
@@ -498,7 +494,7 @@ class Runner:
         write(c.directory / "verified.json", record)
         return record
 
-    def accept(self, record):
+    def accept(self, record, *, replay=False):
         c = self.cycle
         require(
             record["tranche"] == c.slug and record["started"] == self.opened,
@@ -517,8 +513,9 @@ class Runner:
         self.observed.append(row)
         self.opened = None
         self.index += 1
-        self.log("verified", score=scorecard, trainable=row["trainable"])
-        self.snapshot("running")
+        if not replay:
+            self.log("verified", score=scorecard, trainable=row["trainable"])
+            self.snapshot("running")
 
     def reconcile(self):
         # A crash just after a later GUI exit can leave its own marker present.
@@ -541,7 +538,14 @@ class Runner:
                 and not os.path.lexists(current.directory / "verified.json"),
                 "no collector exit evidence, dispatch stays reserved",
             )
-            current.collector_result()
+            from v4_guard_stop import ForegroundStop
+
+            try:
+                current.collector_result()
+            except ForegroundStop:
+                # The lease was safely released. Verify the full history and
+                # original guard evidence in resume_ready before any restart.
+                require(not os.path.lexists(self.rig.marker), "guard release missing")
         while self.index < len(self.spec["cycles"]):
             self.cycle = c = self.make_cycle(self.index)
             path = c.directory / "verified.json"
@@ -558,18 +562,26 @@ class Runner:
             key = c.storage_plan(result)
             require(c.handback(result, key) == prior["storage"], "changed completion")
             sealed(prior)
-            self.accept(prior)
+            self.accept(prior, replay=True)
 
     def resume_ready(self):
         # Do not re-arm a resolved monitor until a real retry is possible.
+        from v4_guard_stop import active, ForegroundStop, next_ids, resume_preservation
+        from v4_preflight import reconcile_setup
+
         c = self.cycle
         self.rig.idle(c.holds)
+        resume_preservation(self)
         if os.path.lexists(c.directory / "dispatch.json"):
             require(
                 (c.desk / "result.json").is_file(),
                 "no collector exit evidence, dispatch stays reserved",
             )
-            c.collector_result()
+            try:
+                c.collector_result()
+            except ForegroundStop as stop:
+                reconcile_setup(self, apply=True, automatic=next_ids(c, stop.rid))
+                active(c)
         for phase, success in [
             ("copy", "storage-result.json"),
             ("verify", "storage-handback.json"),

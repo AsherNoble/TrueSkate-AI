@@ -238,3 +238,112 @@ def test_automatic_restart_stays_within_permanent_failure_cap(monkeypatch):
     with pytest.raises(rt.Blocked, match="fault cap"):
         Runner.collect(runner)
     assert records == ["r0", "r1"]
+
+
+@pytest.fixture
+def automatic(halted, monkeypatch):
+    runner, c, take = halted
+    runner.spec = c.spec
+    runner.package = c.package
+    runner.key = c.identity["campaign"]
+    runner.index = 0
+    monkeypatch.setattr(c, "candidate", runner.cycle.candidate)
+    runner.cycle = c
+    status = runner.folder / "state.json"
+    put(status, dict(rt.read(status), status="running", incident=None))
+    return runner, c, take
+
+
+@pytest.mark.parametrize(
+    "point",
+    (
+        "exit",
+        "blocked.json",
+        "intent.json",
+        "collector",
+        "cycle",
+        "preserved.json",
+        "start.json",
+        "estimate.json",
+        "projection.json",
+    ),
+)
+def test_crash_inside_automatic_recovery_preserves_one_debit(
+    automatic, monkeypatch, point
+):
+    runner, c, take = automatic
+    first = rt.read(c.directory / "start.json")
+    source = setup.tree(take)
+    original = setup.move_once
+    publish = setup.write
+
+    def cut_move(src, dst):
+        original(src, dst)
+        if dst.name == point:
+            raise KeyboardInterrupt
+
+    def cut_write(p, data):
+        result = publish(p, data)
+        if p.name == point:
+            raise KeyboardInterrupt
+        return result
+
+    if point != "exit":
+        with monkeypatch.context() as m:
+            m.setattr(setup, "write", cut_write)
+            m.setattr(setup, "move_once", cut_move)
+            with pytest.raises(KeyboardInterrupt):
+                setup.reconcile_setup(runner, apply=True, automatic=[RID])
+
+    for _ in range(2):
+        Runner.resume_ready(runner)
+        saved = guard.active(c)
+        assert saved["id"] == RID and saved["earlier"] == []
+        assert setup.tree(Path(saved["audit"]) / "collector/captures" / RID) == source
+        assert rt.read(c.directory / "start.json") == dict(
+            first, guard_intent=saved["intent"]
+        )
+        assert not c.root.exists()
+        assert not (c.directory / "dispatch.json").exists()
+        assert not runner.rig.marker.exists()
+
+
+@pytest.mark.parametrize("problem", ("hold", "incident", "debit", "conflict", "film"))
+def test_partial_automatic_move_stops_on_conflicting_receipts(
+    automatic, monkeypatch, problem
+):
+    runner, c, take = automatic
+    audit = guard.guard_folder(c, 1)
+    move = setup.move_once
+
+    def after_source(src, dst):
+        move(src, dst)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(setup, "move_once", after_source)
+        with pytest.raises(KeyboardInterrupt):
+            setup.reconcile_setup(runner, apply=True, automatic=[RID])
+    if problem == "hold":
+        put(c.rig.stop)
+    elif problem == "incident":
+        p = runner.folder / "state.json"
+        put(p, dict(rt.read(p), status="blocked", incident="stop"))
+    elif problem == "debit":
+        p = audit / "intent.json"
+        put(p, dict(rt.read(p), withheld="recursive-3m155-00002"))
+    elif problem == "conflict":
+        put(c.root / "unexpected")
+    else:
+        put(audit / "collector/captures" / RID / "native.mp4", b"modified")
+    with pytest.raises(rt.Blocked):
+        Runner.resume_ready(runner)
+    assert (audit / "collector").is_dir() and not (audit / "preserved.json").exists()
+
+
+def test_missing_guard_history_does_not_free_a_spent_schedule(automatic):
+    runner, c, _ = automatic
+    setup.reconcile_setup(runner, apply=True, automatic=[RID])
+    guard.guard_folder(c, 1).rename(runner.folder / "detached")
+    with pytest.raises(rt.Blocked, match="debit"):
+        guard.active(c)

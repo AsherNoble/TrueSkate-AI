@@ -61,10 +61,80 @@ def active(cycle):
             physical_deadline=intent["physical_deadline"],
         )
         previous.append(rid)
+    start = read(cycle.directory / "start.json")
+    require(
+        start.get("guard_intent") == (latest["intent"] if latest else None),
+        "missing or unbound foreground debit",
+    )
     link = cycle.spec.get("previous_setup", {})
     if cycle.index == 0 and link.get("guard"):
         require(previous and previous[0] == link["guard"], "guard proof unavailable")
     return latest
+
+
+def next_ids(cycle, rid):
+    latest = active(cycle)
+    previous = [*latest["earlier"], latest["id"]] if latest else []
+    require(
+        len(previous) < 2 and rid not in previous,
+        "consecutive hardware fault cap",
+    )
+    return [*previous, rid]
+
+
+def resume_preservation(runner):
+    """Complete an interrupted move before a new reservation or monitor activation.
+
+    Only a running campaign with its original receipts can reach automatic
+    reconciliation. This path cannot turn a blocked incident into another take.
+    """
+    from v4_preflight import names, reconcile_setup
+
+    c = runner.cycle
+    for n in (2, 1):
+        audit = guard_folder(c, n)
+        if not os.path.lexists(audit):
+            continue
+        if (audit / "preserved.json").is_file() and all(
+            (c.directory / name).is_file()
+            for name in ("start.json", "estimate.json", "projection.json")
+        ):
+            return
+        require(
+            audit.resolve(strict=True) == audit
+            and names(audit)
+            <= {
+                "started.json",
+                "blocked.json",
+                "intent.json",
+                "collector",
+                "cycle",
+                "preserved.json",
+            },
+            "unrecognized interrupted guard audit",
+        )
+        if os.path.lexists(audit / "intent.json"):
+            intent = read(audit / "intent.json")
+            require(
+                intent["key"] == intent["replacement"] == runner.key
+                and intent["recorded"] is True,
+                "not an automatic guard preservation",
+            )
+            ids = [*intent["earlier"], intent["withheld"]]
+        else:
+            require(
+                not names(audit) - {"started.json", "blocked.json"},
+                "guard move without intent",
+            )
+            stop = read(c.desk / "result.json")["physical_stop"]
+            ids = [
+                row["id"] for row in read(c.root / "manifest.json")["recordings"][:n]
+            ]
+            require(ids[-1] == stop["recording"], "wrong interrupted stop")
+        require(len(ids) == n, "wrong number of prior guard failures")
+        reconcile_setup(runner, apply=True, automatic=ids)
+        active(c)
+        return
 
 
 def timeout(take):

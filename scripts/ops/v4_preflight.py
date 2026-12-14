@@ -332,6 +332,8 @@ def reconcile_setup(runner, *, apply, automatic=None):
         "prior capture path is not canonical",
     )
     quiet(c.root)
+    if root != c.root:
+        quiet(root)
     desk = root / "controller"
     event = read(seq / "dispatch.json")
     token = event["token"]
@@ -440,7 +442,10 @@ def reconcile_setup(runner, *, apply, automatic=None):
             dict(intent=intent, physical_attempts=int(bool(spent))),
         )
         c.directory.mkdir(mode=0o700, exist_ok=True)
-        write(c.directory / "start.json", dict(opened, key=runner.key))
+        restored = dict(opened, key=runner.key)
+        if recorded:
+            restored["guard_intent"] = intent
+        write(c.directory / "start.json", restored)
         write(c.directory / "estimate.json", read(audit / "cycle/estimate.json"))
         if automatic is not None:
             write(
