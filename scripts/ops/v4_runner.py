@@ -337,8 +337,9 @@ class Runner:
         progress = None
         changed = time.monotonic()
         error = None
-        with log.open("xb") as out:
-            process = subprocess.Popen(
+        with (
+            log.open("xb") as out,
+            subprocess.Popen(
                 command,
                 cwd=self.package,
                 env=env,
@@ -346,36 +347,45 @@ class Runner:
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 close_fds=True,
-            )
-            self.log("started-worker", action=action, pid=process.pid)
-            while process.poll() is None:
-                if error is None:
+            ) as process,
+        ):
+            try:
+                self.log("started-worker", action=action, pid=process.pid)
+                while process.poll() is None:
+                    self.allowed()
+                    if supervise:
+                        supervise()
+                    phase, stage, newest, limit = latest(self.cycle, action)
+                    if progress != (stage, newest):
+                        if not progress or progress[0] != stage:
+                            self.phase = phase
+                            self.log("worker-progress", action=action, stage=stage)
+                        changed = time.monotonic()
+                        progress = (stage, newest)
+                    require(
+                        time.monotonic() - changed < limit,
+                        "worker stalled in " + stage,
+                    )
+                    self.tick()
                     try:
-                        self.allowed()
-                        if supervise:
-                            supervise()
-                        phase, stage, newest, limit = latest(self.cycle, action)
-                        if progress != (stage, newest):
-                            if not progress or progress[0] != stage:
-                                self.phase = phase
-                                self.log("worker-progress", action=action, stage=stage)
-                            changed = time.monotonic()
-                            progress = (stage, newest)
-                        require(
-                            time.monotonic() - changed < limit,
-                            "worker stalled in " + stage,
-                        )
-                        self.tick()
-                    except Exception as exc:
-                        # Withhold further physical permits. The device always
-                        # retains its own restore path and must be allowed to join.
-                        error = exc
-                        self.fault(exc)
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        continue
+            except Exception as exc:
+                # Stop all permits immediately. The subprocess context waits
+                # for the worker's own restore path, even if fault reporting
+                # fails or the first supervisor log could not be written.
+                error = exc
                 try:
-                    process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    continue
-        self.log("joined-worker", action=action, returncode=process.returncode)
+                    self.fault(exc)
+                except Exception as report_error:
+                    exc.add_note("fault report failed: " + type(report_error).__name__)
+        try:
+            self.log("joined-worker", action=action, returncode=process.returncode)
+        except Exception as log_error:
+            if error is None:
+                raise
+            error.add_note("worker exit log failed: " + type(log_error).__name__)
         if error:
             raise error
         return process.returncode

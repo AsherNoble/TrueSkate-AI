@@ -230,3 +230,67 @@ def test_replaying_first_release_keeps_second_incident_until_rearmed(env):
     assert rt.read(state) == previous
     assert watch.events[-1][0] == "blocked" and after.index == 1
     assert counts["round4b-capture"] == 1 and counts["round4c-capture"] == 1
+
+
+@pytest.mark.parametrize(
+    "point", ["start-log", "progress-log", "supervisor", "heartbeat", "normal"]
+)
+def test_join_survives_secondary_monitor_or_log_failure(
+    env, tmp_path, monkeypatch, point
+):
+    create, *_ = env
+    runner = create()
+    runner.deadline = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
+    receipt = tmp_path / "worker-finished"
+    permits, incidents, joined = [], [], []
+
+    def allow():
+        permits.append(1)
+        if point == "supervisor" and len(permits) == 2:
+            raise rt.Blocked("lost permission")
+
+    def fault(exc):
+        incidents.append(str(exc))
+        raise ConnectionError("monitor unavailable")
+
+    def log(event, **data):
+        if (event == "started-worker" and point == "start-log") or (
+            event == "worker-progress" and point == "progress-log"
+        ):
+            raise OSError("log unavailable")
+        if event == "joined-worker":
+            joined.append((receipt.read_text(), data["returncode"]))
+            if point == "start-log":
+                raise OSError("exit log also unavailable")
+
+    def tick():
+        if point == "heartbeat":
+            raise rt.Blocked("heartbeat failed")
+
+    monkeypatch.setattr(runner, "fault", fault)
+    monkeypatch.setattr(runner, "log", log)
+    monkeypatch.setattr(runner, "tick", tick)
+    command = [
+        sys.executable,
+        "-I",
+        "-c",
+        "from pathlib import Path; import sys,time; time.sleep(.14); Path(sys.argv[1]).write_text('finished')",
+        str(receipt),
+    ]
+
+    def execute():
+        # Use the real supervisor and an isolated child with no device access.
+        return run.Runner.child(
+            runner, command, "capture", tmp_path / "worker.log", supervise=allow
+        )
+
+    if point == "normal":
+        assert execute() == 0
+        assert not incidents
+    else:
+        with pytest.raises((rt.Blocked, OSError)) as exc:
+            execute()
+        assert incidents == [str(exc.value)]
+        assert len(permits) == (1 if point == "start-log" else 2)
+        assert "fault report failed: ConnectionError" in exc.value.__notes__
+    assert joined == [("finished", 0)]
