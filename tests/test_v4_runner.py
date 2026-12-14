@@ -1,0 +1,215 @@
+"""Run the real campaign sequencer through synthetic outages and restarts."""
+
+from collections import Counter
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
+import v4_runner as run
+import v4_runtime as rt
+from test_v4_runtime import rig as rig
+from test_v4_handback import batch as batch
+
+
+class FakeWatch:
+    def __init__(self, spec):
+        self.spec = spec
+        self.events = []
+        self.state = {"closed": True}
+
+    def report(self, event, phase, cycle, code=""):
+        self.events.append((event, phase, cycle, code))
+        self.state = dict(run=self.spec["run"], closed=event == "finish", phase=phase)
+
+    def call(self):
+        return self.state
+
+
+@pytest.fixture
+def env(rig, batch, monkeypatch):
+    now = datetime.now(timezone.utc)
+    pkg = rig.releases / "test"
+    pkg.mkdir(parents=True)
+    result, gate, *_ = batch
+    prior = dict(
+        tranche="round4a-20261214",
+        collector=result,
+        started=(now - timedelta(hours=2)).isoformat(),
+        storage=dict(
+            gate,
+            tranche="round4a-20261214",
+            released_at=(now - timedelta(hours=1)).isoformat(),
+        ),
+    )
+    spec = dict(
+        prior=[prior],
+        cycles=[dict(tranche="round4" + k + "-20261214", limit=73) for k in "bc"],
+        run="a" * 32,
+        hours=2,
+        commit="c" * 40,
+        prepared=now.isoformat(),
+        launch_before=(now + timedelta(minutes=15)).isoformat(),
+    )
+    key = rt.write(pkg / "campaign.json", spec)
+    watch = FakeWatch(spec)
+    counts = Counter()
+    edits = {}
+
+    def hit(op):
+        counts[op] += 1
+        if edits.get("crash") == op:
+            edits.pop("crash")
+            raise RuntimeError("simulated interruption " + op)
+
+    class FakeCycle(run.Cycle):
+        def stage(self, records):
+            self.own(self.root)
+            self.desk.mkdir(exist_ok=True)
+            assert len(records) == 1 + self.index
+            return dict(plans={"one": 1}, target=73)
+
+        def gui_command(self):
+            return ["dummy"]
+
+        def collector_result(self):
+            got = rt.read(self.desk / "result.json")
+            self.release_collector(got["token"])
+            rt.write(self.directory / "collector-result.json", got)
+            hit(self.name + "-closure")
+            return got
+
+        def storage_plan(self, received):
+            self.own(self.proof)
+            self.own(self.control)
+            return rt.write(self.control / "storage-plan.json", received)
+
+        def storage_command(self, key, phase):
+            return ["dummy"], {}
+
+        def handback(self, received, key):
+            x = rt.read(self.proof / "storage-handback.json")
+            hit(self.name + "-handback")
+            return x
+
+    class Sim(run.Runner):
+        def child(self, cmd, action, log, *, env=None, supervise=None):
+            c = self.cycle
+            if action == "capture":
+                supervise()
+                token = rt.read(c.desk / "booking.json")["token"]
+                rt.write(c.desk / "result.json", dict(result, token=token))
+            elif action == "copy":
+                if edits.get("fail"):
+                    edits["fail"] -= 1
+                    hit(c.name + "-copy-failed")
+                    return 1
+                rt.write(c.proof / "storage-result.json", {"copy_only": True})
+            else:
+                rt.write(
+                    c.proof / "storage-handback.json",
+                    dict(gate, tranche=c.slug, released_at=rt.utc()),
+                )
+            hit(c.name + "-" + action)
+            return 0
+
+    monkeypatch.setattr(run, "Cycle", FakeCycle)
+    monkeypatch.setattr(run, "sealed", lambda _: True)
+    monkeypatch.setattr(run.time, "sleep", lambda _: None)
+    monkeypatch.setattr(run, "retryable", lambda c, since: edits.get("retry", False))
+    return lambda: Sim(rig, pkg, key, spec, watch), counts, edits, watch
+
+
+def test_two_cycles_and_finite_completion(env):
+    create, counts, _, watch = env
+    sim = create()
+    summary = sim.run()
+    assert (
+        summary["completed"] == 2
+        and summary["verified"] == 146
+        and summary["trainable"] == 144
+    )
+    assert rt.read(sim.folder / "state.json")["eta"]["verified"] == 219
+    assert watch.events[-1][:2] == ("finish", "done")
+    assert all(k == 1 for k in counts.values())
+    for resume in (True, False):
+        with pytest.raises(rt.Blocked):
+            create().run(resume)
+
+
+@pytest.mark.parametrize(
+    "point",
+    ["round4b-" + k for k in ("capture", "closure", "copy", "verify", "handback")]
+    + ["round4c-" + k for k in ("capture", "copy", "verify")],
+)
+def test_resume_uses_full_receipts_and_never_redispatches(env, point):
+    create, counts, edits, watch = env
+    edits.update(crash=point)
+    sim = create()
+    with pytest.raises(RuntimeError, match="interruption"):
+        sim.run()
+    assert rt.read(sim.folder / "state.json")["status"] == "blocked"
+    assert watch.events[-1][0] == "blocked"
+    assert create().run(resume=True)["verified"] == 146
+    for tag in ("round4b", "round4c"):
+        assert (
+            counts[tag + "-capture"]
+            == counts[tag + "-copy"]
+            == counts[tag + "-verify"]
+            == 1
+        )
+
+
+def test_one_known_failure_recovers_without_page_or_duplicate_capture(env):
+    create, counts, edits, watch = env
+    edits.update(fail=1, retry=True)
+    assert create().run()["completed"] == 2
+    assert (
+        counts["round4b-copy-failed"]
+        == counts["round4b-copy"]
+        == counts["round4b-capture"]
+        == 1
+    )
+    assert "recover" in {phase for event, phase, _, _ in watch.events}
+    assert "blocked" not in {event for event, *_ in watch.events}
+
+
+@pytest.mark.parametrize("may_retry,attempts", [(False, 1), (True, 3)])
+def test_unknown_or_exhausted_error_stops_before_next_cycle(env, may_retry, attempts):
+    create, counts, edits, watch = env
+    edits.update(fail=9, retry=may_retry)
+    with pytest.raises(rt.Blocked):
+        create().run()
+    assert counts["round4b-copy-failed"] == attempts
+    assert counts["round4c-capture"] == 0
+    assert [event for event, *_ in watch.events].count("blocked") == 1
+    with pytest.raises(rt.Blocked):
+        create().run(resume=True)
+    assert counts["round4b-copy-failed"] == attempts
+    assert [event for event, *_ in watch.events].count("blocked") == 1
+
+
+def test_state_file_alone_never_authorizes_completion(env):
+    create, counts, edits, watch = env
+    edits.update(crash="round4b-copy")
+    sim = create()
+    with pytest.raises(RuntimeError):
+        sim.run()
+    rt.replace(sim.folder / "state.json", dict(status="finished", completed=2))
+    (sim.cycle.desk / "result.json").unlink()
+    with pytest.raises(rt.Blocked, match="no collector exit"):
+        create().run(resume=True)
+    assert counts["round4b-capture"] == 1
+    assert counts["round4c-capture"] == 0
+
+
+def test_stop_switch_suppresses_capture_and_estimate(env):
+    create, counts, edits, watch = env
+    sim = create()
+    sim.rig.stop.touch()
+    with pytest.raises(rt.Blocked):
+        sim.run()
+    assert not counts and watch.events[-1][-1] == "held"
+    assert rt.read(sim.folder / "state.json")["eta"]["campaign"] is None

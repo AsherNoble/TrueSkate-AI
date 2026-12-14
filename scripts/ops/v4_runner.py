@@ -1,0 +1,667 @@
+"""One detached V4 campaign. Only explicit run or resume may begin work."""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import traceback
+
+RELEASE = Path(__file__).resolve().parents[2]
+if __name__ == "__main__" and sys.flags.isolated:
+    os.environ["TRUESKATE_PARK_PROFILE"] = "round4"
+    sys.path[:0] = [str(RELEASE / "scripts/ops"), str(RELEASE / "src")]
+    sys.path.extend(
+        str(Path.home() / p)
+        for p in (
+            "trueskate-evidence/M1-RECURSIVE-PILOT-20261129/inbound-load-and-pilot-01/deps",
+            "trueskate-evidence/M1-SELECTORS-20261129/deps",
+            "trueskate-ai-releases/pico-episodes-5f7d9feb/vendor",
+        )
+    )
+
+from build_v4_tranche import TARGET
+from v4_cycle import Cycle, sealed
+from v4_eta import forecast, observation, score, when
+from v4_heartbeat import Watch
+from v4_names import dated_name
+from v4_release import campaign
+from v4_runtime import (
+    Blocked,
+    Rig,
+    append,
+    locked,
+    read,
+    regular,
+    released,
+    replace,
+    require,
+    sha,
+    utc,
+    write,
+)
+
+BEAT = 40
+MAX_TRIES = 3
+
+
+def report_failure(phase, detail):
+    if any(
+        key in detail
+        for key in (
+            "held by",
+            "hold on",
+            "operator hold",
+            "operator pause",
+            "booking or changed",
+        )
+    ):
+        return "held"
+    if any(
+        key in detail
+        for key in ("disk", "scratch above", "No space", "insufficient room")
+    ):
+        return "disk"
+    if "stock firmware" in detail or "physical exit" in detail:
+        return "restore"
+    if "fault cap" in detail or "safety check" in detail:
+        return "stop"
+    if "stalled" in detail:
+        return "stalled"
+    if (
+        "time limit" in detail
+        or "time too short" in detail
+        or "attempt limit" in detail
+    ):
+        return "limit"
+    if "monitor" in detail:
+        return "monitor"
+    if "scene" in detail or "heal" in detail or "menu" in detail:
+        return "scene"
+    return {
+        "prepare": "input",
+        "copy": "drive",
+        "verify": "drive",
+        "reclaim": "cleanup",
+        "recover": "interrupted",
+    }.get(phase, "capture")
+
+
+def latest(cycle, action):
+    """Progress signals are from the actual worker, never its own watchdog."""
+    if action == "capture":
+        path = cycle.desk / "status.json"
+        data = read(path) if path.is_file() else {}
+        stage = data.get("stage", "launch")
+        phase = {"settle": "settle", "verify-stop": "settle", "close": "pack"}.get(
+            stage, "capture"
+        )
+        txn = cycle.root / "batch-01/restore-transaction"
+        files = [
+            path,
+            txn / "events.jsonl",
+            cycle.capture / "campaign.json",
+            cycle.root / "batch-01/wrapper.log",
+            cycle.root / "batch-01/settlement/events.jsonl",
+        ]
+        for pattern in (
+            "*/events.jsonl",
+            "*/capture.json",
+            "*/admission.json",
+            "*/clock-evidence.json",
+        ):
+            files.extend(cycle.capture.glob(pattern))
+        files.extend(txn.glob("tunnel-batch-*/capture-ahead/supervisor.json"))
+        files.extend(cycle.root.glob("closed-*/pieces/*/bundle.json"))
+        stall = 180 if stage == "launch" else 1200
+    else:
+        path = cycle.proof / "storage-status.json"
+        data = read(path) if path.is_file() else {}
+        stage = data.get("phase", "launch")
+        phase = action
+        if stage == "sample-and-bundle" and action == "copy":
+            phase = "verify"
+        if stage in ("inventory", "reclaimed", "preview") and action == "verify":
+            phase = "reclaim"
+        files = [
+            path,
+            cycle.proof / "sample-restore.json",
+            cycle.proof / "queue/training-bundle-receipt.json",
+        ]
+        files.extend((cycle.proof / "queue/receipts").glob("*.json"))
+        # Deep sample restore has an independent 1800 second wall-time limit.
+        stall = 1900 if stage == "sample-and-bundle" else 1200
+    newest = max((f.stat().st_mtime_ns for f in files if f.is_file()), default=0)
+    return phase, stage, newest, stall
+
+
+def retryable(cycle, since):
+    status = cycle.proof / "storage-status.json"
+    if not status.is_file():
+        return False
+    row = read(status)
+    if not (
+        row.get("phase") == "failed"
+        and row.get("retryable") is True
+        and when(row["utc"]) >= when(since)
+    ):
+        return False
+    location = cycle.proof / row["lease"]
+    require(
+        location.parent == cycle.proof and location.resolve(strict=True) == location,
+        "bad Drive attempt",
+    )
+    token = read(location / "rig-lease.json")["v4_token"]
+    released(cycle.rig, location, "codex drive-" + cycle.slug, token)
+    return True
+
+
+class Runner:
+    def __init__(self, rig, package, key, spec, watch):
+        self.rig, self.package, self.key, self.spec, self.watch = (
+            rig,
+            package,
+            key,
+            spec,
+            watch,
+        )
+        self.folder = rig.evidence / ("V4-RUN-" + spec["run"])
+        self.records = list(spec["prior"])
+        self.observed = list(map(observation, self.records))
+        self.index = 0
+        self.phase = "prepare"
+        self.cycle = self.make_cycle(0)
+        self.opened = None
+        self.deadline = None
+        self.last_beat = 0
+        self.last_ok = 0
+        self.incident = None
+        self.active = False
+
+    def make_cycle(self, index):
+        name = dated_name(self.spec["cycles"][index]["tranche"])
+        return Cycle(self.rig, self.package, self.spec, index, self.folder / name)
+
+    def log(self, event, **fields):
+        row = dict(
+            utc=utc(), event=event, phase=self.phase, tranche=self.cycle.slug, **fields
+        )
+        append(self.folder / "events.jsonl", row)
+        print(json.dumps(row), flush=True)
+
+    def eta(self):
+        return forecast(
+            self.observed,
+            [c["limit"] for c in self.spec["cycles"][self.index :]],
+            total=TARGET,
+            now=utc(),
+            opened=self.opened,
+            deadline=self.deadline,
+            blocked=self.incident,
+        )
+
+    def snapshot(self, status):
+        replace(
+            self.folder / "state.json",
+            dict(
+                run=self.spec["run"],
+                pid=os.getpid(),
+                phase=self.phase,
+                tranche=self.cycle.slug,
+                status=status,
+                utc=utc(),
+                completed=self.index,
+                incident=self.incident,
+                eta=self.eta(),
+                observed=self.observed[-self.index :] if self.index else [],
+            ),
+        )
+
+    def report(self, event, code=""):
+        """Recover a lost finish acknowledgment without opening another incident."""
+        for attempt in range(3):
+            try:
+                if event == "finish":
+                    state = self.watch.call()
+                    if (
+                        state["closed"]
+                        and state.get("run") == self.spec["run"]
+                        and state.get("phase") == "done"
+                    ):
+                        replace(self.folder / "heartbeat-ack.json", state)
+                        return
+                self.watch.report(event, self.phase, self.cycle.name, code)
+                self.last_beat = self.last_ok = time.monotonic()
+                return
+            except Exception as error:
+                self.log("monitor-failure", kind=type(error).__name__, operation=event)
+                if attempt < 2:
+                    time.sleep(2**attempt)
+        raise Blocked("monitor could not confirm " + event)
+
+    def tick(self, force=False):
+        if self.incident:
+            return
+        now = time.monotonic()
+        if not force and now - self.last_beat < BEAT:
+            return
+        self.last_beat = now
+        try:
+            self.watch.report("beat", self.phase, self.cycle.name)
+            self.last_ok = time.monotonic()
+        except Exception as error:
+            self.log("beat-failed", kind=type(error).__name__)
+            if now - self.last_ok > 150:
+                raise Blocked("monitor unreachable for over 150 seconds") from None
+        self.snapshot("running")
+
+    def step(self, phase, **detail):
+        self.phase = phase
+        self.log("phase", **detail)
+        self.tick(force=True)
+
+    def fault(self, error):
+        if self.incident:
+            return
+        self.incident = report_failure(self.phase, str(error))
+        # A local I/O failure must not prevent the remote watchdog from expiring.
+        try:
+            self.log(
+                "blocked",
+                code=self.incident,
+                kind=type(error).__name__,
+                reason=str(error)[:300],
+            )
+            self.snapshot("blocked")
+        finally:
+            if self.active and self.phase != "done":
+                self.report("blocked", self.incident)
+
+    def allowed(self):
+        require(not self.incident, "controller stopped")
+        require(
+            time.time() < when(self.deadline).timestamp(), "campaign time limit reached"
+        )
+        self.rig.holds(self.cycle.holds)
+        require(
+            sha(regular(self.package / "campaign.json")) == self.key, "campaign changed"
+        )
+
+    def child(self, command, action, log, *, env=None, supervise=None):
+        self.allowed()
+        if supervise:
+            supervise()
+        progress = None
+        changed = time.monotonic()
+        error = None
+        with log.open("xb") as out:
+            process = subprocess.Popen(
+                command,
+                cwd=self.package,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                close_fds=True,
+            )
+            self.log("started-worker", action=action, pid=process.pid)
+            while process.poll() is None:
+                if error is None:
+                    try:
+                        self.allowed()
+                        if supervise:
+                            supervise()
+                        phase, stage, newest, limit = latest(self.cycle, action)
+                        if progress != (stage, newest):
+                            if not progress or progress[0] != stage:
+                                self.phase = phase
+                                self.log("worker-progress", action=action, stage=stage)
+                            changed = time.monotonic()
+                            progress = (stage, newest)
+                        require(
+                            time.monotonic() - changed < limit,
+                            "worker stalled in " + stage,
+                        )
+                        self.tick()
+                    except Exception as exc:
+                        # Withhold further physical permits. The device always
+                        # retains its own restore path and must be allowed to join.
+                        error = exc
+                        self.fault(exc)
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    continue
+        self.log("joined-worker", action=action, returncode=process.returncode)
+        if error:
+            raise error
+        return process.returncode
+
+    def collect(self):
+        c = self.cycle
+        if not os.path.lexists(c.directory / "dispatch.json"):
+            self.step("prepare")
+            base = c.stage(self.records)
+            self.allowed()
+            self.step("capture", target=base["target"], plans=len(base["plans"]))
+            lease, pin = c.acquire(base, when(self.deadline).timestamp())
+            code = self.child(
+                c.gui_command(),
+                "capture",
+                c.directory / "gui.log",
+                supervise=lambda: c.supervise(lease, pin),
+            )
+            write(c.directory / "gui-exit.json", dict(utc=utc(), returncode=code))
+        else:
+            self.step("recover", action="reconcile collector")
+            require(
+                (c.desk / "result.json").is_file(),
+                "no collector exit evidence, dispatch stays reserved",
+            )
+        result = c.collector_result()
+        if os.path.lexists(c.directory / "gui-exit.json"):
+            require(
+                read(c.directory / "gui-exit.json")["returncode"] == 0,
+                "GUI process failed",
+            )
+        self.log("collector-released", clips=result["handoff"]["progress"]["clips"])
+        return result
+
+    def storage(self, phase, key):
+        c = self.cycle
+        success = c.proof / (
+            "storage-result.json" if phase == "copy" else "storage-handback.json"
+        )
+        action, env = c.storage_command(key, phase)
+        if os.path.lexists(success):
+            # Even on replay v4_reclaim revalidates the copy, sample and releases.
+            self.log("existing-receipt", action=phase, digest=sha(regular(success)))
+            return
+        for num in range(1, MAX_TRIES + 1):
+            stem = c.directory / (phase + "-" + str(num))
+            intent = stem.with_suffix(".json")
+            outcome = stem.with_suffix(".exit")
+            if os.path.lexists(intent):
+                require(read(intent)["key"] == key, "storage attempt changed")
+                if os.path.lexists(outcome):
+                    row = read(outcome)
+                    require(
+                        row["returncode"] and row["retryable"] is True,
+                        "unresolved Drive failure",
+                    )
+                    continue
+                # A restarted controller may only re-enter a stopped, released
+                # archive. Reuse the same queue, indices and eviction intents.
+                self.rig.idle(c.holds)
+                with locked(c.control / ".storage.lock"):
+                    self.log("reconcile-interrupted", action=phase, attempt=num)
+                continue
+            self.allowed()
+            self.rig.idle(c.holds)
+            if num > 1:
+                self.step("recover", action=phase, attempt=num)
+                for _ in range((num - 1) * 5):
+                    time.sleep(3)
+                    self.allowed()
+                    self.tick()
+            self.step(phase, attempt=num)
+            since = utc()
+            write(intent, dict(key=key, attempt=num, started=since))
+            code = self.child(action, phase, stem.with_suffix(".log"), env=env)
+            again = bool(code) and retryable(c, since)
+            write(outcome, dict(returncode=code, ended=utc(), retryable=again))
+            if not code:
+                regular(success)
+                return
+            require(again, "Drive verification or proof failed")
+        raise Blocked("Drive attempt limit reached")
+
+    def one(self):
+        c = self.cycle
+        result = self.collect()
+        self.allowed()
+        key = c.storage_plan(result)
+        self.storage("copy", key)
+        self.storage("verify", key)
+        gate = c.handback(result, key)
+        record = dict(
+            tranche=c.slug, collector=result, storage=gate, started=self.opened
+        )
+        write(c.directory / "verified.json", record)
+        return record
+
+    def accept(self, record):
+        c = self.cycle
+        require(
+            record["tranche"] == c.slug and record["started"] == self.opened,
+            "unexpected cycle result",
+        )
+        row = observation(record)
+        prediction = read(c.directory / "estimate.json")
+        scorecard = score(prediction, row)
+        write(c.directory / "accuracy.json", scorecard)
+        self.records.append(record)
+        self.observed.append(row)
+        self.opened = None
+        self.index += 1
+        self.log("verified", score=scorecard, trainable=row["trainable"])
+        self.snapshot("running")
+
+    def reconcile(self):
+        # A crash just after a later GUI exit can leave its own marker present.
+        # Reconcile only that physical exit first. Older release checks require
+        # an idle board and cannot stand in for that evidence.
+        if os.path.lexists(self.rig.marker):
+            owned = []
+            for i in range(len(self.spec["cycles"])):
+                cycle = self.make_cycle(i)
+                owner = cycle.desk / "owner"
+                if owner.is_file() and regular(owner).samefile(
+                    regular(self.rig.marker)
+                ):
+                    owned.append(cycle)
+            require(len(owned) == 1, "unreconciled worker or another booking")
+            current = owned[0]
+            require(
+                (current.directory / "dispatch.json").is_file()
+                and (current.desk / "result.json").is_file()
+                and not os.path.lexists(current.directory / "verified.json"),
+                "no collector exit evidence, dispatch stays reserved",
+            )
+            current.collector_result()
+        while self.index < len(self.spec["cycles"]):
+            self.cycle = c = self.make_cycle(self.index)
+            path = c.directory / "verified.json"
+            if not os.path.lexists(path):
+                break
+            # A stale progress file is never authority to advance.
+            prior = read(path)
+            self.opened = read(c.directory / "start.json")["utc"]
+            result = read(c.directory / "collector-result.json")
+            require(
+                prior["collector"] == result and c.collector_result() == result,
+                "changed completed collector",
+            )
+            key = c.storage_plan(result)
+            require(c.handback(result, key) == prior["storage"], "changed completion")
+            sealed(prior)
+            self.accept(prior)
+
+    def resume_ready(self):
+        # Do not re-arm a resolved monitor until a real retry is possible.
+        c = self.cycle
+        self.rig.idle(c.holds)
+        if os.path.lexists(c.directory / "dispatch.json"):
+            require(
+                (c.desk / "result.json").is_file(),
+                "no collector exit evidence, dispatch stays reserved",
+            )
+            c.collector_result()
+        for phase, success in [
+            ("copy", "storage-result.json"),
+            ("verify", "storage-handback.json"),
+        ]:
+            if os.path.lexists(c.proof / success):
+                continue
+            for n in range(1, MAX_TRIES + 1):
+                path = c.directory / (phase + "-" + str(n))
+                if not os.path.lexists(path.with_suffix(".json")):
+                    break
+                if os.path.lexists(path.with_suffix(".exit")):
+                    row = read(path.with_suffix(".exit"))
+                    require(
+                        row["returncode"] and row["retryable"] is True,
+                        "unresolved Drive failure",
+                    )
+            else:
+                raise Blocked("Drive attempt limit reached")
+
+    def run(self, resume=False):
+        require(
+            not os.path.lexists(self.folder / "finished.json"),
+            "finished campaign cannot restart",
+        )
+        if resume:
+            start = read(self.folder / "started.json")
+            require(
+                start["key"] == self.key and start["run"] == self.spec["run"],
+                "different resume packet",
+            )
+            self.deadline = start["deadline"]
+            self.phase = "recover"
+            self.log("resuming")
+            self.reconcile()
+        else:
+            now = datetime.now(timezone.utc)
+            require(
+                when(self.spec["prepared"]) <= now < when(self.spec["launch_before"]),
+                "launch window expired",
+            )
+            self.folder.mkdir(mode=0o700)
+            self.deadline = (now + timedelta(hours=self.spec["hours"])).isoformat()
+            write(
+                self.folder / "started.json",
+                dict(
+                    key=self.key,
+                    run=self.spec["run"],
+                    started=now.isoformat(),
+                    deadline=self.deadline,
+                    commit=self.spec["commit"],
+                ),
+            )
+        try:
+            if self.index < len(self.spec["cycles"]):
+                if resume:
+                    self.allowed()
+                    self.resume_ready()
+                self.report("start")
+                self.active = True
+                self.snapshot("running")
+            while self.index < len(self.spec["cycles"]):
+                self.cycle = c = self.make_cycle(self.index)
+                self.allowed()
+                c.directory.mkdir(mode=0o700, exist_ok=True)
+                start = c.directory / "start.json"
+                if not os.path.lexists(start):
+                    write(start, dict(utc=utc(), tranche=c.slug, key=self.key))
+                row = read(start)
+                require(
+                    row["key"] == self.key and row["tranche"] == c.slug,
+                    "cycle start changed",
+                )
+                self.opened = row["utc"]
+                prediction = forecast(
+                    self.observed,
+                    [c.item["limit"]],
+                    total=TARGET,
+                    now=self.opened,
+                    deadline=self.deadline,
+                )
+                write(c.directory / "estimate.json", prediction)
+                self.accept(self.one())
+            self.phase = "done"
+            self.report("finish")
+            self.active = False
+            final = dict(
+                run=self.spec["run"],
+                key=self.key,
+                completed=self.index,
+                verified=sum(r["clips"] for r in self.observed[-self.index :]),
+                trainable=sum(r["trainable"] for r in self.observed[-self.index :]),
+                utc=utc(),
+            )
+            write(self.folder / "finished.json", final)
+            self.log("finished", verified=final["verified"])
+            self.snapshot("finished")
+            return final
+        except BaseException as exc:
+            self.fault(exc)
+            raise
+
+    def check(self):
+        for i in range(len(self.spec["cycles"])):
+            cycle = self.make_cycle(i)
+            cycle.free_paths(fresh=True)
+            self.rig.idle(cycle.holds)
+        require(not os.path.lexists(self.folder), "already launched")
+        manifest, _, pins, reserved = self.cycle.preflight(self.records)
+        require(self.watch.call()["closed"], "monitor already in use")
+        require(
+            len(reserved) == self.spec["reserved_before"], "reservation history changed"
+        )
+        return dict(
+            ready=True,
+            commit=self.spec["commit"],
+            cycles=self.spec["cycles"],
+            first=manifest["quotas"],
+            reserved=len(reserved),
+            plans=len(pins),
+            free_gib=round(self.rig.free() / 2**30, 2),
+            eta=self.eta(),
+        )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--package", type=Path, required=True)
+    parser.add_argument("--key", required=True)
+    parser.add_argument("--watch", type=Path, required=True)
+    parser.add_argument("action", choices=("check", "run", "resume", "status"))
+    args = parser.parse_args()
+    rig = Rig()
+    os.umask(0o077)
+    require(
+        sys.flags.isolated
+        and __debug__
+        and sys.dont_write_bytecode
+        and args.package.parent == rig.releases
+        and RELEASE == args.package / "release"
+        and args.watch.is_relative_to(rig.releases),
+        "use the isolated installed controller and monitor",
+    )
+    spec = campaign(args.package, args.key)
+    folder = rig.evidence / ("V4-RUN-" + spec["run"])
+    watch = Watch(args.watch, folder, spec["run"])
+    runner = Runner(rig, args.package, args.key, spec, watch)
+    if args.action == "status":
+        print(json.dumps(read(folder / "state.json")), flush=True)
+        return
+    with locked(rig.runtime / "tmp/v4-campaign.lock"):
+        if args.action == "check":
+            answer = runner.check()
+        else:
+            answer = runner.run(resume=args.action == "resume")
+        print(json.dumps(answer), flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        sys.exit(1)
