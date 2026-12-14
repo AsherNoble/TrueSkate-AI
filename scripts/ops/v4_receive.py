@@ -11,9 +11,9 @@ import base64
 import inspect
 import json
 import os
-from pathlib import Path
 import shlex
 import subprocess
+from pathlib import Path
 
 from v4_handback import check_release, check_settled
 from v4_inventory import archive, inventory
@@ -27,6 +27,7 @@ from v4_timing import campaign_performance, timeline
 def export(home, key, run, commit, slug):
     """Sent over SSH. Read only fixed names under the pinned private installation."""
     import hashlib
+    import itertools
     import json
     import math
     import re
@@ -222,7 +223,7 @@ def export(home, key, run, commit, slug):
                 and (guards or json.loads(body)["reviewed_stop"] == saved["intent"])
             )
             output[prefix + ".json"] = encode(
-                dict(id=spent, attempts=1, recording_starts=int(bool(guards)))
+                {"id": spent, "attempts": 1, "recording_starts": int(bool(guards))}
             )
     h = record["collector"]["handoff"]
     check(
@@ -252,7 +253,7 @@ def export(home, key, run, commit, slug):
         rows = []
         if (path / "events.jsonl").is_file():
             for event in lines(path / "events.jsonl"):
-                rows.append(dict(event=event["event"], host_s=event["host_s"]))
+                rows.append({"event": event["event"], "host_s": event["host_s"]})
                 if event["event"] == "foreground-read-counts":
                     measured["foreground"] = {
                         k: event[k]
@@ -276,7 +277,7 @@ def export(home, key, run, commit, slug):
                 isinstance(pts, list)
                 and len(pts) >= 2
                 and all(type(x) in (int, float) and math.isfinite(x) for x in pts)
-                and all(a < b for a, b in zip(pts, pts[1:]))
+                and all(a < b for a, b in itertools.pairwise(pts))
             )
             measured["media"] = {
                 "frames": len(pts),
@@ -298,7 +299,9 @@ def export(home, key, run, commit, slug):
                 }
                 for r in lines(path / "recorder-timing.jsonl")
             ]
-        output["takes/" + rid + ".json"] = encode(dict(events=rows, measured=measured))
+        output["takes/" + rid + ".json"] = encode(
+            {"events": rows, "measured": measured}
+        )
     check(sum(map(len, output.values())) < 64 * 2**20)
     return output
 
@@ -371,7 +374,12 @@ def verify(folder, spec, key, slug, store):
     pointer = read(folder / "started.json")
     require(
         record
-        == dict(tranche=slug, started=start["utc"], collector=collector, storage=gate)
+        == {
+            "tranche": slug,
+            "started": start["utc"],
+            "collector": collector,
+            "storage": gate,
+        }
         and start["key"] == key == pointer["key"]
         and start["tranche"] == slug
         and pointer["run"] == spec["run"]
@@ -380,7 +388,10 @@ def verify(folder, spec, key, slug, store):
         and gate["mode"] == spec["reclamation"]
         and gate["plan_sha256"] == sha(regular(plan))
         and read(plan)["supervisor"]
-        == dict(run=spec["run"], started_sha256=sha(regular(folder / "started.json"))),
+        == {
+            "run": spec["run"],
+            "started_sha256": sha(regular(folder / "started.json")),
+        },
         "unbound laptop handback",
     )
     h = check_release(collector, gate, slug)
@@ -431,11 +442,11 @@ def verify(folder, spec, key, slug, store):
                 and read(intent)["files"]
                 == {r["path"]: r for r in cloud["pixels"][rid]}
                 and read(intent)["pins"]
-                == dict(
-                    plan=gate["plan_sha256"],
-                    storage=cloud["storage_result_sha256"],
-                    bundle=cloud["bundle_index_sha256"],
-                ),
+                == {
+                    "plan": gate["plan_sha256"],
+                    "storage": cloud["storage_result_sha256"],
+                    "bundle": cloud["bundle_index_sha256"],
+                },
                 "missing reclamation proof",
             )
     stamp = folder / "independent-cloud-verification.json"
@@ -468,7 +479,7 @@ def publish(pool, spec, record):
         previous_ids = {
             rid for r in prior for rid in r["collector"]["handoff"]["reserved_ids"]
         }
-        from v4_exclusions import from_pool, exclusions
+        from v4_exclusions import exclusions, from_pool
 
         failures = from_pool(pool)
         require(failures == spec.get("failures", []), "laptop exclusion ledger changed")
@@ -488,13 +499,13 @@ def publish(pool, spec, record):
         target = spec["cycles"][idx]["limit"]
         require(h["progress"]["clips"] <= target, "unexpected yield")
         rows = {
-            "started": dict(
-                token=record["started"],
-                root=str(Path(h["capture"]).parent),
-                release_commit=spec["commit"],
-                stage="verified",
-                target=target,
-            ),
+            "started": {
+                "token": record["started"],
+                "root": str(Path(h["capture"]).parent),
+                "release_commit": spec["commit"],
+                "stage": "verified",
+                "target": target,
+            },
             "result": record["collector"],
             "storage-handback": record["storage"],
         }

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
-from datetime import datetime
 import os
-from pathlib import Path
 import subprocess
 import time
+from contextlib import ExitStack
+from datetime import datetime
+from pathlib import Path
 
 from build_v4_tranche import RECIPES
 from v4_device.context import IMAGE_SHA, PILOT, QUAL, STAGED, STOCK_SHA
@@ -79,9 +79,9 @@ def stop_reason(capture, status, book):
     if status.get("operator_hold"):
         return "operator hold on the collector"
     if status.get("stage") == "verify-stop":
-        from v4_timing import events
-        from v4_predispatch import RID
         from v4_device.withheld import ERROR, activation_error
+        from v4_predispatch import RID
+        from v4_timing import events
 
         manifest = read(capture.parent / "manifest.json", book["manifest_sha256"])
         for row in reversed(manifest["recordings"]):
@@ -141,19 +141,19 @@ def stop_reason(capture, status, book):
 
 
 def environment(rig):
-    return dict(
-        HOME=str(rig.home),
-        PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        LC_ALL="C",
-        TRUESKATE_PARK_PROFILE="round4",
-        PYTHONDONTWRITEBYTECODE="1",
-        PYTHONNOUSERSITE="1",
-        OMP_NUM_THREADS="2",
-        OPENBLAS_NUM_THREADS="1",
-        VECLIB_MAXIMUM_THREADS="2",
-        TRUESKATE_NATIVE_DECODE_THREADS="2",
-        TRUESKATE_SWSCALE_THREADS="2",
-    )
+    return {
+        "HOME": str(rig.home),
+        "PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "LC_ALL": "C",
+        "TRUESKATE_PARK_PROFILE": "round4",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "OMP_NUM_THREADS": "2",
+        "OPENBLAS_NUM_THREADS": "1",
+        "VECLIB_MAXIMUM_THREADS": "2",
+        "TRUESKATE_NATIVE_DECODE_THREADS": "2",
+        "TRUESKATE_SWSCALE_THREADS": "2",
+    }
 
 
 class Cycle:
@@ -192,12 +192,12 @@ class Cycle:
             rig.runtime / "tmp/PAUSE-drive-bulk",
             rig.runtime / ("tmp/PAUSE-drive-" + self.name),
         )
-        self.identity = dict(
-            run=spec["run"],
-            commit=spec["commit"],
-            tranche=self.slug,
-            campaign=sha(regular(package / "campaign.json")),
-        )
+        self.identity = {
+            "run": spec["run"],
+            "commit": spec["commit"],
+            "tranche": self.slug,
+            "campaign": sha(regular(package / "campaign.json")),
+        }
         self.owner = "codex " + self.slug
 
     def own(self, folder):
@@ -282,6 +282,7 @@ class Cycle:
             ["/bin/launchctl", "print", "system/com.trueskate.remotexpc-tunnel"],
             timeout=10,
             capture_output=True,
+            check=False,
         )
         require(
             status.returncode == 0 and b"state = running" in status.stdout,
@@ -351,9 +352,8 @@ class Cycle:
         ]:
             write(self.desk / (name + ".json"), item)
         extra = {}
-        from v4_preflight import withheld_ids
-
         from v4_guard_stop import active
+        from v4_preflight import withheld_ids
 
         exported = active(self)
         if exported:
@@ -402,7 +402,7 @@ class Cycle:
             lease.guard()
             write(
                 self.directory / "dispatch.json",
-                dict(booking=pin, token=row["v4_token"], utc=utc()),
+                {"booking": pin, "token": row["v4_token"], "utc": utc()},
             )
         except BaseException:
             lease.release("Controller stopped before invoking the GUI")
@@ -414,7 +414,7 @@ class Cycle:
         require(sha(regular(self.desk / "booking.json")) == pin, "changed booking")
         replace(
             self.desk / "supervision.json",
-            dict(time=time.time(), token=lease.row["v4_token"], booking=pin),
+            {"time": time.time(), "token": lease.row["v4_token"], "booking": pin},
         )
 
     def gui_command(self):
@@ -539,7 +539,7 @@ class Cycle:
             if scene.is_file() and read(scene).get("error") == WDA:
                 raise RuntimeError("WebDriverAgent failed before XR2 scene selection")
         if not local.get("handoff") or local.get("error"):
-            from v4_guard_stop import candidate, ForegroundStop
+            from v4_guard_stop import ForegroundStop, candidate
 
             stopped = candidate(self, local)
             if stopped:
@@ -568,13 +568,13 @@ class Cycle:
         self.rig.idle(self.holds)
         self.own(self.proof)
         self.own(self.control)
-        pins = dict(
-            collector=self.spec["commit"],
-            storage=self.spec["commit"],
-            park_profile="round4",
-            collector_release_tar_sha256=self.spec["archive_sha256"],
-            collector_verifier_sha256=self.spec["files"],
-        )
+        pins = {
+            "collector": self.spec["commit"],
+            "storage": self.spec["commit"],
+            "park_profile": "round4",
+            "collector_release_tar_sha256": self.spec["archive_sha256"],
+            "collector_verifier_sha256": self.spec["files"],
+        }
         identity = self.verifier / "STORAGE-RELEASE.json"
         archive = self.package / "release.tar.gz"
         if not os.path.lexists(identity):
@@ -587,17 +587,19 @@ class Cycle:
         check_files(self.verifier, {**self.spec["files"], identity.name: pin})
         return write(
             self.control / "storage-plan.json",
-            dict(
-                tranche=self.slug,
-                result_sha256=write(self.control / "collector-result.json", result),
-                release_sha256=pin,
-                recording_ids=h["recording_ids"],
-                sample=h["recording_ids"][0],
-                supervisor=dict(
-                    run=self.spec["run"],
-                    started_sha256=sha(regular(self.directory.parent / "started.json")),
-                ),
-            ),
+            {
+                "tranche": self.slug,
+                "result_sha256": write(self.control / "collector-result.json", result),
+                "release_sha256": pin,
+                "recording_ids": h["recording_ids"],
+                "sample": h["recording_ids"][0],
+                "supervisor": {
+                    "run": self.spec["run"],
+                    "started_sha256": sha(
+                        regular(self.directory.parent / "started.json")
+                    ),
+                },
+            },
         )
 
     def storage_command(self, key, phase):

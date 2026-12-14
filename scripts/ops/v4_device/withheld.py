@@ -307,13 +307,13 @@ def reference(cycle):
         and intent["control"] == tree(audit / "cycle"),
         "changed preservation receipt",
     )
-    return dict(
-        id=intent["withheld"],
-        earlier=list(ids[:-1]),
-        audit=str(audit),
-        intent=preserved["intent"],
-        physical_deadline=intent["physical_deadline"],
-    )
+    return {
+        "id": intent["withheld"],
+        "earlier": list(ids[:-1]),
+        "audit": str(audit),
+        "intent": preserved["intent"],
+        "physical_deadline": intent["physical_deadline"],
+    }
 
 
 def source(root, book):
@@ -375,13 +375,13 @@ def inspect_idle(root, book, shot, endpoint, opt, guard):
     guard()
     write(
         folder / "checked.json",
-        dict(
-            id=row["id"],
-            scene=scene,
-            shot=sha(shot),
-            listings=sha(regular(folder / "delete_phone_recordings.py.log")),
-            token=book["token"],
-        ),
+        {
+            "id": row["id"],
+            "scene": scene,
+            "shot": sha(shot),
+            "listings": sha(regular(folder / "delete_phone_recordings.py.log")),
+            "token": book["token"],
+        },
     )
 
 

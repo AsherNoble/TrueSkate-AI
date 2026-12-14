@@ -11,7 +11,7 @@ import math
 import os
 import re
 import time
-from urllib import request, error
+from urllib import error, request
 
 from v4_runtime import Blocked, read, regular, replace, require
 
@@ -212,12 +212,12 @@ class Phone:
         if data and data["status"] in ("arming", "armed"):
             return self.refresh(cycle, phase, first=True)
         lifetime = self.budget(seconds)
-        data = dict(
-            run=self.run,
-            sequence="v4-" + self.run[:16] + "-" + str(seq),
-            lifetime=lifetime,
-            due=0,
-        )
+        data = {
+            "run": self.run,
+            "sequence": "v4-" + self.run[:16] + "-" + str(seq),
+            "lifetime": lifetime,
+            "due": 0,
+        }
         self.save(data, "arming")
         return self.refresh(cycle, phase, first=True)
 

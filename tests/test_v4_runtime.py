@@ -1,5 +1,5 @@
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -14,8 +14,10 @@ def rig(tmp_path, monkeypatch):
         folder.mkdir(parents=True)
     note = {"until": "free"}
     row = {"status": "scheduled", "exclusive": False, "need": "reviewed"}
-    monkeypatch.setattr(rt, "REVIEWED_BOARD", tuple(rt.digest(rt.encode(x)) for x in (row, note)))
-    rt.write(r.board, dict(now=note, requests=[row]))
+    monkeypatch.setattr(
+        rt, "REVIEWED_BOARD", tuple(rt.digest(rt.encode(x)) for x in (row, note))
+    )
+    rt.write(r.board, {"now": note, "requests": [row]})
     return r
 
 
@@ -37,7 +39,9 @@ def test_positive_lease_and_immutable_publication(rig):
         rt.write(lease.record, {})
 
 
-@pytest.mark.parametrize("status", ["pending", "scheduled", "granted", "running", "approved", "other"])
+@pytest.mark.parametrize(
+    "status", ["pending", "scheduled", "granted", "running", "approved", "other"]
+)
 def test_no_takeover_of_old_or_foreign_request(rig, status):
     data = rt.read(rig.board)
     data["requests"].append({"status": status, "until": "2020-01-01T00:00:00+00:00"})
@@ -78,7 +82,5 @@ def test_file_guards(tmp_path):
     link.symlink_to(p)
     with pytest.raises(rt.Blocked):
         rt.read(link)
-    with rt.locked(p):
-        with pytest.raises(BlockingIOError):
-            with rt.locked(p):
-                pytest.fail("concurrent worker")
+    with rt.locked(p), pytest.raises(BlockingIOError), rt.locked(p):
+        pytest.fail("concurrent worker")

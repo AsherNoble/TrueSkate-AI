@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import random
 from datetime import datetime, timedelta
 from functools import lru_cache
-import random
 
 from v4_handback import check_release
 from v4_runtime import require
@@ -28,18 +28,18 @@ def observation(record):
     closed = record["collector"].get("collector_released_at")
     storage = None if not closed else (when(end) - when(closed)).total_seconds()
     require(storage is None or 0 < storage <= seconds, "inconsistent service times")
-    return dict(
-        storage_seconds=storage,
-        tranche=record["tranche"],
-        started=record["started"],
-        released=end,
-        seconds=seconds,
-        clips=clips,
-        trainable=trainable,
-        recordings=len(h["recording_ids"]),
-        reserved=len(h["reserved_ids"]),
-        clips_per_hour=round(clips * 3600 / seconds, 2),
-    )
+    return {
+        "storage_seconds": storage,
+        "tranche": record["tranche"],
+        "started": record["started"],
+        "released": end,
+        "seconds": seconds,
+        "clips": clips,
+        "trainable": trainable,
+        "recordings": len(h["recording_ids"]),
+        "reserved": len(h["reserved_ids"]),
+        "clips_per_hour": round(clips * 3600 / seconds, 2),
+    }
 
 
 def ratio(rows):
@@ -73,21 +73,21 @@ def forecast(observed, limits, *, total, now, opened=None, deadline=None, blocke
     require(elapsed >= 0 and (not elapsed or limits), "invalid active interval")
     done = sum(row["clips"] for row in observed)
     target = sum(limits)
-    data = dict(
-        as_of=now,
-        verified=done,
-        trainable=sum(row["trainable"] for row in observed),
-        windows=len(rows),
-        observed_hours=round(sum(t for t, _ in rows) / 3600, 3),
-        clips_per_hour=round(3600 / average, 2),
-        campaign_remaining_ceiling=target,
-        remaining_to_target=max(0, total - done),
-        open_seconds=round(elapsed, 2),
-        deadline=deadline,
-        blocked=blocked,
-        campaign=None,
-        target=None,
-    )
+    data = {
+        "as_of": now,
+        "verified": done,
+        "trainable": sum(row["trainable"] for row in observed),
+        "windows": len(rows),
+        "observed_hours": round(sum(t for t, _ in rows) / 3600, 3),
+        "clips_per_hour": round(3600 / average, 2),
+        "campaign_remaining_ceiling": target,
+        "remaining_to_target": max(0, total - done),
+        "open_seconds": round(elapsed, 2),
+        "deadline": deadline,
+        "blocked": blocked,
+        "campaign": None,
+        "target": None,
+    }
     if blocked:
         return data
 
@@ -107,11 +107,11 @@ def forecast(observed, limits, *, total, now, opened=None, deadline=None, blocke
     def remaining(count):
         mid = seconds(average, count)
         estimates = sorted(seconds(r, count) for r in (fast, median, slow))
-        return dict(
-            seconds=round(mid, 1),
-            finish_at=(instant + timedelta(seconds=mid)).isoformat(),
-            rate_scenarios_hours=[round(n / 3600, 3) for n in estimates],
-        )
+        return {
+            "seconds": round(mid, 1),
+            "finish_at": (instant + timedelta(seconds=mid)).isoformat(),
+            "rate_scenarios_hours": [round(n / 3600, 3) for n in estimates],
+        }
 
     data["campaign"] = remaining(target) if target else None
     data["target"] = remaining(total - done) if total > done else None
@@ -125,16 +125,16 @@ def score(prediction, actual):
     """Preserve the prediction made before collection, even on a short closure."""
     seconds = actual["seconds"]
     expected = prediction["campaign"]["seconds"]
-    return dict(
-        tranche=actual["tranche"],
-        expected_seconds=expected,
-        actual_seconds=seconds,
-        difference_seconds=round(seconds - expected, 3),
-        expected_ceiling=prediction["campaign_remaining_ceiling"],
-        verified=actual["clips"],
-        full_quota=actual["clips"] >= prediction["campaign_remaining_ceiling"],
-        error_fraction=round(abs(seconds - expected) / seconds, 4),
-    )
+    return {
+        "tranche": actual["tranche"],
+        "expected_seconds": expected,
+        "actual_seconds": seconds,
+        "difference_seconds": round(seconds - expected, 3),
+        "expected_ceiling": prediction["campaign_remaining_ceiling"],
+        "verified": actual["clips"],
+        "full_quota": actual["clips"] >= prediction["campaign_remaining_ceiling"],
+        "error_fraction": round(abs(seconds - expected) / seconds, 4),
+    }
 
 
 @lru_cache(maxsize=32)

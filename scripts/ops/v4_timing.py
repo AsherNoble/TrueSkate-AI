@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 import json
+from collections import defaultdict
+from itertools import pairwise
 
 from v4_eta import observation, when
 from v4_runtime import read, regular, require
@@ -28,7 +29,9 @@ def spans(begin, end, entries, first):
             continue
         seconds = (cursor - start).total_seconds()
         if seconds:
-            parts.append(dict(begin=start.isoformat(), phase=current, seconds=seconds))
+            parts.append(
+                {"begin": start.isoformat(), "phase": current, "seconds": seconds}
+            )
             totals[current] += seconds
         start = cursor
         current = label
@@ -113,7 +116,7 @@ def timeline(root):
             failures.append(e)
         if phase in ("copying", "verified"):
             copies.setdefault(e["recording"], []).append(
-                dict(utc=e["utc"], phase=phase)
+                {"utc": e["utc"], "phase": phase}
             )
         label = {
             "started": "storage setup",
@@ -162,27 +165,27 @@ def timeline(root):
         )
         wall = (steps[-1]["host_s"] - steps[0]["host_s"]) if steps else None
         intervals = [
-            dict(
-                event=a["event"],
-                until=b["event"],
-                seconds=round(b["host_s"] - a["host_s"], 6),
-            )
-            for a, b in zip(steps, steps[1:], strict=False)
+            {
+                "event": a["event"],
+                "until": b["event"],
+                "seconds": round(b["host_s"] - a["host_s"], 6),
+            }
+            for a, b in pairwise(steps)
         ]
         attempts.append(
-            dict(
-                id=rid,
-                disposition=capture["recordings"].get(rid),
-                events=len(steps),
-                attempted=began is not None,
-                confirmed=started is not None,
-                observer_seconds=wall,
-                confirmed_to_close_seconds=stopped - started
+            {
+                "id": rid,
+                "disposition": capture["recordings"].get(rid),
+                "events": len(steps),
+                "attempted": began is not None,
+                "confirmed": started is not None,
+                "observer_seconds": wall,
+                "confirmed_to_close_seconds": stopped - started
                 if started is not None and stopped is not None
                 else None,
-                intervals=intervals,
-                measured=item.get("measured", {}),
-            )
+                "intervals": intervals,
+                "measured": item.get("measured", {}),
+            }
         )
     return dict(
         **row,

@@ -1,19 +1,22 @@
 """Prove that a blocked setup cannot become an extra physical attempt."""
 
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 import os
-from types import SimpleNamespace
 import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import v4_preflight as setup
 import v4_runtime as rt
+from test_v4_runtime import rig
 from v4_cycle import Cycle
 from v4_runner import Runner, report_failure
-from test_v4_runtime import rig as rig
+
+# Imported fixtures must remain visible to pytest.
+__all__ = ["rig"]
 
 
 @pytest.fixture
@@ -26,29 +29,29 @@ def make_stopped(rig, monkeypatch, *, spent=None):
     import v4_cycle
 
     monkeypatch.setattr(v4_cycle.subprocess, "check_output", lambda *a, **kw: "1 idle")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     start = now.isoformat()
     slug = "round4b-20261214"
-    one = dict(id=spent or "rid", park="park", skateboard=1)
+    one = {"id": spent or "rid", "park": "park", "skateboard": 1}
     rows = [one] + ([dict(one, id="recursive-3m155-00002")] if spent else [])
-    original = dict(
-        run="a" * 32,
-        commit="b" * 40,
-        cycles=[dict(tranche=slug, limit=73)],
-        hours=12,
-        preview=dict(recordings=rows),
-        reclamation="reclaim",
-        indexes={"stock": "pin"},
-        prepared=start,
-        launch_before=(now + timedelta(hours=4)).isoformat(),
-    )
+    original = {
+        "run": "a" * 32,
+        "commit": "b" * 40,
+        "cycles": [{"tranche": slug, "limit": 73}],
+        "hours": 12,
+        "preview": {"recordings": rows},
+        "reclamation": "reclaim",
+        "indexes": {"stock": "pin"},
+        "prepared": start,
+        "launch_before": (now + timedelta(hours=4)).isoformat(),
+    }
     prior = rig.releases / ("v4-campaign-" + "b" * 10 + "-" + "a" * 10)
     prior.mkdir(parents=True)
     original["archive_sha256"] = rt.write(prior / "release.tar.gz", b"release")
     key = rt.write(prior / "campaign.json", original)
     monkeypatch.setattr(setup, "campaign", lambda p, k: rt.read(p / "campaign.json", k))
     current = dict(
-        original, commit="c" * 40, previous_setup=dict(package=prior.name, key=key)
+        original, commit="c" * 40, previous_setup={"package": prior.name, "key": key}
     )
     if spent:
         current["previous_setup"]["withhold_first"] = spent
@@ -96,81 +99,81 @@ def make_stopped(rig, monkeypatch, *, spent=None):
     rt.write(root / "batch-01/heal.log", ("failed " + setup.WDA + "\n").encode())
     rt.write(
         scene / "heal.json",
-        dict(
-            rid="rid",
-            park="park",
-            skateboard=1,
-            status="failed",
-            steps=[],
-            error=setup.WDA,
-        ),
+        {
+            "rid": "rid",
+            "park": "park",
+            "skateboard": 1,
+            "status": "failed",
+            "steps": [],
+            "error": setup.WDA,
+        },
     )
     deadline = (now + timedelta(hours=12)).isoformat()
     rt.write(
         folder / "started.json",
-        dict(
-            started=start,
-            deadline=deadline,
-            run=original["run"],
-            commit=original["commit"],
-            key=key,
-        ),
+        {
+            "started": start,
+            "deadline": deadline,
+            "run": original["run"],
+            "commit": original["commit"],
+            "key": key,
+        },
     )
-    rt.write(seq / "start.json", dict(key=key, utc=rt.utc(), tranche=slug))
-    rt.write(seq / "estimate.json", dict(expected="first"))
+    rt.write(seq / "start.json", {"key": key, "utc": rt.utc(), "tranche": slug})
+    rt.write(seq / "estimate.json", {"expected": "first"})
     rt.write(seq / "gui.log", b"")
     identity = rt.write(root / "manifest.json", original["preview"])
     pins = {
-        r["id"]: rt.write(root / "plans" / (r["id"] + ".json"), dict(plan="fixed"))
+        r["id"]: rt.write(root / "plans" / (r["id"] + ".json"), {"plan": "fixed"})
         for r in rows
     }
     lease, _ = cycle.acquire(
-        dict(
-            owner=cycle.owner,
-            selector_root=str(cycle.selector),
-            release_commit=original["commit"],
-            plans=pins,
-            manifest_sha256=identity,
-        ),
+        {
+            "owner": cycle.owner,
+            "selector_root": str(cycle.selector),
+            "release_commit": original["commit"],
+            "plans": pins,
+            "manifest_sha256": identity,
+        },
         datetime.fromisoformat(deadline).timestamp(),
     )
     token = lease.row["v4_token"]
     rt.write(
         cap / "campaign.json",
-        dict(
-            manifest_sha256=identity,
-            recordings={},
-            capture_failures={},
-            round_epoch="sample",
-            retry_clean_faults=3,
-        ),
+        {
+            "manifest_sha256": identity,
+            "recordings": {},
+            "capture_failures": {},
+            "round_epoch": "sample",
+            "retry_clean_faults": 3,
+        },
     )
-    rt.write(desk / "gui-started.json", dict(pid=999999999, token=token))
-    status = dict(status="blocked", stage="heal", restoration=None)
+    rt.write(desk / "gui-started.json", {"pid": 999999999, "token": token})
+    status = {"status": "blocked", "stage": "heal", "restoration": None}
     rt.write(desk / "status.json", status)
     rt.write(
         desk / "result.json",
-        dict(
-            status=status,
-            token=token,
-            safe_to_release=True,
-            handoff=None,
-            error="RuntimeError('scene selection failed')",
-            collector_release_commit=original["commit"],
-        ),
+        {
+            "status": status,
+            "token": token,
+            "safe_to_release": True,
+            "handoff": None,
+            "error": "RuntimeError('scene selection failed')",
+            "collector_release_commit": original["commit"],
+        },
     )
-    rt.write(seq / "gui-exit.json", dict(returncode=0))
+    rt.write(seq / "gui-exit.json", {"returncode": 0})
     lease.release("inactive setup")
     rt.write(
         folder / "state.json",
-        dict(
-            utc=rt.utc(),
-            tranche=slug,
-            run=original["run"],
-            status="blocked",
-            completed=0,
-            incident="scene",
-        ),
+        {
+            "utc": rt.utc(),
+            "tranche": slug,
+            "run": original["run"],
+            "status": "blocked",
+            "completed": 0,
+            "incident": "scene",
+        },
     )
     other = Cycle(rig, pkg, current, 0, seq)
     monkeypatch.setattr(
@@ -240,7 +243,7 @@ def test_setup_move_is_recoverable_without_renewing_time(stopped, monkeypatch, f
         rt.read(audit / "preserved.json")["physical_attempts"] == 0
         and not c.root.exists()
     )
-    assert rt.read(c.directory / "estimate.json") == dict(expected="first")
+    assert rt.read(c.directory / "estimate.json") == {"expected": "first"}
     assert rt.read(c.directory / "start.json")["utc"] == dry["cycle_start"]
     assert rt.read(runner.folder / "started.json") == dict(
         before, key=runner.key, commit=runner.spec["commit"], previous=before["key"]
@@ -280,7 +283,7 @@ def test_no_revival_of_started_or_ambiguous_attempts(stopped, change):
         rt.replace(path, data)
     elif change == "gesture":
         path = c.root / "heals/before-batch/heal.json"
-        rt.replace(path, dict(rt.read(path), steps=[dict(tap=True)]))
+        rt.replace(path, dict(rt.read(path), steps=[{"tap": True}]))
     elif change == "hold":
         runner.rig.stop.touch()
     elif change == "firmware":
@@ -314,7 +317,7 @@ def test_no_revival_of_started_or_ambiguous_attempts(stopped, change):
 
 
 def test_scope_keeps_cap_and_all_prior_inputs():
-    a = dict(commit="a", run="x", limit=73, prepared="old")
+    a = {"commit": "a", "run": "x", "limit": 73, "prepared": "old"}
     b = dict(a, commit="b", prepared="new", previous_setup={"key": "a"})
     setup.compatible(a, b)
     for modified in (dict(b, run="y"), dict(b, limit=74), dict(b, commit="a")):

@@ -241,6 +241,7 @@ def main():
         input=payload,
         timeout=900 if service else 210,
         stdout=subprocess.PIPE,
+        check=False,
     )
     if result.returncode:
         raise SystemExit(result.returncode)

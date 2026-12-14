@@ -44,9 +44,9 @@ def visible(sample, idle, me):
         raise ValueError("missing comparison")
     base, menu = score(sample, idle), score(sample, me)
     if max(base[:4]) < 8 and menu[0] > 140 and menu[4] > 30:
-        return dict(appearance="idle navigation", errors=base[:4])
+        return {"appearance": "idle navigation", "errors": base[:4]}
     if max(menu) < 8 and base[0] > 140:
-        return dict(appearance="ME navigation", errors=menu)
+        return {"appearance": "ME navigation", "errors": menu}
     raise ValueError("fixed park button is hidden or the screen changed")
 
 
@@ -67,7 +67,9 @@ def require_tabs(selector, profile, out, record, shot):
         refs.append(view(p))
     proof = visible(view(current), *refs)
     selector.check_idle()
-    record["steps"].append(dict(park_tab=proof, reference_sha256=[h for _, h in REFS]))
+    record["steps"].append(
+        {"park_tab": proof, "reference_sha256": [h for _, h in REFS]}
+    )
 
 
 def confirm_park(selector, out, receipt, reference):
@@ -86,7 +88,7 @@ def confirm_park(selector, out, receipt, reference):
             or file_hash(path) != photo["sha256"]
         ):
             raise ValueError("unreviewed park image")
-        attempts.append(dict(gameplay=photo))
+        attempts.append({"gameplay": photo})
         receipt["scenery_checks"] = attempts
         try:
             proof = verify_workshop(
@@ -173,12 +175,12 @@ def reviewed_reset_exit(s, root, out, record, shot):
         if max(errors) >= 6:
             raise ValueError("screen differs from the inspected reset menu")
         record["steps"].append(
-            dict(
-                reset_header=header,
-                image=shot,
-                errors=errors,
-                reference_sha256=REVIEWED_RESET,
-            )
+            {
+                "reset_header": header,
+                "image": shot,
+                "errors": errors,
+                "reference_sha256": REVIEWED_RESET,
+            }
         )
     s.check_idle()
     s.execute([["tap", 26, 40]])
@@ -186,19 +188,21 @@ def reviewed_reset_exit(s, root, out, record, shot):
     after = s.shot("after-reviewed-close")
     if is_reset_menu(checked(after)):
         raise ValueError("reset menu did not close")
-    record["steps"].append(dict(closed=[26, 40], after=after))
+    record["steps"].append({"closed": [26, 40], "after": after})
     return after
 
 
 def return_after_anchors(folder, phone, base, http):
     """Choose a single app command before recording, never on a live movie."""
-    from v4_device.context import active_root, guard
-    from v4_runtime import read, regular, require, sha, write
-    from collect_timed_pico_capture import GAME, validate_scene
-    from xr2_touch_timeline.capture_utils import wait_for_foreground
     import base64
     import time
     from urllib.error import HTTPError
+
+    from collect_timed_pico_capture import GAME, validate_scene
+    from v4_runtime import read, regular, require, sha, write
+    from xr2_touch_timeline.capture_utils import wait_for_foreground
+
+    from v4_device.context import active_root, guard
 
     root = active_root()
     take = folder.parent
@@ -251,7 +255,7 @@ def return_after_anchors(folder, phone, base, http):
     idle()
     evidence = root / "heals" / ("return-" + take.name)
     evidence.mkdir(mode=0o700)
-    write(evidence / "intent.json", dict(id=take.name, state=state))
+    write(evidence / "intent.json", {"id": take.name, "state": state})
     http(base + "/wda/apps/launch", payload, timeout=20)
     wait_for_foreground(current, GAME, timeout=10)
     time.sleep(6)
@@ -280,4 +284,4 @@ def return_after_anchors(folder, phone, base, http):
     )
     idle()
     require(current() == GAME, "game lost foreground during recheck")
-    write(evidence / "verified.json", dict(scene=scene, sha256=sha(shot)))
+    write(evidence / "verified.json", {"scene": scene, "sha256": sha(shot)})

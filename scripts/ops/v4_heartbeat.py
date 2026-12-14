@@ -9,12 +9,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 import re
 import secrets
 import ssl
 import time
-from urllib import request, error
+from pathlib import Path
+from urllib import error, request
 from urllib.parse import urlsplit
 
 from v4_runtime import read, regular, replace, require

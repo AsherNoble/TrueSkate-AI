@@ -3,20 +3,20 @@
 One controller chooses the phase. A collector and a Drive worker never own
 the board simultaneously. A crashed owner leaves a marker for reconciliation.
 """
+
 from __future__ import annotations
 
-from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import stat
 import tempfile
 import time
-
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 # Previously reviewed inactive board entries. No authorization is derived
 # from the current board, old heartbeats, an expired booking or a clock.
@@ -37,11 +37,13 @@ def require(test, reason):
 
 
 def utc():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def encode(data):
-    return (json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
+    return (
+        json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+    ).encode()
 
 
 def digest(raw):
@@ -54,8 +56,11 @@ def sha(path):
 
 
 def regular(path):
-    require(path.absolute() == path.resolve(strict=True) and stat.S_ISREG(path.lstat().st_mode),
-            f"unsafe file {path.name}")
+    require(
+        path.absolute() == path.resolve(strict=True)
+        and stat.S_ISREG(path.lstat().st_mode),
+        f"unsafe file {path.name}",
+    )
     return path
 
 
@@ -64,6 +69,7 @@ def read(path, expected=None):
         result = dict(items)
         require(len(items) == len(result), "duplicate control field")
         return result
+
     body = regular(path).read_bytes()
     require(expected is None or digest(body) == expected, f"changed {path.name}")
     data = json.loads(body, object_pairs_hook=distinct)
@@ -85,7 +91,10 @@ def write(path, data, *, previous=None):
     if previous is None and os.path.lexists(path):
         require(regular(path).read_bytes() == body, f"conflicting receipt {path.name}")
         return digest(body)
-    require(path.parent.resolve(strict=True) == path.parent.absolute(), "aliased output directory")
+    require(
+        path.parent.resolve(strict=True) == path.parent.absolute(),
+        "aliased output directory",
+    )
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         tmp = Path(out.name)
         out.write(body)
@@ -104,7 +113,9 @@ def write(path, data, *, previous=None):
 
 
 def replace(path, data):
-    return write(path, data, previous=sha(regular(path)) if os.path.lexists(path) else None)
+    return write(
+        path, data, previous=sha(regular(path)) if os.path.lexists(path) else None
+    )
 
 
 @contextmanager
@@ -113,8 +124,13 @@ def locked(path, *, shared=False, existing=False):
     if not existing:
         flags |= os.O_CREAT
     with os.fdopen(os.open(path, flags, 0o600), "r+b") as handle:
-        fcntl.flock(handle, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
-        require(os.path.samestat(regular(path).stat(), os.fstat(handle.fileno())), "lock changed")
+        fcntl.flock(
+            handle, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB
+        )
+        require(
+            os.path.samestat(regular(path).stat(), os.fstat(handle.fileno())),
+            "lock changed",
+        )
         yield handle
 
 
@@ -134,16 +150,35 @@ def check_board(state, booking=None):
         require(not item.get("operator_hold"), "operator hold on booking")
         if item["status"] == "scheduled":
             schedule.append(item)
-        elif item["status"] not in ("done", "declined", "cancelled", "canceled", "expired", "blocked"):
+        elif item["status"] not in (
+            "done",
+            "declined",
+            "cancelled",
+            "canceled",
+            "expired",
+            "blocked",
+        ):
             pending.append(item)
-    require(len(schedule) == 1 and schedule[0].get("exclusive") is False and
-            (digest(encode(schedule[0])), digest(encode(state.get("now")))) == REVIEWED_BOARD,
-            "unreviewed schedule or rig advisory")
-    require(pending == ([] if booking is None else [booking]), "another booking or changed owner")
+    require(
+        len(schedule) == 1
+        and schedule[0].get("exclusive") is False
+        and (digest(encode(schedule[0])), digest(encode(state.get("now"))))
+        == REVIEWED_BOARD,
+        "unreviewed schedule or rig advisory",
+    )
+    require(
+        pending == ([] if booking is None else [booking]),
+        "another booking or changed owner",
+    )
     if booking is not None:
-        require(booking["exclusive"] is True and booking["status"] == "running" and
-                datetime.fromisoformat(booking["earliest"]) <= datetime.now(timezone.utc) <
-                datetime.fromisoformat(booking["until"]), "expired or invalid booking")
+        require(
+            booking["exclusive"] is True
+            and booking["status"] == "running"
+            and datetime.fromisoformat(booking["earliest"])
+            <= datetime.now(UTC)
+            < datetime.fromisoformat(booking["until"]),
+            "expired or invalid booking",
+        )
 
 
 class Rig:
@@ -158,7 +193,9 @@ class Rig:
 
     def free(self, reserve=0):
         available = shutil.disk_usage(self.evidence).free
-        require(available >= FLOOR + reserve, "insufficient V4 scratch above 50 GiB floor")
+        require(
+            available >= FLOOR + reserve, "insufficient V4 scratch above 50 GiB floor"
+        )
         return available
 
     def holds(self, holds):
@@ -170,6 +207,7 @@ class Rig:
         require(not os.path.lexists(self.marker), "rig marker present")
         check_board(read(self.board))
         require(not os.path.lexists(self.marker), "rig acquired during inspection")
+
 
 class Lease:
     """Explicitly release only after the worker and its children have joined."""
@@ -184,19 +222,37 @@ class Lease:
         self.end = 0.0
 
     def acquire(self, name, purpose, minutes, token=None):
-        require(type(minutes) is int and 1 <= minutes <= 480, "invalid booking duration")
+        require(
+            type(minutes) is int and 1 <= minutes <= 480, "invalid booking duration"
+        )
         self.rig.idle(self.holds)
-        require(not any(os.path.lexists(p) for p in (self.record, self.owner_file, self.released)),
-                "previous lease exists in that folder")
+        require(
+            not any(
+                os.path.lexists(p)
+                for p in (self.record, self.owner_file, self.released)
+            ),
+            "previous lease exists in that folder",
+        )
         earlier = sha(self.rig.board)
         data = read(self.rig.board, earlier)
         check_board(data)
-        at = datetime.now(timezone.utc)
+        at = datetime.now(UTC)
         self.end = time.monotonic() + minutes * 60
         token = token or at.isoformat()
-        require(not any(r.get("v4_token") == token for r in data["requests"]), "duplicate token")
-        row = dict(who=name, need=purpose, earliest=at.isoformat(), minutes=minutes, exclusive=True,
-                   until=(at + timedelta(minutes=minutes)).isoformat(), status="running", v4_token=token)
+        require(
+            not any(r.get("v4_token") == token for r in data["requests"]),
+            "duplicate token",
+        )
+        row = {
+            "who": name,
+            "need": purpose,
+            "earliest": at.isoformat(),
+            "minutes": minutes,
+            "exclusive": True,
+            "until": (at + timedelta(minutes=minutes)).isoformat(),
+            "status": "running",
+            "v4_token": token,
+        }
         data["requests"].append(row)
         check_board(data, row)
         self.row = row
@@ -211,13 +267,19 @@ class Lease:
         return row
 
     def _identity(self):
-        require(read(self.record) == self.row and not os.path.lexists(self.released),
-                "changed or released booking")
+        require(
+            read(self.record) == self.row and not os.path.lexists(self.released),
+            "changed or released booking",
+        )
         owner = regular(self.owner_file)
         marker = regular(self.rig.marker)
-        require(os.path.samestat(marker.stat(), self.signature) and owner.samefile(marker)
-                and owner.stat().st_nlink == 2 and owner.read_bytes() == (self.row["who"] + "\n").encode(),
-                "changed physical rig marker")
+        require(
+            os.path.samestat(marker.stat(), self.signature)
+            and owner.samefile(marker)
+            and owner.stat().st_nlink == 2
+            and owner.read_bytes() == (self.row["who"] + "\n").encode(),
+            "changed physical rig marker",
+        )
 
     def guard(self):
         self._identity()
@@ -229,7 +291,9 @@ class Lease:
         self._identity()
         previous = sha(self.rig.board)
         state = read(self.rig.board, previous)
-        rows = [r for r in state["requests"] if r.get("v4_token") == self.row["v4_token"]]
+        rows = [
+            r for r in state["requests"] if r.get("v4_token") == self.row["v4_token"]
+        ]
         require(rows == [self.row], "cannot release another booking")
         rows[0].update(status="done", done_at=utc(), done_note=note)
         self._identity()
@@ -244,13 +308,26 @@ class Lease:
 def released(rig, directory, owner, token):
     """Observe real release, including the original inode and exactly one completed row."""
     source = regular(directory / "owner")
-    require(source.read_text().strip() == owner and source.stat().st_nlink == 2
-            and source.samefile(regular(directory / "released-marker")), "missing released marker")
+    require(
+        source.read_text().strip() == owner
+        and source.stat().st_nlink == 2
+        and source.samefile(regular(directory / "released-marker")),
+        "missing released marker",
+    )
     rig.idle()
     rows = [r for r in read(rig.board)["requests"] if r.get("v4_token") == token]
-    require(len(rows) == 1 and rows[0]["who"] == owner and rows[0]["exclusive"] is True
-            and rows[0]["status"] == "done", "release row missing")
+    require(
+        len(rows) == 1
+        and rows[0]["who"] == owner
+        and rows[0]["exclusive"] is True
+        and rows[0]["status"] == "done",
+        "release row missing",
+    )
     row = rows[0]
-    require(datetime.fromisoformat(row["earliest"]) <= datetime.fromisoformat(row["done_at"])
-            <= datetime.now(timezone.utc), "invalid release time")
+    require(
+        datetime.fromisoformat(row["earliest"])
+        <= datetime.fromisoformat(row["done_at"])
+        <= datetime.now(UTC),
+        "invalid release time",
+    )
     return row["done_at"]

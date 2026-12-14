@@ -9,12 +9,11 @@ from pathlib import Path
 
 from build_v4_tranche import RECIPES, TARGET, allocation, recipe_of
 from collect_timed_pico_capture import verify_plan
+from trueskate_ai.collection.skateboards import PARKS, ROUND4_NEW_PARKS, SLOTS, quotas
 from v4_handback import check_release
 from v4_names import TRANCHES, dated_name
 from v4_predispatch import RID
 from v4_runtime import read, regular, require, sha, write
-
-from trueskate_ai.collection.skateboards import PARKS, ROUND4_NEW_PARKS, SLOTS, quotas
 
 
 def history(records, evidence):

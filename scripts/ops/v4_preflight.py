@@ -233,14 +233,14 @@ def never_started(root, cycle, owner, token, *, spent=None, earlier=()):
         and state["recordings"] == {}
         and state["capture_failures"] == {}
         and failure
-        == dict(
-            rid=expected["id"],
-            park=expected["park"],
-            skateboard=expected["skateboard"],
-            steps=[],
-            status="failed",
-            error=WDA,
-        )
+        == {
+            "rid": expected["id"],
+            "park": expected["park"],
+            "skateboard": expected["skateboard"],
+            "steps": [],
+            "status": "failed",
+            "error": WDA,
+        }
         and b"Request to launch" in regular(scene / "connection/wda.log").read_bytes()
         and regular(batch / "heal.log").read_text().strip() == "failed " + WDA,
         "unconfirmed WDA refusal or evidence of a physical action",
@@ -379,16 +379,16 @@ def reconcile_setup(runner, *, apply, automatic=None):
             "changed setup plan",
         )
         done = released(runner.rig, desk, c.owner, token)
-        proof = dict(
-            key=link["key"],
-            replacement=runner.key,
-            cycle_start=opened["utc"],
-            deadline=start["deadline"],
-            released_at=done,
-            manifest=booking["manifest_sha256"],
-            files=tree(root),
-            control=tree(seq),
-        )
+        proof = {
+            "key": link["key"],
+            "replacement": runner.key,
+            "cycle_start": opened["utc"],
+            "deadline": start["deadline"],
+            "released_at": done,
+            "manifest": booking["manifest_sha256"],
+            "files": tree(root),
+            "control": tree(seq),
+        }
         if spent:
             import time
 
@@ -439,7 +439,7 @@ def reconcile_setup(runner, *, apply, automatic=None):
         )
         write(
             audit / "preserved.json",
-            dict(intent=intent, physical_attempts=int(bool(spent))),
+            {"intent": intent, "physical_attempts": int(bool(spent))},
         )
         c.directory.mkdir(mode=0o700, exist_ok=True)
         restored = dict(opened, key=runner.key)

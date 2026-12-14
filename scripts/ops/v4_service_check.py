@@ -151,11 +151,11 @@ def probe(cfg, guard, get, post, close, measure=clock):
         try:
             action(
                 "launch",
-                dict(
-                    bundleId=cfg.helper,
-                    arguments=["--timeline-run", run, "--timeline-token", token],
-                    shouldWaitForQuiescence=False,
-                ),
+                {
+                    "bundleId": cfg.helper,
+                    "arguments": ["--timeline-run", run, "--timeline-token", token],
+                    "shouldWaitForQuiescence": False,
+                },
             )
             wait_for_foreground(active, cfg.helper)
             good = measure(cfg.phone_ip, run, token, guard)
@@ -166,14 +166,14 @@ def probe(cfg, guard, get, post, close, measure=clock):
             action("activate", {"bundleId": GAME})
             wait_for_foreground(active, GAME)
         require(get("/wda/video")["value"] is None, "recorder state changed")
-        return dict(
-            replies=good,
-            revision=REVISION,
-            game=True,
-            idle=True,
-            checked=utc(),
-            timing_enabled=info["enabled"],
-        )
+        return {
+            "replies": good,
+            "revision": REVISION,
+            "game": True,
+            "idle": True,
+            "checked": utc(),
+            "timing_enabled": info["enabled"],
+        }
     finally:
         check_owner()
         close(base)
@@ -181,8 +181,8 @@ def probe(cfg, guard, get, post, close, measure=clock):
 
 def service(rig, name, deadline, holds, *, replace_apps=False, renew_test=False):
     """The caller supplies the campaign's stop files. No new recording, tap or USB command."""
-    from xr2_timed_paths.run_comparison import connection
     from record_pico_kickflips import http
+    from xr2_timed_paths.run_comparison import connection
 
     folder = location(rig, name)
     cfg = config(rig)
@@ -262,6 +262,8 @@ def service(rig, name, deadline, holds, *, replace_apps=False, renew_test=False)
                 released=done,
             ),
         )
-        replace(rig.runtime / CURRENT, dict(folder=name, check=out.name, receipt=key))
+        replace(
+            rig.runtime / CURRENT, {"folder": name, "check": out.name, "receipt": key}
+        )
         require(ready(rig, deadline), "XR2 service proof failed readback")
         return dict(ready=True, expires=expires, **result)

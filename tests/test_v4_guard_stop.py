@@ -1,19 +1,22 @@
 """A fresh take may follow a fully settled timeout, never an unknown stop."""
 
+import sys
 from pathlib import Path
 from types import SimpleNamespace
-import sys
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
-import v4_runtime as rt
 import v4_guard_stop as guard
 import v4_preflight as setup
+import v4_runtime as rt
+from test_v4_preflight import make_stopped
+from test_v4_runtime import rig
 from v4_device import withheld
 from v4_runner import Runner
-from test_v4_preflight import make_stopped
-from test_v4_runtime import rig as rig
+
+# Imported fixtures must remain visible to pytest.
+__all__ = ["rig"]
 
 RID = "recursive-3m155-00001"
 SAVED = "failed capture; recovered clean; permanently withheld"
@@ -27,8 +30,8 @@ def put(path, data=b""):
 
 @pytest.fixture
 def halted(rig, monkeypatch):
-    import supervise_recursive_bulk as bulk
     import settle_v4_tranche as settle
+    import supervise_recursive_bulk as bulk
 
     runner, old = make_stopped(rig, monkeypatch, spent=RID)
     runner.spec["previous_setup"]["guard"] = RID
@@ -312,7 +315,7 @@ def test_crash_inside_automatic_recovery_preserves_one_debit(
 def test_partial_automatic_move_stops_on_conflicting_receipts(
     automatic, monkeypatch, problem
 ):
-    runner, c, take = automatic
+    runner, c, _take = automatic
     audit = guard.guard_folder(c, 1)
     move = setup.move_once
 

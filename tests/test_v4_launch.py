@@ -3,16 +3,16 @@
 import hashlib
 import io
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tarfile
+from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import v4_runtime as rt
-from v4_launch import BOOT, packet, acknowledge
+from v4_launch import BOOT, acknowledge, packet
 
 
 def fixture(root):
@@ -25,9 +25,11 @@ def fixture(root):
     )
     row = rt.write(root / "inputs/test.json", {})
     identity = rt.write(root / "release.tar.gz", b"test")
-    spec = dict(
-        files={main: digest}, indexes={"test.json": row}, archive_sha256=identity
-    )
+    spec = {
+        "files": {main: digest},
+        "indexes": {"test.json": row},
+        "archive_sha256": identity,
+    }
     key = rt.write(root / "campaign.json", spec)
     return spec, key
 
@@ -59,6 +61,7 @@ def test_bootstrap_transfers_pinned_files_and_refuses_overwrite(tmp_path):
             timeout=15,
             input=payload,
             capture_output=True,
+            check=False,
         )
 
     assert invoke("install", data[:-1]).returncode != 0
@@ -85,7 +88,7 @@ def test_zero_ssh_exit_is_not_a_receipt():
         for output in (b"", b"{}", b'{"run":"other","detached":12}'):
             with pytest.raises(rt.Blocked):
                 acknowledge(action, "current", output)
-    assert acknowledge("check", "current", b'{"ready":false}') == dict(ready=False)
+    assert acknowledge("check", "current", b'{"ready":false}') == {"ready": False}
     assert (
         acknowledge(
             "resume", "current", b'{"ready":true}\n{"detached":12,"run":"current"}'
@@ -110,11 +113,11 @@ def test_detached_launch_returns_the_preflight_estimate_without_starting_twice(
     spec, _ = fixture(pkg)
     pkg.chmod(0o700)
     runner = "scripts/ops/v4_runner.py"
-    estimate = dict(
-        closure=dict(seconds=[100, 200, 300], exceeding_deadline=1),
-        campaign=dict(seconds=250),
-    )
-    check = rt.encode(dict(ready=True, eta=estimate))
+    estimate = {
+        "closure": {"seconds": [100, 200, 300], "exceeding_deadline": 1},
+        "campaign": {"seconds": 250},
+    }
+    check = rt.encode({"ready": True, "eta": estimate})
     code = (
         "import sys\n"
         "assert sys.flags.isolated\n"

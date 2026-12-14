@@ -3,11 +3,11 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import re
 import secrets
 import subprocess
 import tempfile
+from pathlib import Path
 
 from dotenv import dotenv_values
 
@@ -26,19 +26,33 @@ def deploy(directory, env_file, *, update):
     config = directory / "watch.json"
     env = dotenv_values(env_file, interpolate=False)
     topic = env["NTFY_TOPIC"]
-    if (not re.fullmatch("[A-Za-z0-9_-]{1,64}", topic)
-            or env.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/") != "https://ntfy.sh"):
+    if (
+        not re.fullmatch("[A-Za-z0-9_-]{1,64}", topic)
+        or env.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/") != "https://ntfy.sh"
+    ):
         raise ValueError("require the existing ntfy.sh incident channel")
     reserve = directory / "phone.json"
-    if reserve.exists() or reserve.is_symlink():
-        if (reserve.is_symlink() or reserve.stat().st_mode & 0o077 or reserve.stat().st_uid != os.getuid()
-                or json.loads(reserve.read_bytes()) != {"topic":topic}):
-            raise ValueError("the existing phone configuration differs")
+    if os.path.lexists(reserve) and (
+        reserve.is_symlink()
+        or not reserve.is_file()
+        or reserve.stat().st_mode & 0o077
+        or reserve.stat().st_uid != os.getuid()
+        or json.loads(reserve.read_bytes()) != {"topic": topic}
+    ):
+        raise ValueError("the existing phone configuration differs")
     os.environ.update(WRANGLER_SEND_METRICS="false", NO_COLOR="1")
 
     def wrangler(*args):
-        return subprocess.run(["wrangler", *args], cwd=HERE, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
+        return subprocess.run(
+            ["wrangler", *args],
+            cwd=HERE,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=180,
+            check=False,
+        )
 
     status = wrangler("deployments", "status")
     if update:
@@ -53,21 +67,32 @@ def deploy(directory, env_file, *, update):
             out.flush()
             os.fsync(out.fileno())
     key = key_file.read_text()
-    if not re.fullmatch("[0-9a-f]{64}", key) or key_file.is_symlink() or key_file.stat().st_mode & 0o077:
+    if (
+        not re.fullmatch("[0-9a-f]{64}", key)
+        or key_file.is_symlink()
+        or key_file.stat().st_mode & 0o077
+    ):
         raise ValueError("invalid local monitoring key")
     if update and json.loads(config.read_text())["key"] != key:
         raise ValueError("update would change key")
     with tempfile.TemporaryDirectory(dir=directory) as folder:
         path = Path(folder) / "bindings.json"
-        path.write_text(json.dumps(dict(WATCH_KEY=key, NTFY_TOPIC=topic)))
+        path.write_text(json.dumps({"WATCH_KEY": key, "NTFY_TOPIC": topic}))
         completed = wrangler("deploy", "--secrets-file", str(path))
-    endpoint = re.search(r"https://trueskate-v4-watch\.[a-zA-Z0-9-]+\.workers\.dev", completed.stdout)
+    endpoint = re.search(
+        r"https://trueskate-v4-watch\.[a-zA-Z0-9-]+\.workers\.dev", completed.stdout
+    )
     if completed.returncode or not endpoint:
         codes = re.findall(r"code: (\d+)", completed.stdout)
-        print(re.sub(r"[A-Za-z0-9_./-]{21,}|[\w.-]+@[\w.-]+", "[redacted]",
-                     completed.stdout.replace(key, "***").replace(topic, "***"))[-1200:])
+        print(
+            re.sub(
+                r"[A-Za-z0-9_./-]{21,}|[\w.-]+@[\w.-]+",
+                "[redacted]",
+                completed.stdout.replace(key, "***").replace(topic, "***"),
+            )[-1200:]
+        )
         raise RuntimeError(f"monitor deployment incomplete {codes}")
-    value = dict(endpoint=endpoint.group(), key=key)
+    value = {"endpoint": endpoint.group(), "key": key}
     if update:
         if json.loads(config.read_text()) != value:
             raise RuntimeError("endpoint changed")
@@ -78,7 +103,7 @@ def deploy(directory, env_file, *, update):
             os.fsync(out.fileno())
     if not reserve.exists():
         with reserve.open("x") as file:
-            json.dump({"topic":topic},file)
+            json.dump({"topic": topic}, file)
             file.flush()
             os.fsync(file.fileno())
     print("Dedicated monitor deployed. Run the silent probe before use.")

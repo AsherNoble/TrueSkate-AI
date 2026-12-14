@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
-import traceback
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 RELEASE = Path(__file__).resolve().parents[2]
 if __name__ == "__main__" and sys.flags.isolated:
@@ -241,19 +240,19 @@ class Runner:
     def snapshot(self, status):
         replace(
             self.folder / "state.json",
-            dict(
-                run=self.spec["run"],
-                pid=os.getpid(),
-                phase=self.phase,
-                tranche=self.cycle.slug,
-                status=status,
-                utc=utc(),
-                completed=self.index,
-                incident=self.incident,
-                incident_detail=self.incident_detail,
-                eta=self.eta(),
-                observed=self.observed[-self.index :] if self.index else [],
-            ),
+            {
+                "run": self.spec["run"],
+                "pid": os.getpid(),
+                "phase": self.phase,
+                "tranche": self.cycle.slug,
+                "status": status,
+                "utc": utc(),
+                "completed": self.index,
+                "incident": self.incident,
+                "incident_detail": self.incident_detail,
+                "eta": self.eta(),
+                "observed": self.observed[-self.index :] if self.index else [],
+            },
         )
 
     def report(self, event, code=""):
@@ -424,7 +423,7 @@ class Runner:
                 c.directory / "gui.log",
                 supervise=lambda: c.supervise(lease, pin),
             )
-            write(c.directory / "gui-exit.json", dict(utc=utc(), returncode=code))
+            write(c.directory / "gui-exit.json", {"utc": utc(), "returncode": code})
         else:
             self.step("recover", action="reconcile collector")
             require(
@@ -479,10 +478,10 @@ class Runner:
                     self.tick()
             self.step(phase, attempt=num)
             since = utc()
-            write(intent, dict(key=key, attempt=num, started=since))
+            write(intent, {"key": key, "attempt": num, "started": since})
             code = self.child(action, phase, stem.with_suffix(".log"), env=env)
             again = bool(code) and retryable(c, since)
-            write(outcome, dict(returncode=code, ended=utc(), retryable=again))
+            write(outcome, {"returncode": code, "ended": utc(), "retryable": again})
             if not code:
                 regular(success)
                 return
@@ -497,9 +496,12 @@ class Runner:
         self.storage("copy", key)
         self.storage("verify", key)
         gate = c.handback(result, key)
-        record = dict(
-            tranche=c.slug, collector=result, storage=gate, started=self.opened
-        )
+        record = {
+            "tranche": c.slug,
+            "collector": result,
+            "storage": gate,
+            "started": self.opened,
+        }
         write(c.directory / "verified.json", record)
         return record
 
@@ -575,7 +577,7 @@ class Runner:
 
     def resume_ready(self):
         # Do not re-arm a resolved monitor until a real retry is possible.
-        from v4_guard_stop import active, ForegroundStop, next_ids, resume_preservation
+        from v4_guard_stop import ForegroundStop, active, next_ids, resume_preservation
         from v4_preflight import reconcile_setup
 
         c = self.cycle
@@ -636,7 +638,7 @@ class Runner:
             self.phase = "recover"
             self.reconcile()
         else:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             require(
                 when(self.spec["prepared"]) <= now < when(self.spec["launch_before"]),
                 "launch window expired",
@@ -645,16 +647,16 @@ class Runner:
             self.deadline = (now + timedelta(hours=self.spec["hours"])).isoformat()
             write(
                 self.folder / "started.json",
-                dict(
-                    key=self.key,
-                    run=self.spec["run"],
-                    started=now.isoformat(),
-                    deadline=self.deadline,
-                    launch=launch_estimate(
+                {
+                    "key": self.key,
+                    "run": self.spec["run"],
+                    "started": now.isoformat(),
+                    "deadline": self.deadline,
+                    "launch": launch_estimate(
                         self.spec, self.observed, now.isoformat(), self.deadline
                     ),
-                    commit=self.spec["commit"],
-                ),
+                    "commit": self.spec["commit"],
+                },
             )
         try:
             if self.index < len(self.spec["cycles"]):
@@ -671,7 +673,7 @@ class Runner:
                 c.directory.mkdir(mode=0o700, exist_ok=True)
                 start = c.directory / "start.json"
                 if not os.path.lexists(start):
-                    write(start, dict(utc=utc(), tranche=c.slug, key=self.key))
+                    write(start, {"utc": utc(), "tranche": c.slug, "key": self.key})
                 row = read(start)
                 require(
                     row["key"] == self.key and row["tranche"] == c.slug,
@@ -688,30 +690,30 @@ class Runner:
                 write(c.directory / "estimate.json", prediction)
                 write(
                     c.directory / "projection.json",
-                    dict(
-                        reconstructed=bool(
+                    {
+                        "reconstructed": bool(
                             self.spec.get("previous_setup") and self.index == 0
                         ),
-                        estimate=projection(
+                        "estimate": projection(
                             self.observed,
                             [c.item["limit"]],
                             now=self.opened,
                             deadline=self.deadline,
                         ),
-                    ),
+                    },
                 )
                 self.accept(self.one())
             self.phase = "done"
             self.report("finish")
             self.active = False
-            final = dict(
-                run=self.spec["run"],
-                key=self.key,
-                completed=self.index,
-                verified=sum(r["clips"] for r in self.observed[-self.index :]),
-                trainable=sum(r["trainable"] for r in self.observed[-self.index :]),
-                utc=utc(),
-            )
+            final = {
+                "run": self.spec["run"],
+                "key": self.key,
+                "completed": self.index,
+                "verified": sum(r["clips"] for r in self.observed[-self.index :]),
+                "trainable": sum(r["trainable"] for r in self.observed[-self.index :]),
+                "utc": utc(),
+            }
             write(self.folder / "finished.json", final)
             self.log("finished", verified=final["verified"])
             self.snapshot("finished")
@@ -739,19 +741,19 @@ class Runner:
             delay = self.watch.phone.budget(
                 when(proof["deadline"]).timestamp() - time.time()
             )
-            return dict(
-                ready=ready(self.rig, proof["deadline"]),
-                setup_only=not proof.get("withheld"),
-                withheld=proof.get("withheld"),
-                recording_starts=int(bool(proof.get("recorded"))),
-                prior_released=proof["released_at"],
-                deadline=proof["deadline"],
-                first=proof["cycle_start"],
-                physical_attempts=len(proof.get("earlier", []))
+            return {
+                "ready": ready(self.rig, proof["deadline"]),
+                "setup_only": not proof.get("withheld"),
+                "withheld": proof.get("withheld"),
+                "recording_starts": int(bool(proof.get("recorded"))),
+                "prior_released": proof["released_at"],
+                "deadline": proof["deadline"],
+                "first": proof["cycle_start"],
+                "physical_attempts": len(proof.get("earlier", []))
                 + int(bool(proof.get("withheld"))),
-                files=len(proof["files"]),
-                alert_delay_seconds=delay,
-            )
+                "files": len(proof["files"]),
+                "alert_delay_seconds": delay,
+            }
         for i in range(len(self.spec["cycles"])):
             cycle = self.make_cycle(i)
             cycle.free_paths(fresh=True)
@@ -763,21 +765,19 @@ class Runner:
         require(
             len(reserved) == self.spec["reserved_before"], "reservation history changed"
         )
-        horizon = (
-            datetime.now(timezone.utc) + timedelta(hours=self.spec["hours"])
-        ).isoformat()
+        horizon = (datetime.now(UTC) + timedelta(hours=self.spec["hours"])).isoformat()
         self.deadline = horizon
-        return dict(
-            ready=ready(self.rig, horizon),
-            alert_delay_seconds=alert_delay,
-            commit=self.spec["commit"],
-            cycles=self.spec["cycles"],
-            first=manifest["quotas"],
-            reserved=len(reserved),
-            plans=len(pins),
-            free_gib=round(self.rig.free() / 2**30, 2),
-            eta=self.eta(),
-        )
+        return {
+            "ready": ready(self.rig, horizon),
+            "alert_delay_seconds": alert_delay,
+            "commit": self.spec["commit"],
+            "cycles": self.spec["cycles"],
+            "first": manifest["quotas"],
+            "reserved": len(reserved),
+            "plans": len(pins),
+            "free_gib": round(self.rig.free() / 2**30, 2),
+            "eta": self.eta(),
+        }
 
 
 def main():
@@ -833,9 +833,7 @@ def main():
                 reconcile_setup(runner, apply=False)
             deadline = initial["deadline"]
         else:
-            deadline = (
-                datetime.now(timezone.utc) + timedelta(hours=spec["hours"])
-            ).isoformat()
+            deadline = (datetime.now(UTC) + timedelta(hours=spec["hours"])).isoformat()
         require(when(utc()) < when(deadline), "expired service window")
         holds = tuple(
             p for i in range(len(spec["cycles"])) for p in runner.make_cycle(i).holds
@@ -862,8 +860,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:
-        traceback.print_exc()
-        sys.exit(1)
+    main()

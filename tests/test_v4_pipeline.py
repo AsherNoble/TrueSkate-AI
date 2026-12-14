@@ -4,12 +4,12 @@ Only the phone, rig load sensors, movie exporter, notification and network are
 substituted. Recovery must use the same leases, recordings and cloud objects.
 """
 
-from collections import Counter
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -17,18 +17,21 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import assemble_timed_pico_corpus as assembler
 import v4_cycle
-import v4_reclaim
 import v4_receive
-import v4_runtime as rt
+import v4_reclaim
 import v4_runner
+import v4_runtime as rt
 import v4_storage
-from v4_release import install
-from trueskate_ai.idm.timed_dataset import load_bundle
-from test_drive_archive import recording as recording, Store
-from test_v4_runtime import rig as rig
-from test_v4_handback import batch as batch
-from test_v4_runner import FakeWatch
+from test_drive_archive import Store, recording
+from test_v4_handback import batch
 from test_v4_release import archive
+from test_v4_runner import FakeWatch
+from test_v4_runtime import rig
+from trueskate_ai.idm.timed_dataset import load_bundle
+from v4_release import install
+
+# Imported fixtures must remain visible to pytest.
+__all__ = ["batch", "recording", "rig"]
 
 
 def put(path, data):
@@ -49,7 +52,11 @@ def stage_take(c, source, rid):
     pin = put(c.root / "manifest.json", manifest)
     put(
         c.capture / "campaign.json",
-        dict(manifest_sha256=pin, recordings={rid: "admitted"}, pending_exports=[]),
+        {
+            "manifest_sha256": pin,
+            "recordings": {rid: "admitted"},
+            "pending_exports": [],
+        },
     )
     for name in (
         "campaign.lock",
@@ -68,73 +75,76 @@ def stage_take(c, source, rid):
     identity, _ = load_bundle(bundle / "bundle.json")
     admission = take / "admission.json"
     rt.replace(admission, dict(rt.read(admission), id=rid, bundle_digest=identity))
-    return dict(
-        owner=c.owner,
-        manifest_sha256=pin,
-        release_commit=c.spec["commit"],
-        release_tar_sha256=c.spec["archive_sha256"],
-        plans={rid: "synthetic"},
-        target=1,
-    )
+    return {
+        "owner": c.owner,
+        "manifest_sha256": pin,
+        "release_commit": c.spec["commit"],
+        "release_tar_sha256": c.spec["archive_sha256"],
+        "plans": {rid: "synthetic"},
+        "target": 1,
+    }
 
 
 def record(c):
     book = rt.read(c.desk / "booking.json")
     (rid,) = book["plans"]
     token = book["token"]
-    put(c.desk / "gui-started.json", dict(token=token, pid=999999999))
-    rt.append(c.desk / "events.jsonl", dict(utc=rt.utc(), phase="collect"))
+    put(c.desk / "gui-started.json", {"token": token, "pid": 999999999})
+    rt.append(c.desk / "events.jsonl", {"utc": rt.utc(), "phase": "collect"})
     root = c.root / "batch-01"
     txn = root / "restore-transaction"
-    put(txn / "events.jsonl", dict(phase="capture", utc=rt.utc()))
-    receipt = put(root / "restore.json", dict(restored=True))
+    put(txn / "events.jsonl", {"phase": "capture", "utc": rt.utc()})
+    receipt = put(root / "restore.json", {"restored": True})
     clock = put(
-        root / "restore-clock.json", dict(status="passed", received=8, armed=False)
+        root / "restore-clock.json", {"status": "passed", "received": 8, "armed": False}
     )
-    proof = dict(receipt_sha256=receipt, clock_sha256=clock)
+    proof = {"receipt_sha256": receipt, "clock_sha256": clock}
     take = c.capture / rid
     bundle = c.root / ("closed-v" + c.name.removeprefix("round")) / "bundle"
     shutil.copytree(take / "admitted-bundle", bundle)
     identity, _ = load_bundle(bundle / "bundle.json")
-    progress = dict(clips=1, stop=None, complete=True, smoke=True)
-    handoff = dict(
-        manifest=str(c.root / "manifest.json"),
-        capture=str(c.capture),
-        manifest_sha256=book["manifest_sha256"],
-        ledger_sha256=rt.sha(c.capture / "campaign.json"),
-        bundle_digest=identity,
-        bundle_root=str(bundle),
-        restoration=proof,
-        progress=progress,
-        recording_ids=[rid],
-        reserved_ids=[rid],
-        admitted=[
-            dict(
-                id=rid,
-                clips=1,
-                trainable_clips=1,
-                admission_sha256=rt.sha(take / "admission.json"),
-            )
+    progress = {"clips": 1, "stop": None, "complete": True, "smoke": True}
+    handoff = {
+        "manifest": str(c.root / "manifest.json"),
+        "capture": str(c.capture),
+        "manifest_sha256": book["manifest_sha256"],
+        "ledger_sha256": rt.sha(c.capture / "campaign.json"),
+        "bundle_digest": identity,
+        "bundle_root": str(bundle),
+        "restoration": proof,
+        "progress": progress,
+        "recording_ids": [rid],
+        "reserved_ids": [rid],
+        "admitted": [
+            {
+                "id": rid,
+                "clips": 1,
+                "trainable_clips": 1,
+                "admission_sha256": rt.sha(take / "admission.json"),
+            }
         ],
-    )
+    }
     put(bundle.parent / "handoff.json", handoff)
-    rt.append(c.desk / "events.jsonl", dict(utc=rt.utc(), phase="close"))
-    status = dict(
-        stage="close", status="finished", progress=progress, restoration=proof
-    )
+    rt.append(c.desk / "events.jsonl", {"utc": rt.utc(), "phase": "close"})
+    status = {
+        "stage": "close",
+        "status": "finished",
+        "progress": progress,
+        "restoration": proof,
+    }
     put(c.desk / "status.json", status)
     put(
         c.desk / "result.json",
-        dict(
-            token=token,
-            collector_release_commit=c.spec["commit"],
-            handoff=handoff,
-            safe_to_release=True,
-            error=None,
-            pack_error=None,
-            status=status,
-            reopened_loader_digest=identity,
-        ),
+        {
+            "token": token,
+            "collector_release_commit": c.spec["commit"],
+            "handoff": handoff,
+            "safe_to_release": True,
+            "error": None,
+            "pack_error": None,
+            "status": status,
+            "reopened_loader_digest": identity,
+        },
     )
 
 
@@ -173,18 +183,18 @@ def pipeline(rig, recording, batch, monkeypatch):
         monkeypatch.setattr(mod, "REVIEWED_BOARD", pins)
     source = recording[0]
     shutil.copytree(source / "qual", rig.evidence / "qual")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     result, gate, *_ = batch
-    prior = dict(
-        tranche="round4a-20261214",
-        collector=result,
-        started=(now - timedelta(hours=3)).isoformat(),
-        storage=dict(
+    prior = {
+        "tranche": "round4a-20261214",
+        "collector": result,
+        "started": (now - timedelta(hours=3)).isoformat(),
+        "storage": dict(
             gate,
             tranche="round4a-20261214",
             released_at=(now - timedelta(hours=1)).isoformat(),
         ),
-    )
+    }
     commit = "c" * 40
     run = "a" * 32
     pkg = rig.releases / ("v4-campaign-" + commit[:10] + "-" + run[:10])
@@ -194,20 +204,20 @@ def pipeline(rig, recording, batch, monkeypatch):
     ids = ["recursive-v3-3m155-123450", "recursive-v2-3m155-123451"]
     preview = rt.read(source / "round/manifest.json")
     preview["recordings"][0]["id"] = ids[0]
-    spec = dict(
-        run=run,
-        commit=commit,
-        prior=[prior],
-        cycles=[dict(tranche="round4" + t + "-20261214", limit=1) for t in "bc"],
-        hours=12,
-        prepared=now.isoformat(),
-        launch_before=(now + timedelta(hours=2)).isoformat(),
-        reclamation="reclaim",
-        files=files,
-        archive_sha256=rt.sha(packet),
-        preview=preview,
-        indexes={rid + ".json": "synthetic" for rid in ids},
-    )
+    spec = {
+        "run": run,
+        "commit": commit,
+        "prior": [prior],
+        "cycles": [{"tranche": "round4" + t + "-20261214", "limit": 1} for t in "bc"],
+        "hours": 12,
+        "prepared": now.isoformat(),
+        "launch_before": (now + timedelta(hours=2)).isoformat(),
+        "reclamation": "reclaim",
+        "files": files,
+        "archive_sha256": rt.sha(packet),
+        "preview": preview,
+        "indexes": {rid + ".json": "synthetic" for rid in ids},
+    }
     key = put(pkg / "campaign.json", spec)
     watch = FakeWatch(spec)
     store = Store()

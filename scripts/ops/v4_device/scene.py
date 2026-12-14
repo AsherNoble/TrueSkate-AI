@@ -53,7 +53,7 @@ def main():
         ].astype(float)
         return float((b[..., 0] - (b[..., 1] + b[..., 2]) / 2).mean())
 
-    record = dict(rid=rid, park=park, skateboard=slot, steps=[])
+    record = {"rid": rid, "park": park, "skateboard": slot, "steps": []}
     cfg = SimpleNamespace(
         rsd=None,
         phone_ip=opt("--phone-ip"),
@@ -81,7 +81,7 @@ def main():
                 )
                 time.sleep(4)
             shot = s.shot("heal-before")
-            record["steps"].append(dict(before=shot))
+            record["steps"].append({"before": shot})
             booking = supervised(root)
             if "withheld" in booking:
                 from v4_device.withheld import inspect_idle
@@ -127,14 +127,14 @@ def main():
                 )
             s.execute(s.profile["board_close"])
             record["steps"].append(
-                dict(
-                    board=slot,
-                    card=card,
-                    card_redness=r0,
-                    action=action,
-                    equipped=after,
-                    equipped_redness=r1,
-                )
+                {
+                    "board": slot,
+                    "card": card,
+                    "card_redness": r0,
+                    "action": action,
+                    "equipped": after,
+                    "equipped_redness": r1,
+                }
             )
             proof = None
             for k in range(8):
@@ -153,11 +153,11 @@ def main():
                     )
                     break
                 except ValueError as e:
-                    record["steps"].append(dict(gameplay=game, refused=str(e)))
+                    record["steps"].append({"gameplay": game, "refused": str(e)})
                     time.sleep(1)
             if proof is None:
                 raise RuntimeError("healed gameplay failed the park check")
-            record["steps"].append(dict(gameplay=game, verified=True))
+            record["steps"].append({"gameplay": game, "verified": True})
             save(state, dict(cur, park=park, skateboard=slot, ready=True))
             record["status"] = "healed"
     except BaseException as e:
@@ -166,8 +166,8 @@ def main():
         try:
             cur = json.loads(state.read_text())
             save(state, dict(cur, ready=False))
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError, RuntimeError) as failure:
+            record["invalidation_failure"] = type(failure).__name__
     (out / "heal.json").write_text(json.dumps(record, indent=1, default=str))
     print(record["status"], record.get("error", ""), flush=True)
     sys.exit(0 if record["status"] == "healed" else 1)

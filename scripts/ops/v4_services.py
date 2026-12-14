@@ -6,12 +6,12 @@ maintenance command can publish a working pair after a live, recorder-free check
 
 from __future__ import annotations
 
-from datetime import timezone
-from pathlib import Path
 import os
 import plistlib
 import re
 import subprocess
+from datetime import UTC
+from pathlib import Path
 from types import SimpleNamespace
 
 from v4_device.context import PILOT
@@ -75,6 +75,7 @@ def verify_app(app, bundle):
         ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)],
         timeout=30,
         capture_output=True,
+        check=False,
     )
     require(result.returncode == 0, "invalid app signature")
     info = plistlib.loads(regular(app / "Info.plist").read_bytes())
@@ -101,7 +102,7 @@ def verify_app(app, bundle):
 
 def coverage(doc, team, bundle, udid, deadline):
     ent = doc["Entitlements"]
-    expires = doc["ExpirationDate"].replace(tzinfo=timezone.utc)
+    expires = doc["ExpirationDate"].replace(tzinfo=UTC)
     require(
         doc["TeamIdentifier"] == doc["ApplicationIdentifierPrefix"] == [team]
         and ent["com.apple.developer.team-identifier"] == team
@@ -109,7 +110,7 @@ def coverage(doc, team, bundle, udid, deadline):
         and ent["get-task-allow"] is True
         and doc["DeveloperCertificates"]
         and udid.casefold() in {d.casefold() for d in doc["ProvisionedDevices"]}
-        and doc["CreationDate"].replace(tzinfo=timezone.utc) <= when(utc())
+        and doc["CreationDate"].replace(tzinfo=UTC) <= when(utc())
         and expires > max(when(utc()), when(deadline)),
         "WebDriverAgent or helper profile missing, expired, or does not cover XR2 through the deadline",
     )

@@ -187,12 +187,12 @@ def remaining_validation(c, book, reserved, progress):
     check_selection(c.spec["preview"], PAIR[0], held)
     # allocation consumes reservation and admission lists. This block has
     # spent schedules but no admissions and never enters the archive history.
-    spent = dict(
-        manifest_sha256=book["manifest_sha256"],
-        reserved_ids=reserved,
-        admitted=[],
-        progress=progress,
-    )
+    spent = {
+        "manifest_sha256": book["manifest_sha256"],
+        "reserved_ids": reserved,
+        "admitted": [],
+        "progress": progress,
+    }
     manifest, _, pins = choose(
         c.root,
         [*closed, spent],
@@ -208,11 +208,11 @@ def remaining_validation(c, book, reserved, progress):
         and all(c.spec["indexes"][rid + ".json"] == pin for rid, pin in pins.items()),
         "next plans are outside the approved packet",
     )
-    return dict(
-        validation_after=c.spec["validation_after"],
-        remaining_plans=pins,
-        mode=c.spec["reclamation"],
-    )
+    return {
+        "validation_after": c.spec["validation_after"],
+        "remaining_plans": pins,
+        "mode": c.spec["reclamation"],
+    }
 
 
 def timing_withheld(take):
@@ -239,12 +239,12 @@ def timing_withheld(take):
         and 0 < pts[-1] - pts[0] <= 180,
         "unverified independent timing rejection",
     )
-    return dict(
-        frames=len(pts),
-        first_to_last_seconds=round(pts[-1] - pts[0], 6),
-        export_sha256=export["sha256"],
-        timing_sha256=sha(regular(take / "clock-evidence.json")),
-    )
+    return {
+        "frames": len(pts),
+        "first_to_last_seconds": round(pts[-1] - pts[0], 6),
+        "export_sha256": export["sha256"],
+        "timing_sha256": sha(regular(take / "clock-evidence.json")),
+    }
 
 
 def settled_block(c, root, book, local, ledger, reserved):
@@ -274,15 +274,19 @@ def settled_block(c, root, book, local, ledger, reserved):
         and local["error"] == "RuntimeError('no admitted clips for handoff')"
         and not local.get("physical_stop")
         and progress
-        == dict(
-            clips=0, complete=False, recordings=len(reserved), smoke=True, stop=None
-        )
+        == {
+            "clips": 0,
+            "complete": False,
+            "recordings": len(reserved),
+            "smoke": True,
+            "stop": None,
+        }
         and set(ledger["recordings"]) == set(reserved)
         and set(ledger["capture_failures"]) == set(prior)
         and ledger["recordings"][rid] == "withheld independent timing evidence"
         and list(txn.glob("tunnel-batch-*")) == [txn / "tunnel-batch-001"]
         and read(txn / "tunnel-batch-001/result.json")
-        == dict(status="stopped", reason=HANDOFF, attempts=1, returncode=0),
+        == {"status": "stopped", "reason": HANDOFF, "attempts": 1, "returncode": 0},
         "unexpected or unreviewed settlement",
     )
     require(
@@ -322,11 +326,11 @@ def settled_block(c, root, book, local, ledger, reserved):
         )
         pts = read(take / "native_pts.json")
         faults.append(
-            dict(
-                id=spent,
-                frames=len(pts),
-                first_to_last_seconds=round(pts[-1] - pts[0], 6),
-            )
+            {
+                "id": spent,
+                "frames": len(pts),
+                "first_to_last_seconds": round(pts[-1] - pts[0], 6),
+            }
         )
     last = timing_withheld(cap / rid)
     return dict(last, guards=faults), remaining_validation(c, book, reserved, progress)
@@ -611,10 +615,9 @@ def preserve(rig, package, key, watch, backed, apply):
 
 
 def remote(launch):
+    from v4_device.context import PILOT
     from v4_heartbeat import Watch
     from v4_runtime import Rig
-
-    from v4_device.context import PILOT
 
     rig = Rig()
     # The installed independent clock checker uses the same PyAV build as

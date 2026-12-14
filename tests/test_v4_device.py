@@ -1,17 +1,20 @@
 """No phone, USB, Drive or training data."""
-import os
-from pathlib import Path
+
 import sys
-from types import SimpleNamespace
 import time
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
-import v4_runtime as rt
 import v4_predispatch as p
-from v4_device import context, transaction, navigation
+import v4_runtime as rt
 from test_v4_runtime import rig
+from v4_device import context, navigation, transaction
+
+# Imported fixtures must remain visible to pytest.
+__all__ = ["rig"]
 
 RID = "recursive-v2-3m155-123456"
 
@@ -25,17 +28,28 @@ def put(path, value):
 @pytest.fixture
 def live(rig, monkeypatch):
     root = rig.evidence / "M1-RECURSIVE-ROUND4I-20261214"
-    m = put(root / "manifest.json", dict(recordings=[dict(id=RID)]))
+    m = put(root / "manifest.json", {"recordings": [{"id": RID}]})
     control = root / "controller"
     control.mkdir()
     lease = rt.Lease(rig, control)
     row = lease.acquire("codex round4i-20261214", "fixture", 120)
     owner = row["who"]
-    book = dict(owner=owner, manifest_sha256=rt.sha(m), token=row["v4_token"], until=row["until"],
-                physical_deadline=time.time()+3600)
+    book = {
+        "owner": owner,
+        "manifest_sha256": rt.sha(m),
+        "token": row["v4_token"],
+        "until": row["until"],
+        "physical_deadline": time.time() + 3600,
+    }
     put(control / "booking.json", book)
-    put(control / "supervision.json", dict(booking=rt.sha(control/"booking.json"), time=time.time(),
-                                           token=row["v4_token"]))
+    put(
+        control / "supervision.json",
+        {
+            "booking": rt.sha(control / "booking.json"),
+            "time": time.time(),
+            "token": row["v4_token"],
+        },
+    )
     put(root / "decode-threads", b"2\n")
     put(root / "captures/PAUSE", b"")
     monkeypatch.setattr(context, "Rig", lambda: rig)
@@ -51,7 +65,7 @@ def test_controller_permit_does_not_replace_marker_or_pause(live):
     (root / "captures/PAUSE").unlink()
     assert context.guard(root) == book
     permit = root / "controller/supervision.json"
-    rt.replace(permit, dict(rt.read(permit), time=time.time()-71))
+    rt.replace(permit, dict(rt.read(permit), time=time.time() - 71))
     with pytest.raises(rt.Blocked, match="supervisor"):
         context.guard(root)
     assert context.marker(root) == book["owner"]  # Restore can still run.
@@ -61,7 +75,10 @@ def test_controller_permit_does_not_replace_marker_or_pause(live):
 
 
 def test_campaign_cannot_enable_the_completed_transport_pilot(monkeypatch):
-    for name in ("TRUESKATE_WDA_FOREGROUND_TAKE", "TRUESKATE_WDA_FOREGROUND_TIMING_TAKE"):
+    for name in (
+        "TRUESKATE_WDA_FOREGROUND_TAKE",
+        "TRUESKATE_WDA_FOREGROUND_TIMING_TAKE",
+    ):
         monkeypatch.setenv(name, RID)
     env = transaction.capture_env()
     assert "TRUESKATE_WDA_FOREGROUND_TAKE" not in env
@@ -72,137 +89,234 @@ def test_campaign_cannot_enable_the_completed_transport_pilot(monkeypatch):
 @pytest.fixture
 def refusal(live, monkeypatch):
     import fixed_scene_selector
-    import supervise_recursive_bulk
     import run_timed_pico_capture_ahead as ahead
+    import supervise_recursive_bulk
 
     root, book, lease = live
     cap = root / "captures"
-    ledger = put(cap / "campaign.json", dict(manifest_sha256=book["manifest_sha256"],
-                 retry_clean_faults=3, recordings={RID: p.REFUSAL}, capture_failures={}, pending_exports=[]))
+    ledger = put(
+        cap / "campaign.json",
+        {
+            "manifest_sha256": book["manifest_sha256"],
+            "retry_clean_faults": 3,
+            "recordings": {RID: p.REFUSAL},
+            "capture_failures": {},
+            "pending_exports": [],
+        },
+    )
     put(root / "selector-state.json", {"ready": False})
     txn = root / "batch-01/restore-transaction"
     put(txn / "persistent-label-worker/worker-status.json", {"status": "stopped"})
     last = txn / "tunnel-batch-001"
-    stopped = dict(status="blocked", reason=p.STOPPED+RID, attempts=0)
+    stopped = {"status": "blocked", "reason": p.STOPPED + RID, "attempts": 0}
     put(last / "result.json", dict(stopped, returncode=1))
-    put(last / "capture-ahead/supervisor.json", dict(stopped, config={
-        "manifest_sha256": book["manifest_sha256"], "forward": ["--rig-owner", book["owner"]]}))
-    for name in ("campaign.lock", "offline-label-worker.lock", "attachment-transition.lock"):
+    put(
+        last / "capture-ahead/supervisor.json",
+        dict(
+            stopped,
+            config={
+                "manifest_sha256": book["manifest_sha256"],
+                "forward": ["--rig-owner", book["owner"]],
+            },
+        ),
+    )
+    for name in (
+        "campaign.lock",
+        "offline-label-worker.lock",
+        "attachment-transition.lock",
+    ):
         put(cap / name, b"")
-    for name in ("clock-menu-preflight.bin", "clock-menu-preflight.json", "scene-selection/00008-session-marker-menu.png"):
+    for name in (
+        "clock-menu-preflight.bin",
+        "clock-menu-preflight.json",
+        "scene-selection/00008-session-marker-menu.png",
+    ):
         put(cap / RID / name, b"evidence")
-    put(cap / RID / "events.jsonl", dict(event="stopped", error=p.MENU))
+    put(cap / RID / "events.jsonl", {"event": "stopped", "error": p.MENU})
     monkeypatch.setattr(fixed_scene_selector, "LEASE", lease.rig.marker)
-    monkeypatch.setattr(supervise_recursive_bulk, "restore_verified", lambda *a: {"restored": True})
+    monkeypatch.setattr(
+        supervise_recursive_bulk, "restore_verified", lambda *a: {"restored": True}
+    )
     monkeypatch.setattr(ahead, "rows_for", lambda path: rt.read(path)["recordings"])
+
     def withhold():
-        return p.withhold(root/"manifest.json", cap, txn, book["owner"], lambda: context.guard(root, paused=True))
+        return p.withhold(
+            root / "manifest.json",
+            cap,
+            txn,
+            book["owner"],
+            lambda: context.guard(root, paused=True),
+        )
+
     return cap, ledger, withhold
 
 
 def test_exact_refusal_preserves_tree_and_ledger_and_never_retries(refusal):
     cap, ledger, withhold = refusal
     before = rt.sha(ledger)
-    inode = (cap/RID).stat().st_ino
+    inode = (cap / RID).stat().st_ino
     proof = withhold()
     saved = Path(proof["preserved"])
     assert proof["dispatch"] is proof["retry"] is False
-    assert rt.sha(ledger) == before and not (cap/RID).exists() and saved.stat().st_ino == inode
+    assert (
+        rt.sha(ledger) == before
+        and not (cap / RID).exists()
+        and saved.stat().st_ino == inode
+    )
     assert withhold() == proof
-    (saved/"clock-menu-preflight.bin").write_bytes(b"changed")
+    (saved / "clock-menu-preflight.bin").write_bytes(b"changed")
     with pytest.raises(rt.Blocked):
         withhold()
 
 
-@pytest.mark.parametrize("name", ["native.mp4", "receipts.json", "player.log", "start-intent.json", "recording.json",
-                                 "scene.json", "scene-selection/unknown.dat", "events.jsonl"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "native.mp4",
+        "receipts.json",
+        "player.log",
+        "start-intent.json",
+        "recording.json",
+        "scene.json",
+        "scene-selection/unknown.dat",
+        "events.jsonl",
+    ],
+)
 def test_never_dispatch_refuses_other_evidence(refusal, name):
     cap, ledger, withhold = refusal
     before = rt.sha(ledger)
-    (cap/RID/name).write_bytes(rt.encode(dict(event="player-started")))
+    (cap / RID / name).write_bytes(rt.encode({"event": "player-started"}))
     with pytest.raises(rt.Blocked):
         withhold()
-    assert rt.sha(ledger) == before and (cap/RID).exists()
+    assert rt.sha(ledger) == before and (cap / RID).exists()
 
 
 def test_still_running_worker_refuses(refusal):
     cap, _, withhold = refusal
-    rt.replace(cap.parent/"batch-01/restore-transaction/persistent-label-worker/worker-status.json",
-               {"status":"running"})
+    rt.replace(
+        cap.parent
+        / "batch-01/restore-transaction/persistent-label-worker/worker-status.json",
+        {"status": "running"},
+    )
     with pytest.raises(rt.Blocked):
         withhold()
 
 
 def test_never_dispatch_does_not_move_locked_evidence(refusal):
     cap, _, withhold = refusal
-    with rt.locked(cap/"offline-label-worker.lock"):
-        with pytest.raises(BlockingIOError):
-            withhold()
-    assert (cap/RID).exists()
+    with rt.locked(cap / "offline-label-worker.lock"), pytest.raises(BlockingIOError):
+        withhold()
+    assert (cap / RID).exists()
 
 
 def test_no_blind_close_of_reset_overlay(tmp_path, monkeypatch):
     from trueskate_ai.collection import reset_menu
+
     out = tmp_path / "heals/before-batch"
     img = put(out / "selector/menu.png", b"fixture")
     shot = {"path": "selector/menu.png", "sha256": rt.sha(img)}
     monkeypatch.setattr(reset_menu, "is_reset_menu", lambda path: True)
-    with pytest.raises((FileNotFoundError,ValueError)):
-        navigation.reviewed_reset_exit(SimpleNamespace(),tmp_path,out,{},shot)
+    with pytest.raises((FileNotFoundError, ValueError)):
+        navigation.reviewed_reset_exit(SimpleNamespace(), tmp_path, out, {}, shot)
 
 
-@pytest.mark.parametrize("case", ["background","stopped","locked","unknown","recorder","prior",
-                                  "no_foreground","alert","error","declined","wrong_scene","hold"])
-def test_opening_game_return_is_single_and_requires_idle_cold_scene(live,case,monkeypatch):
+@pytest.mark.parametrize(
+    "case",
+    [
+        "background",
+        "stopped",
+        "locked",
+        "unknown",
+        "recorder",
+        "prior",
+        "no_foreground",
+        "alert",
+        "error",
+        "declined",
+        "wrong_scene",
+        "hold",
+    ],
+)
+def test_opening_game_return_is_single_and_requires_idle_cold_scene(
+    live, case, monkeypatch
+):
     from urllib.error import HTTPError
+
     import collect_timed_pico_capture as stock
-    root,book,lease=live
-    take=root/"captures"/RID
-    folder=take/"anchors-before"
-    put(folder/"player.json", dict(status="passed"))
-    (root/"captures/PAUSE").unlink()
-    (root/"heals").mkdir()
-    if case=="prior":
-        put(take/"start-intent.json",{})
-    if case=="hold":
-        put(root/"PAUSE",b"operator")
-    manifest=root/"manifest.json"
-    rt.replace(manifest,dict(recordings=[dict(id=RID,park="park",skateboard=1)]))
-    book.update(plans={RID:"plan"},manifest_sha256=rt.sha(manifest))
-    signature=rt.replace(root/"controller/booking.json",book)
-    path=root/"controller/supervision.json"
-    rt.replace(path,dict(rt.read(path),booking=signature))
-    monkeypatch.setattr(context,"active_root",lambda:root)
-    monkeypatch.setattr(time,"sleep",lambda _:None)
-    def validate(shot,ref,park,*_,**opts):
-        if case=="wrong_scene":raise ValueError("wrong scene")
-        assert park=="park" and shot.read_bytes()==b"game" and opts["skateboard"]==1
-        assert ref==take/"park-reference.png" and opts["skateboard_reference"]==take/"skateboard-reference.png"
-        return dict(valid=True)
-    monkeypatch.setattr(stock,"validate_scene",validate)
-    actions=[]
-    def request(url,data=None,timeout=None):
-        key=url.rsplit("/",1)[-1]
-        if key=="text":
-            if case=="alert":return dict(value="update")
-            raise HTTPError(url,500 if case=="error" else 404,"no alert",{},None)
-        if key in ("activate","launch"):
-            assert data=={"bundleId":stock.GAME}
+
+    root, book, _lease = live
+    take = root / "captures" / RID
+    folder = take / "anchors-before"
+    put(folder / "player.json", {"status": "passed"})
+    (root / "captures/PAUSE").unlink()
+    (root / "heals").mkdir()
+    if case == "prior":
+        put(take / "start-intent.json", {})
+    if case == "hold":
+        put(root / "PAUSE", b"operator")
+    manifest = root / "manifest.json"
+    rt.replace(manifest, {"recordings": [{"id": RID, "park": "park", "skateboard": 1}]})
+    book.update(plans={RID: "plan"}, manifest_sha256=rt.sha(manifest))
+    signature = rt.replace(root / "controller/booking.json", book)
+    path = root / "controller/supervision.json"
+    rt.replace(path, dict(rt.read(path), booking=signature))
+    monkeypatch.setattr(context, "active_root", lambda: root)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+
+    def validate(shot, ref, park, *_, **opts):
+        if case == "wrong_scene":
+            raise ValueError("wrong scene")
+        assert (
+            park == "park" and shot.read_bytes() == b"game" and opts["skateboard"] == 1
+        )
+        assert (
+            ref == take / "park-reference.png"
+            and opts["skateboard_reference"] == take / "skateboard-reference.png"
+        )
+        return {"valid": True}
+
+    monkeypatch.setattr(stock, "validate_scene", validate)
+    actions = []
+
+    def request(url, data=None, timeout=None):
+        key = url.rsplit("/", 1)[-1]
+        if key == "text":
+            if case == "alert":
+                return {"value": "update"}
+            raise HTTPError(url, 500 if case == "error" else 404, "no alert", {}, None)
+        if key in ("activate", "launch"):
+            assert data == {"bundleId": stock.GAME}
             actions.append(key)
-            if case=="declined":raise RuntimeError("app command failed")
+            if case == "declined":
+                raise RuntimeError("app command failed")
             return {}
-        selected = "other" if case=="no_foreground" else stock.GAME if actions else "com.apple.springboard"
-        state={"background":2,"unknown":0}.get(case,1)
-        return dict(value={"locked":case=="locked","video":"active" if case=="recorder" else None,
-               "activeAppInfo":dict(bundleId=selected),"state":state,"screenshot":"Z2FtZQ=="}[key])
+        selected = (
+            "other"
+            if case == "no_foreground"
+            else stock.GAME
+            if actions
+            else "com.apple.springboard"
+        )
+        state = {"background": 2, "unknown": 0}.get(case, 1)
+        return {
+            "value": {
+                "locked": case == "locked",
+                "video": "active" if case == "recorder" else None,
+                "activeAppInfo": {"bundleId": selected},
+                "state": state,
+                "screenshot": "Z2FtZQ==",
+            }[key]
+        }
+
     def run():
-        navigation.return_after_anchors(folder,"phone","session",request)
-    if case in ("background","stopped"):
+        navigation.return_after_anchors(folder, "phone", "session", request)
+
+    if case in ("background", "stopped"):
         run()
-        assert actions==(["activate"] if case=="background" else ["launch"])
-        if case=="stopped":
-            assert (root/"heals"/("return-"+RID)/"verified.json").exists()
+        assert actions == (["activate"] if case == "background" else ["launch"])
+        if case == "stopped":
+            assert (root / "heals" / ("return-" + RID) / "verified.json").exists()
     else:
-        with pytest.raises((RuntimeError,HTTPError,ValueError)):
+        with pytest.raises((RuntimeError, HTTPError, ValueError)):
             run()
-        assert actions==(["launch"] if case in ("wrong_scene","declined") else [])
+        assert actions == (["launch"] if case in ("wrong_scene", "declined") else [])

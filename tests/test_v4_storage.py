@@ -1,26 +1,30 @@
 """Full offline V4 storage handoff, with only the network and movie exporter replaced."""
-from pathlib import Path
-from types import SimpleNamespace
+
 import json
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-
 from test_drive_archive import Store, dump, recording
 
+# Imported fixtures must remain visible to pytest.
+__all__ = ["recording"]
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
+import assemble_timed_pico_corpus as assembler
 import v4_runtime as rt
 import v4_storage as storage
 from trueskate_ai.data import drive_archive as ar
-import assemble_timed_pico_corpus as assembler
 
 
 @pytest.fixture
 def closed(recording, tmp_path, monkeypatch):
     root, _, _, original, _, folder, _ = recording
     from trueskate_ai.idm.timed_dataset import load_bundle
+
     (folder / "take").mkdir()
     (folder / "frames.npy").rename(folder / "take/frames.npy")
     manifest = json.loads((folder / "bundle.json").read_bytes())
@@ -28,11 +32,15 @@ def closed(recording, tmp_path, monkeypatch):
     (folder / "bundle.json").write_bytes(rt.encode(manifest))
     bundle_id, _ = load_bundle(folder / "bundle.json")
     admission = json.loads((original / "admission.json").read_bytes())
-    (original / "admission.json").write_bytes(rt.encode(dict(admission, bundle_digest=bundle_id)))
+    (original / "admission.json").write_bytes(
+        rt.encode(dict(admission, bundle_digest=bundle_id))
+    )
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("TRUESKATE_PARK_PROFILE", "round4")
     monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: b"1")
-    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=72*2**30))
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda path: SimpleNamespace(free=72 * 2**30)
+    )
     rig = rt.Rig()
     root.rename(rig.evidence)
     root = rig.evidence
@@ -45,58 +53,131 @@ def closed(recording, tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "RELEASE", release)
     monkeypatch.setattr(storage.verifier, "RELEASE", release)
     capture = campaign / "captures"
-    for name in ("campaign.lock", "offline-label-worker.lock", "attachment-transition.lock", "PAUSE"):
+    for name in (
+        "campaign.lock",
+        "offline-label-worker.lock",
+        "attachment-transition.lock",
+        "PAUSE",
+    ):
         (capture / name).touch()
     take = capture / "take"
     target = campaign / "closed-v4i/bundle"
     shutil.copytree(take / "admitted-bundle", target)
     manifest, ledger = campaign / "manifest.json", capture / "campaign.json"
     receipt = dump(campaign / "batch-01/restore.json", {"restored": True})
-    clock = dump(campaign / "batch-01/restore-clock.json", {"status": "passed", "received": 8, "armed": False})
-    restore = dict(receipt_sha256=rt.sha(receipt), clock_sha256=rt.sha(clock))
-    h = dict(manifest=str(manifest), capture=str(capture), manifest_sha256=rt.sha(manifest),
-             ledger_sha256=rt.sha(ledger), bundle_digest=bundle_id, bundle_root=str(target),
-             restoration=restore, progress=dict(clips=1, stop=None, smoke=True, complete=False),
-             recording_ids=["take"], reserved_ids=["take"],
-             admitted=[dict(id="take", clips=1, trainable_clips=1, admission_sha256=rt.sha(take / "admission.json"))])
+    clock = dump(
+        campaign / "batch-01/restore-clock.json",
+        {"status": "passed", "received": 8, "armed": False},
+    )
+    restore = {"receipt_sha256": rt.sha(receipt), "clock_sha256": rt.sha(clock)}
+    h = {
+        "manifest": str(manifest),
+        "capture": str(capture),
+        "manifest_sha256": rt.sha(manifest),
+        "ledger_sha256": rt.sha(ledger),
+        "bundle_digest": bundle_id,
+        "bundle_root": str(target),
+        "restoration": restore,
+        "progress": {"clips": 1, "stop": None, "smoke": True, "complete": False},
+        "recording_ids": ["take"],
+        "reserved_ids": ["take"],
+        "admitted": [
+            {
+                "id": "take",
+                "clips": 1,
+                "trainable_clips": 1,
+                "admission_sha256": rt.sha(take / "admission.json"),
+            }
+        ],
+    }
     dump(target.parent / "handoff.json", h)
     control = rig.releases / "test"
     control.mkdir(parents=True, mode=0o700)
     controller = campaign / "controller"
     controller.mkdir()
     rig.marker.parent.mkdir(parents=True)
-    scheduled = dict(who="test", status="scheduled", exclusive=False,
-                     need=f"Tidy {rig.runtime}/tmp: excludes anything modified in the last 48 h. Stops if the busy lock appears.")
-    note = dict(who="earlier", until="free from yesterday", what="busy lock released",
-                fine_alongside="anything booked below")
+    scheduled = {
+        "who": "test",
+        "status": "scheduled",
+        "exclusive": False,
+        "need": f"Tidy {rig.runtime}/tmp: excludes anything modified in the last 48 h. Stops if the busy lock appears.",
+    }
+    note = {
+        "who": "earlier",
+        "until": "free from yesterday",
+        "what": "busy lock released",
+        "fine_alongside": "anything booked below",
+    }
     reviewed = (ar.identity(scheduled), ar.identity(note))
     for module in (rt, storage):
         monkeypatch.setattr(module, "REVIEWED_BOARD", reviewed)
-    dump(rig.board, dict(requests=[scheduled], now=note))
+    dump(rig.board, {"requests": [scheduled], "now": note})
     lease = rt.Lease(rig, controller)
     row = lease.acquire("codex " + slug, "test", 5)
     packet = dump(campaign / "release.tar.gz", {})
-    booking = dict(owner=row["who"], token=row["v4_token"], release_commit="b"*40, release_tar_sha256=rt.sha(packet))
+    booking = {
+        "owner": row["who"],
+        "token": row["v4_token"],
+        "release_commit": "b" * 40,
+        "release_tar_sha256": rt.sha(packet),
+    }
     dump(controller / "booking.json", booking)
-    result = dict(token=row["v4_token"], collector_release_commit="b"*40, handoff=h,
-                  safe_to_release=True, error=None, pack_error=None,
-                  status=dict(status="finished", stage="close", progress=h["progress"], restoration=restore))
+    result = {
+        "token": row["v4_token"],
+        "collector_release_commit": "b" * 40,
+        "handoff": h,
+        "safe_to_release": True,
+        "error": None,
+        "pack_error": None,
+        "status": {
+            "status": "finished",
+            "stage": "close",
+            "progress": h["progress"],
+            "restoration": restore,
+        },
+    }
     dump(controller / "result.json", result)
-    result.update(collector_evidence=str(controller), collector_released_at=lease.release("closed"))
-    src = dump(control/"collector-result.json", result)
-    pins = dump(release/"STORAGE-RELEASE.json", dict(collector="b"*40, park_profile="round4",
-                collector_verifier_sha256={}, collector_release_tar_sha256=rt.sha(packet)))
-    plan = dump(control / "storage-plan.json", dict(tranche=slug, recording_ids=["take"], sample="take",
-                result_sha256=rt.sha(src), release_sha256=rt.sha(pins)))
+    result.update(
+        collector_evidence=str(controller),
+        collector_released_at=lease.release("closed"),
+    )
+    src = dump(control / "collector-result.json", result)
+    pins = dump(
+        release / "STORAGE-RELEASE.json",
+        {
+            "collector": "b" * 40,
+            "park_profile": "round4",
+            "collector_verifier_sha256": {},
+            "collector_release_tar_sha256": rt.sha(packet),
+        },
+    )
+    plan = dump(
+        control / "storage-plan.json",
+        {
+            "tranche": slug,
+            "recording_ids": ["take"],
+            "sample": "take",
+            "result_sha256": rt.sha(src),
+            "release_sha256": rt.sha(pins),
+        },
+    )
     store = Store()
+
     def client(*a, guard, **kw):
         store.guard = guard
         return store
+
     monkeypatch.setattr(ar, "Rclone", client)
-    monkeypatch.setattr(assembler, "verify_export", lambda folder: json.loads((folder/"labels.json").read_bytes()))
+    monkeypatch.setattr(
+        assembler,
+        "verify_export",
+        lambda folder: json.loads((folder / "labels.json").read_bytes()),
+    )
+
     def child(stage, index):
         storage.verifier._child(stage, index)
         return SimpleNamespace(poll=lambda: 0, wait=lambda: 0)
+
     monkeypatch.setattr(storage.verifier, "_start", child)
     return storage.Storage(rig, control, rt.sha(plan)), store
 
@@ -109,11 +190,14 @@ def test_copy_and_resume_verified_only(closed):
     files = dict(store.files)
     assert stage.run_copy() == result and store.files == files
     assert not stage.rig.marker.exists()
-    assert (stage.capture/"take/native.mp4").exists()
-    assert not (stage.work/"evictions.jsonl").exists()
+    assert (stage.capture / "take/native.mp4").exists()
+    assert not (stage.work / "evictions.jsonl").exists()
     (stage.proof / "storage-result.json").unlink()
     (stage.proof / "sample-restore.json").unlink()
-    assert stage.run_copy()["sample_restore"]["admission"]["checked"] and store.files == files
+    assert (
+        stage.run_copy()["sample_restore"]["admission"]["checked"]
+        and store.files == files
+    )
 
 
 def test_copy_refuses_hold_or_moved_admission(closed):
@@ -133,7 +217,13 @@ def test_independent_inventory_checks_remote_objects_and_local_binding(closed):
 
     stage, store = closed
     stage.run_copy()
-    args = (stage.proof, stage.control, storage.RELEASE, rt.sha(stage.control / "storage-plan.json"), store)
+    args = (
+        stage.proof,
+        stage.control,
+        storage.RELEASE,
+        rt.sha(stage.control / "storage-plan.json"),
+        store,
+    )
     result = inventory(*args)
     assert result["trainable_clips"] == 1 and result["direct_stage_files"] > 0
     assert len(result["pixels"]["take"]) == 2
@@ -148,7 +238,7 @@ def test_independent_inventory_checks_remote_objects_and_local_binding(closed):
     with pytest.raises(rt.Blocked, match="duplicate"):
         inventory(*args)
     store.list = original
-    (stage.proof / "sample-restore.json").write_bytes(b'{}')
+    (stage.proof / "sample-restore.json").write_bytes(b"{}")
     with pytest.raises(rt.Blocked, match="receipts differ"):
         inventory(*args)
 
@@ -156,13 +246,18 @@ def test_independent_inventory_checks_remote_objects_and_local_binding(closed):
 @pytest.fixture
 def verified(closed, monkeypatch):
     import v4_reclaim as reclaim
+
     stage, store = closed
     monkeypatch.setattr(reclaim, "RELEASE", storage.RELEASE)
     monkeypatch.setattr(reclaim, "inactive", lambda *a: None)
     monkeypatch.setattr(reclaim, "durable_auth", lambda *a: None)
     stage.run_copy()
     key = rt.sha(stage.control / "storage-plan.json")
-    return stage, store, lambda mode="reclaim", **kw: reclaim.finish(stage, key, mode, **kw)
+    return (
+        stage,
+        store,
+        lambda mode="reclaim", **kw: reclaim.finish(stage, key, mode, **kw),
+    )
 
 
 def test_preview_reclaim_and_restart(verified):
@@ -174,17 +269,24 @@ def test_preview_reclaim_and_restart(verified):
     assert not (stage.proof / "storage-handback.json").exists()
     gate = finish()
     assert gate["originals"]["files_absent"] == 2
-    assert not native.exists() and not (take / "admitted-bundle/take/frames.npy").exists()
-    assert (take / "admission.json").is_file() and (take / "admitted-bundle/labels.json").is_file()
+    assert (
+        not native.exists() and not (take / "admitted-bundle/take/frames.npy").exists()
+    )
+    assert (take / "admission.json").is_file() and (
+        take / "admitted-bundle/labels.json"
+    ).is_file()
     assert (Path(stage.closed["bundle_root"]) / "take/frames.npy").exists()
     assert store.files == saved and gate == finish()
     assert not stage.rig.marker.exists()
 
 
-@pytest.mark.parametrize("reason", ["independent", "changed", "absent", "busy", "linked"])
+@pytest.mark.parametrize(
+    "reason", ["independent", "changed", "absent", "busy", "linked"]
+)
 def test_reclaim_refuses_unverified_or_active_pixels(verified, monkeypatch, reason):
     import v4_reclaim as reclaim
-    stage, store, finish = verified
+
+    stage, _store, finish = verified
     take = stage.capture / "take"
     native = take / "native.mp4"
     args = {}
@@ -201,12 +303,15 @@ def test_reclaim_refuses_unverified_or_active_pixels(verified, monkeypatch, reas
     with pytest.raises((rt.Blocked, ValueError)):
         finish(**args)
     assert (take / "admitted-bundle/take/frames.npy").exists()
-    assert not (stage.proof / "storage-handback.json").exists() and not stage.rig.marker.exists()
+    assert (
+        not (stage.proof / "storage-handback.json").exists()
+        and not stage.rig.marker.exists()
+    )
 
 
 @pytest.mark.parametrize("after", [1, 2])
 def test_reconcile_crash_between_unlink_and_queue_receipt(verified, monkeypatch, after):
-    stage, store, finish = verified
+    stage, _store, finish = verified
     original = Path.unlink
     removed = []
 

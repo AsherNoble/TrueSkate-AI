@@ -194,10 +194,10 @@ def test_preservation_replays_after_lost_close_reply(tmp_path, monkeypatch):
 def test_rejected_scene_produces_specific_safe_incident(
     tmp_path, rejection, monkeypatch
 ):
-    from v4_cycle import stop_reason
-    from v4_phone import notice, REASONS
-    from v4_runner import report_failure
     import v4_timing
+    from v4_cycle import stop_reason
+    from v4_phone import REASONS, notice
+    from v4_runner import report_failure
 
     rid = "recursive-v2-3m155-100001"
     cap = tmp_path / "captures"
@@ -250,7 +250,7 @@ def withheld_video(tmp_path, monkeypatch):
     }
     write(take / "export.json", {"sha256": pin})
     write(take / "native_pts.json", [1, 2, 169])
-    write(take / "cleanup.json", dict(remaining_uuids=[]))
+    write(take / "cleanup.json", {"remaining_uuids": []})
     write(take / "clock-evidence.json", proof)
     monkeypatch.setattr(
         native,
@@ -294,7 +294,7 @@ def test_withheld_timing_requires_the_entire_receipt(withheld_video, wrong):
     if wrong == "duration":
         replace(take / "native_pts.json", [0, 181])
     if wrong == "pending":
-        replace(take / "cleanup.json", dict(remaining_uuids=["unsettled"]))
+        replace(take / "cleanup.json", {"remaining_uuids": ["unsettled"]})
     with pytest.raises(Blocked):
         failed.timing_withheld(take)
 
@@ -313,9 +313,9 @@ def test_withheld_timing_requires_the_entire_receipt(withheld_video, wrong):
     ],
 )
 def test_timing_hold_can_only_spend_the_unfinished_sibling(tmp_path, bad, monkeypatch):
-    import v4_guard_stop as guard
-    import supervise_recursive_bulk as bulk
     import run_timed_pico_capture_ahead as ahead
+    import supervise_recursive_bulk as bulk
+    import v4_guard_stop as guard
     from v4_runtime import replace
 
     ids = ["recursive-3m155-0000" + str(i) for i in (1, 2, 3)]
@@ -327,26 +327,30 @@ def test_timing_hold_can_only_spend_the_unfinished_sibling(tmp_path, bad, monkey
         root / "manifest.json",
         {"quotas": [], "recordings": [{"id": rid} for rid in ids]},
     )
-    ledger = dict(
-        recordings={}, capture_failures={}, retry_clean_faults=3, pending_exports=[]
-    )
+    ledger = {
+        "recordings": {},
+        "capture_failures": {},
+        "retry_clean_faults": 3,
+        "pending_exports": [],
+    }
     for i, rid in enumerate(ids[:2], 1):
         take = cap / rid
         (take / "retry-recovery").mkdir(parents=True)
         events = write(take / "events.jsonl", b"")
         pin = write(
             take / "retry-recovery/proof.json",
-            dict(
-                status="clean-failed-capture",
-                events_sha256=events,
-                recording_uuid="original",
-            ),
+            {
+                "status": "clean-failed-capture",
+                "events_sha256": events,
+                "recording_uuid": "original",
+            },
         )
         write(take / "export.json", {"uuid": "original"})
         write(take / "native_pts.json", [0, 2])
-        ledger["capture_failures"][rid] = dict(
-            status="permanently withheld", proof_sha256=pin
-        )
+        ledger["capture_failures"][rid] = {
+            "status": "permanently withheld",
+            "proof_sha256": pin,
+        }
         ledger["recordings"][rid] = (
             "failed capture; recovered clean; permanently withheld"
         )
@@ -355,28 +359,34 @@ def test_timing_hold_can_only_spend_the_unfinished_sibling(tmp_path, bad, monkey
     last.mkdir(parents=True)
     write(
         last / "result.json",
-        dict(
-            status="stopped",
-            reason=ahead.HANDOFF,
-            attempts=1,
-            returncode=int(bad == "worker"),
-        ),
+        {
+            "status": "stopped",
+            "reason": ahead.HANDOFF,
+            "attempts": 1,
+            "returncode": int(bad == "worker"),
+        },
     )
-    charged = dict(earlier=ids[:1], id=ids[1])
-    book = dict(target=73, withheld=charged)
-    progress = dict(
-        clips=int(bad == "nonzero"), complete=False, recordings=3, smoke=True, stop=None
-    )
-    local = dict(
-        status=dict(progress=progress, wrapper_returncode=0),
-        error="RuntimeError('no admitted clips for handoff')",
-    )
+    charged = {"earlier": ids[:1], "id": ids[1]}
+    book = {"target": 73, "withheld": charged}
+    progress = {
+        "clips": int(bad == "nonzero"),
+        "complete": False,
+        "recordings": 3,
+        "smoke": True,
+        "stop": None,
+    }
+    local = {
+        "status": {"progress": progress, "wrapper_returncode": 0},
+        "error": "RuntimeError('no admitted clips for handoff')",
+    }
     monkeypatch.setattr(
         ahead,
         "snapshot",
-        lambda *a, **kw: dict(
-            state=ledger, pending=[1] if bad == "pending" else [], faults=ids[:2]
-        ),
+        lambda *a, **kw: {
+            "state": ledger,
+            "pending": [1] if bad == "pending" else [],
+            "faults": ids[:2],
+        },
     )
     monkeypatch.setattr(ahead, "consecutive_fault_cap", lambda *a: bad == "cap")
     monkeypatch.setattr(ahead, "rows_for", lambda *a: [])
@@ -388,11 +398,11 @@ def test_timing_hold_can_only_spend_the_unfinished_sibling(tmp_path, bad, monkey
     monkeypatch.setattr(guard, "timeout", lambda *a: bad != "ambiguous")
     monkeypatch.setattr(guard, "active", lambda *a: charged)
     monkeypatch.setattr(guard, "guard_folder", lambda *a: tmp_path)
-    monkeypatch.setattr(failed, "timing_withheld", lambda *a: dict(frames=15))
+    monkeypatch.setattr(failed, "timing_withheld", lambda *a: {"frames": 15})
     monkeypatch.setattr(
         failed,
         "remaining_validation",
-        lambda *a: dict(remaining_plans={"new": "checked"}),
+        lambda *a: {"remaining_plans": {"new": "checked"}},
     )
     if bad == "different":
         replace(cap / ids[0] / "export.json", {"uuid": "different"})
@@ -420,7 +430,7 @@ def test_timing_prices_both_guard_exits_then_direct_settlement(tmp_path):
 
     def log(path, events):
         path.parent.mkdir(parents=True, exist_ok=True)
-        write(path, b"".join(encode(dict(utc=stamp(t), phase=p)) for t, p in events))
+        write(path, b"".join(encode({"utc": stamp(t), "phase": p}) for t, p in events))
 
     write(folder / "events.jsonl", b"")
     for i, attempt in enumerate(
@@ -447,7 +457,7 @@ def test_timing_prices_both_guard_exits_then_direct_settlement(tmp_path):
 
 def test_stop_notices_distinguish_withholds_from_the_hardware_cap(tmp_path):
     from v4_cycle import stop_reason
-    from v4_phone import notice, REASONS
+    from v4_phone import REASONS, notice
     from v4_runner import report_failure
     from v4_runtime import replace
 
@@ -458,21 +468,26 @@ def test_stop_notices_distinguish_withholds_from_the_hardware_cap(tmp_path):
     pin = write(
         tmp_path / "manifest.json", {"recordings": [{"id": rid} for rid in ids]}
     )
-    book = dict(manifest_sha256=pin, plans=dict.fromkeys(ids, "fixed"))
-    ledger = dict(
-        manifest_sha256=pin,
-        recordings=dict.fromkeys(ids, "withheld independent timing evidence"),
-        pending_exports=[],
-        retry_clean_faults=3,
-    )
+    book = {"manifest_sha256": pin, "plans": dict.fromkeys(ids, "fixed")}
+    ledger = {
+        "manifest_sha256": pin,
+        "recordings": dict.fromkeys(ids, "withheld independent timing evidence"),
+        "pending_exports": [],
+        "retry_clean_faults": 3,
+    }
     replace(cap / "campaign.json", ledger)
 
     def alert(stage, code):
-        detail = stop_reason(cap, dict(stage=stage, progress={"clips": 0}), book)
+        detail = stop_reason(cap, {"stage": stage, "progress": {"clips": 0}}, book)
         assert report_failure(stage, detail) == code
         replace(
             tmp_path / "state.json",
-            dict(run="r", status="blocked", incident=code, incident_detail=detail),
+            {
+                "run": "r",
+                "status": "blocked",
+                "incident": code,
+                "incident_detail": detail,
+            },
         )
         return notice(tmp_path, "r", code)
 
@@ -487,7 +502,7 @@ def test_stop_notices_distinguish_withholds_from_the_hardware_cap(tmp_path):
     )
     assert "timed out" in alert("verify-stop", "capture")
     replace(
-        cap / "campaign.json", dict(ledger, capture_failures=dict.fromkeys(ids, {}))
+        cap / "campaign.json", dict(ledger, capture_failures={rid: {} for rid in ids})
     )
     message = alert("verify-stop", "stop")
     assert "fault cap" in message and "private" not in message

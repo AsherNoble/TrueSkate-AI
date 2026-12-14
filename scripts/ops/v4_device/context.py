@@ -2,7 +2,7 @@
 
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from v4_names import dated_name
@@ -22,7 +22,8 @@ def active_root():
         and os.getenv("TRUESKATE_PARK_PROFILE") == "round4"
         and root.parent == Rig().evidence
         and root.name.startswith("M1-RECURSIVE-ROUND4")
-        and Path(__file__).resolve() == root / "release/scripts/ops/v4_device/context.py",
+        and Path(__file__).resolve()
+        == root / "release/scripts/ops/v4_device/context.py",
         "require isolated round4 deployment",
     )
     dated_name(root.name.removeprefix("M1-RECURSIVE-").lower())
@@ -51,7 +52,7 @@ def guard(root, *, paused=False):
         owner == book["owner"]
         and permit["token"] == book["token"]
         and 0 <= time.time() - permit["time"] < 70
-        and datetime.now(timezone.utc) < datetime.fromisoformat(book["until"]),
+        and datetime.now(UTC) < datetime.fromisoformat(book["until"]),
         "lost supervisor",
     )
     require(

@@ -8,11 +8,13 @@ import os
 import secrets
 import subprocess
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from build_v4_tranche import RECIPES, TARGET
+from trueskate_ai.collection.skateboards import PARKS, ROUND4_NEW_PARKS
 from v4_device.context import QUAL
+from v4_eta import when
 from v4_exclusions import (
     check_selection,
     exclusions,
@@ -20,14 +22,11 @@ from v4_exclusions import (
     validation,
     validation_cells,
 )
-from v4_eta import when
 from v4_names import TRANCHES, dated_name, position
 from v4_predispatch import RID
 from v4_release import TREES, campaign, install
 from v4_runtime import read, regular, require, sha, write
 from v4_schedule import choose, history
-
-from trueskate_ai.collection.skateboards import PARKS, ROUND4_NEW_PARKS
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -124,7 +123,7 @@ def previous(pool, first):
             "bad history interval",
         )
         records.append(
-            dict(tranche=slug, collector=result, storage=gate, started=start)
+            {"tranche": slug, "collector": result, "storage": gate, "started": start}
         )
     return records
 
@@ -205,16 +204,16 @@ def stage_stock(pool, target, dest, reserved, count):
                 name = rid + ".json"
                 pins[name] = write(dest / name, src.read_bytes())
                 blocks[split].append(
-                    dict(
-                        id=rid,
-                        plan=name,
-                        split=split,
-                        seed=row["seed"],
-                        sha256=row["sha256"],
-                    )
+                    {
+                        "id": rid,
+                        "plan": name,
+                        "split": split,
+                        "seed": row["seed"],
+                        "sha256": row["sha256"],
+                    }
                 )
         name = recipe + ".json"
-        pins[name] = write(dest / name, dict(bulk=blocks))
+        pins[name] = write(dest / name, {"bulk": blocks})
     return dict(available), pins
 
 
@@ -236,7 +235,7 @@ def build(
     finish_by=None,
 ):
     os.umask(0o077)
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     require(
         os.getenv("TRUESKATE_PARK_PROFILE") == "round4"
         and position(first) >= position(FIRST)
@@ -289,7 +288,7 @@ def build(
         )
         slug = old["cycles"][i]["tranche"] if old else name + now.strftime("-%Y%m%d")
         require(dated_name(slug) == name, "different cycle in setup retry")
-        cycles.append(dict(tranche=slug, limit=limit))
+        cycles.append({"tranche": slug, "limit": limit})
     launch_before = now + timedelta(hours=4)
     cells = (
         validation_cells(failures, validation_after)
@@ -338,27 +337,27 @@ def build(
     archive = out / "release.tar.gz"
     identity = write(archive, git("archive", "--format=tar.gz", commit, *TREES))
     files = install(archive, identity, out / "release")
-    spec = dict(
-        schema="v4-rig-1",
-        run=secrets.token_hex(16),
-        commit=commit,
-        profile="round4",
-        reclamation=mode,
-        hours=hours,
-        cycles=cycles,
-        prior=records,
-        files=files,
-        indexes=pins,
-        prepared=now.isoformat(),
-        launch_before=launch_before.isoformat(),
-        archive_sha256=identity,
-        parks=refs,
-        teachers=teachers,
-        selector_qualification_sha256=qualification_sha,
-        available=stock,
-        reserved_before=len(reserved),
-        preview=preview,
-    )
+    spec = {
+        "schema": "v4-rig-1",
+        "run": secrets.token_hex(16),
+        "commit": commit,
+        "profile": "round4",
+        "reclamation": mode,
+        "hours": hours,
+        "cycles": cycles,
+        "prior": records,
+        "files": files,
+        "indexes": pins,
+        "prepared": now.isoformat(),
+        "launch_before": launch_before.isoformat(),
+        "archive_sha256": identity,
+        "parks": refs,
+        "teachers": teachers,
+        "selector_qualification_sha256": qualification_sha,
+        "available": stock,
+        "reserved_before": len(reserved),
+        "preview": preview,
+    }
     if failures:
         spec["failures"] = failures
     if validation_after is not None:
@@ -368,10 +367,10 @@ def build(
         from v4_preflight import compatible, withheld_ids
 
         spec["run"] = old["run"]
-        spec["previous_setup"] = dict(
-            key=previous_key,
-            package="v4-campaign-" + old["commit"][:10] + "-" + old["run"][:10],
-        )
+        spec["previous_setup"] = {
+            "key": previous_key,
+            "package": "v4-campaign-" + old["commit"][:10] + "-" + old["run"][:10],
+        }
         if guard_stop:
             spec["previous_setup"]["guard"] = guard_stop
             withhold_first = guard_stop
@@ -383,16 +382,16 @@ def build(
         compatible(old, spec)
     key = write(out / "campaign.json", spec)
     campaign(out, key)
-    return dict(
-        key=key,
-        commit=commit,
-        run=spec["run"],
-        available=stock,
-        staged=len(pins) - len(RECIPES),
-        cycles=cycles,
-        first=preview["quotas"],
-        files=len(files),
-    )
+    return {
+        "key": key,
+        "commit": commit,
+        "run": spec["run"],
+        "available": stock,
+        "staged": len(pins) - len(RECIPES),
+        "cycles": cycles,
+        "first": preview["quotas"],
+        "files": len(files),
+    }
 
 
 if __name__ == "__main__":

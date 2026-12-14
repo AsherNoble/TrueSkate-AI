@@ -13,7 +13,11 @@ def main():
     campaign = active_root()
     root = campaign / "jitter-candidate"
     owner = marker(campaign)
-    STOCK = campaign.parent / PILOT / "inbound-load-and-pilot-01/five-ms-candidate/deployed.bin"
+    STOCK = (
+        campaign.parent
+        / PILOT
+        / "inbound-load-and-pilot-01/five-ms-candidate/deployed.bin"
+    )
     IMAGE = root / "build/pico_stream.ino.bin"
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("install", "restore"))
@@ -38,14 +42,19 @@ def main():
     if not prepared.exists():
         prepared.write_text(
             json.dumps(
-                dict(
-                    sha256=IMAGE_SHA, bytes=len(image), original_sha256=STOCK_SHA, recovery_bytes=len(payload)
-                ),
+                {
+                    "sha256": IMAGE_SHA,
+                    "bytes": len(image),
+                    "original_sha256": STOCK_SHA,
+                    "recovery_bytes": len(payload),
+                },
                 indent=2,
             )
             + "\n"
         )
-    pkg = Path.home() / ("Library/Arduino15/packages/rp2040/tools/pqt-openocd/4.0.1-8ec9d6f")
+    pkg = Path.home() / (
+        "Library/Arduino15/packages/rp2040/tools/pqt-openocd/4.0.1-8ec9d6f"
+    )
     start = [
         str(pkg / "bin/openocd"),
         "-s",
@@ -75,7 +84,13 @@ def main():
     )
     log = root / (args.tag + ".log")
     with log.open("x") as sink:
-        done = subprocess.run(start + ["-c", command], stdout=sink, stderr=subprocess.STDOUT, timeout=200)
+        done = subprocess.run(
+            start + ["-c", command],
+            stdout=sink,
+            stderr=subprocess.STDOUT,
+            timeout=200,
+            check=False,
+        )
     if done.returncode or "VERIFIED" not in log.read_text():
         raise RuntimeError("SWD verification failed: " + str(log))
     print(args.action, "verified", hashlib.sha256(target).hexdigest(), flush=True)

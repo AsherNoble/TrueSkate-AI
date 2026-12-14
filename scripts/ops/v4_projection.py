@@ -6,12 +6,12 @@ the time to the next releases, which can contain fewer clips than requested.
 
 from __future__ import annotations
 
+import json
+import random
 from datetime import timedelta
 from functools import lru_cache
 from itertools import product
-import json
 from math import ceil
-import random
 from statistics import median
 
 from v4_eta import WINDOW, forecast, observation, when
@@ -82,36 +82,36 @@ def projection(
     # Discard first-cycle durations already contradicted by elapsed service.
     valid = [p for p in combinations if p[0][0] > age]
     if not valid:
-        return dict(
-            basis=basis,
-            observations=len(storage or sample),
-            scenarios=0,
-            over_observed_range=True,
-            service_seconds=round(age, 2),
-            stopped_seconds=round(stopped, 2),
-            finish_at=None,
-            seconds=None,
-            clips=None,
-        )
+        return {
+            "basis": basis,
+            "observations": len(storage or sample),
+            "scenarios": 0,
+            "over_observed_range": True,
+            "service_seconds": round(age, 2),
+            "stopped_seconds": round(stopped, 2),
+            "finish_at": None,
+            "seconds": None,
+            "clips": None,
+        }
     totals = [sum(s for s, _ in path) - age for path in valid]
     counts = [sum(c for _, c in path) for path in valid]
     bands = quantiles(totals)
-    return dict(
-        basis=basis,
-        observations=len(storage or sample),
-        scenarios=len(valid),
-        over_observed_range=False,
-        service_seconds=round(age, 2),
-        stopped_seconds=round(stopped, 2),
-        seconds=[round(t, 2) for t in bands],
-        clips=list(quantiles(counts)),
-        finish_at=[(at + timedelta(seconds=t)).isoformat() for t in bands],
-        exceeding_deadline=sum(
+    return {
+        "basis": basis,
+        "observations": len(storage or sample),
+        "scenarios": len(valid),
+        "over_observed_range": False,
+        "service_seconds": round(age, 2),
+        "stopped_seconds": round(stopped, 2),
+        "seconds": [round(t, 2) for t in bands],
+        "clips": list(quantiles(counts)),
+        "finish_at": [(at + timedelta(seconds=t)).isoformat() for t in bands],
+        "exceeding_deadline": sum(
             t > (when(deadline) - at).total_seconds() for t in totals
         )
         if deadline
         else None,
-    )
+    }
 
 
 def launch_estimate(spec, history, started, deadline):
@@ -159,14 +159,14 @@ def accuracy(plan, row):
     if not plan or not plan["seconds"]:
         return None
     low, point, high = plan["seconds"]
-    return dict(
-        seconds=plan["seconds"],
-        actual_seconds=row["seconds"],
-        within=low <= row["seconds"] <= high,
-        absolute_error_seconds=round(abs(point - row["seconds"]), 2),
-        clips=plan["clips"],
-        actual_clips=row["clips"],
-    )
+    return {
+        "seconds": plan["seconds"],
+        "actual_seconds": row["seconds"],
+        "within": low <= row["seconds"] <= high,
+        "absolute_error_seconds": round(abs(point - row["seconds"]), 2),
+        "clips": plan["clips"],
+        "actual_clips": row["clips"],
+    }
 
 
 def live(rows, limits, cycle, opened, now, deadline, incident):
@@ -208,11 +208,13 @@ def calendar(observed, now):
     service = sum(r["seconds"] for r in observed)
     if elapsed < service - 0.01:
         return None
-    return dict(
-        hours=round(elapsed / 3600, 3),
-        released_per_hour=round(sum(r["clips"] for r in observed) * 3600 / elapsed, 2),
-        hours_outside_closed_cycles=round((elapsed - service) / 3600, 3),
-    )
+    return {
+        "hours": round(elapsed / 3600, 3),
+        "released_per_hour": round(
+            sum(r["clips"] for r in observed) * 3600 / elapsed, 2
+        ),
+        "hours_outside_closed_cycles": round((elapsed - service) / 3600, 3),
+    }
 
 
 def replay(records, pool, total):
@@ -236,30 +238,30 @@ def replay(records, pool, total):
             lo, _, hi = rate["rate_scenarios_hours"]
             dur = row["seconds"]
             comparisons.append(
-                dict(
-                    tranche=row["tranche"],
-                    prior=len(observed),
-                    limit=cap,
-                    full_expected_seconds=rate["seconds"],
-                    full_within=lo <= dur / 3600 <= hi,
-                    full_absolute_error_seconds=round(abs(rate["seconds"] - dur), 2),
-                    closure=accuracy(guess, row),
-                )
+                {
+                    "tranche": row["tranche"],
+                    "prior": len(observed),
+                    "limit": cap,
+                    "full_expected_seconds": rate["seconds"],
+                    "full_within": lo <= dur / 3600 <= hi,
+                    "full_absolute_error_seconds": round(abs(rate["seconds"] - dur), 2),
+                    "closure": accuracy(guess, row),
+                }
             )
         observed.append(row)
     require(comparisons, "need two completed cycles to test a forecast")
-    return dict(
-        observations=observed,
-        calendar=calendar(observed, observed[-1]["released"]),
-        comparisons=comparisons,
-        cycles=len(comparisons),
-        within_rate=sum(c["full_within"] for c in comparisons),
-        within_closure=sum(c["closure"]["within"] for c in comparisons),
-        rate_median_absolute_error_h=round(
+    return {
+        "observations": observed,
+        "calendar": calendar(observed, observed[-1]["released"]),
+        "comparisons": comparisons,
+        "cycles": len(comparisons),
+        "within_rate": sum(c["full_within"] for c in comparisons),
+        "within_closure": sum(c["closure"]["within"] for c in comparisons),
+        "rate_median_absolute_error_h": round(
             median(c["full_absolute_error_seconds"] for c in comparisons) / 3600, 3
         ),
-        closure_median_absolute_error_h=round(
+        "closure_median_absolute_error_h": round(
             median(c["closure"]["absolute_error_seconds"] for c in comparisons) / 3600,
             3,
         ),
-    )
+    }

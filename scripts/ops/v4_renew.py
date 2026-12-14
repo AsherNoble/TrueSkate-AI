@@ -7,15 +7,15 @@ existing app identifiers in Xcode first. No credentials, identifiers or paths go
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
-import os
-import sys
 import hashlib
-from pathlib import Path
+import os
 import plistlib
 import re
 import shutil
 import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 if __name__ == "__main__" and sys.flags.isolated:
     release = Path(__file__).resolve().parents[2]
@@ -43,7 +43,7 @@ def select_profile(candidates, identities, team, bundle, device, deadline):
         ent = doc.get("Entitlements", {})
         if ent.get("application-identifier") != team + "." + bundle:
             continue
-        if doc["ExpirationDate"].replace(tzinfo=timezone.utc) <= max(
+        if doc["ExpirationDate"].replace(tzinfo=UTC) <= max(
             when(utc()), when(deadline)
         ):
             continue
@@ -67,6 +67,7 @@ def profiles(home):
             ["/usr/bin/security", "cms", "-D", "-i", str(regular(profile))],
             capture_output=True,
             timeout=20,
+            check=False,
         )
         if reply.returncode == 0:
             yield profile, plistlib.loads(reply.stdout)
@@ -127,14 +128,14 @@ def stage(rig, folder, originals, deadline):
         )
         entries.append((source, bundle, ent, team, profile, identity))
     require(len({entry[3] for entry in entries}) == 1, "different original teams")
-    stamp = dict(
-        revision=REVISION,
-        team=team,
-        profiles={},
-        executables={},
-        sources={},
-        signed_at=utc(),
-    )
+    stamp = {
+        "revision": REVISION,
+        "team": team,
+        "profiles": {},
+        "executables": {},
+        "sources": {},
+        "signed_at": utc(),
+    }
     for source, bundle, ent, _team, profile, identity in entries:
         app = folder / source.name
         shutil.copytree(source, app, symlinks=True)
@@ -223,9 +224,7 @@ def main():
         )
         deadline = start["deadline"]
     else:
-        deadline = (
-            datetime.now(timezone.utc) + timedelta(hours=spec["hours"])
-        ).isoformat()
+        deadline = (datetime.now(UTC) + timedelta(hours=spec["hours"])).isoformat()
     require(when(utc()) < when(deadline), "expired service window")
     expires = stage_current(rig, args.service_folder, deadline)
     print("Staged all three profiles. Earliest expiry", min(expires.values()))

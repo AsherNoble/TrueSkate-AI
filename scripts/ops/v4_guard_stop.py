@@ -6,8 +6,8 @@ opening block can qualify. Retain the original rejected movie and fault proof.
 
 from __future__ import annotations
 
-from contextlib import ExitStack
 import os
+from contextlib import ExitStack
 
 from v4_predispatch import RID
 from v4_runtime import Blocked, locked, read, regular, require, sha
@@ -52,14 +52,14 @@ def active(cycle):
             and intent["files"] == tree(path / "collector"),
             "changed guard stop or gap in prior failures",
         )
-        latest = dict(
-            id=rid,
-            audit=str(path),
-            earlier=list(previous),
-            recorded=True,
-            intent=saved["intent"],
-            physical_deadline=intent["physical_deadline"],
-        )
+        latest = {
+            "id": rid,
+            "audit": str(path),
+            "earlier": list(previous),
+            "recorded": True,
+            "intent": saved["intent"],
+            "physical_deadline": intent["physical_deadline"],
+        }
         previous.append(rid)
     start = read(cycle.directory / "start.json")
     require(

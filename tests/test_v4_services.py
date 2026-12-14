@@ -1,40 +1,43 @@
 """XR2 renewal and readiness, entirely synthetic. No external connections."""
 
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from types import SimpleNamespace
 import hashlib
 import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 from urllib import error
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import v4_runtime as rt
-import v4_services as vs
 import v4_service_check as check
+import v4_services as vs
+from test_v4_runtime import rig
 from v4_renew import select_profile
-from test_v4_runtime import rig as rig
+
+# Imported fixtures must remain visible to pytest.
+__all__ = ["rig"]
 
 
 def date(hours):
-    return datetime.now(timezone.utc) + timedelta(hours=hours)
+    return datetime.now(UTC) + timedelta(hours=hours)
 
 
 def profile(hours=48):
-    return dict(
-        TeamIdentifier=["team"],
-        ApplicationIdentifierPrefix=["team"],
-        ProvisionedDevices=["intended"],
-        DeveloperCertificates=[b"cert"],
-        ExpirationDate=date(hours).replace(tzinfo=None),
-        CreationDate=date(-1).replace(tzinfo=None),
-        Entitlements={
+    return {
+        "TeamIdentifier": ["team"],
+        "ApplicationIdentifierPrefix": ["team"],
+        "ProvisionedDevices": ["intended"],
+        "DeveloperCertificates": [b"cert"],
+        "ExpirationDate": date(hours).replace(tzinfo=None),
+        "CreationDate": date(-1).replace(tzinfo=None),
+        "Entitlements": {
             "application-identifier": "team.app",
             "com.apple.developer.team-identifier": "team",
             "get-task-allow": True,
         },
-    )
+    }
 
 
 def test_revision_must_be_in_the_live_framework_not_the_debug_symbols(tmp_path):
@@ -76,6 +79,7 @@ def test_separate_test_bundle_profile_requires_matching_code_and_certificate():
 
 def test_profile_install_is_exact_idempotent_and_requires_on_device_readback():
     import asyncio
+
     from v4_xctest import ensure
 
     class Device:
@@ -89,7 +93,7 @@ def test_profile_install_is_exact_idempotent_and_requires_on_device_readback():
         async def install(self, data):
             self.calls += 1
             self.rows.append(SimpleNamespace(buf=data.read()))
-            return dict(Status=0)
+            return {"Status": 0}
 
     client = Device()
     with pytest.raises(ValueError):
@@ -101,7 +105,7 @@ def test_profile_install_is_exact_idempotent_and_requires_on_device_readback():
     assert client.calls == 1 and [x.buf for x in client.rows] == [b"expired", b"fresh"]
 
     async def lost(data):
-        return dict(Status=0)
+        return {"Status": 0}
 
     client.install = lost
     with pytest.raises(RuntimeError):
@@ -166,37 +170,37 @@ def test_ready_requires_two_launch_proofs_and_real_release(rig, monkeypatch):
     expires = {app: date(24).isoformat() for app in vs.APPS}
     monkeypatch.setattr(vs, "config", lambda r: None)
     monkeypatch.setattr(vs, "products", lambda *args: expires)
-    rt.write(folder / "test-profile.json", dict(sha256="current"))
-    rt.write(work / "test-profile.json", dict(sha256="current", status="present"))
-    body = dict(
-        xctest="current",
-        signed=rt.write(folder / "signed.json", {}),
-        token=row["v4_token"],
-        released=done,
-        check=work.name,
-        checked=start,
-        revision=vs.REVISION,
-        game=True,
-        idle=True,
-        replies=5,
-        expires=expires,
-    )
+    rt.write(folder / "test-profile.json", {"sha256": "current"})
+    rt.write(work / "test-profile.json", {"sha256": "current", "status": "present"})
+    body = {
+        "xctest": "current",
+        "signed": rt.write(folder / "signed.json", {}),
+        "token": row["v4_token"],
+        "released": done,
+        "check": work.name,
+        "checked": start,
+        "revision": vs.REVISION,
+        "game": True,
+        "idle": True,
+        "replies": 5,
+        "expires": expires,
+    }
 
     def put(data):
         key = rt.replace(folder / "working.json", data)
-        rt.replace(rig.runtime / vs.CURRENT, dict(folder=folder.name, receipt=key))
+        rt.replace(rig.runtime / vs.CURRENT, {"folder": folder.name, "receipt": key})
 
     put(body)
     assert vs.ready(rig, deadline)
     assert not vs.ready(rig, date(48).isoformat())
     for update in (
-        dict(xctest="expired"),
-        dict(replies=4),
-        dict(game=False),
-        dict(idle=False),
-        dict(revision="unknown"),
-        dict(token="other"),
-        dict(signed="changed"),
+        {"xctest": "expired"},
+        {"replies": 4},
+        {"game": False},
+        {"idle": False},
+        {"revision": "unknown"},
+        {"token": "other"},
+        {"signed": "changed"},
     ):
         put(dict(body, **update))
         with pytest.raises(rt.Blocked):
@@ -204,7 +208,7 @@ def test_ready_requires_two_launch_proofs_and_real_release(rig, monkeypatch):
     put(body)
     # Repeated service checks have their own immutable receipts.
     proof = rt.write(work / "working.json", body)
-    head = dict(folder=folder.name, check=work.name, receipt=proof)
+    head = {"folder": folder.name, "check": work.name, "receipt": proof}
     rt.replace(rig.runtime / vs.CURRENT, head)
     assert vs.ready(rig, deadline)
     assert rt.read(folder / "working.json") == body
@@ -221,8 +225,8 @@ def test_ready_requires_two_launch_proofs_and_real_release(rig, monkeypatch):
 @pytest.mark.parametrize(
     "reply",
     [
-        dict(value=dict(ready=True)),
-        dict(value=dict(ready=False)),
+        {"value": {"ready": True}},
+        {"value": {"ready": False}},
         TimeoutError(),
         error.URLError(TimeoutError()),
         error.URLError("lost"),
@@ -254,7 +258,7 @@ def test_running_or_uncertain_wda_never_replaced(reply):
     ],
 )
 def test_signed_wda_boxes_disabled_timing_as_integer_zero(value, accepted):
-    info = dict(schema_version=1, build_revision=vs.REVISION, enabled=value)
+    info = {"schema_version": 1, "build_revision": vs.REVISION, "enabled": value}
     assert check.timing_idle(info) is accepted
     assert not check.timing_idle(dict(info, schema_version=True))
     assert not check.timing_idle(dict(info, build_revision="unversioned"))
@@ -288,28 +292,28 @@ def test_live_checks_without_recording_or_gestures(case):
 
     def get(path):
         if path == "/status":
-            return dict(value=dict(ready=True), sessionId=owned)
+            return {"value": {"ready": True}, "sessionId": owned}
         if path == "/wda/video":
-            return dict(value=123 if case == "recording" else None)
+            return {"value": 123 if case == "recording" else None}
         if path == "/wda/locked":
-            return dict(value=case == "locked")
+            return {"value": case == "locked"}
         if path == "/wda/activeAppInfo":
-            return dict(value=dict(bundleId=app))
+            return {"value": {"bundleId": app}}
         assert path == "/session/owned/wda/actionTiming"
-        return dict(
-            value=dict(
-                schema_version=1,
-                enabled=case == "timing",
-                build_revision=vs.REVISION if case != "revision" else "other",
-            )
-        )
+        return {
+            "value": {
+                "schema_version": 1,
+                "enabled": case == "timing",
+                "build_revision": vs.REVISION if case != "revision" else "other",
+            }
+        }
 
     def post(path, params):
         nonlocal app, owned
         events.append(path)
         if path == "/session":
             owned = "owned"
-            return dict(value=dict(sessionId=owned))
+            return {"value": {"sessionId": owned}}
         assert path in [
             "/session/owned/wda/apps/" + x for x in ("terminate", "launch", "activate")
         ]
@@ -349,13 +353,13 @@ def test_gui_stages_only_the_last_unchanged_pair(rig, monkeypatch, change):
         app = src / name
         app.mkdir()
         hashes[name] = rt.write(app / app.stem, b"original")
-    stamp = dict(
-        revision=vs.REVISION if change != "revision" else "other",
-        timing_library="library",
-        executables=hashes,
-    )
+    stamp = {
+        "revision": vs.REVISION if change != "revision" else "other",
+        "timing_library": "library",
+        "executables": hashes,
+    }
     pin = rt.write(src / "signed.json", stamp)
-    monkeypatch.setattr(renew, "last_verified", lambda _: (src, dict(signed=pin)))
+    monkeypatch.setattr(renew, "last_verified", lambda _: (src, {"signed": pin}))
     monkeypatch.setattr(renew, "wda_library", lambda _: "library")
     monkeypatch.setattr(rig, "free", lambda: 70 * 2**30)
     calls = []

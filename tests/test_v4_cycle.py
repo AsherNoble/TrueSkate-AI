@@ -1,16 +1,20 @@
 """Exercise archive binding and the clock without a phone, GUI or Drive account."""
 
-from pathlib import Path
 import sys
+from pathlib import Path
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
-import v4_runtime as rt
 import v4_cycle as vc
+import v4_runtime as rt
+from test_v4_handback import batch
+from test_v4_runtime import rig
 from v4_eta import forecast, observation, score
 from v4_storage import transient_upload
-from test_v4_runtime import rig as rig
-from test_v4_handback import batch as batch
+
+# Imported fixtures must remain visible to pytest.
+__all__ = ["batch", "rig"]
 
 START = "2026-12-14T00:00:00+00:00"
 END = "2026-12-14T01:00:00+00:00"
@@ -18,12 +22,12 @@ END = "2026-12-14T01:00:00+00:00"
 
 def test_full_elapsed_counts_recovery_and_only_sealed_clips(batch):
     result, gate, *_ = batch
-    record = dict(
-        tranche="b",
-        started=START,
-        collector=dict(result, token="2026-12-14T00:58:00+00:00"),
-        storage=dict(gate, released_at=END),
-    )
+    record = {
+        "tranche": "b",
+        "started": START,
+        "collector": dict(result, token="2026-12-14T00:58:00+00:00"),
+        "storage": dict(gate, released_at=END),
+    }
     row = observation(record)
     assert row["seconds"] == 3600 and row["clips"] == 73 and row["trainable"] == 72
     assert row["recordings"] == 1 and row["reserved"] == 2
@@ -44,7 +48,9 @@ def test_full_elapsed_counts_recovery_and_only_sealed_clips(batch):
 
 
 def test_rate_preserves_a_long_recovery_and_is_repeatable():
-    rows = [dict(seconds=t, clips=73, trainable=73) for t in (3600, 3600, 3600, 18000)]
+    rows = [
+        {"seconds": t, "clips": 73, "trainable": 73} for t in (3600, 3600, 3600, 18000)
+    ]
     data = forecast(rows, [146], total=438, now=END)
     assert data == forecast(rows, [146], total=438, now=END)
     assert data["clips_per_hour"] == 36.5
@@ -73,14 +79,14 @@ def test_strict_transport_retry_only(message, ok):
 def cycle(rig):
     pkg = rig.releases / "campaign"
     pkg.mkdir(mode=0o700, parents=True)
-    spec = dict(
-        run="0" * 32,
-        commit="e" * 40,
-        cycles=[dict(tranche="round4i-20261214", limit=146)],
-        reclamation="reclaim",
-        archive_sha256="f" * 64,
-        files={"src/test": "d" * 64},
-    )
+    spec = {
+        "run": "0" * 32,
+        "commit": "e" * 40,
+        "cycles": [{"tranche": "round4i-20261214", "limit": 146}],
+        "reclamation": "reclaim",
+        "archive_sha256": "f" * 64,
+        "files": {"src/test": "d" * 64},
+    }
     rt.write(pkg / "campaign.json", spec)
     directory = rig.evidence / "run/round4i"
     directory.mkdir(parents=True)
@@ -127,7 +133,7 @@ def test_cannot_reuse_another_campaign_or_another_date(cycle):
 def test_no_repeated_dispatch_and_no_foreign_release(cycle):
     import time
 
-    lease, pin = cycle.acquire(dict(owner=cycle.owner), time.time() + 3600)
+    lease, pin = cycle.acquire({"owner": cycle.owner}, time.time() + 3600)
     cycle.supervise(lease, pin)
     with pytest.raises(rt.Blocked):
         cycle.stage([])
@@ -143,19 +149,20 @@ def test_restore_or_missing_stopped_worker_cannot_release(cycle, monkeypatch):
     import time
 
     monkeypatch.setattr(vc, "quiet", lambda root: None)
-    lease, pin = cycle.acquire(
-        dict(owner=cycle.owner, release_commit=cycle.spec["commit"]), time.time() + 3600
+    lease, _pin = cycle.acquire(
+        {"owner": cycle.owner, "release_commit": cycle.spec["commit"]},
+        time.time() + 3600,
     )
     token = lease.row["v4_token"]
-    rt.write(cycle.desk / "gui-started.json", dict(token=token))
-    status = dict(stage="collect", restoration={})
-    result = dict(
-        token=token,
-        safe_to_release=True,
-        status=status,
-        handoff=None,
-        collector_release_commit=cycle.spec["commit"],
-    )
+    rt.write(cycle.desk / "gui-started.json", {"token": token})
+    status = {"stage": "collect", "restoration": {}}
+    result = {
+        "token": token,
+        "safe_to_release": True,
+        "status": status,
+        "handoff": None,
+        "collector_release_commit": cycle.spec["commit"],
+    }
     rt.write(cycle.desk / "result.json", result)
     rt.write(cycle.desk / "status.json", status)
     (cycle.capture / "PAUSE").touch()
@@ -164,9 +171,9 @@ def test_restore_or_missing_stopped_worker_cannot_release(cycle, monkeypatch):
     assert cycle.rig.marker.exists()
     batch = cycle.root / "batch-01"
     batch.mkdir()
-    rt.write(batch / "restore.json", dict(restored=True))
+    rt.write(batch / "restore.json", {"restored": True})
     rt.write(
-        batch / "restore-clock.json", dict(status="passed", received=8, armed=True)
+        batch / "restore-clock.json", {"status": "passed", "received": 8, "armed": True}
     )
     with pytest.raises(ValueError):
         cycle.collector_result()

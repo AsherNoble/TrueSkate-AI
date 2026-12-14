@@ -157,6 +157,7 @@ def main():
                 timeout=25,
                 capture_output=True,
                 text=True,
+                check=False,
             )
             print("phone named Pico accessory proof", z.returncode, flush=True)
             if z.returncode:
@@ -374,18 +375,19 @@ def main():
                         stdout=log,
                         stderr=subprocess.STDOUT,
                         env=capture_env(),
+                        check=False,
                     )
                 control = batchdir / "capture-ahead"
                 worker = json.loads((control / "supervisor.json").read_text())
                 ledger = json.loads((args.capture_root / "campaign.json").read_text())
                 (batchdir / "result.json").write_text(
                     json.dumps(
-                        dict(
-                            status=worker["status"],
-                            reason=worker.get("reason"),
-                            attempts=worker.get("attempts"),
-                            returncode=done.returncode,
-                        )
+                        {
+                            "status": worker["status"],
+                            "reason": worker.get("reason"),
+                            "attempts": worker.get("attempts"),
+                            "returncode": done.returncode,
+                        }
                     )
                 )
                 print(

@@ -1,28 +1,29 @@
 """Walk-forward service estimates never count an in-progress clip as verified."""
 
-from datetime import timedelta, datetime, timezone
-from pathlib import Path
 import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
-from v4_projection import accuracy, calendar, live, pauses, projection, replay
 import v4_runtime as rt
-from test_v4_handback import batch as batch
+from test_v4_handback import batch
+from v4_projection import accuracy, calendar, live, pauses, projection, replay
+
+# Imported fixtures must remain visible to pytest.
+__all__ = ["batch"]
 
 
 def at(seconds):
-    return (
-        datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=seconds)
-    ).isoformat()
+    return (datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=seconds)).isoformat()
 
 
 def sample():
     return [
-        dict(seconds=100, clips=20, storage_seconds=30),
-        dict(seconds=600, clips=30, storage_seconds=90),
+        {"seconds": 100, "clips": 20, "storage_seconds": 30},
+        {"seconds": 600, "clips": 30, "storage_seconds": 90},
     ]
 
 
@@ -34,10 +35,10 @@ def test_partial_closures_preserve_long_outages_and_capped_yield():
     assert result["scenarios"] == 4
     assert projection(sample(), [], now=at(0)) is None
     assert projection(sample(), [50], now=at(0), blocked=True) is None
-    assert accuracy(result, dict(clips=35, seconds=480))["within"]
+    assert accuracy(result, {"clips": 35, "seconds": 480})["within"]
     check = projection(sample(), [50], now=at(701), opened=at(0))
     assert check["over_observed_range"] and check["finish_at"] is None
-    assert accuracy(check, dict(clips=1, seconds=800)) is None
+    assert accuracy(check, {"clips": 1, "seconds": 800}) is None
 
 
 def test_elapsed_only_advances_while_running():
@@ -56,7 +57,7 @@ def test_single_incident_only_subtracted_once(tmp_path):
         (50, "resuming"),
         (60, "blocked"),
     ]:
-        rt.append(path, dict(utc=at(time), event=event, tranche="x"))
+        rt.append(path, {"utc": at(time), "event": event, "tranche": "x"})
     assert pauses(path, "x", at(5), at(20)) == 10
     assert pauses(path, "x", at(5), at(80)) == 60
     assert pauses(path, "y", at(5), at(80)) == 0
@@ -77,12 +78,14 @@ def test_reprice_from_actual_collector_closure_before_drive(batch, tmp_path):
 
 def test_clock_includes_gaps_and_only_counts_released_work():
     rows = [
-        dict(seconds=3600, started=at(0), clips=120),
-        dict(seconds=3600, started=at(7200), clips=30),
+        {"seconds": 3600, "started": at(0), "clips": 120},
+        {"seconds": 3600, "started": at(7200), "clips": 30},
     ]
-    assert calendar(rows, at(10800)) == dict(
-        hours=3, released_per_hour=50, hours_outside_closed_cycles=1
-    )
+    assert calendar(rows, at(10800)) == {
+        "hours": 3,
+        "released_per_hour": 50,
+        "hours_outside_closed_cycles": 1,
+    }
 
 
 def test_replay_is_causal_and_uses_original_caps(batch, tmp_path):
@@ -91,28 +94,28 @@ def test_replay_is_causal_and_uses_original_caps(batch, tmp_path):
         start = at(index * 1000)
         slug = "round4" + tag + "-20260101"
         records.append(
-            dict(
-                tranche=slug,
-                collector=batch[0],
-                started=start,
-                storage=dict(
+            {
+                "tranche": slug,
+                "collector": batch[0],
+                "started": start,
+                "storage": dict(
                     batch[1],
                     tranche=slug,
                     released_at=at(index * 1000 + 100 * (index + 1)),
                 ),
-            )
+            }
         )
         if index:
             rt.write(
                 tmp_path / ("round4" + tag + "-started.json"),
-                dict(token=start, target=146),
+                {"token": start, "target": 146},
             )
     out = replay(records, tmp_path, 1000)
     assert [r["prior"] for r in out["comparisons"]] == [1, 2]
     assert out["comparisons"][0]["closure"]["seconds"] == [100] * 3
     assert out["comparisons"][0]["full_expected_seconds"] == 200
     assert out["comparisons"][1]["closure"]["seconds"] == [100, 150, 200]
-    rt.replace(tmp_path / "round4c-started.json", dict(token=at(0), target=146))
+    rt.replace(tmp_path / "round4c-started.json", {"token": at(0), "target": 146})
     with pytest.raises(rt.Blocked):
         replay(records, tmp_path, 1000)
 

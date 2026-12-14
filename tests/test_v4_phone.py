@@ -1,20 +1,21 @@
 """No messages leave this machine. Optional integration uses an isolated local ntfy."""
 
 import io
-import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib import request
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
-import v4_runtime as rt
+from datetime import UTC
+
 import v4_phone as phone
+import v4_runtime as rt
 from v4_heartbeat import NoRedirect
 
 RUN = "a" * 32
@@ -39,12 +40,12 @@ class Fake:
             self.rows = [
                 r for r in self.rows if r["time"] <= self.now or r["sequence_id"] != seq
             ]
-            row = dict(
-                sequence_id=seq,
-                id=str(len(self.calls)),
-                event="message",
-                time=int(headers.get("x-delay", self.now)),
-            )
+            row = {
+                "sequence_id": seq,
+                "id": str(len(self.calls)),
+                "event": "message",
+                "time": int(headers.get("x-delay", self.now)),
+            }
             self.rows.append(row)
             if self.lost:
                 self.lost = False
@@ -57,7 +58,7 @@ class Fake:
                 if r["time"] <= self.now or not url.endswith("/" + r["sequence_id"])
             ]
         elif url.endswith("v1/account"):
-            lines = [dict(stats=dict(messages_remaining=250))]
+            lines = [{"stats": {"messages_remaining": 250}}]
         else:
             assert "scheduled=1" in url
             lines = self.rows
@@ -72,7 +73,7 @@ def channel(tmp_path):
     root = tmp_path.resolve()
     root.chmod(0o700)
     cfg = root / "phone.json"
-    rt.write(cfg, dict(topic="loopback-only"))
+    rt.write(cfg, {"topic": "loopback-only"})
     client = Fake()
 
     def load():
@@ -143,7 +144,7 @@ def test_real_server_if_configured(tmp_path, monkeypatch):
     url = "http://" + addr + "/"
     monkeypatch.setattr(phone, "ROOT", url)
     cfg = root / "phone.json"
-    rt.write(cfg, dict(topic="isolated-local-test"))
+    rt.write(cfg, {"topic": "isolated-local-test"})
     (root / "ntfy.yml").write_text("{}\n")
     args = [
         binary,
@@ -240,7 +241,8 @@ def test_stale_receipt_does_not_resend_after_provider_cache_expires(channel):
 
 
 def test_watch_lost_heartbeat_shares_alert_id_and_finish_cancels(channel, monkeypatch):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     from v4_heartbeat import Watch
 
     load, client = channel
@@ -248,11 +250,11 @@ def test_watch_lost_heartbeat_shares_alert_id_and_finish_cancels(channel, monkey
     config = folder / "watch.json"
     rt.write(
         config,
-        dict(key="c" * 64, endpoint="https://trueskate-v4-watch.test.workers.dev"),
+        {"key": "c" * 64, "endpoint": "https://trueskate-v4-watch.test.workers.dev"},
     )
     rt.write(
         folder / "started.json",
-        dict(deadline=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()),
+        {"deadline": (datetime.now(UTC) + timedelta(hours=1)).isoformat()},
     )
     remote = {"closed": True}
 
@@ -285,26 +287,28 @@ def test_remote_status_is_read_only_and_filters_other_runs(channel, monkeypatch)
     config = folder / "watch.json"
     rt.write(
         config,
-        dict(key="c" * 64, endpoint="https://trueskate-v4-watch.test.workers.dev"),
+        {"key": "c" * 64, "endpoint": "https://trueskate-v4-watch.test.workers.dev"},
     )
     watch = Watch(config, folder, RUN)
-    state = dict(
-        run=RUN,
-        closed=False,
-        phase="verify",
-        cycle=TAG,
-        seq=4,
-        delivered=1,
-        lastSeen=(client.now - 20) * 1000,
-        next=(client.now + 280) * 1000,
-    )
+    state = {
+        "run": RUN,
+        "closed": False,
+        "phase": "verify",
+        "cycle": TAG,
+        "seq": 4,
+        "delivered": 1,
+        "lastSeen": (client.now - 20) * 1000,
+        "next": (client.now + 280) * 1000,
+    }
     monkeypatch.setattr(watch, "call", lambda: state)
     monkeypatch.setattr("v4_heartbeat.time.time", lambda: client.now)
     assert "phone_in_seconds" not in watch.status()
     watch.phone = load()
-    notice = dict(
-        event="message", sequence_id="v4-" + RUN[:16] + "-1", time=client.now + 112
-    )
+    notice = {
+        "event": "message",
+        "sequence_id": "v4-" + RUN[:16] + "-1",
+        "time": client.now + 112,
+    }
     client.rows.extend(
         [
             dict(notice, sequence_id=None),
@@ -314,21 +318,26 @@ def test_remote_status_is_read_only_and_filters_other_runs(channel, monkeypatch)
     )
     assert watch.status()["phone_in_seconds"] is None
     client.rows.append(notice)
-    assert watch.status() == dict(
-        closed=False,
-        cycle=TAG,
-        seq=4,
-        phase="verify",
-        delivered=1,
-        age_seconds=20,
-        alarm_in_seconds=280,
-        incident=None,
-        phone_in_seconds=112,
-    )
+    assert watch.status() == {
+        "closed": False,
+        "cycle": TAG,
+        "seq": 4,
+        "phase": "verify",
+        "delivered": 1,
+        "age_seconds": 20,
+        "alarm_in_seconds": 280,
+        "incident": None,
+        "phone_in_seconds": 112,
+    }
     state.update(
-        next=None, incident=dict(id="private", reason="missed", attempts=1, sent=True)
+        next=None,
+        incident={"id": "private", "reason": "missed", "attempts": 1, "sent": True},
     )
-    assert watch.status()["incident"] == dict(reason="missed", attempts=1, sent=True)
+    assert watch.status()["incident"] == {
+        "reason": "missed",
+        "attempts": 1,
+        "sent": True,
+    }
     client.rows.append(dict(notice, sequence_id="v4-" + RUN[:16] + "-2"))
     with pytest.raises(rt.Blocked, match="multiple pending"):
         watch.status()
@@ -336,4 +345,4 @@ def test_remote_status_is_read_only_and_filters_other_runs(channel, monkeypatch)
     with pytest.raises(rt.Blocked, match="matching run"):
         watch.status()
     assert client.calls == ["GET"] * 4
-    assert set(p.name for p in folder.iterdir()) == {"watch.json", "phone.json"}
+    assert {p.name for p in folder.iterdir()} == {"watch.json", "phone.json"}

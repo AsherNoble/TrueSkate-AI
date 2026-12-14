@@ -1,17 +1,20 @@
 """Run the real campaign sequencer through synthetic outages and restarts."""
 
-from collections import Counter
-from datetime import datetime, timezone, timedelta
-from pathlib import Path
 import sys
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import v4_runner as run
 import v4_runtime as rt
-from test_v4_runtime import rig as rig
-from test_v4_handback import batch as batch
+from test_v4_handback import batch
+from test_v4_runtime import rig
+
+# Imported fixtures must remain visible to pytest.
+__all__ = ["batch", "rig"]
 
 
 class FakeWatch:
@@ -22,7 +25,11 @@ class FakeWatch:
 
     def report(self, event, phase, cycle, code=""):
         self.events.append((event, phase, cycle, code))
-        self.state = dict(run=self.spec["run"], closed=event == "finish", phase=phase)
+        self.state = {
+            "run": self.spec["run"],
+            "closed": event == "finish",
+            "phase": phase,
+        }
 
     def call(self):
         return self.state
@@ -30,29 +37,29 @@ class FakeWatch:
 
 @pytest.fixture
 def env(rig, batch, monkeypatch):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     pkg = rig.releases / "test"
     pkg.mkdir(parents=True)
     result, gate, *_ = batch
-    prior = dict(
-        tranche="round4a-20261214",
-        collector=result,
-        started=(now - timedelta(hours=2)).isoformat(),
-        storage=dict(
+    prior = {
+        "tranche": "round4a-20261214",
+        "collector": result,
+        "started": (now - timedelta(hours=2)).isoformat(),
+        "storage": dict(
             gate,
             tranche="round4a-20261214",
             released_at=(now - timedelta(hours=1)).isoformat(),
         ),
-    )
-    spec = dict(
-        prior=[prior],
-        cycles=[dict(tranche="round4" + k + "-20261214", limit=73) for k in "bc"],
-        run="a" * 32,
-        hours=2,
-        commit="c" * 40,
-        prepared=now.isoformat(),
-        launch_before=(now + timedelta(minutes=15)).isoformat(),
-    )
+    }
+    spec = {
+        "prior": [prior],
+        "cycles": [{"tranche": "round4" + k + "-20261214", "limit": 73} for k in "bc"],
+        "run": "a" * 32,
+        "hours": 2,
+        "commit": "c" * 40,
+        "prepared": now.isoformat(),
+        "launch_before": (now + timedelta(minutes=15)).isoformat(),
+    }
     key = rt.write(pkg / "campaign.json", spec)
     watch = FakeWatch(spec)
     counts = Counter()
@@ -69,7 +76,7 @@ def env(rig, batch, monkeypatch):
             self.own(self.root)
             self.desk.mkdir(exist_ok=True)
             assert len(records) == 1 + self.index
-            return dict(plans={"one": 1}, target=73)
+            return {"plans": {"one": 1}, "target": 73}
 
         def gui_command(self):
             return ["dummy"]
@@ -192,12 +199,12 @@ def test_unknown_or_exhausted_error_stops_before_next_cycle(env, may_retry, atte
 
 
 def test_state_file_alone_never_authorizes_completion(env):
-    create, counts, edits, watch = env
+    create, counts, edits, _watch = env
     edits.update(crash="round4b-copy")
     sim = create()
     with pytest.raises(RuntimeError):
         sim.run()
-    rt.replace(sim.folder / "state.json", dict(status="finished", completed=2))
+    rt.replace(sim.folder / "state.json", {"status": "finished", "completed": 2})
     (sim.cycle.desk / "result.json").unlink()
     with pytest.raises(rt.Blocked, match="no collector exit"):
         create().run(resume=True)
@@ -206,7 +213,7 @@ def test_state_file_alone_never_authorizes_completion(env):
 
 
 def test_stop_switch_suppresses_capture_and_estimate(env):
-    create, counts, edits, watch = env
+    create, counts, _edits, watch = env
     sim = create()
     sim.rig.stop.touch()
     with pytest.raises(rt.Blocked):
@@ -240,7 +247,7 @@ def test_join_survives_secondary_monitor_or_log_failure(
 ):
     create, *_ = env
     runner = create()
-    runner.deadline = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
+    runner.deadline = (datetime.now(UTC) + timedelta(minutes=2)).isoformat()
     receipt = tmp_path / "worker-finished"
     permits, incidents, joined = [], [], []
 

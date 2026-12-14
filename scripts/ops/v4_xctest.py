@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import inspect
 import json
-from pathlib import Path
 import plistlib
 import subprocess
 import tempfile
+from pathlib import Path
 
 from v4_runtime import read, regular, require, sha, write
 from v4_services import APPS, coverage
@@ -74,7 +74,7 @@ def stage_test(folder, cfg, deadline, catalog, identities):
         catalog, identities, team, cfg.runner + ".xctrunner", cfg.udid, deadline
     )
     digest = write(folder / PROFILE, regular(source).read_bytes())
-    write(folder / "test-profile.json", dict(sha256=digest))
+    write(folder / "test-profile.json", {"sha256": digest})
     return product(folder, cfg, deadline)
 
 
@@ -97,6 +97,7 @@ async def ensure(client, raw, allow):
 async def aboard(host, port, device, profile, digest, action):
     import hashlib
     from pathlib import Path
+
     from pymobiledevice3.remote.remote_service_discovery import (
         RemoteServiceDiscoveryService,
     )
@@ -136,15 +137,17 @@ print(json.dumps(dict(status=asyncio.run(aboard(*sys.argv[1:])))))
             identity,
             "install" if allow else "verify",
         ]
-        answer = subprocess.run(cmd, stderr=log, stdout=subprocess.PIPE, timeout=60)
+        answer = subprocess.run(
+            cmd, stderr=log, stdout=subprocess.PIPE, timeout=60, check=False
+        )
     require(answer.returncode == 0, "XR2 test profile unavailable, inspect profile.log")
     status = json.loads(answer.stdout)
     require(
         status
         in (
-            [dict(status="present"), dict(status="installed")]
+            [{"status": "present"}, {"status": "installed"}]
             if allow
-            else [dict(status="present")]
+            else [{"status": "present"}]
         ),
         "no XR2 test profile readback",
     )

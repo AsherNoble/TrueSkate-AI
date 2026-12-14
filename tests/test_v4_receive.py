@@ -1,19 +1,22 @@
 """Exercise the read-only exporter, local verification, timeline and plan pool."""
 
-from datetime import datetime, timedelta
 import json
-from pathlib import Path
 import sys
+from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
-import v4_runtime as rt
 import v4_receive as recv
 import v4_reclaim as reclaim
+import v4_runtime as rt
 import v4_storage as storage
-from test_drive_archive import recording as recording
-from test_v4_storage import closed as closed
+from test_drive_archive import recording
+from test_v4_storage import closed
+
+# Imported fixtures must remain visible to pytest.
+__all__ = ["closed", "recording"]
 
 RID = "recursive-v2-3m155-100001"
 SLUG = "round4i-20261214"
@@ -34,10 +37,10 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
     home = tmp_path.resolve()
     packages = home / "trueskate-ai-releases"
     pkg = packages / ("v4-campaign-" + COMMIT[:10] + "-" + RUN[:10])
-    spec = dict(run=RUN, commit=COMMIT, cycles=[dict(tranche=SLUG)])
+    spec = {"run": RUN, "commit": COMMIT, "cycles": [{"tranche": SLUG}]}
     if ids:
         spec["previous_setup"] = (
-            dict(withhold_first=ids[0]) if count == 1 else dict(withheld_ids=ids)
+            {"withhold_first": ids[0]} if count == 1 else {"withheld_ids": ids}
         )
     if recorded:
         spec["previous_setup"] = {"guard": ids[0], "withheld_ids": [ids[0]]}
@@ -49,15 +52,20 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
     take = c / "captures" / RID
     put(
         take / "events.jsonl",
-        dict(event="foreground-read-counts", host_s=2, completed=1, token="sensitive"),
+        {
+            "event": "foreground-read-counts",
+            "host_s": 2,
+            "completed": 1,
+            "token": "sensitive",
+        },
     )
     put(take / "native.mp4", b"sensitive")
     put(take / "native_pts.json", [13.0, 13.02, 13.044])
     put(
         take / "recorder-timing.jsonl",
-        dict(host_s=2, step="stop", reply_s=1, other="sensitive"),
+        {"host_s": 2, "step": "stop", "reply_s": 1, "other": "sensitive"},
     )
-    put(c / "controller/events.jsonl", dict(utc=rt.utc(), phase="collect"))
+    put(c / "controller/events.jsonl", {"utc": rt.utc(), "phase": "collect"})
     put(c / "manifest.json", {})
     ledger = {}
     for i, spent in enumerate(ids):
@@ -71,56 +79,57 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
             "controller/events.jsonl",
             "batch-01/restore-transaction/events.jsonl",
         ):
-            files[name] = put(prior / "collector" / name, dict(phase="capture"))
+            files[name] = put(prior / "collector" / name, {"phase": "capture"})
         intent = put(
             prior / "intent.json",
-            dict(
-                recorded=recorded,
-                replacement=key if i + 1 == count or recorded else "previous",
-                key=key if recorded and i else "previous",
-                withheld=spent,
-                earlier=ids[:i],
-                files=files,
-            ),
+            {
+                "recorded": recorded,
+                "replacement": key if i + 1 == count or recorded else "previous",
+                "key": key if recorded and i else "previous",
+                "withheld": spent,
+                "earlier": ids[:i],
+                "files": files,
+            },
         )
-        put(prior / "preserved.json", dict(physical_attempts=1, intent=intent))
+        put(prior / "preserved.json", {"physical_attempts": 1, "intent": intent})
         proof = put(
             c / "captures" / spent / "retry-recovery/proof.json",
-            dict(recording_uuid="protected")
-            if recorded
-            else dict(reviewed_stop=intent),
+            {"recording_uuid": "protected"} if recorded else {"reviewed_stop": intent},
         )
         if recorded:
             put(
                 prior / "collector/captures" / spent / "retry-recovery/proof.json",
-                dict(recording_uuid="protected"),
+                {"recording_uuid": "protected"},
             )
-        ledger.setdefault("capture_failures", {})[spent] = dict(proof_sha256=proof)
+        ledger.setdefault("capture_failures", {})[spent] = {"proof_sha256": proof}
         put(c / "captures" / spent / "anchors-before/phone-clock.jsonl", b"sensitive")
     put(c / "captures/campaign.json", ledger)
     put(c / "batch-01/restore-transaction/events.jsonl", {})
     put(
         cycle.parent / "events.jsonl",
-        dict(
-            utc=rt.utc(),
-            event="blocked",
-            phase="prepare",
-            tranche=SLUG,
-            reason="sensitive",
-        ),
+        {
+            "utc": rt.utc(),
+            "event": "blocked",
+            "phase": "prepare",
+            "tranche": SLUG,
+            "reason": "sensitive",
+        },
     )
     put(cycle.parent / "started.json", {})
     put(cycle.parent / "heartbeat.json", b"sensitive")
-    gate = dict(
-        tranche=SLUG,
-        rig_released=True,
-        lease="verify-test",
-        released_at=rt.utc(),
-        mode="reclaim",
-    )
-    collector = dict(handoff=dict(reserved_ids=[RID], recording_ids=[RID]))
+    gate = {
+        "tranche": SLUG,
+        "rig_released": True,
+        "lease": "verify-test",
+        "released_at": rt.utc(),
+        "mode": "reclaim",
+    }
+    collector = {"handoff": {"reserved_ids": [RID], "recording_ids": [RID]}}
     collector["handoff"]["reserved_ids"].extend(ids)
-    put(cycle / "verified.json", dict(tranche=SLUG, storage=gate, collector=collector))
+    put(
+        cycle / "verified.json",
+        {"tranche": SLUG, "storage": gate, "collector": collector},
+    )
     for name in ("estimate.json", "accuracy.json", "start.json"):
         put(cycle / name, {})
     put(storage_dir / "storage-handback.json", gate)
@@ -149,17 +158,21 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
     assert b"sensitive" not in b"".join(data.values())
     if recorded:
         for i, rid in enumerate(ids):
-            assert json.loads(data[f"guard-{i + 1:02d}.json"]) == dict(
-                id=rid, attempts=1, recording_starts=1
-            )
+            assert json.loads(data[f"guard-{i + 1:02d}.json"]) == {
+                "id": rid,
+                "attempts": 1,
+                "recording_starts": 1,
+            }
         assert "calibration.json" not in data
     if count == 2 and not recorded:
         assert json.loads(data["calibration-02.json"])["id"] == ids[1]
     if ids and not recorded:
         spent = ids[0]
-        assert json.loads(data["calibration.json"]) == dict(
-            id=spent, attempts=1, recording_starts=0
-        )
+        assert json.loads(data["calibration.json"]) == {
+            "id": spent,
+            "attempts": 1,
+            "recording_starts": 0,
+        }
         assert (
             "calibration-controller.jsonl" in data
             and "calibration-transaction.jsonl" in data
@@ -173,7 +186,7 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
     )
     rt.append(
         cycle.parent / "events.jsonl",
-        dict(utc=rt.utc(), event="resuming", phase="recover", tranche=SLUG),
+        {"utc": rt.utc(), "event": "resuming", "phase": "recover", "tranche": SLUG},
     )
     assert export() == data
     mirror = home / "mirror"
@@ -214,11 +227,11 @@ def mirror(closed, monkeypatch):
         return (beginning + timedelta(seconds=seconds)).isoformat()
 
     def series(pairs):
-        return b"".join(rt.encode(dict(utc=instant(t), phase=s)) for t, s in pairs)
+        return b"".join(rt.encode({"utc": instant(t), "phase": s}) for t, s in pairs)
 
     root = step.rig.home / "mirror"
     run_dir = step.rig.evidence / ("V4-RUN-" + RUN)
-    pointer = dict(run=RUN, commit=COMMIT, key="pinned")
+    pointer = {"run": RUN, "commit": COMMIT, "key": "pinned"}
     signature = put(run_dir / "started.json", pointer)
     version = storage.RELEASE / "STORAGE-RELEASE.json"
     pins = dict(rt.read(version), storage=COMMIT)
@@ -226,15 +239,18 @@ def mirror(closed, monkeypatch):
     plan = dict(
         step.plan,
         release_sha256=pin,
-        supervisor=dict(run=RUN, started_sha256=signature),
+        supervisor={"run": RUN, "started_sha256": signature},
     )
     plan_key = rt.replace(step.control / "storage-plan.json", plan)
     step = storage.Storage(step.rig, step.control, plan_key)
     step.run_copy()
     gate = reclaim.finish(step, plan_key, "reclaim")
-    verified = dict(
-        tranche=SLUG, collector=step.result, storage=gate, started=instant(0)
-    )
+    verified = {
+        "tranche": SLUG,
+        "collector": step.result,
+        "storage": gate,
+        "started": instant(0),
+    }
     material = {
         "version/STORAGE-RELEASE.json": rt.encode(pins),
         "control/storage-plan.json": rt.encode(plan),
@@ -243,13 +259,13 @@ def mirror(closed, monkeypatch):
         ).read_bytes(),
         "verified.json": rt.encode(verified),
         "started.json": rt.encode(pointer),
-        "start.json": rt.encode(dict(utc=instant(0), tranche=SLUG, key="pinned")),
+        "start.json": rt.encode({"utc": instant(0), "tranche": SLUG, "key": "pinned"}),
         "setup.jsonl": series([(12, "preflight"), (20, "heal")]),
-        "setup-preserved.json": rt.encode(dict(physical_attempts=0)),
+        "setup-preserved.json": rt.encode({"physical_attempts": 0}),
         "runner.jsonl": rt.encode(
-            dict(utc=instant(40), phase="capture", code="wda", event="blocked")
+            {"utc": instant(40), "phase": "capture", "code": "wda", "event": "blocked"}
         )
-        + rt.encode(dict(utc=instant(240), phase="recover", event="resuming")),
+        + rt.encode({"utc": instant(240), "phase": "recover", "event": "resuming"}),
         "controller.jsonl": series(
             [(300, "preflight"), (400, "collect"), (1600, "settle"), (1760, "close")]
         ),
@@ -257,16 +273,16 @@ def mirror(closed, monkeypatch):
             [(430, "install"), (440, "capture"), (1200, "native"), (1500, "restored")]
         ),
         "takes/take.json": rt.encode(
-            dict(
-                events=[
-                    dict(host_s=t, event=e)
+            {
+                "events": [
+                    {"host_s": t, "event": e}
                     for t, e in (
                         (1, "start-intent"),
                         (5, "start-confirmed"),
                         (172, "display-observer-closed"),
                     )
                 ]
-            )
+            }
         ),
         "ledger.json": (step.capture / "campaign.json").read_bytes(),
         "manifest.json": (step.capture.parent / "manifest.json").read_bytes(),
@@ -288,21 +304,19 @@ def mirror(closed, monkeypatch):
     ):
         material[name] = (step.proof / name).read_bytes()
     recv.stage(root, material)
-    prior = [
-        dict(collector=dict(handoff=dict(reserved_ids=[str(i)]))) for i in range(8)
-    ]
+    prior = [{"collector": {"handoff": {"reserved_ids": [str(i)]}}} for i in range(8)]
     monkeypatch.setattr(recv, "previous", lambda p, t: prior)
-    spec = dict(
-        run=RUN,
-        commit=COMMIT,
-        cycles=[dict(tranche=SLUG, limit=73)],
-        reclamation="reclaim",
-        files={},
-        prior=prior,
-        preview=rt.read(root / "manifest.json"),
-        archive_sha256=pins["collector_release_tar_sha256"],
-        indexes={"take.json": "plan"},
-    )
+    spec = {
+        "run": RUN,
+        "commit": COMMIT,
+        "cycles": [{"tranche": SLUG, "limit": 73}],
+        "reclamation": "reclaim",
+        "files": {},
+        "prior": prior,
+        "preview": rt.read(root / "manifest.json"),
+        "archive_sha256": pins["collector_release_tar_sha256"],
+        "indexes": {"take.json": "plan"},
+    }
     return root, spec, store, verified
 
 
@@ -336,7 +350,7 @@ def test_laptop_verifies_real_fixture_before_publication(mirror):
     "change", ["build", "local", "remote", "cleanup", "inventory", "launcher"]
 )
 def test_untrusted_receipt_does_not_enter_pool(mirror, change):
-    root, spec, store, record = mirror
+    root, spec, store, _record = mirror
     if change == "build":
         spec["files"] = {"new": "foreign"}
     elif change == "local":
@@ -362,19 +376,22 @@ def test_spent_calibration_and_pause_are_separate_from_fresh_session(mirror):
     def stamp(seconds):
         return (base + timedelta(seconds=seconds)).isoformat()
 
-    put(root / "calibration.json", dict(id=RID, attempts=1, recording_starts=0))
+    put(root / "calibration.json", {"id": RID, "attempts": 1, "recording_starts": 0})
     for t, name in [(245, "bind"), (250, "collect"), (275, "verify-stop")]:
-        rt.append(root / "calibration-controller.jsonl", dict(utc=stamp(t), phase=name))
+        rt.append(
+            root / "calibration-controller.jsonl", {"utc": stamp(t), "phase": name}
+        )
     for t, name in [(251, "install"), (255, "capture"), (265, "restore")]:
         rt.append(
-            root / "calibration-transaction.jsonl", dict(utc=stamp(t), phase=name)
+            root / "calibration-transaction.jsonl", {"utc": stamp(t), "phase": name}
         )
     rt.append(
         root / "runner.jsonl",
-        dict(utc=stamp(276), phase="capture", event="blocked", code="capture"),
+        {"utc": stamp(276), "phase": "capture", "event": "blocked", "code": "capture"},
     )
     rt.append(
-        root / "runner.jsonl", dict(utc=stamp(295), phase="recover", event="resuming")
+        root / "runner.jsonl",
+        {"utc": stamp(295), "phase": "recover", "event": "resuming"},
     )
     recv.verify(root, spec, "pinned", SLUG, store)
     times = rt.read(root / "timing.json")

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from close_v4_tranche import close
@@ -20,14 +20,14 @@ from supervise_recursive_bulk import (
     prequalified_input,
     restore_verified,
 )
+from trueskate_ai.collection.skateboards import PARKS, ROUND4_NEW_PARKS, quotas
+from trueskate_ai.idm.timed_dataset import load_bundle
 from v4_capture_space import batch_room
 from v4_handback import check_release, check_settled
 from v4_predispatch import REFUSAL, withhold
 from v4_runtime import append, regular, require, utc, write
 from xr2_timed_paths.frame_witness.cadence import qualify_diagnostic
 
-from trueskate_ai.collection.skateboards import PARKS, ROUND4_NEW_PARKS, quotas
-from trueskate_ai.idm.timed_dataset import load_bundle
 from v4_device.context import STAGED, active_root
 from v4_device.context import guard as supervised
 
@@ -47,7 +47,7 @@ def collect(root):
     transaction = run / "restore-transaction"
 
     def now():
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
 
     def guard(paused=True):
         if supervised(root, paused=paused) != book:
@@ -55,17 +55,23 @@ def collect(root):
 
     def stage(result, name):
         result["status"].update(
-            stage=name, utc=now(), free_gib=round(shutil.disk_usage(root).free / 2**30, 2)
+            stage=name,
+            utc=now(),
+            free_gib=round(shutil.disk_usage(root).free / 2**30, 2),
         )
         save(status_path, result["status"])
         append(
-            controller / "events.jsonl", dict(utc=utc(), phase=name, free_gib=result["status"]["free_gib"])
+            controller / "events.jsonl",
+            {"utc": utc(), "phase": name, "free_gib": result["status"]["free_gib"]},
         )
 
     def logged(name, *args):
         with (run / name).open("x") as output:
             return subprocess.run(
-                [sys.executable, "-u", *map(str, args)], stdout=output, stderr=subprocess.STDOUT
+                [sys.executable, "-u", *map(str, args)],
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                check=False,
             ).returncode
 
     def verify_inputs():
@@ -74,7 +80,9 @@ def collect(root):
             raise RuntimeError("staging pause changed")
         prior = load(Path(book["prior_handoff"]))
         gate = load(controller / "storage-handback.json")
-        if prior != check_release(load(controller / "previous-result.json"), gate, book["prior_tranche"]):
+        if prior != check_release(
+            load(controller / "previous-result.json"), gate, book["prior_tranche"]
+        ):
             raise ValueError("previous closed handoff or release differs")
         check_settled(
             prior,
@@ -87,7 +95,9 @@ def collect(root):
         if set(book["reserved_ids"]).intersection(r["id"] for r in rows):
             raise ValueError("a prior reservation was reused")
         if any(
-            file_hash(Path(r["plan"])) != book["plans"][r["id"]] or not r["retain_recut_frames"] for r in rows
+            file_hash(Path(r["plan"])) != book["plans"][r["id"]]
+            or not r["retain_recut_frames"]
+            for r in rows
         ):
             raise ValueError("plan differs from prepared inputs")
         if file_hash(root / "release.tar.gz") != book["release_tar_sha256"]:
@@ -100,7 +110,8 @@ def collect(root):
         )
         inputs = load(controller / "park-inputs.json")
         if any(
-            set(inputs[r["park"]]) != {"park_reference", "display_cadence_qualification"}
+            set(inputs[r["park"]])
+            != {"park_reference", "display_cadence_qualification"}
             or any(r[k] != v for k, v in inputs[r["park"]].items())
             for r in rows
         ):
@@ -133,22 +144,28 @@ def collect(root):
         return rows
 
     def main():
-        result = dict(
-            token=book["token"],
-            status=dict(status="blocked", progress=None, restoration=None),
-            safe_to_release=True,
-            handoff=None,
-            pack_error=None,
-            error=None,
-            collector_release_commit=book["release_commit"],
-        )
+        result = {
+            "token": book["token"],
+            "status": {"status": "blocked", "progress": None, "restoration": None},
+            "safe_to_release": True,
+            "handoff": None,
+            "pack_error": None,
+            "error": None,
+            "collector_release_commit": book["release_commit"],
+        }
         try:
-            write(controller / "gui-started.json", dict(pid=os.getpid(), token=book["token"], utc=utc()))
+            write(
+                controller / "gui-started.json",
+                {"pid": os.getpid(), "token": book["token"], "utc": utc()},
+            )
             stage(result, "preflight")
             rows = verify_inputs()
             run.mkdir(exist_ok=False)
             stage(result, "bind")
-            qualification = root.parent / "M1-RECURSIVE-ROUND2-20261207/qualification-06/summary.json"
+            qualification = (
+                root.parent
+                / "M1-RECURSIVE-ROUND2-20261207/qualification-06/summary.json"
+            )
             if logged(
                 "bind.log",
                 ops / "recursive_round.py",
@@ -164,7 +181,11 @@ def collect(root):
             ):
                 raise RuntimeError("round binding failed")
             prior = campaign_progress(manifest, capture, expected)
-            if not prior["smoke"] or prior["recordings"] != 0 or prior["stop"] is not None:
+            if (
+                not prior["smoke"]
+                or prior["recordings"] != 0
+                or prior["stop"] is not None
+            ):
                 raise RuntimeError("round binding not ready")
             guard()
             if regular(pause).read_text().strip() != STAGED:
@@ -172,15 +193,23 @@ def collect(root):
             if batch_room(capture) < 1:
                 raise RuntimeError("insufficient room for a complete take")
             stage(result, "heal")
-            require(file_hash(pause) == book["pause_sha256"], "unexpected staging pause")
+            require(
+                file_hash(pause) == book["pause_sha256"], "unexpected staging pause"
+            )
             pause.unlink()
             guard(False)
             if logged(
-                "heal.log", Path(__file__).with_name("scene.py"), "before-batch", book.get("withheld", {}).get("id", rows[0]["id"]), manifest
+                "heal.log",
+                Path(__file__).with_name("scene.py"),
+                "before-batch",
+                book.get("withheld", {}).get("id", rows[0]["id"]),
+                manifest,
             ):
                 raise RuntimeError("scene selection failed")
             guard(False)
-            minutes = min(360, math.floor((book["physical_deadline"] - time.time()) / 60))
+            minutes = min(
+                360, math.floor((book["physical_deadline"] - time.time()) / 60)
+            )
             if minutes < 10 or pause.exists():
                 raise RuntimeError("insufficient physical time or operator pause")
             stage(result, "collect")
@@ -223,11 +252,21 @@ def collect(root):
             if rc:
                 stage(result, "verify-stop")
                 if REFUSAL in load(capture / "campaign.json")["recordings"].values():
-                    result["never_dispatched"] = withhold(manifest, capture, transaction, owner, guard)
+                    result["never_dispatched"] = withhold(
+                        manifest, capture, transaction, owner, guard
+                    )
                 else:
-                    result["physical_stop"] = verified_recovered_stop(manifest, capture, transaction, owner)
+                    result["physical_stop"] = verified_recovered_stop(
+                        manifest, capture, transaction, owner
+                    )
             stage(result, "settle")
-            settle(manifest, capture, transaction / "command-base.json", owner, run / "settlement")
+            settle(
+                manifest,
+                capture,
+                transaction / "command-base.json",
+                owner,
+                run / "settlement",
+            )
             progress = campaign_progress(manifest, capture, expected)
             result["status"]["progress"] = progress
             if progress["stop"] is not None or not progress["smoke"]:
@@ -259,9 +298,13 @@ def collect(root):
                 ):
                     raise ValueError("closed batch disagrees with settled admissions")
                 guard()
-                check_settled(h, manifest.read_bytes(), (capture / "campaign.json").read_bytes())
+                check_settled(
+                    h, manifest.read_bytes(), (capture / "campaign.json").read_bytes()
+                )
                 reopened = load_bundle(destination / "bundle/bundle.json")[0]
-                require(reopened == h["bundle_digest"], "reopened bundle digest changed")
+                require(
+                    reopened == h["bundle_digest"], "reopened bundle digest changed"
+                )
                 result["reopened_loader_digest"] = reopened
                 result["handoff"] = h
             except Exception as exc:
@@ -275,7 +318,10 @@ def collect(root):
             if not os.path.lexists(pause):
                 pause.touch(exist_ok=False)
             try:
-                if not LEASE.samefile(controller / "owner") or LEASE.read_text().strip() != owner:
+                if (
+                    not LEASE.samefile(controller / "owner")
+                    or LEASE.read_text().strip() != owner
+                ):
                     raise RuntimeError("collector no longer owns the physical lease")
             except (OSError, RuntimeError) as exc:
                 result.update(safe_to_release=False, handoff=None, error=repr(exc))
