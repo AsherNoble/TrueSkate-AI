@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-15 — Faster app check during play (V4-147-20261214)
+
+- **Ran** One Paris recording on XR2 with the tested app and its shorter check. The rig then restored and verified the original app by itself.
+- **Result** All 285 checks during play returned, the slowest in 62 ms. The complete movie still failed display timing: four game holds, 13 video gaps and one contradicted match. Disk space allowed no second attempt. Zero clips, 79.7 per service hour. [Evidence](experiments/V4-147-20261214.md)
+- **Decision** Keep the faster check as the candidate. One recording does not prove it. Free rig space before another pilot and treat display timing as the main blocker.
+
 ## 2026-12-14 — XR2 foreground comparison (V4-147-20261214)
 
 - **Ran** Compared a shorter app check with the usual one on XR2. The robot and recorder stayed off. Restored the original signed runner and checked its live version.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** archived the admitted take and its compact bundle, matched all 16 Drive objects from the laptop and restored all 267 source files on the rig under the ten-park collector.
 - **Result** the original admission digest matched for all 73 validation clips. Upload and checks took 5m42s, restore and admission took 12m51s. The rig released 21m56s after the collector, with 79.76 GiB free. All four takes stayed local.
 - **Decision** keep the two timing withholds and the recovered failed take outside training. Allow for the full restore even on short handoffs and size each recording group from available scratch space.
-
-## 2026-12-12 — First two-take V4 tranche (M1-RECURSIVE-ROUND4C-20261212)
-
-- **Ran** collected four attempts with two takes per tunnel and two decode threads. Storage verified the admitted recording, restored it and replayed admission.
-- **Result** 73 validation clips passed. Two recordings lacked a unique supported timing phase and one hit a late USB completion. The first pair took 1,015 seconds. Closure through archive took another 21.9 minutes.
-- **Decision** Keep the three withholds. Measure the longer run across the other four new parks. The 1,099 verified clips span 18 distinct recordings and the combined corpus would contain 6,554 clips.
