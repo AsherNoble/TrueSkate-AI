@@ -432,6 +432,7 @@ class Cycle:
                 self.rig.evidence / "M1-RECURSIVE-ROUND2-20261207/stock-witness-cache"
             ),
             TRUESKATE_LAZY_SCOPE_GRIDS="1",
+            TRUESKATE_V4_EARLY_PHASE_CHECK="1",
             TRUESKATE_SPLIT_ROUND_MEMO="1",
             TRUESKATE_COMPACT_UNIQUE_CHECKS="1",
             TRUESKATE_ROUND_BINDING_MEMO=str(self.capture / ".round-binding-memo"),

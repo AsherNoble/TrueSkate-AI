@@ -552,7 +552,57 @@ def stock_profile(qualification):
     return STOCK_BT709_BOOKENDS_PROFILE
 
 
-def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
+def _phase_ruled_out(folder, uid, source_stamp, transfer):
+    """Time alone can sometimes rule out every alignment before a second pixel pass.
+
+    The caller has already verified the full acquisition, including the original
+    decoded frame timestamps, exact movie and cleanup. This path cannot admit
+    anything. Rebuild all ordinary proof on any uncertain or inconclusive input.
+    """
+    try:
+        from finalize_deferred_native import FINAL, RAW, SCHEMA as TRANSFER_SCHEMA
+        from ..game_witness import marker_inputs
+        from .cadence_pixels import phase_impossible
+
+        if (not isinstance(transfer,dict) or transfer.get('schema') != TRANSFER_SCHEMA
+                or UUID(transfer['recording_uuid']) != uid or load(folder/FINAL) != transfer
+                or load(folder/'capture.json') != transfer['capture']
+                or digest(folder/RAW) != transfer['raw_acquisition_sha256']):
+            return False
+        pins = transfer['evidence']
+        if any(digest(folder/name) != pins[name]
+               for name in ('native_pts.json', 'native-clock.json', 'export.json')):
+            return False
+        manifest, log_path, _, recording, windows = marker_inputs(folder)
+        raw = load(folder/RAW)['raw_sha256']
+        stock = load(folder/MANIFEST)
+        if (UUID(recording['uuid']) != uid or manifest['run'] != stock['run']
+                or UUID(stock['recording_uuid']) != uid):
+            return False
+        pts = load(folder/'native_pts.json')
+        physical, _, error, _, hashes, bounds = physical_recording(
+            folder, uid, windows, .005, include_bounds=True)
+        if not phase_impossible(pts, physical, bounds, .005-error):
+            return False
+        if hashes['display.ktrace'] == stock['moving_diagnostic']['display_sha256']:
+            return False
+        return (_decode_source_stamp(folder) == source_stamp
+                and digest(folder/RAW) == transfer['raw_acquisition_sha256']
+                and all(digest(folder/name) == raw[name] for name in (
+                    log_path.name, 'recording.json', MANIFEST, 'marker-bookends.json'))
+                and load(folder/'capture.json') == transfer['capture']
+                and digest(folder/'native-clock.json') == pins['native-clock.json']
+                and load(folder/MANIFEST) == stock
+                and load(folder/FINAL) == transfer
+                and load(folder/'marker-bookends.json') == manifest
+                and all(digest(folder/'switch-instruments'/name) == pin == raw['switch-instruments/'+name]
+                        for name, pin in hashes.items()))
+    except Exception:
+        # Only the ordinary verifier decides how malformed evidence is handled.
+        return False
+
+
+def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None,fresh_transfer=None):
     folder=Path(folder)
     profiles=((BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,*BOOKENDS_PROFILES)
               if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE,DIAGNOSTIC_BT709_PROFILE))
@@ -582,6 +632,9 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
                            reference_sha256=scene['reference_sha256'])
     else:
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
+    if (fresh_transfer is not None and stock and bookends and max_time_us==5000
+            and _phase_ruled_out(folder,uid,source_stamp,fresh_transfer)):
+        raise ValueError('independent display phase impossible from saved frame times and physical holds before motion checks')
     prime=bookends and stock and os.environ.get('TRUESKATE_PRIME_DISPATCH_GRIDS')=='1'
     stream=bookends and stock and os.environ.get('TRUESKATE_STREAM_SCENERY')=='1'
     if prime or stream:
@@ -880,7 +933,7 @@ def qualify_diagnostic(folder,*,park=None,reference=None,cache_dir=None):
     return result
 
 
-def verify_stock(folder,max_time_us):
+def verify_stock(folder,max_time_us,*,fresh_transfer=None):
     manifest=load(folder/MANIFEST)
     cap=load(folder/'capture.json')
     if (cap.get('status')!='captured' or cap.get('touch_anchors') is not True
@@ -901,7 +954,8 @@ def verify_stock(folder,max_time_us):
     profile=manifest.get('alignment_profile')
     if profile==STOCK_BT709_BOOKENDS_PROFILE and stock_profile(prior)!=profile:
         raise ValueError('BT.709 stock profile needs its matching moving diagnostic')
-    result=measure(folder,max_time_us,stock=True,alignment_profile=profile)
+    options={} if fresh_transfer is None else {'fresh_transfer':fresh_transfer}
+    result=measure(folder,max_time_us,stock=True,alignment_profile=profile,**options)
     if result['run']!=manifest['run'] or result['display_evidence_sha256']['display.ktrace']==prior['display_sha256']:
         raise ValueError('stock display witness identity mismatch')
     return dict(result,witness_sha256=digest(folder/MANIFEST))

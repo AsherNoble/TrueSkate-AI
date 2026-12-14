@@ -105,6 +105,7 @@ def test_gui_command_and_storage_are_separate_and_pinned(cycle):
     assert (
         "TRUESKATE_PARK_PROFILE=round4" in command
         and "TRUESKATE_NATIVE_DECODE_THREADS=2" in command
+        and "TRUESKATE_V4_EARLY_PHASE_CHECK=1" in command
     )
     assert not any("DRIVE_" in key for key in command)
     check, env = cycle.storage_command("proof", "copy")
@@ -112,6 +113,7 @@ def test_gui_command_and_storage_are_separate_and_pinned(cycle):
         check[-1] == "copy"
         and "PYTHONPATH" not in env
         and "TRUESKATE_DRIVE_MEASURE_SAMPLE" in env
+        and "TRUESKATE_V4_EARLY_PHASE_CHECK" not in env
     )
     check, env = cycle.storage_command("proof", "verify")
     assert check[-1] == "reclaim" and "--durable-auth-confirmed" in check

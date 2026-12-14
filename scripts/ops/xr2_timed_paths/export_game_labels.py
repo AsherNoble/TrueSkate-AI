@@ -320,7 +320,7 @@ def combine_profiles(captures):
     return combined
 
 
-def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),*,_verified_stock_witness=None):
+def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),*,_verified_stock_witness=None,fresh_transfer=None):
     if not 0<max_time_us<=5000 or not 0<max_xy<=.02:
         raise ValueError('clock or spatial error budget exceeds admission limits')
     if any((folder/p).is_dir() for p in ('broadcast','switch-instruments')) and not all((folder/name).is_file() for name in
@@ -355,7 +355,10 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),
         if source_mode==cadence.SOURCE:
             if any((folder/p).exists() for p in (MANIFEST,'broadcast','frame-witnesses.json')):
                 raise ValueError('conflicting stock frame witness sources')
-            witness=(cadence.verify_stock(folder,max_time_us) if _verified_stock_witness is None
+            options={}
+            if fresh_transfer and plan.get('timing_profile')=='continuous-155s-stock-v1':
+                options['fresh_transfer']=fresh_transfer
+            witness=(cadence.verify_stock(folder,max_time_us,**options) if _verified_stock_witness is None
                      else _verified_stock_witness)
         elif (folder/cadence.MANIFEST).exists() or (folder/'switch-instruments').exists():
             raise ValueError('missing or conflicting stock display witness source')
@@ -465,13 +468,19 @@ def verify_export(folder):
     return labels
 
 
-def publish(folder,receiver,max_time_us,max_xy,additional_receivers=()):
+def publish(folder,receiver,max_time_us,max_xy,additional_receivers=(),*,fresh_transfer=None):
     from .frame_witness import stock_cache
     cache=stock_cache.context(folder,max_time_us)
-    proof,labels=compute(folder,receiver,max_time_us,max_xy,additional_receivers)
+    options={}
+    protected=('clock-evidence.json','labels.json','admission.json','worker-registration.json')
+    if fresh_transfer and not any(os.path.lexists(folder/name) for name in protected):
+        options['fresh_transfer']=fresh_transfer
+    proof,labels=compute(folder,receiver,max_time_us,max_xy,additional_receivers,**options)
     names=[('clock-evidence.json',proof)]+([('labels.json',labels)] if labels else [])
     with (folder/'.clock-export.lock').open('a') as lock, tempfile.TemporaryDirectory(dir=folder) as work:
         fcntl.flock(lock,fcntl.LOCK_EX)
+        if options and any(os.path.lexists(folder/name) for name in protected):
+            raise ValueError('another clock or admission record appeared during fresh publication')
         if not labels and (folder/'labels.json').exists():
             raise ValueError('existing admitted labels conflict with newly withheld evidence')
         for name,value in names:
