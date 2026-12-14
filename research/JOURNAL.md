@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-14 — XR2 foreground timeouts during Paris validation (V4-RELIABILITY-20261214)
+
+- **Ran** Used one persistent connection for the first scheduled Paris playback. The next fresh take used the original client. Both used the same two-second guard.
+- **Result** The first client completed 41 of 42 reads, with 178 ms median and 1,253 ms maximum completed latency. The two playbacks stopped after 34.54 and 11.00 seconds. Both exports cleared and remained withheld. The second stop recovered automatically.
+- **Decision** Do not enable the one-take experiment by tranche name. Keep the guard and fault cap unchanged. A timeout on both clients leaves phone and link latency unresolved.
+
 ## 2026-12-14 — Opening V4i attempt preserved after three stops (V4-RELIABILITY-20261214)
 
 - **Ran** Renewed the existing XR2 builds after a WDA refusal. Resumed twice after inspected opening calibrations. Verified disarm and stock firmware after each attempt.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** checked both VPN paths, verified SSH and uptime on return, compared wireless logs with the WDA timeout and checked the saved menu receipts against the rig.
 - **Result** Wi-Fi disconnected at 07:57:27 UTC. The Mac stayed up through 99 failed joins and rejoined at 08:57:49 UTC. The Real tab had opened before the timeout. All 93 completed transitions passed review. The interrupted Los Angeles to Berrics route passed on fresh execution after disarm and scene checks.
 - **Decision** resume only missing cases. Prioritize an independent wired route and test it on site. [Manual recovery](../docs/RIG_RECOVERY.md) worked for status. Network wake remains untested.
-
-## 2026-12-12 — Full verified synthetic IDM archive (IDM-DRIVE-FULL-20261211)
-
-- **Ran** kept a resumable loose-file catalog, verified each tar member and uploaded object, restored a 256-member tar directly, and rehashed all 263,119 eligible files still on the rig.
-- **Result** 237 recording archives and 425 referenced supplemental objects independently verified from the laptop. Catalog covers 267,277 paths, 404.49 GB original; 65.33 GB of source paths verified in the first full parallel supplemental hour, including deduplication. Zero transfer errors.
-- **Decision** released exclusive storage at 05:54 AEDT with 99.78 GiB available. Preserve the independent catalog and recording receipts. Round 4 uses exclusive closed-tranche storage windows.

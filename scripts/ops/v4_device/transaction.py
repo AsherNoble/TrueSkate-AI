@@ -22,35 +22,12 @@ from xr2_timed_paths.run_comparison import connection
 from v4_device.context import IMAGE_SHA, PILOT, QUAL, active_root, guard
 
 
-def capture_env(batch, root, manifest, receipt, ledger):
-    import hashlib
-    import re
-
-    key = "TRUESKATE_WDA_FOREGROUND_TAKE"
+def capture_env():
+    """Use ordinary WDA polls. Never start a diagnostic from a tranche name."""
     env = dict(os.environ)
     env["TRUESKATE_V4_GAME_RETURN"] = "1"
-    env.pop(key, None)
-    timing = "TRUESKATE_WDA_FOREGROUND_TIMING_TAKE"
-    env.pop(timing, None)
-    if (
-        root.name.startswith("M1-RECURSIVE-ROUND4I-")
-        and batch == 1
-        and receipt == root / "batch-01" / "restore.json"
-        and ledger["recordings"] == {}
-        and ledger.get("pending_exports", []) == []
-        and ledger["capture_failures"] == {}
-        and not ledger.get("physical_epoch")
-    ):
-        data = manifest.read_bytes()
-        if (
-            manifest != root / "manifest.json"
-            or hashlib.sha256(data).hexdigest() != ledger["manifest_sha256"]
-        ):
-            raise ValueError("first capture manifest changed")
-        rid = json.loads(data)["recordings"][0]["id"]
-        if not re.fullmatch("recursive-(v[23]-)?3m155-[0-9]{5,6}", rid):
-            raise ValueError("unexpected first recording identity")
-        env[timing] = env[key] = rid
+    env.pop("TRUESKATE_WDA_FOREGROUND_TAKE", None)
+    env.pop("TRUESKATE_WDA_FOREGROUND_TIMING_TAKE", None)
     return env
 
 
@@ -396,9 +373,7 @@ def main():
                         run,
                         stdout=log,
                         stderr=subprocess.STDOUT,
-                        env=capture_env(
-                            batch, root, args.manifest, args.restore_receipt, ledger0
-                        ),
+                        env=capture_env(),
                     )
                 control = batchdir / "capture-ahead"
                 worker = json.loads((control / "supervisor.json").read_text())

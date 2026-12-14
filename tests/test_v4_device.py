@@ -60,16 +60,13 @@ def test_controller_permit_does_not_replace_marker_or_pause(live):
         context.marker(root)
 
 
-def test_first_transport_trial_bound_once(live, monkeypatch):
-    root, book, _ = live
-    monkeypatch.setenv("TRUESKATE_WDA_FOREGROUND_TAKE", "untrusted")
-    state = dict(manifest_sha256=book["manifest_sha256"], recordings={}, capture_failures={})
-    def get(number):
-        return transaction.capture_env(number, root, root / "manifest.json", root / "batch-01/restore.json", state)
-    assert get(1)["TRUESKATE_WDA_FOREGROUND_TAKE"] == get(1)["TRUESKATE_WDA_FOREGROUND_TIMING_TAKE"] == RID
-    assert "TRUESKATE_WDA_FOREGROUND_TAKE" not in get(2)
-    state["recordings"][RID] = "withheld"
-    assert "TRUESKATE_WDA_FOREGROUND_TAKE" not in get(1)
+def test_campaign_cannot_enable_the_completed_transport_pilot(monkeypatch):
+    for name in ("TRUESKATE_WDA_FOREGROUND_TAKE", "TRUESKATE_WDA_FOREGROUND_TIMING_TAKE"):
+        monkeypatch.setenv(name, RID)
+    env = transaction.capture_env()
+    assert "TRUESKATE_WDA_FOREGROUND_TAKE" not in env
+    assert "TRUESKATE_WDA_FOREGROUND_TIMING_TAKE" not in env
+    assert env["TRUESKATE_V4_GAME_RETURN"] == "1"
 
 
 @pytest.fixture
