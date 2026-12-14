@@ -174,6 +174,58 @@ def service_range(history, open_seconds, remaining):
     }
 
 
+def recent_outcomes(observed, failures):
+    """Show what the release-only forecast leaves out. Descriptive, never a forecast.
+
+    Each attempt is charged from its start to storage release or terminal block.
+    An attempt without that end is unresolved and contributes nothing.
+    """
+    history = []
+    for rows, end in ((observed, "released"), (failures, "blocked")):
+        for row in rows or ():
+            if not row.get(end):
+                continue
+            require(
+                row["clips"] > 0 if end == "released" else row["clips"] == 0,
+                "outcome disagrees with yield",
+            )
+            history.append((when(row["started"]), when(row[end]), row["clips"]))
+    history.sort()
+    last = None
+    for first, stop, _ in history:
+        require(
+            first < stop and (last is None or last <= first),
+            "overlapping or invalid attempt",
+        )
+        last = stop
+
+    def summary(attempts):
+        costs = [((stop - first).total_seconds(), n) for first, stop, n in attempts]
+        seconds = sum(t for t, _ in costs)
+        clips = sum(n for _, n in costs)
+        return {
+            "attempts": len(costs),
+            "released": sum(n > 0 for _, n in costs),
+            "failed": sum(n == 0 for _, n in costs),
+            "clips": clips,
+            "seconds": round(seconds, 2),
+            "failed_seconds": round(sum(t for t, n in costs if n == 0), 2),
+            "clips_per_hour": round(clips * 3600 / seconds, 2) if costs else None,
+        }
+
+    streak = 0
+    for _, _, clips in reversed(history):
+        if clips:
+            break
+        streak += 1
+    return {
+        "window": WINDOW,
+        "total": summary(history),
+        "recent": summary(history[-WINDOW:]),
+        "zero_yield_streak": streak,
+    }
+
+
 def effective(observed, failures, started, now, *, total, blocked=False):
     """All launched work, including archived zero-yield attempts and an open cycle.
 
