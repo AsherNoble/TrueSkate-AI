@@ -391,15 +391,7 @@ class Runner:
         """Recover a lost finish acknowledgment without opening another incident."""
         for attempt in range(3):
             try:
-                if event == "finish":
-                    state = self.watch.call()
-                    if (
-                        state["closed"]
-                        and state.get("run") == self.spec["run"]
-                        and state.get("phase") == "done"
-                    ):
-                        replace(self.folder / "heartbeat-ack.json", state)
-                        return
+                # Watch reconciles a lost finish and any pending cancellation.
                 self.watch.report(event, self.phase, self.cycle.name, code)
                 self.last_beat = self.last_ok = time.monotonic()
                 return
@@ -409,11 +401,12 @@ class Runner:
                     time.sleep(2**attempt)
         raise Blocked("monitor could not confirm " + event)
 
-    def tick(self, force=False):
+    def tick(self, force=False, *, required=False):
         if self.incident:
+            require(not required, "controller stopped")
             return
         now = time.monotonic()
-        if not force and now - self.last_beat < BEAT:
+        if not (force or required) and now - self.last_beat < BEAT:
             return
         self.last_beat = now
         try:
@@ -421,14 +414,18 @@ class Runner:
             self.last_ok = time.monotonic()
         except Exception as error:
             self.log("beat-failed", kind=type(error).__name__)
-            if now - self.last_ok > 150:
+            if required:
+                raise Blocked("monitor could not confirm capture protection") from None
+            if time.monotonic() - self.last_ok > 150:
                 raise Blocked("monitor unreachable for over 150 seconds") from None
         self.snapshot("running")
 
     def step(self, phase, **detail):
         self.phase = phase
         self.log("phase", **detail)
-        self.tick(force=True)
+        # Staging can outlive a previously confirmed phone reservation.
+        # The grace interval is for work in progress, never a new dispatch.
+        self.tick(force=True, required=phase == "capture")
 
     def fault(self, error):
         if self.incident:
@@ -548,6 +545,11 @@ class Runner:
             base = c.stage(self.records)
             self.allowed()
             self.step("capture", target=base["target"], plans=len(base["plans"]))
+            self.allowed()
+            require(
+                time.monotonic() - self.last_beat < BEAT,
+                "stale monitor confirmation before capture",
+            )
             lease, pin = c.acquire(base, when(self.deadline).timestamp())
             code = self.child(
                 c.gui_command(),

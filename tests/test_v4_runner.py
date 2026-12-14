@@ -12,10 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import v4_runner as run
 import v4_runtime as rt
 from test_v4_handback import batch
+from test_v4_phone import channel
 from test_v4_runtime import rig
 
 # Imported fixtures must remain visible to pytest.
-__all__ = ["batch", "rig"]
+__all__ = ["batch", "channel", "rig"]
 
 
 class FakeWatch:
@@ -128,6 +129,96 @@ def env(rig, batch, monkeypatch):
     monkeypatch.setattr(run.time, "sleep", lambda _: None)
     monkeypatch.setattr(run, "retryable", lambda c, since: edits.get("retry", False))
     return lambda: Sim(rig, pkg, key, spec, watch), counts, edits, watch
+
+
+def test_expired_fallback_during_staging_cannot_dispatch(env, channel, monkeypatch):
+    create, counts, _, watch = env
+    load, client = channel
+    phone = load()
+    phone.arm(1, 7200, "round4b", "recover")
+    client.now = phone.state()["due"] - 106
+    original, stage = watch.report, run.Cycle.stage
+
+    def report(event, phase, cycle, code=""):
+        if event == "start":
+            phone.arm(2, 7200, cycle, phase)
+        elif event == "beat":
+            phone.refresh(cycle, phase)
+        return original(event, phase, cycle, code)
+
+    def slow_stage(cycle, records):
+        base = stage(cycle, records)
+        client.now += 110
+        return base
+
+    monkeypatch.setattr(watch, "report", report)
+    monkeypatch.setattr(run.Cycle, "stage", slow_stage)
+    sim = create()
+    with pytest.raises(rt.Blocked, match="monitor"):
+        sim.run()
+    assert phone.state()["status"] == "expired" and phone.pending() is None
+    assert not counts and not sim.rig.marker.exists()
+    assert not (sim.cycle.desk / "rig-lease.json").exists()
+    assert not (sim.cycle.directory / "dispatch.json").exists()
+    assert watch.events[-1] == ("blocked", "capture", "round4b", "monitor")
+    assert sim.status()["incident"] == "monitor"
+
+
+def test_protective_beat_must_still_be_fresh_after_a_slow_ack(env, monkeypatch):
+    create, counts, _, watch = env
+    sim = create()
+    original = watch.report
+    t = [500.0]
+
+    def slow(event, phase, cycle, code=""):
+        if event == "beat" and phase == "capture":
+            t[0] += run.BEAT + 1
+        return original(event, phase, cycle, code)
+
+    monkeypatch.setattr(watch, "report", slow)
+    monkeypatch.setattr(run.time, "monotonic", lambda: t[0])
+    with pytest.raises(rt.Blocked, match="monitor"):
+        sim.run()
+    assert not counts and not sim.rig.marker.exists()
+    assert not (sim.cycle.directory / "dispatch.json").exists()
+
+
+def test_running_worker_keeps_heartbeat_grace(env, monkeypatch):
+    create, _, _, watch = env
+    sim = create()
+    sim.folder.mkdir()
+    sim.phase = "capture"
+    sim.last_ok = 500
+    t = [610]
+
+    def unavailable(*args):
+        raise TimeoutError
+
+    monkeypatch.setattr(watch, "report", unavailable)
+    monkeypatch.setattr(run.time, "monotonic", lambda: t[0])
+    sim.tick(force=True)
+    assert sim.status()["status"] == "running"
+    t[0] += 41
+    with pytest.raises(rt.Blocked, match="monitor"):
+        sim.tick()
+
+
+def test_closed_monitor_still_retries_phone_cleanup(env, monkeypatch):
+    create, counts, _, watch = env
+    original = watch.report
+    attempts = []
+
+    def report(event, phase, cycle, code=""):
+        original(event, phase, cycle, code)
+        if event == "finish":
+            attempts.append(watch.state["closed"])
+            if len(attempts) == 1:
+                raise TimeoutError("lost cancellation reply")
+
+    monkeypatch.setattr(watch, "report", report)
+    assert create().run()["completed"] == 2
+    assert attempts == [True, True]
+    assert all(count == 1 for count in counts.values())
 
 
 def test_two_cycles_and_finite_completion(env):
