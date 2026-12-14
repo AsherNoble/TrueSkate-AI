@@ -36,11 +36,22 @@ SCENE_REASONS = {
     "scene return after calibration": "XR2 failed to return to the game after calibration. Check the foreground app and system prompts.",
 }
 
+DETAILS = {
+    "scene": SCENE_REASONS,
+    "capture": {
+        "independent timing withheld": "No eligible clips. All schedules were spent and independent timing failed. Keep the movies for review.",
+        "guard read timed out": "XR2 foreground check timed out during playback. Review the recording, cleanup and booking before continuing.",
+    },
+    "stop": {
+        "foreground timeout at fault cap": "XR2 foreground check timed out during playback and reached the fault cap. Operator review required.",
+    },
+}
+
 
 def notice(folder, run, code):
     """Never send an error string from a log to the notification provider."""
     fallback = REASONS[code]
-    if code != "scene":
+    if code not in DETAILS:
         return fallback
     try:
         state = read(folder / "state.json")
@@ -49,7 +60,7 @@ def notice(folder, run, code):
             and state["status"] == "blocked"
             and state["incident"] == code
         ):
-            return SCENE_REASONS.get(state.get("incident_detail"), fallback)
+            return DETAILS[code].get(state.get("incident_detail"), fallback)
     except (OSError, ValueError, KeyError, TypeError, Blocked):
         pass
     return fallback

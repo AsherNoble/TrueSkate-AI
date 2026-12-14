@@ -92,6 +92,17 @@ def stop_reason(capture, status, book):
                 continue
             rows = events(path)
             if rows and rows[-1]["event"] == "stopped":
+                if any(
+                    e.get("event") == "motion-guard-stopped"
+                    and e.get("reason") == "guard-read-timeout"
+                    for e in rows
+                ):
+                    from run_timed_pico_capture_ahead import consecutive_fault_cap
+
+                    ledger = read(capture / "campaign.json")
+                    if consecutive_fault_cap(capture, manifest["recordings"], ledger):
+                        return "foreground timeout at fault cap"
+                    return "guard read timed out"
                 failure = rows[-1].get("error", "")
                 if failure == ERROR or activation_error(failure):
                     return "scene return after calibration"
@@ -105,8 +116,27 @@ def stop_reason(capture, status, book):
                     return "scene deck mismatch"
             break
         return "physical safety check requires inspection"
-    if (status.get("progress") or {}).get("stop"):
+    progress = status.get("progress") or {}
+    if progress.get("stop"):
         return "capture fault cap or safety check"
+    if status.get("stage") == "settle" and progress.get("clips") == 0:
+        ledger = read(capture / "campaign.json")
+        records = ledger["recordings"]
+        if (
+            ledger["manifest_sha256"] == book["manifest_sha256"]
+            and not ledger.get("pending_exports")
+            and set(records) == set(book["plans"])
+            and "withheld independent timing evidence" in records.values()
+            and all(
+                v
+                in (
+                    "withheld independent timing evidence",
+                    "failed capture; recovered clean; permanently withheld",
+                )
+                for v in records.values()
+            )
+        ):
+            return "independent timing withheld"
     return "collector stopped without closure at " + status["stage"]
 
 

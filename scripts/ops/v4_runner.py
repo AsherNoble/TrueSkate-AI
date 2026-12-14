@@ -303,11 +303,10 @@ class Runner:
         if self.incident:
             return
         self.incident = report_failure(self.phase, str(error))
-        if self.incident == "scene":
-            from v4_phone import SCENE_REASONS
+        from v4_phone import DETAILS
 
-            if str(error) in SCENE_REASONS:
-                self.incident_detail = str(error)
+        if str(error) in DETAILS.get(self.incident, {}):
+            self.incident_detail = str(error)
         # A local I/O failure must not prevent the remote watchdog from expiring.
         try:
             self.log(

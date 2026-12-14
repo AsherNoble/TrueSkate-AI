@@ -443,3 +443,52 @@ def test_timing_prices_both_guard_exits_then_direct_settlement(tmp_path):
     detail = failed.timing(folder, root, stamp(0), stamp(30))
     assert [a["phase_seconds"]["restore"] for a in detail["attempts"]] == [1, 1, 4]
     assert sum(detail["phase_seconds"].values()) == 30
+
+
+def test_stop_notices_distinguish_withholds_from_the_hardware_cap(tmp_path):
+    from v4_cycle import stop_reason
+    from v4_phone import notice, REASONS
+    from v4_runner import report_failure
+    from v4_runtime import replace
+
+    cap = tmp_path / "captures"
+    ids = [f"recursive-3m155-10003{x}" for x in range(3)]
+    for rid in ids:
+        (cap / rid).mkdir(parents=True)
+    pin = write(
+        tmp_path / "manifest.json", {"recordings": [{"id": rid} for rid in ids]}
+    )
+    book = dict(manifest_sha256=pin, plans=dict.fromkeys(ids, "fixed"))
+    ledger = dict(
+        manifest_sha256=pin,
+        recordings=dict.fromkeys(ids, "withheld independent timing evidence"),
+        pending_exports=[],
+        retry_clean_faults=3,
+    )
+    replace(cap / "campaign.json", ledger)
+
+    def alert(stage, code):
+        detail = stop_reason(cap, dict(stage=stage, progress={"clips": 0}), book)
+        assert report_failure(stage, detail) == code
+        replace(
+            tmp_path / "state.json",
+            dict(run="r", status="blocked", incident=code, incident_detail=detail),
+        )
+        return notice(tmp_path, "r", code)
+
+    assert "independent timing" in alert("settle", "capture")
+    ledger["pending_exports"] = [ids[0]]
+    replace(cap / "campaign.json", ledger)
+    assert alert("settle", "capture") == REASONS["capture"]
+    write(
+        cap / ids[-1] / "events.jsonl",
+        encode({"event": "motion-guard-stopped", "reason": "guard-read-timeout"})
+        + encode({"event": "stopped", "error": "private diagnostic"}),
+    )
+    assert "timed out" in alert("verify-stop", "capture")
+    replace(
+        cap / "campaign.json", dict(ledger, capture_failures=dict.fromkeys(ids, {}))
+    )
+    message = alert("verify-stop", "stop")
+    assert "fault cap" in message and "private" not in message
+    assert notice(tmp_path, "elsewhere", "stop") == REASONS["stop"]
