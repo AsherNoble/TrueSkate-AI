@@ -129,10 +129,11 @@ class Phone:
         (data,) = self.request("GET", ROOT + "v1/account")
         return duration(seconds, data["stats"]["messages_remaining"])
 
-    def recent(self):
+    def recent(self, *, scheduled=True):
         start = math.floor(self.clock()) - 1800
+        include = "&scheduled=1" if scheduled else ""
         return self.request(
-            "GET", self.url + "/json?poll=1&scheduled=1&since=" + str(start)
+            "GET", self.url + "/json?poll=1" + include + "&since=" + str(start)
         )
 
     def pending(self):
@@ -152,10 +153,10 @@ class Phone:
         require(len(times) <= 1, "multiple pending notices for this run")
         return round(times[0] - now, 1) if times else None
 
-    def cached(self, seq):
+    def cached(self, seq, *, scheduled=True):
         rows = [
             m
-            for m in self.recent()
+            for m in self.recent(scheduled=scheduled)
             if m.get("sequence_id") == seq and m.get("event") == "message"
         ]
         require(len(rows) <= 1, "multiple phone messages for one incident")
@@ -167,6 +168,8 @@ class Phone:
         data = read(self.path)
         require(
             data["run"] == self.run
+            and data.get("status")
+            in ("arming", "armed", "notifying", "sent", "expired", "closed")
             and re.fullmatch(
                 "v4-" + self.run[:16] + "-[1-9][0-9]{0,8}", data["sequence"]
             ),
@@ -211,6 +214,19 @@ class Phone:
         data = self.state()
         if data and data["status"] in ("arming", "armed"):
             return self.refresh(cycle, phase, first=True)
+        if data and data["status"] in ("notifying", "expired"):
+            # A failed publish can leave the fallback queued. Local expiry
+            # also starts 15 seconds early. Only the delivered feed proves
+            # that this sequence has fired, even after its scheduled time.
+            require(self.pending() is None, "phone reservation still pending")
+            row = self.cached(data["sequence"], scheduled=False)
+            require(
+                row
+                and row.get("id")
+                and type(row.get("time")) is int
+                and 0 < row["time"] <= self.clock(),
+                "prior phone delivery unconfirmed",
+            )
         lifetime = self.budget(seconds)
         data = {
             "run": self.run,
@@ -257,7 +273,7 @@ class Phone:
         data = self.state()
         require(data and data["status"] != "closed", "no active incident reservation")
         seq = data["sequence"]
-        if data["status"] in ("sent", "expired"):
+        if data["status"] in ("sent", "expired", "notifying"):
             return seq
         current = self.cached(seq)
         if (current and current["time"] <= self.clock() + 15) or (

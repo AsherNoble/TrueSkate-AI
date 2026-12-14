@@ -524,9 +524,13 @@ def settle_monitor(watch, folder, cycle, audit, apply):
         incident = state["incident"]
         require(
             incident
-            and incident["sent"]
-            and phone["status"] in ("sent", "closed")
-            and incident["id"] == phone["sequence"],
+            and incident["sent"] is True
+            and state["delivered"] > 0
+            and incident["id"] == phone["sequence"]
+            # The provider may deliver the original reservation after
+            # a lost POST reply or local expiry. Only the Worker's exact
+            # delivery confirmation and empty pending list can settle it.
+            and phone["status"] in ("sent", "closed", "notifying", "expired"),
             "unresolved phone delivery",
         )
         if apply:

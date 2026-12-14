@@ -83,7 +83,8 @@ def test_final_recording_is_never_an_admission(rejection, tmp_path):
         failed.rejected(tmp_path)
 
 
-def test_no_close_on_pending_or_unconfirmed_alert(tmp_path):
+@pytest.mark.parametrize("local_status", ["sent", "notifying", "expired"])
+def test_no_close_on_pending_or_unconfirmed_alert(tmp_path, local_status):
     status = {
         "run": "a",
         "seq": 3,
@@ -94,7 +95,7 @@ def test_no_close_on_pending_or_unconfirmed_alert(tmp_path):
         "delivered": 1,
     }
     phone = SimpleNamespace(
-        pending=lambda: None, state=lambda: {"status": "sent", "sequence": "s"}
+        pending=lambda: None, state=lambda: {"status": local_status, "sequence": "s"}
     )
     seen = []
 
@@ -116,6 +117,14 @@ def test_no_close_on_pending_or_unconfirmed_alert(tmp_path):
     with pytest.raises(Blocked):
         close()
     phone.pending = lambda: None
+    status["incident"]["id"] = "different"
+    with pytest.raises(Blocked):
+        close()
+    status["incident"]["id"] = "s"
+    status["delivered"] = 0
+    with pytest.raises(Blocked):
+        close()
+    status["delivered"] = 1
     assert close(False) == 1 and not seen
     assert close() == close() == 1 and seen == [("finish", "done", "round4i")]
     assert read(tmp_path / "incident.json")["closed"] is False

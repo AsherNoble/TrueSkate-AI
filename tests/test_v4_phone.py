@@ -28,6 +28,8 @@ class Fake:
         self.rows = []
         self.calls = []
         self.lost = False
+        self.reject = False
+        self.queued = False
 
     def open(self, req, timeout):
         assert timeout == 7
@@ -35,6 +37,8 @@ class Fake:
         self.calls.append(req.method)
         lines = []
         if req.method == "POST":
+            if self.reject:
+                raise TimeoutError
             headers = {k.lower(): v for k, v in req.header_items()}
             seq = headers["x-sequence-id"]
             self.rows = [
@@ -60,8 +64,12 @@ class Fake:
         elif url.endswith("v1/account"):
             lines = [{"stats": {"messages_remaining": 250}}]
         else:
-            assert "scheduled=1" in url
-            lines = self.rows
+            assert "/json?poll=1" in url
+            lines = [
+                row
+                for row in self.rows
+                if "scheduled=1" in url or (not self.queued and row["time"] <= self.now)
+            ]
         response = io.BytesIO(b"".join(rt.encode(item) for item in lines))
         response.status = 200
         response.url = url
@@ -128,6 +136,52 @@ def test_late_resume_leaves_old_delivery_alone(channel):
         load().refresh(TAG, "capture")
     assert load().incident(TAG, "capture", "scene") == seq
     assert len(client.rows) == 1 and client.calls.count("POST") == 1
+
+
+@pytest.mark.parametrize("status", ["notifying", "expired"])
+def test_rearm_waits_for_delivery_of_the_reserved_alert(channel, status):
+    load, client = channel
+    seq = load().arm(1, 3600, TAG, "prepare")
+    fallback = client.rows[0]
+    if status == "notifying":
+        client.reject = True
+        with pytest.raises(rt.Blocked, match="receipt"):
+            load().incident(TAG, "capture", "scene")
+        client.reject = False
+    else:
+        client.now = fallback["time"] - 10
+        with pytest.raises(rt.Blocked, match="expired"):
+            load().refresh(TAG, "capture")
+    prior = load().state()
+    assert prior["status"] == status
+    posts = client.calls.count("POST")
+    assert load().incident(TAG, "capture", "scene") == seq
+    with pytest.raises(rt.Blocked, match="pending"):
+        load().arm(2, 3600, TAG, "recover")
+    assert client.rows == [fallback]
+    client.now = fallback["time"] + 1
+    client.queued = True
+    with pytest.raises(rt.Blocked, match="delivery"):
+        load().arm(2, 3600, TAG, "recover")
+    client.queued = False
+    client.rows[:] = [dict(fallback, sequence_id=seq + "0")]
+    with pytest.raises(rt.Blocked, match="delivery"):
+        load().arm(2, 3600, TAG, "recover")
+    assert load().state() == prior
+    assert client.calls.count("POST") == posts and "DELETE" not in client.calls
+    client.rows[:] = [fallback]
+    assert load().arm(2, 3600, TAG, "recover") != seq
+    assert client.rows[0] == fallback and len(client.rows) == 2
+    assert client.calls.count("POST") == posts + 1
+
+
+def test_unknown_phone_state_cannot_replace_a_reservation(channel):
+    load, client = channel
+    load().arm(1, 3600, TAG, "prepare")
+    load().save(load().state(), "unknown")
+    with pytest.raises(rt.Blocked, match="phone state"):
+        load().arm(2, 3600, TAG, "recover")
+    assert client.calls.count("POST") == 1
 
 
 def test_real_server_if_configured(tmp_path, monkeypatch):
