@@ -108,6 +108,15 @@ def campaign(root, key):
         sha(regular(root / "release.tar.gz")) == packet["archive_sha256"],
         "changed collector archive",
     )
+    if "failures" in packet or "validation_after" in packet:
+        from v4_exclusions import check_selection, exclusions, validation
+
+        lost = exclusions(packet["failures"], set())
+        require(
+            not {x + ".json" for x in lost}.intersection(packet["indexes"]),
+            "withheld recording in prepared stock",
+        )
+        check_selection(packet["preview"], validation(packet)[0], lost)
     check_files(root / "release", packet["files"])
     check_files(root / "inputs", packet["indexes"])
     return packet

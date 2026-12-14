@@ -84,13 +84,17 @@ def _choice_order(blocks, recipes, inventory, totals, by_cell):
     return tuple(choices)
 
 
-def allocation(histories, pools, park_inputs, teachers, limit, remote_dir, *, ensure_mix=False):
+def allocation(histories, pools, park_inputs, teachers, limit, remote_dir, *, ensure_mix=False, only_cell=None):
     """Optionally enforce the existing downstream three-recipe preparation check."""
     if type(ensure_mix) is not bool:
         raise ValueError("expected an explicit mix setting")
     if not 1 <= limit <= 1500 or not park_inputs or set(park_inputs) - set(PARKS):
         raise ValueError("need qualified park inputs and a bounded tranche")
     cells = [(p,s) for p in PARKS if p in park_inputs for s in SLOTS]
+    if only_cell is not None:
+        if only_cell not in cells or limit != 73 or not ensure_mix:
+            raise ValueError("one reviewed 73-clip validation cell required")
+        cells = [only_cell]
     totals, by_cell, by_recipe_cell, by_split = Counter(), Counter(), Counter(), Counter()
     park_clips = Counter()
     reserved, closures = set(), set()

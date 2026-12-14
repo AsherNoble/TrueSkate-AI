@@ -27,7 +27,7 @@ if __name__ == "__main__" and sys.flags.isolated:
 
 from build_v4_tranche import TARGET
 from v4_cycle import Cycle, sealed
-from v4_eta import forecast, observation, score, when
+from v4_eta import effective, forecast, observation, score, when
 from v4_heartbeat import Watch
 from v4_names import dated_name
 from v4_projection import accuracy, calendar, live, projection
@@ -219,6 +219,15 @@ class Runner:
             blocked=self.incident,
         )
         estimate.update(closure=closure, calendar=calendar(self.observed, now))
+        if self.spec.get("failures"):
+            estimate["service"] = effective(
+                self.observed,
+                self.spec["failures"],
+                self.opened,
+                now,
+                total=TARGET,
+                blocked=bool(self.incident),
+            )
         if self.opened:
             estimate["interrupted_seconds"] = round(
                 (when(offset) - when(self.opened)).total_seconds(), 2
@@ -683,7 +692,8 @@ class Runner:
                 prior_released=proof["released_at"],
                 deadline=proof["deadline"],
                 first=proof["cycle_start"],
-                physical_attempts=len(proof.get("earlier", [])) + int(bool(proof.get("withheld"))),
+                physical_attempts=len(proof.get("earlier", []))
+                + int(bool(proof.get("withheld"))),
                 files=len(proof["files"]),
                 alert_delay_seconds=delay,
             )

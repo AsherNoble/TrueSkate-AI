@@ -11,6 +11,7 @@ import time
 
 from build_v4_tranche import RECIPES
 from v4_device.context import IMAGE_SHA, PILOT, QUAL, STAGED, STOCK_SHA
+from v4_exclusions import check_selection, exclusions, on_rig, validation
 from v4_handback import check_release, check_settled, closed_result
 from v4_names import dated_name
 from v4_release import check_files, install
@@ -156,6 +157,11 @@ class Cycle:
 
     def candidate(self, prior):
         sources, reserved = history(prior, self.rig.evidence)
+        failures = self.spec.get("failures", [])
+        on_rig(self.rig.evidence, failures)
+        lost = exclusions(failures, reserved)
+        reserved.update(lost)
+        cell = validation(self.spec)[self.index]
         indexes = {r: self.package / "inputs" / (r + ".json") for r in RECIPES}
         manifest, files, pins = choose(
             self.root,
@@ -164,7 +170,9 @@ class Cycle:
             self.spec["parks"],
             self.spec["teachers"],
             self.item["limit"],
+            cell=cell,
         )
+        check_selection(manifest, cell, lost)
         require(
             self.index or self.spec["preview"] == manifest,
             "laptop and rig plans differ",

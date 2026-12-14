@@ -13,6 +13,8 @@ from pathlib import Path
 
 from build_v4_tranche import RECIPES, TARGET
 from v4_device.context import QUAL
+from v4_exclusions import PAIR, check_selection, exclusions, from_pool, validation
+from v4_eta import when
 from v4_names import TRANCHES, dated_name, position
 from v4_predispatch import RID
 from v4_release import TREES, campaign, install
@@ -223,6 +225,8 @@ def build(
     previous_setup=None,
     previous_key=None,
     withhold_first=None,
+    validation_after=None,
+    finish_by=None,
 ):
     os.umask(0o077)
     now = now or datetime.now(timezone.utc)
@@ -241,6 +245,13 @@ def build(
     )
     records = previous(pool, first)
     closed, reserved = history(records, evidence)
+    failures = from_pool(pool)
+    lost = exclusions(failures, reserved)
+    reserved.update(lost)
+    require(
+        (validation_after is None) == (finish_by is None),
+        "supply both validation reference and cutoff",
+    )
     require(
         sum(limits) <= TARGET - sum(h["progress"]["clips"] for h in closed),
         "campaign exceeds V4 target",
@@ -268,6 +279,23 @@ def build(
         slug = old["cycles"][i]["tranche"] if old else name + now.strftime("-%Y%m%d")
         require(dated_name(slug) == name, "different cycle in setup retry")
         cycles.append(dict(tranche=slug, limit=limit))
+    launch_before = now + timedelta(hours=4)
+    if validation_after is not None:
+        require(list(limits) == [73, 73] and hours <= 8, "invalid validation scope")
+        launch_before = min(launch_before, when(finish_by) - timedelta(hours=hours))
+        require(now < launch_before, "insufficient time before validation cutoff")
+        for park, board in PAIR:
+            require(
+                sum(
+                    r["clips"] == 73
+                    and r["trainable_clips"] == 73
+                    and (r["park"], r["skateboard"]) == (park, board)
+                    for h in closed
+                    for r in h["admitted"]
+                )
+                >= 2,
+                "validation cell lacks previous full admissions",
+            )
     target = evidence / ("M1-RECURSIVE-" + cycles[0]["tranche"].upper())
     out.mkdir(mode=0o700, exist_ok=False)
     inputs_dir = out / "inputs"
@@ -275,7 +303,11 @@ def build(
     count = 3 * sum((n + 145) // 146 for n in limits)
     stock, pins = stage_stock(pool, target, inputs_dir, reserved, count)
     indexes = {k: inputs_dir / (k + ".json") for k in RECIPES}
-    preview, _, _ = choose(target, closed, indexes, refs, teachers, limits[0])
+    cell = PAIR[0] if validation_after is not None else None
+    preview, _, _ = choose(
+        target, closed, indexes, refs, teachers, limits[0], cell=cell
+    )
+    check_selection(preview, cell, lost)
 
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=REPO)
@@ -300,7 +332,7 @@ def build(
         files=files,
         indexes=pins,
         prepared=now.isoformat(),
-        launch_before=(now + timedelta(hours=4)).isoformat(),
+        launch_before=launch_before.isoformat(),
         archive_sha256=identity,
         parks=refs,
         teachers=teachers,
@@ -309,6 +341,11 @@ def build(
         reserved_before=len(reserved),
         preview=preview,
     )
+    if failures:
+        spec["failures"] = failures
+    if validation_after is not None:
+        spec.update(validation_after=validation_after, finish_by=finish_by)
+        validation(spec)
     if old:
         from v4_preflight import compatible, withheld_ids
 
@@ -347,6 +384,8 @@ if __name__ == "__main__":
     parser.add_argument("--mode", required=True, choices=("reclaim", "retain"))
     parser.add_argument("--previous-setup", type=Path)
     parser.add_argument("--previous-key")
+    parser.add_argument("--validation-after", metavar="FAILED_RUN")
+    parser.add_argument("--finish-by", metavar="UTC")
     parser.add_argument(
         "--withhold-stop",
         "--withhold-first",
@@ -368,6 +407,8 @@ if __name__ == "__main__":
                 previous_setup=args.previous_setup,
                 previous_key=args.previous_key,
                 withhold_first=args.withhold_first,
+                validation_after=args.validation_after,
+                finish_by=args.finish_by,
             )
         )
     )

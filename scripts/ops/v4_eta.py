@@ -135,3 +135,39 @@ def score(prediction, actual):
         full_quota=actual["clips"] >= prediction["campaign_remaining_ceiling"],
         error_fraction=round(abs(seconds - expected) / seconds, 4),
     )
+
+
+def effective(observed, failures, started, now, *, total, blocked=False):
+    """All launched work, including archived zero-yield attempts and an open cycle.
+
+    Count a pending cycle once, with no credit until archive handback. Time
+    between different campaigns stays in the separate calendar rate.
+    """
+    if not failures:
+        return None
+    end = when(now)
+    spans = [(when(r["started"]), when(r["released"])) for r in observed]
+    stops = [(when(r["started"]), when(r["blocked"])) for r in failures]
+    combined = sorted(spans + stops + ([(when(started), end)] if started else []))
+    last = None
+    service = 0.0
+    for first, stop in combined:
+        require(
+            (last is None or last <= first) and first <= stop <= end,
+            "overlapping or invalid service clock",
+        )
+        service += (stop - first).total_seconds()
+        last = stop
+    count = sum(r["clips"] for r in observed)
+    require(service > 0 and count > 0, "missing released history")
+    return {
+        "failed_attempts": len(stops),
+        "failed_seconds": round(
+            sum((stop - first).total_seconds() for first, stop in stops), 2
+        ),
+        "service_hours": round(service / 3600, 3),
+        "released_per_hour": round(count * 3600 / service, 2),
+        "remaining_hours_at_rate": None
+        if blocked
+        else round(max(0, total - count) * service / count / 3600, 2),
+    }

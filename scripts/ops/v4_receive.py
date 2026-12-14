@@ -357,6 +357,13 @@ def verify(folder, spec, key, slug, store):
         regular(folder / "ledger.json").read_bytes(),
     )
     manifest = read(folder / "manifest.json")
+    if spec.get("failures"):
+        from v4_exclusions import check_selection, exclusions, validation
+
+        index = next(i for i, c in enumerate(spec["cycles"]) if c["tranche"] == slug)
+        check_selection(
+            manifest, validation(spec)[index], exclusions(spec["failures"], set())
+        )
     versions = read(folder / "version/STORAGE-RELEASE.json")
     require(
         versions["collector"] == versions["storage"] == spec["commit"]
@@ -428,6 +435,11 @@ def publish(pool, spec, record):
         previous_ids = {
             rid for r in prior for rid in r["collector"]["handoff"]["reserved_ids"]
         }
+        from v4_exclusions import from_pool, exclusions
+
+        failures = from_pool(pool)
+        require(failures == spec.get("failures", []), "laptop exclusion ledger changed")
+        previous_ids.update(exclusions(failures, previous_ids))
         require(
             not previous_ids.intersection(h["reserved_ids"]),
             "release reused a reservation",

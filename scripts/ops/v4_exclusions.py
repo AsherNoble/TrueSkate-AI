@@ -1,0 +1,126 @@
+"""Reserve failed opening blocks outside the consecutive archive history."""
+
+from __future__ import annotations
+
+import re
+from datetime import timedelta
+
+from v4_eta import when
+from v4_names import dated_name
+from v4_predispatch import RID
+from v4_runtime import read, regular, require
+
+# Each cell has two previously verified full takes. Never override the
+# normal deficit-based choice unless an explicit small validation is requested.
+PAIR = (("SLS 2025 Paris", 2), ("SLS 2016 Newark", 2))
+
+
+def exclusions(failures, reserved):
+    seen = set()
+    lost = set()
+    for item in failures:
+        run = item["run"]
+        ids = item["reserved_ids"]
+        require(
+            re.fullmatch("[a-f0-9]{32}", run)
+            and run not in seen
+            and item["schema"] == "v4-failed-1"
+            and item["clips"] == 0
+            and item["reason"] == "deck-rejected"
+            and item["gameplay"] == 0
+            and item["recorders"] == 1
+            and item["delivered"] >= 1
+            and len(ids) == len(set(ids)) == 3
+            and all(RID.fullmatch(rid) for rid in ids)
+            and not (lost | reserved).intersection(ids)
+            and when(item["started"])
+            < when(item["released_at"])
+            <= when(item["blocked"])
+            and all(
+                re.fullmatch("[0-9a-f]{64}", item[k])
+                for k in ("intent", "key", "manifest_sha256")
+            ),
+            "invalid or overlapping failed block",
+        )
+        dated_name(item["tranche"])
+        lost.update(ids)
+        seen.add(run)
+    return lost
+
+
+def from_pool(pool):
+    failures = []
+    for path in sorted(pool.glob("withheld-*.json")):
+        item = read(path)
+        require(
+            path.name == "withheld-" + item["run"] + ".json", "wrong exclusion filename"
+        )
+        failures.append(item)
+    return failures
+
+
+def on_rig(evidence, failures):
+    """A missing laptop copy must never make an exhausted ID fresh again."""
+    archived = sorted(evidence.glob("V4-RUN-*/failed-cycle"))
+    require(
+        [p.parent.name for p in archived] == ["V4-RUN-" + x["run"] for x in failures]
+        and sorted(evidence.glob("V4-RUN-*/failed.json"))
+        == [p.parent / "failed.json" for p in archived],
+        "incomplete failed campaign history",
+    )
+    for path, item in zip(archived, failures, strict=True):
+        intent = read(path / "intent.json", item["intent"])
+        receipt = {k: v for k, v in item.items() if k not in ("intent", "delivered")}
+        manifest = read(path / "collector/manifest.json", item["manifest_sha256"])
+        monitor = read(path / "watch-closed.json")
+        require(
+            read(path.parent / "failed.json") == item
+            and receipt == intent["receipt"]
+            and read(path.parent / "STOP") == intent["backup"]
+            and regular(path / "collector/captures/PAUSE").is_file()
+            and [x["id"] for x in manifest["recordings"]] == item["reserved_ids"]
+            and monitor["closed"]
+            and monitor["run"] == item["run"]
+            and monitor["delivered"] == item["delivered"]
+            and monitor["next"] is None,
+            "failed campaign proof changed",
+        )
+
+
+def validation(spec):
+    ref = spec.get("validation_after")
+    if ref is None:
+        return (None,) * len(spec["cycles"])
+    failures = spec.get("failures", [])
+    exclusions(failures, set())
+    prior = [f for f in failures if f["run"] == ref]
+    require(
+        len(prior) == 1
+        and spec["run"] != ref
+        and [c["limit"] for c in spec["cycles"]] == [73, 73]
+        and dated_name(prior[0]["tranche"]) == dated_name(spec["cycles"][0]["tranche"])
+        and 1 <= spec["hours"] <= 8
+        and when(prior[0]["blocked"])
+        <= when(spec["prepared"])
+        < when(spec["launch_before"])
+        and when(spec["launch_before"]) + timedelta(hours=spec["hours"])
+        <= when(spec["finish_by"])
+        <= when(prior[0]["deadline"]),
+        "validation exceeds reviewed limits or cutoff",
+    )
+    return PAIR
+
+
+def check_selection(manifest, cell, excluded):
+    rid = [row["id"] for row in manifest["recordings"]]
+    require(not excluded.intersection(rid), "failed recording selected")
+    if cell is not None:
+        park, board = cell
+        require(
+            manifest["quotas"] == [{"park": park, "skateboard": board, "clips": 73}]
+            and 1 <= len(rid) == len(set(rid)) <= 3
+            and all(
+                (r["park"], r["skateboard"]) == cell for r in manifest["recordings"]
+            ),
+            "validation route or physical cap changed",
+        )

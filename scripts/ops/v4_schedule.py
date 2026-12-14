@@ -97,7 +97,7 @@ def route(m, histories):
     return out
 
 
-def choose(root, histories, indexes, parks, teachers, limit):
+def choose(root, histories, indexes, parks, teachers, limit, *, cell=None):
     require(
         len(PARKS) == 10
         and set(parks) == set(PARKS)
@@ -110,7 +110,14 @@ def choose(root, histories, indexes, parks, teachers, limit):
         "invalid quota or recipe",
     )
     manifest, files = allocation(
-        histories, indexes, parks, teachers, limit, root / "plans", ensure_mix=True
+        histories,
+        indexes,
+        parks,
+        teachers,
+        limit,
+        root / "plans",
+        ensure_mix=True,
+        only_cell=cell,
     )
     manifest = route(manifest, histories)
     target = sum(quotas(manifest["quotas"]).values())
