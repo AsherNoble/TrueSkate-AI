@@ -184,6 +184,7 @@ class Runner:
         self.last_beat = 0
         self.last_ok = 0
         self.incident = None
+        self.incident_detail = None
         self.active = False
 
     def make_cycle(self, index):
@@ -249,6 +250,7 @@ class Runner:
                 utc=utc(),
                 completed=self.index,
                 incident=self.incident,
+                incident_detail=self.incident_detail,
                 eta=self.eta(),
                 observed=self.observed[-self.index :] if self.index else [],
             ),
@@ -301,6 +303,11 @@ class Runner:
         if self.incident:
             return
         self.incident = report_failure(self.phase, str(error))
+        if self.incident == "scene":
+            from v4_phone import SCENE_REASONS
+
+            if str(error) in SCENE_REASONS:
+                self.incident_detail = str(error)
         # A local I/O failure must not prevent the remote watchdog from expiring.
         try:
             self.log(

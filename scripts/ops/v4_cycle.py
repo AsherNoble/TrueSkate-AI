@@ -74,6 +74,42 @@ def quiet(root):
         raise RuntimeError("GUI still running or pid reused")
 
 
+def stop_reason(capture, status, book):
+    """Report only fixed labels. Keep raw XR2 errors in the private evidence."""
+    if status.get("operator_hold"):
+        return "operator hold on the collector"
+    if status.get("stage") == "verify-stop":
+        from v4_timing import events
+        from v4_predispatch import RID
+        from v4_device.withheld import ERROR, activation_error
+
+        manifest = read(capture.parent / "manifest.json", book["manifest_sha256"])
+        for row in reversed(manifest["recordings"]):
+            rid = row["id"]
+            require(RID.fullmatch(rid), "invalid stopped recording")
+            path = capture / rid / "events.jsonl"
+            if not path.is_file():
+                continue
+            rows = events(path)
+            if rows and rows[-1]["event"] == "stopped":
+                failure = rows[-1].get("error", "")
+                if failure == ERROR or activation_error(failure):
+                    return "scene return after calibration"
+                if any(
+                    e.get("event") == "dispatch-scene"
+                    and e.get("verified") is False
+                    and e.get("error")
+                    == "visible deck differs from the supplied deck reference"
+                    for e in rows
+                ):
+                    return "scene deck mismatch"
+            break
+        return "physical safety check requires inspection"
+    if (status.get("progress") or {}).get("stop"):
+        return "capture fault cap or safety check"
+    return "collector stopped without closure at " + status["stage"]
+
+
 def environment(rig):
     return dict(
         HOME=str(rig.home),
@@ -467,10 +503,8 @@ class Cycle:
             scene = self.root / "heals/before-batch/heal.json"
             if scene.is_file() and read(scene).get("error") == WDA:
                 raise RuntimeError("WebDriverAgent failed before XR2 scene selection")
-        require(
-            local.get("handoff") and not local.get("error"),
-            "collector stopped without closure at " + status["stage"],
-        )
+        if not local.get("handoff") or local.get("error"):
+            raise RuntimeError(stop_reason(self.capture, status, book))
         result = dict(
             local, collector_evidence=str(self.desk), collector_released_at=done
         )

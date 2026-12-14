@@ -31,6 +31,30 @@ REASONS = {
     "limit": "The campaign reached its time or attempt limit.",
     "monitor": "The independent monitor could not confirm the heartbeat.",
 }
+SCENE_REASONS = {
+    "scene deck mismatch": "XR2 rejected the visible deck before motion. Review the saved scene against its board reference.",
+    "scene return after calibration": "XR2 failed to return to the game after calibration. Check the foreground app and system prompts.",
+}
+
+
+def notice(folder, run, code):
+    """Never send an error string from a log to the notification provider."""
+    fallback = REASONS[code]
+    if code != "scene":
+        return fallback
+    try:
+        state = read(folder / "state.json")
+        if (
+            state["run"] == run
+            and state["status"] == "blocked"
+            and state["incident"] == code
+        ):
+            return SCENE_REASONS.get(state.get("incident_detail"), fallback)
+    except (OSError, ValueError, KeyError, TypeError, Blocked):
+        pass
+    return fallback
+
+
 ROOT = "https://ntfy.sh/"
 MARGIN = 105
 
@@ -238,7 +262,7 @@ class Phone:
             "V4 " + cycle.removeprefix("round4").upper() + " stopped during " + phase
         )
         self.save(data, "notifying", reason=code)
-        receipt = self.post(data, REASONS[code], title, None)
+        receipt = self.post(data, notice(self.path.parent, self.run, code), title, None)
         return self.save(data, "sent", reason=code, message=receipt["id"])
 
     def close(self):

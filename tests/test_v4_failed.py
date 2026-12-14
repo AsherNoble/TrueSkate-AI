@@ -189,3 +189,45 @@ def test_preservation_replays_after_lost_close_reply(tmp_path, monkeypatch):
     assert read(folder / "state.json") == {"status": "blocked"}
     assert not (folder / "finished.json").exists()
     assert (folder / "failed-cycle/collector/captures/PAUSE").exists()
+
+
+def test_rejected_scene_produces_specific_safe_incident(
+    tmp_path, rejection, monkeypatch
+):
+    from v4_cycle import stop_reason
+    from v4_phone import notice, REASONS
+    from v4_runner import report_failure
+    import v4_timing
+
+    rid = "recursive-v2-3m155-100001"
+    cap = tmp_path / "captures"
+    (cap / rid).mkdir(parents=True)
+    write(cap / rid / "events.jsonl", b"")
+    book = {
+        "manifest_sha256": write(
+            tmp_path / "manifest.json", {"recordings": [{"id": rid}]}
+        )
+    }
+    monkeypatch.setattr(v4_timing, "events", lambda path: rejection)
+    why = stop_reason(cap, {"stage": "verify-stop"}, book)
+    assert report_failure("capture", why) == "scene"
+
+    def alert(detail):
+        from v4_runtime import replace
+
+        replace(
+            tmp_path / "state.json",
+            {
+                "run": "r",
+                "status": "blocked",
+                "incident": "scene",
+                "incident_detail": detail,
+            },
+        )
+        return notice(tmp_path, "r", "scene")
+
+    assert "deck" in alert(why)
+    assert alert("private error") == REASONS["scene"]
+    rejection[-1]["error"] = "helper did not become the foreground app"
+    assert "foreground" in alert(stop_reason(cap, {"stage": "verify-stop"}, book))
+    assert notice(tmp_path, "different", "scene") == REASONS["scene"]
