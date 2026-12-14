@@ -81,6 +81,8 @@ def report_failure(phase, detail):
         return "limit"
     if "monitor" in detail:
         return "monitor"
+    if "WebDriverAgent" in detail:
+        return "wda"
     if "scene" in detail or "heal" in detail or "menu" in detail:
         return "scene"
     return {
@@ -610,12 +612,14 @@ class Runner:
             self.rig.idle(cycle.holds)
         require(not os.path.lexists(self.folder), "already launched")
         manifest, _, pins, reserved = self.cycle.preflight(self.records)
+        alert_delay = self.watch.phone.budget(self.spec["hours"] * 3600)
         require(self.watch.call()["closed"], "monitor already in use")
         require(
             len(reserved) == self.spec["reserved_before"], "reservation history changed"
         )
         return dict(
             ready=True,
+            alert_delay_seconds=alert_delay,
             commit=self.spec["commit"],
             cycles=self.spec["cycles"],
             first=manifest["quotas"],
@@ -646,7 +650,7 @@ def main():
     )
     spec = campaign(args.package, args.key)
     folder = rig.evidence / ("V4-RUN-" + spec["run"])
-    watch = Watch(args.watch, folder, spec["run"])
+    watch = Watch(args.watch, folder, spec["run"]).protect()
     runner = Runner(rig, args.package, args.key, spec, watch)
     if args.action == "status":
         print(json.dumps(read(folder / "state.json")), flush=True)

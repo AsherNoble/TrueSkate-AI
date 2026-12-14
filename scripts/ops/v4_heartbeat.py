@@ -39,6 +39,8 @@ class Watch:
                     "unexpected heartbeat service")
         require(re.fullmatch("[a-f0-9]{64}", self.key) and re.fullmatch("[a-f0-9]{32}", run), "bad monitor key")
         self.url = base + ("/probe" if probe else "/rig")
+        self.phone = None
+        self.config = config
         self.folder, self.run = folder, run
         self.state = folder / ("probe.json" if probe else "heartbeat.json")
         try:
@@ -47,6 +49,12 @@ class Watch:
         except ImportError:
             context = ssl.create_default_context()
         self.client = request.build_opener(request.HTTPSHandler(context=context), NoRedirect())
+
+    def protect(self):
+        from v4_phone import Phone
+        require(self.url.endswith("/rig"), "no phone alerts on a probe")
+        self.phone = Phone(self.config.with_name("phone.json"),self.client,self.folder,self.run)
+        return self
 
     def call(self, payload=None):
         body = None if payload is None else json.dumps(payload).encode()
@@ -75,8 +83,27 @@ class Watch:
                 seq = max(seq, remote["seq"] + 1)
             else:
                 require(event == "start" and remote.get("run") != self.run, "watch already closed")
+        delivery = {}
+        if self.phone is not None:
+            if event in ("start","resume"):
+                from v4_eta import when
+                deadline=when(read(self.folder/"started.json")["deadline"]).timestamp()
+                delivery["standby"]=self.phone.arm(seq,deadline-time.time(),cycle,phase)
+            elif event=="beat":
+                delivery["standby"]=self.phone.refresh(cycle,phase)
+            elif event=="blocked":
+                try:
+                    delivery["standby"]=self.phone.incident(cycle,phase,code)
+                except Exception:
+                    # The reserved fallback remains live if an immediate
+                    # publish could not be acknowledged. Keep the same ID.
+                    delivery["standby"]=current["standby"]
+            elif event=="finish":
+                delivery["standby"]=self.phone.close()
+            else:
+                raise ValueError("unexpected watch event")
         payload = dict(run=self.run, event=event, phase=phase, seq=seq, cycle=cycle,
-                       code=code, sent=time.time_ns() // 1_000_000)
+                       code=code, sent=time.time_ns() // 1_000_000,**delivery)
         replace(self.state, payload)
         ack = self.call(payload)
         require(ack["run"] == self.run and ack["seq"] == seq and ack["cycle"] == cycle and

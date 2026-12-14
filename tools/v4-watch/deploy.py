@@ -29,6 +29,11 @@ def deploy(directory, env_file, *, update):
     if (not re.fullmatch("[A-Za-z0-9_-]{1,64}", topic)
             or env.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/") != "https://ntfy.sh"):
         raise ValueError("require the existing ntfy.sh incident channel")
+    reserve = directory / "phone.json"
+    if reserve.exists() or reserve.is_symlink():
+        if (reserve.is_symlink() or reserve.stat().st_mode & 0o077 or reserve.stat().st_uid != os.getuid()
+                or json.loads(reserve.read_bytes()) != {"topic":topic}):
+            raise ValueError("the existing phone configuration differs")
     os.environ.update(WRANGLER_SEND_METRICS="false", NO_COLOR="1")
 
     def wrangler(*args):
@@ -71,6 +76,11 @@ def deploy(directory, env_file, *, update):
             json.dump(value, out)
             out.flush()
             os.fsync(out.fileno())
+    if not reserve.exists():
+        with reserve.open("x") as file:
+            json.dump({"topic":topic},file)
+            file.flush()
+            os.fsync(file.fileno())
     print("Dedicated monitor deployed. Run the silent probe before use.")
 
 

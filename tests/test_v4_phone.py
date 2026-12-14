@@ -1,0 +1,277 @@
+"""No messages leave this machine. Optional integration uses an isolated local ntfy."""
+
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+from urllib import request
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
+import v4_runtime as rt
+import v4_phone as phone
+from v4_heartbeat import NoRedirect
+
+RUN = "a" * 32
+TAG = "round4i"
+
+
+class Fake:
+    def __init__(self):
+        self.now = 1800000000
+        self.rows = []
+        self.calls = []
+        self.lost = False
+
+    def open(self, req, timeout):
+        assert timeout == 7
+        url = req.full_url
+        self.calls.append(req.method)
+        lines = []
+        if req.method == "POST":
+            headers = {k.lower(): v for k, v in req.header_items()}
+            seq = headers["x-sequence-id"]
+            self.rows = [
+                r for r in self.rows if r["time"] <= self.now or r["sequence_id"] != seq
+            ]
+            row = dict(
+                sequence_id=seq,
+                id=str(len(self.calls)),
+                event="message",
+                time=int(headers.get("x-delay", self.now)),
+            )
+            self.rows.append(row)
+            if self.lost:
+                self.lost = False
+                raise TimeoutError
+            lines = [row]
+        elif req.method == "DELETE":
+            self.rows = [
+                r
+                for r in self.rows
+                if r["time"] <= self.now or not url.endswith("/" + r["sequence_id"])
+            ]
+        elif url.endswith("v1/account"):
+            lines = [dict(stats=dict(messages_remaining=250))]
+        else:
+            assert "scheduled=1" in url
+            lines = self.rows
+        response = io.BytesIO(b"".join(rt.encode(item) for item in lines))
+        response.status = 200
+        response.url = url
+        return response
+
+
+@pytest.fixture
+def channel(tmp_path):
+    root = tmp_path.resolve()
+    root.chmod(0o700)
+    cfg = root / "phone.json"
+    rt.write(cfg, dict(topic="loopback-only"))
+    client = Fake()
+
+    def load():
+        return phone.Phone(cfg, client, root, RUN, clock=lambda: client.now)
+
+    return load, client
+
+
+def test_budget_reserves_messages_for_fleet():
+    assert phone.duration(12 * 3600, 250) == 300
+    assert phone.duration(24 * 3600, 250) <= 525
+    for amount in (0, 1, 5, 25):
+        with pytest.raises(rt.Blocked):
+            phone.duration(12 * 3600, amount)
+
+
+def test_scheduled_renewal_survives_lost_ack_and_cancels(channel):
+    load, client = channel
+    monitor = load()
+    client.lost = True
+    seq = monitor.arm(1, 3600, TAG, "prepare")
+    for _ in range(4):
+        client.now += 40
+        assert load().refresh(TAG, "capture") == seq
+    assert client.calls.count("POST") == 1
+    client.now += 40
+    load().refresh(TAG, "capture")
+    assert client.calls.count("POST") == 2
+    assert len(client.rows) == 1
+    assert load().close() == seq
+    assert not client.rows
+    assert load().close() == seq
+    assert client.calls.count("DELETE") == 1
+
+
+def test_a_real_fault_replaces_the_delayed_notice_only_once(channel):
+    load, client = channel
+    seq = load().arm(5, 3600, TAG, "prepare")
+    client.lost = True
+    assert load().incident(TAG, "capture", "wda") == seq
+    assert load().incident(TAG, "capture", "scene") == seq
+    assert len(client.rows) == 1 and client.rows[0]["time"] == client.now
+    assert client.calls.count("POST") == 2
+    assert load().arm(6, 3600, TAG, "recover") != seq
+
+
+def test_late_resume_leaves_old_delivery_alone(channel):
+    load, client = channel
+    seq = load().arm(1, 3600, TAG, "prepare")
+    client.now += 350
+    with pytest.raises(rt.Blocked):
+        load().refresh(TAG, "capture")
+    assert load().incident(TAG, "capture", "scene") == seq
+    assert len(client.rows) == 1 and client.calls.count("POST") == 1
+
+
+def test_real_server_if_configured(tmp_path, monkeypatch):
+    """Run manually with a compiled ntfy server. This can only bind loopback."""
+    binary = os.getenv("V4_LOCAL_NTFY")
+    if not binary:
+        pytest.skip("set V4_LOCAL_NTFY for the optional ntfy server trial")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    root = tmp_path.resolve()
+    root.chmod(0o700)
+    addr = f"127.0.0.1:{port}"
+    url = "http://" + addr + "/"
+    monkeypatch.setattr(phone, "ROOT", url)
+    cfg = root / "phone.json"
+    rt.write(cfg, dict(topic="isolated-local-test"))
+    (root / "ntfy.yml").write_text("{}\n")
+    args = [
+        binary,
+        "serve",
+        "--config",
+        str(root / "ntfy.yml"),
+        "--listen-http",
+        addr,
+        "--base-url",
+        url[:-1],
+        "--auth-file",
+        str(root / "auth.db"),
+        "--auth-default-access",
+        "read-write",
+        "--visitor-message-daily-limit",
+        "250",
+        "--cache-file",
+        str(root / "cache.db"),
+    ]
+    client = request.build_opener(request.ProxyHandler({}), NoRedirect())
+    monitor = phone.Phone(cfg, client, root, RUN)
+    with (root / "ntfy.log").open("wb") as output:
+        server = subprocess.Popen(
+            args,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            cwd=root,
+            env={"HOME": str(root), "PATH": "/usr/bin:/bin"},
+        )
+        try:
+            for i in range(80):
+                try:
+                    if monitor.request("GET", url + "v1/health")[0]["healthy"]:
+                        break
+                except rt.Blocked:
+                    time.sleep(0.1)
+                if server.poll() is not None:
+                    pytest.fail((root / "ntfy.log").read_text()[-800:])
+            assert monitor.budget(12 * 3600) == 300
+            seq = monitor.arm(1, 3600, TAG, "prepare")
+            first = monitor.cached(seq)
+            assert first["time"] > time.time() + 260
+            assert not monitor.request("GET", monitor.url + "/json?poll=1")
+            monitor.clock = lambda: time.time() + 203
+            assert monitor.refresh(TAG, "capture") == seq
+            assert monitor.cached(seq)["id"] != first["id"]
+            assert monitor.close() == seq and not monitor.cached(seq)
+            monitor.clock = time.time
+            seq = monitor.arm(7, 3600, TAG, "prepare")
+            monitor.incident(TAG, "capture", "scene")
+            monitor.incident(TAG, "capture", "restore")
+            delivered = monitor.cached(seq)
+            assert delivered and delivered["time"] <= time.time() + 2
+            rows = monitor.request("GET", monitor.url + "/json?poll=1&scheduled=1")
+            assert [r["id"] for r in rows if r["event"] == "message"] == [
+                delivered["id"]
+            ]
+            # A real local delayed delivery with no heartbeat and no client
+            # running during the deadline. Keep the delay above ntfy's minimum.
+            if os.getenv("V4_EXERCISE_OUTAGE") == "1":
+                monkeypatch.setattr(monitor, "budget", lambda seconds: 16)
+                overdue = monitor.arm(8, 180, TAG, "prepare")
+                before = monitor.cached(overdue)
+                assert before["time"] > time.time()
+                time.sleep(20)
+                until = time.monotonic() + 40
+                while time.monotonic() < until:
+                    records = monitor.request("GET", monitor.url + "/json?poll=1")
+                    fired = [
+                        m
+                        for m in records
+                        if m.get("sequence_id") == overdue and m["event"] == "message"
+                    ]
+                    if fired:
+                        break
+                    time.sleep(1)
+                assert len(fired) == 1 and fired[0]["id"] == before["id"]
+                assert monitor.incident(TAG, "capture", "interrupted") == overdue
+                assert monitor.cached(overdue)["id"] == before["id"]
+        finally:
+            server.terminate()
+            server.wait(timeout=15)
+
+
+def test_stale_receipt_does_not_resend_after_provider_cache_expires(channel):
+    load, client = channel
+    seq = load().arm(8, 3600, TAG, "prepare")
+    client.rows.clear()
+    client.now += 4000
+    with pytest.raises(rt.Blocked, match="expired"):
+        load().refresh(TAG, "capture")
+    assert load().incident(TAG, "recover", "interrupted") == seq
+    assert client.calls.count("POST") == 1
+
+
+def test_watch_lost_heartbeat_shares_alert_id_and_finish_cancels(channel, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from v4_heartbeat import Watch
+
+    load, client = channel
+    folder = load().path.parent
+    config = folder / "watch.json"
+    rt.write(
+        config,
+        dict(key="c" * 64, endpoint="https://trueskate-v4-watch.test.workers.dev"),
+    )
+    rt.write(
+        folder / "started.json",
+        dict(deadline=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()),
+    )
+    remote = {"closed": True}
+
+    def mock(payload=None):
+        if payload:
+            remote.update(payload, closed=payload["event"] == "finish")
+        return dict(remote)
+
+    watch = Watch(config, folder, RUN)
+    watch.phone = load()
+    monkeypatch.setattr(watch, "call", mock)
+    sent = watch.report("start", "prepare", TAG)
+    assert sent["standby"] == client.rows[0]["sequence_id"]
+    assert watch.report("beat", "capture", TAG)["standby"] == sent["standby"]
+    assert watch.report("blocked", "capture", TAG, "wda")["standby"] == sent["standby"]
+    assert len(client.rows) == 1 and client.rows[0]["time"] == client.now
+    second = watch.report("start", "recover", TAG)
+    assert second["standby"] != sent["standby"] and second["event"] == "resume"
+    assert watch.report("finish", "done", TAG)["closed"]
+    assert len(client.rows) == 1 and client.rows[0]["sequence_id"] == sent["standby"]
+    with pytest.raises(rt.Blocked):
+        Watch(config, folder, RUN, probe=True).protect()

@@ -5,6 +5,7 @@ export const reasons = {
   held: "An operator hold or another booking prevents the next step.",
   disk: "There is too little space above the protected disk reserve.",
   input: "A required release, plan or qualification check failed.",
+  wda: "XR2 WebDriverAgent could not launch. Check app signing and the phone connection.",
   scene: "The phone did not pass the scene or menu checks.",
   stop: "The capture fault cap or a safety check stopped the run.",
   restore: "The rig could not confirm original firmware and disarmed status. Keep the rig reserved.",
