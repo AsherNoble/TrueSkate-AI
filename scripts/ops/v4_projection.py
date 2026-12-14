@@ -14,7 +14,7 @@ from itertools import product
 from math import ceil
 from statistics import median
 
-from v4_eta import WINDOW, forecast, observation, when
+from v4_eta import WINDOW, forecast, observation, pricing_history, when
 from v4_runtime import read, regular, require
 
 
@@ -144,6 +144,7 @@ def launch_estimate(spec, history, started, deadline):
     """Price only the original history before the first booking, once per launch."""
     from build_v4_tranche import TARGET
 
+    history = pricing_history(history, spec)
     limits = [cycle["limit"] for cycle in spec["cycles"]]
     return {
         "run": spec["run"],
@@ -265,13 +266,15 @@ def replay(records, pool, total):
             require(
                 start["token"] == row["started"]
                 and row["clips"] <= cap
-                and type(fixed_storage) is bool,
+                and type(fixed_storage) is bool
+                and start.get("exclude_h_pause", True) is True,
                 "unbound original target",
             )
+            history = pricing_history(observed, start)
             guess = projection(
-                observed, [cap], now=row["started"], fixed_storage=fixed_storage
+                history, [cap], now=row["started"], fixed_storage=fixed_storage
             )
-            rate = forecast(observed, [cap], total=total, now=row["started"])[
+            rate = forecast(history, [cap], total=total, now=row["started"])[
                 "campaign"
             ]
             lo, _, hi = rate["rate_scenarios_hours"]

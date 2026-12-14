@@ -220,7 +220,7 @@ def campaign_performance(spec, folders):
     progress, calendar gap before launch or simulated sample can enter the estimate.
     """
     from build_v4_tranche import TARGET
-    from v4_eta import forecast, score
+    from v4_eta import forecast, pricing_history, score
     from v4_projection import accuracy, launch_estimate, projection
 
     require(len(folders) == len(spec["cycles"]) > 0, "need every independent handback")
@@ -262,15 +262,16 @@ def campaign_performance(spec, folders):
         timings = timeline(folder)
         require(timings == read(folder / "timing.json"), "timing record changed")
         early = read(folder / "projection.json")
+        priced = pricing_history(history, spec)
         planned = projection(
-            history,
+            priced,
             [cycle["limit"]],
             now=row["started"],
             deadline=deadline,
             fixed_storage=spec.get("fixed_storage", False),
         )
         prepared = forecast(
-            history,
+            priced,
             [cycle["limit"]],
             total=TARGET,
             now=row["started"],

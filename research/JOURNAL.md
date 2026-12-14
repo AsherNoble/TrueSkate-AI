@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-14 — V4 service clock (V4-147-20261214)
+
+- **Ran** Replayed the eight releases and three zero-yield attempts, excluding only the 69,934.609908 seconds between H02 release and H03 start.
+- **Result** The 2,705 archived clips took 32.806 service hours at 82.45 per hour. Resampling the eleven attempts puts the middle 80% at 149–226 hours for the remaining 14,656 clips.
+- **Decision** Keep 147 verified clips per hour fixed. Count failures and recovery. Preserve original calendar clocks and prior launch scores.
+
 ## 2026-12-14 — V4 handback pricing and restart checks (V4-RELIABILITY-20261214)
 
 - **Ran** Priced storage for C–H and replayed the six overlapping release pairs B–C through G–H using only earlier history. Interrupted the two-cycle offline runner from launch through alert cleanup.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** reconciled 17 compact pairs and 12 withheld paths, tested recovery across two windows and interrupted cleanup on synthetic fixtures, and checked native clip review against 254 saved recording indexes.
 - **Result** each training member downloaded once. Recovery reproduced the loader digest, links and withheld bytes. The latest collector matched all 1,026 A+B windows. Storage passed 144 tests and the R4c overlay passed 216.
 - **Decision** use one compact proof per cleared set and separate movie proofs. Keep the full restore, exclusive booking, exact plan approval and fresh cloud checks before removal. Use `clip-audit` with the collector's final episode list.
-
-## 2026-12-12 — Verified R4b storage handback (IDM-DRIVE-TRANCHE-ROUND4B-20261212)
-
-- **Ran** archived the 15 settled admits and 880-clip bundle in bounded exclusive windows, checked 172 Drive objects from the laptop, and reproduced the original admission digest on a full 188-file restore with the pinned collector.
-- **Result** 13.25 GB in recording archives and 8.18 GB in the training bundle. Archive and commit checks took 40.66 min, restore and admission took 12.36 min, and total handback time was 60.35 min. Verified removal of 30 approved inactive pixel files raised free space from 72.08 to 86.16 GiB.
-- **Decision** preserve the independent bundle index for direct Modal staging. Size later windows from measured free space and packing reserve. Measure combined and per-recording bundle retention by inode and keep withheld evidence pending separate authorization.

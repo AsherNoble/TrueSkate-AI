@@ -89,7 +89,10 @@ def campaign(root, key):
         and re.fullmatch("[0-9a-f]{32}", packet["run"])
         and re.fullmatch("[0-9a-f]{40}", packet["commit"])
         and packet["profile"] == "round4"
-        and ("fixed_storage" not in packet or packet["fixed_storage"] is True)
+        and all(
+            packet.get(flag, True) is True
+            for flag in ("fixed_storage", "exclude_h_pause")
+        )
         and packet["reclamation"] in ("reclaim", "retain")
         and 1 <= len(packet["cycles"]) <= 12
         and type(packet["hours"]) is int

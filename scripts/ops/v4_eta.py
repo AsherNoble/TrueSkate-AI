@@ -236,6 +236,34 @@ def recent_outcomes(observed, failures):
     }
 
 
+def _operator_pause(row):
+    """Exclude only the reviewed gap from H02 release to H03 start."""
+    if (
+        row.get("tranche") == "round4h-20261213"
+        and when(row["started"]) == when("2026-12-13T05:09:07.998822Z")
+        and when(row["released"]) == when("2026-12-14T02:51:29.684183Z")
+    ):
+        return when("2026-12-14T01:23:24.609718Z") - when("2026-12-13T05:57:49.999810Z")
+    return timedelta()
+
+
+def service_observations(observed):
+    """Copy releases for current estimates. Keep historical scoring on raw clocks."""
+    rows = [dict(row) for row in observed]
+    for row in rows:
+        pause = _operator_pause(row)
+        if pause:
+            elapsed = when(row["released"]) - when(row["started"]) - pause
+            row["seconds"] = elapsed.total_seconds()
+            row["clips_per_hour"] = round(row["clips"] * 3600 / row["seconds"], 2)
+    return rows
+
+
+def pricing_history(observed, spec):
+    """Keep each launch and its replay on the same service clock."""
+    return service_observations(observed) if spec.get("exclude_h_pause") else observed
+
+
 def effective(observed, failures, started, now, *, total, blocked=False):
     """All launched work, including archived zero-yield attempts and an open cycle.
 
@@ -249,24 +277,29 @@ def effective(observed, failures, started, now, *, total, blocked=False):
     stops = [(when(r["started"]), when(r["blocked"])) for r in failures]
     combined = sorted(spans + stops + ([(when(started), end)] if started else []))
     last = None
-    service = 0.0
+    unadjusted = 0.0
     for first, stop in combined:
         require(
             (last is None or last <= first) and first <= stop <= end,
             "overlapping or invalid service clock",
         )
-        service += (stop - first).total_seconds()
+        unadjusted += (stop - first).total_seconds()
         last = stop
+    # Check the full spans above, even inside a pause. Charge the same cost
+    # to each release in the point estimate and every resampled history.
+    excluded = timedelta()
+    releases = []
+    for (a, b), row in zip(spans, observed, strict=True):
+        pause = _operator_pause(row)
+        excluded += pause
+        releases.append((a, (b - a - pause).total_seconds(), row["clips"]))
+    service = unadjusted - excluded.total_seconds()
     count = sum(r["clips"] for r in observed)
     require(service > 0 and count > 0, "missing released history")
     history = tuple(
         (duration, clips)
         for _, duration, clips in sorted(
-            [
-                (a, (b - a).total_seconds(), row["clips"])
-                for (a, b), row in zip(spans, observed, strict=True)
-            ]
-            + [(a, (b - a).total_seconds(), 0) for a, b in stops]
+            releases + [(a, (b - a).total_seconds(), 0) for a, b in stops]
         )
     )
     open_seconds = (end - when(started)).total_seconds() if started else 0
@@ -279,6 +312,8 @@ def effective(observed, failures, started, now, *, total, blocked=False):
         "failed_seconds": round(
             sum((stop - first).total_seconds() for first, stop in stops), 2
         ),
+        "unadjusted_service_hours": round(unadjusted / 3600, 3),
+        "excluded_pause_seconds": excluded.total_seconds(),
         "service_hours": round(service / 3600, 3),
         "released_per_hour": round(count * 3600 / service, 2),
         "remaining_hours_at_rate": None

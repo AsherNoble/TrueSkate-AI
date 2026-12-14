@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
-from v4_eta import effective
+from v4_eta import effective, forecast, service_observations, service_range
 from v4_exclusions import (
     PAIR,
     check_selection,
@@ -137,6 +137,108 @@ def test_effective_rate_counts_failed_work_and_does_not_double_charge(failed):
     )
     with pytest.raises(Blocked):
         effective(rows, [failed, failed], None, time, total=400)
+
+
+@pytest.fixture
+def h_release():
+    return {
+        "tranche": "round4h-20261213",
+        "started": "2026-12-13T05:09:07.998822+00:00",
+        "released": "2026-12-14T02:51:29.684183+00:00",
+        "seconds": 78141.685361,
+        "storage_seconds": 4749.253862,
+        "clips": 146,
+        "trainable": 146,
+        "clips_per_hour": 6.73,
+    }
+
+
+def test_h_pause_changes_current_service_only(h_release):
+    rows = [h_release]
+    original = encode(rows)
+    now = h_release["released"]
+    raw = forecast(rows, [146], total=292, now=now)
+    charged = service_observations(rows)
+    assert charged == [dict(h_release, seconds=8207.075453, clips_per_hour=64.04)]
+    assert service_observations(charged) == charged
+    assert forecast(charged, [146], total=292, now=now)["target"]["seconds"] == 8207.1
+    report = effective(rows, [], None, now, total=292)
+    assert report["excluded_pause_seconds"] == 69934.609908
+    assert report["unadjusted_service_hours"] == 21.706
+    assert report["service_hours"] == 2.28
+    assert report["remaining_hours_at_rate"] == 2.28
+    assert report["variability"]["remaining_hours"] == [2.28] * 3
+    assert encode(rows) == original
+    assert raw == forecast(rows, [146], total=292, now=now)
+    assert raw["target"]["seconds"] == 78141.7
+
+
+@pytest.mark.parametrize("adjust,seconds", [(False, 78141.69), (True, 8207.08)])
+def test_h_pricing_agrees_at_launch_live_and_replay(
+    h_release, adjust, seconds, monkeypatch, tmp_path
+):
+    import v4_projection
+    import v4_runner
+
+    now = h_release["released"]
+    spec = dict(run="run", cycles=[dict(limit=146)], fixed_storage=True)
+    start = dict(token=now, target=146, fixed_storage=True)
+    if adjust:
+        spec["exclude_h_pause"] = start["exclude_h_pause"] = True
+    runner = object.__new__(v4_runner.Runner)
+    runner.observed, runner.spec, runner.index = [h_release], spec, 0
+    runner.opened = runner.incident = runner.deadline = None
+    runner.cycle = SimpleNamespace(directory=tmp_path / "cycle", slug="round4i")
+    monkeypatch.setattr(v4_runner, "utc", lambda: now)
+    launch = v4_projection.launch_estimate(spec, [h_release], now, None)
+    current = runner.eta()
+    assert current["campaign"] == launch["ceiling"]
+    assert current["closure"] == launch["archive"]
+    assert current["closure"]["seconds"] == [seconds] * 3
+    assert current["campaign"]["seconds"] == round(seconds, 1)
+
+    monkeypatch.setattr(v4_projection, "observation", lambda r: r)
+    write(tmp_path / "round4i-started.json", start)
+    later = dict(
+        h_release, started=now, released="2026-12-15T03:00:00Z", tranche="round4i"
+    )
+    replay = v4_projection.replay([h_release, later], tmp_path, 1000)
+    assert replay["comparisons"][0]["closure"]["seconds"] == [seconds] * 3
+    assert h_release["seconds"] == 78141.685361
+
+
+def test_h_pause_keeps_failed_and_open_work_and_checks_overlap(h_release, failed):
+    start, now = "2026-12-14T05:00:00Z", "2026-12-14T06:00:00Z"
+    args = ([h_release], [failed], start, now)
+    report = effective(*args, total=292)
+    assert report["service_hours"] == 4.28 and report["failed_seconds"] == 3600
+    sample = ((8207.075453, 146), (3600, 0))
+    assert report["variability"] == service_range(sample, 3600, 146)
+    held = effective(*args, total=292, blocked=True)
+    assert held["service_hours"] == 4.28
+    assert held["remaining_hours_at_rate"] is held["variability"] is None
+    overlap = dict(
+        failed, started="2026-12-13T16:00:00Z", blocked="2026-12-13T17:00:00Z"
+    )
+    with pytest.raises(Blocked, match="overlapping"):
+        effective([h_release], [overlap], None, now, total=292)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"tranche": "round4g-20261213"},
+        {"started": "2026-12-13T05:09:07.998823Z"},
+        {"released": "2026-12-14T02:51:29.684182Z"},
+    ],
+)
+def test_other_releases_keep_the_full_charge(h_release, change):
+    rows = [dict(h_release, **change)]
+    assert service_observations(rows) == rows
+    report = effective(rows, [], None, h_release["released"], total=292)
+    assert report["excluded_pause_seconds"] == 0
+    assert report["service_hours"] == report["unadjusted_service_hours"] == 21.706
+    assert report["variability"]["remaining_hours"] == [21.71] * 3
 
 
 @pytest.fixture
@@ -636,9 +738,6 @@ def test_rejected_validation_cannot_claim_other_plans(stopped_deck, kind):
 
 
 def test_effective_range_preserves_all_failure_samples_and_open_time(failed):
-    from v4_eta import service_range
-    from v4_runtime import encode
-
     sample = ((3600, 100), (3600, 0))
     before = service_range(sample, 0, 300)
     later = service_range(sample, 3600, 300)

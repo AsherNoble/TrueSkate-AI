@@ -63,7 +63,9 @@ For C through H, we also estimated storage from earlier handbacks only. Keeping 
 
 Applied retrospectively to the two 73-clip blocks, this change would raise the median release estimate from 103.50 to 201.98 minutes. The same 15 of 64 historical scenarios exceeded the cutoff. This assumes two releases. It does not predict the probability of a complete stop. The B–H coverage and errors above are unchanged. After an interruption the controller keeps the original start and reports the full elapsed cost. If the unfinished work has outlasted every applicable historical case, it withholds the finish time.
 
-At the combined rate, the 14,656 remaining clips would take about 283 campaign hours including similar interruptions. In 1,000 resamples of the eleven attempts, the middle 80% ranged from 159 to 486 hours. At the latest eight attempts’ rate the same work would take about 385 hours. Both calculations depend on production resuming. Neither is a calendar commitment. Retained evidence still needs room above the protected disk floor. Free space at the final readback was about 69.5 GiB against a 63 GiB minimum for preflight.
+The current service estimate removes the operator pause between H02 and H03. The 2,705 clips then took 32.806 hours including all three failures. At 82.45 clips per hour, the remaining 14,656 would take 177.75 hours. The middle 80% of 1,000 resamples ranged from 149 to 226 hours. This history cannot establish the 147 per hour goal.
+
+The earlier unadjusted estimate was about 283 campaign hours including the operator pause. In 1,000 resamples of the eleven attempts, the middle 80% ranged from 159 to 486 hours. At the latest eight attempts’ rate the same work would take about 385 hours. Both calculations depend on production resuming. Neither is a calendar commitment. Retained evidence still needs room above the protected disk floor. Free space at the final readback was about 69.5 GiB against a 63 GiB minimum for preflight.
 
 ## Failure and restart checks
 

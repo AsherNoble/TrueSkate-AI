@@ -26,7 +26,15 @@ if __name__ == "__main__" and sys.flags.isolated:
 
 from build_v4_tranche import TARGET
 from v4_cycle import Cycle, sealed
-from v4_eta import effective, forecast, observation, recent_outcomes, score, when
+from v4_eta import (
+    effective,
+    forecast,
+    observation,
+    pricing_history,
+    recent_outcomes,
+    score,
+    when,
+)
 from v4_heartbeat import Watch
 from v4_names import dated_name
 from v4_projection import accuracy, calendar, launch_estimate, live, projection
@@ -225,8 +233,9 @@ class Runner:
     def eta(self):
         limits = [c["limit"] for c in self.spec["cycles"][self.index :]]
         now = utc()
+        priced = pricing_history(self.observed, self.spec)
         offset, closure = live(
-            self.observed,
+            priced,
             limits,
             self.cycle,
             self.opened,
@@ -236,7 +245,7 @@ class Runner:
             fixed_storage=self.spec.get("fixed_storage", False),
         )
         estimate = forecast(
-            self.observed,
+            priced,
             limits,
             total=TARGET,
             now=now,
@@ -362,7 +371,13 @@ class Runner:
         # finished.json is durable before the final log and snapshot. Rebuild
         # only the response, without claiming that this reader owns the run.
         now = final["utc"]
-        eta = forecast(observed, [], total=TARGET, now=now, deadline=start["deadline"])
+        eta = forecast(
+            pricing_history(observed, self.spec),
+            [],
+            total=TARGET,
+            now=now,
+            deadline=start["deadline"],
+        )
         eta.update(closure=None, **self.history(observed, None, now, None))
         return {
             "run": final["run"],
@@ -855,8 +870,9 @@ class Runner:
                 if not os.path.lexists(start):
                     write(start, {"utc": utc(), "tranche": c.slug, "key": self.key})
                 self.read_cycle_start()
+                priced = pricing_history(self.observed, self.spec)
                 prediction = forecast(
-                    self.observed,
+                    priced,
                     [c.item["limit"]],
                     total=TARGET,
                     now=self.opened,
@@ -870,7 +886,7 @@ class Runner:
                             self.spec.get("previous_setup") and self.index == 0
                         ),
                         "estimate": projection(
-                            self.observed,
+                            priced,
                             [c.item["limit"]],
                             now=self.opened,
                             deadline=self.deadline,

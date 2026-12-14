@@ -116,9 +116,10 @@ def test_no_unbounded_repeated_or_skipped_tranche(packet, hours, limit, tag):
 
 
 @pytest.mark.parametrize("value", [True, False, 1, "yes", None])
-def test_new_pricing_requires_an_explicit_true_flag(packet, value):
+@pytest.mark.parametrize("flag", ["fixed_storage", "exclude_h_pause"])
+def test_new_pricing_requires_an_explicit_true_flag(packet, value, flag):
     root, body = packet
-    body["fixed_storage"] = value
+    body[flag] = value
     key = rt.write(root / "campaign.json", body)
     if value is True:
         assert campaign(root, key) == body
