@@ -112,6 +112,8 @@ def campaign(root, key):
         sha(regular(root / "release.tar.gz")) == packet["archive_sha256"],
         "changed collector archive",
     )
+    require("identity" not in packet or packet.get("rolling_pair") is True,
+            "temporary runner outside a rolling pilot")
     if "rolling_pair" in packet:
         require(bool(packet.get("failures")), "missing prior stopped runs")
     if "failures" in packet or "validation_after" in packet:

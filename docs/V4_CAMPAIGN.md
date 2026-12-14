@@ -166,6 +166,12 @@ Launch `trial` once on the rig with that digest, the same ticket and deadline, a
 
 After a lost connection, inspect `V4-IDENTITY-<ticket>` and the board. Do not repeat a launch. A `restore-required.json` records the intent before the swap. Require `original-verified.json`, the original live revision, matching release marker and board and the unchanged service proof before declaring success. If the worker died with a pending restoration, `recover` can only use its existing unexpired booking. It checks the installed version without another install if an attempt to restore is already logged. An unverified restore keeps the booking for human intervention. A successful comparison never clears a collection stop.
 
+### Temporary XR2 testing app during one pilot
+
+This needs its own approval. Stage the app as above with a fresh ticket and a deadline at least 75 minutes after the latest possible pilot end. Prepare with `--rolling-pair --identity TICKET PIN DEADLINE`, then `install`. `swap` starts one detached rig worker. It proves the original runner, installs the temporary one, releases the rig and waits. Then use the ordinary `run`. Neither the run nor any later cycle starts unless that packet's app is installed and its worker is alive.
+
+When the controller exits for any reason, the worker books the rig again, restores the original runner and proves it live. If no run starts within 15 minutes it restores anyway. It waits through a held lock, another booking or an operator hold, and the laptop is not needed. `swap-status` is read-only. Require `restored: true`. If the worker died, `give-back` continues from its receipts. A failed restoration keeps the booking and sends no separate phone alert, so check `swap-status` after every pilot.
+
 ## Signing and service checks
 
 Keep a healthy WDA service running. If readiness has expired, use the existing operator account in the signed-in Xcode session on the rig. Keep the same team, XR2 and app identities. The runner, its nested test and the timing helper all need coverage through the deadline. In the rig's desktop session, use the installed release path as `RIG_PACKET`, its packet digest as `KEY` and a fresh `V4-XR2-<date>-<attempt>` evidence folder name as `SERVICES`.

@@ -298,6 +298,25 @@ def validation_cells(failures, ref):
     return PAIR[1:] if sources[0]["reason"] == "timing-withheld" else PAIR
 
 
+# Time to settle the last take, restore the original XR2 runner and verify it.
+RESTORE_MARGIN = timedelta(minutes=75)
+
+
+def temporary_runner(spec):
+    """Offline packet check. Only a fresh rolling pilot may name a staged runner."""
+    ref = spec["identity"]
+    require(
+        type(ref) is dict and set(ref) == {"ticket", "pin", "deadline"}
+        and re.fullmatch("[a-f0-9]{12}", ref["ticket"])
+        and re.fullmatch("[a-f0-9]{64}", ref["pin"])
+        and spec.get("rolling_pair") is True and "previous_setup" not in spec
+        and when(spec["launch_before"]) + timedelta(hours=spec["hours"]) + RESTORE_MARGIN
+        <= when(ref["deadline"]),
+        "invalid temporary runner reference",
+    )
+    return ref
+
+
 def validation(spec):
     if "rolling_pair" in spec:
         # A separate finite pilot has no continuation or unspent allowance
@@ -331,6 +350,8 @@ def validation(spec):
             "rolling pilot requires fresh schedules after the stopped runs",
         )
         check_selection(spec["preview"], PAIR[0], lost)
+        if "identity" in spec:
+            temporary_runner(spec)
         return PAIR
     ref = spec.get("validation_after")
     if ref is None:

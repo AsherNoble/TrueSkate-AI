@@ -174,6 +174,10 @@ if action in ("install-services","verify-services","renew-test-profile"):
     check(len(service)==1)
     sys.exit(subprocess.run(args+["--service-folder",service[0],action],cwd=root,env=env).returncode)
 check(not service)
+if action in ("swap","give-back","swap-status"):
+    check("identity" in spec)
+    args[2]=str(root/"release/scripts/ops/v4_identity_play.py")
+    sys.exit(subprocess.run(args[:7]+[action],cwd=root,env=env).returncode)
 if action in ("check","status"):
     sys.exit(subprocess.run(args+[action],cwd=root,env=env).returncode)
 # Popen alone cannot prove that the child acquired the campaign lock or
@@ -244,6 +248,13 @@ def acknowledge(action, run, output):
             type(reply.get("ready")) is bool and reply.get("run", run) == run,
             "incomplete or mismatched rig check",
         )
+    elif action in ("swap", "give-back", "swap-status"):
+        require(
+            reply.get("run") == run
+            and type(reply.get("installed")) is bool and type(reply.get("restored")) is bool
+            and (action == "swap-status" or type(reply.get("worker")) is int),
+            "unconfirmed temporary runner step, check swap-status before anything else",
+        )
     elif action == "status":
         require(
             reply.get("run") == run
@@ -293,6 +304,9 @@ def main():
             "run",
             "resume",
             "status",
+            "swap",
+            "give-back",
+            "swap-status",
             "verify-services",
             "renew-test-profile",
             "install-services",
@@ -342,7 +356,7 @@ def main():
         result = subprocess.run(
             [*connection, remote],
             input=payload,
-            timeout=900 if service else 300 if launching else 210,
+            timeout=900 if service or args.action in ("swap", "give-back") else 300 if launching else 210,
             stdout=subprocess.PIPE,
             check=False,
         )

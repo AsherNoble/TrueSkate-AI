@@ -30,6 +30,7 @@ OWNER = "V4 XR2 identity comparison"
 MINUTES = 60
 RESTORE = "restore-required.json"
 DONE = "original-verified.json"
+SWAPS = ("experiment", "play")  # Only these steps install the temporary runner.
 
 
 def _tunnel():
@@ -69,15 +70,15 @@ def _expect_game(url):
 
 def _visit(rig, folder, cfg, original, step, guard, *, install_from=None):
     """Prove the registered target afresh and join only a runner we started."""
-    experiment = step == "experiment"
+    swap = step in SWAPS
     require(
         (step == "before" and install_from is None)
-        or (experiment and install_from == folder)
+        or (swap and install_from == folder)
         or (step == "restore" and install_from == original)
         or (re.fullmatch("recover-[a-f0-9]{12}", step) and install_from in (None, original)),
         "unexpected trial step or installer",
     )
-    revision = DIAG_REVISION if experiment else REVISION
+    revision = DIAG_REVISION if swap else REVISION
     out = folder / step
     guard()
     _tunnel()
@@ -101,7 +102,7 @@ def _visit(rig, folder, cfg, original, step, guard, *, install_from=None):
             require(profile == proof["original"]["test_profile"], "wrong test profile")
             if install_from is not None:
                 guard()
-                check = validate if experiment else validate_original
+                check = validate if swap else validate_original
                 require(check(rig, folder, proof["deadline"]) == original,
                         "signed installation source changed")
                 install(cfg, install_from / APPS[0], ep, out, guard)
@@ -109,10 +110,10 @@ def _visit(rig, folder, cfg, original, step, guard, *, install_from=None):
             started = stack.enter_context(runner_if_refused(cfg, out, ep, get, guard))
             require(started, "unowned runner")
             live = verify_target(cfg, guard, revision)
-            if step == "before":
+            if step in ("before", "play"):
                 guard()
                 _expect_game(url)
-            if experiment:
+            if step == "experiment":
                 sample = compare(url, guard)
                 write(folder / "sample.json", sample)
             check_idle(get)
@@ -135,7 +136,7 @@ def _visit_checked(rig, folder, cfg, original, step, guard, *, install_from=None
     append(folder / "events.jsonl", dict(step=step, at=utc(), status="begin"))
     try:
         live = _visit(rig, folder, cfg, original, step, guard, install_from=install_from)
-        expected = DIAG_REVISION if step == "experiment" else REVISION
+        expected = DIAG_REVISION if step in SWAPS else REVISION
         require(isinstance(live, dict) and live.get("idle") is True
                 and live.get("revision") == expected, "unverified live runner")
         guard()
@@ -154,9 +155,10 @@ def _restore(rig, folder, cfg, request, guard, *, recovery=False):
     # Never automatically issue another installer call of uncertain outcome.
     step = "restore"
     install_from = original
-    if recovery or not os.path.lexists(folder / "experiment/installer.log"):
+    swapped = any(os.path.lexists(folder / s / "installer.log") for s in SWAPS)
+    if recovery or not swapped:
         step = "recover-" + secrets.token_hex(6)
-        if (not os.path.lexists(folder / "experiment/installer.log")
+        if (not swapped
                 or any(os.path.lexists(p / "installer.log") for p in
                        [folder / "restore", *folder.glob("recover-*")])):
             install_from = None
@@ -235,19 +237,26 @@ def trial(rig, ticket, deadline, commit, pin):
         return result
 
 
+def adopt(lease, deadline):
+    """Take over an interrupted worker's own unexpired booking."""
+    row = lease.row = read(lease.record)
+    require(row["who"] == OWNER and row["minutes"] == MINUTES
+            and when(row["until"]) <= when(deadline)
+            and when(row["until"]) - when(row["earliest"]) == timedelta(minutes=MINUTES),
+            "different recovery booking")
+    lease.signature = regular(lease.owner_file).stat()
+    lease.end = time.monotonic() + (when(row["until"]) - when(utc())).total_seconds()
+    return row
+
+
 def recover(rig, ticket, deadline, commit, pin):
     """Restore only after an interrupted worker, on its existing live reservation."""
     with locked(rig.runtime / "tmp/v4-campaign.lock"):
         folder, lease, guard = _setup(rig, ticket, deadline, commit, pin)
-        row = lease.row = read(lease.record)
+        row = adopt(lease, deadline)
         request = dict(ticket=ticket, deadline=deadline, commit=commit, pin=pin,
                        lease=row["v4_token"])
-        require(read(folder / RESTORE) == request and row["who"] == OWNER
-                and row["minutes"] == MINUTES and when(row["until"]) <= when(deadline)
-                and when(row["until"]) - when(row["earliest"]) == timedelta(minutes=MINUTES),
-                "different recovery booking")
-        lease.signature = regular(lease.owner_file).stat()
-        lease.end = time.monotonic() + (when(row["until"]) - when(utc())).total_seconds()
+        require(read(folder / RESTORE) == request, "different recovery booking")
         guard()
         if not os.path.lexists(folder / DONE):
             _restore(rig, folder, config(rig), request, guard, recovery=True)

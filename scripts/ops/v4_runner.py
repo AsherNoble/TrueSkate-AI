@@ -842,6 +842,10 @@ class Runner:
             self.reconcile()
         else:
             now = self.launch_time()
+            if "identity" in self.spec:
+                from v4_identity_play import installed
+
+                installed(self.rig, self.spec)
             self.folder.mkdir(mode=0o700)
             self.deadline = (now + timedelta(hours=self.spec["hours"])).isoformat()
             write(

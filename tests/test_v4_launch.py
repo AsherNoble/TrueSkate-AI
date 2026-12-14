@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -373,3 +374,34 @@ def test_launch_reply_loss_never_reissues_the_command(monkeypatch, tmp_path, act
     with pytest.raises(SystemExit, match="Launch unconfirmed.*Do not redispatch") as error:
         v4_launch.main()
     assert "d" * 64 not in str(error.value) and calls == [300]
+
+
+@pytest.mark.parametrize("action", ["swap", "give-back", "swap-status"])
+@pytest.mark.parametrize("bound", [True, False])
+def test_temporary_runner_steps_use_only_the_pinned_tool_and_a_bound_packet(tmp_path, action, bound):
+    home = tmp_path.resolve()
+    root = home / "trueskate-ai-releases/campaign"
+    spec, _ = fixture(root)
+    root.chmod(0o700)
+    tool = "scripts/ops/v4_identity_play.py"
+    body = b"import json,sys\nprint(json.dumps(sys.argv[1:]))\n"
+    spec["files"][tool] = rt.write(root / "release" / tool, body)
+    spec.update(run="a" * 32, **({"identity": {}} if bound else {}))
+    key = rt.replace(root / "campaign.json", spec)
+    result = subprocess.run(
+        [sys.executable, "-IB", "-c", BOOT, "campaign", action, key, "", "watch"],
+        env=dict(os.environ, HOME=str(home)), timeout=15, input=b"", capture_output=True,
+        check=False,
+    )
+    if bound:
+        assert json.loads(result.stdout) == ["--package", str(root), "--key", key, action]
+    else:
+        assert result.returncode and not result.stdout
+
+
+def test_temporary_runner_receipt_needs_its_worker_and_run():
+    row = dict(run="current", installed=True, restored=False, worker=12)
+    assert acknowledge("swap", "current", rt.encode(row))["worker"] == 12
+    for change in (dict(run="other"), dict(installed=None), dict(worker=None), dict(restored=1)):
+        with pytest.raises(rt.Blocked):
+            acknowledge("swap", "current", rt.encode(dict(row, **change)))

@@ -224,3 +224,65 @@ def test_restore_or_missing_stopped_worker_cannot_release(cycle, monkeypatch):
     with pytest.raises(ValueError):
         cycle.collector_result()
     assert cycle.rig.marker.exists()
+
+
+def test_temporary_runner_is_proved_before_staging_and_bound_into_the_booking(cycle, monkeypatch):
+    import v4_guard_stop
+    import v4_identity_play as play
+    import v4_preflight
+    import v4_services
+
+    c = cycle
+    c.root.rename(c.rig.evidence / "unused")
+    prior = c.rig.evidence / "prior/closed/handoff.json"
+    image = prior.parent.parent / vc.IMAGE
+    image.parent.mkdir(parents=True)
+    prior.parent.mkdir(exist_ok=True)
+    rt.write(c.directory.parent / "started.json", {"deadline": END})
+    rt.write(c.package / "release.tar.gz", b"archive")
+    c.spec.update(
+        archive_sha256=rt.digest(b"archive"), teachers={}, parks={}, rolling_pair=True,
+        selector_qualification_sha256="a" * 64, identity={"ticket": "0" * 12},
+    )
+    manifest = {"quotas": [{"clips": 73}]}
+    monkeypatch.setattr(vc, "IMAGE_SHA", rt.write(image, b"image"))
+    monkeypatch.setattr(v4_services, "ready", lambda *args: True)
+    monkeypatch.setattr(c, "preflight", lambda prior: (manifest, {}, {"rid": "pin"}, ["rid"]))
+    monkeypatch.setattr(vc, "install", lambda *args: c.spec["files"])
+    monkeypatch.setattr(vc, "sealed", lambda row: prior)
+    monkeypatch.setattr(vc, "materialize", lambda *args: "manifest")
+    monkeypatch.setattr(v4_guard_stop, "active", lambda cycle: None)
+    monkeypatch.setattr(v4_preflight, "withheld_ids", lambda spec: ())
+    row = dict(tranche="round4h", collector={}, storage={})
+
+    def absent(rig, spec):
+        assert rig is c.rig and spec is c.spec
+        raise rt.Blocked("temporary XR2 runner not installed")
+
+    monkeypatch.setattr(play, "installed", absent)
+    with pytest.raises(rt.Blocked, match="not installed"):
+        c.stage([row])
+    assert not c.root.exists()
+    monkeypatch.setattr(play, "installed", lambda rig, spec: {})
+    book = c.stage([row])
+    assert book["identity_check"] is True and book["rolling_pair"] is True
+
+
+def test_controller_needs_the_temporary_runner_before_opening_a_run(cycle, monkeypatch):
+    from datetime import UTC, datetime
+
+    import v4_identity_play as play
+    from v4_runner import Runner
+
+    r = object.__new__(Runner)
+    r.folder, r.rig, r.key = cycle.rig.evidence / "V4-RUN-x", cycle.rig, "k"
+    r.spec = {"run": "x", "identity": {}}
+    monkeypatch.setattr(r, "launch_time", lambda: datetime.now(UTC))
+
+    def check(rig, spec):
+        raise rt.Blocked("absent")
+
+    monkeypatch.setattr(play, "installed", check)
+    with pytest.raises(rt.Blocked, match="absent"):
+        r.run()
+    assert not r.folder.exists()

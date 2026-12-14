@@ -17,6 +17,7 @@ from v4_device.context import QUAL
 from v4_eta import when
 from v4_exclusions import (
     PAIR,
+    RESTORE_MARGIN,
     check_selection,
     exclusions,
     from_pool,
@@ -235,6 +236,7 @@ def build(
     validation_after=None,
     finish_by=None,
     rolling_pair=False,
+    identity=None,
 ):
     os.umask(0o077)
     now = now or datetime.now(UTC)
@@ -286,6 +288,8 @@ def build(
             and failures,
             "rolling pilot requires a new four-hour maximum, two 73-clip cycles and reclaim",
         )
+    require(identity is None or (rolling_pair and previous_setup is None),
+            "a temporary runner needs a fresh rolling pilot")
     old = campaign(previous_setup, previous_key) if previous_setup else None
     cycles = []
     for i, limit in enumerate(limits):
@@ -323,6 +327,11 @@ def build(
                 >= 2,
                 "validation cell lacks previous full admissions",
             )
+    if identity is not None:
+        launch_before = min(
+            launch_before, when(identity["deadline"]) - timedelta(hours=hours) - RESTORE_MARGIN
+        )
+        require(now < launch_before, "insufficient time before the runner is restored")
     target = evidence / ("M1-RECURSIVE-" + cycles[0]["tranche"].upper())
     out.mkdir(mode=0o700, exist_ok=False)
     inputs_dir = out / "inputs"
@@ -376,6 +385,8 @@ def build(
         spec["failures"] = failures
     if rolling_pair:
         spec["rolling_pair"] = True
+        if identity is not None:
+            spec["identity"] = identity
         validation(spec)
     if validation_after is not None:
         spec.update(validation_after=validation_after, finish_by=finish_by)
@@ -432,6 +443,10 @@ if __name__ == "__main__":
         "--rolling-pair", action="store_true",
         help="Only for a separately approved Paris and Newark rolling screenshot pilot",
     )
+    parser.add_argument(
+        "--identity", nargs=3, metavar=("TICKET", "PIN", "DEADLINE"),
+        help="Staged temporary runner, only for a separately approved rolling pilot",
+    )
     parser.add_argument("--validation-after", metavar="FAILED_RUN")
     parser.add_argument("--finish-by", metavar="UTC")
     parser.add_argument(
@@ -459,6 +474,8 @@ if __name__ == "__main__":
                 validation_after=args.validation_after,
                 finish_by=args.finish_by,
                 rolling_pair=args.rolling_pair,
+                identity=dict(zip(("ticket", "pin", "deadline"), args.identity, strict=True))
+                if args.identity else None,
             )
         )
     )

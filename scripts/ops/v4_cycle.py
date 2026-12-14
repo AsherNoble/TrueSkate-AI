@@ -310,6 +310,10 @@ class Cycle:
             "WebDriverAgent and helper checks required through the campaign deadline",
         )
         manifest, files, pins, reserved = self.preflight(prior)
+        if "identity" in self.spec:
+            from v4_identity_play import installed
+
+            installed(self.rig, self.spec)
         self.own(self.root)
         for folder in (
             self.desk,
@@ -365,6 +369,8 @@ class Cycle:
             extra["rolling_pair"] = True
             if self.index == 0 and not exported and self.spec.get("previous_setup"):
                 extra["scene_retry"] = self.spec["previous_setup"]["scene_retry"]
+        if "identity" in self.spec:
+            extra["identity_check"] = True
         if exported:
             extra["withheld"] = exported
         elif self.index == 0 and withheld_ids(self.spec):
