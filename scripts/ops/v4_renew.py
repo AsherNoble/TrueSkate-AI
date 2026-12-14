@@ -1,12 +1,15 @@
 """Desktop-only renewal of the two registered XR2 builds. Never run during capture.
 
-Run stage() from a signed-in GUI session. Provision the existing app
-identifiers in Xcode first. No credentials, identifiers or paths go to stdout.
+Run in a signed-in GUI session against a pinned campaign. Provision the
+existing app identifiers in Xcode first. No credentials, identifiers or paths go to stdout.
 """
 
 from __future__ import annotations
 
-from datetime import timezone
+import argparse
+from datetime import datetime, timedelta, timezone
+import os
+import sys
 import hashlib
 from pathlib import Path
 import plistlib
@@ -14,13 +17,19 @@ import re
 import shutil
 import subprocess
 
+if __name__ == "__main__" and sys.flags.isolated:
+    release = Path(__file__).resolve().parents[2]
+    sys.path[:0] = [str(release / "scripts/ops"), str(release / "src")]
+
 from v4_eta import when
-from v4_runtime import regular, require, sha, utc, write
+from v4_runtime import Rig, locked, read, regular, require, sha, utc, write
 from v4_services import (
     APPS,
     REVISION,
     config,
     coverage,
+    last_verified,
+    location,
     products,
     verify_app,
     wda_library,
@@ -157,3 +166,70 @@ def stage(rig, folder, originals, deadline):
 
     stage_test(folder, cfg, deadline, catalog, identities)
     return products(folder, cfg, deadline)
+
+
+def stage_current(rig, name, deadline):
+    """Prepare a fresh pair from the last live-verified binaries. No device writes."""
+    require(
+        re.fullmatch(r"V4-XR2-[a-zA-Z0-9-]{1,64}", name), "invalid service directory"
+    )
+    with locked(rig.runtime / "tmp/v4-campaign.lock"):
+        rig.idle()
+        rig.free()
+        old, receipt = last_verified(rig)
+        stamp = read(old / "signed.json", receipt["signed"])
+        apps = {app: old / app for app in APPS}
+        require(
+            stamp["revision"] == REVISION
+            and wda_library(apps[APPS[0]]) == stamp["timing_library"]
+            and all(
+                sha(regular(path / path.stem)) == stamp["executables"][key]
+                for key, path in apps.items()
+            ),
+            "last verified apps changed",
+        )
+        destination = rig.evidence / name
+        destination.mkdir(mode=0o700)
+        rig.idle()
+        return stage(rig, location(rig, name), apps, deadline)
+
+
+def main():
+    from v4_release import campaign
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--service-folder", required=True)
+    parser.add_argument("--key", required=True)
+    args = parser.parse_args()
+    rig = Rig()
+    os.umask(0o077)
+    folder = Path(__file__).resolve().parents[3]
+    require(
+        sys.flags.isolated
+        and __debug__
+        and sys.dont_write_bytecode
+        and folder.parent == rig.releases,
+        "use the signed-in GUI and a verified installed packet",
+    )
+    spec = campaign(folder, args.key)
+    run = rig.evidence / ("V4-RUN-" + spec["run"])
+    if os.path.lexists(run):
+        start = read(run / "started.json")
+        require(
+            start["run"] == spec["run"]
+            and read(run / "state.json")["status"] == "blocked"
+            and not os.path.lexists(run / "finished.json"),
+            "a started campaign must be stopped",
+        )
+        deadline = start["deadline"]
+    else:
+        deadline = (
+            datetime.now(timezone.utc) + timedelta(hours=spec["hours"])
+        ).isoformat()
+    require(when(utc()) < when(deadline), "expired service window")
+    expires = stage_current(rig, args.service_folder, deadline)
+    print("Staged all three profiles. Earliest expiry", min(expires.values()))
+
+
+if __name__ == "__main__":
+    main()

@@ -334,3 +334,52 @@ def test_live_checks_without_recording_or_gestures(case):
         assert events[-1] == "/session/owned" and app == check.GAME
         if case in ("timing", "revision"):
             assert events == ["/session", "/session/owned"]
+
+
+@pytest.mark.parametrize(
+    "change", ["ready", "hold", "busy", "source", "duplicate", "path", "revision"]
+)
+def test_gui_stages_only_the_last_unchanged_pair(rig, monkeypatch, change):
+    import v4_renew as renew
+
+    src = rig.evidence / "V4-XR2-current"
+    src.mkdir(mode=0o700)
+    hashes = {}
+    for name in vs.APPS:
+        app = src / name
+        app.mkdir()
+        hashes[name] = rt.write(app / app.stem, b"original")
+    stamp = dict(
+        revision=vs.REVISION if change != "revision" else "other",
+        timing_library="library",
+        executables=hashes,
+    )
+    pin = rt.write(src / "signed.json", stamp)
+    monkeypatch.setattr(renew, "last_verified", lambda _: (src, dict(signed=pin)))
+    monkeypatch.setattr(renew, "wda_library", lambda _: "library")
+    monkeypatch.setattr(rig, "free", lambda: 70 * 2**30)
+    calls = []
+    monkeypatch.setattr(renew, "stage", lambda *args: calls.append(args))
+    deadline = date(7).isoformat()
+    name = "V4-XR2-fresh"
+    if change == "hold":
+        rig.stop.touch()
+    if change == "busy":
+        rig.marker.touch()
+    if change == "source":
+        app = src / vs.APPS[0]
+        rt.replace(app / app.stem, b"unverified")
+    if change == "duplicate":
+        name = src.name
+    if change == "path":
+        name = "V4-XR2-../other"
+    if change == "ready":
+        renew.stage_current(rig, name, deadline)
+        assert calls == [
+            (rig, rig.evidence / name, {app: src / app for app in vs.APPS}, deadline)
+        ]
+        assert (rig.evidence / name).stat().st_mode & 0o077 == 0
+    else:
+        with pytest.raises((rt.Blocked, FileExistsError)):
+            renew.stage_current(rig, name, deadline)
+        assert not calls
