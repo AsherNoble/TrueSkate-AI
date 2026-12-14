@@ -50,7 +50,7 @@ def verify(p,key):
     raw=p.read_bytes()
     check(hashlib.sha256(raw).hexdigest()==key)
     return raw
-name,action,key,sha,watch=sys.argv[1:]
+name,action,key,sha,watch,*service=sys.argv[1:]
 root=base/name
 check(root.parent==base and base.resolve(strict=True)==base and base.is_dir())
 if action=="install":
@@ -90,10 +90,21 @@ args=[sys.executable,"-IBu",str(runner),"--package",str(root),"--key",key,
 env=dict(HOME=str(Path.home()),PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
          LC_ALL="C",TRUESKATE_PARK_PROFILE="round4",OMP_NUM_THREADS="2",OPENBLAS_NUM_THREADS="1",
          VECLIB_MAXIMUM_THREADS="2",PYTHONDONTWRITEBYTECODE="1")
+if action in ("install-services","verify-services"):
+    check(len(service)==1)
+    sys.exit(subprocess.run(args+["--service-folder",service[0],action],cwd=root,env=env).returncode)
+check(not service)
 if action in ("check","status"):
     sys.exit(subprocess.run(args+[action],cwd=root,env=env).returncode)
-if action=="run":
-    subprocess.run(args+["check"],cwd=root,env=env,check=True)
+pending=False
+if action=="resume" and spec.get("previous_setup"):
+    started=Path.home()/"trueskate-evidence"/("V4-RUN-"+spec["run"])/"started.json"
+    pending=json.loads(started.read_bytes())["key"]!=key
+if action=="run" or pending:
+    result=subprocess.run(args+["check"],cwd=root,env=env,stdout=subprocess.PIPE,check=True)
+    print(result.stdout.decode(),flush=True)
+    check(json.loads(result.stdout.splitlines()[-1])["ready"] is True)
+    check(action=="resume" or not spec.get("previous_setup"))
 check(action in ("run","resume"))
 log=root/("runner-"+str(time.time_ns())+".log")
 with log.open("xb") as out:
@@ -112,13 +123,32 @@ def main():
         "--ssh-host",
         help="Use an explicit SSH host on the tailnet if tailscale ssh is unavailable",
     )
+    parser.add_argument("--service-folder")
     parser.add_argument(
-        "action", choices=("install", "check", "run", "resume", "status")
+        "action",
+        choices=(
+            "install",
+            "check",
+            "run",
+            "resume",
+            "status",
+            "verify-services",
+            "install-services",
+        ),
     )
     args = parser.parse_args()
     require(
         re.fullmatch(r"v4-watch-[a-z0-9-]+", args.watch_directory),
         "unexpected watch directory",
+    )
+    service = args.action in ("verify-services", "install-services")
+    require(
+        service == (args.service_folder is not None)
+        and (
+            not service
+            or re.fullmatch(r"V4-XR2-[a-zA-Z0-9-]{1,64}", args.service_folder)
+        ),
+        "expected a private XR2 service folder",
     )
     spec = campaign(args.packet, args.key)
     name = "v4-campaign-" + spec["commit"][:10] + "-" + spec["run"][:10]
@@ -137,6 +167,7 @@ def main():
             args.key,
             hashlib.sha256(payload).hexdigest(),
             args.watch_directory,
+            *([args.service_folder] if service else []),
         ]
     )
     transport = ["tailscale", "ssh", "training-server@training-server"]
@@ -150,7 +181,9 @@ def main():
             "ConnectTimeout=8",
             "training-server@" + args.ssh_host,
         ]
-    result = subprocess.run([*transport, remote], input=payload, timeout=210)
+    result = subprocess.run(
+        [*transport, remote], input=payload, timeout=900 if service else 210
+    )
     raise SystemExit(result.returncode)
 
 

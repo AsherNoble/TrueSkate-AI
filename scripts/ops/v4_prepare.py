@@ -210,7 +210,19 @@ def stage_stock(pool, target, dest, reserved, count):
     return dict(available), pins
 
 
-def build(pool, first, limits, out, mode, hours, evidence, *, now=None):
+def build(
+    pool,
+    first,
+    limits,
+    out,
+    mode,
+    hours,
+    evidence,
+    *,
+    now=None,
+    previous_setup=None,
+    previous_key=None,
+):
     os.umask(0o077)
     now = now or datetime.now(timezone.utc)
     require(
@@ -238,6 +250,11 @@ def build(pool, first, limits, out, mode, hours, evidence, *, now=None):
         set(teachers.values()) == {"v2", "v3"} and len(teachers) == 2,
         "wrong teacher inputs",
     )
+    require(
+        (previous_setup is None) == (previous_key is None),
+        "supply both prior packet and identity",
+    )
+    old = campaign(previous_setup, previous_key) if previous_setup else None
     cycles = []
     for i, limit in enumerate(limits):
         name = TRANCHES[position(first) + i]
@@ -246,7 +263,9 @@ def build(pool, first, limits, out, mode, hours, evidence, *, now=None):
             and not (pool / (name + "-result.json")).exists(),
             "already allocated or started",
         )
-        cycles.append(dict(tranche=name + now.strftime("-%Y%m%d"), limit=limit))
+        slug = old["cycles"][i]["tranche"] if old else name + now.strftime("-%Y%m%d")
+        require(dated_name(slug) == name, "different cycle in setup retry")
+        cycles.append(dict(tranche=slug, limit=limit))
     target = evidence / ("M1-RECURSIVE-" + cycles[0]["tranche"].upper())
     out.mkdir(mode=0o700, exist_ok=False)
     inputs_dir = out / "inputs"
@@ -288,6 +307,15 @@ def build(pool, first, limits, out, mode, hours, evidence, *, now=None):
         reserved_before=len(reserved),
         preview=preview,
     )
+    if old:
+        from v4_preflight import compatible
+
+        spec["run"] = old["run"]
+        spec["previous_setup"] = dict(
+            key=previous_key,
+            package="v4-campaign-" + old["commit"][:10] + "-" + old["run"][:10],
+        )
+        compatible(old, spec)
     key = write(out / "campaign.json", spec)
     campaign(out, key)
     return dict(
@@ -310,6 +338,8 @@ if __name__ == "__main__":
     parser.add_argument("--limits", required=True, nargs="+", type=int)
     parser.add_argument("--hours", required=True, type=int)
     parser.add_argument("--mode", required=True, choices=("reclaim", "retain"))
+    parser.add_argument("--previous-setup", type=Path)
+    parser.add_argument("--previous-key")
     args = parser.parse_args()
     print(
         json.dumps(
@@ -321,6 +351,8 @@ if __name__ == "__main__":
                 args.mode,
                 args.hours,
                 args.rig_evidence,
+                previous_setup=args.previous_setup,
+                previous_key=args.previous_key,
             )
         )
     )

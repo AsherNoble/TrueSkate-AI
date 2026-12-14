@@ -223,6 +223,12 @@ class Cycle:
             not os.path.lexists(self.directory / "dispatch.json"),
             "never re-dispatch a started cycle",
         )
+        from v4_services import ready
+
+        require(
+            ready(self.rig, read(self.directory.parent / "started.json")["deadline"]),
+            "WebDriverAgent and helper checks required through the campaign deadline",
+        )
         manifest, files, pins, reserved = self.preflight(prior)
         self.own(self.root)
         for folder in (
@@ -436,6 +442,12 @@ class Cycle:
                 )
                 check_closed(h)
             done = self.release_collector(book["token"])
+        if status["stage"] == "heal" and not local.get("handoff"):
+            from v4_preflight import WDA
+
+            scene = self.root / "heals/before-batch/heal.json"
+            if scene.is_file() and read(scene).get("error") == WDA:
+                raise RuntimeError("WebDriverAgent failed before XR2 scene selection")
         require(
             local.get("handoff") and not local.get("error"),
             "collector stopped without closure at " + status["stage"],

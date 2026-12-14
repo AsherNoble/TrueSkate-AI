@@ -528,6 +528,17 @@ class Runner:
             not os.path.lexists(self.folder / "finished.json"),
             "finished campaign cannot restart",
         )
+        if self.spec.get("previous_setup"):
+            require(resume, "a preserved setup uses explicit resume")
+            if read(self.folder / "started.json")["key"] != self.key:
+                from v4_preflight import reconcile_setup
+                from v4_services import ready
+
+                require(
+                    ready(self.rig, read(self.folder / "started.json")["deadline"]),
+                    "renew and verify XR2 services before resuming",
+                )
+                reconcile_setup(self, apply=True)
         if resume:
             start = read(self.folder / "started.json")
             require(
@@ -606,6 +617,34 @@ class Runner:
             raise
 
     def check(self):
+        from v4_services import ready
+
+        if self.spec.get("previous_setup"):
+            from v4_preflight import reconcile_setup
+
+            for i in range(1, len(self.spec["cycles"])):
+                self.make_cycle(i).free_paths(fresh=True)
+            proof = reconcile_setup(self, apply=False)
+            state = self.watch.call()
+            require(
+                state["run"] == self.spec["run"]
+                and state["closed"] is False
+                and state.get("incident"),
+                "prior incident is missing or already closed",
+            )
+            delay = self.watch.phone.budget(
+                when(proof["deadline"]).timestamp() - time.time()
+            )
+            return dict(
+                ready=ready(self.rig, proof["deadline"]),
+                setup_only=True,
+                prior_released=proof["released_at"],
+                deadline=proof["deadline"],
+                first=proof["cycle_start"],
+                physical_attempts=0,
+                files=len(proof["files"]),
+                alert_delay_seconds=delay,
+            )
         for i in range(len(self.spec["cycles"])):
             cycle = self.make_cycle(i)
             cycle.free_paths(fresh=True)
@@ -617,8 +656,11 @@ class Runner:
         require(
             len(reserved) == self.spec["reserved_before"], "reservation history changed"
         )
+        horizon = (
+            datetime.now(timezone.utc) + timedelta(hours=self.spec["hours"])
+        ).isoformat()
         return dict(
-            ready=True,
+            ready=ready(self.rig, horizon),
             alert_delay_seconds=alert_delay,
             commit=self.spec["commit"],
             cycles=self.spec["cycles"],
@@ -635,7 +677,18 @@ def main():
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--key", required=True)
     parser.add_argument("--watch", type=Path, required=True)
-    parser.add_argument("action", choices=("check", "run", "resume", "status"))
+    parser.add_argument("--service-folder")
+    parser.add_argument(
+        "action",
+        choices=(
+            "check",
+            "run",
+            "resume",
+            "status",
+            "install-services",
+            "verify-services",
+        ),
+    )
     args = parser.parse_args()
     rig = Rig()
     os.umask(0o077)
@@ -652,6 +705,41 @@ def main():
     folder = rig.evidence / ("V4-RUN-" + spec["run"])
     watch = Watch(args.watch, folder, spec["run"]).protect()
     runner = Runner(rig, args.package, args.key, spec, watch)
+    if args.action in ("install-services", "verify-services"):
+        from v4_service_check import service
+
+        require(args.service_folder, "missing XR2 builds")
+        start = folder / "started.json"
+        if start.is_file():
+            initial = read(start)
+            require(
+                initial["run"] == spec["run"]
+                and not (folder / "finished.json").exists()
+                and read(folder / "state.json")["status"] == "blocked",
+                "require a stopped campaign",
+            )
+            if spec.get("previous_setup") and initial["key"] != args.key:
+                from v4_preflight import reconcile_setup
+
+                reconcile_setup(runner, apply=False)
+            deadline = initial["deadline"]
+        else:
+            deadline = (
+                datetime.now(timezone.utc) + timedelta(hours=spec["hours"])
+            ).isoformat()
+        require(when(utc()) < when(deadline), "expired service window")
+        holds = tuple(
+            p for i in range(len(spec["cycles"])) for p in runner.make_cycle(i).holds
+        )
+        result = service(
+            rig,
+            args.service_folder,
+            deadline,
+            holds,
+            replace_apps=args.action == "install-services",
+        )
+        print(json.dumps(result), flush=True)
+        return
     if args.action == "status":
         print(json.dumps(read(folder / "state.json")), flush=True)
         return

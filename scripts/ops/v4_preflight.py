@@ -1,0 +1,321 @@
+"""Prove and preserve a failed WDA connection before one setup-only retry.
+
+The retry keeps the same run, first start, deadline, reviewed plans and ceilings.
+It is unavailable after a scene action, recorder start or firmware transaction.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+
+from v4_cycle import Cycle, quiet
+from v4_eta import when
+from v4_release import campaign
+from v4_runtime import (
+    locked,
+    read,
+    regular,
+    released,
+    replace,
+    require,
+    sha,
+    sync_dir,
+    utc,
+    write,
+)
+
+WDA = "RuntimeError('bounded XR2 WDA launch failed, see wda.log')"
+
+
+def compatible(old, new):
+    change = {
+        "commit",
+        "files",
+        "prepared",
+        "launch_before",
+        "archive_sha256",
+        "previous_setup",
+    }
+
+    def scope(spec):
+        return {k: v for k, v in spec.items() if k not in change}
+
+    require(
+        not old.get("previous_setup")
+        and scope(old) == scope(new)
+        and old["commit"] != new["commit"],
+        "one setup retry only, with unchanged scope",
+    )
+
+
+def tree(folder):
+    require(
+        folder.resolve(strict=True) == folder and folder.is_dir(), "unsafe setup root"
+    )
+    return {
+        p.relative_to(folder).as_posix(): sha(regular(p))
+        for p in sorted(folder.rglob("*"))
+        if p.is_symlink() or not p.is_dir()
+    }
+
+
+def names(path):
+    return {p.name for p in path.iterdir()}
+
+
+def never_started(root, cycle, owner, token):
+    """Reject unknown contents, even when a ledger claims the device is idle."""
+    desk = root / "controller"
+    cap = root / "captures"
+    scene = root / "heals/before-batch"
+    batch = root / "batch-01"
+    require(
+        names(root)
+        == {
+            "batch-01",
+            "captures",
+            "controller",
+            "decode-threads",
+            "heals",
+            "jitter-candidate",
+            "logs",
+            "manifest.json",
+            "plans",
+            "release",
+            "release.tar.gz",
+            "v4-owner.json",
+        }
+        and names(desk)
+        == {
+            "booking.json",
+            "events.jsonl",
+            "gui-started.json",
+            "owner",
+            "park-inputs.json",
+            "previous-result.json",
+            "released-marker",
+            "result.json",
+            "rig-lease.json",
+            "status.json",
+            "storage-handback.json",
+            "supervision.json",
+            "teachers.json",
+        }
+        and names(cap)
+        == {".round-binding-memo", "PAUSE", "campaign.json", "campaign.lock"}
+        and names(batch) == {"bind.log", "heal.log"}
+        and names(root / "heals") == {"before-batch"}
+        and names(scene) == {"connection", "heal.json"}
+        and names(scene / "connection") == {"tunnel.log", "wda.log"}
+        and names(root / "logs") == {"controller.stdout", "controller.stderr"}
+        and names(cycle)
+        == {"dispatch.json", "estimate.json", "gui-exit.json", "gui.log", "start.json"},
+        "unexpected files, preserve this attempt for review",
+    )
+    require(
+        regular(cap / "PAUSE").stat().st_size == 0
+        and all(
+            re.fullmatch(r"[0-9a-f]{64}\.json", p.name) and regular(p)
+            for p in (cap / ".round-binding-memo").iterdir()
+        ),
+        "changed staging pause or cached binding",
+    )
+    event = read(cycle / "dispatch.json")
+    booking = read(desk / "booking.json", event["booking"])
+    result = read(desk / "result.json")
+    state = read(cap / "campaign.json")
+    manifest = read(root / "manifest.json", booking["manifest_sha256"])
+    expected = manifest["recordings"][0]
+    failure = read(scene / "heal.json")
+    require(
+        event["token"]
+        == booking["token"]
+        == token
+        == result["token"]
+        == read(desk / "gui-started.json")["token"]
+        and token == read(desk / "rig-lease.json")["v4_token"]
+        and booking["owner"] == owner
+        and result["collector_release_commit"] == booking["release_commit"]
+        and result["safe_to_release"] is True
+        and result["handoff"] is None
+        and result["error"] == "RuntimeError('scene selection failed')"
+        and not result.get("pack_error")
+        and not result.get("operator_hold")
+        and result["status"] == read(desk / "status.json")
+        and result["status"]["stage"] == "heal"
+        and result["status"]["status"] == "blocked"
+        and not result["status"].get("operator_hold")
+        and result["status"]["restoration"] is None
+        and read(cycle / "gui-exit.json")["returncode"] == 0,
+        "not a stopped connection-only setup",
+    )
+    require(
+        set(state)
+        == {
+            "capture_failures",
+            "manifest_sha256",
+            "recordings",
+            "retry_clean_faults",
+            "round_epoch",
+        }
+        and state["manifest_sha256"] == booking["manifest_sha256"]
+        and state["retry_clean_faults"] == 3
+        and state["recordings"] == {}
+        and state["capture_failures"] == {}
+        and failure
+        == dict(
+            rid=expected["id"],
+            park=expected["park"],
+            skateboard=expected["skateboard"],
+            steps=[],
+            status="failed",
+            error=WDA,
+        )
+        and b"Request to launch" in regular(scene / "connection/wda.log").read_bytes()
+        and regular(batch / "heal.log").read_text().strip() == "failed " + WDA,
+        "unconfirmed WDA refusal or evidence of a physical action",
+    )
+    return booking
+
+
+def move_once(src, dst):
+    require(
+        os.path.lexists(src) != os.path.lexists(dst), "ambiguous preflight location"
+    )
+    if not os.path.lexists(dst):
+        src.rename(dst)
+        sync_dir(src.parent)
+        sync_dir(dst.parent)
+
+
+def reconcile_setup(runner, *, apply):
+    spec = runner.spec
+    link = spec["previous_setup"]
+    folder = runner.folder
+    prior = runner.rig.releases / link["package"]
+    require(
+        prior.parent == runner.rig.releases and prior.name != runner.package.name,
+        "unexpected prior packet path",
+    )
+    old = campaign(prior, link["key"])
+    compatible(old, spec)
+    require(
+        prior.name == "v4-campaign-" + old["commit"][:10] + "-" + old["run"][:10],
+        "prior packet path mismatch",
+    )
+    c = Cycle(runner.rig, prior, old, 0, runner.cycle.directory)
+    runner.rig.idle(c.holds + runner.cycle.holds)
+    audit = folder / "setup-without-recording"
+    start = read(folder / "started.json")
+    require(
+        start["key"] == link["key"]
+        and start["run"] == spec["run"]
+        and start["commit"] == old["commit"]
+        and when(utc()) < when(start["deadline"])
+        and (when(start["deadline"]) - when(start["started"])).total_seconds()
+        == spec["hours"] * 3600
+        and not os.path.lexists(c.proof)
+        and not os.path.lexists(c.control)
+        and not os.path.lexists(folder / "finished.json"),
+        "setup release expired or already advanced",
+    )
+    state = read(folder / "state.json")
+    require(
+        state["run"] == spec["run"]
+        and state["completed"] == 0
+        and state["status"] == "blocked"
+        and state["tranche"] == c.slug
+        and state["incident"] in ("scene", "wda"),
+        "wrong incident",
+    )
+    root = audit / "collector" if os.path.lexists(audit / "collector") else c.root
+    seq = audit / "cycle" if os.path.lexists(audit / "cycle") else c.directory
+    require(
+        root.resolve(strict=True) == root and seq.resolve(strict=True) == seq,
+        "prior capture path is not canonical",
+    )
+    quiet(c.root)
+    desk = root / "controller"
+    event = read(seq / "dispatch.json")
+    token = event["token"]
+    opened = read(seq / "start.json")
+    require(
+        opened["key"] == link["key"]
+        and opened["tranche"] == c.slug
+        and read(root / "v4-owner.json") == c.identity
+        and sha(regular(root / "release.tar.gz")) == old["archive_sha256"],
+        "unverified setup source",
+    )
+    require(
+        when(start["started"])
+        <= when(opened["utc"])
+        <= when(event["utc"])
+        <= when(state["utc"]),
+        "prior cycle clock mismatch",
+    )
+    with locked(root / "captures/campaign.lock", existing=True):
+        booking = never_started(root, seq, c.owner, token)
+        actual, _, pins, _ = runner.cycle.candidate(runner.records)
+        require(
+            actual == old["preview"] == read(root / "manifest.json")
+            and pins == booking["plans"]
+            and names(root / "plans") == {rid + ".json" for rid in pins}
+            and all(
+                sha(regular(root / "plans" / (rid + ".json"))) == pin
+                for rid, pin in pins.items()
+            )
+            and booking["release_commit"] == old["commit"],
+            "changed setup plan",
+        )
+        done = released(runner.rig, desk, c.owner, token)
+        proof = dict(
+            key=link["key"],
+            replacement=runner.key,
+            cycle_start=opened["utc"],
+            deadline=start["deadline"],
+            released_at=done,
+            manifest=booking["manifest_sha256"],
+            files=tree(root),
+            control=tree(seq),
+        )
+        if os.path.lexists(audit / "intent.json"):
+            require(
+                read(audit / "intent.json") == proof,
+                "setup evidence changed during preservation",
+            )
+        if not apply:
+            return proof
+        require(
+            when(spec["prepared"]) <= when(utc()) < when(spec["launch_before"]),
+            "replacement launch window expired",
+        )
+        audit.mkdir(mode=0o700, exist_ok=True)
+        require(audit.resolve(strict=True) == audit, "aliased setup evidence")
+        write(audit / "started.json", start)
+        write(audit / "blocked.json", state)
+        intent = write(audit / "intent.json", proof)
+        runner.rig.idle(c.holds + runner.cycle.holds)
+        move_once(c.root, audit / "collector")
+        if (audit / "cycle").exists() and c.directory.exists():
+            require(
+                names(c.directory) <= {"start.json", "estimate.json"}
+                and (audit / "preserved.json").is_file(),
+                "unexpected files while restoring a setup reservation",
+            )
+        else:
+            move_once(c.directory, audit / "cycle")
+        require(
+            tree(audit / "collector") == proof["files"]
+            and tree(audit / "cycle") == proof["control"],
+            "preserved setup failed readback",
+        )
+        write(audit / "preserved.json", dict(intent=intent, physical_attempts=0))
+        c.directory.mkdir(mode=0o700, exist_ok=True)
+        write(c.directory / "start.json", dict(opened, key=runner.key))
+        write(c.directory / "estimate.json", read(audit / "cycle/estimate.json"))
+        replace(
+            folder / "started.json",
+            dict(start, commit=spec["commit"], key=runner.key, previous=link["key"]),
+        )
+        return proof
