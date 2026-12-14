@@ -280,6 +280,59 @@ def test_preview_reclaim_and_restart(verified):
     assert not stage.rig.marker.exists()
 
 
+def test_retain_after_preview_and_restart(verified):
+    stage, store, finish = verified
+    saved = dict(store.files)
+    assert finish("preview")["originals"]["files"] == 2
+    gate = finish("retain")
+    assert gate["mode"] == "retain" and gate["originals"] is None
+    assert gate == finish("retain") and store.files == saved
+    assert (stage.capture / "take/native.mp4").exists()
+    assert (stage.capture / "take/admitted-bundle/take/frames.npy").exists()
+    assert not stage.rig.marker.exists()
+
+
+@pytest.mark.parametrize("fault", ["ledger", "absent", "changed"])
+def test_retain_requires_intact_originals_and_no_evictions(verified, fault):
+    stage, _store, finish = verified
+    native = stage.capture / "take/native.mp4"
+    if fault == "ledger":
+        (stage.work / "evictions.jsonl").touch()
+    elif fault == "absent":
+        native.unlink()
+    else:
+        native.write_bytes(bytes(native.stat().st_size))
+    with pytest.raises(rt.Blocked, match="retain"):
+        finish("retain")
+    assert not (stage.proof / "storage-handback.json").exists()
+    assert not stage.rig.marker.exists()
+
+
+@pytest.mark.parametrize("suffix", [".intent", ".done"])
+def test_retain_cannot_seal_interrupted_reclamation(verified, monkeypatch, suffix):
+    import v4_reclaim as reclaim
+
+    stage, _store, finish = verified
+    write = reclaim.write
+
+    def interrupt(path, *args, **kwargs):
+        digest = write(path, *args, **kwargs)
+        if path.suffix == suffix:
+            raise InterruptedError("interrupted after durable receipt")
+        return digest
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reclaim, "write", interrupt)
+        with pytest.raises(InterruptedError):
+            finish()
+    with pytest.raises(rt.Blocked, match="cannot retain"):
+        finish("retain")
+    assert not (stage.proof / "storage-handback.json").exists()
+    gate = finish()
+    assert gate["originals"]["removed_this_attempt"] == (2 if suffix == ".intent" else 0)
+    assert gate == finish() and not stage.rig.marker.exists()
+
+
 @pytest.mark.parametrize(
     "reason", ["independent", "changed", "absent", "busy", "linked"]
 )
@@ -326,6 +379,8 @@ def test_reconcile_crash_between_unlink_and_queue_receipt(verified, monkeypatch,
         patch.setattr(Path, "unlink", unlink)
         with pytest.raises(InterruptedError):
             finish()
+    with pytest.raises(rt.Blocked, match="cannot retain"):
+        finish("retain")
     assert not (stage.proof / "storage-handback.json").exists()
     gate = finish()
     assert gate["originals"]["removed_this_attempt"] == 2 - after

@@ -120,6 +120,24 @@ def remaining(root, rows):
     return paths
 
 
+def check_no_reclamation(stage):
+    # A preview may create the empty directory. Once any intent is durable,
+    # only a resumed reclaim can account for the originals and seal the gate.
+    folder = stage.proof / "originals"
+    require(
+        not os.path.lexists(stage.work / "evictions.jsonl")
+        and (
+            not os.path.lexists(folder)
+            or (
+                folder.resolve(strict=True) == folder
+                and folder.is_dir()
+                and not any(folder.iterdir())
+            )
+        ),
+        "cannot retain after reclamation started",
+    )
+
+
 def check_pair(report, cloud, rid, current, apply):
     require(
         report["apply"] is apply
@@ -281,6 +299,8 @@ def finish(stage, key, mode, *, independent=None):
             ),
             "handback conflicts",
         )
+        if mode == "retain":
+            check_no_reclamation(stage)
         return gate
 
     def verify(store):
@@ -305,6 +325,18 @@ def finish(stage, key, mode, *, independent=None):
             if mode in ("reclaim", "preview"):
                 durable_auth(stage.rig.home)
                 cleanup = reclaim(stage, store, cloud, apply=mode == "reclaim")
+            else:
+                check_no_reclamation(stage)
+                root = stage.rig.evidence
+                for pair in pixels(stage, cloud).values():
+                    stage.guard()
+                    current = remaining(root, pair)
+                    require(
+                        current.keys() == pair.keys()
+                        and all(archive.match_file(root, row) for row in pair.values())
+                        and remaining(root, pair) == current,
+                        "missing or changed retained originals",
+                    )
             return {
                 "mode": mode,
                 "tranche": stage.slug,
