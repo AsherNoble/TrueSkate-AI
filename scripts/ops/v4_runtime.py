@@ -287,7 +287,7 @@ class Lease:
         self.rig.holds(self.holds)
         require(time.monotonic() < self.end, "booking timed out")
 
-    def release(self, note):
+    def release(self, note, *, completed_only=False):
         self._identity()
         previous = sha(self.rig.board)
         state = read(self.rig.board, previous)
@@ -302,6 +302,7 @@ class Lease:
         )
         row = rows[0]
         if encode(row) == encode(self.row):
+            require(not completed_only, "storage worker has not completed its booking")
             row.update(status="done", done_at=utc(), done_note=note)
             self._identity()
             write(self.rig.board, state, previous=previous)

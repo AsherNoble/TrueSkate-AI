@@ -28,8 +28,10 @@ import drive_tranche_verify as verifier
 from drive_retention_evict import verified_restore
 from trueskate_ai.data import drive_archive as archive
 from trueskate_ai.data import idm_archive as idm
+from v4_eta import when
 from v4_handback import check_settled, closed_result
 from v4_names import dated_name
+from v4_release import check_files
 from v4_runtime import (
     REVIEWED_BOARD,
     Blocked,
@@ -46,6 +48,9 @@ from v4_runtime import (
     utc,
     write,
 )
+from v4_timing import events
+
+EXIT_NOTE = "Storage worker exited, see "
 
 
 def source(rig, slug, result, pins):
@@ -244,6 +249,174 @@ def transient_upload(message):
     )
 
 
+def _attempt(cycle, phase, intent):
+    """Bind one interrupted attempt to its own worker, even on a later replay."""
+    item = read(intent)
+    n = item["attempt"]
+    require(
+        phase in ("copy", "verify")
+        and type(n) is int
+        and n > 0
+        and isinstance(item["key"], str)
+        and intent == cycle.directory / f"{phase}-{n}.json"
+        and not os.path.lexists(intent.with_suffix(".exit")),
+        "unexpected Drive intent",
+    )
+    plan = read(cycle.control / "storage-plan.json", item["key"])
+    start = when(item["started"])
+    following = cycle.directory / f"{phase}-{n + 1}.json"
+    end = when(read(following)["started"]) if os.path.lexists(following) else None
+    require(end is None or end > start, "overlapping Drive attempts")
+
+    def current(value):
+        stamp = when(value)
+        return stamp >= start and (end is None or stamp < end)
+
+    # Append precedes status replacement. A failure in the log is binding
+    # even if power was lost before the status snapshot caught up.
+    log = cycle.proof / "storage-events.jsonl"
+    rows = [r for r in events(log) if current(r["utc"])] if os.path.lexists(log) else []
+    status = cycle.proof / "storage-status.json"
+    if os.path.lexists(status):
+        last = read(status)
+        require(not current(last["utc"]) or last in rows, "unlogged Drive status")
+    if not rows:
+        require(
+            not any(
+                current(read(path)["earliest"])
+                for path in cycle.proof.glob(phase + "-*/rig-lease.json")
+            ),
+            "missing Drive worker log",
+        )
+        return plan, None, None  # controller may have stopped before launch
+    first = rows[0]
+    name = first["lease"]
+    require(
+        first["phase"] == "started"
+        and first["action"] == phase
+        and re.fullmatch(phase + r"-[a-z0-9_]+", name)
+        and all(
+            r.get("action", phase) == phase and r.get("lease", name) == name
+            for r in rows
+        )
+        and all(r["phase"] != "started" for r in rows[1:])
+        and all(r["phase"] not in ("failed", "released") for r in rows[:-1]),
+        "ambiguous Drive worker",
+    )
+    lease = Lease(cycle.rig, cycle.proof / name, cycle.holds)
+    lease.row = read(lease.record)
+    token = lease.row["v4_token"]
+    bookings = [
+        row for row in read(cycle.rig.board)["requests"] if row.get("v4_token") == token
+    ]
+    require(
+        lease.row["who"] == "codex drive-" + cycle.slug
+        and lease.row["need"] == "Closed V4 " + phase
+        and token == lease.row["earliest"]
+        and start <= when(token) <= when(first["utc"])
+        and len(bookings) == 1
+        and bookings[0]["status"] == "done"
+        and bookings[0]["done_note"] == EXIT_NOTE + name
+        and all(
+            when(token) <= when(row["utc"]) <= when(bookings[0]["done_at"])
+            for row in rows
+            if row["phase"] != "released"
+        ),
+        "wrong Drive booking",
+    )
+    return plan, lease, rows[-1]
+
+
+def check_interrupted(cycle, phase, intent):
+    """A missing controller exit never overrides a worker's durable failure."""
+    try:
+        with locked(cycle.control / ".storage.lock"):
+            cycle.rig.idle(cycle.holds)
+            _, lease, last = _attempt(cycle, phase, intent)
+            if lease:
+                released(
+                    cycle.rig, lease.directory, lease.row["who"], lease.row["v4_token"]
+                )
+                if last["phase"] == "failed":
+                    require(
+                        last["retryable"] is True
+                        and last["action"] == phase
+                        and last["lease"] == lease.directory.name,
+                        "unresolved Drive failure",
+                    )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise Blocked("unproven interrupted Drive attempt") from error
+
+
+def reconcile_release(cycle):
+    """Complete only a joined Drive worker's pending rename. Never infer success."""
+    marker = cycle.rig.marker
+    try:
+        if not os.path.lexists(marker) or regular(marker).read_bytes() != (
+            "codex drive-" + cycle.slug + "\n"
+        ).encode():
+            return False
+        with ExitStack() as stack:
+            for path in (
+                cycle.control / ".storage.lock",
+                cycle.proof / "queue/.lock",
+                cycle.capture / "campaign.lock",
+                cycle.capture / "offline-label-worker.lock",
+                cycle.capture / "attachment-transition.lock",
+            ):
+                stack.enter_context(locked(path, existing=True))
+            copied = os.path.lexists(cycle.proof / "storage-result.json")
+            phase = "verify" if copied else "copy"
+            intents = sorted(cycle.directory.glob(phase + "-*.json"))
+            require(
+                intents
+                and intents[-1].name == f"{phase}-{len(intents)}.json"
+                and not os.path.lexists(cycle.directory / "verified.json")
+                and not os.path.lexists(cycle.proof / "storage-handback.json")
+                and all(
+                    read(p / "v4-owner.json") == cycle.identity
+                    for p in (cycle.root, cycle.proof, cycle.control)
+                ),
+                "unbound Drive release",
+            )
+            plan, lease, last = _attempt(cycle, phase, intents[-1])
+            require(
+                lease
+                and last["phase"] != "released"
+                and isinstance(plan["result_sha256"], str)
+                and isinstance(plan["supervisor"]["started_sha256"], str),
+                "missing Drive worker or plan pins",
+            )
+            result = read(
+                cycle.control / "collector-result.json", plan["result_sha256"]
+            )
+            started = read(
+                cycle.directory.parent / "started.json",
+                plan["supervisor"]["started_sha256"],
+            )
+            h = closed_result(result)
+            require(
+                result == read(cycle.directory / "collector-result.json")
+                and plan["tranche"] == cycle.slug
+                and plan["recording_ids"] == h["recording_ids"]
+                and plan["sample"] == h["recording_ids"][0]
+                and h["capture"] == str(cycle.capture)
+                and plan["supervisor"]["run"] == started["run"] == cycle.spec["run"]
+                and started["key"] == cycle.identity["campaign"],
+                "unbound Drive plan",
+            )
+            check_files(
+                cycle.verifier,
+                {**cycle.spec["files"], "STORAGE-RELEASE.json": plan["release_sha256"]},
+            )
+            check_closed(h)
+            lease.signature = regular(lease.owner_file).stat()
+            lease.release(EXIT_NOTE + lease.directory.name, completed_only=True)
+            return True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise Blocked("unproven Drive release") from error
+
+
 class Storage:
     def __init__(self, rig, control, plan_sha256):
         self.rig = rig
@@ -378,7 +551,7 @@ class Storage:
             raise
         finally:
             # The queue has joined its workers, verifier and remote commands at this point.
-            done = lease.release("Storage worker exited, see " + location.name)
+            done = lease.release(EXIT_NOTE + location.name)
         self.idle()
         self.event(
             "released", action=action.__name__, elapsed=time.monotonic() - started

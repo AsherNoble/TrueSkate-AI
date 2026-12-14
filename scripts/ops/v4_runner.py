@@ -598,9 +598,10 @@ class Runner:
                     continue
                 # A restarted controller may only re-enter a stopped, released
                 # archive. Reuse the same queue, indices and eviction intents.
-                self.rig.idle(c.holds)
-                with locked(c.control / ".storage.lock"):
-                    self.log("reconcile-interrupted", action=phase, attempt=num)
+                from v4_storage import check_interrupted
+
+                check_interrupted(c, phase, intent)
+                self.log("reconcile-interrupted", action=phase, attempt=num)
                 continue
             self.allowed()
             self.rig.idle(c.holds)
@@ -694,35 +695,43 @@ class Runner:
         )
         self.opened = row["utc"]
 
-    def reconcile(self):
-        # A crash just after a later GUI exit can leave its own marker present.
-        # Reconcile only that physical exit first. Older release checks require
-        # an idle board and cannot stand in for that evidence.
-        if os.path.lexists(self.rig.marker):
-            owned = []
-            for i in range(len(self.spec["cycles"])):
-                cycle = self.make_cycle(i)
-                owner = cycle.desk / "owner"
-                if owner.is_file() and regular(owner).samefile(
-                    regular(self.rig.marker)
-                ):
-                    owned.append(cycle)
-            require(len(owned) == 1, "unreconciled worker or another booking")
-            current = owned[0]
-            require(
-                (current.directory / "dispatch.json").is_file()
-                and (current.desk / "result.json").is_file()
-                and not os.path.lexists(current.directory / "verified.json"),
-                "no collector exit evidence, dispatch stays reserved",
-            )
-            from v4_guard_stop import ForegroundStop
+    def reconcile_marker(self):
+        from v4_guard_stop import ForegroundStop
+        from v4_storage import reconcile_release
 
-            try:
-                current.collector_result()
-            except ForegroundStop:
-                # The lease was safely released. Verify the full history and
-                # original guard evidence in resume_ready before any restart.
-                require(not os.path.lexists(self.rig.marker), "guard release missing")
+        marker = regular(self.rig.marker)
+        cycles = [self.make_cycle(i) for i in range(len(self.spec["cycles"]))]
+        owned = []
+        for cycle in cycles:
+            owner = cycle.desk / "owner"
+            if owner.is_file() and regular(owner).samefile(marker):
+                owned.append(cycle)
+        if not owned:
+            # A Drive worker must already have signed off on the board.
+            # Never infer an exit from a free lock or a stale heartbeat.
+            require(
+                any(reconcile_release(cycle) for cycle in cycles),
+                "unreconciled worker or another booking",
+            )
+            return
+        require(len(owned) == 1, "ambiguous collection booking")
+        current = owned[0]
+        require(
+            (current.directory / "dispatch.json").is_file()
+            and (current.desk / "result.json").is_file()
+            and not os.path.lexists(current.directory / "verified.json"),
+            "no collector exit evidence, dispatch stays reserved",
+        )
+        try:
+            current.collector_result()
+        except ForegroundStop:
+            # Check the preserved evidence again before any new capture.
+            require(not os.path.lexists(self.rig.marker), "guard release missing")
+
+    def reconcile(self):
+        # An earlier cycle's release checks require an idle board.
+        if os.path.lexists(self.rig.marker):
+            self.reconcile_marker()
         while self.index < len(self.spec["cycles"]):
             self.cycle = c = self.make_cycle(self.index)
             self.read_cycle_start()
@@ -775,6 +784,10 @@ class Runner:
                         row["returncode"] and row["retryable"] is True,
                         "unresolved Drive failure",
                     )
+                else:
+                    from v4_storage import check_interrupted
+
+                    check_interrupted(c, phase, path.with_suffix(".json"))
             else:
                 raise Blocked("Drive attempt limit reached")
 

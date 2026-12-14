@@ -212,6 +212,160 @@ def test_copy_refuses_hold_or_moved_admission(closed):
     assert not store.files and not stage.rig.marker.exists()
 
 
+@pytest.fixture
+def interrupted_drive(closed, monkeypatch):
+    import v4_reclaim as reclaim
+
+    stage, _ = closed
+    monkeypatch.setattr(reclaim, "RELEASE", storage.RELEASE)
+    run = "c" * 32
+    directory = stage.rig.evidence / ("V4-RUN-" + run) / stage.name
+    directory.mkdir(parents=True)
+    identity = {"campaign": "d" * 64, "run": run, "tranche": stage.slug}
+    for path in (stage.control, stage.proof, stage.capture.parent):
+        rt.write(path / "v4-owner.json", identity)
+    pin = rt.write(
+        directory.parent / "started.json", {"run": run, "key": identity["campaign"]}
+    )
+    rt.write(directory / "collector-result.json", stage.result)
+    plan = dict(stage.plan, supervisor={"run": run, "started_sha256": pin})
+    key = rt.replace(stage.control / "storage-plan.json", plan)
+    stage = storage.Storage(stage.rig, stage.control, key)
+    cycle = SimpleNamespace(
+        **vars(stage),
+        root=stage.capture.parent,
+        identity=identity,
+        directory=directory,
+        spec={"run": run, "files": {}},
+        verifier=storage.RELEASE,
+    )
+
+    def interrupt(phase="copy", failure=None):
+        if failure:
+
+            def copy(store):
+                with storage.queue.queue_lock(stage.work):
+                    raise rt.Blocked(failure)
+
+            monkeypatch.setattr(stage, "copy", copy)
+
+        command = stage.run_copy
+        if phase == "verify":
+            stage.run_copy()
+
+            def command():
+                return reclaim.finish(stage, key, "retain")
+
+        intent = directory / f"{phase}-1.json"
+        rt.write(intent, {"key": key, "attempt": 1, "started": rt.utc()})
+        rename = Path.rename
+
+        def crash(source, target):
+            if source == stage.rig.marker:
+                raise SystemExit("joined, before rename")
+            return rename(source, target)
+
+        with rt.locked(stage.control / ".storage.lock"), monkeypatch.context() as patch:
+            patch.setattr(Path, "rename", crash)
+            with pytest.raises(SystemExit, match="before rename"):
+                command()
+        return cycle, stage.lease, intent, command
+
+    return interrupt
+
+
+@pytest.mark.parametrize("phase", ["copy", "verify"])
+def test_resume_joined_drive_release_requires_real_success(interrupted_drive, phase):
+    cycle, lease, intent, command = interrupted_drive(phase)
+    board = rt.read(cycle.rig.board)
+    assert board["requests"][-1]["status"] == "done"
+    assert storage.reconcile_release(cycle)
+    assert rt.read(cycle.rig.board) == board
+    assert lease.owner_file.samefile(lease.released)
+    assert not storage.reconcile_release(cycle)
+    assert not (cycle.proof / "storage-handback.json").exists()
+    assert (cycle.proof / "storage-result.json").exists() == (phase == "verify")
+    storage.check_interrupted(cycle, phase, intent)
+    assert command()["rig_released"]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "running",
+        "marker",
+        "plan",
+        "unpinned",
+        "queue",
+        "storage",
+        "owner",
+        "missing-log",
+    ],
+)
+def test_no_drive_takeover_or_cross_cycle_release(interrupted_drive, fault):
+    from contextlib import nullcontext
+
+    cycle, lease, intent, _ = interrupted_drive()
+    hold = nullcontext()
+    if fault == "running":
+        board = rt.read(cycle.rig.board)
+        board["requests"][-1] = lease.row
+        rt.replace(cycle.rig.board, board)
+    elif fault == "marker":
+        cycle.rig.marker.unlink()
+        cycle.rig.marker.write_bytes(lease.owner_file.read_bytes())
+    elif fault in ("plan", "unpinned"):
+        key = "foreign" if fault == "plan" else None
+        rt.replace(intent, dict(rt.read(intent), key=key))
+    elif fault == "queue":
+        hold = rt.locked(cycle.work / ".lock", existing=True)
+    elif fault == "storage":
+        hold = rt.locked(cycle.control / ".storage.lock", existing=True)
+    elif fault == "owner":
+        rt.replace(cycle.proof / "v4-owner.json", {"run": "foreign"})
+    elif fault == "missing-log":
+        cycle.events.unlink()
+        (cycle.proof / "storage-status.json").unlink()
+    before = rt.read(cycle.rig.board)
+    with hold, pytest.raises(rt.Blocked):
+        storage.reconcile_release(cycle)
+    assert rt.read(cycle.rig.board) == before
+    assert cycle.rig.marker.exists() and not lease.released.exists()
+
+
+def test_drive_release_rechecks_completion_at_rename(interrupted_drive, monkeypatch):
+    cycle, lease, _, _ = interrupted_drive()
+    board = rt.read(cycle.rig.board)
+    board["requests"][-1] = lease.row
+    release = rt.Lease.release
+
+    def changed(self, *args, **kwargs):
+        rt.replace(cycle.rig.board, board)
+        return release(self, *args, **kwargs)
+
+    monkeypatch.setattr(rt.Lease, "release", changed)
+    with pytest.raises(rt.Blocked, match="has not completed"):
+        storage.reconcile_release(cycle)
+    assert rt.read(cycle.rig.board) == board
+    assert cycle.rig.marker.exists() and not lease.released.exists()
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_missing_exit_cannot_hide_logged_failure(interrupted_drive, retry):
+    failure = "rclone lsjson exceeded its wall-clock limit" if retry else "bad proof"
+    cycle, _, intent, _ = interrupted_drive(failure=failure)
+    # Crash after append but before replacing the storage status snapshot.
+    log = storage.events(cycle.events)
+    assert log[-1]["phase"] == "failed" and log[-1]["retryable"] is retry
+    rt.replace(cycle.proof / "storage-status.json", log[-2])
+    assert storage.reconcile_release(cycle)
+    if retry:
+        storage.check_interrupted(cycle, "copy", intent)
+    else:
+        with pytest.raises(rt.Blocked, match="unresolved Drive failure"):
+            storage.check_interrupted(cycle, "copy", intent)
+
+
 def test_independent_inventory_checks_remote_objects_and_local_binding(closed):
     from v4_inventory import inventory
 
