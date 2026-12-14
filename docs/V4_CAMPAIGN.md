@@ -1,0 +1,115 @@
+# Bounded V4 collection on XR2
+
+The operator approves the park pool, recording profile, cycle limits, time budget and storage mode. Automatic fleet collection stays off. One explicit launch runs a finite campaign on `training-server`. No laptop connection, interactive shell, training job or new fleet service is needed during execution.
+
+## Before preparing a packet
+
+- Develop and test in a laptop worktree. Commit the tested code. Keep private packets, credentials and evidence outside Git.
+- Check the rig board, root recording tunnel, existing holds, power, Wi-Fi, XR2 and Pico connection. The operator must resolve any system prompt. Keep an existing healthy WDA service running.
+- Keep the reviewed ten-park selector, qualified display cadence, eligible V2/V3 and random plans and every preceding storage release. Never reuse a reserved recording ID. Use the approved 155-second profile with a three-minute recording limit, one recording per tunnel and two decode threads. Other profiles retain their own limits.
+- Check free disk against the 50 GiB floor **plus** scratch, bundle and rejected recordings. Check the existing Drive authorization. `retain` skips reclamation. `reclaim` permits only previously approved inactive original files after proof. Both modes require archive verification.
+
+## Prepare and check on the laptop
+
+Use absolute paths. Set `MAIN` to the main checkout, `WT` to the session worktree, `POOL` to the private reviewed plan pool, `EVIDENCE` to this campaign's private laptop evidence folder and `PACKET` to a fresh directory inside it. Set `WATCH_DIR` to the existing monitor directory **name** under the rig releases. Use the next unallocated tranche and only the approved limits. The I/J example below is already allocated.
+
+```sh
+umask 077
+PY="$MAIN/.venv/bin/python"
+OPS="$WT/scripts/ops"
+export PYTHONPATH="$WT/src:$OPS"
+export TRUESKATE_PARK_PROFILE=round4
+"$PY" "$OPS/v4_prepare.py" --pool "$POOL" --out "$PACKET" \
+  --rig-evidence /Users/training-server/trueskate-evidence \
+  --first round4i --limits 146 292 --hours 12 --mode reclaim \
+  > "$EVIDENCE/packet-receipt.json"
+KEY=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["key"])' "$EVIDENCE/packet-receipt.json")
+RUN=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["run"])' "$EVIDENCE/packet-receipt.json")
+v4_campaign() {
+  "$PY" "$OPS/v4_launch.py" --packet "$PACKET" --key "$KEY" \
+    --watch-directory "$WATCH_DIR" "$@"
+}
+v4_campaign install
+```
+
+`install` transfers only the pinned files to a new release and runs `check`. It starts no collection. Repeat `v4_campaign check` to inspect an installed, unstarted packet. Require a matching JSON receipt, `ready: true`, a free monitor, enough existing quota for the scheduled alert and enough scratch. A successful SSH exit alone proves nothing. First launch must occur inside the packet's four-hour window.
+
+## Start, observe and stop
+
+Run `v4_campaign run` **once** for an approved fresh packet. Verify that `v4_campaign status` reports the same run and a current heartbeat. The launch receipt identifies the detached process. The independent check works even when the rig cannot answer.
+
+```sh
+v4_campaign status
+"$PY" "$OPS/v4_heartbeat.py" --config "$MONITOR/watch.json" --status "$RUN" --phone
+```
+
+- `completed` counts verified releases. `eta.closure` estimates when the remaining archives can close, including possible shortfalls. Its three time and clip estimates are the 10th, 50th and 90th percentiles of historical scenarios. They are descriptive. `exceeding_deadline` counts scenarios beyond the cutoff.
+- `eta.campaign` prices the full clip ceiling. `eta.target` prices the remaining overall V4 target at the measured rate. Neither promises those clips. Check `interrupted_seconds`, `elapsed_seconds`, disk and the calendar rate. A blocked run has no credible finish time. No remaining observations means the estimate is out of range.
+- `eta.service` also counts separately preserved failures with zero yield and all elapsed time on the current cycle. Check it when comparing campaigns. `eta.calendar` includes the additional time between launches.
+- The rig refreshes status roughly every 40 seconds. It checks for real worker progress separately. When stopping, leave the supervisor, workers, marker and firmware restore path intact. Place an operator hold at `/Users/training-server/trueskate-ai-runtime/tmp/PAUSE-v4` on the rig. Wait for a safe boundary and verified disarm. Never remove a booking based on its age.
+- The controller settles all queues, reopens the immutable training bundle and releases the collector before the storage worker can take ownership. Storage keeps receipts for verified copies, a deep sample restore, fresh remote inventory and serial reclamation. The only original files eligible are the admitted synthetic `native.mp4` and matching original `frames.npy`. Keep compact frames, withheld recordings, labels, clocks, logs and expert data. A new cycle requires actual release of both bookings.
+
+## Interrupted work
+
+The rig stores the run record under `trueskate-evidence/V4-RUN-<run>/`. Inspect `state.json`, `events.jsonl`, the cycle directory, physical campaign ledger, restore receipts and storage receipts. Keep every attempt. A laptop disconnect alone needs no action.
+
+- Use `v4_campaign resume` on the same packet only after reconciling the stopped work. An ambiguous dispatch stays reserved. A completed collector needs a verified result. A lost storage response reuses the same queue, inventory and deletion intents. Only known transport failures with a released booking receive bounded retries, at most three attempts per storage phase.
+- A proven WDA refusal before any scene action can use a newly committed packet with the original preparation arguments plus `--previous-setup "$PRIOR_PACKET" --previous-key "$PRIOR_KEY"`. For an inspected foreground interruption after opening calibration, also pass `--withhold-stop "$STOPPED_ID"`. The latter consumes the next ID and one fault permanently. It requires the original failure, no recorder intent, no gameplay, verified stock restore, live idle scene, empty attachments and disarm. Previous debits remain in force. Both routes require the prior booking to be released. Install and check the replacement, then use `resume`. The run, plans, quotas and campaign deadline stay fixed.
+- Never reissue a take to recover an ambiguous recorder start. Follow the [exact recording and settlement procedure](WORKFLOWS.md#v4-finite-collection-and-drive-handoff). Missing firmware or disarm proof requires keeping the rig reserved. Respect all fault caps and operator pauses.
+
+### After operator review of an exhausted block
+
+Leave the failed run stopped. A verified rejection can remain recoverable without creating an archive handback. For the known case of two withheld opening calibrations and ten rejected deck checks on the third schedule, use a private backup of **both** original directories. Set `RUN`, `PACKET` and `KEY` to the stopped packet. Set `SLUG` to the uppercase dated tranche from its manifest. Use a fresh private `FAILED` directory. Keep hard links when copying the owner and release marker.
+
+```sh
+mkdir -m 700 "$FAILED"
+tailscale ssh training-server@training-server \
+  "COPYFILE_DISABLE=1 /usr/bin/tar -czf - -C /Users/training-server/trueskate-evidence V4-RUN-$RUN M1-RECURSIVE-$SLUG" \
+  > "$FAILED/before-preservation.tar.gz"
+v4_preserve() {
+  "$PY" "$OPS/v4_failed.py" --packet "$PACKET" --key "$KEY" --pool "$POOL" \
+    --backup "$FAILED/before-preservation.tar.gz" --watch-directory "$WATCH_DIR" "$@"
+}
+v4_preserve
+```
+
+After explicit operator review, `v4_preserve --apply-reviewed` locks the campaign, verifies both trees, the exact exported video, empty recorder receipts, restoration, disarm, released booking and delivered stop. It saves `STOP` on the failed run, moves the original collector intact into `failed-cycle/collector`, closes the old monitor and records the three spent IDs in the laptop pool. The run stays blocked and contributes zero. Use the same command to reconcile a lost reply. Never resume this failed packet.
+
+The approved two-cycle validation uses a new packet with `--validation-after "$FAILED_RUN" --finish-by "$CUTOFF" --limits 73 73`. Use a timezone-aware cutoff no later than the original deadline. Set whole hours so the launch fits inside both the approval and cutoff. The first cycle uses Paris and the second uses Newark, both on slot 2. Each reserves at most three fresh schedules. The archive names still advance only on actual releases. Never reuse this approval for a further campaign.
+
+## Collect the receipts
+
+After a verified release, set `LAST` to the last completed tranche and `RCLONE` to the absolute laptop executable. This command reads the rig, independently checks both Drive listings and only then publishes verified handbacks into the laptop pool. It can be repeated with the same inputs.
+
+```sh
+"$PY" "$OPS/v4_receive.py" --packet "$PACKET" --key "$KEY" --pool "$POOL" \
+  --evidence "$EVIDENCE" --rclone "$RCLONE" --through "$LAST"
+```
+
+Read `<tranche>-archive/timing.json` for the wall-time partition, outages, interrupted calibrations, failed workers, physical substeps, Drive events, admission counts and forecast error. Substeps can overlap. Sum only the wall-time partition. Confirm the final status is `finished`, the monitor is closed and the scheduled phone notice is gone before retiring the campaign.
+
+## Independent incident delivery
+
+The installed monitor uses one Workers script and a SQLite Durable Object. The rig only sends heartbeats and reads receipts. The service has no rig credentials or command channel. A normal close cancels the future notice. A stop replaces it with an incident under the same sequence ID. No periodic reminders are sent. For an outage the Worker checks after five minutes. The independently scheduled ntfy message remains valid even if both computers lose power. Its delay is 300 to 525 seconds from the last successful reservation, subject to the free quota. A provider receipt cannot establish handset delivery.
+
+Use the existing deployment. A new approved installation needs Wrangler on `PATH`, Workers Scripts write access and the existing `NTFY_TOPIC` from the private laptop environment. Supply the account ID only to the deployment command. The restricted login needs no account listing. Keep the bearer key and topic outside Git. For an in-place upgrade, use the existing private folder and append `--update`. Preserve the endpoint and key.
+
+```sh
+CLOUDFLARE_ACCOUNT_ID="$ACCOUNT" "$PY" "$WT/tools/v4-watch/deploy.py" \
+  --private "$MONITOR" --env-file "$MAIN/.env"
+"$PY" "$OPS/v4_heartbeat.py" --config "$MONITOR/watch.json" \
+  --probe-folder "$EVIDENCE/new-silent-probe"
+```
+
+For a fresh installation, securely copy only `watch.json` and `phone.json` to a private `v4-watch-<release>` directory under the rig releases. Use mode 700 on the directory and 600 on both files. Keep the raw `watch-key` on the laptop. The silent probe exercises a separate alarm, repeat suppression, rearming and closure. It never sends a phone message. Verify the actual reservation with `--status "$RUN" --phone` after launch. A live run needs a current heartbeat and a single future alert. If cloud status is unreachable, inspect the rig before doing anything about the pending notice.
+
+## Signing and service checks
+
+Keep a healthy WDA service running. If readiness has expired, use the existing operator account in the signed-in Xcode session on the rig. Keep the same team, XR2 and app identities. The runner, its nested test and the timing helper all need coverage through the deadline. In the rig's desktop session, use the installed release path as `RIG_PACKET`, its packet digest as `KEY` and a fresh `V4-XR2-<date>-<attempt>` evidence folder name as `SERVICES`.
+
+```sh
+/Users/training-server/trueskate-ai-runtime/.venv/bin/python -IB \
+  "$RIG_PACKET/release/scripts/ops/v4_renew.py" --key "$KEY" --service-folder "$SERVICES"
+```
+
+This stages signed copies of the last verified pair. It does not install apps. From the laptop, use `v4_campaign --service-folder "$SERVICES" verify-services` for already installed builds. Only after a proven WDA refusal, use `install-services` for the staged pair or `renew-test-profile` for the test profile alone. Keep the idle checks, tunnel, booking, five live clock replies, game foreground and released marker. Stop on any mismatch. Store each readiness receipt separately. An operator hold always takes precedence.

@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-14 — Opening V4i attempt preserved after three stops (V4-RELIABILITY-20261214)
+
+- **Ran** Renewed the existing XR2 builds after a WDA refusal. Resumed twice after inspected opening calibrations. Verified disarm and stock firmware after each attempt.
+- **Result** Two schedules stopped before recording. The third failed all ten deck checks before gameplay. Export and cleanup passed, and an independent decode found 1,194 frames. The 114.91 minutes included 94.14 interrupted, with zero yield. Four separate incidents reached the notification provider.
+- **Decision** Preserve the blocked run, including the movie, and exclude all three IDs. With operator review, validate two 73-clip cycles on previously successful Paris and Newark boards within the original cutoff.
+
 ## 2026-12-14 — V4h settled offline and archived (V4-RELIABILITY-20261214)
 
 - **Ran** Reconciled H03 without a new take. Reopened the closed bundle, restored 169 files for 70168, repeated deep admission and checked all 27 cloud objects from the laptop and rig.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** kept a resumable loose-file catalog, verified each tar member and uploaded object, restored a 256-member tar directly, and rehashed all 263,119 eligible files still on the rig.
 - **Result** 237 recording archives and 425 referenced supplemental objects independently verified from the laptop. Catalog covers 267,277 paths, 404.49 GB original; 65.33 GB of source paths verified in the first full parallel supplemental hour, including deduplication. Zero transfer errors.
 - **Decision** released exclusive storage at 05:54 AEDT with 99.78 GiB available. Preserve the independent catalog and recording receipts. Round 4 uses exclusive closed-tranche storage windows.
-
-## 2026-12-12 — V4 disk reservations for admitted clips (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
-
-- **Ran** recomputed the training spans for the 17 closed V4a and V4b recordings using the original labels and timestamps. Compared the resulting file sizes with both verified Drive indexes.
-- **Result** all 1,026 clips matched. Reserving one compact copy with 16 MiB overhead per recording used 8.94 GiB of the space budget versus 17.61 GiB for full timelines. No change to admission or training bytes.
-- **Decision** reserve compact sizes after admission and 3 GiB per pending or new take. Retain 2 GiB of scratch space, the 50 GiB floor and checks on each recording. Require hard links at V4 closure to prevent a second full copy.

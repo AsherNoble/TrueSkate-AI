@@ -1327,6 +1327,11 @@ admission gates continue to apply.
 
 ### V4 finite collection and Drive handoff
 
+Use the [bounded V4 campaign procedure](V4_CAMPAIGN.md) for a new approved run.
+It covers the laptop packet, independent outage alert, XR2 service checks,
+restarting safely and verifying a closed archive. The commands below describe
+the underlying collector and manual fault investigation.
+
 The staged four-plan Inbound transaction uses the pinned five-park release.
 For later rounds that use the expanded selector set `TRUESKATE_PARK_PROFILE=round4`
 in the isolated release environment and run the existing full selector and per-park

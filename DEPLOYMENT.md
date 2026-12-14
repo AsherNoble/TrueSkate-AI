@@ -24,6 +24,13 @@ removed. Maintenance checks must be bounded; do not enable ongoing collection
 or interpret intentional inactivity as a fault without explicit authorization.
 See [autostart investigation](research/history/COLLECTION_AUTOSTART_20260909.md).
 
+An approved [finite V4 campaign](docs/V4_CAMPAIGN.md) runs under its own
+versioned release and exclusive bookings. It leaves the fleet services and
+the stable release untouched. A lost laptop connection leaves the detached
+rig process in charge. After a rig reboot, inspect its durable receipts and
+the independent monitor before any explicit resume. Never clear a rig marker
+to make a check pass.
+
 | Service | Purpose |
 |---|---|
 | `com.trueskate.services` | Appium/WDA/iproxy health monitoring |
