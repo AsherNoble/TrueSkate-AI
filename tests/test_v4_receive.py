@@ -30,9 +30,12 @@ def put(path, row):
 
 
 @pytest.mark.parametrize(
-    "count,recorded", [(0, False), (1, False), (2, False), (1, True), (2, True)]
+    "count,recorded,scene",
+    [(0, False, None), (1, False, None), (2, False, None), (1, True, None),
+     (2, True, None), (0, False, "opening"), (1, True, "opening"),
+     (2, True, "opening"), (1, True, "later")],
 )
-def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded):
+def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded, scene):
     ids = ["recursive-v3-3m155-100002", "recursive-3m155-100003"][:count]
     home = tmp_path.resolve()
     packages = home / "trueskate-ai-releases"
@@ -44,6 +47,13 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
         )
     if recorded:
         spec["previous_setup"] = {"guard": ids[0], "withheld_ids": [ids[0]]}
+    if scene:
+        spec["rolling_pair"] = True
+        spec["previous_setup"] = {
+            "key": "previous", "package": "original", "scene_retry": "newark-current"
+        }
+        if scene == "later":
+            spec["cycles"].insert(0, {"tranche": "round4h-20261214"})
     key = put(pkg / "campaign.json", spec)
     root = home / "trueskate-evidence"
     storage_dir = root / ("IDM-DRIVE-TRANCHE-" + SLUG.upper())
@@ -87,7 +97,7 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
             {
                 "recorded": recorded,
                 "replacement": key if i + 1 == count or recorded else "previous",
-                "key": key if recorded and i else "previous",
+                "key": key if recorded and (i or scene) else "previous",
                 "withheld": spent,
                 "earlier": ids[:i],
                 "files": files,
@@ -117,7 +127,17 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
             "reason": "sensitive",
         },
     )
-    put(cycle.parent / "started.json", {})
+    deadline = rt.utc()
+    put(cycle.parent / "started.json", {"deadline": deadline})
+    if scene:
+        old = cycle.parent / "setup-without-recording"
+        ctrl = "controller/events.jsonl"
+        setup = put(old / "collector" / ctrl, {"phase": "heal"})
+        intent = put(old / "intent.json", {
+            "key": "previous", "replacement": key, "deadline": deadline,
+            "files": {ctrl: setup},
+        })
+        put(old / "preserved.json", {"physical_attempts": 0, "intent": intent})
     put(cycle.parent / "heartbeat.json", b"sensitive")
     gate = {
         "tranche": SLUG,
@@ -158,6 +178,24 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
 
     data = export()
     assert b"sensitive" not in b"".join(data.values())
+    assert ("setup.jsonl" in data) == (scene == "opening")
+    if scene == "opening":
+        # A matching hash alone cannot turn a physical attempt into empty setup.
+        for bad in ({"key": "wrong"}, {"replacement": "wrong"}, {"recorded": True},
+                    {"deadline": "later"}, {"files": {ctrl: "wrong"}}):
+            original = rt.read(old / "intent.json")
+            rt.replace(old / "intent.json", dict(original, **bad))
+            rt.replace(old / "preserved.json", {
+                "physical_attempts": 0, "intent": rt.sha(old / "intent.json")
+            })
+            with pytest.raises(ValueError):
+                export()
+            rt.replace(old / "intent.json", original)
+            rt.replace(old / "preserved.json", {"physical_attempts": 0, "intent": intent})
+        rt.replace(old / "preserved.json", {"physical_attempts": 1, "intent": intent})
+        with pytest.raises(ValueError):
+            export()
+        rt.replace(old / "preserved.json", {"physical_attempts": 0, "intent": intent})
     if recorded:
         for i, rid in enumerate(ids):
             assert json.loads(data[f"guard-{i + 1:02d}.json"]) == {

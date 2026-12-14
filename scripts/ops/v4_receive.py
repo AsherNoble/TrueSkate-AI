@@ -150,10 +150,16 @@ def export(home, key, run, commit, slug):
     guards = sorted(run_dir.glob(tag + "-guard-*"))
     if guards or link:
         link = link or {}
+        scene = link.get("scene_retry") == "newark-current"
+        if "scene_retry" in link:
+            check(
+                scene and spec.get("rolling_pair") is True
+                and set(link) == {"key", "package", "scene_retry"}
+            )
         if guards:
-            check(len(guards) <= 2 and (not link or link.get("guard")))
+            check(len(guards) <= 2 and (not link or scene or link.get("guard")))
             ids = [json.loads(raw(p / "intent.json"))["withheld"] for p in guards]
-            check(not link or link["guard"] == ids[0])
+            check(not link or scene or link["guard"] == ids[0])
         else:
             check(not link.get("guard"))
             ids = link.get("withheld_ids", [])
@@ -161,9 +167,25 @@ def export(home, key, run, commit, slug):
             check(not ids)
             ids = [link["withhold_first"]]
         check(len(ids) <= 2 and len(set(ids)) == len(ids))
-        if not ids or old.exists():
+        # Only the opening cycle owns the setup. Its replacement can later
+        # incur an automatic stop without changing the running packet.
+        if link and (scene or not ids or old.exists()):
             output["setup.jsonl"] = raw(old / "collector/controller/events.jsonl")
             output["setup-preserved.json"] = raw(old / "preserved.json")
+            if scene:
+                body = raw(old / "intent.json")
+                saved = json.loads(output["setup-preserved.json"])
+                setup = json.loads(body)
+                check(
+                    saved["physical_attempts"] == 0
+                    and saved["intent"] == hashlib.sha256(body).hexdigest()
+                    and setup["key"] == link["key"]
+                    and setup["replacement"] == key
+                    and not {"withheld", "earlier", "recorded"}.intersection(setup)
+                    and setup["deadline"] == json.loads(output["started.json"])["deadline"]
+                    and setup["files"]["controller/events.jsonl"]
+                    == hashlib.sha256(output["setup.jsonl"]).hexdigest()
+                )
         expected = key
         for i in reversed(range(len(ids))):
             spent = ids[i]
@@ -183,6 +205,7 @@ def export(home, key, run, commit, slug):
             intent = json.loads(body)
             check(
                 intent["replacement"] == expected
+                and (not guards or (i == 0 and link.get("guard")) or intent["key"] == key)
                 and intent["withheld"] == spent
                 and intent.get("earlier", []) == ids[:i]
             )
