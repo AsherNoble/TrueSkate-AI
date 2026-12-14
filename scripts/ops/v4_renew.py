@@ -16,7 +16,15 @@ import subprocess
 
 from v4_eta import when
 from v4_runtime import regular, require, sha, utc, write
-from v4_services import APPS, REVISION, config, coverage, products, verify_app
+from v4_services import (
+    APPS,
+    REVISION,
+    config,
+    coverage,
+    products,
+    verify_app,
+    wda_library,
+)
 
 
 def select_profile(candidates, identities, team, bundle, device, deadline):
@@ -104,13 +112,7 @@ def stage(rig, folder, originals, deadline):
         ent = verify_app(source, bundle)
         team = ent["com.apple.developer.team-identifier"]
         if name == APPS[0]:
-            require(
-                any(
-                    REVISION.encode() in regular(path).read_bytes()
-                    for path in source.glob("PlugIns/*.xctest/WebDriverAgentRunner")
-                ),
-                "original WDA lacks expected build revision",
-            )
+            wda_library(source)
         _, profile, identity = select_profile(
             catalog, identities, team, bundle, cfg.udid, deadline
         )
@@ -149,5 +151,6 @@ def stage(rig, folder, originals, deadline):
         stamp["profiles"][app.name] = sha(regular(app / "embedded.mobileprovision"))
         stamp["executables"][app.name] = sha(regular(app / app.stem))
         stamp["sources"][app.name] = sha(regular(source / app.stem))
+    stamp["timing_library"] = wda_library(folder / APPS[0])
     write(folder / "signed.json", stamp)
     return products(folder, cfg, deadline)

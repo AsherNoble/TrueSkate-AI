@@ -58,6 +58,18 @@ def config(rig):
     )
 
 
+def wda_library(app):
+    binary = regular(
+        app
+        / "PlugIns/WebDriverAgentRunner.xctest/Frameworks/WebDriverAgentLib.framework/WebDriverAgentLib"
+    )
+    require(
+        REVISION.encode() in binary.read_bytes(),
+        "WDA timing framework lacks expected build revision",
+    )
+    return sha(binary)
+
+
 def verify_app(app, bundle):
     result = subprocess.run(
         ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)],
@@ -110,6 +122,10 @@ def products(folder, cfg, deadline):
     require(
         proof["revision"] == REVISION and set(proof["profiles"]) == set(APPS),
         "unexpected XR2 release",
+    )
+    require(
+        wda_library(folder / APPS[0]) == proof["timing_library"],
+        "changed WDA timing framework",
     )
     result = {}
     for name, bundle in zip(APPS, (cfg.runner, cfg.helper), strict=True):

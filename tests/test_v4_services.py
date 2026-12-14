@@ -37,6 +37,18 @@ def profile(hours=48):
     )
 
 
+def test_revision_must_be_in_the_live_framework_not_the_debug_symbols(tmp_path):
+    plugin = tmp_path / "PlugIns/WebDriverAgentRunner.xctest"
+    binary = plugin / "Frameworks/WebDriverAgentLib.framework/WebDriverAgentLib"
+    binary.parent.mkdir(parents=True)
+    rt.write(plugin / "WebDriverAgentRunner", vs.REVISION.encode())
+    rt.write(binary, b"unknown")
+    with pytest.raises(rt.Blocked):
+        vs.wda_library(tmp_path)
+    digest = rt.replace(binary, b"live:" + vs.REVISION.encode())
+    assert vs.wda_library(tmp_path) == digest
+
+
 def test_profile_selection_needs_cert_and_device_through_deadline():
     ident = hashlib.sha1(b"cert").hexdigest().upper()
     docs = [
