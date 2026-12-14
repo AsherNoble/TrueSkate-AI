@@ -117,3 +117,28 @@ def test_copy_refuses_hold_or_moved_admission(closed):
     with pytest.raises(rt.Blocked):
         stage.run_copy()
     assert not store.files and not stage.rig.marker.exists()
+
+
+def test_independent_inventory_checks_remote_objects_and_local_binding(closed):
+    from v4_inventory import inventory
+
+    stage, store = closed
+    stage.run_copy()
+    args = (stage.proof, stage.control, storage.RELEASE, rt.sha(stage.control / "storage-plan.json"), store)
+    result = inventory(*args)
+    assert result["trainable_clips"] == 1 and result["direct_stage_files"] > 0
+    assert len(result["pixels"]["take"]) == 2
+    saved = dict(store.files)
+    key = next(k for k in store.files if "/recordings/" in k)
+    store.files[key] += b"bad"
+    with pytest.raises(rt.Blocked, match="Drive listing"):
+        inventory(*args)
+    store.files = saved
+    original = store.list
+    store.list = lambda root: original(root) * 2
+    with pytest.raises(rt.Blocked, match="duplicate"):
+        inventory(*args)
+    store.list = original
+    (stage.proof / "sample-restore.json").write_bytes(b'{}')
+    with pytest.raises(rt.Blocked, match="receipts differ"):
+        inventory(*args)
