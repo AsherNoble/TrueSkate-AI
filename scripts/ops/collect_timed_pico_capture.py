@@ -22,7 +22,7 @@ from bench_pico_disarmed_link import run as check_board
 from collect_pico_gestures import start_recording, verify_gameplay, verify_workshop
 from play_pico_kickflip import run as play
 from record_pico_kickflips import GAME, RUNNER, http, is_reply_timeout, wda_read
-from wda_foreground import PLAYBACK_POLL_S, PollTiming
+from wda_foreground import PLAYBACK_POLL_S, PollTiming, V4PollTiming
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.workshop_bookends import Bookends
@@ -1056,7 +1056,7 @@ def board_probe(args, stage):
             raise RuntimeError(f'{stage} disarmed board clock check failed')
 
 
-def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, reader=None, timing=None):
+def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, reader=None, timing: PollTiming | None = None):
     """One foreground poll. Keep failure categories, never raw app names or endpoint details."""
     try:
         if broadcast_receiver is not None and broadcast_receiver.poll() is not None:
@@ -1074,7 +1074,8 @@ def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, re
         start = time.monotonic()
         if timing is not None:
             timing.begin(start)
-        reply = http(url, timeout=PLAYBACK_POLL_S)
+        request = getattr(timing, 'request', http)
+        reply = request(url, timeout=PLAYBACK_POLL_S)
         end = time.monotonic()
         if timing is not None:
             timing.received(end)
@@ -1106,7 +1107,7 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
             reader = ForegroundReader(phone)
     timing = None
     if reader is None and os.getenv('TRUESKATE_V4_GAME_RETURN') == '1':
-        timing = PollTiming()
+        timing = V4PollTiming()
     def confirmed_disarm():
         done.set()
         after_disarm()
@@ -1157,6 +1158,10 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
                     event_logger(args.out/'events.jsonl')('foreground-read-counts',**measured.stats())
                 except OSError:
                     pass
+                except Exception:
+                    # Optional V4 instrumentation cannot replace a playback failure.
+                    if timing is None:
+                        raise
     save(args.out/'player.json',result)
     if result['status'] != 'passed' or unsafe.is_set() or not result['timed_receipt_check']['matched']:
         raise RuntimeError('player, receipts or foreground guard failed')

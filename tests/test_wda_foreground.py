@@ -1,6 +1,7 @@
 """Synthetic WDA replies, including TCP closure immediately after a good read."""
 from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
@@ -24,11 +25,15 @@ def endpoint():
         def do_GET(self):
             requests.append((self.client_address[1], self.path, self.headers.get("Cache-Control")))
             response = responses.pop(0)
+            if "headers" in response:
+                response["headers"].update(self.headers)
             body = response.get("body", json.dumps({"value": {"bundleId": capture.GAME}}).encode())
             self.send_response(response.get("code", 200))
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body) + response.get("extra", 0)))
             self.send_header("Connection", response.get("connection", "keep-alive"))
+            if "location" in response:
+                self.send_header("Location", response["location"])
             self.end_headers()
             self.wfile.write(body)
             if response.get("drop"):
@@ -47,6 +52,113 @@ def endpoint():
             server.shutdown()
             worker.join(timeout=2)
             assert not worker.is_alive()
+
+
+def test_v4_urllib_gets_keep_fresh_sockets_and_never_follow_redirects(endpoint, tmp_path):
+    host, responses, requests = endpoint
+    headers = {}
+    redirect = {"code": 302, "location": "/elsewhere", "connection": "close", "body": b""}
+    responses.extend([{"headers": headers}, {}, redirect, {}])
+    timing = wda.V4PollTiming()
+    reasons = [capture.motion_guard_failure(tmp_path / "pause", host, None, None, timing=timing)
+               for _ in range(3)]
+    assert reasons == [None, None, "guard-read-failed"]
+    assert len({port for port, _, _ in requests}) == len(requests) == 3
+    assert all(path == wda.PATH and cache is None for _, path, cache in requests)
+    assert headers["Connection"] == "close"
+    assert headers["Content-Type"] == "application/json"
+    stats = timing.stats()
+    assert stats["polls"] == 3 and stats["completed"] == 2
+    for (start, end), (connected, headers_at, body) in zip(
+        stats["poll_host_monotonic_s"], stats["poll_http_host_monotonic_s"], strict=True
+    ):
+        assert start <= connected <= headers_at
+        if end is not None:
+            assert headers_at <= body <= end
+    assert stats["poll_http_host_monotonic_s"][-1][-1] is None
+    assert stats["poll_host_monotonic_s"][-1][-1] is None
+    assert host not in json.dumps(stats) and capture.GAME not in json.dumps(stats)
+
+
+@pytest.mark.parametrize("failure,reason,steps", [
+    ("connect", "guard-read-timeout", [None, None, None]),
+    ("headers", "guard-read-timeout", [.125, None, None]),
+    ("body", "guard-read-timeout", [.125, 1., None]),
+    ("truncated", "guard-read-failed", [.125, 1., None]),
+    ("late", "guard-read-timeout", [.125, 1., 2.25]),
+    ("wrong", "other-foreground", [.125, 1., 2.25]),
+    ("malformed", "guard-read-failed", [.125, 1., 2.25]),
+    ("ontime", None, [.125, 1., 2.]),
+])
+def test_v4_urllib_substeps_and_original_deadline(tmp_path, monkeypatch, failure, reason, steps):
+    now = [0.]
+    clock = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr(wda, "time", clock)
+    monkeypatch.setattr(capture, "time", clock)
+    body = json.dumps({"value": {"bundleId": "other" if failure == "wrong" else capture.GAME}}).encode()
+    if failure == "malformed":
+        body = b"{"
+    length = len(body) + int(failure == "truncated")
+    response = f"HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n".encode() + body
+    connections, sends = [], []
+
+    class Stream(BytesIO):
+        def readline(self, *args):
+            if failure == "headers":
+                raise TimeoutError
+            now[0] = 1.
+            return super().readline(*args)
+
+        def read(self, *args):
+            if failure == "body":
+                raise TimeoutError
+            now[0] = 2. if failure == "ontime" else 2.25
+            return super().read(*args)
+
+    def connect(conn):
+        connections.append(conn.timeout)
+        if failure == "connect":
+            raise TimeoutError
+        now[0] = .125
+        conn.sock = SimpleNamespace(sendall=sends.append, makefile=lambda mode: Stream(response),
+                                    close=lambda: None)
+
+    monkeypatch.setattr(wda.HTTPConnection, "connect", connect)
+    timing = wda.V4PollTiming()
+    assert capture.motion_guard_failure(tmp_path / "pause", "http://localhost:8100", None, None,
+                                        timing=timing) == reason
+    assert connections == [2] and len(sends) == int(failure != "connect")
+    stats = timing.stats()
+    assert stats["poll_http_host_monotonic_s"] == [steps]
+    assert stats["poll_host_monotonic_s"] == [[0., None if failure == "malformed" else steps[2]]]
+    assert stats["completed"] == int(reason is None)
+
+
+def test_v4_stage_clock_failure_cannot_change_the_guard(tmp_path, endpoint, monkeypatch):
+    host, responses, requests = endpoint
+    responses.extend([{}, {"body": b'{"value":{"bundleId":"other"}}'}, {}])
+    ticks = iter([0., .1, 1., 3.1, 4., 6.1])
+    monkeypatch.setattr(capture, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    def broken():
+        raise TimeoutError("diagnostic clock unavailable")
+    monkeypatch.setattr(wda, "time", SimpleNamespace(monotonic=broken))
+    timing = wda.V4PollTiming()
+    checks = [capture.motion_guard_failure(tmp_path / "pause", host, None, None, timing=timing)
+              for _ in range(3)]
+    assert checks == [None, "other-foreground", "guard-read-timeout"]
+    assert len(requests) == 3
+    assert timing.stats()["poll_http_host_monotonic_s"] == [[None] * 3] * 3
+
+
+def test_v4_stage_rows_are_bounded_with_the_parent_windows():
+    timing = wda.V4PollTiming()
+    for i in range(361):
+        timing.begin(i)
+        timing._mark(0)
+    stats = timing.stats()
+    assert len(stats["poll_http_host_monotonic_s"]) == len(stats["poll_host_monotonic_s"]) == 360
+    assert stats["omitted_poll_times"] == 1
+    assert "poll_http_host_monotonic_s" not in timing.stats(include_times=False)
 
 
 def test_each_poll_checks_new_body_and_stops_on_changed_app(endpoint, tmp_path):
@@ -155,12 +267,27 @@ def test_late_success_fails_explicitly(monkeypatch, tmp_path):
 def test_only_direct_origin_with_port(host):
     with pytest.raises(ValueError):
         wda.ForegroundReader(host)
+    timing = wda.V4PollTiming()
+    timing._opener = None
+    with pytest.raises(ValueError):
+        timing.request(host + wda.PATH, timeout=2)
+    with pytest.raises(ValueError):
+        timing.request("http://localhost:8100" + wda.PATH, timeout=3)
 
 
-def test_offline_player_cancels_before_logging(monkeypatch, tmp_path, endpoint):
+@pytest.mark.parametrize("mode", ["persistent", "v4", "v4-log-error"])
+def test_offline_player_cancels_before_logging(monkeypatch, tmp_path, endpoint, mode):
     host, responses, requests = endpoint
     responses.extend([{"body": b'{"value":{"bundleId":"hidden-app-id"}}'}, {}])
-    monkeypatch.setenv("TRUESKATE_WDA_FOREGROUND_TAKE", tmp_path.name)
+    if mode == "persistent":
+        monkeypatch.setenv("TRUESKATE_WDA_FOREGROUND_TAKE", tmp_path.name)
+    else:
+        monkeypatch.delenv("TRUESKATE_WDA_FOREGROUND_TAKE", raising=False)
+        monkeypatch.setenv("TRUESKATE_V4_GAME_RETURN", "1")
+    if mode == "v4-log-error":
+        def unavailable(self):
+            raise ValueError("failed diagnostic")
+        monkeypatch.setattr(wda.V4PollTiming, "stats", unavailable)
     port = SimpleNamespace(reset_input_buffer=lambda: None)
     unsafe = Event()
     monkeypatch.setattr(capture, "board_port", lambda args: nullcontext(port))
@@ -176,9 +303,18 @@ def test_offline_player_cancels_before_logging(monkeypatch, tmp_path, endpoint):
     assert len(requests) == 1
     raw = (tmp_path / "events.jsonl").read_text()
     assert "hidden-app-id" not in raw and "localhost" not in raw
-    event, stats = map(json.loads, raw.splitlines())
+    event, *reports = map(json.loads, raw.splitlines())
     assert event["reason"] == "other-foreground"
-    assert stats["event"] == "foreground-read-counts" and stats["polls"] == stats["connections"] == 1
+    if mode == "v4-log-error":
+        assert not reports
+        return
+    stats, = reports
+    assert stats["event"] == "foreground-read-counts" and stats["polls"] == 1
+    if mode == "persistent":
+        assert stats["connections"] == 1
+        assert "poll_http_host_monotonic_s" not in stats
+    else:
+        assert all(t is not None for t in stats["poll_http_host_monotonic_s"][0])
 
 
 @pytest.mark.parametrize("selection", ["not-this-take", "*", ""])

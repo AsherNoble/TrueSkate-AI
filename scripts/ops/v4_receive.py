@@ -263,10 +263,27 @@ def export(home, key, run, commit, slug):
                             "completed",
                             "max_completed_ms",
                             "poll_host_monotonic_s",
+                            "poll_http_host_monotonic_s",
                             "omitted_poll_times",
                         )
                         if k in event
                     }
+                    http = measured["foreground"].get("poll_http_host_monotonic_s")
+                    if http is not None:
+                        check(
+                            isinstance(http, list)
+                            and len(http) <= 360
+                            and len(http) == len(event["poll_host_monotonic_s"])
+                            and all(
+                                isinstance(stages, list)
+                                and len(stages) == 3
+                                and all(
+                                    t is None or (type(t) in (int, float) and math.isfinite(t))
+                                    for t in stages
+                                )
+                                for stages in http
+                            )
+                        )
         # The observer can stay open during export on an interrupted take.
         # Keep actual media span distinct from that wall clock, without
         # transferring frame indices, movie bytes, app names or phone IDs.

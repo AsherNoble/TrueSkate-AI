@@ -56,6 +56,8 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
             "event": "foreground-read-counts",
             "host_s": 2,
             "completed": 1,
+            "poll_host_monotonic_s": [[1, 1.18], [1.68, None]],
+            "poll_http_host_monotonic_s": [[1.02, 1.17, 1.18], [1.69, None, None]],
             "token": "sensitive",
         },
     )
@@ -183,6 +185,8 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
         measured["media"] == {"frames": 3, "first_to_last_seconds": 0.044}
         and measured["recorder"][0]["reply_s"] == 1
         and measured["foreground"]["completed"] == 1
+        and measured["foreground"]["poll_http_host_monotonic_s"]
+        == [[1.02, 1.17, 1.18], [1.69, None, None]]
     )
     rt.append(
         cycle.parent / "events.jsonl",
@@ -199,6 +203,11 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
     with pytest.raises(ValueError):
         export()
     rt.replace(take / "native_pts.json", [13.0, 13.02, 13.044])
+    stats = rt.read(take / "events.jsonl")
+    stats["poll_http_host_monotonic_s"][0][1] = "sensitive"
+    rt.replace(take / "events.jsonl", stats)
+    with pytest.raises(ValueError):
+        export()
     (take / "events.jsonl").unlink()
     (take / "events.jsonl").symlink_to(cycle.parent / "heartbeat.json")
     with pytest.raises(ValueError):

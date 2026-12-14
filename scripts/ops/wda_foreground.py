@@ -3,6 +3,7 @@ from http.client import HTTPConnection
 import json
 import time
 from urllib.parse import urlsplit
+from urllib.request import HTTPHandler, Request, build_opener
 
 PATH = "/wda/activeAppInfo"
 PLAYBACK_POLL_S = 2
@@ -36,6 +37,60 @@ class PollTiming:
         if include_times and self._times is not None:
             result.update(poll_host_monotonic_s=self._times[:self.polls],
                           omitted_poll_times=max(0, self.polls - len(self._times)))
+        return result
+
+
+class V4PollTiming(PollTiming):
+    """Time ordinary urllib GETs without sharing a socket or installing a global opener."""
+
+    def __init__(self):
+        super().__init__()
+        self._http_steps = [[None, None, None] for _ in self._times]
+        mark = self._mark
+
+        class Connection(HTTPConnection):
+            def connect(self):
+                super().connect()
+                mark(0)
+
+        class Handler(HTTPHandler):
+            def http_open(self, req):
+                # do_open keeps urllib's headers, per-operation timeout and Connection: close.
+                reply = self.do_open(Connection, req)
+                mark(1)
+                # Refuse redirects here, before urllib can issue another request.
+                if reply.status != 200:
+                    reply.close()
+                    raise ValueError("unexpected foreground response")
+                return reply
+
+        self._opener = build_opener(Handler)
+
+    def _mark(self, stage):
+        # These timestamps are diagnostic only. The guard times and adjudicates
+        # the whole response independently, including JSON decoding.
+        try:
+            if 0 < self.polls <= len(self._http_steps):
+                self._http_steps[self.polls - 1][stage] = time.monotonic()
+        except Exception:
+            pass
+
+    def request(self, url, *, timeout):
+        parts = urlsplit(url)
+        if (timeout != PLAYBACK_POLL_S or parts.scheme != "http" or not parts.hostname
+                or not parts.port or parts.username is not None or parts.password is not None
+                or url != "http://" + parts.netloc + PATH):
+            raise ValueError("invalid foreground request")
+        req = Request(url, headers={"Content-Type": "application/json"})
+        with self._opener.open(req, timeout=timeout) as reply:
+            body = reply.read()
+            self._mark(2)
+            return json.loads(body)
+
+    def stats(self, *, include_times=True):
+        result = super().stats(include_times=include_times)
+        if include_times:
+            result["poll_http_host_monotonic_s"] = self._http_steps[:self.polls]
         return result
 
 

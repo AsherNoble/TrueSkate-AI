@@ -87,7 +87,7 @@ def test_v4_late_foreground_cancels_before_publishing_ordinary_poll_times(tmp_pa
     ticks=iter([4.,4.125,5.,7.25])
     monkeypatch.setattr(capture,'time',SimpleNamespace(monotonic=lambda:next(ticks),sleep=silence))
     requests=[]
-    def http(url,*,timeout):
+    def http(self,url,*,timeout):
         requests.append((url,timeout))
         return {'value':{'bundleId':capture.GAME}}
     log=tmp_path/'events.jsonl'
@@ -95,7 +95,7 @@ def test_v4_late_foreground_cancels_before_publishing_ordinary_poll_times(tmp_pa
         assert unsafe.wait(4)
         assert not log.exists()
         port.fileno()
-    monkeypatch.setattr(capture,'http',http)
+    monkeypatch.setattr(capture.V4PollTiming,'request',http)
     monkeypatch.setattr(capture,'play',play)
     args=SimpleNamespace(pause_file=tmp_path/'PAUSE',out=tmp_path)
     plan=dict(gestures=[],duration_ms=4000,board_phase_us=0)
@@ -106,6 +106,7 @@ def test_v4_late_foreground_cancels_before_publishing_ordinary_poll_times(tmp_pa
     assert stop['event']=='motion-guard-stopped' and stop['reason']=='guard-read-timeout'
     assert isinstance(stats.pop('host_s'),float)
     assert stats==dict(event='foreground-read-counts',polls=2,completed=1,max_completed_ms=125,
+                       poll_http_host_monotonic_s=[[None]*3,[None]*3],
                        poll_host_monotonic_s=[[4.,4.125],[5.,7.25]],omitted_poll_times=0)
     assert 'private-host' not in log.read_text() and capture.GAME not in log.read_text()
 
