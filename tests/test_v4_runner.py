@@ -530,6 +530,71 @@ def test_retry_cost_visible_before_rearming_or_dispatch(env, monkeypatch, ready)
     assert counts["round4b-copy"] == 1 and not counts["round4b-verify"]
 
 
+@pytest.mark.parametrize("resume", [False, True])
+@pytest.mark.parametrize("failures", [0, 2, 3])
+def test_running_state_proves_monitor_start_before_dispatch(
+    env, monkeypatch, resume, failures
+):
+    """The detached launcher trusts this snapshot as its startup receipt."""
+    create, counts, edits, watch = env
+    if resume:
+        edits.update(crash="round4b-capture")
+        with pytest.raises(RuntimeError, match="interruption"):
+            create().run()
+    sim = create()
+    path = sim.folder / "state.json"
+    pid = run.os.getpid() + 1
+    monkeypatch.setattr(run.os, "getpid", lambda: pid)
+
+    def disk():
+        return path.read_bytes() if path.exists() else None
+
+    def workers():
+        return {k: n for k, n in counts.items() if not k.endswith("-closure")}
+
+    previous, dispatched = disk(), workers()
+    assert (previous is not None) is resume
+    send, save = watch.report, run.replace
+    starts, following, published = [], [], []
+
+    def report(event, phase, cycle, code=""):
+        if event == "start":
+            starts.append(disk())
+            if len(starts) <= failures:
+                raise TimeoutError("no acknowledgment")
+        elif not following:
+            # The next monitor call precedes every later snapshot and worker.
+            # Do not raise here: the runner tolerates a failed heartbeat.
+            started = rt.read(sim.folder / "started.json")
+            state = rt.read(path) if path.exists() else {"status": "missing"}
+            following.append((state, started, workers()))
+        return send(event, phase, cycle, code)
+
+    def replace(target, value):
+        if target == path:
+            published.append(value["status"])
+        return save(target, value)
+
+    monkeypatch.setattr(watch, "report", report)
+    monkeypatch.setattr(run, "replace", replace)
+    if failures == 3:
+        with pytest.raises(rt.Blocked, match="could not confirm start"):
+            sim.run(resume)
+        assert published == ["blocked"] and not following
+        assert workers() == dispatched
+        # PID, run and key also match here, so a launcher must check status.
+        state, started = rt.read(path), rt.read(sim.folder / "started.json")
+        assert state["status"] == "blocked" and state["incident"] == "monitor"
+    else:
+        assert sim.run(resume)["completed"] == 2
+        state, started, before = following[0]
+        assert state["status"] == "running" and before == dispatched
+    assert starts == [previous] * min(failures + 1, 3)
+    assert state["pid"] == pid
+    assert state["run"] == started["run"] == sim.spec["run"]
+    assert started["key"] == sim.key
+
+
 @pytest.mark.parametrize("change", ["key", "tranche", "utc", "missing"])
 def test_bad_start_cannot_rearm_an_existing_cycle(env, change):
     create, counts, edits, watch = env

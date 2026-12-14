@@ -13,7 +13,7 @@ V4 training rotates window boundaries between epochs so overlapping clips contri
 
 ## Where we are
 
-The laptop owns development and deployment. A bounded rig controller hands each closed collection to a separate storage worker. An independent monitor watches for missed heartbeats or an unresolved stop. Only released, verified archives count. H03 settled offline with two admissions. The reversed deck, timing rejection and pre-dispatch menu refusal remain protected.
+The laptop owns development and deployment. A bounded rig controller hands each closed collection to a separate storage worker. An independent monitor watches for missed heartbeats or an unresolved stop. The laptop confirms a running launch only after verifying the new controller, monitor acknowledgment and phone reservation. Only released, verified archives count. H03 settled offline with two admissions. The reversed deck, timing rejection and pre-dispatch menu refusal remain protected.
 
 The first eight V4 archives contain 2,705 eligible clips across 40 recordings. Collection is off. The V4i opening attempt failed after two calibration returns and ten deck refusals. The approved Paris and Newark validations spent all six additional schedules. Two recordings stopped on foreground timeouts. Four finished but failed independent timing. The rig is released. All nine spent IDs and the rejected data are protected. [Run results](experiments/V4-RELIABILITY-20261214.md) · [Campaign procedure](../docs/V4_CAMPAIGN.md)
 

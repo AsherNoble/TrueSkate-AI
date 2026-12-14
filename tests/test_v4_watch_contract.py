@@ -14,6 +14,7 @@ from test_v4_phone import RUN, TAG, channel  # Also puts scripts/ops on the path
 
 import v4_heartbeat as heartbeat
 import v4_runtime as rt
+from v4_launch import launch_alerts
 
 __all__ = ["channel"]
 TOOLS = Path(__file__).resolve().parents[1] / "tools/v4-watch"
@@ -97,6 +98,28 @@ def monitor(channel, monkeypatch):
 
     report("start", "capture", TAG)
     return report, worker, phone, client
+
+
+def test_bootstrap_recognizes_worker_and_phone_receipts(monitor):
+    report, worker, phone, client = monitor
+    folder = phone().path.parent
+
+    def check(status, previous):
+        return launch_alerts(
+            lambda stem: rt.read(folder / (stem + ".json")), RUN, status, previous, client.now
+        )
+
+    assert check("running", 0)
+    prior = worker.state["seq"]
+    assert not check("running", prior)
+    report("blocked", "capture", TAG, "wda")
+    assert not check("running", prior)
+    prior = worker.state["seq"]
+    report("start", "recover", TAG)
+    assert check("running", prior)
+    report("finish", "done", TAG)
+    assert not check("running", prior)
+    assert check("finished", worker.state["seq"])
 
 
 def test_lost_finish_ack_then_lost_cleanup_reply(monitor, monkeypatch):

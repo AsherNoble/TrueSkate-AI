@@ -39,7 +39,9 @@ Run `install` once. It places the pinned files in a new release before running `
 
 ## Start, observe and stop
 
-Run `v4_campaign run` **once** for an approved fresh packet. The launch receipt identifies the detached process. Its `preflight_eta` includes the expected archive release, full clip ceiling and deadline risk. The controller records the actual start and estimate in `started.json` before the first booking. After a lost launch reply, use both checks below before taking further action. Never dispatch again based on a missing SSH reply.
+Use `v4_campaign run` **once** for an approved fresh packet. The controller records the start and estimate in `started.json` before the first booking. The launch receipt includes the process ID, `status` and `preflight_eta`. The estimate covers expected archive release, full clip ceiling and deadline risk.
+
+For both `run` and `resume`, the launcher waits up to 90 seconds after detaching. A `running` receipt requires the new child's state, the matching packet, a fresh independent acknowledgment and an active phone reservation. A `finished` receipt requires matching final totals and closed alerts. A timeout, early exit or lost SSH reply leaves the launch unconfirmed. The child may still be working. Use both checks below and inspect the launch log before doing anything else. Never dispatch again on a missing reply.
 
 The first command reads the rig snapshot. Check the run ID, status and timestamp. Only the second checks the independent heartbeat and scheduled phone notice. Confirm a recent `age_seconds` and positive `alarm_in_seconds` and `phone_in_seconds` during work. This check can still work when the rig is unreachable.
 

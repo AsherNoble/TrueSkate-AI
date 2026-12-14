@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import io
 import json
 import os
@@ -11,6 +12,7 @@ import re
 import shlex
 import subprocess
 import tarfile
+import time
 from pathlib import Path
 
 from v4_release import campaign, safe_relative
@@ -37,9 +39,86 @@ def packet(directory, spec, key):
     return out.getvalue()
 
 
+def launch_alerts(evidence, run, status, prior_seq, now):
+    """Check the Worker receipt and the phone reservation it protects."""
+    ack = evidence("heartbeat-ack")
+    phone = evidence("phone-state")
+    beat = evidence("heartbeat")
+    if not (
+        all(row.get("run") == run for row in (ack, phone, beat))
+        and type(ack.get("seq")) is int
+        and type(beat.get("seq")) is int
+        and 0 < ack["seq"] <= beat["seq"]
+        and ack.get("incident", True) is None
+        and isinstance(phone.get("sequence"), str)
+        and phone["sequence"].startswith("v4-" + run[:16] + "-")
+        and phone["sequence"] == beat.get("standby")
+    ):
+        return False
+    if status == "finished":
+        # A fully reconciled resume can reuse its original closed acknowledgment.
+        return (
+            beat.get("event") == "finish" and beat["seq"] == ack["seq"]
+            and ack.get("closed") is True and ack.get("next", True) is None
+            and phone.get("status") == "closed"
+        )
+    # Older runners could publish a running snapshot during receipt replay.
+    # A new beat may already be in flight when we read the last accepted one.
+    return (
+        status == "running" and beat.get("event") in ("start", "resume", "beat")
+        and ack["seq"] > prior_seq and ack.get("closed") is False
+        and type(ack.get("next")) is int and ack["next"] > now * 1000
+        and phone.get("status") == "armed"
+        and type(phone.get("due")) is int and phone["due"] > now
+    )
+
+
+def wait_for_launch(process, evidence, spec, key, previous, prior_seq, *, seconds=90):
+    """Confirm this process or leave it untouched for manual reconciliation."""
+    run = spec["run"]
+    until = time.monotonic() + seconds
+    while True:
+        # Poll first so a quick terminal exit always gets one final read.
+        exited = process.poll() is not None
+        state = evidence("state")
+        if state != previous and state.get("pid") == process.pid:
+            started = evidence("started")
+            status = state.get("status")
+            if not (
+                type(state["pid"]) is int
+                and state.get("run") == started.get("run") == run
+                and started.get("key") == key and state.get("incident") is None
+                and status in ("running", "finished")
+            ):
+                break
+            if launch_alerts(evidence, run, status, prior_seq, time.time()):
+                if status == "finished":
+                    # Only this run contributes to final totals. ETA includes history.
+                    final = evidence("finished")
+                    rows = state.get("observed", [])
+                    if (
+                        state.get("phase") == "done"
+                        and final.get("run") == run and final.get("key") == key
+                        and type(final.get("completed")) is int
+                        and type(state.get("completed")) is int
+                        and state["completed"] == final["completed"] == len(rows) == len(spec["cycles"])
+                        and all(type(row["clips"]) is int and row["clips"] > 0 for row in rows)
+                        and type(final.get("verified")) is int
+                        and final["verified"] == sum(row["clips"] for row in rows)
+                    ):
+                        return status
+                    break
+                if not exited and process.poll() is None:
+                    return status
+        if exited or time.monotonic() >= until:
+            break
+        time.sleep(.2)
+    raise SystemExit("Launch unconfirmed. Inspect status and heartbeat without redispatching.")
+
+
 # This bootstrap lives on the laptop and travels on stdin's SSH command line.
 # It verifies the entire checked transfer before installing or importing code.
-BOOT = r"""
+BOOT = inspect.getsource(launch_alerts) + inspect.getsource(wait_for_launch) + r"""
 import hashlib,io,json,os,sys,subprocess,tarfile,tempfile,time
 from pathlib import Path,PurePosixPath
 os.umask(0o077)
@@ -97,11 +176,22 @@ if action in ("install-services","verify-services","renew-test-profile"):
 check(not service)
 if action in ("check","status"):
     sys.exit(subprocess.run(args+[action],cwd=root,env=env).returncode)
+# Popen alone cannot prove that the child acquired the campaign lock or
+# registered its first alarm. Read only atomic receipts from this launch.
+run=spec["run"]
+folder=Path.home()/"trueskate-evidence"/("V4-RUN-"+run)
+def evidence(stem):
+    path=folder/(stem+".json")
+    if not os.path.lexists(path):return {}
+    check(path.resolve(strict=True)==path and path.is_file())
+    row=json.loads(path.read_bytes())
+    check(isinstance(row,dict))
+    return row
+
 pending=False
 preflight=None
 if action=="resume" and spec.get("previous_setup"):
-    started=Path.home()/"trueskate-evidence"/("V4-RUN-"+spec["run"])/"started.json"
-    pending=json.loads(started.read_bytes())["key"]!=key
+    pending=evidence("started")["key"]!=key
 if action=="run" or pending:
     result=subprocess.run(args+["check"],cwd=root,env=env,stdout=subprocess.PIPE,check=True)
     checked=json.loads(result.stdout.splitlines()[-1])
@@ -111,11 +201,16 @@ if action=="run" or pending:
         preflight=checked["eta"]
         check(preflight["closure"]["seconds"] and preflight["campaign"]["seconds"]>0)
 check(action in ("run","resume"))
+previous=evidence("state")
+prior_seq=evidence("heartbeat-ack").get("seq",0)
+check(type(prior_seq) is int and prior_seq>=0)
+
 log=root/("runner-"+str(time.time_ns())+".log")
 with log.open("xb") as out:
     p=subprocess.Popen(args+[action],cwd=root,env=env,stdin=subprocess.DEVNULL,
                        stdout=out,stderr=subprocess.STDOUT,close_fds=True,start_new_session=True)
-receipt=dict(detached=p.pid,run=spec["run"],log=log.name,package=name)
+status=wait_for_launch(p,evidence,spec,key,previous,prior_seq)
+receipt=dict(detached=p.pid,run=run,log=log.name,package=name,status=status)
 if preflight is not None:receipt["preflight_eta"]=preflight
 print(json.dumps(receipt),flush=True)
 """
@@ -131,8 +226,11 @@ def acknowledge(action, run, output):
         require(
             reply.get("run") == run
             and type(reply.get("detached")) is int
-            and reply["detached"] > 1,
-            "no detached controller receipt, check status",
+            and reply["detached"] > 1
+            and isinstance(reply.get("log"), str)
+            and re.fullmatch(r"runner-[0-9]+\.log", reply["log"])
+            and reply.get("status") in ("running", "finished"),
+            "launch unconfirmed, check status and heartbeat without redispatching",
         )
         if action == "run":
             require(
@@ -239,16 +337,26 @@ def main():
         ]
     )
     connection = transport(args.ssh_host)
-    result = subprocess.run(
-        [*connection, remote],
-        input=payload,
-        timeout=900 if service else 210,
-        stdout=subprocess.PIPE,
-        check=False,
-    )
-    if result.returncode:
-        raise SystemExit(result.returncode)
-    reply = acknowledge(args.action, spec["run"], result.stdout)
+    launching = args.action in ("run", "resume")
+    try:
+        result = subprocess.run(
+            [*connection, remote],
+            input=payload,
+            timeout=900 if service else 300 if launching else 210,
+            stdout=subprocess.PIPE,
+            check=False,
+        )
+        if result.returncode and not launching:
+            raise SystemExit(result.returncode)
+        require(result.returncode == 0, "unconfirmed SSH result")
+        reply = acknowledge(args.action, spec["run"], result.stdout)
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        if launching:
+            raise SystemExit(
+                "Launch unconfirmed. Check status and the independent heartbeat. "
+                "Do not redispatch."
+            ) from None
+        raise
     print(json.dumps(reply), flush=True)
 
 
