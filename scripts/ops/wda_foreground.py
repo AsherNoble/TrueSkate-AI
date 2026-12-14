@@ -1,12 +1,95 @@
 """One playback's read-only foreground polls. No commands or retries."""
 from http.client import HTTPConnection
 import json
+from socket import MSG_PEEK
+import threading
 import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPHandler, Request, build_opener
 
 PATH = "/wda/activeAppInfo"
 PLAYBACK_POLL_S = 2
+
+
+class PlaybackDeadline:
+    """One sleeping watchdog per V4 playback. Never block the serial loop on HTTP."""
+
+    def __init__(self, done, unsafe, clock=time.monotonic):
+        self._done, self._unsafe, self._clock = done, unsafe, clock
+        self._changed = threading.Condition()
+        self._until = self._reason = None
+        self._expired = self._sealed = False
+        self._thread = threading.Thread(target=self._watch, daemon=True)
+
+    def start(self):
+        self._thread.start()
+
+    def begin(self, start):
+        with self._changed:
+            if self._done.is_set() or self._expired:
+                raise RuntimeError("foreground guard retired")
+            self._until = start + PLAYBACK_POLL_S
+            self._changed.notify()
+
+    def _expire_if_due(self):
+        if self._until is not None and self._clock() >= self._until:
+            self._until = None
+            self._expired = True
+            self._unsafe.set()
+
+    def _watch(self):
+        with self._changed:
+            while not self._done.is_set() and not self._reason:
+                self._expire_if_due()
+                if self._expired:
+                    return
+                self._changed.wait(None if self._until is None else self._until - self._clock())
+
+    def check_connected(self):
+        # A connection may have taken the whole budget, or the player disarmed.
+        with self._changed:
+            self._expire_if_due()
+            if self._until is None:
+                raise RuntimeError("foreground guard retired before GET")
+
+    def finish(self, reason):
+        """A late reader can explain a latched stop but never undo or repeat it."""
+        with self._changed:
+            if self._sealed or (self._done.is_set() and not self._expired):
+                return True
+            # If the guard owns the lock at expiry the watchdog cannot wake
+            # first. Charge that boundary before clearing the deadline.
+            self._expire_if_due()
+            self._until = None
+            self._reason = reason
+            self._changed.notify()
+            if reason and not self._expired:
+                self._unsafe.set()
+            return self._expired or bool(reason)
+
+    def stop(self):
+        # Retire under the same lock as expiry before switching to the helper.
+        with self._changed:
+            self._expire_if_due()
+            self._until = None
+            self._done.set()
+            self._changed.notify()
+
+    def result(self, reader_joined):
+        with self._changed:
+            if not self._done.is_set():
+                raise RuntimeError("foreground guard still active")
+            if not self._sealed and self._expired and (not reader_joined or not self._reason):
+                self._reason = "guard-read-failed"
+            self._sealed = True
+        # stop() has already retired the deadline under the same lock. Waiting
+        # for the sleeping thread to exit is cleanup only, never a safety gate.
+        self._thread.join(timeout=.25)
+        return self._reason
+
+
+class NoReplyTimeout(TimeoutError):
+    """Only a connect timeout or a socket timeout before the first response byte."""
 
 
 class PollTiming:
@@ -43,15 +126,31 @@ class PollTiming:
 class V4PollTiming(PollTiming):
     """Time ordinary urllib GETs without sharing a socket or installing a global opener."""
 
-    def __init__(self):
+    def __init__(self, deadline=None):
         super().__init__()
+        self._deadline = deadline
         self._http_steps = [[None, None, None] for _ in self._times]
         mark = self._mark
 
         class Connection(HTTPConnection):
             def connect(self):
-                super().connect()
+                try:
+                    super().connect()
+                except TimeoutError as exc:
+                    raise NoReplyTimeout from exc
                 mark(0)
+                if deadline is not None:
+                    deadline.check_connected()
+
+            def getresponse(self):
+                # readline() can time out after silently consuming partial headers.
+                # Peek once on this socket without consuming bytes or sending a GET.
+                try:
+                    if not self.sock.recv(1, MSG_PEEK):
+                        raise ValueError("empty foreground response")
+                except TimeoutError as exc:
+                    raise NoReplyTimeout from exc
+                return super().getresponse()
 
         class Handler(HTTPHandler):
             def http_open(self, req):
@@ -65,6 +164,11 @@ class V4PollTiming(PollTiming):
                 return reply
 
         self._opener = build_opener(Handler)
+
+    def begin(self, start):
+        if self._deadline is not None:
+            self._deadline.begin(start)
+        super().begin(start)
 
     def _mark(self, stage):
         # These timestamps are diagnostic only. The guard times and adjudicates

@@ -22,7 +22,7 @@ from bench_pico_disarmed_link import run as check_board
 from collect_pico_gestures import start_recording, verify_gameplay, verify_workshop
 from play_pico_kickflip import run as play
 from record_pico_kickflips import GAME, RUNNER, http, is_reply_timeout, wda_read
-from wda_foreground import PLAYBACK_POLL_S, PollTiming, V4PollTiming
+from wda_foreground import PLAYBACK_POLL_S, NoReplyTimeout, PlaybackDeadline, PollTiming, V4PollTiming
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.workshop_bookends import Bookends
@@ -1124,6 +1124,11 @@ def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, re
         if timing is not None:
             timing.complete(end - start)
     except Exception as exc:
+        if isinstance(timing, V4PollTiming):
+            # urllib wraps connection failures. A timeout after any response byte
+            # cannot prove which app was foreground and must not permit recovery.
+            silent = isinstance(getattr(exc, 'reason', exc), NoReplyTimeout)
+            return 'guard-read-timeout' if silent else 'guard-read-failed'
         return 'guard-read-timeout' if is_reply_timeout(exc) else 'guard-read-failed'
     return None
 
@@ -1142,17 +1147,23 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
             reader = ForegroundReader(phone, retain_times=True)
         else:
             reader = ForegroundReader(phone)
-    timing = None
+    timing = deadline = None
     if reader is None and os.getenv('TRUESKATE_V4_GAME_RETURN') == '1':
-        timing = V4PollTiming()
+        deadline = PlaybackDeadline(done, unsafe, time.monotonic)
+        timing = V4PollTiming(deadline)
+    stop = deadline.stop if deadline else done.set
     def confirmed_disarm():
-        done.set()
+        stop()
         after_disarm()
     def guard():
         try:
             while not done.wait(.5):
                 reason = motion_guard_failure(args.pause_file, phone, witness_worker, broadcast_receiver,
                                               reader=reader, timing=timing)
+                if deadline:
+                    if deadline.finish(reason):
+                        return
+                    continue
                 if reason is None:
                     continue
                 # A request issued while armed can return during the closing helper switch.
@@ -1167,7 +1178,13 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
     with board_port(args) as port:
         time.sleep(.25)
         port.reset_input_buffer()
-        guard_thread.start()
+        if deadline:
+            deadline.start()
+        try:
+            guard_thread.start()
+        except BaseException:
+            stop()
+            raise
         was_enabled = gc.isenabled()
         gc.collect()
         gc.disable()
@@ -1181,8 +1198,13 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
         finally:
             if was_enabled:
                 gc.enable()
-            done.set()
+            stop()
             guard_thread.join(3)
+            reader_joined = not guard_thread.is_alive()
+            if deadline:
+                reason = deadline.result(reader_joined)
+                if reason:
+                    failures.append(reason)
             # Only report after playback exits. A logging error must never mask cancellation.
             if failures:
                 try:
@@ -1190,7 +1212,7 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
                 except OSError:
                     pass
             measured = reader if reader is not None else timing
-            if measured is not None and not guard_thread.is_alive():
+            if measured is not None and reader_joined:
                 try:
                     event_logger(args.out/'events.jsonl')('foreground-read-counts',**measured.stats())
                 except OSError:

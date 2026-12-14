@@ -84,11 +84,12 @@ def test_v4_late_foreground_cancels_before_publishing_ordinary_poll_times(tmp_pa
     port=SimpleNamespace(reset_input_buffer=silence)
     monkeypatch.setattr(capture,'board_port',lambda a:capture.nullcontext(port))
     monkeypatch.setattr(capture.sched.timed,'physical_step',lambda *a,**k:5000)
-    ticks=iter([4.,4.125,5.,7.25])
-    monkeypatch.setattr(capture,'time',SimpleNamespace(monotonic=lambda:next(ticks),sleep=silence))
+    now=[4.]
+    monkeypatch.setattr(capture,'time',SimpleNamespace(monotonic=lambda:now[0],sleep=silence))
     requests=[]
     def http(self,url,*,timeout):
         requests.append((url,timeout))
+        now[0]+= .125 if len(requests)==1 else 2.25
         return {'value':{'bundleId':capture.GAME}}
     log=tmp_path/'events.jsonl'
     def play(port,**kw):
@@ -107,7 +108,7 @@ def test_v4_late_foreground_cancels_before_publishing_ordinary_poll_times(tmp_pa
     assert isinstance(stats.pop('host_s'),float)
     assert stats==dict(event='foreground-read-counts',polls=2,completed=1,max_completed_ms=125,
                        poll_http_host_monotonic_s=[[None]*3,[None]*3],
-                       poll_host_monotonic_s=[[4.,4.125],[5.,7.25]],omitted_poll_times=0)
+                       poll_host_monotonic_s=[[4.,4.125],[4.125,6.375]],omitted_poll_times=0)
     assert 'private-host' not in log.read_text() and capture.GAME not in log.read_text()
 
 

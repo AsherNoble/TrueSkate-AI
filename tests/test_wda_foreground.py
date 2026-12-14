@@ -82,8 +82,10 @@ def test_v4_urllib_gets_keep_fresh_sockets_and_never_follow_redirects(endpoint, 
 
 @pytest.mark.parametrize("failure,reason,steps", [
     ("connect", "guard-read-timeout", [None, None, None]),
-    ("headers", "guard-read-timeout", [.125, None, None]),
-    ("body", "guard-read-timeout", [.125, 1., None]),
+    ("silent", "guard-read-timeout", [.125, None, None]),
+    ("empty", "guard-read-failed", [.125, None, None]),
+    ("headers", "guard-read-failed", [.125, None, None]),
+    ("body", "guard-read-failed", [.125, 1., None]),
     ("truncated", "guard-read-failed", [.125, 1., None]),
     ("late", "guard-read-timeout", [.125, 1., 2.25]),
     ("wrong", "other-foreground", [.125, 1., 2.25]),
@@ -115,12 +117,18 @@ def test_v4_urllib_substeps_and_original_deadline(tmp_path, monkeypatch, failure
             now[0] = 2. if failure == "ontime" else 2.25
             return super().read(*args)
 
+    def peek(n, flags):
+        assert n == 1 and flags == wda.MSG_PEEK
+        if failure == "silent":
+            raise TimeoutError
+        return b"" if failure == "empty" else response[:1]
+
     def connect(conn):
         connections.append(conn.timeout)
         if failure == "connect":
             raise TimeoutError
         now[0] = .125
-        conn.sock = SimpleNamespace(sendall=sends.append, makefile=lambda mode: Stream(response),
+        conn.sock = SimpleNamespace(sendall=sends.append, recv=peek, makefile=lambda mode: Stream(response),
                                     close=lambda: None)
 
     monkeypatch.setattr(wda.HTTPConnection, "connect", connect)
