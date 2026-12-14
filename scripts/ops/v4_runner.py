@@ -25,7 +25,7 @@ if __name__ == "__main__" and sys.flags.isolated:
     )
 
 from build_v4_tranche import TARGET
-from v4_cycle import Cycle, sealed
+from v4_cycle import GIB, Cycle, sealed
 from v4_eta import (
     effective,
     forecast,
@@ -57,6 +57,7 @@ from v4_runtime import (
 
 BEAT = 40
 MAX_TRIES = 3
+SETUP_RESERVE = 13 * GIB  # Same 8 GiB storage, 2 scratch and 3 for a take as Cycle.preflight.
 
 
 def report_failure(phase, detail):
@@ -816,7 +817,12 @@ class Runner:
         )
         if self.spec.get("previous_setup"):
             require(resume, "a preserved setup uses explicit resume")
-            if read(self.folder / "started.json")["key"] != self.key:
+            replacing = read(self.folder / "started.json")["key"] != self.key
+            # A crash after the setup move can leave the new key without a
+            # dispatch. Check both cases before the first booking or rearm.
+            if replacing or not os.path.lexists(self.cycle.directory / "dispatch.json"):
+                self.rig.free(SETUP_RESERVE)
+            if replacing:
                 from v4_preflight import reconcile_setup
                 from v4_services import ready
 
@@ -929,6 +935,7 @@ class Runner:
         if self.spec.get("previous_setup"):
             from v4_preflight import reconcile_setup
 
+            available = self.rig.free(SETUP_RESERVE)
             for i in range(1, len(self.spec["cycles"])):
                 self.make_cycle(i).free_paths(fresh=True)
             proof = reconcile_setup(self, apply=False)
@@ -944,6 +951,7 @@ class Runner:
             )
             return {
                 "ready": ready(self.rig, proof["deadline"]),
+                "free_gib": round(available / GIB, 2),
                 "setup_only": not proof.get("withheld"),
                 "withheld": proof.get("withheld"),
                 "recording_starts": int(bool(proof.get("recorded"))),

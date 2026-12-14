@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -212,7 +213,12 @@ def serial_restore(work, store, scratch, plan, pins):
     index = archive.load_remote_index(store, receipt["archive"])
     require(archive.identity(index) == receipt["index_sha256"], "remote index changed")
     required = sum(f["bytes"] for f in index["files"] + index.get("packs", []))
-    Rig().free(required + 2**28)
+    Rig().free(required + verifier.RESERVE)
+    # The verifier's control scratch can be on a different volume from evidence.
+    require(
+        shutil.disk_usage(scratch).free >= verifier.FLOOR + verifier.RESERVE + required,
+        "insufficient disk space for serial restore scratch",
+    )
     with tempfile.TemporaryDirectory(dir=scratch) as folder:
         restored = archive.restore(
             store,

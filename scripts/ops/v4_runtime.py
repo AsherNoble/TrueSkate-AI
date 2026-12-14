@@ -227,6 +227,12 @@ class Lease:
             type(minutes) is int and 1 <= minutes <= 480, "invalid booking duration"
         )
         self.rig.idle(self.holds)
+        # The marker is a second link to owner and must be renamed back
+        # on release. Refuse an incompatible mount before creating either file.
+        require(
+            self.directory.stat().st_dev == self.rig.marker.parent.stat().st_dev,
+            "lease owner and rig marker must be on the same filesystem",
+        )
         require(
             not any(
                 os.path.lexists(p)
