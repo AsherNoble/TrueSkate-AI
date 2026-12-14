@@ -236,7 +236,7 @@ def build(
     validation_after=None,
     finish_by=None,
     rolling_pair=False,
-    identity=None,
+    runner=None,
 ):
     os.umask(0o077)
     now = now or datetime.now(UTC)
@@ -288,7 +288,7 @@ def build(
             and failures,
             "rolling pilot requires a new four-hour maximum, two 73-clip cycles and reclaim",
         )
-    require(identity is None or (rolling_pair and previous_setup is None),
+    require(runner is None or (rolling_pair and previous_setup is None),
             "a temporary runner needs a fresh rolling pilot")
     old = campaign(previous_setup, previous_key) if previous_setup else None
     cycles = []
@@ -327,9 +327,9 @@ def build(
                 >= 2,
                 "validation cell lacks previous full admissions",
             )
-    if identity is not None:
+    if runner is not None:
         launch_before = min(
-            launch_before, when(identity["deadline"]) - timedelta(hours=hours) - RESTORE_MARGIN
+            launch_before, when(runner["deadline"]) - timedelta(hours=hours) - RESTORE_MARGIN
         )
         require(now < launch_before, "insufficient time before the runner is restored")
     target = evidence / ("M1-RECURSIVE-" + cycles[0]["tranche"].upper())
@@ -385,8 +385,8 @@ def build(
         spec["failures"] = failures
     if rolling_pair:
         spec["rolling_pair"] = True
-        if identity is not None:
-            spec["identity"] = identity
+        if runner is not None:
+            spec["identity"] = runner
         validation(spec)
     if validation_after is not None:
         spec.update(validation_after=validation_after, finish_by=finish_by)
@@ -474,7 +474,7 @@ if __name__ == "__main__":
                 validation_after=args.validation_after,
                 finish_by=args.finish_by,
                 rolling_pair=args.rolling_pair,
-                identity=dict(zip(("ticket", "pin", "deadline"), args.identity, strict=True))
+                runner=dict(zip(("ticket", "pin", "deadline"), args.identity, strict=True))
                 if args.identity else None,
             )
         )
