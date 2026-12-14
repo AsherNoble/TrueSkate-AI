@@ -8,7 +8,7 @@
 
 ## Ownership
 
-The laptop worktree combines the collection and Drive branches. The private evidence folder `V4-RELIABILITY-20261214` contains the original Git references and a verified restoration of 1,104 files including cache entries. Its `PATCHES.md` gives a decision for every loose patch. Ten changes were integrated and tested. The other 26 include overlapping implementations, diagnostic tools and experiments with more concurrency. All 36 remain recoverable.
+The laptop worktree combines the collection and Drive branches. The private evidence folder `V4-RELIABILITY-20261214` contains the original Git references and a verified restoration of 956 files and 148 directories including the private cache. Its `PATCHES.md` gives a decision for every loose patch. Ten changes were integrated and tested. The other 26 include overlapping implementations, diagnostic tools and experiments with more concurrency. All 36 remain recoverable.
 
 After the restore check, 433 redundant development files were removed from the rig. The rig retains versioned execution releases, private evidence, the required service builds and data. The file-based handoff does not require keeping the old interactive terminal open.
 
