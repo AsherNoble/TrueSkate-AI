@@ -91,6 +91,17 @@ def clock(ip, run, token, guard):
     raise Blocked("XR2 helper clock did not authenticate")
 
 
+def timing_idle(info):
+    # The Objective-C endpoint boxes a C logical expression as NSNumber(0).
+    return (
+        type(info.get("schema_version")) is int
+        and info["schema_version"] == 1
+        and info.get("build_revision") == REVISION
+        and type(info.get("enabled")) in (int, bool)
+        and info["enabled"] == 0
+    )
+
+
 def probe(cfg, guard, get, post, close, measure=clock):
     from xr2_touch_timeline.capture_utils import wait_for_foreground
 
@@ -131,9 +142,7 @@ def probe(cfg, guard, get, post, close, measure=clock):
         check_owner()
         info = get(base + "/wda/actionTiming")["value"]
         require(
-            info["schema_version"] == 1
-            and info["build_revision"] == REVISION
-            and info["enabled"] is False,
+            timing_idle(info),
             "wrong WebDriverAgent timing build or active timing",
         )
         run = "v4-check-" + secrets.token_hex(8)
@@ -158,7 +167,12 @@ def probe(cfg, guard, get, post, close, measure=clock):
             wait_for_foreground(active, GAME)
         require(get("/wda/video")["value"] is None, "recorder state changed")
         return dict(
-            replies=good, revision=REVISION, game=True, idle=True, checked=utc()
+            replies=good,
+            revision=REVISION,
+            game=True,
+            idle=True,
+            checked=utc(),
+            timing_enabled=info["enabled"],
         )
     finally:
         check_owner()

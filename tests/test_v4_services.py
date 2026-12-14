@@ -228,6 +228,27 @@ def test_running_or_uncertain_wda_never_replaced(reply):
         check.refused(get)
 
 
+@pytest.mark.parametrize(
+    "value,accepted",
+    [
+        (0, True),
+        (False, True),
+        (1, False),
+        (True, False),
+        (None, False),
+        ("", False),
+        ("0", False),
+        (0.0, False),
+        ([], False),
+    ],
+)
+def test_signed_wda_boxes_disabled_timing_as_integer_zero(value, accepted):
+    info = dict(schema_version=1, build_revision=vs.REVISION, enabled=value)
+    assert check.timing_idle(info) is accepted
+    assert not check.timing_idle(dict(info, schema_version=True))
+    assert not check.timing_idle(dict(info, build_revision="unversioned"))
+
+
 def test_refused_socket_is_positive_evidence():
     def get(path):
         raise error.URLError(ConnectionRefusedError())
