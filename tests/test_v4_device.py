@@ -334,3 +334,16 @@ def test_opening_game_return_is_single_and_requires_idle_cold_scene(
         with pytest.raises((RuntimeError, HTTPError, ValueError)):
             run()
         assert actions == (["launch"] if case in ("wrong_scene", "declined") else [])
+
+
+def test_identity_check_needs_the_bounded_pilot_booking(monkeypatch):
+    key = "TRUESKATE_V4_IDENTITY_CHECK"
+    monkeypatch.setenv(key, "1")
+    book = dict(rolling_pair=True, target=73, plans={"0": "b" * 64}, identity_check=True)
+    assert transaction.capture_env(book)[key] == "1"
+    for plain in (None, {}, {k: v for k, v in book.items() if k != "identity_check"}):
+        assert key not in transaction.capture_env(plain)
+    for bad in (dict(book, identity_check=1), dict(book, identity_check=False),
+                dict(identity_check=True)):
+        with pytest.raises(rt.Blocked, match="identity"):
+            transaction.capture_env(bad)

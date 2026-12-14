@@ -1133,7 +1133,7 @@ def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, re
     return None
 
 
-def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=None, after_disarm=None, broadcast_receiver=None):
+def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=None, after_disarm=None, broadcast_receiver=None, session=None):
     done = threading.Event()
     failures = []
     reader = None
@@ -1150,7 +1150,12 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
     timing = deadline = None
     if reader is None and os.getenv('TRUESKATE_V4_GAME_RETURN') == '1':
         deadline = PlaybackDeadline(done, unsafe, time.monotonic)
-        timing = V4PollTiming(deadline)
+        if os.getenv('TRUESKATE_V4_IDENTITY_CHECK') == '1':
+            # Only a booking bound to the temporary XR2 runner sets this.
+            from v4_identity_reader import IdentityTiming
+            timing = IdentityTiming(deadline, session)
+        else:
+            timing = V4PollTiming(deadline)
     stop = deadline.stop if deadline else done.set
     def confirmed_disarm():
         stop()
@@ -1487,9 +1492,9 @@ def _run_capture(args, rsd, event, resources):
                             save(out/'screenshot-call-widths.json',shots.timing(5000))
                     run_player(args,plan,phone,expired,expected_boot=boot,
                                witness_worker=worker,after_disarm=close_after_disarm,
-                               broadcast_receiver=broadcast_receiver or display_process)
+                               broadcast_receiver=broadcast_receiver or display_process,session=session)
             else:
-                run_player(args,plan,phone,expired,expected_boot=boot)
+                run_player(args,plan,phone,expired,expected_boot=boot,session=session)
                 if marks:
                     marks.closing()
                     event('closing-marker-finished',remaining_s=stop_deadline-time.monotonic())

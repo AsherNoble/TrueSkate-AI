@@ -201,3 +201,37 @@ def test_timing_rows_cannot_outgrow_the_ordinary_record(wire):
     stats = wire.reader.stats()
     assert len(stats["identity_phone_s"]) == len(stats["poll_host_monotonic_s"]) == 360
     assert stats["omitted_poll_times"] == 1
+
+
+@pytest.mark.parametrize("session", [SESSION, None])
+def test_player_uses_the_booked_session_or_never_opens_the_board(wire, monkeypatch, tmp_path, session):
+    """Through run_player: a bad session stops before the board port is opened."""
+    from contextlib import nullcontext
+
+    monkeypatch.delenv("TRUESKATE_WDA_FOREGROUND_TAKE", raising=False)
+    monkeypatch.setenv("TRUESKATE_V4_GAME_RETURN", "1")
+    monkeypatch.setenv("TRUESKATE_V4_IDENTITY_CHECK", "1")
+    wire.payload["value"]["bundleId"] = "private"
+    unsafe, opened = Event(), []
+    port = SimpleNamespace(reset_input_buffer=lambda: None)
+    monkeypatch.setattr(capture, "time", __import__("time"))
+    monkeypatch.setattr(capture, "board_port", lambda args: opened.append(1) or nullcontext(port))
+    monkeypatch.setattr(capture.sched.timed, "physical_step", lambda *a, **kw: 5000)
+
+    def playback(port, **kwargs):
+        assert unsafe.wait(4)
+        raise RuntimeError("synthetic playback cancelled")
+
+    monkeypatch.setattr(capture, "play", playback)
+    args = SimpleNamespace(out=tmp_path, pause_file=tmp_path / "pause")
+    plan = dict(gestures=[], duration_ms=2000, board_phase_us=0)
+    if session is None:
+        with pytest.raises(ValueError, match="owned WDA session"):
+            capture.run_player(args, plan, ORIGIN, unsafe, session=session)
+        assert not opened and not wire.sent
+        return
+    with pytest.raises(RuntimeError, match="synthetic playback"):
+        capture.run_player(args, plan, ORIGIN, unsafe, session=session)
+    assert len(wire.sent) == 1 and wire.sent[0].startswith(b"GET /wda/activeAppIdentity ")
+    event = json.loads((tmp_path / "events.jsonl").read_text().splitlines()[0])
+    assert event["reason"] == "other-foreground"

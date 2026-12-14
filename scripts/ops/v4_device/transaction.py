@@ -29,6 +29,7 @@ def capture_env(book=None):
     env.pop("TRUESKATE_WDA_FOREGROUND_TAKE", None)
     env.pop("TRUESKATE_WDA_FOREGROUND_TIMING_TAKE", None)
     env.pop("TRUESKATE_V4_ROLLING_SHOT", None)
+    env.pop("TRUESKATE_V4_IDENTITY_CHECK", None)
     if book is not None and "rolling_pair" in book:
         require(
             book["rolling_pair"] is True
@@ -36,6 +37,13 @@ def capture_env(book=None):
             "invalid rolling screenshot booking",
         )
         env["TRUESKATE_V4_ROLLING_SHOT"] = "1"
+    if book is not None and "identity_check" in book:
+        # The route exists only on the temporary runner, for the approved pilot.
+        require(
+            book["identity_check"] is True and book.get("rolling_pair") is True,
+            "invalid foreground identity booking",
+        )
+        env["TRUESKATE_V4_IDENTITY_CHECK"] = "1"
     return env
 
 
