@@ -159,7 +159,11 @@ def timing(folder, root, opened, blocked):
         txn = attempt / "batch-01/restore-transaction/events.jsonl"
         if txn.is_file():
             start = next(e["utc"] for e in controller if e["phase"] == "collect")
-            end = next(e["utc"] for e in controller if e["phase"] == "verify-stop")
+            # A successful physical wrapper proceeds directly to settlement,
+            # even when every captured movie is later withheld.
+            end = next(
+                e["utc"] for e in controller if e["phase"] in ("verify-stop", "settle")
+            )
             parts, totals = spans(
                 start, end, [(e["utc"], e["phase"]) for e in events(txn)], "pre-install"
             )

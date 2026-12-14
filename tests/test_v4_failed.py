@@ -409,3 +409,37 @@ def test_timing_hold_can_only_spend_the_unfinished_sibling(tmp_path, bad, monkey
         timing, policy = inspect()
         assert len(timing["guards"]) == 2 and timing["frames"] == 15
         assert policy == {"remaining_plans": {"new": "checked"}}
+
+
+def test_timing_prices_both_guard_exits_then_direct_settlement(tmp_path):
+    folder, root = tmp_path / "run", tmp_path / "current"
+    folder.mkdir()
+
+    def stamp(i):
+        return f"2026-12-14T00:00:{i:02d}Z"
+
+    def log(path, events):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write(path, b"".join(encode(dict(utc=stamp(t), phase=p)) for t, p in events))
+
+    write(folder / "events.jsonl", b"")
+    for i, attempt in enumerate(
+        [
+            folder / "round4i-guard-01/collector",
+            folder / "round4i-guard-02/collector",
+            root,
+        ]
+    ):
+        start = 10 * i
+        stop = [(start + 5, "verify-stop")] if i < 2 else []
+        log(
+            attempt / "controller/events.jsonl",
+            [(start, "collect"), *stop, (start + 8, "settle")],
+        )
+        log(
+            attempt / "batch-01/restore-transaction/events.jsonl",
+            [(start + 1, "capture"), (start + 4, "restore")],
+        )
+    detail = failed.timing(folder, root, stamp(0), stamp(30))
+    assert [a["phase_seconds"]["restore"] for a in detail["attempts"]] == [1, 1, 4]
+    assert sum(detail["phase_seconds"].values()) == 30
