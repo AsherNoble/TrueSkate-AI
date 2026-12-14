@@ -46,9 +46,21 @@ export class RigWatch extends DurableObject {
     const id = next.incident.id
     if (this.current()?.incident?.id !== id) return
     if (!next.probe) {
-      try {
-        if (!await publish(this.env.NTFY_TOPIC, next, fetch)) return
-      } catch { return } // Delivery may have succeeded. Reconcile from the topic on retry.
+      // Keep only bounded transport diagnostics. Never store the topic or response body.
+      let result = { step: "request", status: 0 }
+      const note = (step, status, code) => { result = { step, status, code } }
+      let sent = false
+      try { sent = await publish(this.env.NTFY_TOPIC, next, fetch, note) }
+      catch (error) { result.failed = error?.name === "TimeoutError" ? "timeout" : "transport" }
+      if (!sent) {
+        const updated = this.current()
+        if (updated?.incident?.id === id && !updated.incident.sent &&
+            updated.incident.attempts === next.incident.attempts) {
+          updated.incident.lastFailure = result
+          await this.persist(updated)
+        }
+        return
+      }
     }
     const current = this.current()
     if (current?.incident?.id === id) await this.persist(delivered(current, id))
