@@ -28,6 +28,7 @@ def export(home, key, run, commit, slug):
     """Sent over SSH. Read only fixed names under the pinned private installation."""
     import hashlib
     import json
+    import math
     import re
 
     def check(condition):
@@ -265,6 +266,22 @@ def export(home, key, run, commit, slug):
                         )
                         if k in event
                     }
+        # The observer can stay open during export on an interrupted take.
+        # Keep actual media span distinct from that wall clock, without
+        # transferring frame indices, movie bytes, app names or phone IDs.
+        pts_path = path / "native_pts.json"
+        if pts_path.is_file():
+            pts = json.loads(raw(pts_path))
+            check(
+                isinstance(pts, list)
+                and len(pts) >= 2
+                and all(type(x) in (int, float) and math.isfinite(x) for x in pts)
+                and all(a < b for a, b in zip(pts, pts[1:]))
+            )
+            measured["media"] = {
+                "frames": len(pts),
+                "first_to_last_seconds": round(pts[-1] - pts[0], 6),
+            }
         if (path / "recorder-timing.jsonl").is_file():
             measured["recorder"] = [
                 {

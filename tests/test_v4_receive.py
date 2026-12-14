@@ -52,6 +52,7 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
         dict(event="foreground-read-counts", host_s=2, completed=1, token="sensitive"),
     )
     put(take / "native.mp4", b"sensitive")
+    put(take / "native_pts.json", [13.0, 13.02, 13.044])
     put(
         take / "recorder-timing.jsonl",
         dict(host_s=2, step="stop", reply_s=1, other="sensitive"),
@@ -166,7 +167,8 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
         assert "setup.jsonl" not in data
     measured = json.loads(data["takes/" + RID + ".json"])["measured"]
     assert (
-        measured["recorder"][0]["reply_s"] == 1
+        measured["media"] == {"frames": 3, "first_to_last_seconds": 0.044}
+        and measured["recorder"][0]["reply_s"] == 1
         and measured["foreground"]["completed"] == 1
     )
     rt.append(
@@ -180,6 +182,10 @@ def test_ssh_export_only_selected_receipts_and_timings(tmp_path, count, recorded
     recv.stage(mirror, export())
     with pytest.raises(rt.Blocked):
         recv.stage(mirror, {"estimate.json": b"different"})
+    rt.replace(take / "native_pts.json", [13.0, 13.0])
+    with pytest.raises(ValueError):
+        export()
+    rt.replace(take / "native_pts.json", [13.0, 13.02, 13.044])
     (take / "events.jsonl").unlink()
     (take / "events.jsonl").symlink_to(cycle.parent / "heartbeat.json")
     with pytest.raises(ValueError):
