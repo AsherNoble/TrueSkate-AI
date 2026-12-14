@@ -163,13 +163,21 @@ def location(rig, name):
     return path
 
 
-def ready(rig, deadline):
-    ptr = rig.runtime / CURRENT
-    if not os.path.lexists(ptr):
-        return False
-    head = read(ptr)
+def last_verified(rig):
+    """Follow the current receipt, including the original per-pair format."""
+    head = read(rig.runtime / CURRENT)
     folder = location(rig, head["folder"])
-    receipt = read(folder / "working.json", head["receipt"])
+    base = folder
+    if "check" in head:
+        require(
+            re.fullmatch(r"check-[0-9a-f]{12}", head["check"]), "invalid check location"
+        )
+        base = folder / head["check"]
+    receipt = read(base / "working.json", head["receipt"])
+    require(
+        "check" not in head or head["check"] == receipt["check"],
+        "different check owner",
+    )
     work = folder / receipt["check"]
     require(
         work.parent == folder and re.fullmatch(r"check-[0-9a-f]{12}", work.name),
@@ -196,6 +204,13 @@ def ready(rig, deadline):
         and receipt["game"] is True,
         "missing XR2 service verification",
     )
+    return folder, receipt
+
+
+def ready(rig, deadline):
+    if not os.path.lexists(rig.runtime / CURRENT):
+        return False
+    folder, receipt = last_verified(rig)
     if min(map(when, receipt["expires"].values())) <= max(when(utc()), when(deadline)):
         return False
     return products(folder, config(rig), deadline) == receipt["expires"]

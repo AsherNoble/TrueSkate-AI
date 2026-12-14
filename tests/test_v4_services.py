@@ -202,6 +202,17 @@ def test_ready_requires_two_launch_proofs_and_real_release(rig, monkeypatch):
         with pytest.raises(rt.Blocked):
             vs.ready(rig, deadline)
     put(body)
+    # Repeated service checks have their own immutable receipts.
+    proof = rt.write(work / "working.json", body)
+    head = dict(folder=folder.name, check=work.name, receipt=proof)
+    rt.replace(rig.runtime / vs.CURRENT, head)
+    assert vs.ready(rig, deadline)
+    assert rt.read(folder / "working.json") == body
+    for wrong in ("../other", "check-1234"):
+        rt.replace(rig.runtime / vs.CURRENT, dict(head, check=wrong))
+        with pytest.raises(rt.Blocked):
+            vs.ready(rig, deadline)
+    rt.replace(rig.runtime / vs.CURRENT, head)
     rig.stop.touch()
     with pytest.raises(rt.Blocked):
         vs.ready(rig, deadline)

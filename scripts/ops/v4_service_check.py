@@ -251,7 +251,7 @@ def service(rig, name, deadline, holds, *, replace_apps=False, renew_test=False)
                 "XR2 services checked" if ok else "XR2 service check stopped"
             )
         key = write(
-            folder / "working.json",
+            out / "working.json",
             dict(
                 result,
                 expires=expires,
@@ -262,6 +262,6 @@ def service(rig, name, deadline, holds, *, replace_apps=False, renew_test=False)
                 released=done,
             ),
         )
-        replace(rig.runtime / CURRENT, dict(folder=name, receipt=key))
+        replace(rig.runtime / CURRENT, dict(folder=name, check=out.name, receipt=key))
         require(ready(rig, deadline), "XR2 service proof failed readback")
         return dict(ready=True, expires=expires, **result)
