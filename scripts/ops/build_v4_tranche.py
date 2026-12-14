@@ -23,7 +23,71 @@ def recipe_of(plan, teachers):
     return teachers[digests.pop()]
 
 
-def allocation(histories, pools, park_inputs, teachers, limit, remote_dir):
+def _choice_order(blocks, recipes, inventory, totals, by_cell):
+    """Return a deficit-ordered tuple of recipe names or None if no such tuple fits.
+
+    The caller has already computed the park and board quotas. Every block
+    takes up to three consecutive fresh rows from its recipe. Row order inside
+    a recipe is immaterial to the number used. Row verification is separate.
+    """
+    from functools import lru_cache
+
+    amounts = Counter()
+    for cell, goal in blocks:
+        amounts[cell] += goal
+    cells = tuple(amounts)
+    required = tuple((amounts[cell] + 72) // 73 for cell in cells)
+    targets = tuple(cells.index(cell) for cell, _ in blocks)
+    initial = tuple(inventory[r] for r in recipes)
+    missing = frozenset(range(len(recipes))) if len(cells) >= 3 else frozenset()
+
+    def step(i, stock, need, missing, k):
+        used = min(3, stock[k])
+        amounts = list(stock)
+        amounts[k] -= used
+        rest = list(need)
+        cell = targets[i]
+        rest[cell] = max(0, rest[cell] - used)
+        return i + 1, tuple(amounts), tuple(rest), missing - {k}
+
+    @lru_cache(maxsize=4096)
+    def feasible(i, stock, need, missing):
+        if len(missing) > len(blocks) - i or sum(need) > sum(stock):
+            return False
+        if i == len(blocks):
+            return not any(need)
+        if any(need[j] and j not in targets[i:] for j in range(len(need))):
+            return False
+        return any(n and feasible(*step(i, stock, need, missing, k)) for k, n in enumerate(stock))
+
+    # Skip a preferred choice only if its suffix could not fill the very
+    # same quotas with this row consumption rule. At most 11 blocks in V4.
+    stock, need = initial, required
+    sums, at_cell = Counter(totals), Counter(by_cell)
+    choices = []
+    for i, (cell, goal) in enumerate(blocks):
+        def rank(k):
+            r = recipes[k]
+            return sums[r], at_cell[r, cell], k
+        for k in sorted(range(len(recipes)), key=rank):
+            if stock[k]:
+                nxt = step(i, stock, need, missing, k)
+                if feasible(*nxt):
+                    _, stock, need, missing = nxt
+                    recipe = recipes[k]
+                    sums[recipe] += goal
+                    at_cell[recipe, cell] += goal
+                    choices.append(recipe)
+                    break
+        else:
+            return None
+    return tuple(choices)
+
+
+def allocation(histories, pools, park_inputs, teachers, limit, remote_dir, *, ensure_mix=False):
+    """Optionally enforce the existing downstream three-recipe preparation check."""
+    if type(ensure_mix) is not bool:
+        raise ValueError("expected an explicit mix setting")
     if not 1 <= limit <= 1500 or not park_inputs or set(park_inputs) - set(PARKS):
         raise ValueError("need qualified park inputs and a bounded tranche")
     cells = [(p,s) for p in PARKS if p in park_inputs for s in SLOTS]
@@ -53,14 +117,35 @@ def allocation(histories, pools, park_inputs, teachers, limit, remote_dir):
     records = defaultdict(list)
     quotas = Counter()
     artifacts = {}
+    # Park and board deficits depend only on clip counts. Work them out
+    # first so a repeated cell is never mistaken for a distinct quota.
+    blocks = []
     while budget:
         cell = min(cells, key=lambda c: (park_clips[c[0]], by_cell[c]+quotas[c]))
+        goal = min(budget,146)
+        blocks.append((cell, goal))
+        quotas[cell] += goal
+        park_clips[cell[0]] += goal
+        budget -= goal
+    order = None
+    if ensure_mix:
+        stock = {v: sum(len(available[v, s]) for s in ("train", "validation", "test")) for v in RECIPES}
+        if len(quotas) >= 3 and not all(stock.values()):
+            raise ValueError("fresh plans exhausted for required recipe mix")
+        order = _choice_order(blocks, RECIPES, stock, totals, by_recipe_cell)
+        if order is None:
+            raise ValueError("insufficient plans for required mix and quota at 73 clips per recording")
+    for i, (cell, goal) in enumerate(blocks):
         candidates = [v for v in RECIPES if any(available[v,s] for s in ("train","validation","test"))]
         if not candidates:
             raise ValueError("fresh plans exhausted")
-        recipe = min(candidates, key=lambda x:(totals[x], by_recipe_cell[x,cell], RECIPES.index(x)))
+        if order is None:
+            recipe = min(candidates, key=lambda x:(totals[x], by_recipe_cell[x,cell], RECIPES.index(x)))
+        else:
+            recipe = order[i]
+            if recipe not in candidates:
+                raise ValueError("insufficient plans for selected recipe")
         # Two full 73-clip takes per cell, with a third fresh source in reserve.
-        goal = min(budget,146)
         for _ in range(3):
             splits = [s for s in ("train","validation","test") if available[recipe,s]]
             if not splits:
@@ -81,11 +166,14 @@ def allocation(histories, pools, park_inputs, teachers, limit, remote_dir):
             reserved.add(rid)
             artifacts[rid] = plan_file
             by_split[split] += goal/3
-        quotas[cell] += goal
-        park_clips[cell[0]] += goal
         totals[recipe] += goal
         by_recipe_cell[recipe,cell] += goal
-        budget -= goal
+    if ensure_mix and len(quotas) >= 3 and set(order) != set(RECIPES):
+        raise ValueError("incomplete recipe mix")
+    # Multiple blocks can merge into one quota. A spare from the first
+    # block is still available to that same park and board in the second.
+    if ensure_mix and any(73 * len(records[c]) < n for c,n in quotas.items()):
+        raise ValueError("insufficient plans for quota at 73 clips per recording")
     manifest=dict(schema="pico-timed-capture-campaign-v1",
                   quotas=[dict(park=p,skateboard=s,clips=quotas[p,s]) for p,s in cells if quotas[p,s]],
                   recordings=[r for cell in cells for r in records[cell]])

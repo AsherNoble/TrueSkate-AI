@@ -69,6 +69,51 @@ def verified_recovered_stop(manifest, capture, transaction, owner):
     return dict(recording=rid, reason=CONCURRENT_FAULT, disposition=disposition, proof_sha256=file_hash(proof_path))
 
 
+def _reject_unresolved_rows(manifest, capture):
+    """Check *all* named folders before any worker, callback or empty-queue return.
+
+    An independent worker can have a final negative clock proof while a later
+    selector is still incomplete. Never settle the former past the latter.
+    Existing owner, stop, proof, admission and closure checks are still required.
+    """
+    from run_timed_pico_capture_ahead import snapshot
+
+    rows = list(manifest_rows(manifest).values())
+    ledger = capture / "campaign.json"
+    previous = file_hash(ledger)
+    state = load(ledger)
+    for row in rows:
+        folder = capture / row["id"]
+        if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+            raise ValueError("invalid settlement recording directory")
+    reserved = {r["id"] for r in state["pending_exports"]}
+    if not reserved <= {r["id"] for r in rows} or any(
+            not (capture / rid / "capture.json").is_file() for rid in reserved):
+        raise ValueError("pending backlog contains an unknown or unfinished native recording")
+    view = snapshot(manifest, capture, rows, max_pending=MAX_BACKLOG)
+    if view["state"] != state:
+        raise ValueError("campaign changed during settlement preflight")
+    for rid, disposition in state["recordings"].items():
+        if disposition == "quota filled" and rid not in view["folders"]:
+            continue
+        if rid not in view["folders"] or disposition.startswith("incomplete preflight") or (
+                disposition.startswith("incomplete selection") or disposition == "quota filled"):
+            raise ValueError("unresolved settlement disposition")
+    for rid, failure in state.get("capture_failures", {}).items():
+        if (rid not in view["folders"] or rid in reserved or
+                state["recordings"].get(rid) != "failed capture; recovered clean; permanently withheld"):
+            raise ValueError("unresolved settlement fault")
+        folder = capture / rid
+        proof = folder / "retry-recovery" / "proof.json"
+        if ((folder / "capture.json").exists() or proof.resolve() != proof or not proof.is_file()
+                or failure.get("status") != "permanently withheld"
+                or file_hash(proof) != failure.get("proof_sha256")
+                or load(proof).get("status") != "clean-failed-capture"):
+            raise ValueError("failed capture proof changed before settlement")
+    if file_hash(ledger) != previous:
+        raise ValueError("campaign changed during settlement preflight")
+
+
 def settle(manifest, capture, command_file, owner, audit):
     from campaign_worker_registration import pack_reserved
     from finalize_deferred_native import verify_deferred_finalization
@@ -83,6 +128,7 @@ def settle(manifest, capture, command_file, owner, audit):
             raise ValueError("settlement requires a paused campaign and its collector lease")
         if file_hash(manifest) != identity or load(ledger)["manifest_sha256"] != identity:
             raise ValueError("campaign manifest or ledger identity changed")
+        _reject_unresolved_rows(manifest, capture)
 
     guard()
     recheck_quotas = None
@@ -98,6 +144,7 @@ def settle(manifest, capture, command_file, owner, audit):
             # Re-run its ordinary ordered admission below with recording paused.
             pass
         else:
+            guard()
             return
     command = load(command_file)
     boundary = command.index("--")
@@ -150,4 +197,5 @@ def settle(manifest, capture, command_file, owner, audit):
         raise RuntimeError("ordered admission left pending exports")
     if recheck_quotas is not None:
         campaign_progress(manifest,capture,recheck_quotas)
+    guard()
     (audit/"ledger-after.json").write_bytes(ledger.read_bytes())

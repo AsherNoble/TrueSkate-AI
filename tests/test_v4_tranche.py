@@ -196,3 +196,166 @@ def test_first_mixed_tranche_spreads_over_all_qualified_parks(tmp_path,monkeypat
     assert max(counted.values())-min(counted.values())<=146
     assert sum(r["clips"]==146 for r in manifest["quotas"]) == 10
     assert all(r["retain_recut_frames"] for r in manifest["recordings"])
+
+
+def _mix_fixture(tmp_path, monkeypatch, *, amount=21):
+    teachers = {"teacher2":"v2","teacher3":"v3"}
+    pools = {}
+    for recipe in b.RECIPES:
+        entries = []
+        for i in range(amount):
+            rid = recipe+"-"+str(i)
+            plan = dict(seed=recipe+str(i), split="train", sequences=[dict(origin="procedural")])
+            if recipe != "random":
+                plan["sequences"] = [dict(origin="human-derived", label_origin="model1-prediction",
+                                          teacher={"checkpoint":"teacher"+recipe[-1]})]
+            path = tmp_path/(rid+".json")
+            path.write_text(json.dumps(plan))
+            entries.append(dict(id=rid,seed=plan["seed"],plan=path.name,sha256=b.file_hash(path)))
+        index = tmp_path/(recipe+"-index.json")
+        index.write_text(json.dumps({"bulk":{"train":entries,"validation":[],"test":[]}}))
+        pools[recipe] = index
+    parks = {p:dict(park_reference="fixture",display_cadence_qualification="fixture") for p in b.PARKS}
+    history = dict(manifest_sha256="prior",reserved_ids=["prior-unused"],admitted=[
+        dict(recipe=r,clips=n,park=b.PARKS[0],skateboard=0,split="train")
+        for r,n in zip(b.RECIPES,(958,771,903))])
+    calls = []
+    monkeypatch.setattr(b, "verify_plan", lambda p:calls.append(p["seed"]))
+    def run(limit=438, **options):
+        return b.allocation([history],pools,parks,teachers,limit,tmp_path,**options)
+    return run,pools,history,calls
+
+
+def test_mix_only_changes_the_last_necessary_deficit_choice(tmp_path, monkeypatch):
+    run,_,_,calls = _mix_fixture(tmp_path,monkeypatch)
+    plain, first = run()
+    assert Counter(k.split("-")[0] for k in first) == {"v2":6,"v3":3}
+    assert len(plain["quotas"]) == 3
+    calls.clear()
+    fixed, second = run(ensure_mix=True)
+    assert fixed["quotas"] == plain["quotas"] and list(first)[:6] == list(second)[:6]
+    assert Counter(k.split("-")[0] for k in second) == {"v2":3,"v3":3,"random":3}
+    assert len(set(calls)) == len(second) == 9 and "prior-unused" not in second
+    assert all(r["retain_recut_frames"] for r in fixed["recordings"])
+
+
+@pytest.mark.parametrize("limit", [1,73,145,146,147,292,439,584,730,876,1460,1500])
+def test_mix_preserves_existing_sufficient_cases(tmp_path,monkeypatch,limit):
+    run,_,_,_ = _mix_fixture(tmp_path,monkeypatch)
+    assert run(limit) == run(limit,ensure_mix=True)
+
+
+def test_mix_retains_a_complete_three_block_order(tmp_path,monkeypatch):
+    run,_,history,_ = _mix_fixture(tmp_path,monkeypatch)
+    history["admitted"][0]["clips"]=812
+    assert run() == run(ensure_mix=True)
+    with pytest.raises(ValueError,match="explicit"):
+        run(ensure_mix=1)
+
+
+def test_mix_refuses_when_missing_recipe_is_exhausted(tmp_path,monkeypatch):
+    run,pools,_,_ = _mix_fixture(tmp_path,monkeypatch)
+    del pools["random"]
+    with pytest.raises(ValueError,match="required recipe"):
+        run(ensure_mix=True)
+
+
+def test_mix_rejects_impossible_quota_even_after_reservations(tmp_path,monkeypatch):
+    run,_,history,_ = _mix_fixture(tmp_path,monkeypatch,amount=3)
+    history["reserved_ids"] = ["v2-0","v2-1"] + [
+        recipe+"-"+str(i) for recipe in ("random","v3") for i in range(3)]
+    plain, artifacts = run(146)
+    assert len(artifacts)==1 and plain["quotas"][0]["clips"]==146
+    with pytest.raises(ValueError,match="73 clips"):
+        run(146,ensure_mix=True)
+    _, available = run(73,ensure_mix=True)
+    assert set(available)=={"v2-2"}
+
+
+def test_mix_verifies_the_newly_needed_input(tmp_path,monkeypatch):
+    run,_,_,calls = _mix_fixture(tmp_path,monkeypatch)
+    changed = tmp_path/"random-0.json"
+    changed.write_text(changed.read_text()+"\n")
+    with pytest.raises(ValueError,match="provenance"):
+        run(ensure_mix=True)
+    assert len(calls)==6
+
+
+def test_mix_checks_distinct_quota_cells(tmp_path,monkeypatch):
+    monkeypatch.setattr(b,"SLOTS",(0,))
+    monkeypatch.setattr(b,"PARKS",b.PARKS[:2])
+    run,pools,history,_ = _mix_fixture(tmp_path,monkeypatch)
+    history["admitted"] = []
+    del pools["random"]
+    plain,_ = run()
+    assert len(plain["quotas"])==2
+    assert run() == run(ensure_mix=True)
+
+
+def test_mix_counts_all_rows_in_the_same_merged_quota(tmp_path,monkeypatch):
+    monkeypatch.setattr(b,"SLOTS",(0,))
+    monkeypatch.setattr(b,"PARKS",b.PARKS[:1])
+    run,pools,history,_ = _mix_fixture(tmp_path,monkeypatch,amount=4)
+    history["admitted"] = []
+    del pools["v2"],pools["v3"]
+    original = run(292)
+    manifest, artifacts = original
+    assert len(manifest["quotas"])==1 and manifest["quotas"][0]["clips"]==292
+    assert len(artifacts)==4
+    assert run(292,ensure_mix=True)==original
+
+
+@pytest.mark.parametrize("limit", [293,364,365])
+def test_recipe_stock_can_only_cover_the_tail(tmp_path, monkeypatch, limit):
+    run, _, history, seen = _mix_fixture(tmp_path, monkeypatch, amount=3)
+    history["reserved_ids"] = ["v2-0","v2-1"]
+    old, files = run(limit)
+    assert list(files)[0] == "v2-2"
+    seen.clear()
+    new, selected = run(limit, ensure_mix=True)
+    assert new["quotas"] == old["quotas"]
+    assert list(selected) == ["v3-0","v3-1","v3-2","random-0","random-1","random-2","v2-2"]
+    assert len(set(seen)) == len(selected)
+    assert not set(selected) & set(history["reserved_ids"])
+
+
+def test_recipe_stock_cannot_use_one_row_for_74(tmp_path, monkeypatch):
+    run, _, history, seen = _mix_fixture(tmp_path, monkeypatch, amount=3)
+    history["reserved_ids"] = ["v2-0","v2-1"]
+    with pytest.raises(ValueError,match="73 clips"):
+        run(366, ensure_mix=True)
+    assert not seen
+
+
+def test_recipe_stock_rejects_changed_tail_at_source(tmp_path, monkeypatch):
+    run, _, history, seen = _mix_fixture(tmp_path, monkeypatch, amount=3)
+    history["reserved_ids"] = ["v2-0","v2-1"]
+    file = tmp_path/"v2-2.json"
+    file.write_text(file.read_text()+" ")
+    with pytest.raises(ValueError,match="provenance"):
+        run(365, ensure_mix=True)
+    assert len(seen) == 6
+
+
+def test_recipe_stock_preserves_feasible_lower_priority_split(tmp_path, monkeypatch):
+    run, pools, history, seen = _mix_fixture(tmp_path, monkeypatch, amount=3)
+    history["reserved_ids"] = ["v2-0","v2-1"]
+    idx = json.loads(pools["v2"].read_text())
+    last = idx["bulk"]["train"].pop()
+    file = tmp_path/last["plan"]
+    plan = json.loads(file.read_text())
+    plan["split"] = "validation"
+    file.write_text(json.dumps(plan))
+    last["sha256"] = b.file_hash(file)
+    idx["bulk"]["validation"] = [last]
+    pools["v2"].write_text(json.dumps(idx))
+    _, selected = run(365, ensure_mix=True)
+    assert json.loads(selected["v2-2"].read_text())["split"] == "validation"
+    assert len(seen) == 7
+
+
+def test_recipe_stock_before_three_quota_threshold(tmp_path, monkeypatch):
+    run, _, history, _ = _mix_fixture(tmp_path, monkeypatch, amount=3)
+    history["reserved_ids"] = ["v2-0","v2-1"]
+    assert len(run(146)[1]) == 1
+    assert list(run(146, ensure_mix=True)[1]) == ["v3-0","v3-1","v3-2"]

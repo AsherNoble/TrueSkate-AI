@@ -154,6 +154,9 @@ def main(argv=None):
                 archive.verify_payload(store, target, index)
                 result = dict(index_sha256=archive.identity(index), **index, verified=True)
             elif args.action == "restore":
+                # Bind the profile selection to the same receipt as the second read in restore.
+                if args.expected_index is not None and archive.identity(index) != args.expected_index:
+                    raise ValueError("archive index identity differs from requested receipt")
                 chosen = idm.selection(index, args.profile, files=args.member)
                 result = archive.restore(store, target, args.target, selected=chosen,
                                          expected_index=args.expected_index or archive.identity(index))

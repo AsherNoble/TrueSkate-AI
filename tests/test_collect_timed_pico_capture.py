@@ -429,12 +429,15 @@ def test_failed_reuse_reset_goes_straight_to_one_alternate_park_detour(tmp_path,
     assert events.count([['press',207,50,.05]])==(1 if detour_works else 5)
 
 
-@pytest.mark.parametrize('park,target_slot',[('SLS 2015: New Jersey',2),('Skatepark: Double Infinity',0)])
+@pytest.mark.parametrize('park,target_slot',[
+    ('SLS 2015: New Jersey',2),('Skatepark: Double Infinity',0),('Skatepark: Double Infinity',1),
+])
 @pytest.mark.parametrize('condition',['moved','settled','overlay','overlay-before-detour',
                                       'overlay-in-alternate','wrong-return','different-board'])
 def test_reuse_keeps_scene_guards_and_one_fixed_detour(tmp_path,monkeypatch,park,target_slot,condition):
     other='Skateboard GB 2024'
-    slot=1 if condition=='different-board' else target_slot
+    other_slot=2 if park=='Skatepark: Double Infinity' else 1
+    slot=other_slot if condition=='different-board' else target_slot
     monkeypatch.setattr(capture,'PARKS',('Skatepark: Inbound',other,park))
     reference=tmp_path/'park-reference.png'
     reference.write_bytes(b'reference')

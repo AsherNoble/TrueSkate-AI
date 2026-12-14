@@ -507,12 +507,13 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         previous,scene,proof=reuse
         same_reference=scene['park']['reference_sha256']==file_hash(args.park_reference)
         if scene['park']['park']==args.park and same_reference:
-            # A short reset can put a stripe under board 2 at New Jersey or
-            # reverse board 0 at Double Infinity. On a moved view use the
-            # existing guarded detour before resetting these two pairs.
+            # After a short reset the deck or marker check can fail on
+            # these routes. For a moved view only, use the existing guarded
+            # detour before any reset. Settled views still reuse directly.
             direct_reload=(bool(idle) and scene['skateboard']['id']==args.skateboard
                            and (args.park,args.skateboard) in (('SLS 2015: New Jersey',2),
-                                                               ('Skatepark: Double Infinity',0)))
+                                                               ('Skatepark: Double Infinity',0),
+                                                               ('Skatepark: Double Infinity',1)))
             if checked_park('reuse-park-start',reset_limit=0 if direct_reload else 1) is not None:
                 park_receipt=reuse_receipt(selector,previous,proof,'park')
             else:
