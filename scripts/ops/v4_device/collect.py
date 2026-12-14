@@ -32,6 +32,29 @@ from v4_device.context import STAGED, active_root
 from v4_device.context import guard as supervised
 
 
+def bind_env(qualification):
+    """Skip RGB packing products only for short, already packed round smokes."""
+    env = os.environ.copy()
+    key = "TRUESKATE_NATIVE_DECODE_CACHE"
+    if not env.get(key):
+        return env
+    # Without a writer the decoder stacks a second copy of the layouts.
+    # Retain the usual bounded allocation for long or unknown inputs. This
+    # hint never replaces recursive_round.bind's full qualification checks.
+    try:
+        summary = load(qualification)
+        if summary["qualified"] is not True:
+            return env
+        for rel in (summary["stock_smoke"], *summary.get("additional_smokes", [])):
+            pts = load(qualification.parent / rel / "native_pts.json")
+            if not isinstance(pts, list) or not 2 <= len(pts) <= 3600:
+                return env
+    except (OSError, ValueError, KeyError, TypeError):
+        return env
+    del env[key]
+    return env
+
+
 def collect(root):
     controller = root / "controller"
     manifest = root / "manifest.json"
@@ -65,13 +88,14 @@ def collect(root):
             {"utc": utc(), "phase": name, "free_gib": result["status"]["free_gib"]},
         )
 
-    def logged(name, *args):
+    def logged(name, *args, env=None):
         with (run / name).open("x") as output:
             return subprocess.run(
                 [sys.executable, "-u", *map(str, args)],
                 stdout=output,
                 stderr=subprocess.STDOUT,
                 check=False,
+                env=env,
             ).returncode
 
     def verify_inputs():
@@ -178,6 +202,7 @@ def collect(root):
                 qualification,
                 "--retry-clean-faults",
                 "3",
+                env=bind_env(qualification),
             ):
                 raise RuntimeError("round binding failed")
             prior = campaign_progress(manifest, capture, expected)
