@@ -94,14 +94,33 @@ class Phone:
         (data,) = self.request("GET", ROOT + "v1/account")
         return duration(seconds, data["stats"]["messages_remaining"])
 
-    def cached(self, seq):
+    def recent(self):
         start = math.floor(self.clock()) - 1800
-        messages = self.request(
+        return self.request(
             "GET", self.url + "/json?poll=1&scheduled=1&since=" + str(start)
         )
+
+    def pending(self):
+        """Check this run's future notices from a separate, read-only client."""
+        rows = self.recent()
+        now = self.clock()
+        times = [
+            row["time"]
+            for row in rows
+            if row.get("event") == "message"
+            and re.fullmatch(
+                r"v4-" + self.run[:16] + r"-[1-9][0-9]{0,8}",
+                row.get("sequence_id") or "",
+            )
+            and row["time"] > now
+        ]
+        require(len(times) <= 1, "multiple pending notices for this run")
+        return round(times[0] - now, 1) if times else None
+
+    def cached(self, seq):
         rows = [
             m
-            for m in messages
+            for m in self.recent()
             if m.get("sequence_id") == seq and m.get("event") == "message"
         ]
         require(len(rows) <= 1, "multiple phone messages for one incident")

@@ -275,3 +275,65 @@ def test_watch_lost_heartbeat_shares_alert_id_and_finish_cancels(channel, monkey
     assert len(client.rows) == 1 and client.rows[0]["sequence_id"] == sent["standby"]
     with pytest.raises(rt.Blocked):
         Watch(config, folder, RUN, probe=True).protect()
+
+
+def test_remote_status_is_read_only_and_filters_other_runs(channel, monkeypatch):
+    from v4_heartbeat import Watch
+
+    load, client = channel
+    folder = load().path.parent
+    config = folder / "watch.json"
+    rt.write(
+        config,
+        dict(key="c" * 64, endpoint="https://trueskate-v4-watch.test.workers.dev"),
+    )
+    watch = Watch(config, folder, RUN)
+    state = dict(
+        run=RUN,
+        closed=False,
+        phase="verify",
+        cycle=TAG,
+        seq=4,
+        delivered=1,
+        lastSeen=(client.now - 20) * 1000,
+        next=(client.now + 280) * 1000,
+    )
+    monkeypatch.setattr(watch, "call", lambda: state)
+    monkeypatch.setattr("v4_heartbeat.time.time", lambda: client.now)
+    assert "phone_in_seconds" not in watch.status()
+    watch.phone = load()
+    notice = dict(
+        event="message", sequence_id="v4-" + RUN[:16] + "-1", time=client.now + 112
+    )
+    client.rows.extend(
+        [
+            dict(notice, sequence_id=None),
+            dict(notice, sequence_id="v4-" + "b" * 16 + "-3"),
+            dict(notice, time=client.now - 9),
+        ]
+    )
+    assert watch.status()["phone_in_seconds"] is None
+    client.rows.append(notice)
+    assert watch.status() == dict(
+        closed=False,
+        cycle=TAG,
+        seq=4,
+        phase="verify",
+        delivered=1,
+        age_seconds=20,
+        alarm_in_seconds=280,
+        incident=None,
+        phone_in_seconds=112,
+    )
+    state.update(
+        next=None, incident=dict(id="private", reason="missed", attempts=1, sent=True)
+    )
+    assert watch.status()["incident"] == dict(reason="missed", attempts=1, sent=True)
+    client.rows.append(dict(notice, sequence_id="v4-" + RUN[:16] + "-2"))
+    with pytest.raises(rt.Blocked, match="multiple pending"):
+        watch.status()
+    state["run"] = "b" * 32
+    with pytest.raises(rt.Blocked, match="matching run"):
+        watch.status()
+    assert client.calls == ["GET"] * 4
+    assert set(p.name for p in folder.iterdir()) == {"watch.json", "phone.json"}
