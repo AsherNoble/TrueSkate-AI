@@ -29,7 +29,10 @@ def regions(a):
     if a.shape != (896, 414, 3):
         raise ValueError("incomplete screenshot")
     # Exclude Community. Its icon animates while both neighbouring controls stand still.
-    return [a[827:869, x - 29 : x + 29] for x in (41, 124, 290, 373)] + [a[19:59, 5:47], a[84:129, 8:140]]
+    return [a[827:869, x - 29 : x + 29] for x in (41, 124, 290, 373)] + [
+        a[19:59, 5:47],
+        a[84:129, 8:140],
+    ]
 
 
 def score(a, b):
@@ -78,18 +81,27 @@ def confirm_park(selector, out, receipt, reference):
             selector.sleep(1)
             photo = selector.shot("park-stable")
         path = out / photo["path"]
-        if path.resolve().parent != out.resolve() / "selector" or file_hash(path) != photo["sha256"]:
+        if (
+            path.resolve().parent != out.resolve() / "selector"
+            or file_hash(path) != photo["sha256"]
+        ):
             raise ValueError("unreviewed park image")
         attempts.append(dict(gameplay=photo))
         receipt["scenery_checks"] = attempts
         try:
             proof = verify_workshop(
-                path, reference, closed_door=False, allow_idle_navigation=True, menu_check=False
+                path,
+                reference,
+                closed_door=False,
+                allow_idle_navigation=True,
+                menu_check=False,
             )
         except ValueError as exc:
             attempts[-1]["refused"] = str(exc)
             continue
-        if proof["screenshot_sha256"] != photo["sha256"] or proof["reference_sha256"] != file_hash(reference):
+        if proof["screenshot_sha256"] != photo["sha256"] or proof[
+            "reference_sha256"
+        ] != file_hash(reference):
             raise ValueError("scene receipt differs")
         selector.check_idle()
         attempts[-1]["verified"] = proof
@@ -145,7 +157,9 @@ def reviewed_reset_exit(s, root, out, record, shot):
     if (
         ref.resolve(strict=True) != ref
         or file_hash(ref) != REVIEWED_RESET
-        or not (prior / "controller-03/released-marker").samefile(prior / "controller-03/owner")
+        or not (prior / "controller-03/released-marker").samefile(
+            prior / "controller-03/owner"
+        )
     ):
         raise ValueError("unreviewed reset reference")
     expected = reset_regions(ref)
@@ -159,7 +173,12 @@ def reviewed_reset_exit(s, root, out, record, shot):
         if max(errors) >= 6:
             raise ValueError("screen differs from the inspected reset menu")
         record["steps"].append(
-            dict(reset_header=header, image=shot, errors=errors, reference_sha256=REVIEWED_RESET)
+            dict(
+                reset_header=header,
+                image=shot,
+                errors=errors,
+                reference_sha256=REVIEWED_RESET,
+            )
         )
     s.check_idle()
     s.execute([["tap", 26, 40]])
@@ -169,3 +188,96 @@ def reviewed_reset_exit(s, root, out, record, shot):
         raise ValueError("reset menu did not close")
     record["steps"].append(dict(closed=[26, 40], after=after))
     return after
+
+
+def return_after_anchors(folder, phone, base, http):
+    """Choose a single app command before recording, never on a live movie."""
+    from v4_device.context import active_root, guard
+    from v4_runtime import read, regular, require, sha, write
+    from collect_timed_pico_capture import GAME, validate_scene
+    from xr2_touch_timeline.capture_utils import wait_for_foreground
+    import base64
+    import time
+    from urllib.error import HTTPError
+
+    root = active_root()
+    take = folder.parent
+    book = guard(root)
+    require(
+        folder == root / "captures" / take.name / "anchors-before"
+        and folder.resolve(strict=True) == folder
+        and take.name in book["plans"]
+        and read(folder / "player.json")["status"] == "passed",
+        "unowned opening calibration",
+    )
+
+    def current():
+        return http(phone + "/wda/activeAppInfo", timeout=3)["value"]["bundleId"]
+
+    def idle():
+        require(
+            guard(root) == book
+            and http(phone + "/wda/locked", timeout=3)["value"] is False
+            and http(phone + "/wda/video", timeout=3)["value"] is None
+            and not any(
+                (take / name).exists()
+                for name in (
+                    "marker-intent.json",
+                    "start-intent.json",
+                    "recording.json",
+                )
+            ),
+            "game return requires the idle pre-recording window",
+        )
+
+    idle()
+    payload = {"bundleId": GAME}
+    state = http(base + "/wda/apps/state", payload, timeout=4)["value"]
+    require(type(state) is int and state in (1, 2, 3, 4), "unknown game state")
+    if state != 1:
+        idle()
+        http(base + "/wda/apps/activate", payload)
+        return
+    # Only a confirmed stopped game on an idle Home Screen may be launched.
+    # Do not retry a rejected action or handle prompts on the user's behalf.
+    require(current() == "com.apple.springboard", "unexpected foreground before launch")
+    try:
+        http(base + "/alert/text", timeout=4)
+    except HTTPError as exc:
+        if exc.code != 404:
+            raise
+    else:
+        raise RuntimeError("system alert needs operator review")
+    idle()
+    evidence = root / "heals" / ("return-" + take.name)
+    evidence.mkdir(mode=0o700)
+    write(evidence / "intent.json", dict(id=take.name, state=state))
+    http(base + "/wda/apps/launch", payload, timeout=20)
+    wait_for_foreground(current, GAME, timeout=10)
+    time.sleep(6)
+    idle()
+    require(current() == GAME, "game lost foreground after launch")
+    (row,) = [
+        r
+        for r in read(root / "manifest.json", book["manifest_sha256"])["recordings"]
+        if r["id"] == take.name
+    ]
+    shot = evidence / "game.png"
+    write(
+        shot,
+        base64.b64decode(
+            http(phone + "/screenshot", timeout=6)["value"], validate=True
+        ),
+    )
+    scene = validate_scene(
+        regular(shot),
+        take / "park-reference.png",
+        row["park"],
+        None,
+        None,
+        skateboard=row["skateboard"],
+        skateboard_reference=take / "skateboard-reference.png",
+    )
+    idle()
+    require(current() == GAME, "game lost foreground during recheck")
+    write(evidence / "verified.json", dict(scene=scene, sha256=sha(shot)))

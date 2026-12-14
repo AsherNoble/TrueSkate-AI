@@ -28,6 +28,7 @@ def capture_env(batch, root, manifest, receipt, ledger):
 
     key = "TRUESKATE_WDA_FOREGROUND_TAKE"
     env = dict(os.environ)
+    env["TRUESKATE_V4_GAME_RETURN"] = "1"
     env.pop(key, None)
     timing = "TRUESKATE_WDA_FOREGROUND_TIMING_TAKE"
     env.pop(timing, None)

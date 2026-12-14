@@ -152,3 +152,60 @@ def test_no_blind_close_of_reset_overlay(tmp_path, monkeypatch):
     monkeypatch.setattr(reset_menu, "is_reset_menu", lambda path: True)
     with pytest.raises((FileNotFoundError,ValueError)):
         navigation.reviewed_reset_exit(SimpleNamespace(),tmp_path,out,{},shot)
+
+
+@pytest.mark.parametrize("case", ["background","stopped","locked","unknown","recorder","prior",
+                                  "no_foreground","alert","error","declined","wrong_scene","hold"])
+def test_opening_game_return_is_single_and_requires_idle_cold_scene(live,case,monkeypatch):
+    from urllib.error import HTTPError
+    import collect_timed_pico_capture as stock
+    root,book,lease=live
+    take=root/"captures"/RID
+    folder=take/"anchors-before"
+    put(folder/"player.json", dict(status="passed"))
+    (root/"captures/PAUSE").unlink()
+    (root/"heals").mkdir()
+    if case=="prior":
+        put(take/"start-intent.json",{})
+    if case=="hold":
+        put(root/"PAUSE",b"operator")
+    manifest=root/"manifest.json"
+    rt.replace(manifest,dict(recordings=[dict(id=RID,park="park",skateboard=1)]))
+    book.update(plans={RID:"plan"},manifest_sha256=rt.sha(manifest))
+    signature=rt.replace(root/"controller/booking.json",book)
+    path=root/"controller/supervision.json"
+    rt.replace(path,dict(rt.read(path),booking=signature))
+    monkeypatch.setattr(context,"active_root",lambda:root)
+    monkeypatch.setattr(time,"sleep",lambda _:None)
+    def validate(shot,ref,park,*_,**opts):
+        if case=="wrong_scene":raise ValueError("wrong scene")
+        assert park=="park" and shot.read_bytes()==b"game" and opts["skateboard"]==1
+        assert ref==take/"park-reference.png" and opts["skateboard_reference"]==take/"skateboard-reference.png"
+        return dict(valid=True)
+    monkeypatch.setattr(stock,"validate_scene",validate)
+    actions=[]
+    def request(url,data=None,timeout=None):
+        key=url.rsplit("/",1)[-1]
+        if key=="text":
+            if case=="alert":return dict(value="update")
+            raise HTTPError(url,500 if case=="error" else 404,"no alert",{},None)
+        if key in ("activate","launch"):
+            assert data=={"bundleId":stock.GAME}
+            actions.append(key)
+            if case=="declined":raise RuntimeError("app command failed")
+            return {}
+        selected = "other" if case=="no_foreground" else stock.GAME if actions else "com.apple.springboard"
+        state={"background":2,"unknown":0}.get(case,1)
+        return dict(value={"locked":case=="locked","video":"active" if case=="recorder" else None,
+               "activeAppInfo":dict(bundleId=selected),"state":state,"screenshot":"Z2FtZQ=="}[key])
+    def run():
+        navigation.return_after_anchors(folder,"phone","session",request)
+    if case in ("background","stopped"):
+        run()
+        assert actions==(["activate"] if case=="background" else ["launch"])
+        if case=="stopped":
+            assert (root/"heals"/("return-"+RID)/"verified.json").exists()
+    else:
+        with pytest.raises((RuntimeError,HTTPError,ValueError)):
+            run()
+        assert actions==(["launch"] if case in ("wrong_scene","declined") else [])
