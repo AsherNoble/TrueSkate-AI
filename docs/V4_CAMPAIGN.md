@@ -67,6 +67,8 @@ With the paths and environment above, rebuild the report from the last reconcile
 "$PY" "$OPS/v4_timing.py" --pool "$POOL" --rig-evidence /Users/training-server/trueskate-evidence
 ```
 
+The fixed goal is 147 verified, archived clips per hour. Each 73 verified clips have 1,787.76 seconds including any failed takes, recovery, transfer, proof and reclamation. The `service.pace` history and the completed campaign’s `pace` each compare their own verified count with this budget. A positive `over_budget_seconds` means the work was slower than the goal. The completed campaign includes launch and between-cycle time under the controller. The historical comparison reports failures separately from releases and excludes the H pause. The 100-hour target window begins after ramp-up, so no time spent developing the software increases the required rate. `remaining_hours_at_goal` is arithmetic at 147 per hour, independent of the forecast.
+
 Check `as_of` before relying on the report. It ends at the latest known storage release or preserved stop. `service` counts time from launch to release or stop, including breaks between bookings inside an attempt. `calendar` also includes gaps between separate attempts. Use the remaining hours as a capacity estimate conditional on resuming work. `backtest` compares release forecasts with later verified releases, using only earlier observations to predict each one. Stopped attempts have no release time to score.
 
 ### Early timing refusal

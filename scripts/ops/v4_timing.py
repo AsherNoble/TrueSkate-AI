@@ -220,7 +220,7 @@ def campaign_performance(spec, folders):
     progress, calendar gap before launch or simulated sample can enter the estimate.
     """
     from build_v4_tranche import TARGET
-    from v4_eta import forecast, pricing_history, score
+    from v4_eta import forecast, pace, pricing_history, score
     from v4_projection import accuracy, launch_estimate, projection
 
     require(len(folders) == len(spec["cycles"]) > 0, "need every independent handback")
@@ -322,6 +322,7 @@ def campaign_performance(spec, folders):
         "released": previous.isoformat(),
         "seconds": seconds,
         "verified": clips,
+        "pace": pace(clips, seconds),
         "shortfall": sum(limits) - clips,
         "trainable": sum(x["trainable"] for x in released),
         "before_deadline": previous <= when(deadline),

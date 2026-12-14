@@ -166,6 +166,10 @@ def test_h_pause_changes_current_service_only(h_release):
     assert report["excluded_pause_seconds"] == 69934.609908
     assert report["unadjusted_service_hours"] == 21.706
     assert report["service_hours"] == 2.28
+    assert report["remaining_hours_at_goal"] == 0.99
+    assert report["pace"]["over_budget_seconds"] == round(
+        8207.075453 - 146 * 3600 / 147, 3
+    )
     assert report["remaining_hours_at_rate"] == 2.28
     assert report["variability"]["remaining_hours"] == [2.28] * 3
     assert encode(rows) == original

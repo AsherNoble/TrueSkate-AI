@@ -377,6 +377,10 @@ def test_verified_cycles_survive_delivery_failure_and_interruption(pipeline, cut
     assert report["closure"]["actual_seconds"] == report["seconds"]
     initial = rt.read(runner.folder / "started.json")
     assert report["launch_recorded_by_runner"] and report["launch"] == initial["launch"]
+    assert report["pace"]["goal_per_hour"] == 147
+    assert report["pace"]["over_budget_seconds"] == round(
+        report["seconds"] - 2 * 3600 / 147, 3
+    )
     rt.replace(mirrors[0] / "started.json", dict(initial, launch={"archive": 1}))
     with pytest.raises(rt.Blocked, match="original launch estimate"):
         v4_receive.campaign_performance(runner.spec, mirrors)

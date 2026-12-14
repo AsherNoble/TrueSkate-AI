@@ -7,8 +7,23 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
-from v4_eta import WINDOW, forecast
-from v4_runtime import encode
+from v4_eta import WINDOW, forecast, pace
+from v4_runtime import Blocked, encode
+
+
+def test_fixed_rate_is_not_a_catch_up_deadline():
+    assert pace(147, 3600) == dict(
+        goal_per_hour=147, verified=147, budget_seconds=3600.0,
+        over_budget_seconds=0.0, at_goal=True,
+    )
+    assert pace(147, 3600.00001)["at_goal"] is False
+    assert pace(147, 3599)["over_budget_seconds"] == -1
+    assert pace(73, 1800)["budget_seconds"] == 1787.755
+    assert pace(0, 600)["over_budget_seconds"] == 600
+    assert pace(0, 600)["at_goal"] is False
+    for clips, seconds in [(True, 1), (1, 0), (-1, 1), (1, float("nan"))]:
+        with pytest.raises(Blocked):
+            pace(clips, seconds)
 
 
 def at(seconds):

@@ -10,6 +10,23 @@ from v4_handback import check_release
 from v4_runtime import require
 
 WINDOW = 8
+GOAL_PER_HOUR = 147
+
+
+def pace(verified, seconds):
+    """Compare actual released work with a fixed rate, independent of the date."""
+    require(
+        type(verified) is int and verified >= 0 and 0 < seconds < float("inf"),
+        "invalid archived work or service time",
+    )
+    budget = verified * 3600 / GOAL_PER_HOUR
+    return {
+        "goal_per_hour": GOAL_PER_HOUR,
+        "verified": verified,
+        "budget_seconds": round(budget, 3),
+        "over_budget_seconds": round(seconds - budget, 3),
+        "at_goal": seconds <= budget,
+    }
 
 
 def when(value):
@@ -305,6 +322,8 @@ def effective(observed, failures, started, now, *, total, blocked=False):
     open_seconds = (end - when(started)).total_seconds() if started else 0
     remaining = max(0, total - count)
     return {
+        "pace": pace(count, service),
+        "remaining_hours_at_goal": round(remaining / GOAL_PER_HOUR, 2),
         "variability": None
         if blocked
         else service_range(history, open_seconds, remaining),
