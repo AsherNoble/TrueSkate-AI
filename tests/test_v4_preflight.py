@@ -146,7 +146,6 @@ def make_stopped(rig, monkeypatch, *, spent=None, scene_retry=False):
     )
     token = lease.row["v4_token"]
     if scene_retry:
-        (scene / "connection/wda.log").unlink()
         (scene / "selector").mkdir()
         rt.write(scene / "selector/card.png", b"reviewed")
         state = rt.write(root / "selector-state.json", {"ready": False})

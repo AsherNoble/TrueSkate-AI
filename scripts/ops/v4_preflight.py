@@ -185,7 +185,7 @@ def never_started(root, cycle, owner, token, *, spent=None, earlier=(), scene_re
         and names(root / "heals") == {"before-batch"}
         and names(scene)
         == {"connection", "heal.json"} | ({"selector"} if spent or scene_retry else set())
-        and names(scene / "connection") == ({"tunnel.log"} if scene_retry else {"tunnel.log", "wda.log"})
+        and names(scene / "connection") == {"tunnel.log", "wda.log"}
         and names(root / "logs") == {"controller.stdout", "controller.stderr"}
         and names(cycle) - {"projection.json"}
         == {"dispatch.json", "estimate.json", "gui-exit.json", "gui.log", "start.json"},
