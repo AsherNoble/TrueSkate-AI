@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-14 — Time between bookings explains much of V4 variability (V4-RELIABILITY-20261214)
+
+- **Ran** Reconciled 23 collector bookings for D–H with the five archive releases, then checked the interruption clocks for three stopped blocks.
+- **Result** Between-booking gaps inside D–H totaled 23.48 hours. The three stops added 1.72 interrupted hours. Together they account for 48.26% of the 52.23 campaign hours. The longest single gap was 19 hours 26 minutes before H03.
+- **Decision** Keep these costs in the estimate. Measure the transition from collection to storage on future releases. Do not assume that every gap can be removed.
+
 ## 2026-12-14 — Newark validation spent the remaining three schedules (V4-RELIABILITY-20261214)
 
 - **Ran** Checked all three withheld movies and matched 30,185 native timestamps. Replayed the four completed Paris and Newark timing refusals from laptop backups.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** compared two withheld Paris recordings with swapped screenshot controls, then checked fresh timing in every new park.
 - **Result** All five passed with 2–5 anchors and 877–890 frames. Matching BT.709 luma resolved the Paris colour bias. New Jersey passed the same popup guard with the grey board.
 - **Decision** Keep the new brightness conversion specific to tagged diagnostics. Use the verified board for the last two V4c cells and retain all training gates. [Evidence](experiments/M1-ROUND4-PARK-ROUTES-20261211.md)
-
-## 2026-12-12 — Ten-park route review (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
-
-- **Ran** reviewed the 672 screenshots of fixed park and board selections, then verified every review against the completed report.
-- **Result** 154 park switches, 50 board switches, 18 setup moves and four combined cases passed. This covers all 100 ordered park pairs and 36 board pairs. The controller confirmed disarm and released the rig.
-- **Decision** use the [revised category routes](experiments/M1-ROUND4-PARK-ROUTES-20261211.md) and require separate display timing evidence for each additional park.

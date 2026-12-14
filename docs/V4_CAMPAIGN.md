@@ -59,7 +59,7 @@ With the paths and environment above, rebuild the report from the last reconcile
 "$PY" "$OPS/v4_timing.py" --pool "$POOL" --rig-evidence /Users/training-server/trueskate-evidence
 ```
 
-Check `as_of` before relying on the report. It ends at the latest known storage release or preserved stop. `service` counts the full duration of those attempts. `calendar` includes time between them. Use the remaining hours as a capacity estimate conditional on resuming work. `backtest` compares release forecasts with later verified releases, using only earlier observations to predict each one. Stopped attempts have no release time to score.
+Check `as_of` before relying on the report. It ends at the latest known storage release or preserved stop. `service` counts time from launch to release or stop, including breaks between bookings inside an attempt. `calendar` also includes gaps between separate attempts. Use the remaining hours as a capacity estimate conditional on resuming work. `backtest` compares release forecasts with later verified releases, using only earlier observations to predict each one. Stopped attempts have no release time to score.
 
 ### Early timing refusal
 
