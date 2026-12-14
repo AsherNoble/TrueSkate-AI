@@ -26,9 +26,20 @@ def exclusions(failures, reserved):
             and run not in seen
             and item["schema"] == "v4-failed-1"
             and item["clips"] == 0
-            and item["reason"] == "deck-rejected"
-            and item["gameplay"] == 0
-            and item["recorders"] == 1
+            and (
+                (
+                    item["reason"] == "deck-rejected"
+                    and item["gameplay"] == 0
+                    and item["recorders"] == 1
+                    and "remaining_plans" not in item
+                    and "validation_after" not in item
+                )
+                or (
+                    item["reason"] == "timing-withheld"
+                    and item["gameplay"] == item["recorders"] == 3
+                    and item.get("mode") in ("retain", "reclaim")
+                )
+            )
             and item["delivered"] >= 1
             and len(ids) == len(set(ids)) == 3
             and all(RID.fullmatch(rid) for rid in ids)
@@ -45,6 +56,29 @@ def exclusions(failures, reserved):
         dated_name(item["tranche"])
         lost.update(ids)
         seen.add(run)
+    for row in failures:
+        if row["reason"] != "timing-withheld":
+            continue
+        parent = [p for p in failures if p["run"] == row.get("validation_after")]
+        plans = row.get("remaining_plans", {})
+        require(
+            len(parent) == 1
+            and parent[0]["reason"] == "deck-rejected"
+            and dated_name(parent[0]["tranche"]) == dated_name(row["tranche"])
+            and when(parent[0]["blocked"])
+            <= when(row["started"])
+            < when(row["deadline"])
+            <= when(parent[0]["deadline"])
+            and when(row["deadline"]) <= when(row["started"]) + timedelta(hours=8)
+            and isinstance(plans, dict)
+            and 1 <= len(plans) <= 3
+            and not lost.intersection(plans)
+            and all(
+                RID.fullmatch(k) and re.fullmatch("[0-9a-f]{64}", v)
+                for k, v in plans.items()
+            ),
+            "unbound remainder of exhausted validation",
+        )
     return lost
 
 
@@ -87,28 +121,50 @@ def on_rig(evidence, failures):
         )
 
 
+def validation_cells(failures, ref):
+    """An exhausted first cell can continue only with its unused sibling."""
+    sources = [f for f in failures if f["run"] == ref]
+    require(
+        len(sources) == 1
+        and not any(f.get("validation_after") == ref for f in failures),
+        "missing or already consumed validation reference",
+    )
+    return PAIR[1:] if sources[0]["reason"] == "timing-withheld" else PAIR
+
+
 def validation(spec):
     ref = spec.get("validation_after")
     if ref is None:
         return (None,) * len(spec["cycles"])
     failures = spec.get("failures", [])
     exclusions(failures, set())
-    prior = [f for f in failures if f["run"] == ref]
+    cells = validation_cells(failures, ref)
+    prior = next(f for f in failures if f["run"] == ref)
     require(
-        len(prior) == 1
-        and spec["run"] != ref
-        and [c["limit"] for c in spec["cycles"]] == [73, 73]
-        and dated_name(prior[0]["tranche"]) == dated_name(spec["cycles"][0]["tranche"])
+        spec["run"] not in {f["run"] for f in failures}
+        and [c["limit"] for c in spec["cycles"]] == [73] * len(cells)
+        and dated_name(prior["tranche"]) == dated_name(spec["cycles"][0]["tranche"])
         and 1 <= spec["hours"] <= 8
-        and when(prior[0]["blocked"])
+        and when(prior["blocked"])
         <= when(spec["prepared"])
         < when(spec["launch_before"])
         and when(spec["launch_before"]) + timedelta(hours=spec["hours"])
         <= when(spec["finish_by"])
-        <= when(prior[0]["deadline"]),
+        <= when(prior["deadline"]),
         "validation exceeds reviewed limits or cutoff",
     )
-    return PAIR
+    if prior["reason"] == "timing-withheld":
+        plans = prior["remaining_plans"]
+        require(
+            spec["reclamation"] == prior["mode"]
+            and {r["id"] for r in spec["preview"]["recordings"]} == set(plans)
+            and all(
+                spec["indexes"].get(rid + ".json") == pin for rid, pin in plans.items()
+            ),
+            "remaining validation plans changed",
+        )
+        check_selection(spec["preview"], cells[0], exclusions(failures, set()))
+    return cells
 
 
 def check_selection(manifest, cell, excluded):

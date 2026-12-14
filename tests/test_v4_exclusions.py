@@ -135,3 +135,68 @@ def test_effective_rate_counts_failed_work_and_does_not_double_charge(failed):
     )
     with pytest.raises(Blocked):
         effective(rows, [failed, failed], None, time, total=400)
+
+
+def test_only_the_pinned_unspent_cell_can_follow_a_fully_withheld_block(failed):
+    plans = {f"recursive-v2-3m155-10002{i}": str(i) * 64 for i in range(3)}
+    stop = dict(
+        failed,
+        run="c" * 32,
+        remaining_plans=plans,
+        reason="timing-withheld",
+        gameplay=3,
+        recorders=3,
+        mode="reclaim",
+        validation_after=failed["run"],
+        reserved_ids=[f"recursive-v2-3m155-10001{i}" for i in range(3)],
+        started="2026-12-14T04:15:00Z",
+        blocked="2026-12-14T05:00:00Z",
+        released_at="2026-12-14T04:59:59Z",
+        deadline="2026-12-14T11:15:00Z",
+    )
+    cell = PAIR[1]
+    fields = {"park": cell[0], "skateboard": cell[1]}
+    preview = {
+        "quotas": [dict(fields, clips=73)],
+        "recordings": [dict(fields, id=rid) for rid in plans],
+    }
+    spec = dict(
+        run="d" * 32,
+        failures=[stop, failed],
+        validation_after=stop["run"],
+        cycles=[dict(limit=73, tranche=failed["tranche"])],
+        hours=5,
+        prepared="2026-12-14T05:20:00Z",
+        launch_before="2026-12-14T06:15:00Z",
+        finish_by=stop["deadline"],
+        reclamation="reclaim",
+        preview=preview,
+        indexes={k + ".json": v for k, v in plans.items()},
+    )
+    assert len(exclusions(spec["failures"], set())) == 6
+    assert validation(spec) == (cell,)
+    for changed in (
+        dict(indexes={}),
+        dict(hours=6),
+        dict(finish_by="2026-12-14T11:15:01Z"),
+        dict(validation_after=failed["run"], cycles=spec["cycles"] * 2),
+        dict(failures=[stop]),
+        dict(failures=[failed, dict(stop, recorders=2)]),
+        dict(preview=dict(preview, recordings=preview["recordings"][:2])),
+        dict(preview=dict(preview, quotas=[dict(fields, clips=74)])),
+        dict(
+            preview=dict(
+                preview, recordings=[dict(fields, id=k, park=PAIR[0][0]) for k in plans]
+            )
+        ),
+        dict(reclamation="retain"),
+        dict(cycles=spec["cycles"] * 2),
+        dict(
+            failures=[
+                failed,
+                dict(stop, remaining_plans={stop["reserved_ids"][0]: "0" * 64}),
+            ]
+        ),
+    ):
+        with pytest.raises(Blocked):
+            validation(dict(spec, **changed))

@@ -13,7 +13,13 @@ from pathlib import Path
 
 from build_v4_tranche import RECIPES, TARGET
 from v4_device.context import QUAL
-from v4_exclusions import PAIR, check_selection, exclusions, from_pool, validation
+from v4_exclusions import (
+    check_selection,
+    exclusions,
+    from_pool,
+    validation,
+    validation_cells,
+)
 from v4_eta import when
 from v4_names import TRANCHES, dated_name, position
 from v4_predispatch import RID
@@ -285,11 +291,18 @@ def build(
         require(dated_name(slug) == name, "different cycle in setup retry")
         cycles.append(dict(tranche=slug, limit=limit))
     launch_before = now + timedelta(hours=4)
-    if validation_after is not None:
-        require(list(limits) == [73, 73] and hours <= 8, "invalid validation scope")
+    cells = (
+        validation_cells(failures, validation_after)
+        if validation_after is not None
+        else ()
+    )
+    if cells:
+        require(
+            list(limits) == [73] * len(cells) and hours <= 8, "invalid validation scope"
+        )
         launch_before = min(launch_before, when(finish_by) - timedelta(hours=hours))
         require(now < launch_before, "insufficient time before validation cutoff")
-        for park, board in PAIR:
+        for park, board in cells:
             require(
                 sum(
                     r["clips"] == 73
@@ -308,7 +321,7 @@ def build(
     count = 3 * sum((n + 145) // 146 for n in limits)
     stock, pins = stage_stock(pool, target, inputs_dir, reserved, count)
     indexes = {k: inputs_dir / (k + ".json") for k in RECIPES}
-    cell = PAIR[0] if validation_after is not None else None
+    cell = cells[0] if cells else None
     preview, _, _ = choose(
         target, closed, indexes, refs, teachers, limits[0], cell=cell
     )
