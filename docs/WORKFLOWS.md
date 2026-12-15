@@ -557,6 +557,40 @@ jobs for the same bundle concurrently. The ordinary trainer then reads that
 hash and runs its original loader/validation checks. No GPU is launched by the
 staging command; any actual training still requires its separate budget.
 
+### Free rig space: move old media to Drive
+
+`scripts/ops/drive_media.py` deletes rig media files (`.mp4 .mov .npy .npz .png
+.jpg .jpeg`) that Drive verifiably holds. It uploads any it lacks first. It
+covers old failed recordings, one-off tests, screenshots and datasets that the
+campaign archive tools do not. Small files (labels, timestamps, traces, logs and
+receipts) always stay. Book the rig first; every action except `scan` needs
+`--rig-lease-owner`.
+
+```bash
+DM=(--work "$W/state" --catalog "$OLD_CATALOG" --run-name rig-media-YYYYMMDD
+    --rig-lease-owner "$LEASE_OWNER")
+python scripts/ops/drive_media.py "${DM[@]}" scan --tree trueskate-evidence/X \
+  --keep-file keep.txt              # paths the collector or a pending test still needs
+python scripts/ops/drive_media.py "${DM[@]}" upload   # only contents no catalogue holds
+python scripts/ops/drive_media.py "${DM[@]}" cloud --pin-listing "$REMOTE=$LISTING"
+python scripts/ops/drive_media.py "${DM[@]}" evict    # dry run: totals per folder
+python scripts/ops/drive_media.py "${DM[@]}" evict --apply
+python scripts/ops/drive_media.py "${DM[@]}" sample --n 6
+python scripts/ops/drive_media.py "${DM[@]}" publish  # restore catalogue to Drive
+```
+
+`scan` skips files changed within six hours, symlinks, software folders and the
+keep list. `cloud` relists Drive and checks every object a file depends on: its
+SHA-256, a content-addressed tar's name, or a pinned hash from a saved listing
+for older ZIP packs. `evict` refuses a Drive check over six hours old. It
+deletes a file only if its object passed and its inode, size and modification
+time are unchanged. It records the path before deleting. `publish` uploads
+`source-files/<run>/catalogs/<sha256>.sqlite`. That file maps every deleted path
+to its SHA-256 and to the Drive file or archive member that holds it. To restore
+a path, download that object and check the SHA-256. Copy the catalogue to the
+laptop evidence folder too. The 15 December 2026 run is recorded in
+`RIG-MEDIA-OFFLOAD-20261215/INDEX.md`.
+
 ## Train the recursive timed IDM
 
 Run from the session worktree with the main checkout's virtual environment,
