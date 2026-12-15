@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-16 — Pilot 3 closed, fresh pilot on the overlay reset (V4-147-20261214)
+
+- **Ran** Closed pilot 3 (run db96b386), which stopped selecting Paris because the media offload had deleted two reference screenshots. A new `setup-stopped` closure verified that no recorder had started, retired IDs 100249, 100253 and 100258 and closed its alert. Launched run 759e691c on commit 5a92c2c1 with the overlay reset and tolerant display timing log reader.
+- **Result** The first app swap's play step lost its Wi-Fi tunnel two seconds after the check step; `give-back` verified the original app. A fresh stage swapped cleanly.
+- **Decision** Judge the pilot on verified clips and the share of each recording in three-buffer state.
+
 ## 2026-12-15 — Source of late frames on XR2 (V4-147-20261214)
 
 - **Ran** Isolated XR2 trials with the game idle: display timing logs, all-process scheduling logs, phone system logs, recordings of 55 s or less, WDA start/stop cycles and resets of iOS's automation overlay.

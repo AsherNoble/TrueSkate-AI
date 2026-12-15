@@ -128,6 +128,8 @@ Before each reset, the unlabelled rolling interval gets one additional guarded s
 
 A single setup retry is available for the reviewed Newark menu refusal. The original seven images, failed selector state and scene record must match, with no wrapper, recording, calibration debit or gameplay dispatch. Prepare the same rolling pair with `--previous-setup` and `--previous-key`. Check the original deadline, zero recorder starts and open incident before resuming. The verified replacement enters Inbound before Paris so that selecting the current park cannot leave the same moved camera view. Both scenery checks and all final board checks remain mandatory.
 
+A first rolling arm that stopped while selecting its park, before any recorder, take or restore transaction, closes the same way. The receipt's reason is `setup-stopped`, with zero recorders and all three IDs listed as unrecorded. The IDs stay spent. Any take folder, worker lock, recorder transaction, ledger entry, restoration or other error refuses it.
+
 An exhausted rolling cycle with three fully accounted schedules and no admissions can be reviewed using the failed-cycle backup and dry run above. Supply `--original-packet "$PRIOR_PACKET"` for the reviewed setup replacement. If the second cycle stopped, publish the first archive independently before adding `--stopped-tranche round4j` for that case. Match the actual second tranche name. Keep the original deadline, prior stop proofs and all three plan identities. This path requires a completed settlement with rejected independent timing and no outstanding hardware cap. It grants no further captures.
 
 ## Collect the receipts
