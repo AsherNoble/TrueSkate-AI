@@ -75,6 +75,10 @@ Check `as_of` before relying on the report. It ends at the latest known storage 
 
 For a fresh 155-second stock recording the V4 collector can rule out an impossible display clock before a second pixel pass. The first full native decode, original timestamps, export hash, cleanup, scene prelude and same-recording display trace are still required. The check considers every possible timing match before motion or foreground filtering. If none of those groups could ever give the required pattern, keep the movie and withhold the entire recording. Uncertain cases and all possible admissions use the full verifier. The 5 ms limit, the one- and two-hold rules, old exports and Drive verification are unchanged.
 
+### Marker-confirmed timing
+
+New stock recordings use the `stock-absolute-held-swap-phase-v4-markers` profiles. The v3 rule runs first and is unchanged. Only if it finds no single timing, and neither its two-equal-holds nor its single-hold route applies, does the marker rule run. It takes the timing from the helper's start and end markers (at least 12 codes each). It then requires at least two separate held swaps that fit that timing, no held swap that fits one or two refreshes away, the screenshot scope check and the 5 ms marker bookend budget. Recordings made under the v3 profiles keep their own profile and are never re-accepted by this rule.
+
 For a failed marker fit, inspect `marker_diagnostic` in the new `clock-evidence.json` when available. It separates the phone's positive presentations from distinct codes matched in the movie. It counts delays near two refreshes and reports up to eight transitions per marker period where the movie interval and observed display interval differ by over half a refresh. These are diagnostic measurements for a 60 Hz display. A requested display time cannot establish when a game frame appeared.
 
 ## Interrupted work
@@ -113,6 +117,8 @@ If the first validation cell has two verified timeout debits and then a complete
 For that case alone, the original approval covered one unused Newark block. The continuation used `--validation-after "$WITHHELD_RUN" --finish-by "$ORIGINAL_DEADLINE" --limits 73`. Its plan IDs and bytes, board, park, storage mode and latest possible finish must match the unspent allowance. Reusing the first reference, requesting a new pair or extending the deadline fails. A rejected deck in either validation cell also closes the approval. Its receipt records the parent and spent plans. A live fault cap still requires operator review.
 
 Both validation cells have now exhausted their schedules. For the Newark outcome the final preservation also requires three fully verified exports, three independent timing refusals, and the exact three original plan hashes. Its `spent_plans` closes the Paris allowance. All nine IDs across the original attempt and the two validations stay excluded. No December 14 packet has permission to resume. See the [results and limitations](../research/experiments/V4-RELIABILITY-20261214.md).
+
+An exhausted rolling block can also end early because the collector's disk guard closed it after its last finished recording. `v4_failed.py` accepts that case only when the wrapper log holds exactly one disk-guard close, after the last finalized recording, with positive free space recorded. The unrecorded later plans must be a trailing run of the block. The receipt's `reason` is `disk-closed`, `recorders` and `gameplay` count the finished recordings, and `unrecorded_ids` lists the plans that never recorded. All three IDs are still spent. A partial block without that log line stays open for review.
 
 ### Rolling screenshot pilot
 
