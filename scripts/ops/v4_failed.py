@@ -794,7 +794,7 @@ def rolling_origin(c, start):
     return old
 
 
-def rolling_proof(c, root, folder, key, book, start, state, launch, published_pin, *, capped=False, recorded=None):
+def rolling_proof(c, root, folder, key, book, start, state, launch, published_pin, *, capped=False, recorded=None, incident=None):
     """The scheduler and recorder must agree on the same exhausted pilot arm."""
     from v4_cycle import sealed
     from v4_eta import observation
@@ -831,7 +831,7 @@ def rolling_proof(c, root, folder, key, book, start, state, launch, published_pi
         and type(state["completed"]) is int
         and bool(c.index) == (published_pin is not None)
         and state["observed"] == observed
-        and state["incident"] == ("stop" if capped else "capture")
+        and state["incident"] == (incident or ("stop" if capped else "capture"))
         and start["commit"] == spec["commit"]
         and opened["tranche"] == c.slug
         and when(origin["prepared"]) <= began < when(origin["launch_before"])
@@ -1044,6 +1044,108 @@ def inspect_stop(c, root, folder, key, published_pin=None):
     return receipt, dict(**times, rejection=last)
 
 
+SETUP = "setup-stopped"
+SETUP_ERROR = "RuntimeError('scene selection failed')"
+SETUP_CAPTURE = {"PAUSE", "campaign.json", "campaign.lock", ".round-binding-memo"}
+
+
+def setup_stop(c, root, folder, key, published_pin=None):
+    """A first pilot arm that stopped selecting its park, before any recorder.
+
+    Nothing was recorded, but the three plans stay spent: a reserved ID is
+    never reissued. Any sign of a recorder, take or later stage refuses.
+    """
+    desk = root / "controller"
+    cap = root / "captures"
+    start = read(folder / "started.json")
+    state = read(folder / "state.json")
+    launch = read(c.directory / "dispatch.json")
+    book = read(desk / "booking.json", launch["booking"])
+    local = read(desk / "result.json")
+    st = read(desk / "status.json")
+    manifest = read(root / "manifest.json", book["manifest_sha256"])
+    reserved = [row["id"] for row in manifest["recordings"]]
+    ledger = read(cap / "campaign.json")
+    require(
+        c.spec.get("rolling_pair") is True and c.index == 0 and published_pin is None
+        and start["key"] == key
+        and start["run"] == c.spec["run"] == state["run"]
+        and state["completed"] == 0
+        and state["status"] == "blocked"
+        and state["tranche"] == c.slug
+        and state["incident"] == "scene"
+        and state["phase"] == "capture"
+        and state.get("incident_detail") is None
+        and read(c.directory / "start.json")["key"] == key
+        and read(c.directory / "gui-exit.json")["returncode"] == 0
+        and read(root / "v4-owner.json") == c.identity
+        and book["release_commit"] == local["collector_release_commit"] == c.spec["commit"]
+        and book["owner"] == c.owner
+        and book["token"] == launch["token"] == local["token"]
+        == read(desk / "rig-lease.json")["v4_token"]
+        and local["safe_to_release"] is True
+        and local["handoff"] is None
+        and local["error"] == SETUP_ERROR
+        and not local.get("pack_error")
+        and not local.get("operator_hold")
+        and st == local["status"]
+        and not st.get("operator_hold")
+        and st["status"] == "blocked"
+        and st["stage"] == "heal"
+        and st["progress"] is None
+        and st["restoration"] is None
+        and regular(cap / "PAUSE").stat().st_size == 0
+        and {p.name for p in cap.iterdir()} <= SETUP_CAPTURE
+        and {p.name for p in (root / "batch-01").iterdir()} <= {"bind.log", "heal.log"}
+        and ledger["manifest_sha256"] == book["manifest_sha256"]
+        and ledger["retry_clean_faults"] == 3
+        and ledger["recordings"] == {}
+        and ledger["capture_failures"] == {}
+        and not ledger.get("pending_exports")
+        and not ledger.get("physical_epoch")
+        and not ledger.get("software_predispatch_failures"),
+        "not a setup stop before any recording",
+    )
+    done = released(c.rig, desk, c.owner, book["token"])
+    require(
+        when(start["started"]) <= when(launch["utc"]) <= when(done) <= when(state["utc"])
+        and len(reserved) == len(set(reserved)) == 3
+        and all(RID.fullmatch(rid) for rid in reserved)
+        and set(reserved) == set(book["plans"])
+        and not (set(reserved) & set(book["reserved_ids"])),
+        "changed block or previous debits",
+    )
+    continuation = rolling_proof(
+        c, root, folder, key, book, start, state, launch, None, recorded=[], incident="scene"
+    )
+    times = timing(folder, root, start["started"], state["utc"], cycle=c)
+    require(not times["attempts"], "setup stop with a recorder attempt")
+    receipt = {
+        "run": start["run"],
+        "key": key,
+        "tranche": c.slug,
+        "started": start["started"],
+        "deadline": start["deadline"],
+        "blocked": state["utc"],
+        "released_at": done,
+        "reserved_ids": reserved,
+        "unrecorded_ids": reserved,
+        "clips": 0,
+        "reason": SETUP,
+        "manifest_sha256": book["manifest_sha256"],
+        "recorders": 0,
+        "gameplay": 0,
+        **continuation,
+    }
+    return receipt, dict(**times, rejection={"frames": None, "error": local["error"]})
+
+
+def setup_stopped(source):
+    """Select the setup closure only from the collector's own stage record."""
+    path = source / "controller/status.json"
+    return path.is_file() and read(path)["stage"] == "heal"
+
+
 def cap_delivery(state, audit, run, cycle):
     """A lost finish reply may replay only a previously confirmed stop alert."""
     sent = read(audit / "incident.json") if state["closed"] else state
@@ -1183,14 +1285,17 @@ def preserve(rig, package, key, watch, backed, apply, *, published_pin=None):
             and read(folder / "STOP") == backed,
             "unverified collector move",
         )
+    setup = setup_stopped(source)
     with ExitStack() as locks:
-        for name in (
+        for name in ("campaign.lock",) if setup else (
             "campaign.lock",
             "offline-label-worker.lock",
             "attachment-transition.lock",
         ):
             locks.enter_context(locked(source / "captures" / name, existing=True))
-        proof, detail = inspect_stop(c, source, folder, key, published_pin)
+        proof, detail = (setup_stop if setup else inspect_stop)(
+            c, source, folder, key, published_pin
+        )
         require(
             digest(encode(tree(source))) == backed[c.root.name],
             "backup differs from collector",

@@ -395,3 +395,66 @@ def test_partial_block_without_a_disk_guard_close_stays_open(stopped, wrong):
     with pytest.raises(Blocked, match=reason):
         preserve(True)
     assert c.root.exists() and not (c.directory.parent / "failed-cycle").exists()
+
+
+def setup_stop(c, progress, ledger, wrong=None):
+    """Rewrite the stop as the collector failing to select its park, before any recorder."""
+    ids = [p.name for p in sorted(c.capture.iterdir()) if p.is_dir()]
+    for rid in ids:
+        if wrong != "take" or rid != ids[0]:
+            shutil.rmtree(c.capture / rid)
+    for name in ("offline-label-worker.lock", "attachment-transition.lock"):
+        if wrong != "lock":
+            (c.capture / name).unlink()
+    if wrong != "transaction":
+        shutil.rmtree(c.root / "batch-01/restore-transaction")
+    put(c.root / "batch-01/heal.log", b"scene selection failed\n")
+    ledger.update(recordings={ids[0]: "admitted"} if wrong == "ledger" else {})
+    replace(c.capture / "campaign.json", ledger)
+    status = dict(stage="heal", status="blocked", progress=None,
+                  restoration="restored" if wrong == "restoration" else None)
+    replace(c.desk / "status.json", status)
+    error = "RuntimeError('no admitted clips for handoff')" if wrong == "error" else recovery.SETUP_ERROR
+    replace(c.desk / "result.json", dict(read(c.desk / "result.json"), status=status, error=error))
+    replace(c.desk / "events.jsonl", encode(dict(utc=stamp(13), phase="heal")))
+    folder = c.directory.parent
+    replace(folder / "state.json", dict(read(folder / "state.json"), incident="scene", phase="capture"))
+    return ids
+
+
+def test_setup_stop_spends_all_three_plans_without_a_recorder(stopped, tmp_path):
+    ids = []
+    c, first, preserve = stopped(0, setup=lambda *a: ids.extend(setup_stop(*a)))
+    preview, _ = preserve()
+    assert c.root.exists() and preview["reason"] == recovery.SETUP
+    receipt, timing = preserve(True)
+    assert (receipt, timing) == preserve(True)
+    assert not c.root.exists()
+    assert receipt["recorders"] == receipt["gameplay"] == receipt["clips"] == 0
+    assert receipt["unrecorded_ids"] == receipt["reserved_ids"] == ids
+    assert set(receipt["spent_plans"]) == set(ids) and timing["attempts"] == []
+    key = c.identity["campaign"]
+    recovery.check_receipt(receipt, c.spec, key, package=c.package)
+    failures = [*c.spec["failures"], receipt]
+    assert len(exclusions(failures, set())) == 6
+    on_rig(tmp_path, failures)
+    for change in (dict(unrecorded_ids=ids[1:]), dict(recorders=1), dict(gameplay=1),
+                   dict(rolling_cycle=1, previous_verified="b" * 64), dict(reason="disk-closed"),
+                   dict(failure_proofs=dict.fromkeys(ids, "9" * 64))):
+        with pytest.raises(Blocked):
+            exclusions([*c.spec["failures"], dict(receipt, **change)], set())
+
+
+@pytest.mark.parametrize("wrong", ["take", "lock", "transaction", "ledger", "restoration", "error"])
+def test_setup_stop_refuses_any_sign_of_a_recorder(stopped, wrong):
+    c, first, preserve = stopped(0, setup=lambda *a: setup_stop(*a, wrong=wrong))
+    with pytest.raises(Blocked, match="not a setup stop"):
+        preserve(True)
+    assert c.root.exists() and not (c.directory.parent / "failed-cycle").exists()
+
+
+def test_setup_stop_is_only_for_the_first_arm(stopped):
+    c, first, preserve = stopped(1, setup=setup_stop)
+    with pytest.raises(Blocked, match="setup stop"):
+        preserve(True)
+    assert c.root.exists()

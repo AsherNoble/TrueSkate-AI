@@ -74,6 +74,13 @@ def rolling_stop(row):
                 and unrecorded == ids[len(ids) - len(unrecorded) :]
                 and row["gameplay"] == row["recorders"] == len(ids) - len(unrecorded)
             )
+            # The first arm stopped while selecting its park: no recorder
+            # started, but its three plans stay spent like any other stop.
+            or (
+                row["reason"] == "setup-stopped"
+                and "failure_proofs" not in row and index == 0
+                and unrecorded == ids and row["gameplay"] == row["recorders"] == 0
+            )
             or (
                 row["reason"] == "predispatch-timeout-cap" and row["gameplay"] == 2
                 and index == 0
