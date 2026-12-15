@@ -160,6 +160,12 @@ def test_old_catalogue_avoids_upload_and_pins_zip_objects(rig, tmp_path):
     assert dm.cloud(db, cats, drive, [BASE + "/recordings"], work / "cloud.json")["problems"] == []
     assert dm.evict(home, db, cats, work / "cloud.json", work / "e.jsonl", apply=True)["files"] == 1
     assert dm.sample(cats, drive, work / "e.jsonl", work, n=1)["all_ok"]
+    # The published restore catalogue names the old ZIP, so it alone restores the path.
+    pub = dm.publish(cats, drive, BASE + "/source-files/run", work)
+    assert pub["files"] == 1 and fake.local(pub["catalog"]).read_bytes() == (work / "restore.sqlite").read_bytes()
+    restore = sqlite3.connect(work / "restore.sqlite")
+    assert restore.execute("SELECT remote, member FROM objects").fetchall() == [(zip_remote, "old/path/native.mp4")]
+    assert restore.execute("SELECT count(*) FROM pins").fetchone() == (1,)
 
 
 def test_changed_or_missing_drive_object_blocks_deletion(rig, tmp_path):

@@ -378,6 +378,34 @@ def sample(cats: Catalogs, drive, log: Path, work: Path, n=3, seed=None):
     return dict(checked=len(results), all_ok=all(r["ok"] for r in results), results=results)
 
 
+def publish(cats: Catalogs, drive, remote, work: Path):
+    """Upload one self-contained restore catalogue: every deleted path and the object holding it."""
+    out = work / "restore.sqlite"
+    out.unlink(missing_ok=True)
+    db = sqlite3.connect(out)
+    db.executescript(SCHEMA)
+    rows = cats.new.execute("SELECT path, bytes, sha FROM files").fetchall()
+    missing = 0
+    with db:
+        db.executemany("INSERT INTO files VALUES(?,?,?)", rows)
+        for sha in sorted({r[2] for r in rows}):
+            obj = cats.object(sha)
+            if obj is None:
+                missing += 1
+                continue
+            db.execute("INSERT OR IGNORE INTO objects VALUES(?,?,?)", (sha, *obj))
+        db.executemany("INSERT OR IGNORE INTO pins VALUES(?,?,?)",
+                       [(r, n, h) for r, (n, h) in cats.pins().items()])
+    db.close()
+    if missing:
+        out.unlink()
+        raise ValueError(f"{missing} deleted contents have no Drive object")
+    sha, size = digest(out), out.stat().st_size
+    target = f"{remote}/catalogs/{sha}.sqlite"
+    verified_put(drive, out, target, sha, size)
+    return dict(files=len(rows), catalog=target, sha256=sha, bytes=size)
+
+
 # ---------------------------------------------------------------- CLI
 
 def main(argv=None):
@@ -403,6 +431,7 @@ def main(argv=None):
     e.add_argument("--apply", action="store_true", help="really delete (otherwise only report)")
     m = sub.add_parser("sample")
     m.add_argument("--n", type=int, default=3)
+    sub.add_parser("publish", help="upload the restore catalogue after evict --apply")
     args = p.parse_args(argv)
 
     from drive_archive import rig_guard
@@ -436,6 +465,8 @@ def main(argv=None):
     elif args.action == "evict":
         result = evict(args.home, scan_db, cats, args.work / "cloud.json", args.work / "evicted.jsonl",
                        apply=args.apply, guard=guard)
+    elif args.action == "publish":
+        result = publish(cats, drive, remote, args.work)
     else:
         result = sample(cats, drive, args.work / "evicted.jsonl", args.work, n=args.n)
     guard()
