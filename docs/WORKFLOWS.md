@@ -562,7 +562,7 @@ staging command; any actual training still requires its separate budget.
 `scripts/ops/drive_media.py` deletes rig media files (`.mp4 .mov .npy .npz .png
 .jpg .jpeg`) that Drive verifiably holds. It uploads any it lacks first. It
 covers old failed recordings, one-off tests, screenshots and datasets that the
-campaign archive tools do not. Small files (labels, timestamps, traces, logs and
+campaign archive tools do not. Small files (labels, timestamps, display timing logs, other logs and
 receipts) always stay. Book the rig first; every action except `scan` needs
 `--rig-lease-owner`.
 
