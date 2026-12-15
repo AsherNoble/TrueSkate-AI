@@ -8,8 +8,8 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-12-15 — Marker-confirmed timing on saved movies (V4-147-20261214)
 
 - **Ran** Replayed the new fallback rule on all 129 saved movies with a display timing log, each also with markers moved ±1, ±2 refreshes and at random. A first pass lacked the round-4 park list and was rerun for 17 movies.
-- **Result** All 555 shifted replays refused. On accepted movies it gave the same timing within 2 ms or none. It recovered 41 of 97 failures, including all 19 likely V4 ones, at 1.0–4.8 ms. End-marker drift in 20045, 20046, 20118 and 20254 is not a whole refresh; 70000's is. [Evidence](experiments/V4-147-20261214.md)
-- **Decision** Use the rule in the one approved Paris and Newark pilot. Recommend keeping the four and excluding 70000; training data waits for the operator.
+- **Result** All 555 shifted replays refused. On accepted movies it gave the same timing within 2 ms or none. It recovered 41 of 97 failures, including all 19 likely V4 ones, at 1.0–4.8 ms. Shifted end markers came from a three-buffer display state that also covers 4.1% of accepted gameplay, where the movie stops tracking the panel. [Evidence](experiments/V4-147-20261214.md)
+- **Decision** Cut three-buffer stretches from training windows before the pilot. Exclude 70000 after 65 s. Training data waits for the operator.
 
 ## 2026-12-15 — Old rig media moved to Drive (RIG-MEDIA-OFFLOAD-20261215)
 
