@@ -17,6 +17,32 @@ from xr2_timed_paths.schedule import RUNS, build
 
 WDA_LAUNCH_ATTEMPTS = 3
 WDA_RELAUNCH_BACKOFF_S = 5
+OVERLAY = "AutomationModeUI"
+
+
+def reset_overlay(python, address, port, log):
+    """End iOS's automation overlay before a fresh WDA launch.
+
+    Each launch leaves the overlay one unresponsive input connection that the
+    phone's input and display process keeps servicing. Game frames come late
+    more often as they pile up (V4-147-20261214). iOS starts a new overlay for
+    the next session. Best effort: a failed lookup or kill is logged in wda.log
+    and the launch goes ahead.
+    """
+    dvt = [python, "-m", "pymobiledevice3", "developer", "dvt"]
+    rsd = ["--rsd", address, str(port)]
+    try:
+        out = subprocess.run(dvt + ["proclist"] + rsd, capture_output=True, text=True,
+                             timeout=30, check=True).stdout
+        pids = [p["pid"] for p in json.loads(out[out.index("["):]) if p.get("name") == OVERLAY]
+        for pid in pids:
+            done = subprocess.run(dvt + ["kill", str(pid)] + rsd, capture_output=True, text=True, timeout=30)
+            log.write(f"--- overlay reset: ended {OVERLAY} pid {pid} (exit {done.returncode})\n")
+        if not pids:
+            log.write(f"--- overlay reset: no {OVERLAY} running\n")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+        log.write(f"--- overlay reset skipped: {type(error).__name__}\n")
+    log.flush()
 
 
 def finish(process):
@@ -87,6 +113,7 @@ asyncio.run(run())
             if not args.runner:
                 raise RuntimeError("WDA is stopped, provide the installed XR2 runner bundle")
             log = stack.enter_context((out / "wda.log").open("x"))
+            reset_overlay(args.tunnel_python, address, port, log)
             # WDA is not running here, so a fresh launch restarts nothing
             # healthy. A transient service connect timeout over the Wi-Fi
             # tunnel ends the runner early; relaunch it a bounded number of

@@ -141,7 +141,7 @@ def test_tunnel_only_connection_verifies_target_and_never_queries_wda(tmp_path,m
 
 def _launch_fixture(tmp_path,monkeypatch,outcomes):
     """outcomes: per runner, 'exit' (ends before ready) or 'ready'."""
-    monkeypatch.setattr(run_comparison.subprocess,'run',lambda args,**kw:None)
+    monkeypatch.setattr(run_comparison.subprocess,'run',lambda args,**kw:SimpleNamespace(stdout='[]',returncode=0))
     monkeypatch.setattr(run_comparison.time,'sleep',lambda _:None)
     ready=[False];runners=[]
     class Runner:
@@ -162,6 +162,30 @@ def test_wda_launch_relaunches_a_runner_that_ended_before_ready(tmp_path,monkeyp
     with run_comparison.connection(args,tmp_path) as info:assert info==('registered','1234')
     assert len(runners)==2 and 'attempt 2 of 3' in (tmp_path/'wda.log').read_text()
     assert sorted(p.name for p in tmp_path.iterdir())==['wda.log']
+
+
+def test_fresh_wda_launch_first_ends_only_the_automation_overlay(tmp_path,monkeypatch):
+    args,runners=_launch_fixture(tmp_path,monkeypatch,['ready'])
+    calls=[]
+    listing='noise\n'+json.dumps([{'pid':7,'name':'AutomationModeUI'},{'pid':8,'name':'SpringBoard'}])
+    def run(cmd,**kw):
+        calls.append(cmd)
+        return SimpleNamespace(stdout=listing if 'proclist' in cmd else '',returncode=0)
+    monkeypatch.setattr(run_comparison.subprocess,'run',run)
+    with run_comparison.connection(args,tmp_path):pass
+    kills=[c for c in calls if 'kill' in c]
+    assert [c[c.index('kill')+1] for c in kills]==['7'] and kills[0][-3:]==['--rsd','registered','1234']
+    assert 'ended AutomationModeUI pid 7' in (tmp_path/'wda.log').read_text() and len(runners)==1
+
+
+def test_overlay_reset_failure_does_not_block_the_launch(tmp_path,monkeypatch):
+    args,runners=_launch_fixture(tmp_path,monkeypatch,['ready'])
+    def run(cmd,**kw):
+        if 'proclist' in cmd:raise run_comparison.subprocess.TimeoutExpired(cmd,30)
+        return SimpleNamespace(stdout='',returncode=0)
+    monkeypatch.setattr(run_comparison.subprocess,'run',run)
+    with run_comparison.connection(args,tmp_path) as info:assert info==('registered','1234')
+    assert 'overlay reset skipped: TimeoutExpired' in (tmp_path/'wda.log').read_text()
 
 
 def test_wda_launch_fails_after_bounded_attempts(tmp_path,monkeypatch):
