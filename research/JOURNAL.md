@@ -5,6 +5,18 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-15 — Marker-confirmed timing on saved movies (V4-147-20261214)
+
+- **Ran** Replayed the new fallback rule on all 129 saved movies with a display timing log, each also with markers moved ±1, ±2 refreshes and at random. A first pass lacked the round-4 park list and was rerun for 17 movies.
+- **Result** All 555 shifted replays refused. On accepted movies it gave the same timing within 2 ms or none. It recovered 41 of 97 failures, including all 19 likely V4 ones, at 1.0–4.8 ms. End-marker drift in 20045, 20046, 20118 and 20254 is not a whole refresh; 70000's is. [Evidence](experiments/V4-147-20261214.md)
+- **Decision** Use the rule in the one approved Paris and Newark pilot. Recommend keeping the four and excluding 70000; training data waits for the operator.
+
+## 2026-12-15 — Old rig media moved to Drive (RIG-MEDIA-OFFLOAD-20261215)
+
+- **Ran** `drive_media.py` hashed media under 57 rig folders, uploaded what Drive lacked and relisted every object before deleting.
+- **Result** 210,142 files (253.5 GB) left the rig; free space rose from 102 to 314 GiB. Eight sample restores matched. V4 inputs and timing-test folders stayed.
+- **Decision** Restore from the catalogue in the evidence folder. A second pass covers the kept timing-test folders.
+
 ## 2026-12-15 — Marker check on failed timing (V4-147-20261214)
 
 - **Ran** Compared start and end marker offsets with the game display holds on 216 passing receipts and 129 saved movies. Read only.
@@ -172,15 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Reviewed a reversed deck and a later Reset menu refusal. Preserved the entire preflight and closed the paused batch through ordinary offline admission.
 - **Result** Six recordings yielded 438 usable clips. Five failed timing, two failed capture and one stopped before recorder start. Drive checks covered all 69 objects. The restored recording reproduced its admission digest.
 - **Decision** Use one take per tunnel. Count recovery and the 44-minute archive in the forecast. Keep the rejected recordings excluded and the three-fault cap unchanged.
-
-## 2026-12-12 — Paired recording stop at The Berrics (M1-RECURSIVE-ROUND4D-20261212)
-
-- **Ran** Checked two saved movies after a foreground check timed out and blocked the earlier cleanup. Reviewed the stale menu and repeated the fixed route from the visible tabs.
-- **Result** Newark and The Berrics both matched, the equipment check passed and the receiver was disarmed. The interrupted movie remains excluded. The complete one had no supported absolute timing phase.
-- **Decision** Return to one recording per tunnel with two decode threads. Two of the first three pairs stopped. Preserve all timing and fault limits.
-
-## 2026-12-12 — Offline V4d storage timing check (IDM-DRIVE-RETENTION-20261212)
-
-- **Ran** tested isolated admission during the compact upload with the ten-park collector and disposable copies. Checked the 18 saved recording indexes and 1,099 audit windows.
-- **Result** all 256 combined tests passed. Lost leases, incomplete admission and changed inputs blocked the receipt. A retry checked the existing upload again. The projected 9–10 minute saving has no live measurement.
-- **Decision** use the overlap only with a clear exclusive booking, adequate scratch and a settled collector. Keep separate laptop verification and exact review before reclaiming any inactive pixels.
