@@ -27,7 +27,13 @@ ABSOLUTE_PROFILE='stock-absolute-held-swap-phase-v1'
 ABSOLUTE_EQUAL_PAIR_PROFILE='stock-absolute-held-swap-phase-v2'
 ABSOLUTE_BOOKENDS_PROFILE='stock-absolute-held-swap-phase-v3'
 STOCK_BT709_BOOKENDS_PROFILE='stock-absolute-held-swap-phase-v3-bt709-full'
-BOOKENDS_PROFILES=(ABSOLUTE_BOOKENDS_PROFILE,STOCK_BT709_BOOKENDS_PROFILE)
+# v4: the v3 rule first; if it finds no unique phase, the helper marker offset
+# may pick one, confirmed by two physical holds and both marker bookends.
+MARKER_PROFILE='stock-absolute-held-swap-phase-v4-markers'
+MARKER_BT709_PROFILE='stock-absolute-held-swap-phase-v4-markers-bt709-full'
+MARKER_PROFILES=(MARKER_PROFILE,MARKER_BT709_PROFILE)
+STOCK_BT709_PROFILES=(STOCK_BT709_BOOKENDS_PROFILE,MARKER_BT709_PROFILE)
+BOOKENDS_PROFILES=(ABSOLUTE_BOOKENDS_PROFILE,STOCK_BT709_BOOKENDS_PROFILE,*MARKER_PROFILES)
 DIAGNOSTIC_ABSOLUTE_PROFILE='diagnostic-absolute-held-swap-phase-v1'
 DIAGNOSTIC_EQUAL_PAIR_PROFILE='diagnostic-absolute-held-swap-phase-v2'
 DIAGNOSTIC_BT709_PROFILE='diagnostic-absolute-held-swap-phase-v2-bt709-full'
@@ -195,7 +201,7 @@ def read_cadence_movie(folder,max_time_us,*,include_bookends=False,prime_profile
     # This is a private in-memory optimization of the current full decode.
     # Missing indices still use DeferredScopeGrids' original sequential decoder.
     hint=_dispatch_hint(folder) if lazy and prime_profile in BOOKENDS_PROFILES else range(0)
-    direct=prime_profile==STOCK_BT709_BOOKENDS_PROFILE
+    direct=prime_profile in STOCK_BT709_PROFILES
     primed={}
     xy=None;source_shape=None
     # Allocate one layout array only when the optional writer knows a count.
@@ -402,7 +408,7 @@ def associate_layout(folder,uid,shot,pts,phys,holds,small,*,stock=False):
 
 
 
-def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,small,grids,max_time_us,*,stock=True,allow_equal_pair=False,allow_single_hold=False,bt709=False):
+def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,small,grids,max_time_us,*,stock=True,allow_equal_pair=False,allow_single_hold=False,bt709=False,marker_offset=None):
     """Scope every feasible clock phase against independent foreground evidence."""
     from ..clock_envelope import fit,phone_exchanges,read_lines
     clock=fit(phone_exchanges(folder/'phone-clock.jsonl'))
@@ -462,7 +468,7 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
     differences=small.values if isinstance(small,_SceneryDeltas) else scenery_differences(small)
     result=absolute_phase_match(pts,phys,hold_bounds,differences,scope,
                                budget-trace_error,trace_error,eligible_holds=eligible,allow_equal_pair=allow_equal_pair,
-                               allow_single_hold=allow_single_hold,prepare_scope=prepare)
+                               allow_single_hold=allow_single_hold,prepare_scope=prepare,marker_offset=marker_offset)
     cache.verify_unchanged()
     return dict(result,layout_evidence='authenticated-stock-reentry-anchor-bracket' if stock else
                 'authenticated-coast-anchor-bracket')
@@ -546,10 +552,33 @@ def require_full_range_bt709(movie):
 def stock_profile(qualification):
     """Choose once from the independent park check before recording any gameplay."""
     if qualification.get('alignment_profile')!=DIAGNOSTIC_BT709_PROFILE:
-        return ABSOLUTE_BOOKENDS_PROFILE
+        return MARKER_PROFILE
     if not qualification.get('park') or not re.fullmatch('[a-f0-9]{64}',qualification.get('reference_sha256') or ''):
         raise ValueError('BT.709 stock profile needs a park-specific reference')
-    return STOCK_BT709_BOOKENDS_PROFILE
+    return MARKER_BT709_PROFILE
+
+
+def _marker_offset_or_none(blocks):
+    # Too few marker codes leaves only the v3 rule; it never blocks a v3 phase.
+    try:
+        return marker_offset(blocks)
+    except ValueError:
+        return None
+
+
+def marker_offset(blocks):
+    """Independent phone-minus-movie offset from both helper marker bookends."""
+    if len(blocks)!=2:
+        raise ValueError('marker phase requires both helper marker bookends')
+    medians=[]
+    for block in blocks:
+        first={}
+        for _,pts,code,shown,_ in block:
+            first.setdefault(code,shown-pts)
+        if len(first)<12:
+            raise ValueError('marker phase requires at least twelve codes in each bookend')
+        medians.append(float(np.median(list(first.values()))))
+    return float(np.mean(medians))
 
 
 def _phase_ruled_out(folder, uid, source_stamp, transfer):
@@ -617,7 +646,7 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None,fresh_t
     if UUID(exp['uuid'])!=uid or movie.stat().st_size!=exp['bytes'] or digest(movie)!=exp['sha256']:
         raise ValueError('display-clock native movie identity or bytes changed')
     bookends=alignment_profile in BOOKENDS_PROFILES
-    bt709=alignment_profile in (DIAGNOSTIC_BT709_PROFILE,STOCK_BT709_BOOKENDS_PROFILE)
+    bt709=alignment_profile in (DIAGNOSTIC_BT709_PROFILE,*STOCK_BT709_PROFILES)
     if bt709:
         if not stock and not (folder/'game-coast.json').is_file():
             raise ValueError('BT.709 diagnostic requires both authenticated coast screenshots')
@@ -632,7 +661,9 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None,fresh_t
                            reference_sha256=scene['reference_sha256'])
     else:
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
+    # The early refusal assumes the v3 rule alone; marker profiles skip it.
     if (fresh_transfer is not None and stock and bookends and max_time_us==5000
+            and alignment_profile not in MARKER_PROFILES
             and _phase_ruled_out(folder,uid,source_stamp,fresh_transfer)):
         raise ValueError('independent display phase impossible from saved frame times and physical holds before motion checks')
     prime=bookends and stock and os.environ.get('TRUESKATE_PRIME_DISPATCH_GRIDS')=='1'
@@ -661,8 +692,14 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None,fresh_t
                                      DIAGNOSTIC_EQUAL_PAIR_PROFILE,DIAGNOSTIC_BT709_PROFILE)
         match=absolute_stock_match(folder,uid,native,pts,phys,bounds,trace_error,small,grids,max_time_us,stock=stock,
                                   bt709=bt709,allow_equal_pair=paired and len(holds)==2,
-                                  allow_single_hold=bookends and len(holds)==1)
-        if 'single_hold_phase' in match:
+                                  allow_single_hold=bookends and len(holds)==1,
+                                  marker_offset=_marker_offset_or_none(marker_blocks) if alignment_profile in MARKER_PROFILES else None)
+        if 'marker_phase' in match:
+            independent=check_single_hold_bookends(marker_blocks,match['offset_s'],checks,
+                        native['marker_fit']['heldout_max_absolute_ms'],max_time_us,trace_error)
+            match=dict(match,marker_bookend_check=independent,
+                       opposite_anchor_ms=max(match['opposite_anchor_ms'],independent['bound_before_game_trace_ms']))
+        elif 'single_hold_phase' in match:
             independent=check_single_hold_bookends(marker_blocks,match['offset_s'],checks,
                         native['marker_fit']['heldout_max_absolute_ms'],max_time_us,trace_error)
             match=dict(match,single_hold_bookend_check=independent,
@@ -699,6 +736,7 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None,fresh_t
         options={'stock_anchors':match['anchors'],'bt709':bt709}
         if alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,*BOOKENDS_PROFILES):
             options['anchor_profile']=('single-hold-bookends' if 'single_hold_bookend_check' in match
+                                       else 'marker-confirmed' if 'marker_bookend_check' in match
                                        else 'equal-elapsed-pair' if 'equal_duration_elapsed_pair' in match
                                        else 'irregular-spacing')
         lo,hi=game_frame_bounds(folder,native['run'],str(uid),pts,grids,model,**options)
@@ -952,7 +990,7 @@ def verify_stock(folder,max_time_us,*,fresh_transfer=None):
     elif canonical_park(scene['park'])!='Workshop':
         raise ValueError('legacy display diagnostic only qualifies Workshop')
     profile=manifest.get('alignment_profile')
-    if profile==STOCK_BT709_BOOKENDS_PROFILE and stock_profile(prior)!=profile:
+    if profile in STOCK_BT709_PROFILES and stock_profile(prior)!=MARKER_BT709_PROFILE:
         raise ValueError('BT.709 stock profile needs its matching moving diagnostic')
     options={} if fresh_transfer is None else {'fresh_transfer':fresh_transfer}
     result=measure(folder,max_time_us,stock=True,alignment_profile=profile,**options)

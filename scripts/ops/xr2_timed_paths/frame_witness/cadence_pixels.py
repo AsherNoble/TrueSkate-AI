@@ -258,7 +258,40 @@ def phase_impossible(pts, physical, hold_bounds, max_residual_s):
         return False
 
 
-def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,trace_error,*,eligible_holds=None,allow_equal_pair=False,allow_single_hold=False,prepare_scope=None):
+MARKER_WINDOW_S=.002
+
+
+def marker_phase_group(pairs,refreshes,period,marker_offset,eligible,window=MARKER_WINDOW_S):
+    """Choose the anchors that agree with the independent helper marker offset.
+
+    Used only when the ordinary rule finds no unique phase. Every eligible
+    physical hold either supports the marker offset through exactly one native
+    gap, or has no supporting gap at all. A hold that fits one or two refreshes
+    away instead suggests a slipped clock, so the recording is refused.
+    """
+    if not (np.isfinite(marker_offset) and 0<period and 0<window<period/4):
+        raise ValueError('invalid marker phase evidence')
+    def near(p,shift):
+        return p[0]-window<=marker_offset+shift<=p[1]+window
+    group=[]
+    for j in sorted(eligible):
+        own=[p for p in pairs if p[3]==j]
+        support=[p for p in own if near(p,0.)]
+        if len(support)>1:
+            raise ValueError('marker phase retains ambiguous native gap for one physical hold')
+        if support:
+            group.append(support[0])
+        elif any(near(p,n*period) for p in own for n in (-2,-1,1,2)):
+            raise ValueError('a physical hold matches one or two refreshes away from the marker phase')
+    if len({p[3] for p in group})<2:
+        raise ValueError(f'marker phase needs two physical holds, observed {len({p[3] for p in group})}')
+    lo,hi=max(p[0] for p in group),min(p[1] for p in group)
+    if lo>hi or not lo-window<=marker_offset<=hi+window:
+        raise ValueError('marker phase anchors do not share one offset')
+    return lo,hi,group
+
+
+def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,trace_error,*,eligible_holds=None,allow_equal_pair=False,allow_single_hold=False,prepare_scope=None,marker_offset=None):
     """Find a unique absolute clock phase even when the movie skips fresh frames.
 
     Each exact moving hold supplies a closed interval of feasible clock offsets.
@@ -283,13 +316,13 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
     single_hold=allow_single_hold and len(hold_bounds)==1 and eligible==set(hold_bounds)
     if allow_equal_pair and len(hold_bounds)==2 and eligible==set(hold_bounds):
         first,second=sorted(hold_bounds)
-        if gs[first]==gs[second]:
-            left=[p for p in pairs if p[3]==first]
-            right=[p for p in pairs if p[3]==second]
-            ordered=[(a,b) for a in left for b in right if a[2]<b[2]]
-            compatible=[(a,b) for a,b in ordered if max(a[0],b[0])<=min(a[1],b[1])]
-            if len(compatible)!=1:
-                raise ValueError(f'expected one equal-duration elapsed-separation pair, observed {len(compatible)}')
+        left=[p for p in pairs if p[3]==first]
+        right=[p for p in pairs if p[3]==second]
+        ordered=[(a,b) for a in left for b in right if a[2]<b[2]]
+        compatible=[(a,b) for a,b in ordered if max(a[0],b[0])<=min(a[1],b[1])]
+        if gs[first]==gs[second] and len(compatible)!=1 and marker_offset is None:
+            raise ValueError(f'expected one equal-duration elapsed-separation pair, observed {len(compatible)}')
+        if gs[first]==gs[second] and len(compatible)==1:
             a,b=compatible[0]
             physical_elapsed=float(physical[second]-physical[first])
             native_elapsed=float(pts[b[2]]-pts[a[2]])
@@ -339,6 +372,17 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
             contradicted+=1
         else:
             survivors.append((lo,hi,group))
+    marker_phase=None
+    if len(survivors)!=1 and marker_offset is not None and equal_pair is None and not single_hold:
+        # The video recorder can keep a game frame the panel skipped, so moving
+        # imagery during a held panel swap does not rule a phase out. Fall back
+        # to the independent helper marker offset; screenshot scope still applies.
+        lo,hi,group=marker_phase_group(pairs,gs,period,float(marker_offset),eligible)
+        if scope(lo,hi) is None:
+            raise ValueError('marker phase is outside the authenticated game screenshot scope')
+        marker_phase=dict(marker_offset_s=float(marker_offset),window_ms=1000*MARKER_WINDOW_S,
+                          ordinary_survivors=len(survivors),physical_holds=sorted(int(p[3]) for p in group))
+        survivors=[(lo,hi,group)]
     if len(survivors)!=1:
         # Preserve the failed decision and the evidence behind it. The native
         # decode cache is discarded on a withhold, so otherwise distinguishing
@@ -385,6 +429,8 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
                 extension='absolute-offset-injective-fresh-physical-presentations')
     if equal_pair is not None:
         result['equal_duration_elapsed_pair']=equal_pair
+    if marker_phase is not None:
+        result['marker_phase']=marker_phase
     if single_hold:
         # This is explicitly provisional; cadence.measure independently
         # validates both raw marker blocks before it may return a witness.
