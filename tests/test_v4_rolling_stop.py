@@ -76,7 +76,7 @@ def paris_release(evidence, folder, batch, spec, key):
 
 @pytest.fixture
 def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
-    def make(i, retry=False, lost_finish=False):
+    def make(i, retry=False, lost_finish=False, setup=None):
         run = "c" * 32
         folder = tmp_path / ("V4-RUN-" + run)
         tag = ("round4i", "round4j")[i]
@@ -195,6 +195,8 @@ def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
         monkeypatch.setattr(ahead, "consecutive_fault_cap", lambda *a: False)
         monkeypatch.setattr(bulk, "quotas", lambda *a: {})
         monkeypatch.setattr(bulk, "campaign_progress", lambda *a: progress)
+        if setup:
+            setup(c, progress, ledger)
         saved = {p.name: digest(encode(tree(p))) for p in (folder, c.root)}
         status = dict(run=run, cycle=tag, next=None, delivered=1, seq=5,
                       incident=dict(id="s", sent=True), closed=False)
@@ -332,3 +334,64 @@ def test_lost_finish_keeps_only_the_current_arm_in_the_audit(stopped):
     assert receipt["delivered"] == 1
     assert read(folder / "state.json")["status"] == "blocked"
     assert not (folder / "finished.json").exists()
+
+
+def disk_closed(c, progress, ledger, recorded=1):
+    """Rewrite the stop as the collector's disk guard closing after `recorded` takes."""
+    ids = [p.name for p in sorted(c.capture.iterdir()) if p.is_dir()]
+    txn = c.root / "batch-01/restore-transaction"
+    for n, rid in enumerate(ids, 1):
+        if n > recorded:
+            shutil.rmtree(c.capture / rid)
+            shutil.rmtree(txn / f"tunnel-batch-{n:03d}")
+    ledger["recordings"] = {rid: ledger["recordings"][rid] for rid in ids[:recorded]}
+    replace(c.capture / "campaign.json", ledger)
+    progress["recordings"] = recorded
+    status = read(c.desk / "status.json")
+    status["progress"]["recordings"] = recorded
+    status["free_gib"] = 66.24
+    replace(c.desk / "status.json", status)
+    replace(c.desk / "result.json", dict(read(c.desk / "result.json"), status=status))
+    put(c.root / "batch-01/wrapper.log", (
+        f"Finalized stopped recording {ids[recorded - 1]}\n{recovery.DISK_CLOSE}\n"
+        "Original image verified and disarmed\n").encode())
+    return ids
+
+
+def test_disk_guard_close_spends_all_three_plans_and_counts_one_recording(stopped, monkeypatch):
+    ids = []
+    c, first, preserve = stopped(0, setup=lambda *a: ids.extend(disk_closed(*a)))
+    receipt, timing = preserve(True)
+    assert receipt["reason"] == "disk-closed"
+    assert receipt["recorders"] == receipt["gameplay"] == 1
+    assert receipt["unrecorded_ids"] == ids[1:]
+    assert set(receipt["spent_plans"]) == set(receipt["reserved_ids"]) == set(ids)
+    recovery.check_receipt(receipt, c.spec, c.identity["campaign"], package=c.package)
+    exclusions([*c.spec["failures"], receipt], set())
+    for change in (dict(unrecorded_ids=ids[:2]), dict(unrecorded_ids=[]), dict(recorders=3),
+                   dict(gameplay=2), dict(reason="timing-withheld"),
+                   dict(unrecorded_ids=ids[1:], recorders=2, gameplay=2)):
+        with pytest.raises(Blocked):
+            exclusions([*c.spec["failures"], dict(receipt, **change)], set())
+
+
+@pytest.mark.parametrize("wrong", ["no-log", "before-last", "twice", "gap"])
+def test_partial_block_without_a_disk_guard_close_stays_open(stopped, wrong):
+    def setup(c, progress, ledger):
+        ids = disk_closed(c, progress, ledger, recorded=2 if wrong == "gap" else 1)
+        log = c.root / "batch-01/wrapper.log"
+        if wrong == "no-log":
+            log.unlink()
+        if wrong == "before-last":
+            replace(log, f"{recovery.DISK_CLOSE}\nFinalized stopped recording {ids[0]}\n".encode())
+        if wrong == "twice":
+            replace(log, (log.read_text() + recovery.DISK_CLOSE + "\n").encode())
+        if wrong == "gap":
+            shutil.rmtree(c.capture / ids[0])
+
+    c, first, preserve = stopped(0, setup=setup)
+    reason = {"no-log": "attempt ledger", "before-last": "attempt ledger",
+              "twice": "attempt ledger", "gap": "attempt ledger"}[wrong]
+    with pytest.raises(Blocked, match=reason):
+        preserve(True)
+    assert c.root.exists() and not (c.directory.parent / "failed-cycle").exists()

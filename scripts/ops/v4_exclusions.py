@@ -57,11 +57,23 @@ def rolling_stop(row):
     index = row.get("rolling_cycle")
     previous = row.get("previous_verified")
     guards = row.get("failure_proofs")
+    ids = row["reserved_ids"]
+    unrecorded = row.get("unrecorded_ids")
     return (
         row["schema"] == "v4-rolling-failed-1"
+        and len(ids) == 3
         and (
-            (row["reason"] == "timing-withheld" and row["gameplay"] == 3
-             and "failure_proofs" not in row)
+            (row["reason"] == "timing-withheld" and row["gameplay"] == row["recorders"] == 3
+             and "failure_proofs" not in row and unrecorded is None)
+            # The collector's disk guard closed the block after its first
+            # recording(s); every plan, recorded or not, is still spent.
+            or (
+                row["reason"] == "disk-closed"
+                and "failure_proofs" not in row
+                and isinstance(unrecorded, list) and 1 <= len(unrecorded) <= 2
+                and unrecorded == ids[len(ids) - len(unrecorded) :]
+                and row["gameplay"] == row["recorders"] == len(ids) - len(unrecorded)
+            )
             or (
                 row["reason"] == "predispatch-timeout-cap" and row["gameplay"] == 2
                 and index == 0
@@ -69,10 +81,10 @@ def rolling_stop(row):
                 and all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)
                         for v in guards.values())
                 and len(set(guards.values())) == 3
+                and row["recorders"] == 3 and unrecorded is None
             )
         )
         and row["clips"] == 0
-        and row["recorders"] == len(row["reserved_ids"]) == 3
         and PROVENANCE.intersection(row) == {"mode", "spent_plans"}
         and row["mode"] == "reclaim"
         and type(index) is int

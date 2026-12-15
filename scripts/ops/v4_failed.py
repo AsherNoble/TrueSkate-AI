@@ -307,7 +307,29 @@ def timing_withheld(take):
     }
 
 
-def settled_block(c, root, book, local, ledger, reserved):
+DISK_CLOSE = "Disk guard: closing before the next batch to reserve the free-space floor and training bundle"
+
+
+def disk_closed(batch, local):
+    """The collector itself closed the block for disk space after its last recording."""
+    log = batch / "wrapper.log"
+    if not log.exists():
+        return False
+    lines = regular(log).read_text().splitlines()
+    free = local["status"].get("free_gib")
+    return (
+        lines.count(DISK_CLOSE) == 1
+        and not any("Disk guard" in line for line in lines if line != DISK_CLOSE)
+        and lines.index(DISK_CLOSE) > max(
+            (i for i, line in enumerate(lines) if line.startswith("Finalized stopped recording")),
+            default=len(lines),
+        )
+        and isinstance(free, (int, float))
+        and free > 0
+    )
+
+
+def settled_block(c, root, book, local, ledger, reserved, recorded=None):
     from run_timed_pico_capture_ahead import (
         HANDOFF,
         consecutive_fault_cap,
@@ -326,7 +348,9 @@ def settled_block(c, root, book, local, ledger, reserved):
     # to one wrapper with one independent transfer and cleanup per tunnel.
     debit = active(c)
     prior = [*debit["earlier"], debit["id"]] if debit else []
-    finished = reserved[len(prior) :]
+    # A disk-guard close records only a leading part of the block.
+    taken = reserved if recorded is None else recorded
+    finished = taken[len(prior) :]
     tunnels = [txn / f"tunnel-batch-{n:03d}" for n in range(1, len(finished) + 1)]
     require(
         book["target"] == 73
@@ -340,11 +364,11 @@ def settled_block(c, root, book, local, ledger, reserved):
         == {
             "clips": 0,
             "complete": False,
-            "recordings": len(reserved),
+            "recordings": len(taken),
             "smoke": True,
             "stop": None,
         }
-        and set(ledger["recordings"]) == set(reserved)
+        and set(ledger["recordings"]) == set(taken)
         and set(ledger["capture_failures"]) == set(prior)
         and all(
             ledger["recordings"][rid] == "withheld independent timing evidence"
@@ -770,7 +794,7 @@ def rolling_origin(c, start):
     return old
 
 
-def rolling_proof(c, root, folder, key, book, start, state, launch, published_pin, *, capped=False):
+def rolling_proof(c, root, folder, key, book, start, state, launch, published_pin, *, capped=False, recorded=None):
     """The scheduler and recorder must agree on the same exhausted pilot arm."""
     from v4_cycle import sealed
     from v4_eta import observation
@@ -825,6 +849,8 @@ def rolling_proof(c, root, folder, key, book, start, state, launch, published_pi
         "different pilot, clock, booking or plans",
     )
     for rid in pins:
+        if recorded is not None and rid not in recorded:
+            continue
         if capped and rid == manifest["recordings"][-1]["id"]:
             rolling_shot(root / "captures" / rid, before_reset=True)
         else:
@@ -912,6 +938,14 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         and not (set(reserved) & set(book["reserved_ids"])),
         "changed block or previous debits",
     )
+    recorded = [rid for rid in reserved if (cap / rid).is_dir()]
+    closed = (
+        settled and pilot is True
+        and 0 < len(recorded) < len(reserved)
+        and recorded == reserved[: len(recorded)]
+        and disk_closed(batch, local)
+    )
+    taken = recorded if closed else reserved
     ledger = read(cap / "campaign.json")
     require(
         ledger["manifest_sha256"] == book["manifest_sha256"]
@@ -919,10 +953,10 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         and ledger["pending_exports"] == []
         and not ledger.get("physical_epoch")
         and not ledger.get("software_predispatch_failures")
-        and {p.name for p in cap.iterdir() if RID.fullmatch(p.name)} == set(reserved),
+        and {p.name for p in cap.iterdir() if RID.fullmatch(p.name)} == set(taken),
         "different attempt ledger",
     )
-    for rid in reserved:
+    for rid in taken:
         require(
             read(cap / rid / "plan.json")
             == read(root / "plans" / (rid + ".json"), book["plans"][rid]),
@@ -937,11 +971,16 @@ def inspect_stop(c, root, folder, key, published_pin=None):
             rid: ledger["capture_failures"][rid]["proof_sha256"] for rid in reserved
         }
     elif settled:
-        last, continuation = settled_block(c, root, book, local, ledger, reserved)
+        last, continuation = settled_block(
+            c, root, book, local, ledger, reserved, recorded=taken if closed else None
+        )
         if pilot:
             continuation = rolling_proof(
-                c, root, folder, key, book, start, state, launch, published_pin
+                c, root, folder, key, book, start, state, launch, published_pin,
+                recorded=taken if closed else None,
             )
+            if closed:
+                continuation["unrecorded_ids"] = reserved[len(taken) :]
     else:
         require(
             st["stage"] == "verify-stop"
@@ -996,10 +1035,10 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         "released_at": done,
         "reserved_ids": reserved,
         "clips": 0,
-        "reason": CAP if capped else "timing-withheld" if settled else "deck-rejected",
+        "reason": CAP if capped else "disk-closed" if closed else "timing-withheld" if settled else "deck-rejected",
         "manifest_sha256": book["manifest_sha256"],
-        "recorders": len(reserved) if settled or capped else 1,
-        "gameplay": 2 if capped else len(reserved) if settled else 0,
+        "recorders": len(taken) if settled or capped else 1,
+        "gameplay": 2 if capped else len(taken) if settled else 0,
         **continuation,
     }
     return receipt, dict(**times, rejection=last)
