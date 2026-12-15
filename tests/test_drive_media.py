@@ -106,6 +106,12 @@ def test_scan_hashes_and_rescans_only_changed_files(rig):
     write(home / "ev/a.mp4", b"two!", age=8 * 3600)
     assert dm.scan(home, ["ev"], db)["hashed"] == 1
     assert db.execute("SELECT sha FROM scan").fetchone()[0] == sha(b"two!")
+    # Adding a path to the keep list later removes it from the deletion candidates.
+    write(home / "ev/b.png", b"shot")
+    assert dm.scan(home, ["ev"], db)["files"] == 2
+    again = dm.scan(home, ["ev"], db, keep=["ev/b.png"])
+    assert again["dropped"] == 1 and again["files"] == 1
+    assert [r[0] for r in db.execute("SELECT path FROM scan")] == ["ev/a.mp4"]
 
 
 def run_all(home, work, fake, catalogs=(), pins=()):

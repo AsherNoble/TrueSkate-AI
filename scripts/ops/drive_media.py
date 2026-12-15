@@ -98,8 +98,9 @@ def open_scan(path: Path):
 
 def scan(home: Path, trees, db, *, keep=(), skip=(), quiet_seconds=6 * 3600, workers=4, guard=lambda: None):
     known = {r[0]: r[1:] for r in db.execute("SELECT path, ino, bytes, mtime_ns, sha FROM scan")}
-    todo = []
+    todo, seen = [], set()
     for rel, p in inventory(home, trees, keep=keep, skip=skip, quiet_seconds=quiet_seconds):
+        seen.add(rel)
         sig = signature(p)
         if known.get(rel, (None,) * 4)[:3] != sig:
             todo.append((rel, p, sig))
@@ -112,13 +113,17 @@ def scan(home: Path, trees, db, *, keep=(), skip=(), quiet_seconds=6 * 3600, wor
             raise ValueError(f"changed while hashing: {rel}")
         return rel, *sig, sha
 
+    # A path now kept, skipped, changed recently or gone must not stay eligible for deletion.
+    dropped = [(rel,) for rel in known if rel not in seen]
+    db.executemany("DELETE FROM scan WHERE path=?", dropped)
+    db.commit()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for n, row in enumerate(pool.map(one, todo), 1):
             db.execute("INSERT OR REPLACE INTO scan VALUES(?,?,?,?,?)", row)
             if n % 200 == 0:
                 db.commit()
     db.commit()
-    return dict(hashed=len(todo), **totals(db))
+    return dict(hashed=len(todo), dropped=len(dropped), **totals(db))
 
 
 def totals(db):
