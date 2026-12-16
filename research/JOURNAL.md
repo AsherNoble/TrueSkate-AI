@@ -8,8 +8,8 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-12-16 — Pilot 3 closed, fresh pilot on the overlay reset (V4-147-20261214)
 
 - **Ran** Closed pilot 3 (run db96b386), which stopped selecting Paris because the media offload had deleted two reference screenshots. A new `setup-stopped` closure verified that no recorder had started, retired IDs 100249, 100253 and 100258 and closed its alert. Launched run 759e691c on commit 5a92c2c1 with the overlay reset and tolerant display timing log reader.
-- **Result** The first app swap's play step lost its Wi-Fi tunnel two seconds after the check step; `give-back` verified the original app. A fresh stage swapped cleanly.
-- **Decision** Judge the pilot on verified clips and the share of each recording in three-buffer state.
+- **Result** Both cycles released: Paris 100266 and Newark 100278 each passed first time, 146 clips in 81 minutes, 0 of 19,379 game frames in three-buffer state, 10 of 10 overlay resets. The first app swap lost its Wi-Fi tunnel and was given back unchanged; a fresh stage worked. Original app restored.
+- **Decision** Keep the reset. Next, a longer approved run with larger cycles to measure the steady rate.
 
 ## 2026-12-15 — Source of late frames on XR2 (V4-147-20261214)
 
