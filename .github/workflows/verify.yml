@@ -1,12 +1,19 @@
 name: Verify
 on:
   pull_request:
+  # Every pushed branch is public, so the public-safety check runs on all of them.
+  # The archive check (which compares with main's tip) and the test suite keep to
+  # PRs and the long-lived branches named in their conditions.
   push:
-    branches: [main, 'reconcile/**', 'refactor/**']
+    branches: ['**']
 permissions:
   contents: read
 jobs:
   archive-integrity:
+    if: >-
+      github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+      || startsWith(github.ref, 'refs/heads/reconcile/')
+      || startsWith(github.ref, 'refs/heads/refactor/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +50,10 @@ jobs:
           fi
           python scripts/ops/check_public_safety.py --base "$base"
   offline-tests:
+    if: >-
+      github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+      || startsWith(github.ref, 'refs/heads/reconcile/')
+      || startsWith(github.ref, 'refs/heads/refactor/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
