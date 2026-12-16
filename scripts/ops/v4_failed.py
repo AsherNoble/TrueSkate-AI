@@ -1614,6 +1614,84 @@ def settle_monitor(watch, folder, cycle, audit, apply, *, capped=False):
     return state["delivered"]
 
 
+LOST = "Blocked('lost supervisor')"
+
+
+def lost_supervisor(rig, package, key, apply):
+    """Release a collector lease held only because the runner left first.
+
+    A heartbeat fault during capture makes the runner withdraw its permit and
+    exit once the worker joins. The collector then restores the phone, but its
+    final supervisor check fails, so it keeps safe_to_release false and the
+    lease stays held. Release it only for that exact exit, re-checking what the
+    runner would have checked. Run before the backup: release adds a link.
+    """
+    from supervise_recursive_bulk import restore_verified
+    from v4_cycle import Cycle, quiet
+    from v4_release import campaign
+    from v4_runtime import Lease
+
+    spec = campaign(package, key)
+    folder = rig.evidence / ("V4-RUN-" + spec["run"])
+    state = read(folder / "state.json")
+    index = state.get("completed", 0)
+    require(
+        not spec.get("rolling_pair") and type(index) is int
+        and 0 <= index < len(spec["cycles"])
+        and state["status"] == "blocked" and state["incident"] == "monitor",
+        "not a runner stopped by its monitor",
+    )
+    c = Cycle(rig, package, spec, index, folder / spec["cycles"][index]["tranche"].split("-")[0])
+    quiet(c.root)
+    desk, batch = c.desk, c.root / "batch-01"
+    if os.path.lexists(desk / "released-marker"):
+        return {"released": "earlier", "tranche": c.slug}
+    local = read(desk / "result.json")
+    status = local["status"]
+    book = read(desk / "booking.json")
+    worker = batch / "restore-transaction/persistent-label-worker/worker-status.json"
+    require(
+        local["safe_to_release"] is False
+        and local.get("error") == LOST
+        and local.get("handoff") is None
+        and status.get("stage") == "collect"
+        and type(status.get("wrapper_returncode")) is int
+        and not status.get("operator_hold")
+        and read(desk / "status.json") == status
+        and local["token"] == book["token"] == read(desk / "gui-started.json")["token"]
+        and local["collector_release_commit"] == book["release_commit"] == spec["commit"]
+        and book["owner"] == c.owner
+        and regular(c.capture / "PAUSE")
+        and (not os.path.lexists(worker) or read(worker)["status"] == "stopped"),
+        "not a lost supervisor after the wrapper returned",
+    )
+    require(
+        restore_verified(batch / "restore.json", batch / "restore-clock.json")
+        == status["restoration"],
+        "stock firmware or disarm unconfirmed",
+    )
+    events = [json.loads(x) for x in (folder / "events.jsonl").read_text().splitlines()]
+    blocked = [i for i, e in enumerate(events) if e["event"] == "blocked"]
+    require(
+        len(blocked) == 1 and events[blocked[0]]["code"] == "monitor"
+        and events[-1]["event"] == "joined-worker"
+        and blocked[0] < len(events) - 1,
+        "runner did not withdraw and then join the worker",
+    )
+    lease = Lease(rig, desk)
+    lease.row = read(lease.record)
+    require(
+        lease.row["v4_token"] == book["token"] and lease.row["who"] == c.owner,
+        "foreign collector",
+    )
+    lease.signature = regular(lease.owner_file).stat()
+    lease._identity()
+    if not apply:
+        return {"released": False, "tranche": c.slug}
+    lease.release("Runner left on a monitor fault; restore and disarm re-verified")
+    return {"released": True, "tranche": c.slug}
+
+
 def preserve(rig, package, key, watch, backed, apply, *, published_pin=None):
     from v4_cycle import Cycle, quiet
     from v4_preflight import move_once, tree
@@ -1766,6 +1844,13 @@ def remote(launch):
     sys.path.append(str(rig.evidence / PILOT / "inbound-load-and-pilot-01/deps"))
     folder = rig.evidence / ("V4-RUN-" + launch["run"])
     config = rig.releases / launch["watch"] / "watch.json"
+    if launch.get("release_lost_supervisor"):
+        with locked(rig.runtime / "tmp/v4-campaign.lock", existing=True):
+            out = lost_supervisor(
+                rig, rig.releases / launch["package"], launch["key"], launch["apply"]
+            )
+        print(json.dumps(out))
+        return
     watch = Watch(config, folder, launch["run"]).protect()
     with locked(rig.runtime / "tmp/v4-campaign.lock", existing=True):
         result, detail = preserve(
@@ -1862,6 +1947,10 @@ def main():
     parser.add_argument("--stopped-tranche", help="Second rolling arm, or the stopped cycle of an ordinary campaign, e.g. round4l")
     parser.add_argument("--original-packet", type=Path, help="Original pilot before a scene-only retry")
     parser.add_argument("--apply-reviewed", action="store_true")
+    parser.add_argument(
+        "--release-lost-supervisor", action="store_true",
+        help="First step after a monitor stop mid-capture; then back up and close",
+    )
     args = parser.parse_args()
     spec = campaign(args.packet, args.key)
     run = spec["run"]
@@ -1880,7 +1969,11 @@ def main():
                          if x["tranche"].split("-")[0] == args.stopped_tranche), None)
             require(slug is not None, "unknown stopped cycle")
     name = "M1-RECURSIVE-" + slug.upper()
-    saved = backup(args.backup, name, "V4-RUN-" + run)
+    if args.release_lost_supervisor:
+        saved = None
+        require(not os.path.lexists(args.backup), "release before the backup")
+    else:
+        saved = backup(args.backup, name, "V4-RUN-" + run)
     require(
         re.fullmatch("v4-watch-[A-Za-z0-9-]+", args.watch_directory),
         "invalid watch path",
@@ -1893,6 +1986,7 @@ def main():
         "backup": saved,
         "apply": args.apply_reviewed,
         "published_pin": digest(encode(published)) if published else None,
+        "release_lost_supervisor": args.release_lost_supervisor,
     }
     path = Path(__file__).resolve()
     code = subprocess.check_output(
@@ -1919,6 +2013,10 @@ def main():
     )
     require(out.stdout.strip(), "no preservation receipt, check the remote error")
     response = json.loads(out.stdout)
+    if args.release_lost_supervisor:
+        require(response.get("tranche") == slug, "released a different cycle")
+        print(json.dumps(response))
+        return
     receipt = response["receipt"]
     check_receipt(receipt, spec, args.key, package=args.packet, published=published,
                   original=args.original_packet)
