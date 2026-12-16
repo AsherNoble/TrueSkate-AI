@@ -1333,7 +1333,8 @@ def monitor_stop(c, root, folder, key, published_pin=None):
     timed = [x for x in recorded if statuses[x] == TIMING]
     tunnels = sorted(txn.glob("tunnel-batch-*"))
     require(
-        when(start["started"]) <= when(launch["utc"]) <= when(done) <= when(state["utc"])
+        # The runner blocked first; the lease was released afterwards, on review.
+        when(start["started"]) <= when(launch["utc"]) <= when(state["utc"]) < when(done)
         and len(reserved) == len(set(reserved))
         and 3 <= len(reserved) <= SETUP_IDS
         and all(RID.fullmatch(rid) for rid in reserved)

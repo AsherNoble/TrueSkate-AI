@@ -1060,6 +1060,8 @@ def test_monitor_stop_between_finished_takes_spends_the_block(stopped_deck, tmp_
 
     spec, book, inspect, cap, ids = kept_cycle(stopped_deck, tmp_path, monkeypatch)
     kept, waiting, unrecorded = ids
+    # The runner blocked at 06:30; the lease was released on review afterwards.
+    monkeypatch.setattr(v4_failed, "released", lambda *a: "2026-12-14T06:40:00Z")
     root, folder, phase = tmp_path / "ordinary/collector", tmp_path / "ordinary", tmp_path / "ordinary/phase"
     desk, txn = root / "controller", root / "batch-01/restore-transaction"
     shutil.rmtree(cap / unrecorded)
@@ -1090,7 +1092,8 @@ def test_monitor_stop_between_finished_takes_spends_the_block(stopped_deck, tmp_
     final = dict(receipt, intent="7" * 64, delivered=1)
     assert exclusions([final], set()) == set(ids)
     for change in (dict(recorders=1), dict(gameplay=3), dict(unrecorded_ids=[]),
-                   dict(stopped_id=kept), dict(reason="deck-rejected"), dict(spent_plans={})):
+                   dict(stopped_id=kept), dict(reason="deck-rejected"), dict(spent_plans={}),
+                   dict(released_at="2026-12-14T06:29:58Z")):
         with pytest.raises(Blocked):
             exclusions([dict(final, **change)], set())
     # Any other runner incident, an unfinished batch or an unverified restore refuses it.

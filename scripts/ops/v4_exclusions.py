@@ -256,9 +256,9 @@ def exclusions(failures, reserved):
                  or monitor_stop(item))
             and all(RID.fullmatch(rid) for rid in ids)
             and not (lost | reserved).intersection(ids)
-            and when(item["started"])
-            < when(item["released_at"])
-            <= when(item["blocked"])
+            and when(item["started"]) < when(item["released_at"])
+            # A monitor stop blocks first; its lease is released afterwards.
+            and (when(item["released_at"]) <= when(item["blocked"])) != monitor_stop(item)
             and all(
                 re.fullmatch("[0-9a-f]{64}", item[k])
                 for k in ("intent", "key", "manifest_sha256")
