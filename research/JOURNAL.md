@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-16 — Board check made record-only, partial-cycle closure (V4-147-20261214)
+
+- **Ran** Run 7def4a95 admitted 200227 and 200232 (146 clips) and recorded 70204, then refused board 2 at New Jersey: the same checker-plate grip, respawned turned and further away. Tested a feature match and a texture fingerprint on 196 saved takes plus this one; neither separates board 2's repeating grip safely.
+- **Result** Every board refusal so far (3 runs, 196 takes) was the right board. Closed the run with a new partial-cycle receipt that lists the kept takes and 70204 awaiting admission; all 9 plans spent, run counts zero.
+- **Decision** Operator: the board comparison is record-only (82477ad3); manage wear by repairing after a per-board gesture count the operator sets by eye. Relaunched 6 hours as run 9d26f72d on b97d2d7f. Next: archive the kept bundles and admit 70204.
+
 ## 2026-12-16 — Light-read runner promoted, park route fix, 6-hour run (V4-147-20261214)
 
 - **Ran** Promoted the XR2 runner with the light foreground read (fork e638c8da) in place of the temporary-swap route; service check passed. The first 6-hour run (f943f055) stopped selecting its park: the phone already showed Newark, the route's first stop, so selecting it did not reload and its check refused. Closed it with all 9 booked IDs spent. Relaunched as run 7a3b2880 on commit 55e82e26, which skips an unverified intermediate park and still requires the target's check.
@@ -179,8 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Result** Five takes supplied 365 training clips, including 73 from New Jersey. Five failed timing and three failed capture. The final New Jersey preflight stopped before recording after a short reset put the bright stripe under the board.
 - **Decision** Keep that failed preflight intact. On a moved New Jersey view with board 2, use the fixed alternate park route after the idle check. Keep the same menu, scenery, board and timing checks.
 
-## 2026-12-13 — Stock Paris timing (M1-RECURSIVE-ROUND4E-20261213)
-
-- **Ran** Used the same BT.709 brightness conversion for the qualified Paris diagnostic and stock recording checks.
-- **Result** Two board 0 recordings passed timing and admission for 146 clips. A board 1 timeout left a 196.597 s movie. Its saved export and recorder cleanup verified, and it failed duration as expected.
-- **Decision** Keep the Paris conversion and 5 ms gate. Retain the failed movie as evidence only. Resume after a fresh scene check and settlement of the earlier admission.
