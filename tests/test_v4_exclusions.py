@@ -1234,3 +1234,25 @@ def test_link_stop_between_finished_takes_spends_the_block(stopped_deck, tmp_pat
     assert list(settled["kept"]) == [kept, waiting] and settled["pending_ids"] == []
     assert settled["pending_clock"] == {}
     assert exclusions([dict(settled, intent="7" * 64, delivered=1)], set()) == set(ids)
+    # Every finished take still reads waiting in the ledger, which records admissions at
+    # the next batch; the worker had admitted both, so the cycle still closes.
+    ledger_path = cap / "campaign.json"
+    ledger = v4_failed.read(ledger_path)
+    row = next(r for r in ledger["pending_exports"] if r["id"] == waiting)
+    replace(ledger_path, dict(ledger, recordings=dict(ledger["recordings"], **{kept: v4_failed.WAITING}),
+                              pending_exports=[dict(row, id=kept), *ledger["pending_exports"]]))
+    settled, _ = inspect()
+    assert list(settled["kept"]) == [kept, waiting] and settled["pending_ids"] == []
+    assert exclusions([dict(settled, intent="7" * 64, delivered=1)], set()) == set(ids)
+    # Neither admitted: both stay pending and are withheld, never admitted.
+    for x in (kept, waiting):
+        (cap / x / "admission.json").unlink()
+        shutil.rmtree(cap / x / "admitted-bundle")
+    for name in ("clock-evidence.json", "labels.json"):
+        if (cap / waiting / name).exists() and not (cap / kept / name).exists():
+            shutil.copy(cap / waiting / name, cap / kept / name)
+    replace(worker, dict(v4_failed.read(worker), processed={}))
+    unsettled, _ = inspect()
+    assert unsettled["kept"] == {} and unsettled["pending_ids"] == [kept, waiting]
+    assert unsettled["recorders"] == unsettled["gameplay"] == 2
+    assert exclusions([dict(unsettled, intent="7" * 64, delivered=1)], set()) == set(ids)

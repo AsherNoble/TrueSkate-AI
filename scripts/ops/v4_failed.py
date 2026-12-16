@@ -1322,8 +1322,9 @@ def link_block(c, st, book, ledger, cap, txn, reserved, recorded, pending, tunne
         and bool(log) and log[-1].startswith(LINK_LOG)
         and set(recorded) == {x for x, v in ledger["recordings"].items() if v != FILLED}
         and all(ledger["recordings"][x] == WAITING for x in pending)
-        and sorted([*kept, *pending, *timed]) == sorted(recorded)
-        and kept,
+        # Every take may still read waiting: the ledger records admissions at the
+        # next batch, which never ran. The worker's own records settle them below.
+        and sorted([*kept, *pending, *timed]) == sorted(recorded),
         "different link-stopped cycle",
     )
     # The ledger records an admission at the next batch, which never ran; the
