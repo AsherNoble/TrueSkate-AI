@@ -919,6 +919,7 @@ def test_park_selection_stop_after_kept_takes_lists_them_and_spends_the_block(st
     assert list(receipt["kept"]) == [kept] and receipt["pending_ids"] == [waiting]
     assert receipt["stopped_id"] == stopped and "rejected_id" not in receipt
     assert proof["rejection"]["error"] == "True Skate lost foreground"
+    assert receipt["pending_clock"] == {waiting: "passed"}
     check_receipt(receipt, spec, "8" * 64)
     final = dict(receipt, intent="7" * 64, delivered=1)
     assert exclusions([final], set()) == set(ids)
@@ -926,6 +927,14 @@ def test_park_selection_stop_after_kept_takes_lists_them_and_spends_the_block(st
                    dict(rejected_id=stopped)):
         with pytest.raises(Blocked):
             exclusions([dict(final, **change)], set())
+    # A waiting take withheld by display timing has no labels and is still kept.
+    replace(cap / waiting / "clock-evidence.json", {"status": "withheld", "max_time_us": 5000})
+    (cap / waiting / "labels.json").unlink()
+    assert inspect()[0]["pending_clock"] == {waiting: "withheld"}
+    write(cap / waiting / "labels.json", {})
+    with pytest.raises(Blocked):
+        inspect()
+    (cap / waiting / "labels.json").unlink()
     # Any recorder trace or a second event refuses the route.
     write(cap / stopped / "start-intent.json", {})
     with pytest.raises(Blocked):

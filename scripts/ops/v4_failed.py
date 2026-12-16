@@ -1187,16 +1187,20 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         )
         kept_clips[x] = {"clips": len(admission["episodes"]),
                          "admission_sha256": sha(regular(cap / x / "admission.json"))}
+    # A take awaiting admission either passed display timing (it has labels)
+    # or was withheld by it (none); the stop came before the worker recorded which.
+    pending_clock = {}
     for x in pending:
         clock = read(cap / x / "clock-evidence.json")
         require(
-            clock["status"] == "passed"
+            clock["status"] in ("passed", "withheld")
             and clock["max_time_us"] == 5000
             and not os.path.lexists(cap / x / "admission.json")
             and read(cap / x / "cleanup.json")["remaining_uuids"] == []
-            and (cap / x / "labels.json").is_file(),
+            and (cap / x / "labels.json").is_file() == (clock["status"] == "passed"),
             "unverified take awaiting admission",
         )
+        pending_clock[x] = clock["status"]
     require(
         all(book["plans"][x] == c.spec["indexes"][x + ".json"] for x in reserved),
         "rejected plans are outside the packet",
@@ -1206,6 +1210,7 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         "unrecorded_ids": [x for x in reserved if x not in recorded],
         "kept": kept_clips,
         "pending_ids": pending,
+        "pending_clock": pending_clock,
         ("stopped_id" if stopped else "rejected_id"): rid,
         "mode": c.spec["reclamation"],
     }
