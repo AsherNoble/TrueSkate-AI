@@ -1008,9 +1008,45 @@ def test_foreground_timeout_after_kept_takes_closes_a_later_ordinary_cycle(stopp
     with pytest.raises(Blocked):
         inspect()
     (cap / timed_out / "admission.json").unlink()
-    # A later cycle with no kept take is not closed here.
+    # A ledger that forgets a recorded take refuses the route.
     ledger = v4_failed.read(cap / "campaign.json")
     replace(cap / "campaign.json", dict(ledger, recordings={waiting: ledger["recordings"][waiting]}))
+    with pytest.raises(Blocked):
+        inspect()
+    # Run c12b4927 cycle P: its only earlier take still awaited admission. It
+    # keeps its verified movie; nothing is admitted and every plan stays spent.
+    shutil.rmtree(cap / kept)
+    shutil.rmtree(txn / "tunnel-batch-003")
+    replace(txn / "tunnel-batch-002/result.json", dict(status="blocked", reason=STOPPED + timed_out,
+                                                     returncode=1, attempts=0))
+    (txn / "tunnel-batch-002/capture-ahead").mkdir()
+    write(txn / "tunnel-batch-002/capture-ahead/supervisor.json",
+          {"status": "blocked", "reason": STOPPED + timed_out})
+    receipt, proof = inspect()
+    assert receipt["reason"] == "guard-timeout" and receipt["kept"] == {}
+    assert receipt["pending_ids"] == [waiting] and receipt["unrecorded_ids"] == [kept]
+    assert receipt["recorders"] == receipt["gameplay"] == 2
+    check_receipt(receipt, spec, "8" * 64)
+    final = dict(receipt, intent="7" * 64, delivered=1)
+    assert exclusions([final], set()) == set(ids)
+    with pytest.raises(Blocked):
+        exclusions([dict(final, pending_ids=[], unrecorded_ids=[kept, waiting])], set())
+    # Its link dropped with the read, so the operator exported and deleted the movie.
+    import json
+    monkeypatch.setattr(v4_guard_stop, "timeout", lambda take: False)
+    (cap / timed_out / "cleanup.json").unlink()
+    (cap / timed_out / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in (
+        {"event": "player-started", "host_s": 1.0},
+        {"event": "motion-guard-stopped", "host_s": 2.0, "reason": "guard-read-timeout"},
+        {"event": "cleanup-failed", "host_s": 3.0, "stage": "native export and validation"},
+        {"event": "stopped", "host_s": 4.0, "error": "lost helper foreground"})))
+    (cap / timed_out / v4_failed.RECOVERED).mkdir()
+    write(cap / timed_out / v4_failed.RECOVERED / "cleanup.json",
+          {"asked": 1, "after": 0, "remaining_uuids": []})
+    receipt, proof = inspect()
+    assert receipt["guard_id"] == timed_out and proof["rejection"]["export"] == "operator"
+    replace(cap / timed_out / v4_failed.RECOVERED / "cleanup.json",
+          {"asked": 1, "after": 1, "remaining_uuids": ["U"]})
     with pytest.raises(Blocked):
         inspect()
 

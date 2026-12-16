@@ -442,20 +442,67 @@ def settled_block(c, root, book, local, ledger, reserved, recorded=None):
 CAP = "predispatch-timeout-cap"
 
 
+RECOVERED = "operator-recovery"
+
+
+def recovered_timeout(take):
+    """A foreground timeout whose XR2 link was lost before the collector could
+    export the stopped movie (run c12b4927 cycle P). The operator later pulled
+    that exact movie, decoded it and deleted it from the phone by its UUID."""
+    if not os.path.isdir(take / RECOVERED):
+        return False
+    rows = events(take / "events.jsonl")
+    tags = [e.get("event") for e in rows]
+    return (
+        tags.count("player-started") == 1
+        and "player-finished" not in tags
+        and "verified-export" not in tags
+        and tags[-1] == "stopped"
+        and [e.get("reason") for e in rows if e["event"] == "motion-guard-stopped"]
+        == ["guard-read-timeout"]
+        and any(e["event"] == "cleanup-failed" and e.get("stage") == "native export and validation"
+                for e in rows)
+        and not any(os.path.lexists(take / p)
+                    for p in ("capture.json", "admission.json", "raw-acquisition.json",
+                              "native.mp4", "export.json", "cleanup.json"))
+    )
+
+
+def recovered_export(take, uid):
+    """The operator's exact export and deletion of one stopped movie."""
+    folder = take / RECOVERED
+    export = read(folder / "export.json")
+    cleanup = read(folder / "cleanup.json")
+    movie = regular(folder / "native.mp4")
+    require(
+        export["uuid"] == uid.upper()
+        and type(export["frames"]) is int and export["frames"] > 0
+        and movie.stat().st_size == export["bytes"] > 0
+        and sha(movie) == export["sha256"]
+        and read(folder / "cleanup-intent.json")
+        == {"uuid": export["uuid"], "directory": "tmp/Attachments", "sha256": export["sha256"]}
+        and cleanup["asked"] == 1 and cleanup["after"] == 0 and cleanup["remaining_uuids"] == [],
+        "unverified operator export",
+    )
+    return {"uuid": export["uuid"], "frames": export["frames"]}
+
+
 def timeout_trace(take):
     """The last GET supplied no completed headers, body or parsed reply. It either
     connected and went silent, or (a Wi-Fi drop, run 15a9f326 cycle M) never connected."""
     from v4_guard_stop import timeout
 
+    recovered = os.path.isdir(take / RECOVERED)
     rows = events(take / "events.jsonl")
     tags = [row["event"] for row in rows]
     order = ["start-intent", "start-confirmed", "player-started",
-             "motion-guard-stopped", "foreground-read-counts", "verified-export", "stopped"]
+             "motion-guard-stopped", "foreground-read-counts",
+             *([] if recovered else ["verified-export"]), "stopped"]
     error = "lost helper foreground"
     result = read(take / "receipts.json")["summary"]
     dispatch = [row for row in rows if row["event"] == "dispatch-scene"]
     require(
-        timeout(take)
+        (recovered_timeout(take) if recovered else timeout(take))
         and [tag for tag in tags if tag in order] == order
         and dispatch and dispatch[-1]["verified"] is True
         and dispatch[-1]["host_s"] <= rows[tags.index("player-started")]["host_s"]
@@ -467,7 +514,9 @@ def timeout_trace(take):
         )),
         "not a single interrupted foreground read",
     )
-    _, began, played, stopped, summary, exported, _ = (rows[tags.index(t)] for t in order)
+    _, began, played, stopped, summary, *_ = (rows[tags.index(t)] for t in order)
+    exported = (recovered_export(take, began["uuid"]) if recovered
+                else rows[tags.index("verified-export")])
     polls = summary["poll_host_monotonic_s"]
     http = summary["poll_http_host_monotonic_s"]
     require(
@@ -475,7 +524,8 @@ def timeout_trace(take):
         and summary["completed"] == len(polls) - 1
         and summary["omitted_poll_times"] == 0
         and began["uuid"].upper() == exported["uuid"]
-        and stopped["host_s"] <= summary["host_s"] <= exported["host_s"] <= rows[-1]["host_s"],
+        and stopped["host_s"] <= summary["host_s"]
+        <= exported.get("host_s", summary["host_s"]) <= rows[-1]["host_s"],
         "missing or contradictory foreground evidence",
     )
     prior = played["host_s"]
@@ -966,7 +1016,7 @@ def inspect_stop(c, root, folder, key, published_pin=None):
     partial = (
         not pilot and not settled and not capped and not prior and not first
         and "validation_after" not in c.spec and len(recorded) >= 2
-        and KEPT in ledger["recordings"].values()
+        and bool({KEPT, WAITING, TIMING} & set(ledger["recordings"].values()))
     )
     require(partial or not later, "later cycle without kept takes")
     taken = recorded if closed or first or partial else reserved
@@ -1148,16 +1198,19 @@ def guard_timeout(take):
     """A take whose foreground read went unanswered mid-playback. Its movie was
     exported and deleted from the phone; it is withheld, never admitted."""
     exported = timeout_trace(take)
-    cleanup = read(take / "cleanup.json")
+    recovered = os.path.isdir(take / RECOVERED)
+    cleanup = read(take / (RECOVERED + "/cleanup.json" if recovered else "cleanup.json"))
+    stop = read(take / "stop.json")
     require(
-        read(take / "stop.json") == {"uuid": exported["uuid"], "confirmed": True}
-        and read(take / "recording.json")["uuid"] == exported["uuid"]
+        stop == {"uuid": stop["uuid"], "confirmed": True}
+        and stop["uuid"].upper() == exported["uuid"]
+        and read(take / "recording.json")["uuid"].upper() == exported["uuid"]
         and cleanup["remaining_uuids"] == [] and cleanup["after"] == 0
         and not os.path.lexists(take / "admission.json"),
         "unverified foreground-timeout take",
     )
     return {"frames": int(exported["frames"]), "uuid": exported["uuid"],
-            "error": "guard-read-timeout"}
+            "error": "guard-read-timeout", **({"export": "operator"} if recovered else {})}
 
 
 def verify_takes(cap, kept, pending, timed):
@@ -1282,8 +1335,9 @@ def link_block(c, st, book, ledger, cap, txn, reserved, recorded, pending, tunne
 
 
 def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
-    """Earlier takes of this cycle were admitted or await admission; the last was
-    refused for its deck, or stopped selecting its park before any recorder.
+    """Earlier takes of this cycle were admitted, await admission or failed timing;
+    the last was refused for its deck, stopped selecting its park before any
+    recorder, or timed out its foreground read mid-playback.
 
     Every booked plan stays spent and the run contributes zero clips. Admitted
     takes keep their bundles (operator, 2026-12-16) and are listed with their
@@ -1300,7 +1354,7 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
     # The next batch refused to record because this take's foreground read went
     # unanswered mid-playback (same refusal as for a deck or park stop).
     guard = (rid not in ledger["recordings"] and (cap / rid / "events.jsonl").is_file()
-             and timeout(cap / rid))
+             and (timeout(cap / rid) or recovered_timeout(cap / rid)))
     kept = [x for x in recorded if ledger["recordings"].get(x) == KEPT]
     # A full take whose display timing failed: played, cleaned up, never admitted.
     timed = [x for x in recorded if ledger["recordings"].get(x) == TIMING]
@@ -1320,7 +1374,7 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         and all(ledger["recordings"][x] == WAITING for x in pending)
         and set(kept) | set(pending) | set(timed) == set(recorded) - {rid}
         and not set(kept) & set(pending)
-        and kept,
+        and (kept or pending or timed),
         "different partial cycle",
     )
     result = read(tunnels[-1] / "result.json")

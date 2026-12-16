@@ -367,3 +367,45 @@ def test_reply_replay_after_receipt_still_checks_original_archive(cap, wrong):
     with pytest.raises((Blocked,ValueError)):
         cap.preserve(True)
     assert len(cap.reports)==1 and (folder/"STOP").is_file()
+
+
+@pytest.mark.parametrize("wrong", [None, "sha", "remaining", "no-failed-export", "collector-export",
+                                   "uuid", "intent"])
+def test_operator_export_completes_a_timeout_whose_link_was_lost(cap, wrong):
+    """Run c12b4927 cycle P: the XR2 link dropped with the foreground read, so the
+    collector never exported the stopped movie; the operator pulled and deleted it."""
+    import hashlib
+    import json
+
+    take = cap.c.capture / cap.ids[0]
+    path = take / "events.jsonl"
+    rows = failed_ops.events(path)
+    uid = next(e for e in rows if e["event"] == "start-confirmed")["uuid"].upper()
+    at = next(e for e in rows if e["event"] == "verified-export")["host_s"]
+    rows = [e for e in rows if e["event"] != "verified-export"]
+    if wrong != "no-failed-export":
+        rows.insert(-1, {"event": "cleanup-failed", "host_s": at,
+                         "stage": "native export and validation", "error": "Connection refused"})
+    replace(path, b"".join(map(encode, rows)))
+    for name in ("native.mp4", "export.json", "cleanup.json"):
+        if (take / name).exists() and wrong != "collector-export":
+            (take / name).unlink()
+    if wrong == "collector-export":
+        (take / "native.mp4").write_bytes(b"partial")
+    folder = take / failed_ops.RECOVERED
+    folder.mkdir()
+    movie = b"movie"
+    (folder / "native.mp4").write_bytes(movie)
+    digest_ = hashlib.sha256(movie).hexdigest()
+    (folder / "export.json").write_text(json.dumps(dict(
+        uuid=uid[:-1] + ("B" if uid[-1] == "A" else "A") if wrong == "uuid" else uid, bytes=len(movie),
+        sha256="0" * 64 if wrong == "sha" else digest_, frames=5351)))
+    (folder / "cleanup-intent.json").write_text(json.dumps(dict(
+        uuid=uid, directory="Attachments" if wrong == "intent" else "tmp/Attachments", sha256=digest_)))
+    (folder / "cleanup.json").write_text(json.dumps(dict(
+        asked=1, after=int(wrong == "remaining"), remaining_uuids=[uid] if wrong == "remaining" else [])))
+    if wrong:
+        with pytest.raises(Blocked):
+            failed_ops.timeout_trace(take)
+    else:
+        assert failed_ops.timeout_trace(take) == {"uuid": uid, "frames": 5351}

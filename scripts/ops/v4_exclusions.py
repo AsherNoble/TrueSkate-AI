@@ -158,8 +158,8 @@ def first_deck(item):
 
 
 def partial_deck(item):
-    """A first cycle that kept earlier takes, then refused one for its deck or
-    stopped one selecting its park before any recorder. Every plan stays spent."""
+    """A cycle with earlier takes (admitted, awaiting admission or timing-withheld) that then
+    refused one for its deck, stopped one selecting its park, or timed one out. Every plan stays spent."""
     ids = item["reserved_ids"]
     kept = item.get("kept")
     pending = item.get("pending_ids")
@@ -169,8 +169,8 @@ def partial_deck(item):
     rid = item.get("stopped_id" if stopped else "guard_id" if guard else "rejected_id")
     unrecorded = item.get("unrecorded_ids")
     timed = item.get("timing_withheld_ids", [])
-    if not (isinstance(kept, dict) and kept and isinstance(pending, list) and isinstance(timed, list)
-            and isinstance(unrecorded, list) and rid in ids):
+    if not (isinstance(kept, dict) and isinstance(pending, list) and isinstance(timed, list)
+            and (kept or pending or timed) and isinstance(unrecorded, list) and rid in ids):
         return False
     parts = [*kept, *pending, *timed, rid, *unrecorded]
     return (
