@@ -94,6 +94,4 @@ logs/smoke_queue/
 *.bak.*
 *.orig
 *.rig_wip
-/notebooks/artefacts/
-/notebooks/outputs/
-/notebooks/demo_data/
+/notebooks/
