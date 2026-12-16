@@ -20,6 +20,7 @@ from v4_runtime import append, require, utc, write
 from xr2_timed_paths.run_comparison import connection
 
 from v4_device.context import IMAGE_SHA, PILOT, QUAL, active_root, guard
+from v4_device.link import probe, wait_for_link
 
 
 def capture_env(book=None):
@@ -339,6 +340,23 @@ def main():
             conn = batchdir / "connection"
             conn.mkdir()
             with connection(connection_args, conn) as endpoint:
+
+                def room(pause):
+                    """A whole take still fits if we wait this long first."""
+                    try:
+                        batch_timing(args.recording_minutes, args.tunnel_seconds,
+                                     remaining_seconds=finish_at - time.time() - pause - 180)
+                    except ValueError:
+                        return False
+                    return True
+
+                wait_for_link(
+                    lambda: probe(connection_args.tunnel_python, endpoint),
+                    lambda row: (batchdir / "link-check.json").write_text(json.dumps(row)),
+                    room,
+                )
+                # A wait for the link counts against this cycle's own deadline.
+                remaining = finish_at - time.time()
                 run = list(cmd)
                 timing = batch_timing(
                     args.recording_minutes,

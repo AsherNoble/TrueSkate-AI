@@ -88,6 +88,12 @@ def stop_reason(capture, status, book, *, error=None):
         from v4_predispatch import RID
         from v4_timing import events
 
+        txn = capture.parent / "batch-01/restore-transaction"
+        batches = sorted(txn.glob("tunnel-batch-*"))
+        link = batches[-1] / "link-check.json" if batches else None
+        if link and link.is_file() and not (batches[-1] / "result.json").exists():
+            if read(link).get("gave_up_after_s") is not None:
+                return "Wi-Fi link to XR2 stayed slow"
         manifest = read(capture.parent / "manifest.json", book["manifest_sha256"])
         for row in reversed(manifest["recordings"]):
             rid = row["id"]

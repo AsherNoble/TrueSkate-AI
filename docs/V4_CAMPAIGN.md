@@ -184,6 +184,8 @@ Before choosing a park, the pre-batch heal closes two reviewed menus left over f
 
 Each batch opens its Wi-Fi tunnel to XR2 up to three times, 5 s apart, while it fails before reporting ready. `tunnel.log` records each failed try. A tunnel that reports a different address stops at once.
 
+Once the tunnel is open, and before any recording, the batch copies 4 MB to XR2 and back (`scripts/ops/xr2_link_probe.py`, `scripts/ops/v4_device/link.py`). A healthy link returns it at 4.7–6.5 MB/s in about 2 s. Below 3 MB/s the batch retries at once, then every minute, for at most 10 minutes and only while a whole take still fits. `link-check.json` in the batch folder keeps every copy's timing. If the link stays slow, the batch stops before recording, the original app is restored and the alert reads "Wi-Fi link to XR2 stayed slow". Idle foreground polls look the same on a good and a bad link, so they are not used. The usual cause is the rig roaming to a distant access point. Rejoining its Wi-Fi fixed it on 2026-12-16. Closing such a stop needs a new closure case, because its last batch has no `result.json`.
+
 The board check is record-only (operator, 2026-12-16). The selector proves the board in the board menu, and nothing opens that menu before motion. Each take still photographs its board in the park after selection and compares it with the board before motion. A colour difference over 12 is saved as `deck_check: recorded-mismatch` with its score and screenshot, and collection continues. On 196 saved takes every mismatch was the right board, respawned turned, shifted or worn. Board wear is managed by repairing in game, not by this check. The earlier feature match and agent approval file are removed.
 
 ### Temporary XR2 testing app during one pilot
