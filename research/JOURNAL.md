@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-16 — Foreground read timeouts now the main loss (V4-147-20261214, run 15a9f326)
+
+- **Ran** 3 h from cycle L. Added a bounded XR2 tunnel retry (8871b09b) and a reviewed SLS park-list close in the heal (b2ec7377); both start with the next launch.
+- **Result** Cycle L: 146 clips in 76 min (115/h). Its Berrics take lost one foreground read (no reply within 2 s) 78 s into playback and was withheld; the cycle then closed early. Cycle M kept 2 takes, then the same failure at 76 s stopped the run (pending export present). Campaign total: 8 such timeouts, 11–151 s into playback, one unanswered read in ~130.
+- **Decision** Cycle M held for a closure extension next session (evidence backed up). Propose finding why a single WDA foreground read stalls before any change to the guard.
+
 ## 2026-12-16 — First full cycle above the goal, two early stops closed (V4-147-20261214)
 
 - **Ran** Run db936618 stopped before any take: the earlier foreground loss had left XR2 on the SLS park list, and the heal refuses a menu. One close tap returned it to gameplay. Run 79becdb7 then completed cycle K and stopped at cycle L's start when the batch's Wi-Fi tunnel to XR2 timed out (first such timeout seen); XR2 answered normally right after.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** archived five E recordings, restored one through the original admission checks during training bundle publication, then independently restored A–D and verified their original loader digests.
 - **Result** all 58 E objects matched. A–E total 1,902 clips. E verification and original cleanup took 32.08 minutes. Reclaiming 24 older compact pairs added 84.18 minutes. The rig released with 80.09 GiB free.
 - **Decision** keep the 50 GiB floor and all withheld footage. Test batching read-only preflight checks offline while retaining fresh per-file checks, receipts and exclusive rig ownership.
-
-## 2026-12-13 — First saved movie overlap (M1-RECURSIVE-ROUND4F-20261213)
-
-- **Ran** Started the second Newark recording 44 seconds after the first transfer finished. Kept one recording per tunnel and two decode threads. Checked all 58 Drive objects for V4e through the storage handback.
-- **Result** The second recording overlapped 167 seconds of the first decode. Both native files were decoded and both phone attachments cleared after 1,029 seconds. The first recording lacked a supported display phase. The second passed for 73 clips. The five closed archives total 1,902 clips.
-- **Decision** Keep the first recording withheld. This pair alone does not establish a throughput gain. Continue the ordinary sequence and include storage and recovery time in estimates.
