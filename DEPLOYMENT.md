@@ -45,8 +45,37 @@ to make a check pass.
 
 The user-approved keep-awake LaunchAgent runs `/usr/bin/caffeinate -i -s` with `RunAtLoad` and `KeepAlive`. Install its template in the rig user’s `~/Library/LaunchAgents` and bootstrap it in the GUI user domain. Verify `launchctl print gui/501/com.trueskate.keepawake` and `pmset -g assertions`; the service must own both system and idle sleep prevention assertions. This is not a collection job and must not enable collection. The November 30 outage also produced repeated GPU restarts, a WindowServer watchdog timeout and an Intel integrated-GPU firmware panic; sleep prevention cannot prevent such a kernel crash.
 
-XR1 uses WDA 8100/Appium 4723; XR2 uses 8103/4726. Confirm USB and WDA health
-before collecting. The tunnel daemon must be reachable before recording.
+XR1 uses WDA 8100/Appium 4723 over USB. It is unplugged for now: it is not
+useful for collection until it has its own Pico route. A second Pico 2 and debug
+probe are planned; XR1 then joins the Pico route below. In the old USB route XR2 used 8103/4726. For a
+USB-attached phone, confirm USB and WDA health and the tunnel daemon before
+recording. XR2 uses the Pico route below.
+
+### XR2 Pico route (standard)
+
+This is the standard collection route; today only XR2 has one. XR2's cable goes
+to the Pico, which plays touches into it. The Pico connects to
+the rig by USB; the phone never does. All rig control of XR2 runs over Wi-Fi:
+
+- Each V4 batch opens its own pymobiledevice3 tunnel through the sudo tunnel
+  wrapper, using the phone address and `--tunnel-python` from the registered XR2
+  command. It checks the tunnel's device against `/usr/local/libexec/trueskate/xr2.udid`.
+- If WDA is not answering, the batch starts the registered runner with
+  `pymobiledevice3 developer dvt xcuitest` on the phone's address, port 8100
+  (`xr2_timed_paths/run_comparison.py` `connection()`, up to three attempts).
+  Recording, export and cleanup also go through that tunnel.
+- When the batch ends it stops WDA and the tunnel. Between runs nothing listens
+  on the phone's port 8100.
+
+Expected and harmless in this route: no iPhone in `system_profiler
+SPUSBDataType`, both XRs `unavailable` in `xcrun devicectl list devices`, a 404
+for XR2 from the root tunnel registry (`localhost:42314`), and the root
+`com.trueskate.remotexpc-tunnel` logging "No USB devices found" on a loop. None
+of these show a disconnected phone. To check XR2 itself, ping its address, then
+open a tunnel and WDA the same way (`connection(args, out)`) for a read-only
+`/wda/activeAppInfo` and `/screenshot`. A stop's own evidence is in the cycle's
+`batch-01/restore-transaction/tunnel-batch-*/` logs (`wda.log`, `tunnel.log`,
+`capture-ahead/campaign-*.log`).
 Keep segments at one minute, two minutes with the continuous 95 s plan
 profile, or three minutes with the continuous 155 s plan profile (operator
 approval 2026-12-09; the 160 s smoke profile stays experimental). The recorder stops 1.5 s before the plan's recording
@@ -59,6 +88,9 @@ the pre-migration installed definitions are preserved in ARCH-004.
 the existing single-device supervisor; `com.trueskate.services` selects XR2
 only. See [XR control startup, ownership and recovery](docs/XR_CONTROL.md#phone-service-ownership-2026-11-01)
 before restarting either. Duplicate XR1 supervisors compete and must not be enabled.
+In the Pico route `com.trueskate.services` is not used: it looks XR2 up over
+USB, so it exits with "Device not found … no device came up". That is expected
+and does not affect V4.
 
 ## Sharing the rig between agent sessions
 

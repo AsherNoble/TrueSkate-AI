@@ -155,9 +155,19 @@ scripts need none).
   an open-ended run from maintenance, device power-on, or stale heartbeat data.
   Use explicitly bounded isolated smoke tests when needed. Collector launchd
   jobs and collection watchdogs are disabled; the autonomous fixer is retired.
-- XRs normally attach to `training-server`; use
+- The phones live at `training-server`; use
   `tailscale ssh training-server@training-server`. Do not assume local USB.
-- UDIDs come from `.env`. XR1 WDA/Appium: 8100/4723; XR2: 8103/4726.
+- **The Pico route is the standard for collection.** Only XR2 has one (a Pico 2
+  and debug probe), so XR2 is the only collecting phone. XR1 is unplugged until
+  it gets its own Pico route (a second Pico 2 and debug probe are planned); its
+  Appium agent may still run and is harmless.
+  XR2's cable goes to the Pico, not the rig. The rig reaches it only over Wi-Fi: each V4 batch opens its own
+  pymobiledevice3 tunnel and starts WDA on the phone's address, port 8100, then
+  stops both. So no iPhone on the rig's USB, XRs "unavailable" in `devicectl`,
+  a 404 from the root tunnel registry and a closed WDA port between batches are
+  all normal. They are not faults. See `DEPLOYMENT.md` "XR2 Pico route".
+- UDIDs come from `.env`. XR1 WDA/Appium (USB route, when plugged in):
+  8100/4723. XR2's 8103/4726 belong to the old USB route; V4 does not use them.
 - XCTest recordings: one minute by default; two minutes allowed for the
   continuous 95 s plans (`continuous-95s-stock-v1`); three minutes allowed for
   the continuous 155 s plans (`continuous-155s-stock-v1`; operator approval
@@ -165,9 +175,12 @@ scripts need none).
   is pulled, fully decoded, then deleted by its exact UUID. At most two stopped
   movies may wait on the phone. Longer recordings need their own plan profile:
   never stretch a one-minute plan.
-- Root `com.trueskate.remotexpc-tunnel` must be running. Otherwise recording
-  attachments accumulate and wedge the recorder. Recovery uses the documented
-  attachment cleanup tool after confirming the daemon; never hammer recorder start.
+- Root `com.trueskate.remotexpc-tunnel` must be running for phones recorded
+  over the rig's USB. Otherwise recording attachments accumulate and wedge the
+  recorder. Recovery uses the documented attachment cleanup tool after
+  confirming the daemon; never hammer recorder start. It only finds USB phones,
+  so in the Pico route it loops on "No USB devices found". That is expected:
+  V4 records and cleans up XR2 through its own per-batch Wi-Fi tunnel.
 - Do not restart a healthy WDA service to test a hypothesis. A running WDA
   may survive an expired signing profile that prevents rebuilding it.
 - Respect recorder start-failure caps, foreground guards, per-segment
