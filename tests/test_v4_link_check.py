@@ -88,6 +88,12 @@ def test_probe_parses_its_copy_and_reports_failures():
     assert not link.passes(link.probe("py", ("addr", 1), run=fake("", 1, "boom\nreset")))
     assert link.probe("py", ("addr", 1), run=fake(raises=True))["error"].startswith("copy took")
     assert link.PROBE.is_file()
+    # A result line that is not the JSON row, lacks a field or took no time is a
+    # failed copy that reopens the tunnel, never a crash or a pass.
+    for stdout in (good + "\nwarning: late log line", '{"bytes": 4000000, "up_s": 0.8}',
+                   json.dumps({"bytes": 4_000_000, "up_s": 0.8, "down_s": 0.0}), "[1, 2]"):
+        row = link.probe("py", ("addr", 1), run=fake(stdout))
+        assert row["error"].startswith("unreadable copy result") and not link.passes(row)
 
 
 def test_slow_link_stop_gets_its_own_alert(tmp_path):

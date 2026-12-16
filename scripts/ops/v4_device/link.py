@@ -48,9 +48,13 @@ def probe(tunnel_python, endpoint, *, run=subprocess.run):
     if done.returncode or not lines:
         tail = (done.stderr.strip().splitlines() or ["no output"])[-1]
         return {"error": tail[-200:]}
-    row = json.loads(lines[-1])
-    mb = row["bytes"] / 1e6
-    return dict(row, up_mbps=round(mb / row["up_s"], 2), down_mbps=round(mb / row["down_s"], 2))
+    try:
+        row = json.loads(lines[-1])
+        mb = row["bytes"] / 1e6
+        return dict(row, up_mbps=round(mb / row["up_s"], 2), down_mbps=round(mb / row["down_s"], 2))
+    except (ValueError, KeyError, TypeError, ZeroDivisionError) as exc:
+        # An unreadable or impossible measurement is a failed copy, never a pass.
+        return {"error": f"unreadable copy result: {type(exc).__name__}"}
 
 
 def passes(row):
