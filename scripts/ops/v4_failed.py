@@ -171,8 +171,10 @@ def timing(folder, root, opened, blocked, *, cycle=None):
             start = next(e["utc"] for e in controller if e["phase"] == "collect")
             # A successful physical wrapper proceeds directly to settlement,
             # even when every captured movie is later withheld.
+            # A monitor stop ends at the controller's last event instead.
             end = next(
-                e["utc"] for e in controller if e["phase"] in ("verify-stop", "settle")
+                (e["utc"] for e in controller if e["phase"] in ("verify-stop", "settle")),
+                controller[-1]["utc"],
             )
             parts, totals = spans(
                 start, end, [(e["utc"], e["phase"]) for e in events(txn)], "pre-install"
