@@ -166,10 +166,23 @@ def native_timeline(movie, ffprobe, *, include_codec=False):
                 **({'codec_name':stream.get('codec_name')} if include_codec else {})), pts
 
 
+def recording_limit(plan_seconds):
+    """The native recorder length of the profile a plan of this length belongs to.
+
+    One minute unless the plan is exactly a long continuous profile's length:
+    a one-minute plan is never stretched to a longer recording."""
+    for duration_ms,_,seconds,_ in sched.LONG_CONTINUOUS_PROFILES.values():
+        if round(plan_seconds*1000)==duration_ms:
+            return seconds
+    return sched.recording_seconds(None)
+
+
 def validate_duration(pts, min_seconds):
     duration = pts[-1]-pts[0]
-    # Upper bound: the longest native recording profile (one minute unless a long profile).
-    longest=max(sched.recording_seconds(p) for p in (None,*sched.LONG_CONTINUOUS_PROFILES))
+    # Upper bound: the plan's own recording profile. With no plan length (0), as
+    # when a stopped movie is only exported, the longest profile bounds it.
+    longest=(recording_limit(min_seconds) if min_seconds>0 else
+             max(sched.recording_seconds(p) for p in (None,*sched.LONG_CONTINUOUS_PROFILES)))
     if not min_seconds <= duration <= longest or len(pts) < .95*60*duration:
         raise ValueError(f'native clip duration or frame count failed: {duration:.3f}s/{len(pts)}')
     return dict(frames=len(pts), duration_s=duration, max_frame_gap_s=max(b-a for a,b in zip(pts,pts[1:])))
