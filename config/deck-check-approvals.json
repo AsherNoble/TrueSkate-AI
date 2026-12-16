@@ -1,6 +1,6 @@
 {
  "schema": "deck-check-agent-approval-v1",
- "note": "Agent visual approvals shipped with every V4 release and copied into each cycle's captures folder. An approval applies only to its park and board, and only while the grip error stays at or below max_grip_error.",
+ "note": "Agent visual approvals shipped with every V4 release and copied into each cycle's captures folder. An approval passes its park and board at any wear (operator, 2026-12-16: let decks wear for variation; repair them from time to time).",
  "approvals": [
   {
    "park": "Skatepark: Double Infinity",
@@ -13,7 +13,6 @@
    "reason": "same drip grip graphic, respawned turned 180 degrees, worn grey patches at both ends; reversed grip error 13.9",
    "approved_by": "agent visual review under operator instruction 2026-12-08",
    "operator_instruction": "just skip the check for this one and treat it as if it has passed. this can be a sort've agentic fall back when the safety check fails.",
-   "max_grip_error": 20.0,
    "epoch_s": 1797386700
   }
  ]
