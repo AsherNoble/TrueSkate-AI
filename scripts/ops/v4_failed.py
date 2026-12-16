@@ -1429,7 +1429,10 @@ def connection_stop(c, root, folder, key, published_pin=None):
         and all(book["plans"][rid] == c.spec["indexes"][rid + ".json"] for rid in reserved),
         "changed block or previous debits",
     )
-    times = timing(folder, root, start["started"], state["utc"], cycle=c)
+    # A later cycle's stop starts at its own opening, after the verified cycles'
+    # releases, so the service clock never counts the same time twice.
+    opened = read(c.directory / "start.json")["utc"] if c.index else start["started"]
+    times = timing(folder, root, opened, state["utc"], cycle=c)
     # The one wrapper installed the Pico image and restored it; it never reached capture.
     phases = {row["phase"] for row in events(txn / "events.jsonl")}
     require(
@@ -1442,7 +1445,7 @@ def connection_stop(c, root, folder, key, published_pin=None):
         "run": start["run"],
         "key": key,
         "tranche": c.slug,
-        "started": start["started"],
+        "started": opened,
         "deadline": start["deadline"],
         "blocked": state["utc"],
         "released_at": done,

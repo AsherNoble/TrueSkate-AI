@@ -539,6 +539,8 @@ def test_connection_stop_closes_a_later_ordinary_cycle(stopped, tmp_path):
     receipt, timing = preserve(True)
     assert (receipt, timing) == preserve(True) and not c.root.exists()
     assert receipt["tranche"] == c.spec["cycles"][1]["tranche"]
+    # It starts at its own cycle's opening, after the verified cycle's release.
+    assert receipt["started"] == read(c.directory / "start.json")["utc"] != read(c.directory.parent / "started.json")["started"]
     assert receipt["reason"] == recovery.SETUP and receipt["setup"] == "connection"
     assert receipt["unrecorded_ids"] == receipt["reserved_ids"] == ids
     assert receipt["recorders"] == receipt["gameplay"] == receipt["clips"] == 0
