@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-16 — First full cycle above the goal, two early stops closed (V4-147-20261214)
+
+- **Ran** Run db936618 stopped before any take: the earlier foreground loss had left XR2 on the SLS park list, and the heal refuses a menu. One close tap returned it to gameplay. Run 79becdb7 then completed cycle K and stopped at cycle L's start when the batch's Wi-Fi tunnel to XR2 timed out (first such timeout seen); XR2 answered normally right after.
+- **Result** Cycle K: 365 clips verified and archived in 1 h 43 min, **212 clips/hour**. New closure for a later ordinary cycle stopped before any take (connection stop; 20bf6081). Its first receipt used the run start and overlapped cycle K on the service clock; corrected to the cycle's own start, old files kept under `superseded-start`.
+- **Decision** Relaunched 3 hours from cycle L as run 15a9f326. Proposed: let the heal close a reviewed SLS park list itself, and retry a timed-out tunnel open a bounded number of times.
+
 ## 2026-12-16 — Park-selection stop closed, Pico route documented (V4-147-20261214)
 
 - **Ran** Run 9d26f72d admitted 200241, 200245 and 70220 (219 clips) and recorded 100575, then stopped when True Skate briefly lost the foreground while 100317 selected New Jersey, before any recorder. XR2 answered over its per-batch Wi-Fi tunnel afterwards with True Skate in front.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Started the second Newark recording 44 seconds after the first transfer finished. Kept one recording per tunnel and two decode threads. Checked all 58 Drive objects for V4e through the storage handback.
 - **Result** The second recording overlapped 167 seconds of the first decode. Both native files were decoded and both phone attachments cleared after 1,029 seconds. The first recording lacked a supported display phase. The second passed for 73 clips. The five closed archives total 1,902 clips.
 - **Decision** Keep the first recording withheld. This pair alone does not establish a throughput gain. Continue the ordinary sequence and include storage and recovery time in estimates.
-
-## 2026-12-13 — Scoped compact recovery and withheld movie review (IDM-DRIVE-RETENTION-20261212)
-
-- **Ran** tested the E-only booking check on disposable campaigns, reproduced both historical loader builds and matched all four private A–D compact scopes. Tested lossless recovery for independent timing and recovered fault examples.
-- **Result** the older loader passed 122 tests and matched 17 pairs. The E and prospective F builds passed 368 and 397 tests and matched seven pairs. Active reservations, changed sources and uncertain movie evidence stopped the affected operation.
-- **Decision** consider only the reviewed compact pairs after E releases and its own archive passes. Require fresh proof and a live plan. Keep all withheld movies pending individual review at later handoffs.
