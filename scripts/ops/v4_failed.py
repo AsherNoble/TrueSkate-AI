@@ -441,7 +441,8 @@ CAP = "predispatch-timeout-cap"
 
 
 def timeout_trace(take):
-    """The last GET connected but supplied no completed headers, body or parsed reply."""
+    """The last GET supplied no completed headers, body or parsed reply. It either
+    connected and went silent, or (a Wi-Fi drop, run 15a9f326 cycle M) never connected."""
     from v4_guard_stop import timeout
 
     rows = events(take / "events.jsonl")
@@ -489,8 +490,9 @@ def timeout_trace(take):
     connect, headers, body = http[-1]
     require(
         end is headers is body is None
-        and start is not None and connect is not None
-        and prior <= start <= connect <= start + 2 <= stopped["host_s"]
+        and start is not None
+        and prior <= start <= start + 2 <= stopped["host_s"]
+        and (connect is None or start <= connect <= start + 2)
         and summary["max_completed_ms"] == longest,
         "not the reviewed foreground timeout",
     )

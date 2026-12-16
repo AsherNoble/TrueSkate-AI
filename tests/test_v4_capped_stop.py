@@ -243,6 +243,26 @@ def test_guard_needs_exact_poll_history(cap, wrong):
         failed_ops.timeout_trace(take)
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_guard_read_that_never_connected_is_the_same_timeout(cap, late):
+    """A Wi-Fi drop can leave the last read without even a connection."""
+    take = cap.c.capture / cap.ids[0]
+    path = take / "events.jsonl"
+    rows = failed_ops.events(path)
+    stats = next(e for e in rows if e["event"]=="foreground-read-counts")
+    stats["poll_http_host_monotonic_s"][-1][0] = None
+    if late:
+        # Still bounded: the read must have started at least 2 s before the guard stopped.
+        stopped = next(e for e in rows if e["event"]=="motion-guard-stopped")
+        stats["poll_host_monotonic_s"][-1][0] = stopped["host_s"] - 1
+    replace(path,b"".join(map(encode, rows)))
+    if late:
+        with pytest.raises(Blocked):
+            failed_ops.timeout_trace(take)
+    else:
+        assert failed_ops.timeout_trace(take)["event"] == "verified-export"
+
+
 @pytest.mark.parametrize("wrong",["dispatch","player","ledger","intent","log","pending","worker","bad-proof",
     "wrong-stop","guard-03","hold","missing-delivery","other-alert","closed","backup","active-attachment",
     "preexisting-pause","pending-alert","not-released","old-release","bad-disarm","bad-retry-probe",
