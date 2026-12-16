@@ -166,10 +166,11 @@ def partial_deck(item):
     guard = item["reason"] == "guard-timeout"
     rid = item.get("stopped_id" if stopped else "guard_id" if guard else "rejected_id")
     unrecorded = item.get("unrecorded_ids")
-    if not (isinstance(kept, dict) and kept and isinstance(pending, list)
+    timed = item.get("timing_withheld_ids", [])
+    if not (isinstance(kept, dict) and kept and isinstance(pending, list) and isinstance(timed, list)
             and isinstance(unrecorded, list) and rid in ids):
         return False
-    parts = [*kept, *pending, rid, *unrecorded]
+    parts = [*kept, *pending, *timed, rid, *unrecorded]
     return (
         item["reason"] in ("deck-rejected", "preflight-stopped", "guard-timeout")
         and sum(k in item for k in ("rejected_id", "stopped_id", "guard_id")) == 1
@@ -180,8 +181,8 @@ def partial_deck(item):
             and re.fullmatch("[0-9a-f]{64}", str(v.get("admission_sha256")))
             for v in kept.values()
         )
-        and item["recorders"] == len(kept) + len(pending) + (not stopped)
-        and item["gameplay"] == len(kept) + len(pending) + guard
+        and item["recorders"] == len(kept) + len(pending) + len(timed) + (not stopped)
+        and item["gameplay"] == len(kept) + len(pending) + len(timed) + guard
         and spent_block(item)
     )
 

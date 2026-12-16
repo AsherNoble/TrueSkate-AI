@@ -1013,3 +1013,37 @@ def test_foreground_timeout_after_kept_takes_closes_a_later_ordinary_cycle(stopp
     replace(cap / "campaign.json", dict(ledger, recordings={waiting: ledger["recordings"][waiting]}))
     with pytest.raises(Blocked):
         inspect()
+
+
+def test_park_selection_stop_after_a_timing_withheld_take(stopped_deck, tmp_path, monkeypatch):
+    """Run 6dbe85b5: one take withheld by display timing, later takes kept, then a
+    take stopped selecting its park. The withheld take is listed and its plan spent."""
+    import v4_failed
+    from v4_failed import TIMING, check_receipt
+
+    spec, book, inspect, cap, ids = kept_cycle(stopped_deck, tmp_path, monkeypatch, preflight=True)
+    kept, timed, stopped = ids
+    ledger = v4_failed.read(cap / "campaign.json")
+    replace(cap / "campaign.json", dict(ledger, pending_exports=[],
+                                        recordings=dict(ledger["recordings"], **{timed: TIMING})))
+    replace(cap / timed / "clock-evidence.json", {"status": "withheld", "max_time_us": 5000})
+    (cap / timed / "labels.json").unlink()
+    receipt, _ = inspect()
+    assert receipt["reason"] == "preflight-stopped" and receipt["clips"] == 0
+    assert receipt["timing_withheld_ids"] == [timed] and receipt["pending_ids"] == []
+    assert list(receipt["kept"]) == [kept] and receipt["stopped_id"] == stopped
+    assert receipt["recorders"] == receipt["gameplay"] == 2
+    check_receipt(receipt, spec, "8" * 64)
+    final = dict(receipt, intent="7" * 64, delivered=1)
+    assert exclusions([final], set()) == set(ids)
+    for change in (dict(timing_withheld_ids=[]), dict(recorders=1), dict(gameplay=1)):
+        with pytest.raises(Blocked):
+            exclusions([dict(final, **change)], set())
+    # A withheld take with labels, or one still on the phone, refuses the route.
+    write(cap / timed / "labels.json", {})
+    with pytest.raises(Blocked):
+        inspect()
+    (cap / timed / "labels.json").unlink()
+    replace(cap / timed / "cleanup.json", {"remaining_uuids": ["U"]})
+    with pytest.raises(Blocked):
+        inspect()

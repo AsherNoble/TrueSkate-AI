@@ -1104,6 +1104,7 @@ def inspect_stop(c, root, folder, key, published_pin=None):
 KEPT = "admitted"
 GUARD = "guard-timeout"
 WAITING = "awaiting ordered independent admission"
+TIMING = "withheld independent timing evidence"
 FILLED = "quota filled"
 
 
@@ -1174,6 +1175,8 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
     guard = (rid not in ledger["recordings"] and (cap / rid / "events.jsonl").is_file()
              and timeout(cap / rid))
     kept = [x for x in recorded if ledger["recordings"].get(x) == KEPT]
+    # A full take whose display timing failed: played, cleaned up, never admitted.
+    timed = [x for x in recorded if ledger["recordings"].get(x) == TIMING]
     stopped = ledger["recordings"].get(rid) == REFUSAL
     require(
         st["stage"] == "verify-stop"
@@ -1188,7 +1191,7 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         == {x for x, v in ledger["recordings"].items() if v != FILLED and x != rid}
         and (stopped or rid not in ledger["recordings"])
         and all(ledger["recordings"][x] == WAITING for x in pending)
-        and set(kept) | set(pending) == set(recorded) - {rid}
+        and set(kept) | set(pending) | set(timed) == set(recorded) - {rid}
         and not set(kept) & set(pending)
         and kept,
         "different partial cycle",
@@ -1239,6 +1242,14 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
             "unverified take awaiting admission",
         )
         pending_clock[x] = clock["status"]
+    for x in timed:
+        clock = read(cap / x / "clock-evidence.json")
+        require(
+            clock["status"] == "withheld" and clock["max_time_us"] == 5000
+            and not any(os.path.lexists(cap / x / n) for n in ("admission.json", "labels.json", "admitted-bundle"))
+            and read(cap / x / "cleanup.json")["remaining_uuids"] == [],
+            "unverified timing-withheld take",
+        )
     require(
         all(book["plans"][x] == c.spec["indexes"][x + ".json"] for x in reserved),
         "rejected plans are outside the packet",
@@ -1249,6 +1260,7 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         "kept": kept_clips,
         "pending_ids": pending,
         "pending_clock": pending_clock,
+        **({"timing_withheld_ids": timed} if timed else {}),
         ("guard_id" if guard else "stopped_id" if stopped else "rejected_id"): rid,
         "mode": c.spec["reclamation"],
     }
