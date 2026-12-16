@@ -1254,6 +1254,16 @@ def link_block(c, st, book, ledger, cap, txn, reserved, recorded, pending, tunne
         and kept,
         "different link-stopped cycle",
     )
+    # The ledger records an admission at the next batch, which never ran; the
+    # stopped label worker's own record, receipt and bundle settle these takes.
+    worker = read(txn / "persistent-label-worker/worker-status.json")
+    done = [x for x in pending if worker["processed"].get(x) == "admitted"
+            and os.path.isfile(cap / x / "admission.json")]
+    require(worker["status"] == "stopped"
+            and all(worker["processed"].get(x) in (None, "admitted") for x in pending),
+            "unsettled label worker")
+    kept = [x for x in recorded if x in kept or x in done]
+    pending = [x for x in pending if x not in done]
     kept_clips, pending_clock = verify_takes(cap, kept, pending, timed)
     require(
         all(book["plans"][x] == c.spec["indexes"][x + ".json"] for x in reserved),

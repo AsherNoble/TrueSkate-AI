@@ -1145,6 +1145,8 @@ def test_link_stop_between_finished_takes_spends_the_block(stopped_deck, tmp_pat
         c.index, c.slug = 1, "round4m-20261216"
         replace(phase / "start.json", {"key": "8" * 64, "utc": "2026-12-14T05:40:00Z"})
     replace(folder / "state.json", state)
+    worker = txn / "persistent-label-worker/worker-status.json"
+    replace(worker, dict(v4_failed.read(worker), processed={kept: "admitted"}))
     receipt, proof = inspect()
     assert receipt["reason"] == LINK and receipt["clips"] == 0
     assert receipt["recorders"] == receipt["gameplay"] == 2
@@ -1184,3 +1186,15 @@ def test_link_stop_between_finished_takes_spends_the_block(stopped_deck, tmp_pat
         inspect()
     (cap / unrecorded).rmdir()
     inspect()
+    # The worker admitted the waiting take after the ledger's last update.
+    write(cap / waiting / "admission.json", {"id": waiting, "episodes": [{}] * 73})
+    with pytest.raises(Blocked):
+        inspect()  # a receipt the worker never reported
+    replace(worker, dict(v4_failed.read(worker), processed={kept: "admitted", waiting: "admitted"}))
+    with pytest.raises(Blocked):
+        inspect()  # no admitted bundle
+    (cap / waiting / "admitted-bundle").mkdir()
+    settled, _ = inspect()
+    assert list(settled["kept"]) == [kept, waiting] and settled["pending_ids"] == []
+    assert settled["pending_clock"] == {}
+    assert exclusions([dict(settled, intent="7" * 64, delivered=1)], set()) == set(ids)
