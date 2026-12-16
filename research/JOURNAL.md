@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-16 — Three stops after the relaunch, one cycle at 235.6 clips/h (V4-147-20261214)
+
+- **Ran** Runs 733889bf, 6dbe85b5 and c0c2e6ca from 09:57 UTC; each stop closed with `v4_failed.py`, adding a route where none fitted (stop before any take; timing-withheld take in a partial cycle; monitor stop, released first by `--release-lost-supervisor`).
+- **Result** 733889bf: my link-check helper hid the disk-room count, so batch 1 crashed before recording (fixed, test added). 6dbe85b5: 2 takes kept (146 clips), then a park-selection foreground loss. c0c2e6ca: cycle M verified 365/365 clips in 93 min (235.6/h); in N the scheduled ntfy alert could not be renewed for 2 min, so the runner stopped; N's one take awaits admission.
+- **Decision** Clean cycles beat 147/h; stops are the loss. Heartbeat failures now log their reason; if ntfy renewal fails again, propose refreshing earlier (same message count). Relaunched as e024ec9b from round4n.
+
 ## 2026-12-16 — Cycle M closed after its foreground timeout (V4-147-20261214, run 15a9f326)
 
 - **Ran** New closure case for a later cycle that kept takes, then stopped on a foreground timeout (`v4_failed.py`, `v4_exclusions.py`); it also accepts a last read that never connected. Dry run, then applied.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** archived four G takes and the 292-clip bundle, restored 189 files through ordinary admission and checked 47 cloud objects independently. Restored F separately and matched the original loader and all 15 hard-link pairs.
 - **Result** A–G reached 2,559 verified clips. Releasing eight G originals left 72.29 GiB free. Five reviewed F frame pairs raised it to 75.17 GiB. Total elapsed time to release was 48.16 minutes.
 - **Decision** size future windows from actual disk readings. Keep E and G compact data, all sidecars, withheld movies and audit evidence. The E–G mix projects about 92 GiB more retained evidence after compact rotation.
-
-## 2026-12-13 — R4f verified handback (IDM-DRIVE-TRANCHE-ROUND4F-20261213)
-
-- **Ran** verified five recording archives and the training bundle, restored a full 189-file recording through ordinary admission and checked the protected evidence after reclaiming ten inactive original pixel files.
-- **Result** all 58 cloud objects matched, bringing A–F to 2,267 clips. Active work took 29.64 minutes. A service restart delayed independent checks and total elapsed time reached 54.46 minutes. The rig released with 75.35 GiB free.
-- **Decision** resume interrupted handbacks from receipts. Keep withheld movies and compact data. The proposed G release passed 541 offline tests and still needs a matching closed handoff.
