@@ -156,18 +156,21 @@ def first_deck(item):
 
 
 def partial_deck(item):
-    """A first cycle that kept earlier takes, then refused one for its deck. Every plan stays spent."""
+    """A first cycle that kept earlier takes, then refused one for its deck or
+    stopped one selecting its park before any recorder. Every plan stays spent."""
     ids = item["reserved_ids"]
     kept = item.get("kept")
     pending = item.get("pending_ids")
-    rid = item.get("rejected_id")
+    stopped = item["reason"] == "preflight-stopped"
+    rid = item.get("stopped_id" if stopped else "rejected_id")
     unrecorded = item.get("unrecorded_ids")
     if not (isinstance(kept, dict) and kept and isinstance(pending, list)
             and isinstance(unrecorded, list) and rid in ids):
         return False
     parts = [*kept, *pending, rid, *unrecorded]
     return (
-        item["reason"] == "deck-rejected"
+        item["reason"] in ("deck-rejected", "preflight-stopped")
+        and ("rejected_id" in item) != stopped
         and len(parts) == len(set(parts)) and set(parts) == set(ids)
         and unrecorded == [x for x in ids if x in unrecorded]
         and all(
@@ -175,8 +178,8 @@ def partial_deck(item):
             and re.fullmatch("[0-9a-f]{64}", str(v.get("admission_sha256")))
             for v in kept.values()
         )
-        and item["recorders"] == len(kept) + len(pending) + 1
-        and item["gameplay"] == item["recorders"] - 1
+        and item["recorders"] == len(kept) + len(pending) + (not stopped)
+        and item["gameplay"] == len(kept) + len(pending)
         and spent_block(item)
     )
 

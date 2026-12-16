@@ -830,11 +830,12 @@ def test_first_take_deck_rejection_spends_the_whole_ordinary_block(stopped_deck,
         inspect()
 
 
-def test_deck_rejection_after_kept_takes_lists_them_and_spends_the_block(stopped_deck, tmp_path, monkeypatch):
+def kept_cycle(stopped_deck, tmp_path, monkeypatch, *, preflight=False):
+    """A first cycle that kept one take, left one awaiting admission, then stopped on the third."""
+    import json
     import shutil
     import v4_failed
-    from v4_failed import check_receipt
-    from v4_predispatch import STOPPED
+    from v4_predispatch import REFUSAL, STOPPED
 
     cycle, book, inspect = stopped_deck("ordinary")
     spec = cycle.spec
@@ -854,9 +855,20 @@ def test_deck_rejection_after_kept_takes_lists_them_and_spends_the_block(stopped
     (cap / kept / "admitted-bundle").mkdir()
     write(cap / waiting / "clock-evidence.json", {"status": "passed", "max_time_us": 5000})
     write(cap / waiting / "labels.json", {})
+    recordings = {kept: "admitted", waiting: "awaiting ordered independent admission"}
+    if preflight:
+        # The third take stopped selecting its park: screenshots and logs, no recorder.
+        shutil.rmtree(cap / refused)
+        (cap / refused / "scene-selection").mkdir(parents=True)
+        (cap / refused / "scene-selection/00001-park-card.png").write_bytes(b"png")
+        (cap / refused / "connection-1").mkdir()
+        (cap / refused / "clock-menu-preflight.bin").write_bytes(b"clock")
+        write(cap / refused / "clock-menu-preflight.json", {})
+        (cap / refused / "events.jsonl").write_text(
+            json.dumps({"event": "stopped", "host_s": 1.0, "error": "True Skate lost foreground"}) + "\n")
+        recordings[refused] = REFUSAL
     ledger = dict(v4_failed.read(cap / "campaign.json"), capture_failures={},
-                  recordings={kept: "admitted", waiting: "awaiting ordered independent admission"},
-                  pending_exports=[{"id": waiting}])
+                  recordings=recordings, pending_exports=[{"id": waiting}])
     replace(cap / "campaign.json", ledger)
     stopped = dict(status="stopped", reason="physical attempt cap", attempts=1, returncode=0)
     for n in (1, 2):
@@ -866,6 +878,15 @@ def test_deck_rejection_after_kept_takes_lists_them_and_spends_the_block(stopped
     write(txn / "tunnel-batch-003/result.json", dict(status="blocked", reason=STOPPED + refused,
                                                      returncode=1, attempts=0))
     monkeypatch.setattr(v4_failed, "timing", lambda *a, **k: {"attempts": [{}]})
+    return spec, book, inspect, cap, ids
+
+
+def test_deck_rejection_after_kept_takes_lists_them_and_spends_the_block(stopped_deck, tmp_path, monkeypatch):
+    import v4_failed
+    from v4_failed import check_receipt
+
+    spec, book, inspect, cap, ids = kept_cycle(stopped_deck, tmp_path, monkeypatch)
+    kept, waiting, refused = ids
     receipt, _ = inspect()
     assert receipt["reason"] == "deck-rejected" and receipt["clips"] == 0
     assert receipt["recorders"] == 3 and receipt["gameplay"] == 2
@@ -881,5 +902,36 @@ def test_deck_rejection_after_kept_takes_lists_them_and_spends_the_block(stopped
             exclusions([dict(final, **change)], set())
     # A refused take must be the last physical attempt, and a kept take needs its admission.
     (cap / kept / "admission.json").unlink()
+    with pytest.raises(Blocked):
+        inspect()
+
+
+def test_park_selection_stop_after_kept_takes_lists_them_and_spends_the_block(stopped_deck, tmp_path, monkeypatch):
+    import v4_failed
+    from v4_failed import check_receipt
+
+    spec, book, inspect, cap, ids = kept_cycle(stopped_deck, tmp_path, monkeypatch, preflight=True)
+    kept, waiting, stopped = ids
+    receipt, proof = inspect()
+    assert receipt["reason"] == "preflight-stopped" and receipt["clips"] == 0
+    # The stopped take never started a recorder.
+    assert receipt["recorders"] == 2 and receipt["gameplay"] == 2
+    assert list(receipt["kept"]) == [kept] and receipt["pending_ids"] == [waiting]
+    assert receipt["stopped_id"] == stopped and "rejected_id" not in receipt
+    assert proof["rejection"]["error"] == "True Skate lost foreground"
+    check_receipt(receipt, spec, "8" * 64)
+    final = dict(receipt, intent="7" * 64, delivered=1)
+    assert exclusions([final], set()) == set(ids)
+    for change in (dict(recorders=3), dict(gameplay=1), dict(stopped_id=kept), dict(reason="deck-rejected"),
+                   dict(rejected_id=stopped)):
+        with pytest.raises(Blocked):
+            exclusions([dict(final, **change)], set())
+    # Any recorder trace or a second event refuses the route.
+    write(cap / stopped / "start-intent.json", {})
+    with pytest.raises(Blocked):
+        inspect()
+    (cap / stopped / "start-intent.json").unlink()
+    with (cap / stopped / "events.jsonl").open("a") as f:
+        f.write('{"event": "recording-started"}\n')
     with pytest.raises(Blocked):
         inspect()

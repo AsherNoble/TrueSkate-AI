@@ -42,7 +42,7 @@ if __name__ == "__main__" and sys.flags.isolated and sys.argv[0] == "-":
 import itertools
 
 from v4_eta import when
-from v4_predispatch import RID, STOPPED
+from v4_predispatch import REFUSAL, RID, STOPPED
 from v4_runtime import (
     digest,
     encode,
@@ -973,6 +973,8 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         "different attempt ledger",
     )
     for rid in taken:
+        if partial and ledger["recordings"].get(rid) == REFUSAL:
+            continue  # stopped selecting its park; preflight_stop allows no plan copy
         require(
             read(cap / rid / "plan.json")
             == read(root / "plans" / (rid + ".json"), book["plans"][rid]),
@@ -1078,9 +1080,10 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         "released_at": done,
         "reserved_ids": reserved,
         "clips": 0,
-        "reason": CAP if capped else "disk-closed" if closed else "timing-withheld" if settled else "deck-rejected",
+        "reason": CAP if capped else "disk-closed" if closed else "timing-withheld" if settled
+        else "preflight-stopped" if "stopped_id" in continuation else "deck-rejected",
         "manifest_sha256": book["manifest_sha256"],
-        "recorders": len(taken) if settled or capped or partial else 1,
+        "recorders": len(taken) - ("stopped_id" in continuation) if settled or capped or partial else 1,
         "gameplay": 2 if capped else len(taken) if settled else len(taken) - 1 if partial else 0,
         **continuation,
     }
@@ -1092,8 +1095,41 @@ WAITING = "awaiting ordered independent admission"
 FILLED = "quota filled"
 
 
+def preflight_stop(folder):
+    """A take that stopped selecting its park: selector screenshots and logs, never a recorder."""
+    files = {}
+    for p in sorted(folder.rglob("*")):
+        name = p.relative_to(folder).as_posix()
+        require(not p.is_symlink(), "linked preflight evidence")
+        if p.is_dir():
+            require(name == "scene-selection" or re.fullmatch(r"connection-[0-9]+", name),
+                    "unexpected preflight evidence")
+            continue
+        require(
+            name in ("clock-menu-preflight.bin", "clock-menu-preflight.json", "events.jsonl")
+            or re.fullmatch(r"scene-selection/[a-z0-9-]+\.png", name)
+            or re.fullmatch(r"connection-[0-9]+/(tunnel|wda)\.log", name),
+            "unexpected preflight evidence",
+        )
+        files[name] = sha(regular(p))
+    require(
+        {"clock-menu-preflight.bin", "clock-menu-preflight.json", "events.jsonl"} <= files.keys(),
+        "incomplete preflight evidence",
+    )
+    lines = (folder / "events.jsonl").read_bytes().splitlines()
+    require(len(lines) == 1, "activity before preflight stop")
+    event = read(folder / "events.jsonl")
+    require(
+        event["event"] == "stopped"
+        and isinstance(event.get("error"), str) and event["error"],
+        "activity before preflight stop",
+    )
+    return {"error": event["error"], "files": files}
+
+
 def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
-    """Earlier takes of this cycle were admitted or await admission; the last was refused for its deck.
+    """Earlier takes of this cycle were admitted or await admission; the last was
+    refused for its deck, or stopped selecting its park before any recorder.
 
     Every booked plan stays spent and the run contributes zero clips. Admitted
     takes keep their bundles (operator, 2026-12-16) and are listed with their
@@ -1103,6 +1139,7 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
     require(tunnels, "no physical attempt")
     rid = read(tunnels[-1] / "result.json")["reason"].removeprefix(STOPPED)
     kept = [x for x in recorded if ledger["recordings"].get(x) == KEPT]
+    stopped = ledger["recordings"].get(rid) == REFUSAL
     require(
         st["stage"] == "verify-stop"
         and st["wrapper_returncode"] == 1
@@ -1112,8 +1149,9 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         and rid in recorded
         and tunnels == [txn / f"tunnel-batch-{n:03d}" for n in range(1, len(recorded) + 1)]
         and set(ledger["recordings"]) <= set(reserved)
-        and set(recorded) - {rid} == {x for x, v in ledger["recordings"].items() if v != FILLED}
-        and rid not in ledger["recordings"]
+        and set(recorded) - {rid}
+        == {x for x, v in ledger["recordings"].items() if v != FILLED and x != rid}
+        and (stopped or rid not in ledger["recordings"])
         and all(ledger["recordings"][x] == WAITING for x in pending)
         and set(kept) | set(pending) == set(recorded) - {rid}
         and not set(kept) & set(pending)
@@ -1131,7 +1169,7 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         ),
         "unknown physical stop",
     )
-    last = rejected(cap / rid)
+    last = preflight_stop(cap / rid) if stopped else rejected(cap / rid)
     require(
         all(os.path.isfile(cap / x / name) for x in kept for name in ("admission.json", "cleanup.json"))
         and all(os.path.isfile(cap / x / name) for x in pending
@@ -1168,7 +1206,7 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         "unrecorded_ids": [x for x in reserved if x not in recorded],
         "kept": kept_clips,
         "pending_ids": pending,
-        "rejected_id": rid,
+        ("stopped_id" if stopped else "rejected_id"): rid,
         "mode": c.spec["reclamation"],
     }
 
