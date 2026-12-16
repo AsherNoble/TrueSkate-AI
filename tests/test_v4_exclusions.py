@@ -1047,3 +1047,62 @@ def test_park_selection_stop_after_a_timing_withheld_take(stopped_deck, tmp_path
     replace(cap / timed / "cleanup.json", {"remaining_uuids": ["U"]})
     with pytest.raises(Blocked):
         inspect()
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_monitor_stop_between_finished_takes_spends_the_block(stopped_deck, tmp_path, monkeypatch, later):
+    """Run c0c2e6ca: the runner stopped on a heartbeat fault after two finished
+    takes; the collector restored the phone, then lost its supervisor."""
+    import shutil
+    from types import SimpleNamespace
+    import v4_failed
+    from v4_failed import LOST, MONITOR, check_receipt
+
+    spec, book, inspect, cap, ids = kept_cycle(stopped_deck, tmp_path, monkeypatch)
+    kept, waiting, unrecorded = ids
+    root, folder, phase = tmp_path / "ordinary/collector", tmp_path / "ordinary", tmp_path / "ordinary/phase"
+    desk, txn = root / "controller", root / "batch-01/restore-transaction"
+    shutil.rmtree(cap / unrecorded)
+    shutil.rmtree(txn / "tunnel-batch-003")
+    status = {"status": "blocked", "stage": "collect", "wrapper_returncode": 1, "restoration": "restored"}
+    replace(desk / "status.json", status)
+    replace(desk / "result.json", dict(v4_failed.read(desk / "result.json"), status=status,
+                                       safe_to_release=False, error=LOST))
+    state = dict(v4_failed.read(folder / "state.json"), incident="monitor")
+    c = next(x.cell_contents for x in inspect.__closure__ if isinstance(x.cell_contents, SimpleNamespace))
+    if later:
+        spec["cycles"] = [spec["cycles"][0], dict(spec["cycles"][0], tranche="round4m-20261216")]
+        spec["preview"] = dict(spec["preview"], recordings=[
+            dict(r, id="recursive-3m155-1") for r in spec["preview"]["recordings"]])
+        state.update(completed=1, tranche="round4m-20261216")
+        c.index, c.slug = 1, "round4m-20261216"
+        replace(phase / "start.json", {"key": "8" * 64, "utc": "2026-12-14T05:40:00Z"})
+    replace(folder / "state.json", state)
+    stop = lambda: v4_failed.monitor_stop(c, root, folder, "8" * 64)  # noqa: E731
+    receipt, proof = stop()
+    assert receipt["reason"] == MONITOR and receipt["clips"] == 0
+    assert receipt["recorders"] == receipt["gameplay"] == 2
+    assert list(receipt["kept"]) == [kept] and receipt["pending_ids"] == [waiting]
+    assert receipt["unrecorded_ids"] == [unrecorded] and receipt["spent_plans"] == book["plans"]
+    assert receipt["started"] == ("2026-12-14T05:40:00Z" if later else "2026-12-14T05:25:00Z")
+    assert proof["rejection"] == {"error": "monitor"}
+    check_receipt(receipt, spec, "8" * 64)
+    final = dict(receipt, intent="7" * 64, delivered=1)
+    assert exclusions([final], set()) == set(ids)
+    for change in (dict(recorders=1), dict(gameplay=3), dict(unrecorded_ids=[]),
+                   dict(stopped_id=kept), dict(reason="deck-rejected"), dict(spent_plans={})):
+        with pytest.raises(Blocked):
+            exclusions([dict(final, **change)], set())
+    # Any other runner incident, an unfinished batch or an unverified restore refuses it.
+    for path, value in (
+        (folder / "state.json", dict(state, incident="capture")),
+        (desk / "result.json", dict(v4_failed.read(desk / "result.json"), error="Blocked('other')")),
+        (txn / "tunnel-batch-002/result.json", dict(status="blocked", reason="x", attempts=0, returncode=1)),
+        (txn / "persistent-label-worker/worker-status.json", {"status": "running"}),
+    ):
+        before = v4_failed.read(path)
+        replace(path, value)
+        with pytest.raises(Blocked):
+            stop()
+        replace(path, before)
+    stop()

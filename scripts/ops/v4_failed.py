@@ -1156,6 +1156,50 @@ def guard_timeout(take):
             "error": "guard-read-timeout"}
 
 
+def verify_takes(cap, kept, pending, timed):
+    """Admitted takes keep their bundles; the others were cleaned up, never admitted."""
+    require(
+        all(os.path.isfile(cap / x / name) for x in kept for name in ("admission.json", "cleanup.json"))
+        and all(os.path.isfile(cap / x / name) for x in pending
+                for name in ("clock-evidence.json", "cleanup.json")),
+        "unverified kept take",
+    )
+    kept_clips = {}
+    for x in kept:
+        admission = read(cap / x / "admission.json")
+        require(
+            admission.get("id") == x and admission["episodes"]
+            and (cap / x / "admitted-bundle").is_dir()
+            and read(cap / x / "cleanup.json")["remaining_uuids"] == [],
+            "unverified kept take",
+        )
+        kept_clips[x] = {"clips": len(admission["episodes"]),
+                         "admission_sha256": sha(regular(cap / x / "admission.json"))}
+    # A take awaiting admission either passed display timing (it has labels)
+    # or was withheld by it (none); the stop came before the worker recorded which.
+    pending_clock = {}
+    for x in pending:
+        clock = read(cap / x / "clock-evidence.json")
+        require(
+            clock["status"] in ("passed", "withheld")
+            and clock["max_time_us"] == 5000
+            and not os.path.lexists(cap / x / "admission.json")
+            and read(cap / x / "cleanup.json")["remaining_uuids"] == []
+            and (cap / x / "labels.json").is_file() == (clock["status"] == "passed"),
+            "unverified take awaiting admission",
+        )
+        pending_clock[x] = clock["status"]
+    for x in timed:
+        clock = read(cap / x / "clock-evidence.json")
+        require(
+            clock["status"] == "withheld" and clock["max_time_us"] == 5000
+            and not any(os.path.lexists(cap / x / n) for n in ("admission.json", "labels.json", "admitted-bundle"))
+            and read(cap / x / "cleanup.json")["remaining_uuids"] == [],
+            "unverified timing-withheld take",
+        )
+    return kept_clips, pending_clock
+
+
 def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
     """Earlier takes of this cycle were admitted or await admission; the last was
     refused for its deck, or stopped selecting its park before any recorder.
@@ -1211,45 +1255,7 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
     )
     last = (guard_timeout(cap / rid) if guard else preflight_stop(cap / rid) if stopped
             else rejected(cap / rid))
-    require(
-        all(os.path.isfile(cap / x / name) for x in kept for name in ("admission.json", "cleanup.json"))
-        and all(os.path.isfile(cap / x / name) for x in pending
-                for name in ("clock-evidence.json", "cleanup.json")),
-        "unverified kept take",
-    )
-    kept_clips = {}
-    for x in kept:
-        admission = read(cap / x / "admission.json")
-        require(
-            admission.get("id") == x and admission["episodes"]
-            and (cap / x / "admitted-bundle").is_dir()
-            and read(cap / x / "cleanup.json")["remaining_uuids"] == [],
-            "unverified kept take",
-        )
-        kept_clips[x] = {"clips": len(admission["episodes"]),
-                         "admission_sha256": sha(regular(cap / x / "admission.json"))}
-    # A take awaiting admission either passed display timing (it has labels)
-    # or was withheld by it (none); the stop came before the worker recorded which.
-    pending_clock = {}
-    for x in pending:
-        clock = read(cap / x / "clock-evidence.json")
-        require(
-            clock["status"] in ("passed", "withheld")
-            and clock["max_time_us"] == 5000
-            and not os.path.lexists(cap / x / "admission.json")
-            and read(cap / x / "cleanup.json")["remaining_uuids"] == []
-            and (cap / x / "labels.json").is_file() == (clock["status"] == "passed"),
-            "unverified take awaiting admission",
-        )
-        pending_clock[x] = clock["status"]
-    for x in timed:
-        clock = read(cap / x / "clock-evidence.json")
-        require(
-            clock["status"] == "withheld" and clock["max_time_us"] == 5000
-            and not any(os.path.lexists(cap / x / n) for n in ("admission.json", "labels.json", "admitted-bundle"))
-            and read(cap / x / "cleanup.json")["remaining_uuids"] == [],
-            "unverified timing-withheld take",
-        )
+    kept_clips, pending_clock = verify_takes(cap, kept, pending, timed)
     require(
         all(book["plans"][x] == c.spec["indexes"][x + ".json"] for x in reserved),
         "rejected plans are outside the packet",
@@ -1264,6 +1270,133 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         ("guard_id" if guard else "stopped_id" if stopped else "rejected_id"): rid,
         "mode": c.spec["reclamation"],
     }
+
+
+MONITOR = "monitor-stopped"
+
+
+def monitor_stop(c, root, folder, key, published_pin=None):
+    """A cycle whose runner stopped on a heartbeat fault between finished takes.
+
+    Every take ended normally; the collector restored the phone and its lease
+    was released by --release-lost-supervisor. Every booked plan stays spent.
+    Admitted takes keep their bundles; the rest are withheld, never admitted.
+    """
+    from supervise_recursive_bulk import restore_verified
+    from v4_device.withheld import disarmed
+
+    require(not c.spec.get("rolling_pair") and published_pin is None, "not an ordinary cycle")
+    desk, batch, cap = root / "controller", root / "batch-01", root / "captures"
+    txn = batch / "restore-transaction"
+    start = read(folder / "started.json")
+    state = read(folder / "state.json")
+    launch = read(c.directory / "dispatch.json")
+    book = read(desk / "booking.json", launch["booking"])
+    local = read(desk / "result.json")
+    st = read(desk / "status.json")
+    manifest = read(root / "manifest.json", book["manifest_sha256"])
+    reserved = [row["id"] for row in manifest["recordings"]]
+    require(
+        start["key"] == key == read(c.directory / "start.json")["key"]
+        and start["run"] == c.spec["run"] == state["run"]
+        and state["completed"] == c.index
+        and state["status"] == "blocked"
+        and state["incident"] == "monitor"
+        and state["tranche"] == c.slug
+        and read(root / "v4-owner.json") == c.identity
+        and book["release_commit"] == local["collector_release_commit"] == c.spec["commit"]
+        and book["owner"] == c.owner
+        and book["token"] == launch["token"] == local["token"]
+        == read(desk / "rig-lease.json")["v4_token"]
+        and local["safe_to_release"] is False
+        and local["error"] == LOST
+        and local["handoff"] is None
+        and not local.get("pack_error")
+        and st == local["status"]
+        and st["status"] == "blocked"
+        and st["stage"] == "collect"
+        and type(st["wrapper_returncode"]) is int
+        and not st.get("operator_hold")
+        and regular(cap / "PAUSE").stat().st_size == 0
+        and st["restoration"]
+        == restore_verified(batch / "restore.json", batch / "restore-clock.json")
+        and read(txn / "persistent-label-worker/worker-status.json")["status"] == "stopped",
+        "unsafe or uncertain monitor stop",
+    )
+    disarmed(batch / "restore-clock.json")
+    done = released(c.rig, desk, c.owner, book["token"])
+    ledger = read(cap / "campaign.json")
+    recorded = [rid for rid in reserved if (cap / rid).is_dir()]
+    statuses = {x: ledger["recordings"].get(x) for x in recorded}
+    kept = [x for x in recorded if statuses[x] == KEPT]
+    pending = [row["id"] for row in ledger["pending_exports"]]
+    timed = [x for x in recorded if statuses[x] == TIMING]
+    tunnels = sorted(txn.glob("tunnel-batch-*"))
+    require(
+        when(start["started"]) <= when(launch["utc"]) <= when(done) <= when(state["utc"])
+        and len(reserved) == len(set(reserved))
+        and 3 <= len(reserved) <= SETUP_IDS
+        and all(RID.fullmatch(rid) for rid in reserved)
+        and set(reserved) == set(book["plans"])
+        and not (set(reserved) & set(book["reserved_ids"]))
+        and recorded == reserved[: len(recorded)]
+        and ledger["manifest_sha256"] == book["manifest_sha256"]
+        and ledger["retry_clean_faults"] == 3
+        and ledger["capture_failures"] == {}
+        and not ledger.get("physical_epoch")
+        and not ledger.get("software_predispatch_failures")
+        and not book.get("withheld")
+        and {p.name for p in cap.iterdir() if RID.fullmatch(p.name)} == set(recorded)
+        and {x for x, v in ledger["recordings"].items() if v != FILLED} == set(recorded)
+        and all(statuses[x] == WAITING for x in pending)
+        and sorted([*kept, *pending, *timed]) == sorted(recorded)
+        and tunnels == [txn / f"tunnel-batch-{n:03d}" for n in range(1, len(recorded) + 1)]
+        and all(
+            read(t / "result.json")["status"] == "stopped"
+            and read(t / "result.json")["returncode"] == 0
+            and read(t / "result.json")["attempts"] == 1
+            for t in tunnels
+        ),
+        "different monitor-stopped cycle",
+    )
+    for rid in recorded:
+        require(
+            read(cap / rid / "plan.json")
+            == read(root / "plans" / (rid + ".json"), book["plans"][rid]),
+            "changed capture plan",
+        )
+    require(
+        all(book["plans"][x] == c.spec["indexes"][x + ".json"] for x in reserved),
+        "plans are outside the packet",
+    )
+    kept_clips, pending_clock = verify_takes(cap, kept, pending, timed)
+    started = read(c.directory / "start.json")["utc"] if c.index else start["started"]
+    times = timing(folder, root, started, state["utc"], cycle=c)
+    require(len(times["attempts"]) == 1, "missing attempt timing")
+    receipt = {
+        "schema": "v4-failed-1",
+        "run": start["run"],
+        "key": key,
+        "tranche": c.slug,
+        "started": started,
+        "deadline": start["deadline"],
+        "blocked": state["utc"],
+        "released_at": done,
+        "reserved_ids": reserved,
+        "clips": 0,
+        "reason": MONITOR,
+        "manifest_sha256": book["manifest_sha256"],
+        "recorders": len(recorded),
+        "gameplay": len(recorded),
+        "spent_plans": dict(book["plans"]),
+        "unrecorded_ids": reserved[len(recorded):],
+        "kept": kept_clips,
+        "pending_ids": pending,
+        "pending_clock": pending_clock,
+        **({"timing_withheld_ids": timed} if timed else {}),
+        "mode": c.spec["reclamation"],
+    }
+    return receipt, dict(**times, rejection={"error": "monitor"})
 
 
 SETUP = "setup-stopped"
@@ -1780,8 +1913,9 @@ def preserve(rig, package, key, watch, backed, apply, *, published_pin=None):
             and read(folder / "STOP") == backed,
             "unverified collector move",
         )
-    connect = connection_stopped(source)
-    setup = connect or setup_stopped(source)
+    monitor = read(folder / "state.json").get("incident") == "monitor"
+    connect = not monitor and connection_stopped(source)
+    setup = connect or (not monitor and setup_stopped(source))
     with ExitStack() as locks:
         for name in ("campaign.lock",) if setup else (
             "campaign.lock",
@@ -1789,7 +1923,8 @@ def preserve(rig, package, key, watch, backed, apply, *, published_pin=None):
             "attachment-transition.lock",
         ):
             locks.enter_context(locked(source / "captures" / name, existing=True))
-        proof, detail = (connection_stop if connect else setup_stop if setup else inspect_stop)(
+        proof, detail = (monitor_stop if monitor else connection_stop if connect
+                         else setup_stop if setup else inspect_stop)(
             c, source, folder, key, published_pin
         )
         require(
@@ -1902,7 +2037,7 @@ def check_receipt(receipt, spec, key, *, package=None, published=None, original=
         and (receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]]
              # A later cycle books from the packet's plans; only a connection stop closes one.
              or (later and (receipt.get("setup") in ("connection", "before-take")
-                            or receipt["reason"] == GUARD)
+                            or receipt["reason"] in (GUARD, MONITOR))
                  and set(receipt["reserved_ids"]) == set(receipt.get("spent_plans", {}))))
         and receipt.get("validation_after") == spec.get("validation_after")
         and all(
