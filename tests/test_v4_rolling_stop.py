@@ -653,3 +653,40 @@ def test_no_whole_take_after_the_link_wait_ends_the_batch_cleanly():
     calls = {n.func.id for b in block.body for n in ast.walk(b)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert "take_timing" in calls and "batch_timing" not in calls
+
+
+def test_take_timing_counts_tunnel_time_already_spent():
+    """A slow link polled on one tunnel for minutes uses that tunnel's lifetime;
+    the take must still end inside it."""
+    from round_batch_timing import DRAIN_S, SAFETY_S, batch_timing
+    from v4_device import transaction
+
+    far = 1e9
+    fresh = transaction.take_timing(3, 1800, far, 0.0, now=lambda: 0.0, clock=lambda: 0.0)
+    assert fresh == batch_timing(3, 1800)
+    late = transaction.take_timing(3, 1800, far, 0.0, now=lambda: 0.0, clock=lambda: 540.0)
+    assert late == batch_timing(3, 1800, remaining_seconds=1800 - DRAIN_S - SAFETY_S - 540)
+    assert late["minutes"] == fresh["minutes"] - 9
+    assert transaction.take_timing(3, 1800, far, 0.0, now=lambda: 0.0, clock=lambda: 1500.0) is None
+    # The cycle deadline still applies when it is the nearer limit.
+    assert transaction.take_timing(3, 1800, 1000.0, 0.0, now=lambda: 0.0, clock=lambda: 540.0) == batch_timing(
+        3, 1800, remaining_seconds=1000 - 180)
+
+
+def test_a_batch_ended_after_its_link_check_leaves_the_tunnel_batch_series(tmp_path):
+    """Closures and settlement read result.json in the last tunnel-batch folder.
+    A batch that ran no capture moves to link-deadline-NNN once its tunnel closed,
+    so the cycle reads as one that met its deadline before a batch."""
+    path = Path(__file__).resolve().parents[1] / "scripts/ops/v4_device/transaction.py"
+    source = path.read_text()
+    branch = source[source.index("if timing is None:"):source.index("run = list(cmd)")]
+    assert "late_deadline = batchdir" in branch and branch.rstrip().endswith("break")
+    after = source[source.index('if worker["status"] == "complete":'):source.index("    finally:\n        try:")]
+    assert 'late_deadline.rename(txn / late_deadline.name.replace("tunnel-batch", "link-deadline"))' in after
+    # The readers' view: the series ends at the last batch with a capture result.
+    txn = tmp_path / "restore-transaction"
+    (txn / "tunnel-batch-001").mkdir(parents=True)
+    (txn / "tunnel-batch-001/result.json").write_text("{}")
+    (txn / "link-deadline-002/connection").mkdir(parents=True)
+    batches = sorted(txn.glob("tunnel-batch-*"))
+    assert batches == [txn / "tunnel-batch-001"] and (batches[-1] / "result.json").is_file()

@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 from finalize_saved_batch import finish_saved
 from fixed_scene_selector import qualified_profile
-from round_batch_timing import batch_timing
+from round_batch_timing import DRAIN_S, SAFETY_S, batch_timing
 from v4_capture_space import batch_room
 from v4_runtime import append, require, utc, write
 from xr2_timed_paths.run_comparison import connection
@@ -45,14 +45,19 @@ def capture_env(book=None):
     return env
 
 
-def take_timing(recording_minutes, tunnel_seconds, finish_at, *, now=time.time):
+def take_timing(recording_minutes, tunnel_seconds, finish_at, opened_at=None, *,
+                now=time.time, clock=time.monotonic):
     """Timing for one take started now, or None when no whole take fits before
     the deadline any more. A wait for the link, or a reopened tunnel, can use
-    the time fits_after left for a take."""
+    the time fits_after left for a take. The tunnel's lifetime runs from its
+    opening (opened_at, on clock), so time already spent in it, such as a slow
+    link polled on the same tunnel, also comes off the batch."""
     batch_timing(recording_minutes, tunnel_seconds)  # an unsupported configuration still raises
+    remaining = finish_at - now() - 180
+    if opened_at is not None:
+        remaining = min(remaining, tunnel_seconds - DRAIN_S - SAFETY_S - (clock() - opened_at))
     try:
-        return batch_timing(recording_minutes, tunnel_seconds,
-                            remaining_seconds=finish_at - now() - 180)
+        return batch_timing(recording_minutes, tunnel_seconds, remaining_seconds=remaining)
     except ValueError:
         return None
 
@@ -326,6 +331,7 @@ def main():
                 raise RuntimeError("persistent label worker failed to start")
             time.sleep(0.1)
         budget = min(180, len(book["plans"])) - len(ledger0["capture_failures"])
+        late_deadline = None
         for batch in range(1, budget + 1):
             remaining = finish_at - time.time()
             if remaining < 180 or (args.capture_root / "PAUSE").exists():
@@ -359,9 +365,12 @@ def main():
                     return False
                 return True
 
+            opened = []
+
             def open_tunnel(opening, batchdir=batchdir):
                 conn = batchdir / ("connection" if opening == 1 else f"connection-{opening}")
                 conn.mkdir()
+                opened.append(time.monotonic())  # before the tunnel starts: its lifetime runs from here
                 return connection(connection_args, conn)
 
             with linked(
@@ -371,12 +380,13 @@ def main():
                 fits_after,
             ) as endpoint:
                 # A wait for the link counts against this cycle's own deadline.
-                timing = take_timing(args.recording_minutes, args.tunnel_seconds, finish_at)
+                timing = take_timing(args.recording_minutes, args.tunnel_seconds, finish_at, opened[-1])
                 if timing is None:
                     # Close as at the deadline before a batch: no capture command, no take.
                     (batchdir / "deadline.json").write_text(json.dumps(
                         {"reason": "no whole take fits after the link check", "utc": utc()}))
                     print("Deadline: no whole take fits after the link check", flush=True)
+                    late_deadline = batchdir
                     break
                 run = list(cmd)
                 (batchdir / "timing.json").write_text(json.dumps(timing))
@@ -468,6 +478,11 @@ def main():
             measure("finalized", batch=batch)
             if worker["status"] == "complete":
                 break
+        if late_deadline is not None:
+            # Every tunnel-batch holds a capture result. This one ran no capture, so
+            # it leaves that series (after its tunnel closed) and the cycle reads as
+            # one that met its deadline before a batch; its link evidence stays.
+            late_deadline.rename(txn / late_deadline.name.replace("tunnel-batch", "link-deadline"))
     finally:
         try:
             if "label_control" in locals():
