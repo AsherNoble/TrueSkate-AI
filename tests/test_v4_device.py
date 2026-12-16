@@ -463,3 +463,72 @@ def test_park_list_exit_needs_the_closed_reviewed_reference(park_list, change):
         ref.unlink()
     with pytest.raises((ValueError, FileNotFoundError)):
         run("list", "list", "gameplay")
+
+
+@pytest.fixture
+def hidden_bar(tmp_path):
+    """Idle navigation matches a black reference; ME navigation is white."""
+    import numpy as np
+    from PIL import Image
+
+    from collect_timed_pico_capture import file_hash
+
+    black = np.zeros((1792, 828, 3), dtype=np.uint8)
+    refs = [navigation.regions(black.astype(np.float32)[::2, ::2]),
+            navigation.regions(np.full((896, 414, 3), 255, dtype=np.float32))]
+    root = tmp_path / "M1-RECURSIVE-X"
+    out = root / "heals/before-batch"
+    (out / "selector").mkdir(parents=True)
+    screens = {"bar": black, "hidden": _screen(8, red=False), "menu": _screen(9)}
+
+    class Phone:
+        def __init__(self, frames):
+            self.frames, self.taps, self.n = list(frames), [], 0
+
+        def sleep(self, _):
+            pass
+
+        def check_idle(self):
+            pass
+
+        def execute(self, moves):
+            self.taps.append(moves)
+
+        def shot(self, name):
+            self.n += 1
+            path = out / "selector" / f"{self.n:05d}-{name}.png"
+            Image.fromarray(screens[self.frames.pop(0)]).save(path)
+            return {"path": f"selector/{path.name}", "sha256": file_hash(path)}
+
+    def run(*frames, where=out):
+        phone = Phone(frames)
+        shot = phone.shot("heal-before")
+        record = {"steps": []}
+        return phone, shot, navigation.hidden_navigation_exit(phone, root, where, record, shot, refs), record
+
+    return run
+
+
+def test_hidden_bar_gets_one_reset_tap(hidden_bar):
+    phone, shot, after, record = hidden_bar("hidden", "hidden", "bar")
+    assert phone.taps == [[["tap", 207, 50]]] and not phone.frames
+    assert after["path"].endswith("after-hidden-navigation-reset.png") and after != shot
+    assert record["steps"] == [{"hidden_navigation": shot, "reset": [207, 50]}, {"after": after}]
+
+
+@pytest.mark.parametrize("screen", ["bar", "menu"])
+def test_visible_bar_or_menu_passes_untouched(hidden_bar, screen):
+    phone, shot, after, record = hidden_bar(screen)
+    assert after == shot and not phone.taps and not record["steps"]
+
+
+def test_still_hidden_after_reset_is_left_to_the_tab_check(hidden_bar):
+    # Four looks, one tap, never a second reset; require_tabs then refuses it.
+    phone, shot, after, record = hidden_bar(*["hidden"] * 5)
+    assert phone.taps == [[["tap", 207, 50]]] and phone.n == 5 and not phone.frames
+    assert record["steps"][-1] == {"after": after}
+
+
+def test_hidden_bar_exit_only_runs_in_the_heal(hidden_bar, tmp_path):
+    with pytest.raises(ValueError, match="wrong entry"):
+        hidden_bar("hidden", where=tmp_path / "elsewhere")

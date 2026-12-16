@@ -50,6 +50,18 @@ def visible(sample, idle, me):
     raise ValueError("fixed park button is hidden or the screen changed")
 
 
+def references(profile):
+    """The approved idle and ME navigation views, checked against their hashes."""
+    base = profile.parents[2] / "qualification"
+    refs = []
+    for path, sha in REFS:
+        p = base / path
+        if not p.resolve().is_relative_to(base.resolve()) or file_hash(p) != sha:
+            raise ValueError("unreviewed navigation reference")
+        refs.append(view(p))
+    return refs
+
+
 def require_tabs(selector, profile, out, record, shot):
     current = out / shot["path"]
     if (
@@ -58,14 +70,7 @@ def require_tabs(selector, profile, out, record, shot):
         or current.resolve().parent != out.resolve() / "selector"
     ):
         raise ValueError("unreviewed button or changed screenshot")
-    base = profile.parents[2] / "qualification"
-    refs = []
-    for path, sha in REFS:
-        p = base / path
-        if not p.resolve().is_relative_to(base.resolve()) or file_hash(p) != sha:
-            raise ValueError("unreviewed navigation reference")
-        refs.append(view(p))
-    proof = visible(view(current), *refs)
+    proof = visible(view(current), *references(profile))
     selector.check_idle()
     record["steps"].append(
         {"park_tab": proof, "reference_sha256": [h for _, h in REFS]}
@@ -381,3 +386,53 @@ def return_after_anchors(folder, phone, base, http):
     idle()
     require(current() == GAME, "game lost foreground during recheck")
     write(evidence / "verified.json", {"scene": scene, "sha256": sha(shot)})
+
+
+# GESTURES.md: reset_position() taps (0.5 w, 0.0558 h); on XR2's 414x896 view.
+RESET_TAP = [207, 50]
+
+
+def shown(a, refs):
+    try:
+        visible(regions(a), *refs)
+    except ValueError:
+        return False
+    return True
+
+
+def hidden_navigation_exit(s, root, out, record, shot, refs):
+    """Reset a board left mid-trick, once, when gameplay hides the navigation bar.
+
+    Run e024ec9b, cycle O (2026-12-16): cycle N's last take left the board
+    balanced on its edge with its trick text showing, so the game never brought
+    the bar back and the heal stopped. One tap on the game's own reset button
+    returned the board to its waypoint and the bar with it. Menus and a visible
+    bar pass through untouched; the mandatory tab check still judges the result.
+    """
+    if out != root / "heals/before-batch":
+        raise ValueError("wrong entry")
+
+    def checked(photo):
+        path = out / photo["path"]
+        if (
+            path.resolve().parent != out.resolve() / "selector"
+            or path.is_symlink()
+            or file_hash(path) != photo["sha256"]
+        ):
+            raise ValueError("changed entry screen")
+        return native(path)
+
+    a = checked(shot)
+    if red_title(a) or shown(a, refs):
+        return shot
+    s.check_idle()
+    s.execute([["tap", *RESET_TAP]])
+    record["steps"].append({"hidden_navigation": shot, "reset": RESET_TAP})
+    after = shot
+    for k in range(4):
+        s.sleep(1 if k else 2)
+        after = s.shot("after-hidden-navigation-reset")
+        if shown(checked(after), refs):
+            break
+    record["steps"].append({"after": after})
+    return after
