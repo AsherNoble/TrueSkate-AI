@@ -17,6 +17,8 @@ from xr2_timed_paths.schedule import RUNS, build
 
 WDA_LAUNCH_ATTEMPTS = 3
 WDA_RELAUNCH_BACKOFF_S = 5
+TUNNEL_OPEN_ATTEMPTS = 3
+TUNNEL_RETRY_BACKOFF_S = 5
 OVERLAY = "AutomationModeUI"
 
 
@@ -55,16 +57,21 @@ def finish(process):
             process.wait(5)
 
 
-@contextmanager
-def connection(args, out, *, require_wda=True):
-    with ExitStack() as stack:
-        if args.rsd:
-            address, port = args.rsd
-        else:
-            tunnel = subprocess.Popen(["sudo", "-n", WRAPPER, args.phone_ip], stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, text=True)
-            stack.callback(finish, tunnel)
-            stack.callback(tunnel.stdin.close)
+def open_tunnel(stack, args, out):
+    """Open the batch's own Wi-Fi tunnel, retrying a failure before it is ready.
+
+    Until the tunnel reports ready nothing reaches the phone, so a transient
+    timeout over Wi-Fi is retried a bounded number of times (one stopped
+    V4-147-20261214's cycle L). Each failed attempt is ended and logged in
+    tunnel.log. The last failure is raised unchanged. Identity checks on a
+    ready tunnel are never retried.
+    """
+    for attempt in range(1, TUNNEL_OPEN_ATTEMPTS + 1):
+        if attempt > 1:
+            time.sleep(TUNNEL_RETRY_BACKOFF_S)
+        tunnel = subprocess.Popen(["sudo", "-n", WRAPPER, args.phone_ip], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True)
+        try:
             for line in tunnel.stdout:
                 if not line.startswith("{"):
                     continue
@@ -75,6 +82,26 @@ def connection(args, out, *, require_wda=True):
                     break
             else:
                 raise RuntimeError("XR2 tunnel closed before ready")
+        except RuntimeError as error:
+            tunnel.stdin.close()
+            finish(tunnel)
+            with (out / "tunnel.log").open("a") as log:
+                log.write(f"--- tunnel open attempt {attempt} of {TUNNEL_OPEN_ATTEMPTS} failed: {error}\n")
+            if attempt == TUNNEL_OPEN_ATTEMPTS:
+                raise
+            continue
+        stack.callback(finish, tunnel)
+        stack.callback(tunnel.stdin.close)
+        return tunnel, ready
+
+
+@contextmanager
+def connection(args, out, *, require_wda=True):
+    with ExitStack() as stack:
+        if args.rsd:
+            address, port = args.rsd
+        else:
+            tunnel, ready = open_tunnel(stack, args, out)
             if ready["host"] != args.phone_ip:
                 raise RuntimeError("Wi-Fi tunnel resolved a different address")
             address, port = ready["address"], str(ready["rsd_port"])
