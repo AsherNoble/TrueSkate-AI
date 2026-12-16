@@ -90,6 +90,50 @@ def test_strict_transport_retry_only(message, ok):
     assert transient_upload(message) is ok
 
 
+def rclone_failed(stderr):
+    """drive_archive's own message: the last STDERR_TAIL characters of rclone's stderr."""
+    from v4_storage import STDERR_TAIL
+
+    return f"rclone lsjson failed (exit 1): {stderr[-STDERR_TAIL:]}"
+
+
+STDERR = DNS.removeprefix("rclone lsjson failed (exit 1): ")
+LONG = STDERR.replace("recursive-3m155-70384", "recursive-3m155-70384/" + "x" * 240).replace(
+    "root?alt=json", "root?alt=json&fields=id&prettyPrint=false&supportsAllDrives=true")
+RETRY = ("2026/12/16 10:03:01 ERROR : : error reading source root directory: Get "
+         '"https://www.googleapis.com/drive/v3/files": dial tcp: lookup www.googleapis.com: no such host\n')
+
+
+@pytest.mark.parametrize(
+    "stderr,ok",
+    [
+        (RETRY + STDERR, True),  # earlier retry lines, all failing to dial
+        (LONG, True),  # one fatal line longer than the kept tail
+        (RETRY * 3 + LONG, True),  # the cut first line is an earlier retry line
+        (RETRY + STDERR.replace("no such host", "i/o timeout"), True),
+        (RETRY.replace("no such host", "permission denied") + STDERR, False),
+        (STDERR + RETRY, False),  # the last line is not the fatal one
+        ("2026/12/16 10:03:01 ERROR : quota exceeded\n" + STDERR, False),
+        (("y" * 600) + ": dial tcp: lookup www.googleapis.com: no such host\n", False),
+        (LONG.replace("couldn't find root directory ID", "something else"), False),
+    ],
+)
+def test_unreached_drive_survives_the_cut_stderr_tail(stderr, ok):
+    """drive_archive keeps the last 500 characters of rclone's stderr, which can
+    cut the fatal line's start or hold earlier retry lines."""
+    assert len(LONG) > 500 and transient_upload(rclone_failed(STDERR)) is True
+    assert transient_upload(rclone_failed(stderr)) is ok
+
+
+def test_stderr_tail_matches_drive_archive():
+    from pathlib import Path
+
+    from v4_storage import STDERR_TAIL
+
+    source = Path(__file__).parents[1] / "src/trueskate_ai/data/drive_archive.py"
+    assert f"errors='replace')[-{STDERR_TAIL}:]" in source.read_text()
+
+
 @pytest.fixture
 def cycle(rig):
     pkg = rig.releases / "campaign"
