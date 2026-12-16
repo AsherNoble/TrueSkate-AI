@@ -1,0 +1,20 @@
+{
+ "schema": "deck-check-agent-approval-v1",
+ "note": "Agent visual approvals shipped with every V4 release and copied into each cycle's captures folder. An approval applies only to its park and board, and only while the grip error stays at or below max_grip_error.",
+ "approvals": [
+  {
+   "park": "Skatepark: Double Infinity",
+   "skateboard": 1,
+   "take": "recursive-v3-3m155-200210",
+   "approved_screenshot": "V4-147-20261214/run-05e/deck/before-dispatch-rejected-11.png",
+   "approved_screenshot_sha256": "b85c96a95608b1637180a2c309b37548b21fc2a67474179fc586d61587d5da59",
+   "reference_screenshot": "V4-147-20261214/run-05e/deck/skateboard-reference.png",
+   "reference_sha256": "acb36a10be530edf31df1496e95ce740ce0731ca59d0f1acef3cb4c65b33eda6",
+   "reason": "same drip grip graphic, respawned turned 180 degrees, worn grey patches at both ends; reversed grip error 13.9",
+   "approved_by": "agent visual review under operator instruction 2026-12-08",
+   "operator_instruction": "just skip the check for this one and treat it as if it has passed. this can be a sort've agentic fall back when the safety check fails.",
+   "max_grip_error": 20.0,
+   "epoch_s": 1797386700
+  }
+ ]
+}

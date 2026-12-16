@@ -130,7 +130,7 @@ def valid_stop(item):
                 item["reason"] == "deck-rejected"
                 and item["gameplay"] == 0
                 and item["recorders"] == 1
-                and (opening(item) or closed_rejection(item))
+                and (opening(item) or closed_rejection(item) or first_deck(item))
             )
             or (
                 item["reason"] == "timing-withheld"
@@ -142,15 +142,35 @@ def valid_stop(item):
     )
 
 
+def first_deck(item):
+    """A first cycle whose first take was refused for its deck before motion."""
+    ids = item["reserved_ids"]
+    return (
+        item["reason"] == "deck-rejected"
+        and item["gameplay"] == 0
+        and item["recorders"] == 1
+        and item.get("unrecorded_ids") == ids[1:]
+        and spent_block(item)
+    )
+
+
 def setup_stop(item):
     """A first cycle that stopped selecting its park. Every booked plan stays spent."""
+    ids = item["reserved_ids"]
+    return (
+        item["reason"] == "setup-stopped"
+        and item["gameplay"] == item["recorders"] == 0
+        and item.get("unrecorded_ids") == ids
+        and spent_block(item)
+    )
+
+
+def spent_block(item):
+    """Every booked plan of an ordinary first cycle stays spent."""
     ids = item["reserved_ids"]
     plans = item.get("spent_plans")
     return (
         item["schema"] == "v4-failed-1"
-        and item["reason"] == "setup-stopped"
-        and item["gameplay"] == item["recorders"] == 0
-        and item.get("unrecorded_ids") == ids
         and 3 <= len(ids) <= 15
         and "validation_after" not in item
         and item.get("mode") in ("retain", "reclaim")
@@ -171,7 +191,7 @@ def exclusions(failures, reserved):
             and valid_stop(item)
             and item["delivered"] >= 1
             and len(ids) == len(set(ids))
-            and (len(ids) == 3 or setup_stop(item))
+            and (len(ids) == 3 or setup_stop(item) or first_deck(item))
             and all(RID.fullmatch(rid) for rid in ids)
             and not (lost | reserved).intersection(ids)
             and when(item["started"])
@@ -188,7 +208,7 @@ def exclusions(failures, reserved):
         seen.add(run)
     by_run = {row["run"]: row for row in failures}
     for row in failures:
-        if opening(row) or row["schema"] == "v4-rolling-failed-1" or setup_stop(row):
+        if opening(row) or row["schema"] == "v4-rolling-failed-1" or setup_stop(row) or first_deck(row):
             continue
         parent = by_run.get(row.get("validation_after"))
         require(

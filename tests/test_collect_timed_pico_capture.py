@@ -1013,6 +1013,19 @@ def test_reciprocal_projective_grip_flip_retains_exact_threshold_and_rejects_wro
     with pytest.raises(ValueError,match='visible deck differs'):
         capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=1,
                                skateboard_reference=ref,deck_approvals=approvals)
+    # A ceiling keeps the approval from passing a much larger difference.
+    for ceiling,passes in ((bad+1,True),(bad-1,False)):
+        approvals.write_text(json.dumps(dict(schema='deck-check-agent-approval-v1',approvals=[
+            dict(park='Skatepark: Inbound',skateboard=0,approved_screenshot_sha256='x',max_grip_error=ceiling)])))
+        if passes:
+            capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
+                                   skateboard_reference=ref,deck_approvals=approvals)
+        else:
+            with pytest.raises(ValueError,match='visible deck differs'):
+                capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
+                                       skateboard_reference=ref,deck_approvals=approvals)
+    shipped=json.loads((Path(capture.__file__).parents[2]/'config/deck-check-approvals.json').read_text())
+    assert all(0<e['max_grip_error']<=20 and len(e['approved_screenshot_sha256'])==64 for e in shipped['approvals'])
 
 
 def test_session_marker_reset_menu_requires_both_exact_fixed_glyphs(tmp_path):

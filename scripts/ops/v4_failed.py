@@ -104,7 +104,7 @@ def rejected(folder):
             (folder / p).exists()
             for p in ("player.json", "receipts.json", "admission.json")
         )
-        and len(checks) == 10
+        and len(checks) >= 10
         and all(
             e["verified"] is False
             and e["error"] == "visible deck differs from the supplied deck reference"
@@ -932,20 +932,27 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         <= when(done)
         <= when(state["utc"])
         and (pilot or manifest == c.spec["preview"])
-        and len(reserved) == len(set(reserved)) == 3
+        and len(reserved) == len(set(reserved))
+        and (len(reserved) == 3 or not (pilot or "validation_after" in c.spec))
+        and 3 <= len(reserved) <= SETUP_IDS
         and all(RID.fullmatch(rid) for rid in reserved)
         and set(reserved) == set(book["plans"])
         and not (set(reserved) & set(book["reserved_ids"])),
         "changed block or previous debits",
     )
     recorded = [rid for rid in reserved if (cap / rid).is_dir()]
+    # An ordinary first cycle whose first take was refused for its deck.
+    first = (
+        not pilot and not settled and not capped and not prior
+        and "validation_after" not in c.spec and recorded == reserved[:1]
+    )
     closed = (
         settled and pilot is True
         and 0 < len(recorded) < len(reserved)
         and recorded == reserved[: len(recorded)]
         and disk_closed(batch, local)
     )
-    taken = recorded if closed else reserved
+    taken = recorded if closed or first else reserved
     ledger = read(cap / "campaign.json")
     require(
         ledger["manifest_sha256"] == book["manifest_sha256"]
@@ -981,6 +988,31 @@ def inspect_stop(c, root, folder, key, published_pin=None):
             )
             if closed:
                 continuation["unrecorded_ids"] = reserved[len(taken) :]
+    elif first:
+        rid = reserved[0]
+        require(
+            st["stage"] == "verify-stop"
+            and st["wrapper_returncode"] == 1
+            and not st["progress"]
+            and not book.get("withheld")
+            and ledger["recordings"] == {} == ledger["capture_failures"],
+            "different first-take deck rejection",
+        )
+        result = read(txn / "tunnel-batch-001/result.json")
+        require(
+            result["status"] == "blocked"
+            and result["reason"] == STOPPED + rid
+            and result["returncode"] == 1
+            and result["attempts"] == 0,
+            "unknown physical stop",
+        )
+        last = rejected(cap / rid)
+        require(
+            all(book["plans"][x] == c.spec["indexes"][x + ".json"] for x in reserved),
+            "rejected plans are outside the packet",
+        )
+        continuation = {"spent_plans": dict(book["plans"]), "unrecorded_ids": reserved[1:],
+                        "mode": c.spec["reclamation"]}
     else:
         require(
             st["stage"] == "verify-stop"

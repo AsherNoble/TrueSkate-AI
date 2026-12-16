@@ -227,7 +227,7 @@ def menu_check_options(args):
     return {'menu_check':False} if (getattr(args,'advisory_menu_check',False) and args.park in PARKS) else {}
 
 
-def deck_approval(approvals, park, skateboard):
+def deck_approval(approvals, park, skateboard, score=None):
     """Agent-approved deck appearance for this park and board (operator instruction 2026-12-08).
 
     An agent writes an entry only after looking at a rejected screenshot and its
@@ -239,7 +239,8 @@ def deck_approval(approvals, park, skateboard):
     if source.get('schema')!='deck-check-agent-approval-v1':
         raise ValueError('unknown deck approval schema')
     return next((dict(e,approvals_sha256=file_hash(approvals)) for e in source.get('approvals',[])
-                 if e.get('park')==park and e.get('skateboard')==skateboard),None)
+                 if e.get('park')==park and e.get('skateboard')==skateboard
+                 and (score is None or 'max_grip_error' not in e or score<=e['max_grip_error'])),None)
 
 
 def validate_scene(image, park_reference, park, deck_reference, deck, *, skateboard=None, skateboard_reference=None,
@@ -274,7 +275,7 @@ def validate_scene(image, park_reference, park, deck_reference, deck, *, skatebo
             a,b = patch(image),patch(reference)
             score = float(np.abs(a-b).mean())
             orientation={}
-        approval=deck_approval(deck_approvals,park,skateboard) if score > 12 else None
+        approval=deck_approval(deck_approvals,park,skateboard,score) if score > 12 else None
         if score > 12 and approval is None:
             raise ValueError('visible deck differs from the supplied deck reference')
         if approval is not None:

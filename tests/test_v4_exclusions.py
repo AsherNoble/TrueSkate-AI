@@ -787,3 +787,44 @@ def test_effective_range_preserves_all_failure_samples_and_open_time(failed):
     args = (rows, [failed], "2026-12-14T05:00:00Z", "2026-12-14T06:00:00Z")
     assert effective(*args, total=400)["variability"] == later
     assert effective(*args, total=400, blocked=True)["variability"] is None
+
+
+def test_first_take_deck_rejection_spends_the_whole_ordinary_block(stopped_deck, tmp_path, monkeypatch):
+    import shutil
+    import v4_failed
+    from v4_failed import check_receipt
+    from v4_predispatch import STOPPED
+
+    cycle, book, inspect = stopped_deck("ordinary")
+    spec = cycle.spec
+    spec.pop("previous_setup")
+    root = tmp_path / "ordinary/collector"
+    cap, desk, txn = root / "captures", root / "controller", root / "batch-01/restore-transaction"
+    ids = [r["id"] for r in spec["preview"]["recordings"]]
+    for rid in ids[1:]:
+        shutil.rmtree(cap / rid)
+    shutil.rmtree(cap / ids[0] / "retry-recovery")
+    book = dict(book, withheld=None)
+    phase = cycle.directory
+    replace(phase / "dispatch.json", dict(booking=replace(desk / "booking.json", book), token="t",
+                                         utc="2026-12-14T05:30:00Z"))
+    ledger = dict(v4_failed.read(cap / "campaign.json"), recordings={}, capture_failures={})
+    replace(cap / "campaign.json", ledger)
+    replace(txn / "tunnel-batch-001/result.json", dict(status="blocked", reason=STOPPED + ids[0],
+                                                      returncode=1, attempts=0))
+    monkeypatch.setattr(v4_failed, "timing", lambda *a, **k: {"attempts": [{}]})
+    receipt, _ = inspect()
+    assert receipt["reason"] == "deck-rejected" and receipt["recorders"] == 1
+    assert receipt["reserved_ids"] == ids and receipt["unrecorded_ids"] == ids[1:]
+    assert receipt["spent_plans"] == book["plans"] and receipt["mode"] == spec["reclamation"]
+    check_receipt(receipt, spec, "8" * 64)
+    final = dict(receipt, intent="7" * 64, delivered=1)
+    assert exclusions([final], set()) == set(ids)
+    for change in (dict(unrecorded_ids=ids), dict(recorders=2), dict(gameplay=1),
+                   dict(spent_plans={}), dict(validation_after="d" * 32)):
+        with pytest.raises(Blocked):
+            exclusions([dict(final, **change)], set())
+    # A second recorded take is not a first-take rejection.
+    (cap / ids[1]).mkdir()
+    with pytest.raises(Blocked):
+        inspect()
