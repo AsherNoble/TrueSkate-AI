@@ -180,6 +180,8 @@ Since December 16 the XR2 service runner is the build with the light foreground 
 
 If the phone already shows the route's first park, selecting it does not reload it and its start-view check fails. Scene selection then goes straight to the target, which must still pass its own check, and records `via_unverified` in `heal.json`. A first cycle of any size that stops selecting its park before any recorder closes through `v4_failed.py` as `setup-stopped`, with every booked ID spent.
 
+Agent deck approvals (operator's standing fallback of 2026-12-08) live in `config/deck-check-approvals.json`. The release ships them and each cycle copies them into its `captures` folder after binding. An approval applies only to its park and board and only while the grip error stays at or below its `max_grip_error`, so a clearly different deck still fails. Add one only after comparing the rejected screenshot with its board reference and seeing the same deck, then commit and build a new packet. A first cycle whose first take was refused for its deck closes as `deck-rejected` with every booked ID spent.
+
 ### Temporary XR2 testing app during one pilot
 
 This needs its own approval. Stage the app as above with a fresh ticket and a deadline at least 75 minutes after the latest possible pilot end. Prepare with `--rolling-pair --identity TICKET PIN DEADLINE`, then `install`. `swap` starts one detached rig worker. It proves the original runner, installs the temporary one, releases the rig and waits. Then use the ordinary `run`. Neither the run nor any later cycle starts unless that packet's app is installed and its worker is alive.
