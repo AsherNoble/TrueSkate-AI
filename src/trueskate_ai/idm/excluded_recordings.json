@@ -1,6 +1,6 @@
 {
   "schema": "excluded-recordings-v1",
-  "note": "Stored and archived, never trained on. combine leaves them out and lists them; train refuses any bundle that holds one.",
+  "note": "Stored and archived, never trained on. combine leaves them out and lists them; train refuses any bundle that holds one. The 10 recordings with 23 or fewer three-buffer frames (under half a second) stay in training (operator, 2026-12-16).",
   "recordings": [
     {
       "id": "recursive-20011",
@@ -8,14 +8,6 @@
       "decided": "2026-12-16 operator",
       "game_frames": 2903,
       "three_buffer_frames": 1212,
-      "evidence": "V4-147-20261214/step4/state.jsonl"
-    },
-    {
-      "id": "recursive-20015",
-      "reason": "three-buffer display state",
-      "decided": "2026-12-16 operator",
-      "game_frames": 2877,
-      "three_buffer_frames": 12,
       "evidence": "V4-147-20261214/step4/state.jsonl"
     },
     {
@@ -99,14 +91,6 @@
       "evidence": "V4-147-20261214/step4/state.jsonl"
     },
     {
-      "id": "recursive-3m155-40241",
-      "reason": "three-buffer display state",
-      "decided": "2026-12-16 operator",
-      "game_frames": 9663,
-      "three_buffer_frames": 12,
-      "evidence": "V4-147-20261214/step4/state.jsonl"
-    },
-    {
       "id": "recursive-3m155-40245",
       "reason": "three-buffer display state",
       "decided": "2026-12-16 operator",
@@ -120,22 +104,6 @@
       "decided": "2026-12-16 operator",
       "game_frames": 9725,
       "three_buffer_frames": 7610,
-      "evidence": "V4-147-20261214/step4/state.jsonl"
-    },
-    {
-      "id": "recursive-3m155-40357",
-      "reason": "three-buffer display state",
-      "decided": "2026-12-16 operator",
-      "game_frames": 9731,
-      "three_buffer_frames": 12,
-      "evidence": "V4-147-20261214/step4/state.jsonl"
-    },
-    {
-      "id": "recursive-3m155-40477",
-      "reason": "three-buffer display state",
-      "decided": "2026-12-16 operator",
-      "game_frames": 9703,
-      "three_buffer_frames": 12,
       "evidence": "V4-147-20261214/step4/state.jsonl"
     },
     {
@@ -155,14 +123,6 @@
       "evidence": "V4-147-20261214/step4/state.jsonl"
     },
     {
-      "id": "recursive-3m155-70168",
-      "reason": "three-buffer display state",
-      "decided": "2026-12-16 operator",
-      "game_frames": 9769,
-      "three_buffer_frames": 23,
-      "evidence": "V4-147-20261214/step4/state.jsonl"
-    },
-    {
       "id": "recursive-v2-30054",
       "reason": "three-buffer display state",
       "decided": "2026-12-16 operator",
@@ -179,51 +139,11 @@
       "evidence": "V4-147-20261214/step4/state.jsonl"
     },
     {
-      "id": "recursive-v2-30078",
-      "reason": "three-buffer display state",
-      "decided": "2026-12-16 operator",
-      "game_frames": 2849,
-      "three_buffer_frames": 15,
-      "evidence": "V4-147-20261214/step4/state.jsonl"
-    },
-    {
       "id": "recursive-v2-30082",
       "reason": "three-buffer display state",
       "decided": "2026-12-16 operator",
       "game_frames": 2924,
       "three_buffer_frames": 173,
-      "evidence": "V4-147-20261214/step4/state.jsonl"
-    },
-    {
-      "id": "recursive-v2-3m155-100021",
-      "reason": "three-buffer display state",
-      "decided": "2026-12-16 operator",
-      "game_frames": 9576,
-      "three_buffer_frames": 12,
-      "evidence": "V4-147-20261214/step4/state.jsonl"
-    },
-    {
-      "id": "recursive-v2-3m155-100088",
-      "reason": "three-buffer display state",
-      "decided": "2026-12-16 operator",
-      "game_frames": 9674,
-      "three_buffer_frames": 12,
-      "evidence": "V4-147-20261214/step4/state.jsonl"
-    },
-    {
-      "id": "recursive-v2-3m155-50050",
-      "reason": "three-buffer display state",
-      "decided": "2026-12-16 operator",
-      "game_frames": 9761,
-      "three_buffer_frames": 13,
-      "evidence": "V4-147-20261214/step4/state.jsonl"
-    },
-    {
-      "id": "recursive-v2-3m155-50059",
-      "reason": "three-buffer display state",
-      "decided": "2026-12-16 operator",
-      "game_frames": 9656,
-      "three_buffer_frames": 12,
       "evidence": "V4-147-20261214/step4/state.jsonl"
     }
   ]

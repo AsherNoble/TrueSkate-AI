@@ -9,7 +9,7 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran** Promoted the XR2 runner with the light foreground read (fork e638c8da) in place of the temporary-swap route; service check passed. The first 6-hour run (f943f055) stopped selecting its park: the phone already showed Newark, the route's first stop, so selecting it did not reload and its check refused. Closed it with all 9 booked IDs spent. Relaunched as run 7a3b2880 on commit 55e82e26, which skips an unverified intermediate park and still requires the target's check.
 - **Result** On relaunch Newark refused as expected, Double Infinity verified on its first check and recording began.
-- **Decision** Operator: exclude the 28 recordings with any three-buffer frames from training (kept on file, listed in each combined bundle) and record replacements. They held 783 of IDM v3's 5,455 clips, plus four round-4 recordings.
+- **Decision** Operator: exclude from training the 18 recordings with more than half a second of three-buffer state (kept on file, listed in each combined bundle) and record replacements; the 10 with under half a second stay. The 18 held 479 of IDM v3's 5,455 clips, plus one round-4 recording.
 
 ## 2026-12-16 — Pilot 3 closed, fresh pilot on the overlay reset (V4-147-20261214)
 

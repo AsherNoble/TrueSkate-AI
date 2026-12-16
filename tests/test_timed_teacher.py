@@ -792,7 +792,7 @@ def test_excluded_recordings_stay_listed_but_never_train(synthetic_recursive_bun
     from trueskate_ai.idm import timed_dataset as td
     from trueskate_ai.idm.timed_training import train
     ledger = td.excluded_recordings()
-    assert len(ledger) == 28 and set(ledger.values()) == {"three-buffer display state"}
+    assert len(ledger) == 18 and set(ledger.values()) == {"three-buffer display state"}
     root = synthetic_recursive_bundle.parent
     data = json.loads(synthetic_recursive_bundle.read_text())
     singles = []
