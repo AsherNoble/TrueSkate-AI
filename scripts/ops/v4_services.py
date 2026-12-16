@@ -18,7 +18,11 @@ from v4_device.context import PILOT
 from v4_eta import when
 from v4_runtime import read, regular, released, require, sha, utc
 
-REVISION = "ae50404aac12d9f8c41f6c3fa8776e97975eaef5"
+# Promoted after the December 16 pilot: the earlier runner plus a light
+# foreground-identity route. Built from WebDriverAgent fork commit e638c8da.
+REVISION = "e638c8da897d73666d14159638136f7da7932768"
+# The runner it replaced. Only the promotion and the temporary-swap tools read it.
+PREVIOUS_REVISION = "ae50404aac12d9f8c41f6c3fa8776e97975eaef5"
 APPS = ("WebDriverAgentRunner-Runner.app", "TouchTimeline.app")
 OWNER = "codex V4 XR2 service check"
 CURRENT = "tmp/v4-xr2-services.json"
@@ -58,13 +62,13 @@ def config(rig):
     )
 
 
-def wda_library(app):
+def wda_library(app, revision=REVISION):
     binary = regular(
         app
         / "PlugIns/WebDriverAgentRunner.xctest/Frameworks/WebDriverAgentLib.framework/WebDriverAgentLib"
     )
     require(
-        REVISION.encode() in binary.read_bytes(),
+        revision.encode() in binary.read_bytes(),
         "WDA timing framework lacks expected build revision",
     )
     return sha(binary)
@@ -117,15 +121,15 @@ def coverage(doc, team, bundle, udid, deadline):
     return expires.isoformat()
 
 
-def products(folder, cfg, deadline):
+def products(folder, cfg, deadline, revision=REVISION):
     """Read the same profiles the desktop verified, without SSH keychain access."""
     proof = read(folder / "signed.json")
     require(
-        proof["revision"] == REVISION and set(proof["profiles"]) == set(APPS),
+        proof["revision"] == revision and set(proof["profiles"]) == set(APPS),
         "unexpected XR2 release",
     )
     require(
-        wda_library(folder / APPS[0]) == proof["timing_library"],
+        wda_library(folder / APPS[0], revision) == proof["timing_library"],
         "changed WDA timing framework",
     )
     result = {}
@@ -164,7 +168,7 @@ def location(rig, name):
     return path
 
 
-def last_verified(rig):
+def last_verified(rig, revision=REVISION):
     """Follow the current receipt, including the original per-pair format."""
     head = read(rig.runtime / CURRENT)
     folder = location(rig, head["folder"])
@@ -199,7 +203,7 @@ def last_verified(rig):
         <= when(receipt["checked"])
         <= when(done)
         and receipt["signed"] == sha(regular(folder / "signed.json"))
-        and receipt["revision"] == REVISION
+        and receipt["revision"] == revision
         and receipt["idle"] is True
         and receipt["replies"] >= 5
         and receipt["game"] is True,
@@ -208,10 +212,10 @@ def last_verified(rig):
     return folder, receipt
 
 
-def ready(rig, deadline):
+def ready(rig, deadline, revision=REVISION):
     if not os.path.lexists(rig.runtime / CURRENT):
         return False
-    folder, receipt = last_verified(rig)
+    folder, receipt = last_verified(rig, revision)
     if min(map(when, receipt["expires"].values())) <= max(when(utc()), when(deadline)):
         return False
-    return products(folder, config(rig), deadline) == receipt["expires"]
+    return products(folder, config(rig), deadline, revision) == receipt["expires"]

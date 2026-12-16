@@ -1151,7 +1151,7 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
     if reader is None and os.getenv('TRUESKATE_V4_GAME_RETURN') == '1':
         deadline = PlaybackDeadline(done, unsafe, time.monotonic)
         if os.getenv('TRUESKATE_V4_IDENTITY_CHECK') == '1':
-            # Only a booking bound to the temporary XR2 runner sets this.
+            # V4 bookings set this; the promoted XR2 runner serves the route.
             from v4_identity_reader import IdentityTiming
             timing = IdentityTiming(deadline, session)
         else:

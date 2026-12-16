@@ -21,8 +21,10 @@ from v4_eta import when
 from v4_renew import sign
 from v4_runtime import digest, encode, read, regular, require, sha, utc, write
 from v4_services import (
-    APPS, CURRENT, REVISION, config, last_verified, location, products, verify_app,
+    APPS, CURRENT, config, last_verified, location, products, verify_app,
 )
+# The temporary swap compares against the runner the promotion replaced.
+from v4_services import PREVIOUS_REVISION as REVISION
 from v4_xctest import PROFILE, check_nested
 
 DIAG_REVISION = "e638c8da897d73666d14159638136f7da7932768"
@@ -108,7 +110,7 @@ def _source(rig, folder, deadline):
     require(
         working["revision"] == signed["revision"] == REVISION
         and working["xctest"] == sha(regular(old / PROFILE))
-        and products(old, cfg, deadline) == working["expires"],
+        and products(old, cfg, deadline, REVISION) == working["expires"],
         "original service proof changed",
     )
     app = old / APPS[0]
@@ -204,7 +206,7 @@ def stage(rig, folder, binary, deadline, *, signer=sign):
     raw = binary if isinstance(binary, bytes) else regular(Path(binary)).read_bytes()
     require(digest(raw) == LIB_SHA, "unrecognized diagnostic library")
     payload = _payload(raw)
-    old, working = last_verified(rig)
+    old, working = last_verified(rig, REVISION)
     source = _source(rig, folder, deadline)
     require(source[0] == old and source[2]["signed"] == working["signed"],
             "different service release")

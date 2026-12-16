@@ -38,11 +38,8 @@ def capture_env(book=None):
         )
         env["TRUESKATE_V4_ROLLING_SHOT"] = "1"
     if book is not None and "identity_check" in book:
-        # The route exists only on the temporary runner, for the approved pilot.
-        require(
-            book["identity_check"] is True and book.get("rolling_pair") is True,
-            "invalid foreground identity booking",
-        )
+        # The promoted XR2 runner serves this route (v4_services.REVISION).
+        require(book["identity_check"] is True, "invalid foreground identity booking")
         env["TRUESKATE_V4_IDENTITY_CHECK"] = "1"
     return env
 

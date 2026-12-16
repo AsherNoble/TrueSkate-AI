@@ -381,8 +381,8 @@ class Cycle:
             extra["rolling_pair"] = True
             if self.index == 0 and not exported and self.spec.get("previous_setup"):
                 extra["scene_retry"] = self.spec["previous_setup"]["scene_retry"]
-        if "identity" in self.spec:
-            extra["identity_check"] = True
+        # Every V4 runner now serves the light foreground read.
+        extra["identity_check"] = True
         if exported:
             extra["withheld"] = exported
         elif self.index == 0 and withheld_ids(self.spec):
