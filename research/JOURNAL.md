@@ -9,7 +9,7 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran** Lined up every take's foreground reply times (26 takes with timings, 8 timeouts campaign-wide) against movie pull speed, XR2 battery and heat, and rig load. Evidence: `V4-147-20261214/guard-timeouts/`.
 - **Result** At 06:04 UTC pulls fell from 5–6.5 to 1.5–1.9 MB/s and stayed there; from that take on, nearly every take had 1–1.5 s foreground replies, and two hit the 2 s limit. Earlier today, 13 takes had none over 0.35 s. XR2 was full, on power, cool; the rig was idle. Slow pulls also added about 170 s per take.
-- **Decision** Treat it as a Wi-Fi link problem, not a guard problem: the operator checks what changed on the network; propose a pre-batch link-speed check that waits out a slow link instead of spending takes.
+- **Decision** Cause: at 05:59 UTC the rig roamed to a distant access point (−48 → −63 dBm) and stuck there. Rejoining the rig's Wi-Fi put it back beside XR2 (channel 108, −50 dBm); a 40 MB copy from XR2 then ran at 5.4 MB/s. Next: a pre-batch transfer check, since idle foreground polls do not separate good and bad links.
 
 ## 2026-12-16 — Foreground read timeouts now the main loss (V4-147-20261214, run 15a9f326)
 
