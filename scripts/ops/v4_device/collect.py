@@ -212,10 +212,6 @@ def collect(root):
                 or prior["stop"] is not None
             ):
                 raise RuntimeError("round binding not ready")
-            approvals = root / "release/config/deck-check-approvals.json"
-            if approvals.is_file():
-                # Agent deck approvals ship with the pinned release and apply to every cycle.
-                shutil.copyfile(approvals, capture / approvals.name)
             guard()
             if regular(pause).read_text().strip() != STAGED:
                 raise RuntimeError("operator changed the staging pause")

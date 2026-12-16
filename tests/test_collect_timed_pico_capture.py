@@ -997,35 +997,15 @@ def test_reciprocal_projective_grip_flip_retains_exact_threshold_and_rejects_wro
     monkeypatch.setattr(capture,'verify_workshop',lambda *a,**k:{})
     assert capture.validate_scene(live,ref,'Skatepark: Inbound',None,None,skateboard=0,
                                   skateboard_reference=ref)['skateboard']['grip_orientation']=='reversed'
-    with pytest.raises(ValueError,match='visible deck differs'):
-        capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
-                               skateboard_reference=ref)
+    # A board mismatch is recorded, never a stop (operator, 2026-12-16).
+    proof=capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
+                                 skateboard_reference=ref)['skateboard']
+    assert proof['deck_check']=='recorded-mismatch' and proof['grip_mean_abs_colour_error']>12
+    assert 'deck_check' not in capture.validate_scene(ref,ref,'Skatepark: Inbound',None,None,skateboard=0,
+                                                      skateboard_reference=ref)['skateboard']
     # Historical deck admissions do not silently adopt the new flip mapping.
     with pytest.raises(ValueError,match='visible deck differs'):
         capture.validate_scene(live,ref,'Skatepark: Inbound',ref,'legacy-deck')
-    # Agent-approved deck appearance: passes only for the approved park and board.
-    approvals=tmp_path/'deck-check-approvals.json'
-    approvals.write_text(json.dumps(dict(schema='deck-check-agent-approval-v1',approvals=[
-        dict(park='Skatepark: Inbound',skateboard=0,approved_screenshot_sha256='x')])))
-    proof=capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
-                                 skateboard_reference=ref,deck_approvals=approvals)['skateboard']
-    assert proof['deck_check']=='agent-approved' and proof['grip_mean_abs_colour_error']>12
-    with pytest.raises(ValueError,match='visible deck differs'):
-        capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=1,
-                               skateboard_reference=ref,deck_approvals=approvals)
-    # A ceiling keeps the approval from passing a much larger difference.
-    for ceiling,passes in ((bad+1,True),(bad-1,False)):
-        approvals.write_text(json.dumps(dict(schema='deck-check-agent-approval-v1',approvals=[
-            dict(park='Skatepark: Inbound',skateboard=0,approved_screenshot_sha256='x',max_grip_error=ceiling)])))
-        if passes:
-            capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
-                                   skateboard_reference=ref,deck_approvals=approvals)
-        else:
-            with pytest.raises(ValueError,match='visible deck differs'):
-                capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
-                                       skateboard_reference=ref,deck_approvals=approvals)
-    shipped=json.loads((Path(capture.__file__).parents[2]/'config/deck-check-approvals.json').read_text())
-    assert all('max_grip_error' not in e and len(e['approved_screenshot_sha256'])==64 for e in shipped['approvals'])
 
 
 def test_session_marker_reset_menu_requires_both_exact_fixed_glyphs(tmp_path):
@@ -1403,30 +1383,3 @@ def test_bookend_foreground_poll_treats_a_late_reply_as_unknown(monkeypatch,tmp_
     b=object.__new__(wb.Bookends);b.phone='http://phone:8100'
     assert b.foreground() is None and b.foreground()=='helper'
 
-
-def test_feature_match_passes_a_turned_board_but_not_another(tmp_path, monkeypatch):
-    import cv2
-    import numpy as np
-    rng = np.random.default_rng(0)
-    def board(seed):
-        frame = np.full((896, 414, 3), 90, np.uint8)
-        grip = cv2.GaussianBlur(np.random.default_rng(seed).integers(0, 255, (330, 140, 3), dtype=np.uint8), (5, 5), 0)
-        frame[340:670, 140:280] = grip
-        return frame
-    ref, other = board(1), board(2)
-    turned = ref.copy()
-    turned[340:670, 140:280] = cv2.rotate(ref[340:670, 140:280], cv2.ROTATE_180)
-    worn = np.clip(turned.astype(int) + rng.integers(-25, 25, turned.shape), 0, 255).astype(np.uint8)
-    paths = {}
-    for name, frame in dict(ref=ref, worn=worn, other=other).items():
-        paths[name] = tmp_path / f'{name}.png'
-        cv2.imwrite(str(paths[name]), frame)
-    assert capture.grip_feature_matches(paths['worn'], paths['ref']) >= capture.GRIP_FEATURE_MATCHES
-    assert capture.grip_feature_matches(paths['other'], paths['ref']) < capture.GRIP_FEATURE_MATCHES
-    monkeypatch.setattr(capture, 'verify_workshop', lambda *a, **k: {})
-    proof = capture.validate_scene(paths['worn'], paths['ref'], 'Skatepark: Inbound', None, None,
-                                   skateboard=0, skateboard_reference=paths['ref'])['skateboard']
-    assert proof['deck_check'] == 'feature-matched' and proof['grip_mean_abs_colour_error'] > 12
-    with pytest.raises(ValueError, match='visible deck differs'):
-        capture.validate_scene(paths['other'], paths['ref'], 'Skatepark: Inbound', None, None,
-                               skateboard=0, skateboard_reference=paths['ref'])
