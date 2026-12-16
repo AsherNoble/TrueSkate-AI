@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-16 — Cycle O counted; an XR2 link drop timed out cycle P's second take (V4-147-20261214, run c12b4927)
+
+- **Ran** Cycle O was received: 365/365 clips, 173.9/h including its 36-min Drive stop. In cycle P the XR2 tunnel and WDA connection dropped 78 s into take 100468, so a foreground read went unanswered and the collector could not export the stopped movie.
+- **Result** By hand: a fresh tunnel found exactly that one attachment. The movie was pulled (5,351 HEVC frames, decoded cleanly) and deleted by its UUID. Closed as a guard timeout with 9 IDs retired. Take 100463, which passed timing, keeps its verified movie.
+- **Decision** The closure accepts that operator export (1cabc5b5) and a partial cycle with no admitted take yet. The three XR2/rig network drops today are the main stop cause; a wired rig link would remove the rig's half of them.
+
 ## 2026-12-16 — A DNS outage stopped cycle O's Drive copy; an operator rerun saved the cycle (V4-147-20261214, run c12b4927)
 
 - **Ran** Cycle O took 365 clips in 60 min, then at 18:03 UTC rclone failed with "lookup www.googleapis.com: no such host". Its alert failed for the same reason. DNS worked again by 18:36.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** checked E and G admission and training indexes against the saved sample receipts. Ran 52 isolated staging and verification tests.
 - **Result** the samples shared only labels and the skateboard catalogue with their respective compact bundles. Neither restored any compact frame or timestamp array. Both receipts failed the compact proof check as expected.
 - **Decision** restore each compact archive once in private scratch after ordinary verification. Recheck the staged bytes and source listing, reconstruct links and verify the loader before any separately reviewed cleanup.
-
-## 2026-12-13 — Verified V4g archive and fresh schedules (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
-
-- **Ran** Matched the four V4g admissions to the storage receipts and checked 426 more schedules offline against the existing plan pool.
-- **Result** All 47 archive objects matched. A 189-file restore passed ordinary admission. The 1,039 schedules use 4,156 unique parent seeds. All 72,702 same-finger gaps were at least 25 ms.
-- **Decision** Keep V4h's 15 plans fixed. Use the expanded pool from V4i. Recheck free space and include verification and cleanup in the rate.
