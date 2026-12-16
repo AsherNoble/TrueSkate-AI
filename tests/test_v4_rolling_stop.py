@@ -627,3 +627,29 @@ def test_batch_loop_helpers_never_shadow_its_own_names():
     assigned = {t.id for n in ast.walk(main) if isinstance(n, ast.Assign)
                 for t in n.targets if isinstance(t, ast.Name)}
     assert not helpers & assigned
+
+
+def test_no_whole_take_after_the_link_wait_ends_the_batch_cleanly():
+    """A slow reopen inside the link check can use the time fits_after left for a
+    take. The batch then closes as at the deadline, never on a ValueError."""
+    import ast
+
+    from round_batch_timing import batch_timing
+    from v4_device import transaction
+
+    finish = 10_000.0
+    assert transaction.take_timing(3, 1800, finish, now=lambda: 0.0) == batch_timing(
+        3, 1800, remaining_seconds=finish - 180)
+    assert transaction.take_timing(3, 1800, finish, now=lambda: finish - 300) is None
+    with pytest.raises(ValueError):
+        transaction.take_timing(4, 1800, finish, now=lambda: 0.0)
+    # Inside the link-checked block, timing comes only from take_timing.
+    path = Path(__file__).resolve().parents[1] / "scripts/ops/v4_device/transaction.py"
+    main = next(n for n in ast.parse(path.read_text()).body
+                if isinstance(n, ast.FunctionDef) and n.name == "main")
+    block = next(n for n in ast.walk(main) if isinstance(n, ast.With)
+                 and any(isinstance(i.context_expr, ast.Call) and getattr(i.context_expr.func, "id", "") == "linked"
+                         for i in n.items))
+    calls = {n.func.id for b in block.body for n in ast.walk(b)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    assert "take_timing" in calls and "batch_timing" not in calls

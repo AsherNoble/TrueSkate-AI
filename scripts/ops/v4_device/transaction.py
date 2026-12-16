@@ -45,6 +45,18 @@ def capture_env(book=None):
     return env
 
 
+def take_timing(recording_minutes, tunnel_seconds, finish_at, *, now=time.time):
+    """Timing for one take started now, or None when no whole take fits before
+    the deadline any more. A wait for the link, or a reopened tunnel, can use
+    the time fits_after left for a take."""
+    batch_timing(recording_minutes, tunnel_seconds)  # an unsupported configuration still raises
+    try:
+        return batch_timing(recording_minutes, tunnel_seconds,
+                            remaining_seconds=finish_at - now() - 180)
+    except ValueError:
+        return None
+
+
 def main():
     from serial.tools import list_ports
 
@@ -359,13 +371,14 @@ def main():
                 fits_after,
             ) as endpoint:
                 # A wait for the link counts against this cycle's own deadline.
-                remaining = finish_at - time.time()
+                timing = take_timing(args.recording_minutes, args.tunnel_seconds, finish_at)
+                if timing is None:
+                    # Close as at the deadline before a batch: no capture command, no take.
+                    (batchdir / "deadline.json").write_text(json.dumps(
+                        {"reason": "no whole take fits after the link check", "utc": utc()}))
+                    print("Deadline: no whole take fits after the link check", flush=True)
+                    break
                 run = list(cmd)
-                timing = batch_timing(
-                    args.recording_minutes,
-                    args.tunnel_seconds,
-                    remaining_seconds=remaining - 180,
-                )
                 (batchdir / "timing.json").write_text(json.dumps(timing))
                 for key, value in (
                     ("--state-dir", batchdir / "capture-ahead"),
