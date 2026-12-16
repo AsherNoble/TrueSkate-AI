@@ -713,6 +713,13 @@ def test_combine_joins_one_recording_bundles_and_test_scores_once(synthetic_recu
     assert json.loads((run/"test-results.json").read_text())==scored
     with pytest.raises(FileExistsError):
         test_once(out/"bundle.json",run,"cpu")
+    # A second run on the same bundle never scores its test split again.
+    again=root/"run-2"
+    train(out/"bundle.json",again,epochs=1,width=4,device="cpu",expected_bundle=identity)
+    with pytest.raises(FileExistsError):
+        test_once(out/"bundle.json",again,"cpu",expected_bundle=identity)
+    assert not (again/"test-exposure.json").exists() and not (again/"test-results.json").exists()
+    assert json.loads((root/"test-exposure"/f"{identity}.json").read_text())["run"]=="run"
     from scripts.idm.train_trick_modal import summary
     assert summary(run)["test"]==scored
 
