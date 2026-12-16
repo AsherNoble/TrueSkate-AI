@@ -109,3 +109,61 @@ def test_slow_link_stop_gets_its_own_alert(tmp_path):
     # A batch that went on to record is judged by its take, not by an earlier wait.
     (batch / "result.json").write_text("{}")
     assert stop_reason(cap, {"stage": "verify-stop"}, book) != why
+
+
+def open_linked(results, room=lambda pause: True):
+    """Run linked() with fake tunnels; each copy result names the tunnel it used."""
+    from contextlib import contextmanager
+
+    clock = Clock()
+    seen = iter(results)
+    opened, closed, records = [], [], []
+
+    @contextmanager
+    def tunnel(opening):
+        opened.append(opening)
+        try:
+            yield ("addr", opening)
+        finally:
+            closed.append(opening)
+
+    def measure(endpoint):
+        return dict(next(seen), endpoint=endpoint)
+
+    try:
+        with link.linked(tunnel, measure, records.append, room,
+                         clock=clock, sleep=clock.sleep) as endpoint:
+            assert closed == opened[:-1]  # only the passing tunnel stays open
+            result = endpoint
+    except RuntimeError as error:
+        result = error
+    return result, opened, closed, records, clock
+
+
+LOST = {"error": "OSError: [Errno 65] No route to host"}
+
+
+def test_a_failed_copy_opens_a_new_tunnel():
+    endpoint, opened, closed, records, clock = open_linked([LOST, FAST])
+    assert endpoint == ("addr", 2) and opened == closed == [1, 2]
+    rows = records[-1]["measurements"]
+    assert [r["opening"] for r in rows] == [1, 2] and records[-1]["status"] == "ok"
+    assert clock.sleeps == [0]
+
+
+def test_a_slow_copy_keeps_its_tunnel():
+    endpoint, opened, *_ = open_linked([SLOW, FAST])
+    assert endpoint == ("addr", 1) and opened == [1]
+
+
+def test_tunnels_are_bounded_and_share_one_wait_budget():
+    error, opened, closed, records, clock = open_linked([LOST] * 100)
+    assert isinstance(error, RuntimeError) and str(error).startswith(link.MARKER)
+    assert opened == closed == [1, 2, 3]
+    assert sum(clock.sleeps) <= link.MAX_WAIT_S and "gave_up_after_s" in records[-1]
+    assert {r["opening"] for r in records[-1]["measurements"]} == {1, 2, 3}
+
+
+def test_no_new_tunnel_once_a_whole_take_no_longer_fits():
+    error, opened, *_ = open_linked([LOST] * 10, room=lambda need: False)
+    assert isinstance(error, RuntimeError) and opened == [1]

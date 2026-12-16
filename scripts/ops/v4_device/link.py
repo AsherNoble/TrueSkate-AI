@@ -5,11 +5,17 @@ not. On 2026-12-16 the rig roamed to a distant access point and copies from
 XR2 fell from 5-6.5 MB/s to 1.5-1.9 MB/s; foreground reads then timed out
 mid-playback and spent takes. So before each take, time a short copy, wait
 out a slow link, and stop with a clear alert if it stays slow.
+
+A copy that fails outright, rather than running slow, can mean the tunnel
+itself is gone. In run 4b4d6d20 (2026-12-16) the tunnel reported
+transport-lost and ten later copies through it found no route to host, while
+XR2 still answered ping. So a failed copy ends that tunnel and opens a new one.
 """
 
 import json
 import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from v4_runtime import utc
@@ -21,6 +27,12 @@ MAX_WAIT_S = 600
 PROBE_TIMEOUT_S = 60
 MARKER = "XR2 Wi-Fi link stayed slow"
 PROBE = Path(__file__).resolve().parents[1] / "xr2_link_probe.py"
+# Tunnels a batch may open for its link check, all inside one MAX_WAIT_S.
+OPENINGS = 3
+
+
+class Lost(Exception):
+    """A copy failed outright; open a new tunnel before trying again."""
 
 
 def probe(tunnel_python, endpoint, *, run=subprocess.run):
@@ -51,12 +63,14 @@ def describe(row):
     return f"{row['down_mbps']} MB/s from XR2, needs {MIN_DOWN_MBPS}"
 
 
-def wait_for_link(measure, record, room, *, clock=time.monotonic, sleep=time.sleep):
+def wait_for_link(measure, record, room, *, clock=time.monotonic, sleep=time.sleep,
+                  began=None, rows=None, reopen=False):
     """Return the first passing copy. Retry a slow one at once, then every
     PAUSE_S, for at most MAX_WAIT_S and only while a whole take still fits
-    after the next pause. Otherwise raise, and the batch records nothing."""
-    began = clock()
-    rows = []
+    after the next pause. Otherwise raise, and the batch records nothing.
+    With reopen, a failed copy raises Lost after its pause instead."""
+    began = clock() if began is None else began
+    rows = [] if rows is None else rows
     while True:
         row = dict(measure(), utc=utc())
         rows.append(row)
@@ -72,3 +86,23 @@ def wait_for_link(measure, record, room, *, clock=time.monotonic, sleep=time.sle
                     "gave_up_after_s": round(waited, 1)})
             raise RuntimeError(f"{MARKER}: {describe(row)} after {round(waited)} s")
         sleep(pause)
+        if reopen and "error" in row:
+            raise Lost(row["error"])
+
+
+@contextmanager
+def linked(open_tunnel, measure, record, room, *, clock=time.monotonic, sleep=time.sleep):
+    """Yield the endpoint of a tunnel whose link passed. A failed copy closes
+    that tunnel and opens the next, at most OPENINGS, under one wait budget."""
+    began = clock()
+    rows = []
+    for opening in range(1, OPENINGS + 1):
+        with open_tunnel(opening) as endpoint:
+            try:
+                wait_for_link(lambda: dict(measure(endpoint), opening=opening), record, room,
+                              clock=clock, sleep=sleep, began=began, rows=rows,
+                              reopen=opening < OPENINGS)
+            except Lost:
+                continue
+            yield endpoint
+            return
