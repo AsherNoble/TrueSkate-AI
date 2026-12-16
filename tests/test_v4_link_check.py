@@ -173,3 +173,55 @@ def test_tunnels_are_bounded_and_share_one_wait_budget():
 def test_no_new_tunnel_once_a_whole_take_no_longer_fits():
     error, opened, *_ = open_linked([LOST] * 10, room=lambda need: False)
     assert isinstance(error, RuntimeError) and opened == [1]
+
+
+def open_failing(results, fails, room=lambda pause: True):
+    """linked() whose tunnels in `fails` raise as they open."""
+    from contextlib import contextmanager
+
+    clock = Clock()
+    seen = iter(results)
+    opened, records = [], []
+
+    @contextmanager
+    def tunnel(opening):
+        opened.append(opening)
+        if opening in fails:
+            raise subprocess.CalledProcessError(1, ["verify"])
+        yield ("addr", opening)
+
+    try:
+        with link.linked(tunnel, lambda endpoint: dict(next(seen)), records.append, room,
+                         clock=clock, sleep=clock.sleep) as endpoint:
+            result = endpoint
+    except Exception as error:  # noqa: BLE001 - the test inspects what escaped
+        result = error
+    return result, opened, records, clock
+
+
+def test_a_failed_reopen_counts_as_a_failed_copy():
+    endpoint, opened, records, clock = open_failing([LOST, FAST], {2})
+    assert endpoint == ("addr", 3) and opened == [1, 2, 3]
+    failed = records[-1]["measurements"][1]
+    assert failed["opening"] == 2 and failed["error"] == "tunnel reopen failed: CalledProcessError"
+    assert link.PAUSE_S in clock.sleeps and records[-1]["status"] == "ok"
+
+
+def test_a_failed_last_reopen_ends_with_the_link_alert():
+    # The reviewed link-stop closure reads this marker, a slow status and a give-up time.
+    error, opened, records, _ = open_failing([LOST, LOST], {3})
+    assert isinstance(error, RuntimeError) and str(error).startswith(link.MARKER + ": ")
+    assert isinstance(error.__cause__, subprocess.CalledProcessError) and opened == [1, 2, 3]
+    assert records[-1]["status"] == "slow" and "gave_up_after_s" in records[-1]
+    assert all("error" in r for r in records[-1]["measurements"])
+
+
+def test_a_failed_reopen_past_the_last_whole_take_ends_at_once():
+    rooms = iter([True, False])
+    error, opened, records, clock = open_failing([LOST], {2}, room=lambda need: next(rooms))
+    assert isinstance(error, RuntimeError) and opened == [1, 2] and link.PAUSE_S not in clock.sleeps
+
+
+def test_the_batch_first_connection_failure_is_not_a_link_stop():
+    error, opened, records, _ = open_failing([], {1})
+    assert isinstance(error, subprocess.CalledProcessError) and opened == [1] and records == []

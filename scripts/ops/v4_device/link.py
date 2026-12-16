@@ -15,7 +15,7 @@ XR2 still answered ping. So a failed copy ends that tunnel and opens a new one.
 import json
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from v4_runtime import utc
@@ -101,7 +101,26 @@ def linked(open_tunnel, measure, record, room, *, clock=time.monotonic, sleep=ti
     began = clock()
     rows = []
     for opening in range(1, OPENINGS + 1):
-        with open_tunnel(opening) as endpoint:
+        with ExitStack() as stack:
+            try:
+                endpoint = stack.enter_context(open_tunnel(opening))
+            except Exception as error:
+                if opening == 1:
+                    raise  # the batch's own connection: the reviewed connection-stop routes
+                # Straight after a lost tunnel a reopen can fail too. It counts as a
+                # failed copy, under the same wait budget, and ends with the same alert.
+                row = {"error": f"tunnel reopen failed: {type(error).__name__}",
+                       "opening": opening, "utc": utc()}
+                rows.append(row)
+                waited = clock() - began
+                last = (opening == OPENINGS or waited + PAUSE_S > MAX_WAIT_S
+                        or not room(PAUSE_S + PROBE_TIMEOUT_S))
+                record({"status": "slow", "min_down_mbps": MIN_DOWN_MBPS, "measurements": rows,
+                        **({"gave_up_after_s": round(waited, 1)} if last else {})})
+                if last:
+                    raise RuntimeError(f"{MARKER}: {describe(row)} after {round(waited)} s") from error
+                sleep(PAUSE_S)
+                continue
             try:
                 wait_for_link(lambda: dict(measure(endpoint), opening=opening), record, room,
                               clock=clock, sleep=sleep, began=began, rows=rows,
