@@ -44,6 +44,7 @@ import itertools
 from v4_eta import when
 from v4_predispatch import REFUSAL, RID, STOPPED
 from v4_runtime import (
+    Blocked,
     digest,
     encode,
     locked,
@@ -468,8 +469,25 @@ def recovered_timeout(take):
     )
 
 
+def decoded_frames(movie):
+    """Strictly decode every video frame of a movie, as the collector does, and count them."""
+    import shutil
+
+    from collect_timed_pico_capture import native_timeline
+
+    ffprobe = shutil.which("ffprobe") or next(
+        (p for p in ("/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe") if os.path.isfile(p)), None)
+    require(ffprobe is not None, "no ffprobe to decode the operator export")
+    try:
+        _, pts = native_timeline(movie, ffprobe)
+    except (subprocess.SubprocessError, ValueError) as error:
+        raise Blocked(f"operator export does not decode: {error}") from error
+    return len(pts)
+
+
 def recovered_export(take, uid):
-    """The operator's exact export and deletion of one stopped movie."""
+    """The operator's exact export and deletion of one stopped movie. Its frame
+    count is never taken on trust: the movie is fully decoded here again."""
     folder = take / RECOVERED
     export = read(folder / "export.json")
     cleanup = read(folder / "cleanup.json")
@@ -484,6 +502,7 @@ def recovered_export(take, uid):
         and cleanup["asked"] == 1 and cleanup["after"] == 0 and cleanup["remaining_uuids"] == [],
         "unverified operator export",
     )
+    require(decoded_frames(movie) == export["frames"], "operator export frame count differs from its decode")
     return {"uuid": export["uuid"], "frames": export["frames"]}
 
 

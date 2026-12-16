@@ -370,12 +370,20 @@ def test_reply_replay_after_receipt_still_checks_original_archive(cap, wrong):
 
 
 @pytest.mark.parametrize("wrong", [None, "sha", "remaining", "no-failed-export", "collector-export",
-                                   "uuid", "intent"])
-def test_operator_export_completes_a_timeout_whose_link_was_lost(cap, wrong):
+                                   "uuid", "intent", "frames", "undecodable"])
+def test_operator_export_completes_a_timeout_whose_link_was_lost(cap, wrong, monkeypatch):
     """Run c12b4927 cycle P: the XR2 link dropped with the foreground read, so the
     collector never exported the stopped movie; the operator pulled and deleted it."""
     import hashlib
     import json
+
+    def decoded(movie):
+        assert movie.name == "native.mp4" and movie.parent.name == failed_ops.RECOVERED
+        if wrong == "undecodable":
+            raise Blocked("operator export does not decode: damaged frame")
+        return 5350 if wrong == "frames" else 5351
+
+    monkeypatch.setattr(failed_ops, "decoded_frames", decoded)
 
     take = cap.c.capture / cap.ids[0]
     path = take / "events.jsonl"
@@ -409,3 +417,22 @@ def test_operator_export_completes_a_timeout_whose_link_was_lost(cap, wrong):
             failed_ops.timeout_trace(take)
     else:
         assert failed_ops.timeout_trace(take) == {"uuid": uid, "frames": 5351}
+
+
+def test_operator_export_frames_come_from_a_strict_decode(tmp_path):
+    """The closure decodes the operator's movie itself; a damaged one refuses."""
+    import shutil
+    import subprocess
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        pytest.skip("needs ffmpeg and ffprobe")
+    movie = tmp_path / "native.mp4"
+    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=60",
+                    "-frames:v", "30", "-pix_fmt", "yuv420p", str(movie)], check=True)
+    assert failed_ops.decoded_frames(movie) == 30
+    data = bytearray(movie.read_bytes())
+    data[len(data) // 2:len(data) // 2 + 400] = bytes(400)
+    movie.write_bytes(bytes(data))
+    with pytest.raises(Blocked):
+        failed_ops.decoded_frames(movie)
