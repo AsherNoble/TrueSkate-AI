@@ -570,7 +570,8 @@ receipts) always stay. Book the rig first; every action except `scan` needs
 DM=(--work "$W/state" --catalog "$OLD_CATALOG" --run-name rig-media-YYYYMMDD
     --rig-lease-owner "$LEASE_OWNER")
 python scripts/ops/drive_media.py "${DM[@]}" scan --tree trueskate-evidence/X \
-  --keep-file keep.txt              # paths the collector or a pending test still needs
+  --keep-file keep.txt              # paths the collector or a pending test still needs,
+                                    # including the heal's reviewed menu screenshots (docs/V4_CAMPAIGN.md)
 python scripts/ops/drive_media.py "${DM[@]}" upload   # only contents no catalogue holds
 python scripts/ops/drive_media.py "${DM[@]}" cloud --pin-listing "$REMOTE=$LISTING"
 python scripts/ops/drive_media.py "${DM[@]}" evict    # dry run: totals per folder

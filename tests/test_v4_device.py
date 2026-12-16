@@ -347,3 +347,119 @@ def test_identity_check_follows_any_v4_booking(monkeypatch):
     for bad in (dict(book, identity_check=1), dict(book, identity_check=False)):
         with pytest.raises(rt.Blocked, match="identity"):
             transaction.capture_env(bad)
+
+
+def _screen(seed, red=True):
+    """A native screenshot of noise, with a red title bar when it is a menu."""
+    import numpy as np
+
+    a = np.random.default_rng(seed).integers(0, 256, (1792, 828, 3), dtype=np.uint8)
+    if red:
+        a[168:258, 16:340] = (220, 30, 30)
+    return a
+
+
+def _vary(a, y0, y1, x0, x1, seed):
+    import numpy as np
+
+    b = a.copy()
+    b[y0:y1, x0:x1] = np.random.default_rng(seed).integers(0, 256, b[y0:y1, x0:x1].shape, dtype=np.uint8)
+    return b
+
+
+@pytest.fixture
+def park_list(tmp_path, monkeypatch):
+    from PIL import Image
+
+    from collect_timed_pico_capture import file_hash
+
+    base = _screen(1)
+    prior = tmp_path / navigation.PARK_LIST_RUN
+    ref = prior / navigation.PARK_LIST_SHOT
+    ref.parent.mkdir(parents=True)
+    Image.fromarray(base).save(ref)
+    put(prior / "failed.json", {})
+    monkeypatch.setattr(navigation, "REVIEWED_PARK_LIST", file_hash(ref))
+    root = tmp_path / "M1-RECURSIVE-X"
+    out = root / "heals/before-batch"
+    (out / "selector").mkdir(parents=True)
+    screens = {
+        # The same list with other park cards and another coin count.
+        "list": _vary(_vary(base, 400, 1600, 0, 828, 2), 90, 140, 600, 800, 3),
+        "other_tab": _vary(base, 266, 360, 420, 620, 4),
+        # Another full-screen menu: a red title bar with its own title text.
+        "other_menu": _vary(_screen(5), 190, 230, 30, 200, 7),
+        "gameplay": _screen(6, red=False),
+    }
+
+    class Phone:
+        def __init__(self):
+            self.frames, self.taps, self.n = [], [], 0
+
+        def sleep(self, _):
+            pass
+
+        def check_idle(self):
+            pass
+
+        def execute(self, moves):
+            self.taps.append(moves)
+
+        def shot(self, name):
+            self.n += 1
+            path = out / "selector" / f"{self.n:05d}-{name}.png"
+            Image.fromarray(screens[self.frames.pop(0)]).save(path)
+            return {"path": f"selector/{path.name}", "sha256": file_hash(path)}
+
+    def run(first, *later):
+        phone = Phone()
+        phone.frames = [first, *later]
+        shot = phone.shot("heal-before")
+        record = {"steps": []}
+        result = navigation.reviewed_park_list_exit(phone, root, out, record, shot)
+        return phone, shot, result, record
+
+    return run, ref, prior
+
+
+def test_reviewed_park_list_is_closed_once_and_never_chooses_a_park(park_list):
+    run, *_ = park_list
+    phone, _, after, record = run("list", "list", "gameplay")
+    assert phone.taps == [[["tap", 26, 40]]] and not phone.frames
+    assert after["path"].endswith("after-reviewed-park-list-close.png")
+    assert [max(step["errors"]) < 6 for step in record["steps"][:2]] == [True, True]
+    assert record["steps"][2]["closed"] == [26, 40]
+
+
+@pytest.mark.parametrize("screen", ["gameplay", "other_menu"])
+def test_other_screens_pass_through_untouched(park_list, screen):
+    run, ref, _ = park_list
+    if screen == "gameplay":
+        ref.unlink()  # gameplay never needs the reference
+    phone, shot, result, record = run(screen)
+    assert result == shot and not phone.taps and not record["steps"]
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [("other_tab",), ("list", "other_tab"), ("list", "gameplay"), ("list", "list", "list")],
+)
+def test_park_list_exit_refuses_anything_unreviewed(park_list, frames):
+    run, *_ = park_list
+    with pytest.raises(ValueError) as err:
+        run(*frames)
+    closed = frames == ("list", "list", "list")
+    assert ("did not close" if closed else "differs") in str(err.value)
+
+
+@pytest.mark.parametrize("change", ["hash", "open", "missing"])
+def test_park_list_exit_needs_the_closed_reviewed_reference(park_list, change):
+    run, ref, prior = park_list
+    if change == "hash":
+        ref.write_bytes(ref.read_bytes() + b"x")
+    elif change == "open":
+        (prior / "failed.json").unlink()
+    else:
+        ref.unlink()
+    with pytest.raises((ValueError, FileNotFoundError)):
+        run("list", "list", "gameplay")

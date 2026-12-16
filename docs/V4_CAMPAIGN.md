@@ -180,6 +180,10 @@ Since December 16 the XR2 service runner is the build with the light foreground 
 
 If the phone already shows the route's first park, selecting it does not reload it and its start-view check fails. Scene selection then goes straight to the target, which must still pass its own check, and records `via_unverified` in `heal.json`. A first cycle of any size that stops selecting its park before any recorder closes through `v4_failed.py` as `setup-stopped`, with every booked ID spent.
 
+Before choosing a park, the pre-batch heal closes two reviewed menus left over from an earlier stop: the Reset menu and the Skateparks list on its SLS tab. Each must match its reviewed screenshot twice, 0.4 s apart. The heal then taps only the close X, once, and requires gameplay. It never picks a menu item or a park. Any other menu, including the Skateparks list on another tab, still stops the heal. The references stay on the rig: `M1-RECURSIVE-ROUND4H-20261213/batch-03/never-dispatched/recursive-v2-3m155-100157/scene-selection/00008-session-marker-menu.png` and `V4-RUN-db936618c5336905f2331257795704e6/failed-cycle/collector/heals/before-batch/selector/00001-heal-before.png`. Put both in the media offload's keep list.
+
+Each batch opens its Wi-Fi tunnel to XR2 up to three times, 5 s apart, while it fails before reporting ready. `tunnel.log` records each failed try. A tunnel that reports a different address stops at once.
+
 The board check is record-only (operator, 2026-12-16). The selector proves the board in the board menu, and nothing opens that menu before motion. Each take still photographs its board in the park after selection and compares it with the board before motion. A colour difference over 12 is saved as `deck_check: recorded-mismatch` with its score and screenshot, and collection continues. On 196 saved takes every mismatch was the right board, respawned turned, shifted or worn. Board wear is managed by repairing in game, not by this check. The earlier feature match and agent approval file are removed.
 
 ### Temporary XR2 testing app during one pilot

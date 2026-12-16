@@ -14,7 +14,12 @@ from xr2_timed_paths.run_comparison import connection
 
 from v4_device.context import PILOT, QUAL, active_root
 from v4_device.context import guard as supervised
-from v4_device.navigation import confirm_park, require_tabs, reviewed_reset_exit
+from v4_device.navigation import (
+    confirm_park,
+    require_tabs,
+    reviewed_park_list_exit,
+    reviewed_reset_exit,
+)
 
 UNREACHED = "fixed park route did not reach verified scenery"
 from v4_exclusions import PAIR, check_selection
@@ -115,6 +120,7 @@ def main():
 
                 inspect_idle(root, booking, out / shot["path"], endpoint, opt, s)
             shot = reviewed_reset_exit(s, root, out, record, shot)
+            shot = reviewed_park_list_exit(s, root, out, record, shot)
             require_tabs(s, SEL, out, record, shot)
             inputs = json.loads((root / "controller" / "park-inputs.json").read_text())
             if entry["park_reference"] != inputs[park]["park_reference"]:

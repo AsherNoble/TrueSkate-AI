@@ -192,6 +192,102 @@ def reviewed_reset_exit(s, root, out, record, shot):
     return after
 
 
+# The SLS park list XR2 was left on after a foreground loss during park
+# selection (V4-147-20261214, run 9d26f72d). The next run's heal stopped on it.
+REVIEWED_PARK_LIST = "922942ddb2ca8f47da3c963297c0d29e5bff5828bcf994d8eca087286abc26e7"
+PARK_LIST_RUN = "V4-RUN-db936618c5336905f2331257795704e6"
+PARK_LIST_SHOT = "failed-cycle/collector/heals/before-batch/selector/00001-heal-before.png"
+# Checked on 204 heal and park-selection screenshots: the SKATEPARKS title
+# matches every park list exactly and differs by at least 28.8 elsewhere; the
+# selected SLS tab differs by at most 1.8, another selected tab by at least 15.5.
+PARK_LIST_LIMIT = 6
+
+
+def native(path):
+    with Image.open(path) as im:
+        if im.size != (828, 1792):
+            raise ValueError("unreviewed phone geometry")
+        return np.asarray(im.convert("RGB").resize((414, 896)), dtype=np.float32)
+
+
+def park_list_regions(a):
+    """Close glyph, SKATEPARKS title, SHOW: ALL, the SLS tab, still bottom bar.
+
+    Keys, coins and park cards change over time and are left out, as is the
+    animated Community icon.
+    """
+    return [
+        a[y0:y1, x0:x1]
+        for x0, y0, x1, y1 in (
+            (6, 19, 47, 59),
+            (8, 84, 170, 129),
+            (262, 90, 406, 124),
+            (210, 133, 310, 180),
+            (0, 828, 80, 880),
+            (85, 828, 165, 880),
+            (250, 828, 414, 880),
+        )
+    ]
+
+
+def red_title(a):
+    """Every full-screen menu has a red title bar; gameplay never does."""
+    b = a[84:129, 8:170]
+    return float((b[..., 0] - (b[..., 1] + b[..., 2]) / 2).mean()) > 60
+
+
+def reviewed_park_list_exit(s, root, out, record, shot):
+    """Close only a twice-matched reviewed SLS park list. Never choose a park."""
+    if out != root / "heals/before-batch":
+        raise ValueError("wrong entry")
+
+    def checked(photo):
+        path = out / photo["path"]
+        if (
+            path.resolve().parent != out.resolve() / "selector"
+            or path.is_symlink()
+            or file_hash(path) != photo["sha256"]
+        ):
+            raise ValueError("changed entry screen")
+        return native(path)
+
+    if not red_title(checked(shot)):
+        return shot
+    prior = root.parent / PARK_LIST_RUN
+    ref = prior / PARK_LIST_SHOT
+    if (
+        ref.resolve(strict=True) != ref
+        or file_hash(ref) != REVIEWED_PARK_LIST
+        or not (prior / "failed.json").is_file()
+    ):
+        raise ValueError("unreviewed park list reference")
+    expected = park_list_regions(native(ref))
+
+    def errors(a):
+        return score(park_list_regions(a), expected)
+
+    if errors(checked(shot))[1] >= PARK_LIST_LIMIT:
+        return shot  # another menu; the gameplay check refuses it as before
+    for i in range(2):
+        if i:
+            s.sleep(0.4)
+            shot = s.shot("confirm-reviewed-park-list")
+        found = errors(checked(shot))
+        if max(found) >= PARK_LIST_LIMIT:
+            raise ValueError("screen differs from the inspected park list")
+        record["steps"].append(
+            {"park_list": shot, "errors": found, "reference_sha256": REVIEWED_PARK_LIST}
+        )
+    s.check_idle()
+    s.execute([["tap", 26, 40]])
+    s.sleep(1)
+    after = s.shot("after-reviewed-park-list-close")
+    if errors(checked(after))[1] < PARK_LIST_LIMIT:
+        raise ValueError("park list did not close")
+    record["steps"].append({"closed": [26, 40], "after": after})
+    return after
+
+
 def return_after_anchors(folder, phone, base, http):
     """Choose a single app command before recording, never on a live movie."""
     import base64

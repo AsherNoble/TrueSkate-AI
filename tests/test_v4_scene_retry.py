@@ -105,6 +105,7 @@ def run_scene(tmp_path, monkeypatch, fail, retry=True):
     monkeypatch.setattr(scene, "Selector", lambda *a, **kw: selector)
     monkeypatch.setattr(recorder, "http", lambda *a, **kw: {"value": {"bundleId": "com.trueaxis.skate"}})
     monkeypatch.setattr(scene, "reviewed_reset_exit", lambda *args: args[-1])
+    monkeypatch.setattr(scene, "reviewed_park_list_exit", lambda *args: args[-1])
     monkeypatch.setattr(scene, "require_tabs", lambda *a: events.append("tabs"))
     monkeypatch.setattr(gestures, "verify_workshop", verify)
     monkeypatch.setattr(scene, "validate_scene", lambda *a, **kw: events.append("final") or {})
