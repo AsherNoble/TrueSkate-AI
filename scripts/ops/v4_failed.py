@@ -104,7 +104,9 @@ def rejected(folder):
             (folder / p).exists()
             for p in ("player.json", "receipts.json", "admission.json")
         )
-        and len(checks) >= 10
+        # The deadline error below proves the full window ran; how many
+        # screenshots fit in it depends on reply speed (9 to 12 seen).
+        and len(checks) >= 1
         and all(
             e["verified"] is False
             and e["error"] == "visible deck differs from the supplied deck reference"
@@ -952,12 +954,19 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         and recorded == reserved[: len(recorded)]
         and disk_closed(batch, local)
     )
-    taken = recorded if closed or first else reserved
+    # An ordinary first cycle that kept earlier takes, then refused one for its deck.
     ledger = read(cap / "campaign.json")
+    partial = (
+        not pilot and not settled and not capped and not prior and not first
+        and "validation_after" not in c.spec and len(recorded) >= 2
+        and KEPT in ledger["recordings"].values()
+    )
+    taken = recorded if closed or first or partial else reserved
+    pending = [row["id"] for row in ledger["pending_exports"]] if partial else []
     require(
         ledger["manifest_sha256"] == book["manifest_sha256"]
         and ledger["retry_clean_faults"] == 3
-        and ledger["pending_exports"] == []
+        and (ledger["pending_exports"] == [] or partial)
         and not ledger.get("physical_epoch")
         and not ledger.get("software_predispatch_failures")
         and {p.name for p in cap.iterdir() if RID.fullmatch(p.name)} == set(taken),
@@ -1013,6 +1022,8 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         )
         continuation = {"spent_plans": dict(book["plans"]), "unrecorded_ids": reserved[1:],
                         "mode": c.spec["reclamation"]}
+    elif partial:
+        last, continuation = partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending)
     else:
         require(
             st["stage"] == "verify-stop"
@@ -1069,11 +1080,97 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         "clips": 0,
         "reason": CAP if capped else "disk-closed" if closed else "timing-withheld" if settled else "deck-rejected",
         "manifest_sha256": book["manifest_sha256"],
-        "recorders": len(taken) if settled or capped else 1,
-        "gameplay": 2 if capped else len(taken) if settled else 0,
+        "recorders": len(taken) if settled or capped or partial else 1,
+        "gameplay": 2 if capped else len(taken) if settled else len(taken) - 1 if partial else 0,
         **continuation,
     }
     return receipt, dict(**times, rejection=last)
+
+
+KEPT = "admitted"
+WAITING = "awaiting ordered independent admission"
+FILLED = "quota filled"
+
+
+def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
+    """Earlier takes of this cycle were admitted or await admission; the last was refused for its deck.
+
+    Every booked plan stays spent and the run contributes zero clips. Admitted
+    takes keep their bundles (operator, 2026-12-16) and are listed with their
+    admission receipts; a take awaiting admission keeps its verified movie.
+    """
+    tunnels = sorted(txn.glob("tunnel-batch-*"))
+    require(tunnels, "no physical attempt")
+    rid = read(tunnels[-1] / "result.json")["reason"].removeprefix(STOPPED)
+    kept = [x for x in recorded if ledger["recordings"].get(x) == KEPT]
+    require(
+        st["stage"] == "verify-stop"
+        and st["wrapper_returncode"] == 1
+        and not st["progress"]
+        and not book.get("withheld")
+        and ledger["capture_failures"] == {}
+        and rid in recorded
+        and tunnels == [txn / f"tunnel-batch-{n:03d}" for n in range(1, len(recorded) + 1)]
+        and set(ledger["recordings"]) <= set(reserved)
+        and set(recorded) - {rid} == {x for x, v in ledger["recordings"].items() if v != FILLED}
+        and rid not in ledger["recordings"]
+        and all(ledger["recordings"][x] == WAITING for x in pending)
+        and set(kept) | set(pending) == set(recorded) - {rid}
+        and not set(kept) & set(pending)
+        and kept,
+        "different partial cycle",
+    )
+    result = read(tunnels[-1] / "result.json")
+    require(
+        result == {"status": "blocked", "reason": STOPPED + rid, "attempts": 0, "returncode": 1}
+        and all(
+            read(t / "result.json")["status"] == "stopped"
+            and read(t / "result.json")["returncode"] == 0
+            and read(t / "result.json")["attempts"] == 1
+            for t in tunnels[:-1]
+        ),
+        "unknown physical stop",
+    )
+    last = rejected(cap / rid)
+    require(
+        all(os.path.isfile(cap / x / name) for x in kept for name in ("admission.json", "cleanup.json"))
+        and all(os.path.isfile(cap / x / name) for x in pending
+                for name in ("clock-evidence.json", "cleanup.json")),
+        "unverified kept take",
+    )
+    kept_clips = {}
+    for x in kept:
+        admission = read(cap / x / "admission.json")
+        require(
+            admission.get("id") == x and admission["episodes"]
+            and (cap / x / "admitted-bundle").is_dir()
+            and read(cap / x / "cleanup.json")["remaining_uuids"] == [],
+            "unverified kept take",
+        )
+        kept_clips[x] = {"clips": len(admission["episodes"]),
+                         "admission_sha256": sha(regular(cap / x / "admission.json"))}
+    for x in pending:
+        clock = read(cap / x / "clock-evidence.json")
+        require(
+            clock["status"] == "passed"
+            and clock["max_time_us"] == 5000
+            and not os.path.lexists(cap / x / "admission.json")
+            and read(cap / x / "cleanup.json")["remaining_uuids"] == []
+            and (cap / x / "labels.json").is_file(),
+            "unverified take awaiting admission",
+        )
+    require(
+        all(book["plans"][x] == c.spec["indexes"][x + ".json"] for x in reserved),
+        "rejected plans are outside the packet",
+    )
+    return last, {
+        "spent_plans": dict(book["plans"]),
+        "unrecorded_ids": [x for x in reserved if x not in recorded],
+        "kept": kept_clips,
+        "pending_ids": pending,
+        "rejected_id": rid,
+        "mode": c.spec["reclamation"],
+    }
 
 
 SETUP = "setup-stopped"

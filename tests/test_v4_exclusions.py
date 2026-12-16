@@ -828,3 +828,58 @@ def test_first_take_deck_rejection_spends_the_whole_ordinary_block(stopped_deck,
     (cap / ids[1]).mkdir()
     with pytest.raises(Blocked):
         inspect()
+
+
+def test_deck_rejection_after_kept_takes_lists_them_and_spends_the_block(stopped_deck, tmp_path, monkeypatch):
+    import shutil
+    import v4_failed
+    from v4_failed import check_receipt
+    from v4_predispatch import STOPPED
+
+    cycle, book, inspect = stopped_deck("ordinary")
+    spec = cycle.spec
+    spec.pop("previous_setup")
+    root = tmp_path / "ordinary/collector"
+    cap, desk, txn = root / "captures", root / "controller", root / "batch-01/restore-transaction"
+    ids = [r["id"] for r in spec["preview"]["recordings"]]
+    kept, waiting, refused = ids
+    for rid in ids:
+        shutil.rmtree(cap / rid / "retry-recovery")
+    book = dict(book, withheld=None)
+    replace(cycle.directory / "dispatch.json", dict(booking=replace(desk / "booking.json", book), token="t",
+                                                   utc="2026-12-14T05:30:00Z"))
+    for rid in (kept, waiting):
+        write(cap / rid / "cleanup.json", {"remaining_uuids": []})
+    write(cap / kept / "admission.json", {"id": kept, "episodes": [{}] * 73})
+    (cap / kept / "admitted-bundle").mkdir()
+    write(cap / waiting / "clock-evidence.json", {"status": "passed", "max_time_us": 5000})
+    write(cap / waiting / "labels.json", {})
+    ledger = dict(v4_failed.read(cap / "campaign.json"), capture_failures={},
+                  recordings={kept: "admitted", waiting: "awaiting ordered independent admission"},
+                  pending_exports=[{"id": waiting}])
+    replace(cap / "campaign.json", ledger)
+    stopped = dict(status="stopped", reason="physical attempt cap", attempts=1, returncode=0)
+    for n in (1, 2):
+        (txn / f"tunnel-batch-00{n + 1}").mkdir(exist_ok=True)
+    replace(txn / "tunnel-batch-001/result.json", stopped)
+    write(txn / "tunnel-batch-002/result.json", stopped)
+    write(txn / "tunnel-batch-003/result.json", dict(status="blocked", reason=STOPPED + refused,
+                                                     returncode=1, attempts=0))
+    monkeypatch.setattr(v4_failed, "timing", lambda *a, **k: {"attempts": [{}]})
+    receipt, _ = inspect()
+    assert receipt["reason"] == "deck-rejected" and receipt["clips"] == 0
+    assert receipt["recorders"] == 3 and receipt["gameplay"] == 2
+    assert receipt["kept"] == {kept: {"clips": 73, "admission_sha256": v4_failed.sha(cap / kept / "admission.json")}}
+    assert receipt["pending_ids"] == [waiting] and receipt["rejected_id"] == refused
+    assert receipt["unrecorded_ids"] == [] and receipt["spent_plans"] == book["plans"]
+    check_receipt(receipt, spec, "8" * 64)
+    final = dict(receipt, intent="7" * 64, delivered=1)
+    assert exclusions([final], set()) == set(ids)
+    for change in (dict(kept={}), dict(pending_ids=[]), dict(recorders=1), dict(gameplay=3),
+                   dict(rejected_id=kept), dict(spent_plans={})):
+        with pytest.raises(Blocked):
+            exclusions([dict(final, **change)], set())
+    # A refused take must be the last physical attempt, and a kept take needs its admission.
+    (cap / kept / "admission.json").unlink()
+    with pytest.raises(Blocked):
+        inspect()

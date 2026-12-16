@@ -132,6 +132,7 @@ def valid_stop(item):
                 and item["recorders"] == 1
                 and (opening(item) or closed_rejection(item) or first_deck(item))
             )
+            or partial_deck(item)
             or (
                 item["reason"] == "timing-withheld"
                 and item["gameplay"] == item["recorders"] == 3
@@ -150,6 +151,32 @@ def first_deck(item):
         and item["gameplay"] == 0
         and item["recorders"] == 1
         and item.get("unrecorded_ids") == ids[1:]
+        and spent_block(item)
+    )
+
+
+def partial_deck(item):
+    """A first cycle that kept earlier takes, then refused one for its deck. Every plan stays spent."""
+    ids = item["reserved_ids"]
+    kept = item.get("kept")
+    pending = item.get("pending_ids")
+    rid = item.get("rejected_id")
+    unrecorded = item.get("unrecorded_ids")
+    if not (isinstance(kept, dict) and kept and isinstance(pending, list)
+            and isinstance(unrecorded, list) and rid in ids):
+        return False
+    parts = [*kept, *pending, rid, *unrecorded]
+    return (
+        item["reason"] == "deck-rejected"
+        and len(parts) == len(set(parts)) and set(parts) == set(ids)
+        and unrecorded == [x for x in ids if x in unrecorded]
+        and all(
+            type(v.get("clips")) is int and v["clips"] > 0
+            and re.fullmatch("[0-9a-f]{64}", str(v.get("admission_sha256")))
+            for v in kept.values()
+        )
+        and item["recorders"] == len(kept) + len(pending) + 1
+        and item["gameplay"] == item["recorders"] - 1
         and spent_block(item)
     )
 
@@ -191,7 +218,7 @@ def exclusions(failures, reserved):
             and valid_stop(item)
             and item["delivered"] >= 1
             and len(ids) == len(set(ids))
-            and (len(ids) == 3 or setup_stop(item) or first_deck(item))
+            and (len(ids) == 3 or setup_stop(item) or first_deck(item) or partial_deck(item))
             and all(RID.fullmatch(rid) for rid in ids)
             and not (lost | reserved).intersection(ids)
             and when(item["started"])
@@ -208,7 +235,8 @@ def exclusions(failures, reserved):
         seen.add(run)
     by_run = {row["run"]: row for row in failures}
     for row in failures:
-        if opening(row) or row["schema"] == "v4-rolling-failed-1" or setup_stop(row) or first_deck(row):
+        if (opening(row) or row["schema"] == "v4-rolling-failed-1" or setup_stop(row)
+                or first_deck(row) or partial_deck(row)):
             continue
         parent = by_run.get(row.get("validation_after"))
         require(
