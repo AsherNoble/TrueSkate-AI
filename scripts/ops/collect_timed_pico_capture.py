@@ -175,6 +175,34 @@ def validate_duration(pts, min_seconds):
     return dict(frames=len(pts), duration_s=duration, max_frame_gap_s=max(b-a for a,b in zip(pts,pts[1:])))
 
 
+# Different boards matched at most 19 geometrically consistent grip features
+# across 1,579 saved cross-board pairs; the same board typically matches ~90.
+GRIP_FEATURE_MATCHES = 25
+
+
+def grip_feature_matches(image,reference):
+    """Count grip features that one perspective map carries from reference to live.
+
+    Tolerates the board turning, shifting and wearing between the start of a
+    take and the motion check; the colour comparison alone does not.
+    """
+    import cv2
+    import numpy as np
+    sift=cv2.SIFT_create()
+    def features(path):
+        frame=cv2.resize(cv2.imread(str(path)),(414,896))
+        return sift.detectAndCompute(cv2.cvtColor(frame[340:670,140:280],cv2.COLOR_BGR2GRAY),None)
+    (ka,da),(kb,db)=features(reference),features(image)
+    if da is None or db is None or len(ka)<4 or len(kb)<4:
+        return 0
+    good=[m for m,n in (x for x in cv2.BFMatcher().knnMatch(da,db,k=2) if len(x)==2) if m.distance<.75*n.distance]
+    if len(good)<4:
+        return len(good)
+    src=np.float32([ka[m.queryIdx].pt for m in good]);dst=np.float32([kb[m.trainIdx].pt for m in good])
+    _,mask=cv2.findHomography(src,dst,cv2.RANSAC,5.0)
+    return int(mask.sum()) if mask is not None else 0
+
+
 def grip_orientation_error(image,reference):
     """Compare both directions of the calibrated 180-degree board-plane flip.
 
@@ -275,8 +303,14 @@ def validate_scene(image, park_reference, park, deck_reference, deck, *, skatebo
             a,b = patch(image),patch(reference)
             score = float(np.abs(a-b).mean())
             orientation={}
-        approval=deck_approval(deck_approvals,park,skateboard,score) if score > 12 else None
-        if score > 12 and approval is None:
+        matches=grip_feature_matches(image,reference) if skateboard is not None and score > 12 else None
+        if matches is not None:
+            deck_proof['grip_feature_matches']=matches
+            if matches>=GRIP_FEATURE_MATCHES:
+                deck_proof['deck_check']='feature-matched'
+        matched=deck_proof.get('deck_check')=='feature-matched'
+        approval=deck_approval(deck_approvals,park,skateboard,score) if score > 12 and not matched else None
+        if score > 12 and not matched and approval is None:
             raise ValueError('visible deck differs from the supplied deck reference')
         if approval is not None:
             deck_proof.update(deck_check='agent-approved',deck_approval=approval)

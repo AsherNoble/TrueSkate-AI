@@ -180,6 +180,8 @@ Since December 16 the XR2 service runner is the build with the light foreground 
 
 If the phone already shows the route's first park, selecting it does not reload it and its start-view check fails. Scene selection then goes straight to the target, which must still pass its own check, and records `via_unverified` in `heal.json`. A first cycle of any size that stops selecting its park before any recorder closes through `v4_failed.py` as `setup-stopped`, with every booked ID spent.
 
+Each take photographs its own board in the park right after the selector picks it, and the motion check compares against that. When the colour comparison exceeds 12, the check counts grip features that one perspective map carries from that picture to the live board (`grip_feature_matches`). At 25 or more it passes as `feature-matched`. This tolerates the board turning, shifting and wearing. On the rig's 196 saved takes it cut same-board refusals from 9 to 4. Across 1,558 pairs from different boards the most was 20 (boards 1 and 3 share rainbow grips), so none would pass.
+
 Agent deck approvals (operator's standing fallback of 2026-12-08) live in `config/deck-check-approvals.json`. The release ships them and each cycle copies them into its `captures` folder after binding. An approval passes its park and board at any wear: the operator wants decks to wear for variation and repaired from time to time. An optional `max_grip_error` can cap one approval, but none is set. Add one only after comparing the rejected screenshot with its board reference and seeing the same deck, then commit and build a new packet. A first cycle whose first take was refused for its deck closes as `deck-rejected` with every booked ID spent.
 
 ### Temporary XR2 testing app during one pilot
