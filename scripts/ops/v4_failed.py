@@ -1093,10 +1093,12 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         "clips": 0,
         "reason": CAP if capped else "disk-closed" if closed else "timing-withheld" if settled
         else "preflight-stopped" if "stopped_id" in continuation
-        else GUARD if "guard_id" in continuation else "deck-rejected",
+        else GUARD if "guard_id" in continuation
+        else LINK if last.get("error") == LINK_ERROR else "deck-rejected",
         "manifest_sha256": book["manifest_sha256"],
         "recorders": len(taken) - ("stopped_id" in continuation) if settled or capped or partial else 1,
-        "gameplay": 2 if capped else len(taken) if settled or "guard_id" in continuation
+        "gameplay": 2 if capped else len(taken)
+        if settled or "guard_id" in continuation or last.get("error") == LINK_ERROR
         else len(taken) - 1 if partial else 0,
         **continuation,
     }
@@ -1202,6 +1204,70 @@ def verify_takes(cap, kept, pending, timed):
     return kept_clips, pending_clock
 
 
+LINK = "link-stopped"
+LINK_ERROR = "link-slow"
+LINK_LOG = "RuntimeError: XR2 Wi-Fi link stayed slow: "
+
+
+def link_block(c, st, book, ledger, cap, txn, reserved, recorded, pending, tunnels):
+    """Every take of this cycle finished; the next batch's link check gave up
+    before any recorder (run 4b4d6d20, 2026-12-16: its tunnel was lost).
+    Admitted takes keep their bundles; the rest are withheld, never admitted."""
+    last = tunnels[-1]
+    check = read(last / "link-check.json")
+    files = {p.relative_to(last).as_posix() for p in last.rglob("*")}
+    log = regular(txn.parent / "wrapper.log").read_text().rstrip().splitlines()
+    kept = [x for x in recorded if ledger["recordings"].get(x) == KEPT]
+    timed = [x for x in recorded if ledger["recordings"].get(x) == TIMING]
+    require(
+        st["stage"] == "verify-stop"
+        and st["wrapper_returncode"] == 1
+        and not st["progress"]
+        and not book.get("withheld")
+        and ledger["capture_failures"] == {}
+        and recorded == reserved[: len(recorded)]
+        and tunnels == [txn / f"tunnel-batch-{n:03d}" for n in range(1, len(recorded) + 2)]
+        and all(
+            read(t / "result.json")["status"] == "stopped"
+            and read(t / "result.json")["returncode"] == 0
+            and read(t / "result.json")["attempts"] == 1
+            for t in tunnels[:-1]
+        )
+        and all(
+            name == "link-check.json"
+            or re.fullmatch(r"connection(-[23])?(/(tunnel|wda)\.log)?", name)
+            for name in files
+        )
+        and not any(p.is_symlink() for p in last.rglob("*"))
+        and check["status"] == "slow"
+        and type(check.get("gave_up_after_s")) in (int, float)
+        and check["measurements"]
+        and all("error" in r or r["down_mbps"] < check["min_down_mbps"]
+                for r in check["measurements"])
+        and bool(log) and log[-1].startswith(LINK_LOG)
+        and set(recorded) == {x for x, v in ledger["recordings"].items() if v != FILLED}
+        and all(ledger["recordings"][x] == WAITING for x in pending)
+        and sorted([*kept, *pending, *timed]) == sorted(recorded)
+        and kept,
+        "different link-stopped cycle",
+    )
+    kept_clips, pending_clock = verify_takes(cap, kept, pending, timed)
+    require(
+        all(book["plans"][x] == c.spec["indexes"][x + ".json"] for x in reserved),
+        "plans are outside the packet",
+    )
+    return {"error": LINK_ERROR, "frames": None,
+            "link_check_sha256": sha(regular(last / "link-check.json"))}, {
+        "spent_plans": dict(book["plans"]),
+        "unrecorded_ids": reserved[len(recorded):],
+        "kept": kept_clips,
+        "pending_ids": pending,
+        "pending_clock": pending_clock,
+        **({"timing_withheld_ids": timed} if timed else {}),
+        "mode": c.spec["reclamation"],
+    }
+
+
 def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
     """Earlier takes of this cycle were admitted or await admission; the last was
     refused for its deck, or stopped selecting its park before any recorder.
@@ -1214,6 +1280,8 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
     require(tunnels, "no physical attempt")
     from v4_guard_stop import timeout
 
+    if not (tunnels[-1] / "result.json").exists():
+        return link_block(c, st, book, ledger, cap, txn, reserved, recorded, pending, tunnels)
     reason = read(tunnels[-1] / "result.json")["reason"]
     rid = reason.removeprefix(STOPPED)
     # The next batch refused to record because this take's foreground read went
@@ -2044,7 +2112,7 @@ def check_receipt(receipt, spec, key, *, package=None, published=None, original=
         and (receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]]
              # A later cycle books from the packet's plans; only these stops close one.
              or (later and (receipt.get("setup") in ("connection", "before-take")
-                            or receipt["reason"] in (GUARD, MONITOR, SETUP))
+                            or receipt["reason"] in (GUARD, MONITOR, SETUP, LINK))
                  and set(receipt["reserved_ids"]) == set(receipt.get("spent_plans", {}))))
         and receipt.get("validation_after") == spec.get("validation_after")
         and all(

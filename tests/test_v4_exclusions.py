@@ -1109,3 +1109,72 @@ def test_monitor_stop_between_finished_takes_spends_the_block(stopped_deck, tmp_
             stop()
         replace(path, before)
     stop()
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_link_stop_between_finished_takes_spends_the_block(stopped_deck, tmp_path, monkeypatch, later):
+    """Run 4b4d6d20: after finished takes, the next batch's tunnel was lost and
+    its link check gave up before any recorder."""
+    import json
+    import shutil
+    from types import SimpleNamespace
+    import v4_failed
+    from v4_failed import LINK, LINK_ERROR, LINK_LOG, check_receipt
+
+    spec, book, inspect, cap, ids = kept_cycle(stopped_deck, tmp_path, monkeypatch)
+    kept, waiting, unrecorded = ids
+    root, folder, phase = tmp_path / "ordinary/collector", tmp_path / "ordinary", tmp_path / "ordinary/phase"
+    txn = root / "batch-01/restore-transaction"
+    last = txn / "tunnel-batch-003"
+    shutil.rmtree(cap / unrecorded)
+    (last / "result.json").unlink()
+    for name in ("connection/tunnel.log", "connection/wda.log", "connection-2/tunnel.log"):
+        (last / name).parent.mkdir(exist_ok=True)
+        (last / name).write_text("")
+    lost = {"error": "OSError: [Errno 65] No route to host", "utc": "x"}
+    write(last / "link-check.json", {"status": "slow", "min_down_mbps": 3.0, "gave_up_after_s": 564.2,
+                                      "measurements": [lost, dict(lost, opening=2)]})
+    (root / "batch-01/wrapper.log").write_text("Traceback\n" + LINK_LOG + "copy failed: x after 564 s\n")
+    state = v4_failed.read(folder / "state.json")
+    c = next(x.cell_contents for x in inspect.__closure__ if isinstance(x.cell_contents, SimpleNamespace))
+    if later:
+        spec["cycles"] = [spec["cycles"][0], dict(spec["cycles"][0], tranche="round4m-20261216")]
+        spec["preview"] = dict(spec["preview"], recordings=[
+            dict(r, id="recursive-3m155-1") for r in spec["preview"]["recordings"]])
+        state.update(completed=1, tranche="round4m-20261216")
+        c.index, c.slug = 1, "round4m-20261216"
+        replace(phase / "start.json", {"key": "8" * 64, "utc": "2026-12-14T05:40:00Z"})
+    replace(folder / "state.json", state)
+    receipt, proof = inspect()
+    assert receipt["reason"] == LINK and receipt["clips"] == 0
+    assert receipt["recorders"] == receipt["gameplay"] == 2
+    assert list(receipt["kept"]) == [kept] and receipt["pending_ids"] == [waiting]
+    assert receipt["unrecorded_ids"] == [unrecorded] and receipt["spent_plans"] == book["plans"]
+    assert not {"rejected_id", "stopped_id", "guard_id"} & set(receipt)
+    assert receipt["started"] == ("2026-12-14T05:40:00Z" if later else "2026-12-14T05:25:00Z")
+    assert proof["rejection"]["error"] == LINK_ERROR
+    check_receipt(receipt, spec, "8" * 64)
+    final = dict(receipt, intent="7" * 64, delivered=1)
+    assert exclusions([final], set()) == set(ids)
+    for change in (dict(recorders=1), dict(gameplay=3), dict(unrecorded_ids=[]), dict(kept={}),
+                   dict(stopped_id=kept), dict(reason="monitor-stopped"), dict(spent_plans={})):
+        with pytest.raises(Blocked):
+            exclusions([dict(final, **change)], set())
+    # A passing copy, a capture command, another error or a recorded third take refuses it.
+    for path, value in (
+        (last / "link-check.json", {"status": "slow", "min_down_mbps": 3.0, "gave_up_after_s": 1,
+                                    "measurements": [{"down_mbps": 5.0}]}),
+        (last / "command.json", []),
+        (root / "batch-01/wrapper.log", "RuntimeError: deferred physical callback stopped\n"),
+        (txn / "tunnel-batch-002/result.json", dict(status="blocked", reason="x", attempts=0, returncode=1)),
+    ):
+        before = path.read_text() if path.exists() else None
+        path.write_text(value if isinstance(value, str) else json.dumps(value))
+        with pytest.raises(Blocked):
+            inspect()
+        path.unlink() if before is None else path.write_text(before)
+    (cap / unrecorded).mkdir()
+    with pytest.raises((Blocked, FileNotFoundError)):
+        inspect()
+    (cap / unrecorded).rmdir()
+    inspect()
