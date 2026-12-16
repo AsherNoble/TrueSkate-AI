@@ -1702,7 +1702,7 @@ def main():
             {
                 "applied": args.apply_reviewed,
                 "held": receipt["reserved_ids"],
-                "frames": response["timing"]["rejection"]["frames"],
+                "frames": response["timing"]["rejection"].get("frames"),  # none for a park-selection stop
                 "phases": response["timing"]["phase_seconds"],
                 "delivered": receipt.get("delivered"),
             }
