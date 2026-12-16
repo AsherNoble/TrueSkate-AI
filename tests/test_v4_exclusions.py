@@ -944,3 +944,72 @@ def test_park_selection_stop_after_kept_takes_lists_them_and_spends_the_block(st
         f.write('{"event": "recording-started"}\n')
     with pytest.raises(Blocked):
         inspect()
+
+
+def test_foreground_timeout_after_kept_takes_closes_a_later_ordinary_cycle(stopped_deck, tmp_path, monkeypatch):
+    """Cycle M of run 15a9f326: two admitted takes, one awaiting admission, then a
+    foreground read went unanswered mid-playback and the next batch refused to record."""
+    import shutil
+    import v4_failed
+    import v4_guard_stop
+    from v4_failed import check_receipt
+    from v4_predispatch import STOPPED
+
+    spec, book, inspect, cap, ids = kept_cycle(stopped_deck, tmp_path, monkeypatch)
+    kept, waiting, timed_out = ids
+    root = tmp_path / "ordinary/collector"
+    txn = root / "batch-01/restore-transaction"
+    folder, phase = tmp_path / "ordinary", tmp_path / "ordinary/phase"
+    shutil.rmtree(cap / timed_out)
+    (cap / timed_out).mkdir()
+    write(cap / timed_out / "plan.json", {"id": timed_out})
+    write(cap / timed_out / "stop.json", {"uuid": "U", "confirmed": True})
+    write(cap / timed_out / "recording.json", {"uuid": "U"})
+    write(cap / timed_out / "cleanup.json", {"remaining_uuids": [], "after": 0})
+    (cap / timed_out / "events.jsonl").write_text("{}\n")
+    monkeypatch.setattr(v4_guard_stop, "timeout", lambda take: take.name == timed_out)
+    monkeypatch.setattr(v4_failed, "timeout_trace", lambda take: {"uuid": "U", "frames": "5240"})
+    (txn / "tunnel-batch-003/capture-ahead").mkdir()
+    write(txn / "tunnel-batch-003/capture-ahead/supervisor.json",
+          {"status": "blocked", "reason": STOPPED + timed_out})
+    # The second cycle of a two-cycle packet, booked from the packet's plans.
+    spec["cycles"] = [spec["cycles"][0], dict(spec["cycles"][0], tranche="round4m-20261216")]
+    preview = spec["preview"]
+    spec["preview"] = dict(preview, recordings=[dict(r, id="recursive-3m155-1") for r in preview["recordings"]])
+    state = dict(v4_failed.read(folder / "state.json"), completed=1, tranche="round4m-20261216")
+    replace(folder / "state.json", state)
+    replace(phase / "start.json", {"key": "8" * 64, "utc": "2026-12-14T05:40:00Z"})
+    seen = {}
+    monkeypatch.setattr(v4_failed, "timing", lambda *a, **k: seen.update(opened=a[2], **k) or {"attempts": [{}]})
+    cycle = inspect.__closure__  # the fixture's cycle is reached through its lambda
+    c = next(x.cell_contents for x in cycle if isinstance(x.cell_contents, SimpleNamespace))
+    c.index, c.slug = 1, "round4m-20261216"
+    receipt, proof = inspect()
+    assert receipt["reason"] == "guard-timeout" and receipt["clips"] == 0
+    assert receipt["guard_id"] == timed_out and "rejected_id" not in receipt
+    # The timed-out take recorded and played; its movie is withheld.
+    assert receipt["recorders"] == 3 and receipt["gameplay"] == 3
+    assert list(receipt["kept"]) == [kept] and receipt["pending_ids"] == [waiting]
+    assert receipt["started"] == seen["opened"] == "2026-12-14T05:40:00Z" and seen["cycle"] is c
+    assert proof["rejection"] == {"frames": 5240, "uuid": "U", "error": "guard-read-timeout"}
+    check_receipt(receipt, spec, "8" * 64)
+    final = dict(receipt, intent="7" * 64, delivered=1)
+    assert exclusions([final], set()) == set(ids)
+    for change in (dict(gameplay=2), dict(recorders=2), dict(guard_id=kept),
+                   dict(reason="deck-rejected"), dict(rejected_id=timed_out)):
+        with pytest.raises(Blocked):
+            exclusions([dict(final, **change)], set())
+    # A movie left on the phone, or a take that was admitted, refuses the route.
+    replace(cap / timed_out / "cleanup.json", {"remaining_uuids": ["U"], "after": 1})
+    with pytest.raises(Blocked):
+        inspect()
+    replace(cap / timed_out / "cleanup.json", {"remaining_uuids": [], "after": 0})
+    write(cap / timed_out / "admission.json", {})
+    with pytest.raises(Blocked):
+        inspect()
+    (cap / timed_out / "admission.json").unlink()
+    # A later cycle with no kept take is not closed here.
+    ledger = v4_failed.read(cap / "campaign.json")
+    replace(cap / "campaign.json", dict(ledger, recordings={waiting: ledger["recordings"][waiting]}))
+    with pytest.raises(Blocked):
+        inspect()

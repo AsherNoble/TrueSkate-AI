@@ -888,6 +888,9 @@ def inspect_stop(c, root, folder, key, published_pin=None):
     prior = withheld_ids(c.spec)
     settled = st["stage"] == "settle"
     pilot = c.spec.get("rolling_pair")
+    # A later ordinary cycle books from the packet's plans, not its preview;
+    # only a stop after kept takes can close one here.
+    later = not pilot and c.index > 0
     capped = (
         pilot is True and st["stage"] == "verify-stop" and state["incident"] == "stop"
         and state.get("incident_detail") is None and state["phase"] == "capture"
@@ -895,7 +898,7 @@ def inspect_stop(c, root, folder, key, published_pin=None):
     require(
         start["key"] == key
         and start["run"] == c.spec["run"] == state["run"]
-        and state["completed"] == (c.index if pilot else 0)
+        and state["completed"] == c.index
         and (not pilot or settled or capped)
         and state["status"] == "blocked"
         and state["tranche"] == c.slug
@@ -933,7 +936,7 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         <= when(launch["utc"])
         <= when(done)
         <= when(state["utc"])
-        and (pilot or manifest == c.spec["preview"])
+        and (pilot or later or manifest == c.spec["preview"])
         and len(reserved) == len(set(reserved))
         and (len(reserved) == 3 or not (pilot or "validation_after" in c.spec))
         and 3 <= len(reserved) <= SETUP_IDS
@@ -945,7 +948,7 @@ def inspect_stop(c, root, folder, key, published_pin=None):
     recorded = [rid for rid in reserved if (cap / rid).is_dir()]
     # An ordinary first cycle whose first take was refused for its deck.
     first = (
-        not pilot and not settled and not capped and not prior
+        not pilot and not later and not settled and not capped and not prior
         and "validation_after" not in c.spec and recorded == reserved[:1]
     )
     closed = (
@@ -961,6 +964,7 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         and "validation_after" not in c.spec and len(recorded) >= 2
         and KEPT in ledger["recordings"].values()
     )
+    require(partial or not later, "later cycle without kept takes")
     taken = recorded if closed or first or partial else reserved
     pending = [row["id"] for row in ledger["pending_exports"]] if partial else []
     require(
@@ -1026,6 +1030,9 @@ def inspect_stop(c, root, folder, key, published_pin=None):
                         "mode": c.spec["reclamation"]}
     elif partial:
         last, continuation = partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending)
+        if later:
+            # Start at this cycle's own opening, after the verified cycles' releases.
+            continuation["started"] = read(c.directory / "start.json")["utc"]
     else:
         require(
             st["stage"] == "verify-stop"
@@ -1065,7 +1072,7 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         continuation = rejected_validation(c, book, reserved)
     times = timing(
         folder, root, continuation.get("started", start["started"]), state["utc"],
-        **({"cycle": c} if pilot else {}),
+        **({"cycle": c} if pilot or later else {}),
     )
     wrappers = len(reserved) if capped else 1 + (len(last["guards"]) if settled else len(prior))
     require(len(times["attempts"]) == wrappers, "missing attempt timing")
@@ -1081,16 +1088,19 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         "reserved_ids": reserved,
         "clips": 0,
         "reason": CAP if capped else "disk-closed" if closed else "timing-withheld" if settled
-        else "preflight-stopped" if "stopped_id" in continuation else "deck-rejected",
+        else "preflight-stopped" if "stopped_id" in continuation
+        else GUARD if "guard_id" in continuation else "deck-rejected",
         "manifest_sha256": book["manifest_sha256"],
         "recorders": len(taken) - ("stopped_id" in continuation) if settled or capped or partial else 1,
-        "gameplay": 2 if capped else len(taken) if settled else len(taken) - 1 if partial else 0,
+        "gameplay": 2 if capped else len(taken) if settled or "guard_id" in continuation
+        else len(taken) - 1 if partial else 0,
         **continuation,
     }
     return receipt, dict(**times, rejection=last)
 
 
 KEPT = "admitted"
+GUARD = "guard-timeout"
 WAITING = "awaiting ordered independent admission"
 FILLED = "quota filled"
 
@@ -1127,6 +1137,22 @@ def preflight_stop(folder):
     return {"error": event["error"], "files": files}
 
 
+def guard_timeout(take):
+    """A take whose foreground read went unanswered mid-playback. Its movie was
+    exported and deleted from the phone; it is withheld, never admitted."""
+    exported = timeout_trace(take)
+    cleanup = read(take / "cleanup.json")
+    require(
+        read(take / "stop.json") == {"uuid": exported["uuid"], "confirmed": True}
+        and read(take / "recording.json")["uuid"] == exported["uuid"]
+        and cleanup["remaining_uuids"] == [] and cleanup["after"] == 0
+        and not os.path.lexists(take / "admission.json"),
+        "unverified foreground-timeout take",
+    )
+    return {"frames": int(exported["frames"]), "uuid": exported["uuid"],
+            "error": "guard-read-timeout"}
+
+
 def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
     """Earlier takes of this cycle were admitted or await admission; the last was
     refused for its deck, or stopped selecting its park before any recorder.
@@ -1137,7 +1163,14 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
     """
     tunnels = sorted(txn.glob("tunnel-batch-*"))
     require(tunnels, "no physical attempt")
-    rid = read(tunnels[-1] / "result.json")["reason"].removeprefix(STOPPED)
+    from v4_guard_stop import timeout
+
+    reason = read(tunnels[-1] / "result.json")["reason"]
+    rid = reason.removeprefix(STOPPED)
+    # The next batch refused to record because this take's foreground read went
+    # unanswered mid-playback (same refusal as for a deck or park stop).
+    guard = (rid not in ledger["recordings"] and (cap / rid / "events.jsonl").is_file()
+             and timeout(cap / rid))
     kept = [x for x in recorded if ledger["recordings"].get(x) == KEPT]
     stopped = ledger["recordings"].get(rid) == REFUSAL
     require(
@@ -1159,8 +1192,10 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         "different partial cycle",
     )
     result = read(tunnels[-1] / "result.json")
+    worker = read(tunnels[-1] / "capture-ahead/supervisor.json") if guard else None
     require(
         result == {"status": "blocked", "reason": STOPPED + rid, "attempts": 0, "returncode": 1}
+        and (not guard or (worker["status"] == "blocked" and worker["reason"] == reason))
         and all(
             read(t / "result.json")["status"] == "stopped"
             and read(t / "result.json")["returncode"] == 0
@@ -1169,7 +1204,8 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         ),
         "unknown physical stop",
     )
-    last = preflight_stop(cap / rid) if stopped else rejected(cap / rid)
+    last = (guard_timeout(cap / rid) if guard else preflight_stop(cap / rid) if stopped
+            else rejected(cap / rid))
     require(
         all(os.path.isfile(cap / x / name) for x in kept for name in ("admission.json", "cleanup.json"))
         and all(os.path.isfile(cap / x / name) for x in pending
@@ -1211,7 +1247,7 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         "kept": kept_clips,
         "pending_ids": pending,
         "pending_clock": pending_clock,
-        ("stopped_id" if stopped else "rejected_id"): rid,
+        ("guard_id" if guard else "stopped_id" if stopped else "rejected_id"): rid,
         "mode": c.spec["reclamation"],
     }
 
@@ -1728,7 +1764,7 @@ def check_receipt(receipt, spec, key, *, package=None, published=None, original=
         and receipt["clips"] == 0
         and (receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]]
              # A later cycle books from the packet's plans; only a connection stop closes one.
-             or (later and receipt.get("setup") == "connection"
+             or (later and (receipt.get("setup") == "connection" or receipt["reason"] == GUARD)
                  and set(receipt["reserved_ids"]) == set(receipt.get("spent_plans", {}))))
         and receipt.get("validation_after") == spec.get("validation_after")
         and all(

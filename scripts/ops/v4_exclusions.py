@@ -162,15 +162,17 @@ def partial_deck(item):
     kept = item.get("kept")
     pending = item.get("pending_ids")
     stopped = item["reason"] == "preflight-stopped"
-    rid = item.get("stopped_id" if stopped else "rejected_id")
+    # A foreground timeout recorded gameplay; its movie is withheld, never admitted.
+    guard = item["reason"] == "guard-timeout"
+    rid = item.get("stopped_id" if stopped else "guard_id" if guard else "rejected_id")
     unrecorded = item.get("unrecorded_ids")
     if not (isinstance(kept, dict) and kept and isinstance(pending, list)
             and isinstance(unrecorded, list) and rid in ids):
         return False
     parts = [*kept, *pending, rid, *unrecorded]
     return (
-        item["reason"] in ("deck-rejected", "preflight-stopped")
-        and ("rejected_id" in item) != stopped
+        item["reason"] in ("deck-rejected", "preflight-stopped", "guard-timeout")
+        and sum(k in item for k in ("rejected_id", "stopped_id", "guard_id")) == 1
         and len(parts) == len(set(parts)) and set(parts) == set(ids)
         and unrecorded == [x for x in ids if x in unrecorded]
         and all(
@@ -179,7 +181,7 @@ def partial_deck(item):
             for v in kept.values()
         )
         and item["recorders"] == len(kept) + len(pending) + (not stopped)
-        and item["gameplay"] == len(kept) + len(pending)
+        and item["gameplay"] == len(kept) + len(pending) + guard
         and spent_block(item)
     )
 
