@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 from v4_device.context import PILOT
 from v4_eta import when
-from v4_runtime import read, regular, released, require, sha, utc
+from v4_runtime import Blocked, read, regular, released, require, sha, utc
 
 # Promoted after the December 16 pilot: the earlier runner plus a light
 # foreground-identity route. Built from WebDriverAgent fork commit e638c8da.
@@ -168,6 +168,9 @@ def location(rig, name):
     return path
 
 
+OTHER_BUILD = "XR2 services verified for another build"
+
+
 def last_verified(rig, revision=REVISION):
     """Follow the current receipt, including the original per-pair format."""
     head = read(rig.runtime / CURRENT)
@@ -203,19 +206,25 @@ def last_verified(rig, revision=REVISION):
         <= when(receipt["checked"])
         <= when(done)
         and receipt["signed"] == sha(regular(folder / "signed.json"))
-        and receipt["revision"] == revision
         and receipt["idle"] is True
         and receipt["replies"] >= 5
         and receipt["game"] is True,
         "missing XR2 service verification",
     )
+    require(receipt["revision"] == revision, OTHER_BUILD)
     return folder, receipt
 
 
 def ready(rig, deadline, revision=REVISION):
     if not os.path.lexists(rig.runtime / CURRENT):
         return False
-    folder, receipt = last_verified(rig, revision)
+    try:
+        folder, receipt = last_verified(rig, revision)
+    except Blocked as e:
+        # A fully verified older build is simply not ready for this release.
+        if str(e) != OTHER_BUILD:
+            raise
+        return False
     if min(map(when, receipt["expires"].values())) <= max(when(utc()), when(deadline)):
         return False
     return products(folder, config(rig), deadline, revision) == receipt["expires"]

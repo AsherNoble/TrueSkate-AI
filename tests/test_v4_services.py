@@ -198,13 +198,20 @@ def test_ready_requires_two_launch_proofs_and_real_release(rig, monkeypatch):
         {"replies": 4},
         {"game": False},
         {"idle": False},
-        {"revision": "unknown"},
         {"token": "other"},
         {"signed": "changed"},
     ):
         put(dict(body, **update))
         with pytest.raises(rt.Blocked):
             vs.ready(rig, deadline)
+    # A fully proven other build is not ready, and is ready only for its own build.
+    put(dict(body, revision=vs.PREVIOUS_REVISION))
+    assert not vs.ready(rig, deadline)
+    with pytest.raises(rt.Blocked, match="another build"):
+        vs.last_verified(rig)
+    put(dict(body, revision=vs.PREVIOUS_REVISION, replies=4))
+    with pytest.raises(rt.Blocked, match="missing XR2 service verification"):
+        vs.ready(rig, deadline)
     put(body)
     # Repeated service checks have their own immutable receipts.
     proof = rt.write(work / "working.json", body)
