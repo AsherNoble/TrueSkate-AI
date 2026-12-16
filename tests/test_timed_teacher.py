@@ -786,3 +786,42 @@ def test_v2_warm_start_scores_init_as_epoch_zero_and_stops_on_patience(synthetic
                  lr=1e-4,resume=True)==history
     with pytest.raises(ValueError,match="same width"):
         train(manifest,manifest.parent/"v2b",epochs=1,width=8,device="cpu",init=first/"best.pt")
+
+
+def test_excluded_recordings_stay_listed_but_never_train(synthetic_recursive_bundle, tmp_path, monkeypatch):
+    from trueskate_ai.idm import timed_dataset as td
+    from trueskate_ai.idm.timed_training import train
+    ledger = td.excluded_recordings()
+    assert len(ledger) == 28 and set(ledger.values()) == {"three-buffer display state"}
+    root = synthetic_recursive_bundle.parent
+    data = json.loads(synthetic_recursive_bundle.read_text())
+    singles = []
+    for row in data["recordings"]:
+        single = root/f"single-{row['id']}"
+        (single/row["id"]).mkdir(parents=True)
+        for key in ("frames", "pts", "labels"):
+            (single/row[key]).write_bytes((root/row[key]).read_bytes())
+        (single/"skateboards.json").write_bytes((root/"skateboards.json").read_bytes())
+        (single/"bundle.json").write_text(json.dumps(dict(schema=BUNDLE_SCHEMA, recordings=[row])))
+        singles.append(single/"bundle.json")
+    fake = tmp_path/"excluded.json"
+    fake.write_text(json.dumps(dict(schema="excluded-recordings-v1", recordings=[
+        dict(id="fixture-test", reason="three-buffer display state")])))
+    monkeypatch.setattr(td, "EXCLUDED_PATH", fake)
+    with pytest.raises(ValueError, match="1 excluded"):
+        train(synthetic_recursive_bundle, root/"refused", epochs=1, width=4, device="cpu")
+    assert not (root/"refused").exists()
+    result = td.combine_bundles(singles, root/"kept", exclude=td.excluded_recordings())
+    assert result["recordings"] == 2 and result["excluded"] == 1
+    made = json.loads((root/"kept/bundle.json").read_text())
+    source, _ = load_bundle(singles[2])
+    assert made["excluded"] == [dict(id="fixture-test", reason="three-buffer display state",
+                                     split="test", source_bundle=source)]
+    assert not (root/"kept/fixture-test").exists()
+    td.refuse_excluded(root/"kept/bundle.json")
+    with pytest.raises(ValueError, match="every recording"):
+        td.combine_bundles(singles[2:], root/"none", exclude=td.excluded_recordings())
+    fake.write_text(json.dumps(dict(schema="excluded-recordings-v1", recordings=[
+        dict(id="a", reason="x"), dict(id="a", reason="y")])))
+    with pytest.raises(ValueError, match="duplicate"):
+        td.excluded_recordings()

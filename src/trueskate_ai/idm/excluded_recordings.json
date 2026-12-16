@@ -1,0 +1,230 @@
+{
+  "schema": "excluded-recordings-v1",
+  "note": "Stored and archived, never trained on. combine leaves them out and lists them; train refuses any bundle that holds one.",
+  "recordings": [
+    {
+      "id": "recursive-20011",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2903,
+      "three_buffer_frames": 1212,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-20015",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2877,
+      "three_buffer_frames": 12,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-20040",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2868,
+      "three_buffer_frames": 2570,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-20046",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2826,
+      "three_buffer_frames": 299,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-20059",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2781,
+      "three_buffer_frames": 624,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-20075",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2852,
+      "three_buffer_frames": 2009,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-20115",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2904,
+      "three_buffer_frames": 2229,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-20118",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2849,
+      "three_buffer_frames": 1883,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-20128",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2908,
+      "three_buffer_frames": 2221,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-20252",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2837,
+      "three_buffer_frames": 2730,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-20254",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2867,
+      "three_buffer_frames": 2486,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-2m95-40126",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 6121,
+      "three_buffer_frames": 1780,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-3m155-40241",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 9663,
+      "three_buffer_frames": 12,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-3m155-40245",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 9714,
+      "three_buffer_frames": 9462,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-3m155-40253",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 9725,
+      "three_buffer_frames": 7610,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-3m155-40357",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 9731,
+      "three_buffer_frames": 12,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-3m155-40477",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 9703,
+      "three_buffer_frames": 12,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-3m155-40497",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 9630,
+      "three_buffer_frames": 5228,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-3m155-70000",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 9571,
+      "three_buffer_frames": 5674,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-3m155-70168",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 9769,
+      "three_buffer_frames": 23,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-v2-30054",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2868,
+      "three_buffer_frames": 60,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-v2-30065",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2913,
+      "three_buffer_frames": 2586,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-v2-30078",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2849,
+      "three_buffer_frames": 15,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-v2-30082",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 2924,
+      "three_buffer_frames": 173,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-v2-3m155-100021",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 9576,
+      "three_buffer_frames": 12,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-v2-3m155-100088",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 9674,
+      "three_buffer_frames": 12,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-v2-3m155-50050",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 9761,
+      "three_buffer_frames": 13,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    },
+    {
+      "id": "recursive-v2-3m155-50059",
+      "reason": "three-buffer display state",
+      "decided": "2026-12-16 operator",
+      "game_frames": 9656,
+      "three_buffer_frames": 12,
+      "evidence": "V4-147-20261214/step4/state.jsonl"
+    }
+  ]
+}
