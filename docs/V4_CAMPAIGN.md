@@ -174,6 +174,12 @@ Launch `trial` once on the rig with that digest, the same ticket and deadline, a
 
 After a lost connection, inspect `V4-IDENTITY-<ticket>` and the board. Do not repeat a launch. A `restore-required.json` records the intent before the swap. Require `original-verified.json`, the original live revision, matching release marker and board and the unchanged service proof before declaring success. If the worker died with a pending restoration, `recover` can only use its existing unexpired booking. It checks the installed version without another install if an attempt to restore is already logged. An unverified restore keeps the booking for human intervention. A successful comparison never clears a collection stop.
 
+### Promoted XR2 runner
+
+Since December 16 the XR2 service runner is the build with the light foreground read (WebDriverAgent fork `e638c8da`). `v4_services.REVISION` names it and `PREVIOUS_REVISION` the runner it replaced. Every V4 booking uses the light read. To promote a staged app, run `v4_renew.py --promote TICKET` over SSH with the campaign lock free. It reuses the staged `V4-IDENTITY-<ticket>` app only if its helper and diagnostic revision match, takes the signing identities from the verified pair's own signatures, signs on the desktop session and reads provisioning profiles directly. Then `install-services` with `--service-folder` installs it and writes a fresh service receipt. An older receipt reads as not ready, never as verified. The temporary-app sections below apply only to the replaced runner.
+
+If the phone already shows the route's first park, selecting it does not reload it and its start-view check fails. Scene selection then goes straight to the target, which must still pass its own check, and records `via_unverified` in `heal.json`. A first cycle of any size that stops selecting its park before any recorder closes through `v4_failed.py` as `setup-stopped`, with every booked ID spent.
+
 ### Temporary XR2 testing app during one pilot
 
 This needs its own approval. Stage the app as above with a fresh ticket and a deadline at least 75 minutes after the latest possible pilot end. Prepare with `--rolling-pair --identity TICKET PIN DEADLINE`, then `install`. `swap` starts one detached rig worker. It proves the original runner, installs the temporary one, releases the rig and waits. Then use the ordinary `run`. Neither the run nor any later cycle starts unless that packet's app is installed and its worker is alive.

@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-16 — Light-read runner promoted, park route fix, 6-hour run (V4-147-20261214)
+
+- **Ran** Promoted the XR2 runner with the light foreground read (fork e638c8da) in place of the temporary-swap route; service check passed. The first 6-hour run (f943f055) stopped selecting its park: the phone already showed Newark, the route's first stop, so selecting it did not reload and its check refused. Closed it with all 9 booked IDs spent. Relaunched as run 7a3b2880 on commit 55e82e26, which skips an unverified intermediate park and still requires the target's check.
+- **Result** On relaunch Newark refused as expected, Double Infinity verified on its first check and recording began.
+- **Decision** Operator: exclude the 28 recordings with any three-buffer frames from training (kept on file, listed in each combined bundle) and record replacements. They held 783 of IDM v3's 5,455 clips, plus four round-4 recordings.
+
 ## 2026-12-16 — Pilot 3 closed, fresh pilot on the overlay reset (V4-147-20261214)
 
 - **Ran** Closed pilot 3 (run db96b386), which stopped selecting Paris because the media offload had deleted two reference screenshots. A new `setup-stopped` closure verified that no recorder had started, retired IDs 100249, 100253 and 100258 and closed its alert. Launched run 759e691c on commit 5a92c2c1 with the overlay reset and tolerant display timing log reader.
@@ -178,21 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Used the same BT.709 brightness conversion for the qualified Paris diagnostic and stock recording checks.
 - **Result** Two board 0 recordings passed timing and admission for 146 clips. A board 1 timeout left a 196.597 s movie. Its saved export and recorder cleanup verified, and it failed duration as expected.
 - **Decision** Keep the Paris conversion and 5 ms gate. Retain the failed movie as evidence only. Resume after a fresh scene check and settlement of the earlier admission.
-
-## 2026-12-13 — Offline R4e verification and disk budget (IDM-DRIVE-RETENTION-20261212)
-
-- **Ran** tested the storage verifier against the E collector, including changes to the booking, closure, locks and timing evidence. Checked the A–D recording indexes and clip review inputs on the laptop.
-- **Result** all 327 tests passed. The 24 indexes matched 1,537 source windows. The largest sample needed 2.595 GiB including packs. D's board showed a deferred scratch task that yields to the physical lock.
-- **Decision** recheck the exact terms and live ownership after E releases. Reserve about 53 GiB free and check the actual sample size. Test CPU admission during compact upload only under exclusive storage control. Keep all cleanup gates.
-
-## 2026-12-13 — Verified R4d archive and rig release (IDM-DRIVE-TRANCHE-ROUND4D-20261212)
-
-- **Ran** archived six admitted recordings and 438 clips. The laptop matched all 69 Drive objects. A full 190-file restore reproduced the admission digest on the rig. No model was scored.
-- **Result** publication took 20m23s at 41.4 GB/h of source data, deep restore took 12m23s, and handback took 44m18s overall. Reclaiming the 12 verified inactive original pixel files freed 6.36 GiB. The final check found 73.08 GiB free and matched all 13 preserved preflight files for 70464.
-- **Decision** use actual free space for the next batch. Keep the compact recording bundles, timestamps, proof files and withheld recordings. The October reservation blocked the optional overlap, so the sample check ran separately.
-
-## 2026-12-13 — Double Infinity preflight and V4d archive (M1-RECURSIVE-ROUND4D-20261212)
-
-- **Ran** Reviewed a reversed deck and a later Reset menu refusal. Preserved the entire preflight and closed the paused batch through ordinary offline admission.
-- **Result** Six recordings yielded 438 usable clips. Five failed timing, two failed capture and one stopped before recorder start. Drive checks covered all 69 objects. The restored recording reproduced its admission digest.
-- **Decision** Use one take per tunnel. Count recovery and the 44-minute archive in the forecast. Keep the rejected recordings excluded and the three-fault cap unchanged.
