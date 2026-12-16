@@ -60,6 +60,13 @@ def test_rate_preserves_a_long_recovery_and_is_repeatable():
     assert forecast(rows, [], total=292, now=END)["target"] is None
 
 
+DNS = (
+    "rclone lsjson failed (exit 1): 2026/12/16 10:03:02 CRITICAL: Failed to create file system for "
+    '"remote:archive/recordings/round4o-20261216/recursive-3m155-70384": couldn\'t find root directory ID: '
+    'Get "https://www.googleapis.com/drive/v3/files/root?alt=json": dial tcp: lookup www.googleapis.com: no such host\n'
+)
+
+
 @pytest.mark.parametrize(
     "message,ok",
     [
@@ -70,6 +77,13 @@ def test_rate_preserves_a_long_recovery_and_is_repeatable():
         ("identity differs", False),
         ("duplicate remote", False),
         ("permission denied", False),
+        (DNS, True),
+        (DNS.replace("no such host", "i/o timeout").replace("lookup www.googleapis.com", "lookup www.googleapis.com on [::1]:53"), True),
+        (DNS.replace("lookup www.googleapis.com: no such host", "dial tcp [2001:db8::1]:443: connect: no route to host").replace("dial tcp: dial tcp", "dial tcp"), True),
+        (DNS.replace("exit 1", "exit 3"), False),
+        (DNS.replace("CRITICAL: Failed to create file system", "ERROR : object: Failed to copy"), False),
+        (DNS.replace("no such host", "permission denied"), False),
+        (DNS + "2026/12/16 10:03:03 ERROR : quota exceeded\n", False),
     ],
 )
 def test_strict_transport_retry_only(message, ok):

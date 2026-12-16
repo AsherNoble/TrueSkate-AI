@@ -244,6 +244,15 @@ def serial_restore(work, store, scratch, plan, pins):
     }
 
 
+# rclone exits 1 before any transfer when it cannot reach Drive to open the
+# remote at all, as in the 2026-12-16 rig DNS outage.
+UNREACHED = (
+    r"rclone [a-z0-9-]+ failed \(exit 1\): \S+ \S+ CRITICAL: Failed to create file system"
+    r" for \"[^\"\n]*\": .*dial tcp(?:: lookup \S+(?: on \S+)?: (?:no such host|i/o timeout)"
+    r"| \S+: connect: (?:network is unreachable|no route to host))\n?"
+)
+
+
 def transient_upload(message):
     # Only a positive transport failure merits automatic retry. Never retry a
     # failed identity, duplicate, space, permission, admission or receipt check.
@@ -253,6 +262,7 @@ def transient_upload(message):
             message,
             re.DOTALL,
         )
+        or re.fullmatch(UNREACHED, message)
     )
 
 
