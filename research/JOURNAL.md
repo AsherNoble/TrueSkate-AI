@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-16 — A lost XR2 tunnel stopped cycle O after five kept takes (V4-147-20261214, run 4b4d6d20)
+
+- **Ran** Cycle O recorded six takes in 68 min, then the seventh batch's tunnel reported transport-lost. Ten link copies through it over 9.5 min found no route to host while XR2 answered ping, and the run stopped as "slow link".
+- **Result** Closed as the new `link-stopped`: 5 takes kept (365 clips, outside the run's count), 1 withheld by timing, 9 IDs retired. Two takes the stopped label worker had already admitted still read "waiting" in the ledger, which updates at the next batch.
+- **Decision** A failed link copy now opens a new tunnel, at most three per batch, inside the same 10-min budget. Relaunched as run c12b4927 (8 h, to the ntfy reset) from round4o.
+
 ## 2026-12-16 — A board left mid-trick hid the park button (V4-147-20261214, run e024ec9b)
 
 - **Ran** Cycle N verified 365/365 clips in 93 min (234.8/h). Cycle O's heal then stopped before any take: cycle N's last take left the board balanced on its edge with its trick text showing, and the game kept the navigation bar hidden. Closed as `setup-stopped` (9 IDs retired); the setup closure now accepts a later cycle.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** checked F receipt times, replayed all ten metadata reads per pair against simulated storage and reconciled 112 legacy R2 receipts with removal and audit records.
 - **Result** F averaged 86 seconds per pair. Its recorded 13–16 second gap between names includes local checks. With 20 ms simulated delay per read, paired checks took 138 ms median versus 257 ms serial. All 218 storage tests passed.
 - **Decision** leave serial reads as default and measure both dry runs under a future reviewed lease. The five shortlisted R2 pairs are 2.33 GiB logically and contribute zero capacity until independently cleared and verified.
-
-## 2026-12-13 — V4g foreground stop and idle decode handoff (M1-RECURSIVE-ROUND4G-20261213)
-
-- **Ran** Reconciled two interrupted attempts. Preserved the six setup files for 70152 after True Skate left the foreground before recording. Closed the paused ledger with zero pending exports.
-- **Result** Four complete takes yielded 292 trainable clips. V4a–f have 2,267 verified clips. Across 190 offline tests the collector kept the two-thread ceiling, strict native decode, admission checks and single-take tunnel.
-- **Decision** On fresh park and board blocks, allow a fully transferred movie to finish decoding in the next tunnel only if the previous labels and packs are complete. Drain normally after a fault or withhold. Count time through storage release before judging the gain.
