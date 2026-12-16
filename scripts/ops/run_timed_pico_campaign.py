@@ -132,6 +132,15 @@ def all_dense_caps():
     return set().union(*(dense_caps(p) for p in CONTINUOUS_PROFILES))
 
 
+def entry_dense_cap(cap,entry):
+    """A dense continuous cap of this entry's own plan profile.
+
+    Each profile's dense and overlap caps are disjoint, but across profiles
+    they overlap (95 s dense 18-28 against 42 s overlap 13-20), so the test
+    never uses the union. A 42 s plan keeps main's CONTINUOUS_CLIP_CAPS test."""
+    return cap in all_dense_caps() and cap in dense_caps(continuous_profile(load(Path(entry['plan']))))
+
+
 def dense_episode_options(limit, native_frames):
     """Maximize genuine disjoint count, then prefer mixed native lengths.
 
@@ -848,7 +857,7 @@ def run(args):
                     return defer_smoke('independent timing withheld')
                 return bool(ready is False and (receivers or pending_limit or defer_exhausted) and not smoke)
             options={'clips_per_recording':entry_cap} if entry_cap!=3 else {}
-            if (repeat_short or entry_cap in all_dense_caps()) and not smoke:options['repeat_short_windows']=True
+            if (repeat_short or entry_dense_cap(entry_cap,entry)) and not smoke:options['repeat_short_windows']=True
             overlap=overlap_policy(state,entry)
             if overlap:options['overlap_strides']=overlap['strides']
             if selected_only:options['selected_only_pack']=True
