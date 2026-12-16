@@ -172,12 +172,13 @@ def _diagnostic(folder, deadline, source, payload):
     )
 
 
-def desktop_signer(rig, folder):
+def desktop_signer(rig, folder, allowed=None):
     """Keep board access in the controller. Only codesign needs the login keychain."""
     app = folder / APPS[0]
+    allowed = allowed or (lambda package: package in (app / FRAME, app / TEST, app))
 
     def desktop(package, identity, *flags):
-        require(package in (app / FRAME, app / TEST, app)
+        require(allowed(package)
                 and package.resolve(strict=True) == package, "unexpected signing target")
         with tempfile.TemporaryDirectory(dir=folder) as temp:
             scratch = Path(temp)

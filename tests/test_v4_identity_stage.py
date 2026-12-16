@@ -167,7 +167,7 @@ def test_promotion_signs_staged_runner_with_verified_helper(setup, monkeypatch, 
     rt.write(delivered, library())
     st.stage(s.rig, s.folder, delivered, s.deadline)
     calls = []
-    monkeypatch.setattr(v4_renew, "stage", lambda *args: calls.append(args) or "expires")
+    monkeypatch.setattr(v4_renew, "stage", lambda *args, **kw: calls.append((args, kw)) or "expires")
     monkeypatch.setattr(s.rig, "free", lambda: 70 * 2**30)
     ticket = s.folder.name.removeprefix("V4-IDENTITY-")
     name = "V4-XR2-promoted"
@@ -182,8 +182,12 @@ def test_promotion_signs_staged_runner_with_verified_helper(setup, monkeypatch, 
         ticket = "f" * 12
     if change == "ready":
         assert v4_renew.stage_promoted(s.rig, name, ticket, s.deadline) == "expires"
-        assert calls == [(s.rig, s.rig.evidence / name,
-                          {st.APPS[0]: s.app, st.APPS[1]: s.old / st.APPS[1]}, s.deadline)]
+        (args, kw), = calls
+        assert args == (s.rig, s.rig.evidence / name,
+                        {st.APPS[0]: s.app, st.APPS[1]: s.old / st.APPS[1]}, s.deadline)
+        assert kw["identities"] == {hashlib.sha1(b"cert").hexdigest().upper()}
+        with pytest.raises(rt.Blocked, match="signing target"):
+            kw["signer"](s.app, "identity")
     else:
         with pytest.raises((rt.Blocked, FileNotFoundError)):
             v4_renew.stage_promoted(s.rig, name, ticket, s.deadline)

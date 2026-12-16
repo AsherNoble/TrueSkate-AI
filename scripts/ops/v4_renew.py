@@ -91,14 +91,14 @@ def sign(path, identity, *flags):
     )
 
 
-def stage(rig, folder, originals, deadline):
+def stage(rig, folder, originals, deadline, *, signer=sign, identities=None):
     """Reuse the already measured, revision-stamped binaries, changing only signatures."""
     require(
         not list(folder.iterdir()) and when(utc()) < when(deadline),
         "nonempty staging or elapsed deadline",
     )
     cfg = config(rig)
-    identities = set(
+    identities = identities or set(
         re.findall(
             r"\b[A-F0-9]{40}\b",
             subprocess.run(
@@ -150,8 +150,8 @@ def stage(rig, folder, originals, deadline):
         ):
             for nested in sorted(app.glob(pattern)):
                 require(nested.resolve(strict=True) == nested, "aliased nested code")
-                sign(nested, identity, "--preserve-metadata=entitlements")
-        sign(
+                signer(nested, identity, "--preserve-metadata=entitlements")
+        signer(
             app,
             identity,
             "--entitlements",
@@ -200,9 +200,11 @@ def stage_promoted(rig, name, ticket, deadline):
     """Sign the staged identity runner and the verified helper as the service pair.
 
     One promotion from the previous runner. No device writes; install-services
-    then installs and proves the pair live.
+    then installs and proves the pair live. Runs over SSH: SSH cannot reach the
+    login keychain and the desktop session cannot read the rig board, so only
+    codesign runs on the desktop, with the signer of the verified pair.
     """
-    from v4_identity_stage import RECEIPT, validate
+    from v4_identity_stage import RECEIPT, _signature, desktop_signer, validate
 
     require(
         re.fullmatch(r"V4-XR2-[a-zA-Z0-9-]{1,64}", name)
@@ -227,8 +229,14 @@ def stage_promoted(rig, name, ticket, deadline):
         destination = rig.evidence / name
         destination.mkdir(mode=0o700)
         rig.idle()
+        folder = location(rig, name)
+        identities = {
+            hashlib.sha1(_signature(old / app, folder)[0]).hexdigest().upper()
+            for app in APPS
+        }
         apps = {APPS[0]: staged / APPS[0], APPS[1]: helper}
-        return stage(rig, location(rig, name), apps, deadline)
+        signer = desktop_signer(rig, folder, lambda package: package.is_relative_to(folder))
+        return stage(rig, folder, apps, deadline, signer=signer, identities=identities)
 
 
 def main():
