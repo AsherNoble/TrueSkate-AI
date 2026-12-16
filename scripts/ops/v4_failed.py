@@ -1225,7 +1225,10 @@ def link_block(c, st, book, ledger, cap, txn, reserved, recorded, pending, tunne
         and not st["progress"]
         and not book.get("withheld")
         and ledger["capture_failures"] == {}
-        and recorded == reserved[: len(recorded)]
+        # A plan skipped because its park's clips were already filled is never recorded.
+        and recorded
+        and all(ledger["recordings"].get(x) == FILLED
+                for x in reserved[: reserved.index(recorded[-1])] if x not in recorded)
         and tunnels == [txn / f"tunnel-batch-{n:03d}" for n in range(1, len(recorded) + 2)]
         and all(
             read(t / "result.json")["status"] == "stopped"
@@ -1259,7 +1262,7 @@ def link_block(c, st, book, ledger, cap, txn, reserved, recorded, pending, tunne
     return {"error": LINK_ERROR, "frames": None,
             "link_check_sha256": sha(regular(last / "link-check.json"))}, {
         "spent_plans": dict(book["plans"]),
-        "unrecorded_ids": reserved[len(recorded):],
+        "unrecorded_ids": [x for x in reserved if x not in recorded],
         "kept": kept_clips,
         "pending_ids": pending,
         "pending_clock": pending_clock,

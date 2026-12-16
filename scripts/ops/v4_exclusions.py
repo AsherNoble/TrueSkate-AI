@@ -215,7 +215,7 @@ def between_takes(item):
         item["reason"] in ("monitor-stopped", "link-stopped")
         and not {"rejected_id", "stopped_id", "guard_id"}.intersection(item)
         and len(parts) == len(set(parts)) and set(parts) == set(ids)
-        and unrecorded == ids[recorded:]
+        and unrecorded == [x for x in ids if x in unrecorded]
         and all(
             type(v.get("clips")) is int and v["clips"] > 0
             and re.fullmatch("[0-9a-f]{64}", str(v.get("admission_sha256")))

@@ -1156,6 +1156,12 @@ def test_link_stop_between_finished_takes_spends_the_block(stopped_deck, tmp_pat
     check_receipt(receipt, spec, "8" * 64)
     final = dict(receipt, intent="7" * 64, delivered=1)
     assert exclusions([final], set()) == set(ids)
+    # A plan skipped for a filled park sits among the recorded ones, in booking order.
+    skipped = dict(final, reserved_ids=[kept, unrecorded, waiting])
+    assert exclusions([skipped], set()) == set(ids)
+    with pytest.raises(Blocked):
+        exclusions([dict(skipped, reserved_ids=[unrecorded, kept, waiting], unrecorded_ids=[unrecorded, kept],
+                         kept={})], set())
     for change in (dict(recorders=1), dict(gameplay=3), dict(unrecorded_ids=[]), dict(kept={}),
                    dict(stopped_id=kept), dict(reason="monitor-stopped"), dict(spent_plans={})):
         with pytest.raises(Blocked):
