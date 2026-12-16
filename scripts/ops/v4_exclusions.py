@@ -137,7 +137,25 @@ def valid_stop(item):
                 and item["gameplay"] == item["recorders"] == 3
                 and item.get("mode") in ("retain", "reclaim")
             )
+            or setup_stop(item)
         )
+    )
+
+
+def setup_stop(item):
+    """A first cycle that stopped selecting its park. Every booked plan stays spent."""
+    ids = item["reserved_ids"]
+    plans = item.get("spent_plans")
+    return (
+        item["schema"] == "v4-failed-1"
+        and item["reason"] == "setup-stopped"
+        and item["gameplay"] == item["recorders"] == 0
+        and item.get("unrecorded_ids") == ids
+        and 3 <= len(ids) <= 15
+        and "validation_after" not in item
+        and item.get("mode") in ("retain", "reclaim")
+        and isinstance(plans, dict) and set(plans) == set(ids)
+        and all(isinstance(pin, str) and re.fullmatch("[0-9a-f]{64}", pin) for pin in plans.values())
     )
 
 
@@ -152,7 +170,8 @@ def exclusions(failures, reserved):
             and run not in seen
             and valid_stop(item)
             and item["delivered"] >= 1
-            and len(ids) == len(set(ids)) == 3
+            and len(ids) == len(set(ids))
+            and (len(ids) == 3 or setup_stop(item))
             and all(RID.fullmatch(rid) for rid in ids)
             and not (lost | reserved).intersection(ids)
             and when(item["started"])
@@ -169,7 +188,7 @@ def exclusions(failures, reserved):
         seen.add(run)
     by_run = {row["run"]: row for row in failures}
     for row in failures:
-        if opening(row) or row["schema"] == "v4-rolling-failed-1":
+        if opening(row) or row["schema"] == "v4-rolling-failed-1" or setup_stop(row):
             continue
         parent = by_run.get(row.get("validation_after"))
         require(

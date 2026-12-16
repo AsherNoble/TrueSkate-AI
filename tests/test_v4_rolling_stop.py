@@ -76,7 +76,7 @@ def paris_release(evidence, folder, batch, spec, key):
 
 @pytest.fixture
 def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
-    def make(i, retry=False, lost_finish=False, setup=None):
+    def make(i, retry=False, lost_finish=False, setup=None, ordinary=False):
         run = "c" * 32
         folder = tmp_path / ("V4-RUN-" + run)
         tag = ("round4i", "round4j")[i]
@@ -90,9 +90,16 @@ def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
             hours=4, prepared=stamp(0), launch_before=stamp(5),
             indexes={}, teachers={}, parks={},
         )
+        big = None
+        if ordinary:
+            del spec["rolling_pair"]
+            cell = dict(park=PAIR[0][0], skateboard=2)
+            big = dict(quotas=[dict(cell, clips=365)],
+                       recordings=[dict(cell, id=f"recursive-v2-3m155-2010{n}") for n in range(9)])
+            spec["preview"] = big
         plans = {
             row["id"]: digest(encode(row)) for n in range(2)
-            for row in manifest(n)["recordings"]
+            for row in manifest(n)["recordings"] + (big["recordings"] if big else [])
         }
         spec["indexes"] = {k + ".json": p for k, p in plans.items()}
         old = dict(spec, commit="3" * 40)
@@ -123,7 +130,10 @@ def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
         monkeypatch.setattr(withheld, "disarmed", lambda path: None)
         monkeypatch.setattr(bulk, "restore_verified", lambda *args: "restored")
         monkeypatch.setattr(recovery, "released", lambda *args: stamp(29))
-        m, pins, held = recovery.rolling_plan(spec, packet, first)
+        if ordinary:
+            m, pins, held = big, {r["id"]: plans[r["id"]] for r in big["recordings"]}, []
+        else:
+            m, pins, held = recovery.rolling_plan(spec, packet, first)
         opening = stamp(11 if i else 1)
         book = dict(
             owner=c.owner, release_commit=spec["commit"], release_tar_sha256=spec["archive_sha256"],
@@ -132,6 +142,9 @@ def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
             prior_tranche=first["tranche"] if i else "round4h-20261213",
             physical_deadline=when(stamp(59)).timestamp(),
         )
+        if ordinary:
+            book.pop("rolling_pair")
+            book["target"] = 365
         put(c.root / "v4-owner.json", c.identity)
         put(phase / "dispatch.json", dict(booking=put(c.desk / "booking.json", book),
                                          token="token", utc=stamp(12)))
@@ -456,5 +469,34 @@ def test_setup_stop_refuses_any_sign_of_a_recorder(stopped, wrong):
 def test_setup_stop_is_only_for_the_first_arm(stopped):
     c, first, preserve = stopped(1, setup=setup_stop)
     with pytest.raises(Blocked, match="setup stop"):
+        preserve(True)
+    assert c.root.exists()
+
+
+def test_setup_stop_closes_an_ordinary_first_cycle(stopped, tmp_path):
+    ids = []
+    c, first, preserve = stopped(0, setup=lambda *a: ids.extend(setup_stop(*a)), ordinary=True)
+    receipt, timing = preserve(True)
+    assert (receipt, timing) == preserve(True) and not c.root.exists()
+    assert receipt["schema"] == "v4-failed-1" and receipt["reason"] == recovery.SETUP
+    assert receipt["unrecorded_ids"] == receipt["reserved_ids"] == ids and len(ids) == 9
+    assert receipt["recorders"] == receipt["gameplay"] == receipt["clips"] == 0
+    assert receipt["spent_plans"] == {rid: c.spec["indexes"][rid + ".json"] for rid in ids}
+    recovery.check_receipt(receipt, c.spec, c.identity["campaign"], package=c.package)
+    failures = [*c.spec["failures"], receipt]
+    assert exclusions(failures, set()) >= set(ids)
+    for change in (dict(unrecorded_ids=ids[1:]), dict(recorders=1), dict(gameplay=1),
+                   dict(spent_plans={}), dict(reason="deck-rejected"), dict(mode="other"),
+                   dict(validation_after="d" * 32), dict(reserved_ids=ids + ids[:1]),
+                   dict(reserved_ids=ids[:2], unrecorded_ids=ids[:2],
+                        spent_plans={rid: receipt["spent_plans"][rid] for rid in ids[:2]})):
+        with pytest.raises(Blocked):
+            exclusions([*c.spec["failures"], dict(receipt, **change)], set())
+
+
+@pytest.mark.parametrize("wrong", ["take", "ledger", "error"])
+def test_ordinary_setup_stop_refuses_any_sign_of_a_recorder(stopped, wrong):
+    c, first, preserve = stopped(0, setup=lambda *a: setup_stop(*a, wrong=wrong), ordinary=True)
+    with pytest.raises(Blocked, match="not a setup stop"):
         preserve(True)
     assert c.root.exists()

@@ -46,19 +46,21 @@ def test_only_explicit_first_paris_booking_changes_the_route():
     assert scene.first_park({}, campaign, dict(park=NEWARK)) == INBOUND
 
 
-@pytest.mark.parametrize("fail", [None, "same-ref", INBOUND, PARIS])
-def test_exactly_two_verified_parks_before_board(tmp_path, monkeypatch, fail):
+def run_scene(tmp_path, monkeypatch, fail, retry=True):
     root = tmp_path / "release-root"
     (root / "controller").mkdir(parents=True)
     pilot = tmp_path / scene.PILOT / "inbound-load-and-pilot-01/third-capture-transaction"
     pilot.mkdir(parents=True)
     rt.write(pilot / "command.json", ["--phone-ip", "", "--runner", "", "--tunnel-python", ""])
     book, campaign, first = setup_retry()
-    refs = {PARIS: tmp_path / "paris", INBOUND: tmp_path / "inbound"}
+    via = INBOUND if retry else NEWARK
+    if not retry:
+        del book["scene_retry"]
+    refs = {PARIS: tmp_path / "paris", via: tmp_path / "via"}
     for park, path in refs.items():
         path.write_text(park)
     if fail == "same-ref":
-        refs[INBOUND] = refs[PARIS]
+        refs[via] = refs[PARIS]
     inputs = {park: dict(park_reference=str(path)) for park, path in refs.items()}
     for row in campaign["recordings"]:
         row.update(inputs[PARIS])
@@ -108,7 +110,13 @@ def test_exactly_two_verified_parks_before_board(tmp_path, monkeypatch, fail):
     monkeypatch.setattr(scene, "validate_scene", lambda *a, **kw: events.append("final") or {})
     with pytest.raises(SystemExit) as result:
         scene.main()
-    assert result.value.code == (0 if fail is None else 1)
+    return root, out, events, result.value.code
+
+
+@pytest.mark.parametrize("fail", [None, "same-ref", INBOUND, PARIS])
+def test_exactly_two_verified_parks_before_board(tmp_path, monkeypatch, fail):
+    root, out, events, code = run_scene(tmp_path, monkeypatch, fail)
+    assert code == (0 if fail is None else 1)
     assert rt.read(root / "selector-state.json")["ready"] is (fail is None)
     expected = ["tabs", INBOUND, "verified " + INBOUND, PARIS, "verified " + PARIS,
                 "board", "board", "final"]
@@ -116,3 +124,26 @@ def test_exactly_two_verified_parks_before_board(tmp_path, monkeypatch, fail):
     if fail in (INBOUND, PARIS):
         checks = rt.read(out / "heal.json")["steps"][-1]["scenery_checks"]
         assert len(checks) == 5 and all("refused" in check for check in checks)
+
+
+@pytest.mark.parametrize("fail", [None, NEWARK, PARIS, "both"])
+def test_unverified_intermediate_park_still_needs_the_target(tmp_path, monkeypatch, fail):
+    """Selecting the park the phone already shows cannot reload it; the target must verify."""
+    failing = {NEWARK, PARIS} if fail == "both" else {fail}
+    original = scene.confirm_park
+
+    def confirm(selector, out, receipt, reference):
+        if receipt["target"] in failing:
+            raise ValueError(scene.UNREACHED)
+        return original(selector, out, receipt, reference)
+
+    monkeypatch.setattr(scene, "confirm_park", confirm)
+    root, out, events, code = run_scene(tmp_path, monkeypatch, None, retry=False)
+    steps = rt.read(out / "heal.json")["steps"]
+    if fail in (None, NEWARK):
+        assert code == 0 and rt.read(root / "selector-state.json")["ready"] is True
+        assert events[-3:] == ["board", "board", "final"] and PARIS in events
+        assert ({"via_unverified": NEWARK} in steps) is (fail == NEWARK)
+    else:
+        assert code == 1 and rt.read(root / "selector-state.json")["ready"] is False
+        assert "board" not in events

@@ -1047,10 +1047,12 @@ def inspect_stop(c, root, folder, key, published_pin=None):
 SETUP = "setup-stopped"
 SETUP_ERROR = "RuntimeError('scene selection failed')"
 SETUP_CAPTURE = {"PAUSE", "campaign.json", "campaign.lock", ".round-binding-memo"}
+# A first cycle books at most this many plans (365 clips at 73 per take, plus spares).
+SETUP_IDS = 15
 
 
 def setup_stop(c, root, folder, key, published_pin=None):
-    """A first pilot arm that stopped selecting its park, before any recorder.
+    """A first pilot arm or first cycle that stopped selecting its park, before any recorder.
 
     Nothing was recorded, but the three plans stay spent: a reserved ID is
     never reissued. Any sign of a recorder, take or later stage refuses.
@@ -1066,8 +1068,9 @@ def setup_stop(c, root, folder, key, published_pin=None):
     manifest = read(root / "manifest.json", book["manifest_sha256"])
     reserved = [row["id"] for row in manifest["recordings"]]
     ledger = read(cap / "campaign.json")
+    pilot = c.spec.get("rolling_pair") is True
     require(
-        c.spec.get("rolling_pair") is True and c.index == 0 and published_pin is None
+        c.index == 0 and published_pin is None
         and start["key"] == key
         and start["run"] == c.spec["run"] == state["run"]
         and state["completed"] == 0
@@ -1109,15 +1112,26 @@ def setup_stop(c, root, folder, key, published_pin=None):
     done = released(c.rig, desk, c.owner, book["token"])
     require(
         when(start["started"]) <= when(launch["utc"]) <= when(done) <= when(state["utc"])
-        and len(reserved) == len(set(reserved)) == 3
+        and len(reserved) == len(set(reserved)) and (len(reserved) == 3 or not pilot)
+        and 3 <= len(reserved) <= SETUP_IDS
         and all(RID.fullmatch(rid) for rid in reserved)
         and set(reserved) == set(book["plans"])
         and not (set(reserved) & set(book["reserved_ids"])),
         "changed block or previous debits",
     )
-    continuation = rolling_proof(
-        c, root, folder, key, book, start, state, launch, None, recorded=[], incident="scene"
-    )
+    if pilot:
+        continuation = rolling_proof(
+            c, root, folder, key, book, start, state, launch, None, recorded=[], incident="scene"
+        )
+    else:
+        require(
+            reserved == [x["id"] for x in c.spec["preview"]["recordings"]]
+            and not c.spec.get("validation_after")
+            and all(book["plans"][rid] == c.spec["indexes"][rid + ".json"] for rid in reserved),
+            "setup stop outside the packet's first cycle",
+        )
+        continuation = {"schema": "v4-failed-1", "spent_plans": dict(book["plans"]),
+                        "mode": c.spec["reclamation"]}
     times = timing(folder, root, start["started"], state["utc"], cycle=c)
     require(not times["attempts"], "setup stop with a recorder attempt")
     receipt = {
