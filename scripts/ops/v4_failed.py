@@ -1332,6 +1332,134 @@ def setup_stopped(source):
     return path.is_file() and read(path)["stage"] == "heal"
 
 
+CONNECT_ERROR = "ValueError('no physical batch to reconcile')"
+CONNECT_BATCH = {"bind.log", "heal.log", "restore-clock.bin", "restore-clock.json",
+                 "restore-transaction", "restore.json", "wrapper.log"}
+CONNECT_TXN = {"events.jsonl", "install.log", "original-before-install.log",
+               "original-preflight.bin", "original-preflight.json", "phone", "restore.log"}
+
+
+def connection_stopped(source):
+    """The wrapper could not open the XR2 connection, so no physical batch began."""
+    path = source / "controller/result.json"
+    return (path.is_file() and read(path).get("error") == CONNECT_ERROR
+            and not list((source / "batch-01/restore-transaction").glob("tunnel-batch-*")))
+
+
+def connection_stop(c, root, folder, key, published_pin=None):
+    """Any ordinary cycle whose wrapper failed to open the XR2 tunnel, before any take.
+
+    The Pico image was installed and restored; no tunnel batch, take, recorder
+    or ledger entry exists. Every booked plan stays spent, as for a setup stop.
+    """
+    from supervise_recursive_bulk import restore_verified
+    from v4_device.withheld import disarmed
+
+    desk = root / "controller"
+    cap = root / "captures"
+    batch = root / "batch-01"
+    txn = batch / "restore-transaction"
+    start = read(folder / "started.json")
+    state = read(folder / "state.json")
+    launch = read(c.directory / "dispatch.json")
+    book = read(desk / "booking.json", launch["booking"])
+    local = read(desk / "result.json")
+    st = read(desk / "status.json")
+    manifest = read(root / "manifest.json", book["manifest_sha256"])
+    reserved = [row["id"] for row in manifest["recordings"]]
+    ledger = read(cap / "campaign.json")
+    log = regular(batch / "wrapper.log").read_text().rstrip().splitlines()
+    phone = txn / "phone"
+    require(
+        not c.spec.get("rolling_pair") and published_pin is None
+        and start["key"] == key
+        and start["run"] == c.spec["run"] == state["run"]
+        and state["completed"] == c.index
+        and state["status"] == "blocked"
+        and state["tranche"] == c.slug
+        and state["incident"] == "stop"
+        and state["phase"] == "capture"
+        and state.get("incident_detail") is None
+        and read(c.directory / "start.json")["key"] == key
+        and read(c.directory / "gui-exit.json")["returncode"] == 0
+        and read(root / "v4-owner.json") == c.identity
+        and book["release_commit"] == local["collector_release_commit"] == c.spec["commit"]
+        and book["owner"] == c.owner
+        and book["token"] == launch["token"] == local["token"]
+        == read(desk / "rig-lease.json")["v4_token"]
+        and local["safe_to_release"] is True
+        and local["handoff"] is None
+        and local["error"] == CONNECT_ERROR
+        and not local.get("pack_error")
+        and not local.get("operator_hold")
+        and st == local["status"]
+        and not st.get("operator_hold")
+        and st["status"] == "blocked"
+        and st["stage"] == "verify-stop"
+        and st["progress"] is None
+        and st["restoration"] == restore_verified(batch / "restore.json", batch / "restore-clock.json")
+        and regular(cap / "PAUSE").stat().st_size == 0
+        and {p.name for p in cap.iterdir()} <= SETUP_CAPTURE
+        and {p.name for p in batch.iterdir()} <= CONNECT_BATCH
+        and {p.name for p in txn.iterdir()} <= CONNECT_TXN
+        and {p.relative_to(phone).as_posix() for p in phone.rglob("*")}
+        <= {"connection", "connection/tunnel.log", "connection/wda.log"}
+        and bool(log) and log[-1].startswith("RuntimeError:")
+        and any("in connection" in line for line in log)
+        and ledger["manifest_sha256"] == book["manifest_sha256"]
+        and ledger["retry_clean_faults"] == 3
+        and ledger["recordings"] == {}
+        and ledger["capture_failures"] == {}
+        and not ledger.get("pending_exports")
+        and not ledger.get("physical_epoch")
+        and not ledger.get("software_predispatch_failures"),
+        "not a connection stop before any take",
+    )
+    disarmed(batch / "restore-clock.json")
+    done = released(c.rig, desk, c.owner, book["token"])
+    require(
+        when(start["started"]) <= when(launch["utc"]) <= when(done) <= when(state["utc"])
+        and len(reserved) == len(set(reserved))
+        and 3 <= len(reserved) <= SETUP_IDS
+        and all(RID.fullmatch(rid) for rid in reserved)
+        and set(reserved) == set(book["plans"])
+        and not (set(reserved) & set(book["reserved_ids"]))
+        and not c.spec.get("validation_after")
+        and (c.index or reserved == [x["id"] for x in c.spec["preview"]["recordings"]])
+        and all(book["plans"][rid] == c.spec["indexes"][rid + ".json"] for rid in reserved),
+        "changed block or previous debits",
+    )
+    times = timing(folder, root, start["started"], state["utc"], cycle=c)
+    # The one wrapper installed the Pico image and restored it; it never reached capture.
+    phases = {row["phase"] for row in events(txn / "events.jsonl")}
+    require(
+        len(times["attempts"]) == 1
+        and phases <= {"install", "usb", "restore", "join-label-worker", "restored"},
+        "connection stop with a recorder attempt",
+    )
+    receipt = {
+        "schema": "v4-failed-1",
+        "run": start["run"],
+        "key": key,
+        "tranche": c.slug,
+        "started": start["started"],
+        "deadline": start["deadline"],
+        "blocked": state["utc"],
+        "released_at": done,
+        "reserved_ids": reserved,
+        "unrecorded_ids": reserved,
+        "clips": 0,
+        "reason": SETUP,
+        "setup": "connection",
+        "manifest_sha256": book["manifest_sha256"],
+        "recorders": 0,
+        "gameplay": 0,
+        "spent_plans": dict(book["plans"]),
+        "mode": c.spec["reclamation"],
+    }
+    return receipt, dict(**times, rejection={"frames": None, "error": log[-1]})
+
+
 def cap_delivery(state, audit, run, cycle):
     """A lost finish reply may replay only a previously confirmed stop alert."""
     sent = read(audit / "incident.json") if state["closed"] else state
@@ -1402,8 +1530,20 @@ def preserve(rig, package, key, watch, backed, apply, *, published_pin=None):
 
     spec = campaign(package, key)
     folder = rig.evidence / ("V4-RUN-" + spec["run"])
-    index = int(published_pin is not None)
-    require(not index or spec.get("rolling_pair") is True, "unexpected prior handback")
+    if spec.get("rolling_pair"):
+        index = int(published_pin is not None)
+    else:
+        # An ordinary campaign stops in the cycle after its verified ones.
+        require(published_pin is None, "unexpected prior handback")
+        index = read(folder / "state.json").get("completed", 0)
+        require(
+            type(index) is int and 0 <= index < len(spec["cycles"])
+            and all(
+                (folder / x["tranche"].split("-")[0] / "verified.json").is_file()
+                for x in spec["cycles"][:index]
+            ),
+            "unverified earlier cycle",
+        )
     tag = spec["cycles"][index]["tranche"].split("-")[0]
     c = Cycle(rig, package, spec, index, folder / tag)
     audit = folder / "failed-cycle"
@@ -1471,7 +1611,8 @@ def preserve(rig, package, key, watch, backed, apply, *, published_pin=None):
             and read(folder / "STOP") == backed,
             "unverified collector move",
         )
-    setup = setup_stopped(source)
+    connect = connection_stopped(source)
+    setup = connect or setup_stopped(source)
     with ExitStack() as locks:
         for name in ("campaign.lock",) if setup else (
             "campaign.lock",
@@ -1479,7 +1620,7 @@ def preserve(rig, package, key, watch, backed, apply, *, published_pin=None):
             "attachment-transition.lock",
         ):
             locks.enter_context(locked(source / "captures" / name, existing=True))
-        proof, detail = (setup_stop if setup else inspect_stop)(
+        proof, detail = (connection_stop if connect else setup_stop if setup else inspect_stop)(
             c, source, folder, key, published_pin
         )
         require(
@@ -1575,13 +1716,17 @@ def check_receipt(receipt, spec, key, *, package=None, published=None, original=
             "wrong rolling stop receipt",
         )
         return
+    later = receipt["tranche"] != spec["cycles"][0]["tranche"]
     require(
         receipt["schema"] == "v4-failed-1"
         and receipt["run"] == spec["run"]
         and receipt["key"] == key
-        and receipt["tranche"] == spec["cycles"][0]["tranche"]
+        and receipt["tranche"] in [x["tranche"] for x in spec["cycles"]]
         and receipt["clips"] == 0
-        and receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]]
+        and (receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]]
+             # A later cycle books from the packet's plans; only a connection stop closes one.
+             or (later and receipt.get("setup") == "connection"
+                 and set(receipt["reserved_ids"]) == set(receipt.get("spent_plans", {}))))
         and receipt.get("validation_after") == spec.get("validation_after")
         and all(
             spec["indexes"].get(rid + ".json") == pin
@@ -1622,7 +1767,7 @@ def main():
     parser.add_argument("--key", required=True)
     parser.add_argument("--watch-directory", required=True)
     parser.add_argument("--ssh-host")
-    parser.add_argument("--stopped-tranche", help="Second rolling arm only, e.g. round4j")
+    parser.add_argument("--stopped-tranche", help="Second rolling arm, or the stopped cycle of an ordinary campaign, e.g. round4l")
     parser.add_argument("--original-packet", type=Path, help="Original pilot before a scene-only retry")
     parser.add_argument("--apply-reviewed", action="store_true")
     args = parser.parse_args()
@@ -1637,7 +1782,11 @@ def main():
         rolling_plan(spec, args.packet, published)
         slug = spec["cycles"][int(published is not None)]["tranche"]
     else:
-        require(args.stopped_tranche is args.original_packet is None, "not a rolling pilot")
+        require(args.original_packet is None, "not a rolling pilot")
+        if args.stopped_tranche:
+            slug = next((x["tranche"] for x in spec["cycles"]
+                         if x["tranche"].split("-")[0] == args.stopped_tranche), None)
+            require(slug is not None, "unknown stopped cycle")
     name = "M1-RECURSIVE-" + slug.upper()
     saved = backup(args.backup, name, "V4-RUN-" + run)
     require(

@@ -224,7 +224,7 @@ def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
             state=lambda: dict(sequence="s", status="sent"), pending=lambda: None))
 
         def preserve(apply=False):
-            published = recovery.published_first(tmp_path, spec, tag)
+            published = recovery.published_first(tmp_path, spec, tag) if spec.get("rolling_pair") else None
             return recovery.preserve(rig, packet, key, watch, saved, apply,
                 published_pin=digest(encode(published)) if published else None)
 
@@ -498,5 +498,63 @@ def test_setup_stop_closes_an_ordinary_first_cycle(stopped, tmp_path):
 def test_ordinary_setup_stop_refuses_any_sign_of_a_recorder(stopped, wrong):
     c, first, preserve = stopped(0, setup=lambda *a: setup_stop(*a, wrong=wrong), ordinary=True)
     with pytest.raises(Blocked, match="not a setup stop"):
+        preserve(True)
+    assert c.root.exists()
+
+
+def connection_stop(c, progress, ledger, wrong=None):
+    """Rewrite the stop as the wrapper failing to open the XR2 tunnel, before any take."""
+    ids = [p.name for p in sorted(c.capture.iterdir()) if p.is_dir()]
+    for rid in ids:
+        if wrong != "take" or rid != ids[0]:
+            shutil.rmtree(c.capture / rid)
+    for name in ("offline-label-worker.lock", "attachment-transition.lock"):
+        (c.capture / name).unlink(missing_ok=True)
+    txn = c.root / "batch-01/restore-transaction"
+    for p in list(txn.iterdir()):
+        if wrong != "batch" or not p.name.startswith("tunnel-batch-"):
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+    put(txn / "events.jsonl", encode(dict(utc=stamp(14), phase="install"))
+        + encode(dict(utc=stamp(15), phase="capture" if wrong == "capture" else "restore")))
+    put(txn / "phone/connection/wda.log", b"")
+    log = ["Traceback (most recent call last):", "  File \"run_comparison.py\", line 73, in connection",
+           "    raise RuntimeError(ready[\"error\"])", "RuntimeError: TimeoutError: "]
+    put(c.root / "batch-01/wrapper.log", ("\n".join(log[:-1] if wrong == "log" else log) + "\n").encode())
+    ledger.update(recordings={ids[0]: "admitted"} if wrong == "ledger" else {})
+    replace(c.capture / "campaign.json", ledger)
+    status = dict(stage="verify-stop", status="blocked", progress=None, restoration="restored")
+    replace(c.desk / "status.json", status)
+    replace(c.desk / "result.json", dict(read(c.desk / "result.json"), status=status,
+                                         error=recovery.CONNECT_ERROR))
+    replace(c.desk / "events.jsonl", encode(dict(utc=stamp(13), phase="collect"))
+            + encode(dict(utc=stamp(16), phase="verify-stop")))
+    folder = c.directory.parent
+    replace(folder / "state.json", dict(read(folder / "state.json"), incident="stop", phase="capture"))
+    return ids
+
+
+def test_connection_stop_closes_a_later_ordinary_cycle(stopped, tmp_path):
+    ids = []
+    c, first, preserve = stopped(1, setup=lambda *a: ids.extend(connection_stop(*a)), ordinary=True)
+    receipt, timing = preserve(True)
+    assert (receipt, timing) == preserve(True) and not c.root.exists()
+    assert receipt["tranche"] == c.spec["cycles"][1]["tranche"]
+    assert receipt["reason"] == recovery.SETUP and receipt["setup"] == "connection"
+    assert receipt["unrecorded_ids"] == receipt["reserved_ids"] == ids
+    assert receipt["recorders"] == receipt["gameplay"] == receipt["clips"] == 0
+    assert receipt["spent_plans"] == {rid: c.spec["indexes"][rid + ".json"] for rid in ids}
+    # The one wrapper installed and restored the Pico image; it never captured.
+    assert len(timing["attempts"]) == 1 and timing["rejection"]["error"].startswith("RuntimeError:")
+    recovery.check_receipt(receipt, c.spec, c.identity["campaign"], package=c.package)
+    with pytest.raises(Blocked):
+        recovery.check_receipt(dict(receipt, tranche="round4z-20261214"), c.spec, c.identity["campaign"], package=c.package)
+    assert exclusions([*c.spec["failures"], receipt], set()) >= set(ids)
+
+
+@pytest.mark.parametrize("wrong", ["take", "ledger", "log", "batch", "capture"])
+def test_connection_stop_refuses_any_sign_of_a_take(stopped, wrong):
+    c, first, preserve = stopped(1, setup=lambda *a: connection_stop(*a, wrong=wrong), ordinary=True)
+    # A physical batch sends the stop to the ordinary closure, which then lacks its worker locks.
+    with pytest.raises(FileNotFoundError if wrong == "batch" else Blocked):
         preserve(True)
     assert c.root.exists()
