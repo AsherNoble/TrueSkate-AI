@@ -560,3 +560,64 @@ def test_connection_stop_refuses_any_sign_of_a_take(stopped, wrong):
     with pytest.raises(FileNotFoundError if wrong == "batch" else Blocked):
         preserve(True)
     assert c.root.exists()
+
+
+def before_take_stop(c, progress, ledger, wrong=None):
+    """The first tunnel opened and its link check passed, then the batch loop
+    failed before any capture command (run 733889bf)."""
+    ids = connection_stop(c, progress, ledger)
+    txn = c.root / "batch-01/restore-transaction"
+    batch = txn / "tunnel-batch-001"
+    put(batch / "connection/tunnel.log", b"")
+    put(batch / "connection/wda.log", b"")
+    put(batch / "timing.json", encode({"minutes": 3}))
+    put(batch / "link-check.json", encode({"status": "slow" if wrong == "link" else "ok"}))
+    if wrong == "result":
+        put(batch / "result.json", encode({"status": "blocked"}))
+    put(txn / "phone/named-usb.json", encode({}))
+    put(txn / "persistent-label-worker/worker-status.json", encode({"status": "stopped"}))
+    put(txn / "command-base.json", encode([]))
+    (c.capture / "offline-label-worker.lock").touch()
+    replace(txn / "events.jsonl", encode(dict(utc=stamp(14), phase="install"))
+        + encode(dict(utc=stamp(14), phase="capture" if wrong == "capture" else "tunnel", batch=1))
+        + encode(dict(utc=stamp(15), phase="restore")))
+    last = "RuntimeError: other" if wrong == "log" else recovery.BEFORE_TAKE_LOG
+    replace(c.root / "batch-01/wrapper.log", ("Traceback (most recent call last):\n" + last + "\n").encode())
+    replace(c.desk / "result.json", dict(read(c.desk / "result.json"), error=recovery.BEFORE_TAKE_ERROR))
+    return ids
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_fault_after_the_link_check_closes_with_no_take(stopped, index):
+    ids = []
+    c, first, preserve = stopped(index, setup=lambda *a: ids.extend(before_take_stop(*a)), ordinary=True)
+    receipt, timing = preserve(True)
+    assert (receipt, timing) == preserve(True) and not c.root.exists()
+    assert receipt["reason"] == recovery.SETUP and receipt["setup"] == "before-take"
+    assert receipt["unrecorded_ids"] == receipt["reserved_ids"] == ids
+    assert receipt["recorders"] == receipt["gameplay"] == receipt["clips"] == 0
+    assert timing["rejection"]["error"] == recovery.BEFORE_TAKE_LOG
+    recovery.check_receipt(receipt, c.spec, c.identity["campaign"], package=c.package)
+    assert exclusions([*c.spec["failures"], receipt], set()) >= set(ids)
+
+
+@pytest.mark.parametrize("wrong", ["link", "log", "capture", "result"])
+def test_fault_after_the_link_check_refuses_anything_else(stopped, wrong):
+    c, first, preserve = stopped(0, setup=lambda *a: before_take_stop(*a, wrong=wrong), ordinary=True)
+    # A batch with a result goes to the ordinary closure, which lacks its worker locks.
+    with pytest.raises(FileNotFoundError if wrong == "result" else Blocked):
+        preserve(True)
+    assert c.root.exists()
+
+
+def test_batch_loop_helpers_never_shadow_its_own_names():
+    """Run 733889bf stopped because a nested helper reused the disk-room count's name."""
+    import ast
+
+    path = Path(__file__).resolve().parents[1] / "scripts/ops/v4_device/transaction.py"
+    main = next(n for n in ast.parse(path.read_text()).body
+                if isinstance(n, ast.FunctionDef) and n.name == "main")
+    helpers = {n.name for n in ast.walk(main) if isinstance(n, ast.FunctionDef) and n is not main}
+    assigned = {t.id for n in ast.walk(main) if isinstance(n, ast.Assign)
+                for t in n.targets if isinstance(t, ast.Name)}
+    assert not helpers & assigned

@@ -1377,11 +1377,35 @@ CONNECT_TXN = {"events.jsonl", "install.log", "original-before-install.log",
                "original-preflight.bin", "original-preflight.json", "phone", "restore.log"}
 
 
+# A reviewed software fault in the batch loop: the first tunnel opened and its
+# link check passed, then the loop failed before any capture command
+# (run 733889bf, 2026-12-16: a helper shadowed the disk-room count).
+BEFORE_TAKE_LOG = "TypeError: '<' not supported between instances of 'function' and 'int'"
+BEFORE_TAKE_ERROR = "FileNotFoundError(2, 'No such file or directory')"
+BEFORE_TAKE_FILES = {"connection", "connection/tunnel.log", "connection/wda.log",
+                     "link-check.json", "timing.json"}
+BEFORE_TAKE_TXN = {"tunnel-batch-001", "command-base.json", "persistent-label-worker",
+                   "timed-preflight.bin", "timed-preflight.json"}
+
+
+def before_take(source):
+    """One tunnel batch that holds only its connection logs, link check and timing."""
+    txn = source / "batch-01/restore-transaction"
+    batches = list(txn.glob("tunnel-batch-*"))
+    return batches == [txn / "tunnel-batch-001"] and {
+        p.relative_to(batches[0]).as_posix() for p in batches[0].rglob("*")
+    } <= BEFORE_TAKE_FILES
+
+
 def connection_stopped(source):
-    """The wrapper could not open the XR2 connection, so no physical batch began."""
+    """No take began: the wrapper could not open the XR2 connection, or the
+    reviewed batch-loop fault stopped it after the link check."""
     path = source / "controller/result.json"
-    return (path.is_file() and read(path).get("error") == CONNECT_ERROR
-            and not list((source / "batch-01/restore-transaction").glob("tunnel-batch-*")))
+    if not path.is_file():
+        return False
+    if list((source / "batch-01/restore-transaction").glob("tunnel-batch-*")):
+        return read(path).get("error") == BEFORE_TAKE_ERROR and before_take(source)
+    return read(path).get("error") == CONNECT_ERROR
 
 
 def connection_stop(c, root, folder, key, published_pin=None):
@@ -1408,6 +1432,16 @@ def connection_stop(c, root, folder, key, published_pin=None):
     ledger = read(cap / "campaign.json")
     log = regular(batch / "wrapper.log").read_text().rstrip().splitlines()
     phone = txn / "phone"
+    late = bool(list(txn.glob("tunnel-batch-*")))
+    require(
+        not late or (
+            before_take(root)
+            and read(txn / "tunnel-batch-001/link-check.json")["status"] == "ok"
+            and read(txn / "persistent-label-worker/worker-status.json")["status"] == "stopped"
+            and bool(log) and log[-1] == BEFORE_TAKE_LOG
+        ),
+        "not the reviewed fault before any take",
+    )
     require(
         not c.spec.get("rolling_pair") and published_pin is None
         and start["key"] == key
@@ -1427,7 +1461,7 @@ def connection_stop(c, root, folder, key, published_pin=None):
         == read(desk / "rig-lease.json")["v4_token"]
         and local["safe_to_release"] is True
         and local["handoff"] is None
-        and local["error"] == CONNECT_ERROR
+        and local["error"] == (BEFORE_TAKE_ERROR if late else CONNECT_ERROR)
         and not local.get("pack_error")
         and not local.get("operator_hold")
         and st == local["status"]
@@ -1437,13 +1471,16 @@ def connection_stop(c, root, folder, key, published_pin=None):
         and st["progress"] is None
         and st["restoration"] == restore_verified(batch / "restore.json", batch / "restore-clock.json")
         and regular(cap / "PAUSE").stat().st_size == 0
-        and {p.name for p in cap.iterdir()} <= SETUP_CAPTURE
+        and {p.name for p in cap.iterdir()}
+        <= SETUP_CAPTURE | ({"offline-label-worker.lock"} if late else set())
         and {p.name for p in batch.iterdir()} <= CONNECT_BATCH
-        and {p.name for p in txn.iterdir()} <= CONNECT_TXN
+        and {p.name for p in txn.iterdir()} <= CONNECT_TXN | (BEFORE_TAKE_TXN if late else set())
         and {p.relative_to(phone).as_posix() for p in phone.rglob("*")}
         <= {"connection", "connection/tunnel.log", "connection/wda.log"}
-        and bool(log) and log[-1].startswith("RuntimeError:")
-        and any("in connection" in line for line in log)
+        | ({"named-usb.json"} if late else set())
+        and bool(log)
+        and (late or (log[-1].startswith("RuntimeError:")
+                      and any("in connection" in line for line in log)))
         and ledger["manifest_sha256"] == book["manifest_sha256"]
         and ledger["retry_clean_faults"] == 3
         and ledger["recordings"] == {}
@@ -1475,7 +1512,8 @@ def connection_stop(c, root, folder, key, published_pin=None):
     phases = {row["phase"] for row in events(txn / "events.jsonl")}
     require(
         len(times["attempts"]) == 1
-        and phases <= {"install", "usb", "restore", "join-label-worker", "restored"},
+        and phases <= {"install", "usb", "restore", "join-label-worker", "restored"}
+        | ({"tunnel"} if late else set()),
         "connection stop with a recorder attempt",
     )
     receipt = {
@@ -1491,7 +1529,7 @@ def connection_stop(c, root, folder, key, published_pin=None):
         "unrecorded_ids": reserved,
         "clips": 0,
         "reason": SETUP,
-        "setup": "connection",
+        "setup": "before-take" if late else "connection",
         "manifest_sha256": book["manifest_sha256"],
         "recorders": 0,
         "gameplay": 0,
@@ -1766,7 +1804,8 @@ def check_receipt(receipt, spec, key, *, package=None, published=None, original=
         and receipt["clips"] == 0
         and (receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]]
              # A later cycle books from the packet's plans; only a connection stop closes one.
-             or (later and (receipt.get("setup") == "connection" or receipt["reason"] == GUARD)
+             or (later and (receipt.get("setup") in ("connection", "before-take")
+                            or receipt["reason"] == GUARD)
                  and set(receipt["reserved_ids"]) == set(receipt.get("spent_plans", {}))))
         and receipt.get("validation_after") == spec.get("validation_after")
         and all(

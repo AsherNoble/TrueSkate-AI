@@ -341,7 +341,7 @@ def main():
             conn.mkdir()
             with connection(connection_args, conn) as endpoint:
 
-                def room(pause):
+                def fits_after(pause):
                     """A whole take still fits if we wait this long first."""
                     try:
                         batch_timing(args.recording_minutes, args.tunnel_seconds,
@@ -353,7 +353,7 @@ def main():
                 wait_for_link(
                     lambda: probe(connection_args.tunnel_python, endpoint),
                     lambda row: (batchdir / "link-check.json").write_text(json.dumps(row)),
-                    room,
+                    fits_after,
                 )
                 # A wait for the link counts against this cycle's own deadline.
                 remaining = finish_at - time.time()
