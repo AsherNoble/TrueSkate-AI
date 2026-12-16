@@ -1410,7 +1410,7 @@ SETUP_IDS = 15
 
 
 def setup_stop(c, root, folder, key, published_pin=None):
-    """A first pilot arm or first cycle that stopped selecting its park, before any recorder.
+    """A first pilot arm, or any ordinary cycle, that stopped selecting its park before any recorder.
 
     Nothing was recorded, but the three plans stay spent: a reserved ID is
     never reissued. Any sign of a recorder, take or later stage refuses.
@@ -1428,10 +1428,10 @@ def setup_stop(c, root, folder, key, published_pin=None):
     ledger = read(cap / "campaign.json")
     pilot = c.spec.get("rolling_pair") is True
     require(
-        c.index == 0 and published_pin is None
+        (c.index == 0 or not pilot) and published_pin is None
         and start["key"] == key
         and start["run"] == c.spec["run"] == state["run"]
-        and state["completed"] == 0
+        and state["completed"] == c.index
         and state["status"] == "blocked"
         and state["tranche"] == c.slug
         and state["incident"] == "scene"
@@ -1482,21 +1482,25 @@ def setup_stop(c, root, folder, key, published_pin=None):
             c, root, folder, key, book, start, state, launch, None, recorded=[], incident="scene"
         )
     else:
+        # A later cycle books from the packet's plans; the first books the preview.
         require(
-            reserved == [x["id"] for x in c.spec["preview"]["recordings"]]
+            (c.index or reserved == [x["id"] for x in c.spec["preview"]["recordings"]])
             and not c.spec.get("validation_after")
             and all(book["plans"][rid] == c.spec["indexes"][rid + ".json"] for rid in reserved),
             "setup stop outside the packet's first cycle",
         )
         continuation = {"schema": "v4-failed-1", "spent_plans": dict(book["plans"]),
                         "mode": c.spec["reclamation"]}
-    times = timing(folder, root, start["started"], state["utc"], cycle=c)
+    # A later cycle's stop starts at its own opening, after the verified cycles'
+    # releases, so the service clock never counts the same time twice.
+    started = read(c.directory / "start.json")["utc"] if c.index else start["started"]
+    times = timing(folder, root, started, state["utc"], cycle=c)
     require(not times["attempts"], "setup stop with a recorder attempt")
     receipt = {
         "run": start["run"],
         "key": key,
         "tranche": c.slug,
-        "started": start["started"],
+        "started": started,
         "deadline": start["deadline"],
         "blocked": state["utc"],
         "released_at": done,
@@ -2038,9 +2042,9 @@ def check_receipt(receipt, spec, key, *, package=None, published=None, original=
         and receipt["tranche"] in [x["tranche"] for x in spec["cycles"]]
         and receipt["clips"] == 0
         and (receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]]
-             # A later cycle books from the packet's plans; only a connection stop closes one.
+             # A later cycle books from the packet's plans; only these stops close one.
              or (later and (receipt.get("setup") in ("connection", "before-take")
-                            or receipt["reason"] in (GUARD, MONITOR))
+                            or receipt["reason"] in (GUARD, MONITOR, SETUP))
                  and set(receipt["reserved_ids"]) == set(receipt.get("spent_plans", {}))))
         and receipt.get("validation_after") == spec.get("validation_after")
         and all(

@@ -473,11 +473,16 @@ def test_setup_stop_is_only_for_the_first_arm(stopped):
     assert c.root.exists()
 
 
-def test_setup_stop_closes_an_ordinary_first_cycle(stopped, tmp_path):
+@pytest.mark.parametrize("index", [0, 1])
+def test_setup_stop_closes_an_ordinary_cycle(stopped, tmp_path, index):
     ids = []
-    c, first, preserve = stopped(0, setup=lambda *a: ids.extend(setup_stop(*a)), ordinary=True)
+    c, first, preserve = stopped(index, setup=lambda *a: ids.extend(setup_stop(*a)), ordinary=True)
     receipt, timing = preserve(True)
     assert (receipt, timing) == preserve(True) and not c.root.exists()
+    assert receipt["tranche"] == c.spec["cycles"][index]["tranche"]
+    # A later cycle starts at its own opening, after the verified cycle's release.
+    opened = read(c.directory / "start.json")["utc"] if index else read(c.directory.parent / "started.json")["started"]
+    assert receipt["started"] == opened and timing["attempts"] == []
     assert receipt["schema"] == "v4-failed-1" and receipt["reason"] == recovery.SETUP
     assert receipt["unrecorded_ids"] == receipt["reserved_ids"] == ids and len(ids) == 9
     assert receipt["recorders"] == receipt["gameplay"] == receipt["clips"] == 0
@@ -494,9 +499,10 @@ def test_setup_stop_closes_an_ordinary_first_cycle(stopped, tmp_path):
             exclusions([*c.spec["failures"], dict(receipt, **change)], set())
 
 
+@pytest.mark.parametrize("index", [0, 1])
 @pytest.mark.parametrize("wrong", ["take", "ledger", "error"])
-def test_ordinary_setup_stop_refuses_any_sign_of_a_recorder(stopped, wrong):
-    c, first, preserve = stopped(0, setup=lambda *a: setup_stop(*a, wrong=wrong), ordinary=True)
+def test_ordinary_setup_stop_refuses_any_sign_of_a_recorder(stopped, wrong, index):
+    c, first, preserve = stopped(index, setup=lambda *a: setup_stop(*a, wrong=wrong), ordinary=True)
     with pytest.raises(Blocked, match="not a setup stop"):
         preserve(True)
     assert c.root.exists()

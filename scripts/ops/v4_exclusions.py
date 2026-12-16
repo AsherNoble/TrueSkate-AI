@@ -216,7 +216,7 @@ def monitor_stop(item):
 
 
 def setup_stop(item):
-    """A first cycle that stopped selecting its park. Every booked plan stays spent."""
+    """A cycle that stopped selecting its park, before any recorder. Every booked plan stays spent."""
     ids = item["reserved_ids"]
     return (
         item["reason"] == "setup-stopped"
