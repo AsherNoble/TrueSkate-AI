@@ -74,6 +74,15 @@ def profiles(home):
             yield profile, plistlib.loads(reply.stdout)
 
 
+def plain_profiles(home):
+    """Over SSH security cannot decode profiles. Read the signed plist; the phone checks it."""
+    from v4_identity_stage import _profile
+
+    catalog = home / "Library/Developer/Xcode/UserData/Provisioning Profiles"
+    for profile in sorted(catalog.glob("*.mobileprovision")):
+        yield profile, _profile(profile)
+
+
 def sign(path, identity, *flags):
     subprocess.run(
         [
@@ -91,7 +100,7 @@ def sign(path, identity, *flags):
     )
 
 
-def stage(rig, folder, originals, deadline, *, signer=sign, identities=None):
+def stage(rig, folder, originals, deadline, *, signer=sign, identities=None, catalog=None):
     """Reuse the already measured, revision-stamped binaries, changing only signatures."""
     require(
         not list(folder.iterdir()) and when(utc()) < when(deadline),
@@ -110,7 +119,7 @@ def stage(rig, folder, originals, deadline, *, signer=sign, identities=None):
             ).stdout,
         )
     )
-    catalog = list(profiles(rig.home))
+    catalog = list(catalog or profiles(rig.home))
     entries = []
     for name, bundle in zip(APPS, (cfg.runner, cfg.helper), strict=True):
         source = Path(originals[name])
@@ -236,7 +245,8 @@ def stage_promoted(rig, name, ticket, deadline):
         }
         apps = {APPS[0]: staged / APPS[0], APPS[1]: helper}
         signer = desktop_signer(rig, folder, lambda package: package.is_relative_to(folder))
-        return stage(rig, folder, apps, deadline, signer=signer, identities=identities)
+        return stage(rig, folder, apps, deadline, signer=signer, identities=identities,
+                     catalog=list(plain_profiles(rig.home)))
 
 
 def main():

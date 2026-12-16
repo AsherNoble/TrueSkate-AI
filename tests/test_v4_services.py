@@ -394,3 +394,17 @@ def test_gui_stages_only_the_last_unchanged_pair(rig, monkeypatch, change):
         with pytest.raises((rt.Blocked, FileExistsError)):
             renew.stage_current(rig, name, deadline)
         assert not calls
+
+
+def test_plain_profiles_read_the_signed_plist_without_security(rig):
+    import plistlib
+
+    import v4_renew as renew
+
+    catalog = rig.home / "Library/Developer/Xcode/UserData/Provisioning Profiles"
+    catalog.mkdir(parents=True)
+    doc = profile()
+    rt.write(catalog / "a.mobileprovision", b"\x30\x80cms" + plistlib.dumps(doc) + b"\x00sig")
+    rt.write(catalog / "ignored.txt", b"not a profile")
+    (found, parsed), = renew.plain_profiles(rig.home)
+    assert found.name == "a.mobileprovision" and parsed == plistlib.loads(plistlib.dumps(doc))
