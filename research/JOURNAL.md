@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-17 — A phone Wi-Fi drop stopped cycle AC before a take (V4-147-20261214, run 631adb7d)
+
+- **Ran** Cycles Y, Z, AA and AB verified 1,460 clips at 228–235/h. In cycle AC, after two finished takes, a WDA request timed out during the third take's scene selection, in the same second the rig's ping to XR2 went unanswered.
+- **Result** Closed as `preflight-stopped`: 9 IDs retired, one take kept (73 clips), one awaiting admission. Missed pings to XR2 fell from about 63/h before the phone settings change to about 31/h after, still in bursts; the router leg stays near 3/h.
+- **Decision** Relaunched as run 4a078e37 (13 h, to the ntfy budget) from round4ac. The phone's Wi-Fi leg remains the main stop cause.
+
 ## 2026-12-17 — A wooden wall tripped the park-editor check in cycle Y (V4-147-20261214, run df06591c)
 
 - **Ran** Cycles V, W and X verified 1,095 clips at 197–220/h. In cycle Y, after one finished take, the next take's scene check reported "menu or editor visible" and the cycle stopped before any recorder.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Renewed the existing XR2 builds after a WDA refusal. Resumed twice after inspected opening calibrations. Verified disarm and stock firmware after each attempt.
 - **Result** Two schedules stopped before recording. The third failed all ten deck checks before gameplay. Export and cleanup passed, and an independent decode found 1,194 frames. The 114.91 minutes included 94.14 interrupted, with zero yield. Four separate incidents reached the notification provider.
 - **Decision** Preserve the blocked run, including the movie, and exclude all three IDs. With operator review, validate two 73-clip cycles on previously successful Paris and Newark boards within the original cutoff.
-
-## 2026-12-14 — V4h settled offline and archived (V4-RELIABILITY-20261214)
-
-- **Ran** Reconciled H03 without a new take. Reopened the closed bundle, restored 169 files for 70168, repeated deep admission and checked all 27 cloud objects from the laptop and rig.
-- **Result** Two recordings contributed 146 clips. The reversed deck, timing failure and pre-dispatch menu refusal contributed zero. Reclaiming four verified originals left 73.09 GiB free. A–H reached 2,705 clips in 48.87 active campaign hours including recovery.
-- **Decision** Keep the protected evidence. Run the controller from the rig with the 155-second V4 profile, three-minute recording cap, one take per tunnel and separate storage release.
