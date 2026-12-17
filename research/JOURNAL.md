@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-17 — The heal refused a Reset menu seen over another park (V4-147-20261214, run 4a078e37)
+
+- **Ran** Cycle AC's Wi-Fi stop left XR2 on the Reset menu. The next run's heal compared it with the reviewed screenshot and stopped within a minute: the option rows show the park through the panel.
+- **Result** Over 3,650 scene screenshots, 408 of 443 real Reset menus failed the raw match. Comparing only the options' light text passes all 443 (at most 0.384 mismatch) and refuses options moved by 6 px (at least 0.68). The close glyph and title still match exactly.
+- **Decision** Shipped (d6d5a1e4); the setup-stopped cycle retired 9 IDs. Run 11f29d66 healed the same screen live and is collecting from round4ac.
+
 ## 2026-12-17 — A phone Wi-Fi drop stopped cycle AC before a take (V4-147-20261214, run 631adb7d)
 
 - **Ran** Cycles Y, Z, AA and AB verified 1,460 clips at 228–235/h. In cycle AC, after two finished takes, a WDA request timed out during the third take's scene selection, in the same second the rig's ping to XR2 went unanswered.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Used one persistent connection for the first scheduled Paris playback. The next fresh take used the original client. Both used the same two-second guard.
 - **Result** The first client completed 41 of 42 reads, with 178 ms median and 1,253 ms maximum completed latency. The two playbacks stopped after 34.54 and 11.00 seconds. Both exports cleared and remained withheld. The second stop recovered automatically.
 - **Decision** Leave the persistent client disabled for V4. An offline replay showed that two short reads could return a valid reply after 2.255 seconds. Check total elapsed time and keep the same limit and fault cap. Phone and link latency remain unresolved.
-
-## 2026-12-14 — Opening V4i attempt preserved after three stops (V4-RELIABILITY-20261214)
-
-- **Ran** Renewed the existing XR2 builds after a WDA refusal. Resumed twice after inspected opening calibrations. Verified disarm and stock firmware after each attempt.
-- **Result** Two schedules stopped before recording. The third failed all ten deck checks before gameplay. Export and cleanup passed, and an independent decode found 1,194 frames. The 114.91 minutes included 94.14 interrupted, with zero yield. Four separate incidents reached the notification provider.
-- **Decision** Preserve the blocked run, including the movie, and exclude all three IDs. With operator review, validate two 73-clip cycles on previously successful Paris and Newark boards within the original cutoff.
