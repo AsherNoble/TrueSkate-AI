@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-17 — A wooden wall tripped the park-editor check in cycle Y (V4-147-20261214, run df06591c)
+
+- **Ran** Cycles V, W and X verified 1,095 clips at 197–220/h. In cycle Y, after one finished take, the next take's scene check reported "menu or editor visible" and the cycle stopped before any recorder.
+- **Result** False alarm: the screen was normal gameplay with the board facing an orange wooden wall in shadow. The editor detector found 9% red and 21% dark in its toolbar band (0% in the take before). Closed as `preflight-stopped`, which the laptop now accepts for a later cycle (e6891c8e): 9 IDs retired, the finished take kept awaiting admission.
+- **Decision** Relaunched as run 631adb7d (20 h, to the ntfy budget) from round4y. Tightening the detector needs real park-editor screenshots to test against, so it waits for operator review.
+
 ## 2026-12-17 — Run d4115eeb reached its 7-hour limit mid-copy; cycle U finished by hand (V4-147-20261214)
 
 - **Ran** Six cycles, P to U (round4p–u), took 1,241 clips with no fault stop. Cycle U released 219 clips 3 min before the deadline, so the deadline arrived during its Drive copy. The copy finished cleanly; the frozen controller then refused verify.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Reconciled H03 without a new take. Reopened the closed bundle, restored 169 files for 70168, repeated deep admission and checked all 27 cloud objects from the laptop and rig.
 - **Result** Two recordings contributed 146 clips. The reversed deck, timing failure and pre-dispatch menu refusal contributed zero. Reclaiming four verified originals left 73.09 GiB free. A–H reached 2,705 clips in 48.87 active campaign hours including recovery.
 - **Decision** Keep the protected evidence. Run the controller from the rig with the 155-second V4 profile, three-minute recording cap, one take per tunnel and separate storage release.
-
-## 2026-12-13 — Reusing the WDA connection during one playback
-
-- **Ran** Sent 300 fresh foreground reads through each client to a local mock server. Checked broken connections, late replies and app changes.
-- **Result** One connection carried all 300 replies with reuse enabled, versus 300 connections before. The first failed poll still cancelled playback. Rig latency and admission rates remain unmeasured.
-- **Decision** Keep the original client by default. Allow an exact recording name to opt in on a future batch and record only counters and maximum reply latency.
