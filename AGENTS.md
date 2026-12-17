@@ -119,9 +119,11 @@ scripts need none).
   (Claude Code: `EnterWorktree`; Codex: `git worktree add
   .claude/worktrees/<name> -b <branch> origin/main`). Existing worktrees
   elsewhere, such as `tmp/worktrees/`, stay where they are.
-- `.githooks/` refuses commits and merge commits on `main`. Enable it once per
-  clone with `git config core.hooksPath .githooks`. Never bypass it with
-  `--no-verify`.
+- `.githooks/` refuses commits and merge commits on `main`, and pushes whose
+  new commits add an identifier or bulk file (the public-safety check, commit by
+  commit). Enable it once per clone with `git config core.hooksPath .githooks`.
+  Never bypass it with `--no-verify`; mark a genuine false positive's line with
+  `public-safety: allow`.
 - **Handoffs.** A session can be cut off by usage limits without warning; the
   user then continues the task in the other tool (Claude Code ↔ Codex), which
   reads the previous session's transcript.
@@ -215,8 +217,9 @@ scripts need none).
   Journal trims need no tag or ARCHIVE entry.
 - Run `python scripts/ops/check_archive.py --base origin/main` and
   `python scripts/ops/check_public_safety.py --base origin/main` before merging.
-  The second blocks files over 500 KB, JSON over 2,000 lines, UDIDs, Tailscale
-  addresses and personal email addresses. Changing the checkers/workflow is a
+  The second blocks files over 500 KB, JSON over 2,000 lines, UDIDs, IP
+  addresses, Apple Team IDs and personal email addresses; CI runs it on every
+  pushed commit. Changing the checkers/workflow is a
   deliberate policy change requiring review.
 - Git tags do not back up ignored datasets, local logs, `.env`, or cloud volumes.
 - Research holdouts are not refactor tests. Use synthetic fixtures and existing

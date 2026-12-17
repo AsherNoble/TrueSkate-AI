@@ -1,0 +1,9 @@
+#!/bin/sh
+# Refuse a push that would publish a phone UDID, an IP or personal email address,
+# an Apple Team ID or a bulk file: every pushed commit is public, and a leak that
+# reaches GitHub cannot be taken back. Checks each commit the remote lacks; CI
+# runs the same check as a backstop. Never bypass it with --no-verify.
+root=$(git rev-parse --show-toplevel) || exit 1
+checker="$root/scripts/ops/check_public_safety.py"
+[ -f "$checker" ] || exit 0  # an older branch without the checker
+exec python3 "$checker" --pre-push "$1"
