@@ -167,6 +167,14 @@ def environment(rig):
     }
 
 
+# After the last take's cutoff a cycle still finishes and packs (7 min), copies
+# to Drive (19-26 min) and verifies (1.5-3 min): run d4115eeb's last cycle needed
+# 36 min and met the deadline mid-copy (2026-12-17). Its physical end leaves this.
+CLOSE_RESERVE_S = 45 * 60
+# Least recording window worth a cycle: one or two 155 s takes, one per tunnel.
+MIN_PHYSICAL_S = 10 * 60
+
+
 def start_reserve(plans):
     """Space to attempt the first three plans, as v4_capture_space.batch_room counts it.
 
@@ -415,7 +423,7 @@ class Cycle:
 
     def acquire(self, base, deadline):
         require(
-            deadline - time.time() >= 30 * 60,
+            deadline - time.time() >= CLOSE_RESERVE_S + MIN_PHYSICAL_S,
             "campaign time too short for another capture",
         )
         lease = Lease(self.rig, self.desk, self.holds)
@@ -424,7 +432,7 @@ class Cycle:
             self.owner, "V4 bounded capture, settlement and closure", 240
         )
         try:
-            end = min(time.time() + 120 * 60, deadline - 10 * 60)
+            end = min(time.time() + 120 * 60, deadline - CLOSE_RESERVE_S)
             if "withheld" in base:
                 end = min(end, base["withheld"]["physical_deadline"])
                 require(end - time.time() >= 600, "original physical window expired")

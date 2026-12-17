@@ -358,3 +358,17 @@ def test_launch_reserves_room_for_the_first_three_attempts(cycle, monkeypatch):
     cycle.rig.free(vc.start_reserve(1))
     with pytest.raises(rt.Blocked, match="scratch"):
         cycle.rig.free(vc.start_reserve(3))
+
+
+def test_last_cycle_leaves_time_to_close_before_the_deadline(cycle):
+    """Run d4115eeb's last cycle met its deadline mid-copy: closing took 36 min
+    after the physical cutoff, which left only 10. The cutoff now leaves 45."""
+    import time
+
+    assert vc.CLOSE_RESERVE_S >= 36 * 60
+    with pytest.raises(rt.Blocked, match="time too short"):
+        cycle.acquire({"owner": cycle.owner}, time.time() + vc.CLOSE_RESERVE_S + vc.MIN_PHYSICAL_S - 60)
+    deadline = time.time() + 3600
+    lease, pin = cycle.acquire({"owner": cycle.owner}, deadline)
+    book = rt.read(cycle.desk / "booking.json")
+    assert deadline - book["physical_deadline"] >= vc.CLOSE_RESERVE_S
