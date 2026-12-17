@@ -1051,6 +1051,39 @@ def test_foreground_timeout_after_kept_takes_closes_a_later_ordinary_cycle(stopp
         inspect()
 
 
+def test_park_selection_stop_closes_a_later_ordinary_cycle(stopped_deck, tmp_path, monkeypatch):
+    """Run df06591c: cycle Y (the fourth) finished one take, then the next take's
+    scene check stopped before any recorder. A later cycle books from the packet's
+    plans, so its receipt spends exactly the plans it booked."""
+    from types import SimpleNamespace
+    import v4_failed
+    from v4_failed import PREFLIGHT, check_receipt
+
+    spec, book, inspect, cap, ids = kept_cycle(stopped_deck, tmp_path, monkeypatch, preflight=True)
+    kept, waiting, stopped = ids
+    folder, phase = tmp_path / "ordinary", tmp_path / "ordinary/phase"
+    state = v4_failed.read(folder / "state.json")
+    c = next(x.cell_contents for x in inspect.__closure__ if isinstance(x.cell_contents, SimpleNamespace))
+    spec["cycles"] = [spec["cycles"][0], dict(spec["cycles"][0], tranche="round4m-20261216")]
+    spec["preview"] = dict(spec["preview"], recordings=[
+        dict(r, id="recursive-3m155-1") for r in spec["preview"]["recordings"]])
+    state.update(completed=1, tranche="round4m-20261216")
+    c.index, c.slug = 1, "round4m-20261216"
+    replace(phase / "start.json", {"key": "8" * 64, "utc": "2026-12-14T05:40:00Z"})
+    replace(folder / "state.json", state)
+    receipt, _ = inspect()
+    assert receipt["reason"] == PREFLIGHT and receipt["stopped_id"] == stopped
+    assert receipt["started"] == "2026-12-14T05:40:00Z" and receipt["spent_plans"] == book["plans"]
+    check_receipt(receipt, spec, "8" * 64)
+    # Any other plan set, or a reason no later route covers, is refused.
+    for change in (dict(spent_plans={}), dict(reason="deck-rejected"),
+                   dict(reserved_ids=receipt["reserved_ids"][:-1])):
+        with pytest.raises(Blocked, match="wrong failure receipt"):
+            check_receipt(dict(receipt, **change), spec, "8" * 64)
+    final = dict(receipt, intent="7" * 64, delivered=1)
+    assert exclusions([final], set()) == set(ids)
+
+
 def test_park_selection_stop_after_a_timing_withheld_take(stopped_deck, tmp_path, monkeypatch):
     """Run 6dbe85b5: one take withheld by display timing, later takes kept, then a
     take stopped selecting its park. The withheld take is listed and its plan spent."""

@@ -1161,7 +1161,7 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         "reserved_ids": reserved,
         "clips": 0,
         "reason": CAP if capped else "disk-closed" if closed else "timing-withheld" if settled
-        else "preflight-stopped" if "stopped_id" in continuation
+        else PREFLIGHT if "stopped_id" in continuation
         else GUARD if "guard_id" in continuation
         else LINK if last.get("error") == LINK_ERROR else "deck-rejected",
         "manifest_sha256": book["manifest_sha256"],
@@ -1175,6 +1175,8 @@ def inspect_stop(c, root, folder, key, published_pin=None):
 
 
 KEPT = "admitted"
+# A take stopped while selecting its scene, before any recorder started.
+PREFLIGHT = "preflight-stopped"
 GUARD = "guard-timeout"
 WAITING = "awaiting ordered independent admission"
 TIMING = "withheld independent timing evidence"
@@ -2199,7 +2201,7 @@ def check_receipt(receipt, spec, key, *, package=None, published=None, original=
         and (receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]]
              # A later cycle books from the packet's plans; only these stops close one.
              or (later and (receipt.get("setup") in ("connection", "before-take")
-                            or receipt["reason"] in (GUARD, MONITOR, SETUP, LINK))
+                            or receipt["reason"] in (GUARD, MONITOR, SETUP, LINK, PREFLIGHT))
                  and set(receipt["reserved_ids"]) == set(receipt.get("spent_plans", {}))))
         and receipt.get("validation_after") == spec.get("validation_after")
         and all(
