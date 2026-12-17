@@ -234,6 +234,44 @@ def test_no_blind_close_of_reset_overlay(tmp_path, monkeypatch):
         navigation.reviewed_reset_exit(SimpleNamespace(), tmp_path, out, {}, shot)
 
 
+def test_reset_menu_matches_over_any_park_but_not_moved_options():
+    """Run 4a078e37's heal found the Reset menu over another park and refused
+    it: the option rows show the scenery through the panel."""
+    import numpy as np
+
+    def menu(background, shift=0, glyph=255.0):
+        a = np.full((896, 414, 3), background, dtype=np.float32)
+        a[25:50, 12:40] = glyph  # close glyph
+        a[95:120, 15:95] = (200, 20, 40)  # RESET title
+        for y in (160, 242, 360):  # option text
+            a[y + shift:y + shift + 16, 35:200:6] = 240
+        return [a[y0:y1, x0:x1] for x0, y0, x1, y1 in (
+            (6, 19, 47, 59), (10, 84, 105, 129), (29, 152, 243, 183),
+            (29, 234, 265, 269), (29, 350, 213, 387))]
+
+    def scenic(regions, level):
+        # Scenery shows through the panel; text pixels stay light and neutral.
+        out = [r.copy() for r in regions]
+        for r in out[2:]:
+            dark = r.min(-1) < 200
+            r[dark] = (level, level * 0.6, level * 0.3)
+        return out
+
+    reference = menu(30)
+    errors, text = navigation.reset_match(scenic(menu(30), 90), reference)
+    assert max(errors) < 6 and max(text) < navigation.TEXT_LIMIT
+    # The old raw comparison refused this same screen.
+    assert max(navigation.score(scenic(menu(30), 90), reference)) >= 6
+    for wrong in (menu(30, shift=6), menu(30, shift=20), menu(30, glyph=60.0)):
+        with pytest.raises(ValueError, match="inspected reset menu"):
+            navigation.reset_match(wrong, reference)
+    blank = menu(30)
+    for r in blank[2:]:
+        r[:] = 30
+    with pytest.raises(ValueError, match="inspected reset menu"):
+        navigation.reset_match(blank, reference)
+
+
 @pytest.mark.parametrize(
     "case",
     [

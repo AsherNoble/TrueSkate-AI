@@ -137,6 +137,30 @@ def reset_regions(path):
     ]
 
 
+# The option rows show the park through a translucent panel, so their raw
+# pixels follow the scenery: 408 of 443 reviewed Reset screens across parks
+# failed a raw match. Compare only the menu's light text there. Over those 443
+# (from 3,650 scene screenshots, 2026-12-17) text differs by at most 0.384 of
+# its pixels; options moved by 6 px differ by at least 0.68, missing ones by 1.
+TEXT_LIMIT = 0.5
+
+
+def text_mask(region):
+    return (region.min(-1) > 110) & ((region.max(-1) - region.min(-1)) < 40)
+
+
+def reset_match(regions, expected):
+    """Raw errors for the close glyph and title, text mismatch for the options."""
+    errors = score(regions[:2], expected[:2])
+    text = []
+    for x, y in zip(regions[2:], expected[2:], strict=True):
+        a, b = text_mask(x), text_mask(y)
+        text.append(float((a ^ b).sum() / max(1, (a | b).sum())))
+    if max(errors) >= 6 or max(text) >= TEXT_LIMIT:
+        raise ValueError("screen differs from the inspected reset menu")
+    return errors, text
+
+
 def reviewed_reset_exit(s, root, out, record, shot):
     """Dismiss only a twice-matched reviewed Reset screen. Never choose an item."""
     from trueskate_ai.collection.reset_menu import is_reset_menu, verify_reset_menu
@@ -176,14 +200,13 @@ def reviewed_reset_exit(s, root, out, record, shot):
             shot = s.shot("confirm-reviewed-reset")
         path = checked(shot)
         header = verify_reset_menu(path, header_only=True)
-        errors = score(reset_regions(path), expected)
-        if max(errors) >= 6:
-            raise ValueError("screen differs from the inspected reset menu")
+        errors, text = reset_match(reset_regions(path), expected)
         record["steps"].append(
             {
                 "reset_header": header,
                 "image": shot,
                 "errors": errors,
+                "text_mismatch": text,
                 "reference_sha256": REVIEWED_RESET,
             }
         )
