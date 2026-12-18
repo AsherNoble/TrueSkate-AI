@@ -1019,10 +1019,13 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         "changed block or previous debits",
     )
     recorded = [rid for rid in reserved if (cap / rid).is_dir()]
+    ordinary = (not pilot and not settled and not capped and not prior
+                and "validation_after" not in c.spec)
+    exported = ordinary and bool(recorded) and export_stopped(cap / recorded[-1])
     # An ordinary first cycle whose first take was refused for its deck.
     first = (
         not pilot and not later and not settled and not capped and not prior
-        and "validation_after" not in c.spec and recorded == reserved[:1]
+        and "validation_after" not in c.spec and recorded == reserved[:1] and not exported
     )
     closed = (
         settled and pilot is True
@@ -1034,8 +1037,9 @@ def inspect_stop(c, root, folder, key, published_pin=None):
     ledger = read(cap / "campaign.json")
     partial = (
         not pilot and not settled and not capped and not prior and not first
-        and "validation_after" not in c.spec and len(recorded) >= 2
-        and bool({KEPT, WAITING, TIMING} & set(ledger["recordings"].values()))
+        and "validation_after" not in c.spec
+        and (exported or (len(recorded) >= 2
+                          and bool({KEPT, WAITING, TIMING} & set(ledger["recordings"].values()))))
     )
     require(partial or not later, "later cycle without kept takes")
     taken = recorded if closed or first or partial else reserved
@@ -1163,11 +1167,13 @@ def inspect_stop(c, root, folder, key, published_pin=None):
         "reason": CAP if capped else "disk-closed" if closed else "timing-withheld" if settled
         else PREFLIGHT if "stopped_id" in continuation
         else GUARD if "guard_id" in continuation
+        else EXPORT if "export_id" in continuation
         else LINK if last.get("error") == LINK_ERROR else "deck-rejected",
         "manifest_sha256": book["manifest_sha256"],
         "recorders": len(taken) - ("stopped_id" in continuation) if settled or capped or partial else 1,
         "gameplay": 2 if capped else len(taken)
-        if settled or "guard_id" in continuation or last.get("error") == LINK_ERROR
+        if settled or "guard_id" in continuation or "export_id" in continuation
+        or last.get("error") == LINK_ERROR
         else len(taken) - 1 if partial else 0,
         **continuation,
     }
@@ -1178,6 +1184,63 @@ KEPT = "admitted"
 # A take stopped while selecting its scene, before any recorder started.
 PREFLIGHT = "preflight-stopped"
 GUARD = "guard-timeout"
+# A take that played and exported its verified movie, then stopped finishing
+# its marker export, before any admission (run 8f194e51 cycle AM, 2026-12-18:
+# WDA answered HTTP 400 to the activation that returns True Skate to the front).
+EXPORT = "export-stopped"
+EXPORT_LOG = "workshop_bookends.py"
+
+
+def export_stopped(take):
+    """The whole take played and its movie was exported; the stop came after."""
+    if not (take / "events.jsonl").is_file():
+        return False
+    rows = events(take / "events.jsonl")
+    tags = [e.get("event") for e in rows]
+    return (
+        all(tags.count(t) == 1 for t in ("start-intent", "start-confirmed", "player-started",
+                                          "player-finished", "verified-export"))
+        and tags[-2:] == ["verified-export", "stopped"]
+        and "motion-guard-stopped" not in tags
+        and str(rows[-1].get("error", "")).startswith("HTTP Error ")
+        and not any(os.path.lexists(take / p) for p in (
+            "capture.json", "admission.json", "raw-acquisition.json", "labels.json",
+            "clock-evidence.json", "marker-bookends.json", "admitted-bundle", RECOVERED))
+    )
+
+
+def export_stop(take, tunnel):
+    """Its exact movie was exported, decoded and deleted from the phone by its UUID;
+    it is withheld, never admitted. The collector's log places the error in the
+    marker export's return to the game."""
+    from supervise_recursive_bulk import exact_cleanup
+
+    require(export_stopped(take), "different export stop")
+    clean = exact_cleanup(take)
+    rows = events(take / "events.jsonl")
+    stop = read(take / "stop.json")
+    pts = read(take / "native-clock.json")["pts"]
+    frames = rows[-2]["frames"]
+    logs = sorted((tunnel / "capture-ahead").glob("campaign-*.log"))
+    text = regular(logs[-1]).read_text() if len(logs) == 1 else ""
+    trace = text[text.rfind("Traceback"):] if "Traceback" in text else ""
+    require(
+        clean["kind"] == "exact-owned-export-clean"
+        and stop == {"uuid": stop["uuid"], "confirmed": True}
+        and stop["uuid"].upper() == clean["recording_uuid"].upper()
+        == str(rows[-2]["uuid"]).upper()
+        and read(take / "cleanup.json")["after"] == 0
+        and type(frames) is int and frames == len(pts) == len(read(take / "native_pts.json")) > 0
+        and all(a < b for a, b in itertools.pairwise(pts))
+        and f'{EXPORT_LOG}", line' in text and "in export" in text
+        and "self.activate(GAME)" in text
+        and "urllib.error.HTTPError: " + rows[-1]["error"] in text
+        and bool(trace),
+        "unverified export stop",
+    )
+    return {"error": rows[-1]["error"], "frames": frames, "uuid": clean["recording_uuid"].upper(),
+            "export_sha256": sha(regular(take / "native.mp4")),
+            "log_sha256": sha(logs[-1])}
 WAITING = "awaiting ordered independent admission"
 TIMING = "withheld independent timing evidence"
 FILLED = "quota filled"
@@ -1375,7 +1438,8 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
     rid = reason.removeprefix(STOPPED)
     # The next batch refused to record because this take's foreground read went
     # unanswered mid-playback (same refusal as for a deck or park stop).
-    guard = (rid not in ledger["recordings"] and (cap / rid / "events.jsonl").is_file()
+    export = rid not in ledger["recordings"] and export_stopped(cap / rid)
+    guard = (not export and rid not in ledger["recordings"] and (cap / rid / "events.jsonl").is_file()
              and (timeout(cap / rid) or recovered_timeout(cap / rid)))
     kept = [x for x in recorded if ledger["recordings"].get(x) == KEPT]
     # A full take whose display timing failed: played, cleaned up, never admitted.
@@ -1396,7 +1460,7 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         and all(ledger["recordings"][x] == WAITING for x in pending)
         and set(kept) | set(pending) | set(timed) == set(recorded) - {rid}
         and not set(kept) & set(pending)
-        and (kept or pending or timed),
+        and (kept or pending or timed or export),
         "different partial cycle",
     )
     result = read(tunnels[-1] / "result.json")
@@ -1412,8 +1476,8 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         ),
         "unknown physical stop",
     )
-    last = (guard_timeout(cap / rid) if guard else preflight_stop(cap / rid) if stopped
-            else rejected(cap / rid))
+    last = (guard_timeout(cap / rid) if guard else export_stop(cap / rid, tunnels[-1]) if export
+            else preflight_stop(cap / rid) if stopped else rejected(cap / rid))
     kept_clips, pending_clock = verify_takes(cap, kept, pending, timed)
     require(
         all(book["plans"][x] == c.spec["indexes"][x + ".json"] for x in reserved),
@@ -1426,7 +1490,8 @@ def partial_block(c, st, book, ledger, cap, txn, reserved, recorded, pending):
         "pending_ids": pending,
         "pending_clock": pending_clock,
         **({"timing_withheld_ids": timed} if timed else {}),
-        ("guard_id" if guard else "stopped_id" if stopped else "rejected_id"): rid,
+        ("guard_id" if guard else "export_id" if export else "stopped_id" if stopped
+         else "rejected_id"): rid,
         "mode": c.spec["reclamation"],
     }
 
@@ -2344,7 +2409,7 @@ def check_receipt(receipt, spec, key, *, package=None, published=None, original=
         and (receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]]
              # A later cycle books from the packet's plans; only these stops close one.
              or (later and (receipt.get("setup") in ("connection", "before-take", "calibration")
-                            or receipt["reason"] in (GUARD, MONITOR, SETUP, LINK, PREFLIGHT))
+                            or receipt["reason"] in (GUARD, EXPORT, MONITOR, SETUP, LINK, PREFLIGHT))
                  and set(receipt["reserved_ids"]) == set(receipt.get("spent_plans", {}))))
         and receipt.get("validation_after") == spec.get("validation_after")
         and all(

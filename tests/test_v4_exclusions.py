@@ -1382,3 +1382,94 @@ def test_calibration_stop_closes_a_later_cycle_before_any_recorder(stopped_deck,
     assert not calibration_stopped(root)
     (cap / ids[0] / "events.jsonl").write_text(events)
     assert calibration_stopped(root)
+
+
+def test_export_stop_closes_a_later_cycle_after_its_first_take(stopped_deck, tmp_path, monkeypatch):
+    """Cycle AM of run 8f194e51: the first take played and exported its verified
+    movie, then WDA answered HTTP 400 to the marker export's return to the game."""
+    import json
+    import shutil
+    import supervise_recursive_bulk
+    import v4_failed
+    from v4_failed import check_receipt
+    from v4_predispatch import STOPPED
+
+    spec, book, inspect, cap, ids = kept_cycle(stopped_deck, tmp_path, monkeypatch)
+    first = ids[0]
+    root = tmp_path / "ordinary/collector"
+    txn = root / "batch-01/restore-transaction"
+    folder, phase = tmp_path / "ordinary", tmp_path / "ordinary/phase"
+    for rid in ids:
+        shutil.rmtree(cap / rid)
+    shutil.rmtree(txn / "tunnel-batch-002")
+    shutil.rmtree(txn / "tunnel-batch-003")
+    replace(txn / "tunnel-batch-001/result.json",
+            dict(status="blocked", reason=STOPPED + first, returncode=1, attempts=0))
+    ledger = v4_failed.read(cap / "campaign.json")
+    replace(cap / "campaign.json", dict(ledger, recordings={}, pending_exports=[]))
+    take = cap / first
+    take.mkdir()
+    write(take / "plan.json", {"id": first})
+    rows = [{"event": e, "host_s": float(n)} for n, e in enumerate((
+        "start-intent", "start-confirmed", "dispatch-scene", "player-started",
+        "player-finished", "display-observer-closed"))]
+    rows += [{"event": "verified-export", "host_s": 9.0, "uuid": "U", "frames": 3},
+             {"event": "stopped", "host_s": 10.0, "error": "HTTP Error 400: "}]
+    (take / "events.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    write(take / "stop.json", {"uuid": "u", "confirmed": True})
+    write(take / "cleanup.json", {"remaining_uuids": [], "after": 0})
+    write(take / "native-clock.json", {"pts": [0, 1, 2]})
+    write(take / "native_pts.json", [0, 1, 2])
+    (take / "native.mp4").write_bytes(b"movie")
+    (txn / "tunnel-batch-001/capture-ahead").mkdir(parents=True)
+    log = txn / "tunnel-batch-001/capture-ahead/campaign-0001.log"
+    log.write_text('Traceback (most recent call last):\n  File "x/workshop_bookends.py", line 156, in export\n'
+                   "    self.activate(GAME)\nurllib.error.HTTPError: HTTP Error 400: \n")
+    monkeypatch.setattr(supervise_recursive_bulk, "exact_cleanup",
+                        lambda folder: {"kind": "exact-owned-export-clean", "recording_uuid": "u"})
+    # The second cycle of a two-cycle packet, booked from the packet's plans.
+    spec["cycles"] = [spec["cycles"][0], dict(spec["cycles"][0], tranche="round4m-20261216")]
+    preview = spec["preview"]
+    spec["preview"] = dict(preview, recordings=[dict(r, id="recursive-3m155-1") for r in preview["recordings"]])
+    replace(folder / "state.json",
+            dict(v4_failed.read(folder / "state.json"), completed=1, tranche="round4m-20261216"))
+    replace(phase / "start.json", {"key": "8" * 64, "utc": "2026-12-14T05:40:00Z"})
+    c = next(x.cell_contents for x in inspect.__closure__ if isinstance(x.cell_contents, SimpleNamespace))
+    c.index, c.slug = 1, "round4m-20261216"
+    receipt, proof = inspect()
+    assert receipt["reason"] == "export-stopped" and receipt["clips"] == 0
+    assert receipt["export_id"] == first and receipt["unrecorded_ids"] == ids[1:]
+    assert receipt["kept"] == {} and receipt["pending_ids"] == []
+    assert receipt["recorders"] == receipt["gameplay"] == 1
+    assert receipt["started"] == "2026-12-14T05:40:00Z" and receipt["spent_plans"] == book["plans"]
+    assert proof["rejection"]["frames"] == 3 and proof["rejection"]["uuid"] == "U"
+    assert proof["rejection"]["error"] == "HTTP Error 400: "
+    check_receipt(receipt, spec, "8" * 64)
+    final = dict(receipt, intent="7" * 64, delivered=1)
+    assert exclusions([final], set()) == set(ids)
+    for change in (dict(gameplay=0), dict(recorders=0), dict(export_id=ids[1]),
+                   dict(reason="guard-timeout"), dict(rejected_id=first)):
+        with pytest.raises(Blocked):
+            exclusions([dict(final, **change)], set())
+    # A movie left on the phone, a frame count that differs, an admitted take,
+    # a stop elsewhere in the collector or a guard stop refuse the route.
+    for path, bad in (("cleanup.json", {"remaining_uuids": [], "after": 1}),
+                      ("native_pts.json", [0, 1])):
+        good = v4_failed.read(take / path)
+        replace(take / path, bad)
+        with pytest.raises(Blocked):
+            inspect()
+        replace(take / path, good)
+    write(take / "admission.json", {})
+    with pytest.raises(Blocked):
+        inspect()
+    (take / "admission.json").unlink()
+    text = log.read_text()
+    log.write_text(text.replace("in export", "in closing"))
+    with pytest.raises(Blocked):
+        inspect()
+    log.write_text(text)
+    (take / "events.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [
+        *rows[:4], {"event": "motion-guard-stopped", "host_s": 4.5, "reason": "x"}, *rows[4:]]))
+    with pytest.raises(Blocked):
+        inspect()

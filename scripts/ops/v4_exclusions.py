@@ -166,16 +166,20 @@ def partial_deck(item):
     stopped = item["reason"] == "preflight-stopped"
     # A foreground timeout recorded gameplay; its movie is withheld, never admitted.
     guard = item["reason"] == "guard-timeout"
-    rid = item.get("stopped_id" if stopped else "guard_id" if guard else "rejected_id")
+    # A take that played and exported its movie, then stopped before admission,
+    # may be a cycle's first: it needs no earlier take.
+    export = item["reason"] == "export-stopped"
+    rid = item.get("stopped_id" if stopped else "guard_id" if guard
+                   else "export_id" if export else "rejected_id")
     unrecorded = item.get("unrecorded_ids")
     timed = item.get("timing_withheld_ids", [])
     if not (isinstance(kept, dict) and isinstance(pending, list) and isinstance(timed, list)
-            and (kept or pending or timed) and isinstance(unrecorded, list) and rid in ids):
+            and (kept or pending or timed or export) and isinstance(unrecorded, list) and rid in ids):
         return False
     parts = [*kept, *pending, *timed, rid, *unrecorded]
     return (
-        item["reason"] in ("deck-rejected", "preflight-stopped", "guard-timeout")
-        and sum(k in item for k in ("rejected_id", "stopped_id", "guard_id")) == 1
+        item["reason"] in ("deck-rejected", "preflight-stopped", "guard-timeout", "export-stopped")
+        and sum(k in item for k in ("rejected_id", "stopped_id", "guard_id", "export_id")) == 1
         and len(parts) == len(set(parts)) and set(parts) == set(ids)
         and unrecorded == [x for x in ids if x in unrecorded]
         and all(
@@ -184,7 +188,7 @@ def partial_deck(item):
             for v in kept.values()
         )
         and item["recorders"] == len(kept) + len(pending) + len(timed) + (not stopped)
-        and item["gameplay"] == len(kept) + len(pending) + len(timed) + guard
+        and item["gameplay"] == len(kept) + len(pending) + len(timed) + (guard or export)
         and spent_block(item)
     )
 
@@ -213,7 +217,7 @@ def between_takes(item):
     recorded = len(ids) - len(unrecorded)
     return (
         item["reason"] in ("monitor-stopped", "link-stopped")
-        and not {"rejected_id", "stopped_id", "guard_id"}.intersection(item)
+        and not {"rejected_id", "stopped_id", "guard_id", "export_id"}.intersection(item)
         and len(parts) == len(set(parts)) and set(parts) == set(ids)
         and unrecorded == [x for x in ids if x in unrecorded]
         and all(
