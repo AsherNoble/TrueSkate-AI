@@ -1848,6 +1848,145 @@ def connection_stop(c, root, folder, key, published_pin=None):
     return receipt, dict(**times, rejection={"frames": None, "error": log[-1]})
 
 
+CALIBRATION_ERROR = "ValueError('unexpected physical stop requires inspection')"
+
+
+def calibration_stopped(source):
+    """An ordinary cycle whose first take stopped after its opening calibration,
+    when the helper did not return to the foreground, before any recorder."""
+    from v4_device.withheld import ERROR
+
+    result = source / "controller/result.json"
+    cap = source / "captures"
+    if not result.is_file() or read(result).get("error") != CALIBRATION_ERROR:
+        return False
+    takes = [p for p in cap.iterdir() if RID.fullmatch(p.name)]
+    if len(takes) != 1 or read(cap / "campaign.json")["recordings"] != {}:
+        return False
+    lines = (takes[0] / "events.jsonl").read_bytes().splitlines()
+    return len(lines) == 1 and json.loads(lines[0]).get("error") == ERROR
+
+
+def calibration_stop(c, root, folder, key, published_pin=None):
+    """An ordinary cycle whose first take selected its scene and finished its
+    opening calibration, then stopped because the helper did not return to the
+    foreground (run 4b887fa1, 2026-12-18: a Wi-Fi drop on the phone's leg).
+
+    The reviewed withheld-calibration check proves no recorder started and the
+    phone holds no recording. Nothing played; every booked plan stays spent, as
+    for a setup stop.
+    """
+    from supervise_recursive_bulk import restore_verified
+    from v4_device.withheld import disarmed, evidence
+
+    desk = root / "controller"
+    cap = root / "captures"
+    batch = root / "batch-01"
+    txn = batch / "restore-transaction"
+    start = read(folder / "started.json")
+    state = read(folder / "state.json")
+    launch = read(c.directory / "dispatch.json")
+    book = read(desk / "booking.json", launch["booking"])
+    local = read(desk / "result.json")
+    st = read(desk / "status.json")
+    manifest = read(root / "manifest.json", book["manifest_sha256"])
+    reserved = [row["id"] for row in manifest["recordings"]]
+    ledger = read(cap / "campaign.json")
+    rid = reserved[0] if reserved else None
+    tunnels = sorted(txn.glob("tunnel-batch-*"))
+    require(
+        not c.spec.get("rolling_pair") and published_pin is None
+        and not c.spec.get("validation_after")
+        and not book.get("withheld")
+        and start["key"] == key
+        and start["run"] == c.spec["run"] == state["run"]
+        and state["completed"] == c.index
+        and state["status"] == "blocked"
+        and state["tranche"] == c.slug
+        and state["incident"] == "scene"
+        and state.get("incident_detail") == "scene return after calibration"
+        and read(c.directory / "start.json")["key"] == key
+        and read(c.directory / "gui-exit.json")["returncode"] == 0
+        and read(root / "v4-owner.json") == c.identity
+        and book["release_commit"] == local["collector_release_commit"] == c.spec["commit"]
+        and book["owner"] == c.owner
+        and book["token"] == launch["token"] == local["token"]
+        == read(desk / "rig-lease.json")["v4_token"]
+        and local["safe_to_release"] is True
+        and local["handoff"] is None
+        and local["error"] == CALIBRATION_ERROR
+        and not local.get("pack_error")
+        and not local.get("operator_hold")
+        and st == local["status"]
+        and not st.get("operator_hold")
+        and st["status"] == "blocked"
+        and st["stage"] == "verify-stop"
+        and st["wrapper_returncode"] == 1
+        and not st["progress"]
+        and st["restoration"] == restore_verified(batch / "restore.json", batch / "restore-clock.json")
+        and regular(cap / "PAUSE").stat().st_size == 0
+        and read(txn / "persistent-label-worker/worker-status.json")["status"] == "stopped"
+        and tunnels == [txn / "tunnel-batch-001"]
+        and read(tunnels[0] / "result.json")
+        == {"status": "blocked", "reason": STOPPED + rid, "attempts": 0, "returncode": 1}
+        and {p.name for p in cap.iterdir() if RID.fullmatch(p.name)} == {rid}
+        and not os.path.lexists(cap / "attachment-transition.lock")
+        and ledger["manifest_sha256"] == book["manifest_sha256"]
+        and ledger["retry_clean_faults"] == 3
+        and ledger["recordings"] == {}
+        and ledger["capture_failures"] == {}
+        and not ledger.get("pending_exports")
+        and not ledger.get("physical_epoch")
+        and not ledger.get("software_predispatch_failures"),
+        "not a calibration stop before any recorder",
+    )
+    require(
+        read(cap / rid / "plan.json") == read(root / "plans" / (rid + ".json"), book["plans"][rid]),
+        "changed capture plan",
+    )
+    identity, files = evidence(cap / rid, manifest["recordings"][0], Path(book["selector_root"]))
+    disarmed(batch / "restore-clock.json")
+    done = released(c.rig, desk, c.owner, book["token"])
+    require(
+        when(start["started"]) <= when(launch["utc"]) <= when(done) <= when(state["utc"])
+        and len(reserved) == len(set(reserved))
+        and 3 <= len(reserved) <= SETUP_IDS
+        and all(RID.fullmatch(x) for x in reserved)
+        and set(reserved) == set(book["plans"])
+        and not (set(reserved) & set(book["reserved_ids"]))
+        and (c.index or reserved == [x["id"] for x in c.spec["preview"]["recordings"]])
+        and all(book["plans"][x] == c.spec["indexes"][x + ".json"] for x in reserved),
+        "changed block or previous debits",
+    )
+    opened = read(c.directory / "start.json")["utc"] if c.index else start["started"]
+    times = timing(folder, root, opened, state["utc"], cycle=c)
+    require(len(times["attempts"]) == 1, "missing attempt timing")
+    receipt = {
+        "schema": "v4-failed-1",
+        "run": start["run"],
+        "key": key,
+        "tranche": c.slug,
+        "started": opened,
+        "deadline": start["deadline"],
+        "blocked": state["utc"],
+        "released_at": done,
+        "reserved_ids": reserved,
+        "unrecorded_ids": reserved,
+        "clips": 0,
+        "reason": SETUP,
+        "setup": "calibration",
+        "stopped_id": rid,
+        "manifest_sha256": book["manifest_sha256"],
+        "recorders": 0,
+        "gameplay": 0,
+        "spent_plans": dict(book["plans"]),
+        "mode": c.spec["reclamation"],
+    }
+    return receipt, dict(**times, rejection={
+        "frames": None, "error": read(cap / rid / "events.jsonl")["error"],
+        "recording_uuid": identity["recording_uuid"], "files": files})
+
+
 def cap_delivery(state, audit, run, cycle):
     """A lost finish reply may replay only a previously confirmed stop alert."""
     sent = read(audit / "incident.json") if state["closed"] else state
@@ -2080,15 +2219,19 @@ def preserve(rig, package, key, watch, backed, apply, *, published_pin=None):
     monitor = read(folder / "state.json").get("incident") == "monitor"
     connect = not monitor and connection_stopped(source)
     setup = connect or (not monitor and setup_stopped(source))
+    # No recorder ever started, so the attachment lock was never created.
+    calibrate = not (monitor or setup) and calibration_stopped(source)
     with ExitStack() as locks:
         for name in ("campaign.lock",) if setup else (
+            "campaign.lock", "offline-label-worker.lock") if calibrate else (
             "campaign.lock",
             "offline-label-worker.lock",
             "attachment-transition.lock",
         ):
             locks.enter_context(locked(source / "captures" / name, existing=True))
         proof, detail = (monitor_stop if monitor else connection_stop if connect
-                         else setup_stop if setup else inspect_stop)(
+                         else setup_stop if setup else calibration_stop if calibrate
+                         else inspect_stop)(
             c, source, folder, key, published_pin
         )
         require(
@@ -2200,7 +2343,7 @@ def check_receipt(receipt, spec, key, *, package=None, published=None, original=
         and receipt["clips"] == 0
         and (receipt["reserved_ids"] == [x["id"] for x in spec["preview"]["recordings"]]
              # A later cycle books from the packet's plans; only these stops close one.
-             or (later and (receipt.get("setup") in ("connection", "before-take")
+             or (later and (receipt.get("setup") in ("connection", "before-take", "calibration")
                             or receipt["reason"] in (GUARD, MONITOR, SETUP, LINK, PREFLIGHT))
                  and set(receipt["reserved_ids"]) == set(receipt.get("spent_plans", {}))))
         and receipt.get("validation_after") == spec.get("validation_after")

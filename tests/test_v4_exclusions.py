@@ -1289,3 +1289,96 @@ def test_link_stop_between_finished_takes_spends_the_block(stopped_deck, tmp_pat
     assert unsettled["kept"] == {} and unsettled["pending_ids"] == [kept, waiting]
     assert unsettled["recorders"] == unsettled["gameplay"] == 2
     assert exclusions([dict(unsettled, intent="7" * 64, delivered=1)], set()) == set(ids)
+
+
+def calibration_cycle(stopped_deck, monkeypatch):
+    """Run 4b887fa1, cycle AJ (the fourth): its first take selected the scene and
+    finished the opening calibration, then the helper did not return to the
+    foreground (a Wi-Fi drop) before any recorder started."""
+    import json
+    import shutil
+    import v4_failed
+    from v4_device import withheld
+    from v4_predispatch import STOPPED
+
+    cycle, book, inspect = stopped_deck("ordinary")
+    spec = cycle.spec
+    spec.pop("previous_setup")
+    folder = cycle.directory.parent
+    root = folder / "collector"
+    cap, desk, txn = root / "captures", root / "controller", root / "batch-01/restore-transaction"
+    ids = [r["id"] for r in spec["preview"]["recordings"]]
+    spec["cycles"] = [spec["cycles"][0], dict(spec["cycles"][0], tranche="round4aj-20261218")]
+    spec["preview"] = dict(spec["preview"], recordings=[
+        dict(r, id="recursive-3m155-1") for r in spec["preview"]["recordings"]])
+    cycle.index, cycle.slug = 1, "round4aj-20261218"
+    first = ids[0]
+    for rid in ids:
+        shutil.rmtree(cap / rid)
+    (cap / first / "retry-recovery").mkdir(parents=True)
+    write(cap / first / "plan.json", {"id": first})
+    (cap / first / "events.jsonl").write_text(
+        json.dumps({"event": "stopped", "host_s": 1.0, "error": withheld.ERROR}) + "\n")
+    (cap / "offline-label-worker.lock").touch()
+    book = dict(book, withheld=None, selector_root=str(root.parent / "qualification"))
+    replace(cycle.directory / "dispatch.json", dict(
+        booking=replace(desk / "booking.json", book), token="t", utc="2026-12-14T05:45:00Z"))
+    replace(cycle.directory / "start.json", {"key": "8" * 64, "utc": "2026-12-14T05:40:00Z"})
+    state = v4_failed.read(folder / "state.json")
+    state.update(completed=1, tranche=cycle.slug,
+                 incident_detail="scene return after calibration")
+    replace(folder / "state.json", state)
+    local = v4_failed.read(desk / "result.json")
+    replace(desk / "result.json", dict(local, error=v4_failed.CALIBRATION_ERROR))
+    replace(cap / "campaign.json", dict(v4_failed.read(cap / "campaign.json"),
+                                        recordings={}, capture_failures={}))
+    replace(txn / "tunnel-batch-001/result.json", dict(
+        status="blocked", reason=STOPPED + first, returncode=1, attempts=0))
+    checked = []
+    monkeypatch.setattr(withheld, "evidence", lambda folder, row, selector: (
+        checked.append((folder.name, row["id"])) or ({"recording_uuid": None}, {"x": "y"})))
+    monkeypatch.setattr(v4_failed, "timing", lambda *a, **k: {"attempts": [{}]})
+    return cycle, book, root, folder, ids, checked
+
+
+def test_calibration_stop_closes_a_later_cycle_before_any_recorder(stopped_deck, monkeypatch):
+    import v4_failed
+    from v4_failed import SETUP, calibration_stop, calibration_stopped, check_receipt
+
+    cycle, book, root, folder, ids, checked = calibration_cycle(stopped_deck, monkeypatch)
+    cap = root / "captures"
+    assert calibration_stopped(root)
+    receipt, detail = calibration_stop(cycle, root, folder, "8" * 64)
+    assert checked == [(ids[0], ids[0])]
+    assert receipt["reason"] == SETUP and receipt["setup"] == "calibration"
+    assert receipt["stopped_id"] == ids[0] and receipt["unrecorded_ids"] == ids
+    assert receipt["recorders"] == receipt["gameplay"] == receipt["clips"] == 0
+    assert receipt["started"] == "2026-12-14T05:40:00Z" and receipt["spent_plans"] == book["plans"]
+    assert detail["rejection"]["recording_uuid"] is None
+    check_receipt(receipt, cycle.spec, "8" * 64)
+    final = dict(receipt, intent="7" * 64, delivered=1)
+    assert exclusions([final], set()) == set(ids)
+    with pytest.raises(Blocked, match="wrong failure receipt"):
+        check_receipt(dict(receipt, setup="other", reason="deck-rejected"), cycle.spec, "8" * 64)
+    # A recorder lock, a second take, a ledger entry or another error is not this stop.
+    for name, undo in (
+        ("attachment-transition.lock", lambda p: p.unlink()),
+    ):
+        (cap / name).touch()
+        with pytest.raises(Blocked, match="not a calibration stop"):
+            calibration_stop(cycle, root, folder, "8" * 64)
+        undo(cap / name)
+    ledger = v4_failed.read(cap / "campaign.json")
+    replace(cap / "campaign.json", dict(ledger, recordings={ids[0]: "admitted"}))
+    assert not calibration_stopped(root)
+    with pytest.raises(Blocked, match="not a calibration stop"):
+        calibration_stop(cycle, root, folder, "8" * 64)
+    replace(cap / "campaign.json", ledger)
+    (cap / ids[1]).mkdir()
+    assert not calibration_stopped(root)
+    (cap / ids[1]).rmdir()
+    events = (cap / ids[0] / "events.jsonl").read_text()
+    (cap / ids[0] / "events.jsonl").write_text(events.replace("helper did not", "helper did"))
+    assert not calibration_stopped(root)
+    (cap / ids[0] / "events.jsonl").write_text(events)
+    assert calibration_stopped(root)
