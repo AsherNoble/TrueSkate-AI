@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-18 — The iOS update prompt returned; automatic download switched off (V4-147-20261214, runs cc89d8f5, ddc25a95)
+
+- **Ran** Run cc89d8f5's heal found SpringBoard in front: "iOS 18.7.12 is ready to install". Dismissed with Later, then Remind Me Later. Run ddc25a95 verified AJ (365 clips, 234/h) and AK (73), then stopped at its time limit before AL booked anything.
+- **Result** Automatic install of iOS updates was already off; automatic download was on. Switched it off (operator OK), screenshots in `V4-OPERATOR-wifi-20261216/phone-settings/auto-updates/`. AL's unbooked folder moved into the run's `limit-close/` so round4al could be allocated again.
+- **Decision** Relaunched as run 8f194e51 (18 h, to the ntfy budget). The downloaded update may still prompt; dismiss it the same way.
+
 ## 2026-12-18 — A Wi-Fi drop stopped cycle AJ after its opening calibration (V4-147-20261214, run 4b887fa1)
 
 - **Ran** Cycles AG, AH and AI verified 1,095 clips (1,092 trainable) at 216–242/h. Cycle AJ's first take selected its scene and calibrated, then the helper did not return to the foreground while pings to XR2 and the router were both dropping.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Reconciled 23 collector bookings for D–H with the five archive releases, then checked the interruption clocks for three stopped blocks.
 - **Result** Between-booking gaps inside D–H totaled 23.48 hours. The three stops added 1.72 interrupted hours. Together they account for 48.26% of the 52.23 campaign hours. The longest single gap was 19 hours 26 minutes before H03.
 - **Decision** Keep these costs in the estimate. Measure the transition from collection to storage on future releases. Do not assume that every gap can be removed.
-
-## 2026-12-14 — Newark validation spent the remaining three schedules (V4-RELIABILITY-20261214)
-
-- **Ran** Checked all three withheld movies and matched 30,185 native timestamps. Replayed the four completed Paris and Newark timing refusals from laptop backups.
-- **Result** One Newark fit missed 5 ms on all 67 held-out codes. The other two had no distinctive game display pattern. All four original refusals reproduced. The new early check found the three impossible alignments in about a second each. [Results](experiments/V4-RELIABILITY-20261214.md)
-- **Decision** Keep collection off. Both validation blocks yielded zero and the rig is released. Keep the nine spent IDs excluded. Resolve the timing and foreground issues before another launch.
