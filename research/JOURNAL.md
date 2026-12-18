@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-18 — A Wi-Fi drop stopped cycle AJ after its opening calibration (V4-147-20261214, run 4b887fa1)
+
+- **Ran** Cycles AG, AH and AI verified 1,095 clips (1,092 trainable) at 216–242/h. Cycle AJ's first take selected its scene and calibrated, then the helper did not return to the foreground while pings to XR2 and the router were both dropping.
+- **Result** No recorder started, so no closure route matched. Added one (db0edf72) that reuses the reviewed withheld-calibration check; it passed on the real take. Closed as `setup-stopped`: 9 IDs retired, nothing recorded.
+- **Decision** Relaunched as run cc89d8f5 (3 h, to the end of the rig grant) from round4aj.
+
 ## 2026-12-18 — A white banner wall tripped the Bolt-modal check in cycle AG (V4-147-20261214, run 11f29d66)
 
 - **Ran** Cycles AC–AF verified 1,460 clips at 205–238/h. Before cycle AG's fourth take, the board sat beside a white "True Skate" banner: 22.4% of the centre was near-white, over the Bolt-modal limit of 15% (a real modal is about 60%).
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Checked all three withheld movies and matched 30,185 native timestamps. Replayed the four completed Paris and Newark timing refusals from laptop backups.
 - **Result** One Newark fit missed 5 ms on all 67 held-out codes. The other two had no distinctive game display pattern. All four original refusals reproduced. The new early check found the three impossible alignments in about a second each. [Results](experiments/V4-RELIABILITY-20261214.md)
 - **Decision** Keep collection off. Both validation blocks yielded zero and the rig is released. Keep the nine spent IDs excluded. Resolve the timing and foreground issues before another launch.
-
-## 2026-12-14 — Paris validation withheld at the independent clock gate (V4-RELIABILITY-20261214)
-
-- **Ran** Checked all three stored movies against the released rig receipts. Independent decoding matched all 14,570 presentation timestamps. The final 168.365-second recording had three eligible holds and nine native gaps.
-- **Result** Twelve candidate pairs gave no qualifying pattern for an absolute display phase. Withholding the entire 73-clip block cost 41.14 minutes including 9.22 minutes interrupted. The hardware cap was clear. No archive was published. [Timing and recovery](experiments/V4-RELIABILITY-20261214.md)
-- **Decision** Keep all three movies and exclude all three schedules. Limit the remaining validation to the three original Newark schedules. Keep the 5 ms rule and count this time against throughput.
