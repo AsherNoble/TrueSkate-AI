@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-19 — A park stop sat 7 hours behind a sleeping laptop (V4-147-20261214, run 2a1eca56)
+
+- **Ran** Run 2a1eca56's cycle AM kept two takes and one awaiting admission, then the fourth failed its park check after one detour (00:02 AEDT). Closed as preflight-stopped with the existing route; relaunched at 17:56 as run 1590a709 (3 h, to the end of rig time).
+- **Result** The laptop was lid-closed on battery: it slept, the 2.1 GB backup copy broke at 42 MB, and watcher notices ran about an hour late. A rig-side tar and a resumed, SHA-checked copy worked once it was open on power. Full suite: 4342 passed; 3 load-sensitive failures pass alone.
+- **Decision** Unattended runs need the operator loop (closure, relaunch, watcher) off the laptop. Propose moving it to the rig.
+
 ## 2026-12-18 — Cycle AM stopped after exporting its first take; new closure route (V4-147-20261214, run 8f194e51)
 
 - **Ran** Run 8f194e51 verified AL (365 clips, 214/h). AM's first take played and exported a verified movie (10,082 frames), then WDA answered HTTP 400 when the marker export returned True Skate to the front. Retry recovery refused: the helper was still in front. First such 400 in any round-4 log.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Replayed the eight releases and three zero-yield attempts, excluding only the 69,934.609908 seconds between H02 release and H03 start.
 - **Result** The 2,705 archived clips took 32.806 service hours at 82.45 per hour. Resampling the eleven attempts puts the middle 80% at 149–226 hours for the remaining 14,656 clips.
 - **Decision** Keep 147 verified clips per hour fixed. Count failures and recovery. Preserve original calendar clocks and prior launch scores.
-
-## 2026-12-14 — V4 handback pricing and restart checks (V4-RELIABILITY-20261214)
-
-- **Ran** Priced storage for C–H and replayed the six overlapping release pairs B–C through G–H using only earlier history. Interrupted the two-cycle offline runner from launch through alert cleanup.
-- **Result** Keeping full storage time cut median absolute error from 20.75 to 17.07 minutes. The six pair forecasts missed by a median 3.32 hours at launch and 2.64 at the second start. Four of six fell inside each range. Failed alert registration blocked dispatch. [Evidence](experiments/V4-RELIABILITY-20261214.md)
-- **Decision** Keep measured storage time for new campaigns. Preserve recorded forecasts, suspend unsupported estimates and leave collection off. Two consecutive live releases remain unproven.
