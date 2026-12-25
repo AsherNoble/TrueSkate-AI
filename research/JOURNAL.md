@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-25 — Why IDM-derived replays are nearly all taps (IDM-REPLAY-TAPS-20261225)
+
+- **Ran** offline: tested V3's touches from 60 operator videos against the planner's per-touch checks, then ran the real planner on 10 templates with and without path smoothing.
+- **Result** recorded so far, 2,318 of 2,340 IDM-found replays move under 3% of the screen. V2 plans have no movement at all (IDM-PATH-DECODE-20261210): 0 of 4,165. V3 paths are decoded as a staircase of small holds, and the planner copies each step within 0.2% of the screen, which needs more vertices than the 5 ms report grid holds. It accepts 1 of 5,476 touches moving over 10%, and 81% of still ones. Fitting a line within about 1%, vertices at least 12 ms apart: 5,473 of 5,476. On the templates, moving touches rose from 4 of 22 to 43 of 66 (median fit error 1%, worst 3.6%).
+- **Decision** proposed, awaiting the operator: add the fit, rebuild the V3 pool, retire unused V2 plans, and refuse a pool whose movement does not match its source labels. Not yet tested: joining into 155 s plans, or the phone.
+
 ## 2026-12-25 — Fingers are now labelled per touch, not per recording (IDM-FINGER-LABELS-20261225)
 
 - **Ran** Traced all 10,042 board touches in the 387 V3 and V4 recordings to their plans, and wrote one finger file beside the unchanged labels. V3 epoch 15 was rescored on its 38 validation recordings.
@@ -180,8 +186,3 @@ them. Link a record only when one exists. Current state lives in
 - **Result** all 24 production clock checks passed. The one-second run completed 819/819 USB reports. The ten-second run stopped at 5.227 seconds with a late-report fault, 2,436/2,437 confirmed completions and zero contacts down.
 - **Decision** the original Pico firmware was restored and verified. Collection is paused at the operator’s request. [Load test and evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#debug-probe-update-and-zero-contact-load-test)
 
-## 2026-11-29 — Mac-facing Debug Probe recovery (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** scoped device and data-port resets, suspend/resume, independent USB 2 and USB 3 hub cycles, then switched all ten external hub sockets off together. Checked the phone's accessory inventory independently.
-- **Result** the hub chips re-enumerated and all 24 logical power bits were restored. The Mac could not enumerate the probe. XR2 still identified the attached target Pico. Actual probe supply voltage remains unmeasured.
-- **Decision** keep the native movies and existing firmware intact. The vendor's verified probe update is staged for a supervised BOOTSEL connection. [Recovery tests](experiments/M1-RECURSIVE-PILOT-20261129.md#recovery-of-the-mac-facing-debug-probe)
