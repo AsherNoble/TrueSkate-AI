@@ -47,7 +47,10 @@ def _decode(video, expected, seek, *, full_size=False):
     command = ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-v", "info",
                "-ss", str(seek), "-copyts", "-threads", "2", "-i", str(video),
                "-map", "0:v:0", "-vf", filters, "-frames:v", str(len(expected)),
-               "-fps_mode", "passthrough", "-c:v", "mjpeg", "-q:v", "4",
+               "-fps_mode", "passthrough",
+               # Keep the movie's own clock: on the default frame-rate grid, unevenly
+               # timed frames share a tick and the encoder drops the whole batch.
+               "-enc_time_base", "demux", "-c:v", "mjpeg", "-q:v", "4",
                "-threads", "1", "-f", "mpjpeg", "pipe:1"]
     try:
         result = subprocess.run(command, capture_output=True, check=True, timeout=20)
@@ -120,3 +123,79 @@ class NativeFrameBatches:
             raise ValueError("unknown native frame")
         with self.decoders:
             return self._read(row, [row["times"][index]], full_size=True)[4:]
+
+
+class AheadFrameBatches(NativeFrameBatches):
+    """Decode the reviewer's next clips in the background, so playback only streams.
+
+    A 24-frame batch takes about 0.3 s to decode and holds 0.4 s of video, so decoding
+    on request stutters under any other load. ``clips`` is the queue in order, as
+    (source, first second, last second); ``pending(position)`` skips finished ones.
+    """
+
+    def __init__(self, sources, clips, pending, load_times, *, ahead=12, max_bytes=512 * 1024 * 1024):
+        super().__init__(sources, max_bytes=max_bytes)
+        self.clips, self.pending, self.load_times, self.ahead = clips, pending, load_times, ahead
+        self.position = 0
+        self.moved = threading.Event()
+        self.moved.set()
+
+    def start(self):
+        threading.Thread(target=self._run, daemon=True).start()
+        return self
+
+    def batch(self, source, index):
+        times = self.sources[source]["times"]
+        if 0 <= index < len(times):
+            for position, (name, first, last) in enumerate(self.clips):
+                if name == source and first <= times[index] <= last:
+                    if position != self.position:
+                        self.position = position
+                        self.moved.set()
+                    break
+        return super().batch(source, index)
+
+    def _run(self):
+        while True:
+            self.moved.wait()
+            self.moved.clear()
+            self.warm()
+
+    def warm(self):
+        """Decode the current and next clips; start again if the reviewer moves on."""
+        order = [*range(self.position, len(self.clips)), *range(self.position)]
+        for position in [p for p in order if self.pending(p)][:self.ahead]:
+            source, first, last = self.clips[position]
+            row = self.sources[source]
+            try:
+                times = self.load_times(source)
+                keys = sorted({i - i % BATCH_SIZE for i, t in enumerate(times) if first <= t <= last})
+                keys = [i for i in keys if self._cached((source, i)) is None]
+                for at in range(0, len(keys), 5):
+                    if self.moved.is_set():
+                        return
+                    group = keys[at:at + 5]
+                    if group[-1] - group[0] != BATCH_SIZE * (len(group) - 1):
+                        continue  # partly cached: the rest decodes on request
+                    with self.decoders:
+                        payload = self._read(row, times[group[0]:group[-1] + BATCH_SIZE])
+                    self._store(source, group, payload)
+            except (ValueError, OSError):
+                continue  # the request itself reports the error
+
+    def _store(self, source, starts, payload):
+        frames, pos = [], 0
+        while pos < len(payload):
+            end = pos + 4 + struct.unpack_from(">I", payload, pos)[0]
+            frames.append(payload[pos:end])
+            pos = end
+        with self.lock:
+            for n, start in enumerate(starts):
+                part = b"".join(frames[n * BATCH_SIZE:(n + 1) * BATCH_SIZE])
+                if (source, start) in self.cache:
+                    continue
+                self.cache[source, start] = part
+                self.cache_bytes += len(part)
+            while self.cache_bytes > self.max_bytes:
+                _, evicted = self.cache.popitem(last=False)
+                self.cache_bytes -= len(evicted)

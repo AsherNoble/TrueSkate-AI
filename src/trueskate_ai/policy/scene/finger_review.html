@@ -558,7 +558,7 @@
         const start = index - index % batchSize;
         let batch = batches.get(start);
         if (batch) return batch.ready;
-        if (batches.size >= 12) {
+        if (batches.size >= 24) {
           const [oldest, expired] = batches.entries().next().value;
           batches.delete(oldest);
           discard(expired);
@@ -642,6 +642,12 @@
           await paint(requestedFrame, ticket, true);
           if (ticket === playbackRequest) $('mediaStatus').textContent = status(false);
         } catch (error) { reportFrameError(error, ticket); }
+      }
+      async function loadClip(first, last, my) {
+        // Fetch the whole lead-in clip in order, so its loop never waits for a decode.
+        for (let i = first - first % batchSize; i <= last && my === version; i += batchSize) {
+          try { await frameBatch(i); } catch { return; }
+        }
       }
       async function runFrames(index, ticket) {
         const [first, last] = bounds();
@@ -888,6 +894,7 @@
           const [first, last] = bounds();
           $('time').min = first;
           $('time').max = last;
+          if ($('scope').value === 'context') loadClip(first, last, my);
           if (wantsPlayback) play(true);
           else {
             // Paused, show the touch itself; Play then starts from the lead-in.

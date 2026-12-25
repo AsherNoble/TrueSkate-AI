@@ -93,3 +93,34 @@ def test_squashed_pixels_are_shown_at_the_recorded_shape(movies, tmp_path):
     for paused in (reader, NativeFrames(reader.sources)):
         image = cv2.imdecode(np.frombuffer(paused.frame("s", 0), np.uint8), cv2.IMREAD_GRAYSCALE)
         assert image.shape == (1024, 96)
+
+
+def test_the_next_unfinished_clips_are_decoded_ahead_and_match_requests(movies):
+    from trueskate_ai.policy.scene.review_frame_batches import AheadFrameBatches
+    times = movies["original"]["times"]
+    clips = [("original", times[0], times[10]), ("rotated", times[0], times[10]), ("original", times[30], times[-1])]
+    ahead = AheadFrameBatches(movies, clips, lambda p: p != 1, lambda s: movies[s]["times"], ahead=2)
+    ahead.moved.clear()
+    ahead.warm()
+    assert list(ahead.cache) == [("original", 0), ("original", 24), ("original", 48)]
+    plain = NativeFrameBatches(movies)
+    ahead._read = None  # any further decode would fail
+    for start in (0, 24, 48):
+        assert ahead.batch("original", start) == plain.batch("original", start)
+    assert ahead.moved.is_set()
+    ahead.moved.clear()
+    ahead.batch("original", 48)
+    assert not ahead.moved.is_set()  # same clip: keep decoding ahead
+    assert ahead.position == 2 and ahead.cache_bytes == sum(map(len, ahead.cache.values()))
+
+
+def test_unevenly_timed_frames_still_decode_as_a_batch(movies, tmp_path):
+    uneven = tmp_path / "uneven.mp4"
+    # Every fourth frame arrives 13 ms late, 4 ms before the next one.
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(movies["original"]["video"]), "-vf",
+                    r"settb=1/90000,setpts=N*1500+1200*eq(mod(N\,4)\,3)", "-fps_mode", "passthrough",
+                    "-enc_time_base", "demux", "-video_track_timescale", "90000", "-bf", "0", "-c:v", "libx264", str(uneven)], check=True)
+    from trueskate_ai.policy.scene.finger_touches import frame_times
+    times = frame_times(uneven)
+    assert min(b-a for a, b in zip(times, times[1:])) < .005
+    assert len(unpack(NativeFrameBatches({"u": dict(video=uneven, times=times)}).batch("u", 0))) == 24
