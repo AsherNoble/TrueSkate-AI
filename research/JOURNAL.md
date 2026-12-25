@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-25 — V3's confidence is too weak to filter its touches (IDM-CONFIDENCE-20261225)
+
+- **Ran** V3 again on the stretches around the 301 touches the operator judged in finger batch 1, keeping its raw scores. Measures were fitted on 201 training touches and checked on 100 validation touches.
+- **Result** the operator found 38% of the validation touches usable. V3's confidence ranks usable above unusable 62% of the time (95% range 51-74%; 50% is chance), or 68% with duration and path added. The most confident 30 were 53% usable. With its guess hidden, V3 named the right finger on 28 of 30 middle and 5 of 8 index touches. The batch favoured V2/V3 disagreements, so 38% is not V3's overall rate.
+- **Decision** as agreed beforehand: don't build the rough policy on filtered V3 labels. Bring the operator the cost of training V4 on the clips already recorded.
+
 ## 2026-12-25 — One side-camera recording ruled out of every corpus
 
 - **Ran** traced `RPReplay_Final1692488183.mp4` (an in-game replay filmed from the side) through labels, plans and datasets.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** tested all 36 active skateboard pairs once, then 14 repeat cases; renewed the developer connection between bounded sessions.
 - **Result** 50/50 consecutive cases passed in the corrected navigation version. The operator reduced the required case set to 91, with 33 accessible and 13 Workshop-dependent cases left after existing passes.
 - **Decision** run the remaining accessible cases on the rig itself, detached from the laptop; retain every earlier result. Collection remains paused.
-
-## 2026-11-29 — Six active skateboard slots and four park routes (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** homed the numbered board carousel, equipped each slot, and loaded four requested parks through the homed All list. Compared selection receipts with actual gameplay and verified the park-filter cycle.
-- **Result** all six active slots and four park scenes mapped. Slot 05 differed from the iPhone 11 description. Workshop was absent from the observed All and Installed lists; its actual name still needs a selectable route.
-- **Decision** operator excluded slot 05. Train with integer skateboard provenance; require 183 ordered menu transitions and four combined checks before a new campaign. Collection remains paused. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#equipment-and-park-menu-preparation)
