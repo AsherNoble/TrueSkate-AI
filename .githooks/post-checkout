@@ -1,0 +1,25 @@
+#!/bin/sh
+# When `git worktree add` makes a new worktree, copy in the local files listed in
+# .worktreeinclude and list the unfinished work, so nobody starts a branch for a
+# task that already has one (AGENTS.md, "Sessions and worktrees"). Works the same
+# for every tool that uses git, and never blocks the checkout.
+case "$1" in *[!0]*) exit 0 ;; esac  # an ordinary checkout, not a new worktree
+new=$(git rev-parse --show-toplevel) || exit 0
+main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+[ "$new" != "$main" ] || exit 0      # a fresh clone
+# Git points these at the new worktree, which would mislead git commands run elsewhere.
+unset $(git rev-parse --local-env-vars)
+if [ -f "$new/.worktreeinclude" ]; then
+  while IFS= read -r file; do
+    case "$file" in ''|'#'*|/*|*..*) continue ;; esac
+    if [ -f "$main/$file" ] && [ ! -e "$new/$file" ]; then
+      mkdir -p "$(dirname "$new/$file")" && cp -p "$main/$file" "$new/$file"
+    fi
+  done < "$new/.worktreeinclude"
+fi
+if [ -f "$new/scripts/ops/branch_check.py" ]; then
+  echo "New worktree. If this task is already listed below, continue that branch instead" >&2
+  echo "and clear this one with: python3 scripts/ops/branch_check.py --finish <branch>" >&2
+  (cd "$new" && python3 scripts/ops/branch_check.py) >&2
+fi
+exit 0

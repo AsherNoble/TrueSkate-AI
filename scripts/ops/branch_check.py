@@ -9,12 +9,13 @@ unless all of it is already in main: an ancestor of main, the exact commit a mer
 PR ended on, or a branch whose merge into main would change nothing. It also refuses
 when the worktree holds unsaved or ignored files, is locked, or is in use.
 
-Claude Code runs the list by itself when a session starts (.claude/settings.json);
-other agents run it by hand (AGENTS.md, "Sessions and worktrees").
+Agents run the list at the start of a session (AGENTS.md, "Sessions and worktrees"),
+and .githooks/post-checkout prints it whenever a new worktree is made.
 """
 from __future__ import annotations
 
 import argparse
+import filecmp
 import json
 import os
 import subprocess
@@ -188,7 +189,12 @@ def report(rows: list[dict], loose: list[tuple[str, int]], used: set[str], githu
 def precious_ignored(path: str) -> list[str]:
     rows = git("status", "--porcelain", "--ignored", cwd=path).splitlines()
     names = [row[3:].strip('"').rstrip("/") for row in rows if row.startswith("!!")]
-    return [n for n in names if not (set(Path(n).parts) & REMAKEABLE) and not n.endswith((".pyc", ".egg-info"))]
+    main = Path(worktrees()[0]["path"])
+    def copied(name):  # .githooks/post-checkout copies some of these in from the main checkout
+        mine, original = Path(path, name), main / name
+        return mine.is_file() and original.is_file() and filecmp.cmp(mine, original, shallow=False)
+    return [n for n in names if not (set(Path(n).parts) & REMAKEABLE)
+            and not n.endswith((".pyc", ".egg-info")) and not copied(n)]
 
 
 def finish(name: str, prs: list[dict] | None) -> str:

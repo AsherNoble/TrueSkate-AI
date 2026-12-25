@@ -1,2 +1,2 @@
-# Gitignored files that Claude Code copies into each new worktree (claude -w).
+# Gitignored files copied into each new worktree (.githooks/post-checkout; Claude Code reads it too).
 .env
