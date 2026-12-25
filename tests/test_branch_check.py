@@ -1,5 +1,5 @@
 import importlib.util
-import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -156,9 +156,34 @@ def test_the_list_groups_stacked_branches_and_flags_what_is_at_risk(repo):
     assert "clear with --finish: empty" in text and "preserve/old" not in text
 
 
-def test_the_start_of_session_hook_runs_the_list():
-    hook = json.loads((ROOT / ".claude/settings.json").read_text())["hooks"]["SessionStart"][0]["hooks"][0]
-    assert "scripts/ops/branch_check.py" in hook["command"] and "--finish" not in hook["command"]
+def test_an_unchanged_copy_of_a_local_file_does_not_keep_the_worktree(repo):
+    path = repo.branch("copied")
+    Path("secret.env").write_text("x")
+    (path / "secret.env").write_text("edited")
+    with pytest.raises(RuntimeError, match="ignored"):
+        check.finish("copied", [])
+    (path / "secret.env").write_text("x")
+    check.finish("copied", [])
+    assert not path.exists() and Path("secret.env").exists()
+
+
+def test_a_new_worktree_gets_local_files_and_the_list_but_a_checkout_does_not(repo, tmp_path):
+    (hooks := tmp_path / "hooks").mkdir()
+    shutil.copy(ROOT / ".githooks/post-checkout", hooks)
+    Path("scripts/ops").mkdir(parents=True)
+    Path("scripts/ops/branch_check.py").write_text("import subprocess\nprint('LIST', "
+        "subprocess.check_output(['git', '-C', '../../clone', 'branch', '--show-current'], text=True))\n")
+    repo.commit(".worktreeinclude", "# local files\nsecret.env\n../outside.env\n")
+    Path("secret.env").write_text("x")
+    (tmp_path / "outside.env").write_text("x")
+    made = subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "add", "-b", "new", "../trees/new"],
+                          capture_output=True, text=True, check=True)
+    assert "LIST main" in made.stderr  # the hook's git commands reach other worktrees correctly
+    assert (tmp_path / "trees/new/secret.env").read_text() == "x"
+    assert not (tmp_path / "trees/outside.env").exists()
+    again = subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "checkout", "-b", "other"],
+                           capture_output=True, text=True, check=True)
+    assert "LIST" not in again.stderr
 
 
 def test_a_branch_github_already_deleted_is_still_cleared_here(repo, tmp_path):

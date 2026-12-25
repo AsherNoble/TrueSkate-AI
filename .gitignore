@@ -1,7 +1,8 @@
 # Debug/temp output
 tmp/
 
-# One worktree per session (AGENTS.md)
+# One worktree per task (AGENTS.md)
+/worktrees/
 .claude/worktrees/
 
 # Python

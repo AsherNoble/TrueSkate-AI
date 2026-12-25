@@ -114,21 +114,20 @@ scripts need none).
   commits, checkouts or pulls there.
 - **A branch belongs to a task, not to a session.** Sessions sprawl and
   stop mid-way; the next agent continues the same branch. Each branch has one
-  worktree, at `.claude/worktrees/<name>`, and one agent working in it at a time.
-- **At the start,** see what is unfinished. Claude Code gets the list by itself;
-  other agents run `python3 scripts/ops/branch_check.py`. After the user's first
-  prompt and before changing any file, compare the two:
-  - It continues listed work: move to that worktree (Claude Code:
-    `EnterWorktree` with its path; Codex: work in that directory), read the draft
-    PR's note, and tell the user in one line what you are continuing and its last
+  worktree, at `worktrees/<name>` in the main checkout, and one agent working in it at a time.
+- **At the start,** after the user's first prompt and before changing any file, run
+  `python3 scripts/ops/branch_check.py` and compare the request with its list of
+  unfinished work:
+  - It continues listed work: work in that worktree, read the draft PR's note, and tell the user in one line what you are continuing and its last
     step. If that worktree is in use by another program, ask first.
-  - It is new work: `git worktree add .claude/worktrees/<name> -b <branch>
-    origin/main`, or `EnterWorktree`. If it needs unmerged work, continue that
+  - It is new work: from the main checkout, `git fetch origin`, then `git worktree
+    add worktrees/<name> -b <branch> --no-track origin/main`. A git hook prints the
+    list again at that point. If it needs unmerged work, continue that
     branch or ask to merge it first; don't start a branch from another branch.
   - It could be either: ask one short question.
   - It needs no file changes: answer it and leave branches alone.
-  - If `claude -w <name>` made an empty worktree that you don't need, clear it
-    with `--finish` (below) after leaving it.
+  - If you made an empty worktree that you don't need, clear it with `--finish`
+    (below) after leaving it.
 - If the session drifts to unrelated work, put that on its own branch.
 - **While working,** commit small WIP commits after each working step and push
   each one: `git push origin HEAD:refs/heads/<branch>`. Open a draft PR at the
