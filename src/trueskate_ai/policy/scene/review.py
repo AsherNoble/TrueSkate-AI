@@ -98,6 +98,19 @@ def decode_native_frame(video, times, index):
     return frames[0]
 
 
+def pixel_stretch(video):
+    """Height multiplier that makes a recording's stored pixels square (1 for most)."""
+    capture = cv2.VideoCapture(str(video))
+    try:
+        num, den = capture.get(cv2.CAP_PROP_SAR_NUM), capture.get(cv2.CAP_PROP_SAR_DEN)
+        sideways = int(capture.get(cv2.CAP_PROP_ORIENTATION_META)) % 180 == 90
+    finally:
+        capture.release()
+    if num <= 0 or den <= 0:
+        return 1.
+    return num/den if sideways else den/num
+
+
 class NativeFrames:
     """Bounded JPEG LRU of exact native frames from the audit decoder."""
     def __init__(self, sources, *, max_count=FRAME_CACHE_MAX_COUNT,
@@ -105,6 +118,7 @@ class NativeFrames:
         self.sources = sources
         self.lock = threading.Lock()
         self.frames = OrderedDict()
+        self.stretch = {}
         self.cache_bytes = 0
         self.max_count = max_count
         self.max_bytes = max_bytes
@@ -120,6 +134,10 @@ class NativeFrames:
                 return self.frames[key]
 
             image = decode_native_frame(Path(row["video"]), row["times"], index)
+            if source not in self.stretch:
+                self.stretch[source] = pixel_stretch(row["video"])
+            if self.stretch[source] != 1:
+                image = cv2.resize(image, (image.shape[1], round(image.shape[0]*self.stretch[source])))
             ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 90])
             if not ok:
                 raise ValueError("JPEG encoding failed")

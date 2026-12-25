@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from trueskate_ai.policy.scene.review_frame_batches import NativeFrameBatches
+from trueskate_ai.policy.scene.review import NativeFrames
 
 
 @pytest.fixture(scope="module")
@@ -89,5 +90,6 @@ def test_squashed_pixels_are_shown_at_the_recorded_shape(movies, tmp_path):
                     "-c", "copy", "-bsf:v", "h264_metadata=sample_aspect_ratio=1/2", str(squashed)], check=True)
     reader = NativeFrameBatches({"s": dict(movies["original"], video=squashed)})
     assert unpack(reader.batch("s", 0))[0].shape == (1024, 96)
-    paused = cv2.imdecode(np.frombuffer(reader.frame("s", 0), np.uint8), cv2.IMREAD_GRAYSCALE)
-    assert paused.shape == (1024, 96)
+    for paused in (reader, NativeFrames(reader.sources)):
+        image = cv2.imdecode(np.frombuffer(paused.frame("s", 0), np.uint8), cv2.IMREAD_GRAYSCALE)
+        assert image.shape == (1024, 96)
