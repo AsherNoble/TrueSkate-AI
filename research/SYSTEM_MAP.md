@@ -4,7 +4,7 @@ Updated 2026-11-30. The goal set for November 20 was a learned trick on a real p
 
 Names: the **IDM** (inverse dynamics model, formerly Model 1) labels expert play offline from frames before and after each gesture. The **policy** (formerly Model 2) is trained on those labels and plays live from past frames. Older records and experiment IDs (`M1-…`) keep the old names.
 
-The V4 timed IDM starts from the widened V3 epoch-15 checkpoint. It trains once per eligible native query per epoch, rotating window boundaries; epoch-level checkpoints preserve the optimiser and sampler schedule. Cloud inputs combine the retained V3 bundle with verified V4 tranches.
+The V4 timed IDM starts from the widened V3 epoch-15 checkpoint. It trains once per eligible native query per epoch, rotating window boundaries; epoch-level checkpoints preserve the optimiser and sampler schedule. Cloud inputs combine the retained V3 bundle with verified V4 tranches. A separate finger file marks each board touch index, middle or undefined. Only operator reviews teach a finger; random gestures teach timing and path alone.
 
 ## Where we are
 

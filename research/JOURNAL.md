@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-25 — Fingers are now labelled per touch, not per recording (IDM-FINGER-LABELS-20261225)
+
+- **Ran** Traced all 10,042 board touches in the 387 V3 and V4 recordings to their plans, and wrote one finger file beside the unchanged labels. V3 epoch 15 was rescored on its 38 validation recordings.
+- **Result** The old recording-wide flag enforced 2,121 random fingers and 182 IDM guesses, and ignored 1,921 of the operator's own. Now 4,181 touches are known (60 distinct index, 325 middle), 3,521 random are undefined and 2,340 await labels. V3 finds touches at event F1 0.473 with the finger ignored (0.418 before). On reviewed touches it picks the right finger 157 of 159 times, but only 2 of those are index.
+- **Decision** V4 training requires the finger file. The operator labels batch 1 (307 touches) next.
+
 ## 2026-12-12 — V4 timed teacher preparation (IDM-TIMED-V4-PREP-20261212)
 
 - **Ran:** grew the validation-selected V3 epoch-15 teacher, implemented rotating unique training windows, shared CPU/GPU reservations and exact-bundle assembly.
@@ -179,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** scoped device and data-port resets, suspend/resume, independent USB 2 and USB 3 hub cycles, then switched all ten external hub sockets off together. Checked the phone's accessory inventory independently.
 - **Result** the hub chips re-enumerated and all 24 logical power bits were restored. The Mac could not enumerate the probe. XR2 still identified the attached target Pico. Actual probe supply voltage remains unmeasured.
 - **Decision** keep the native movies and existing firmware intact. The vendor's verified probe update is staged for a supervised BOOTSEL connection. [Recovery tests](experiments/M1-RECURSIVE-PILOT-20261129.md#recovery-of-the-mac-facing-debug-probe)
-
-## 2026-11-29 — First complete multi-contact Workshop playback (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** two bounded Workshop takes. Seed 3202 stopped on a late USB completion. Seed 3206 played all 42 seconds and the Pico completed 20,312 reports, including every one of the 6,224 scheduled changes.
-- **Result** the second movie had 2,831 frames over 52.078 seconds. Across the 18 identical single-finger calibration gestures, the game displayed 32.67 fresh frames/s against 59.87 in the prior take, with the same 200 USB reports and positions per gesture. The longest independently matched continuous portion had 50 frames.
-- **Decision** retain both original takes as diagnostics. Repeat on cooled XR2 once its Mac-facing Debug Probe responds. The firmware was restored and recording stopped. [Workshop pilot](experiments/M1-RECURSIVE-PILOT-20261129.md)

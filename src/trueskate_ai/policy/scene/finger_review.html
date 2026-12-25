@@ -314,9 +314,9 @@
       <section id="studio">
         <div class="videoActions">
           <button id="play" aria-keyshortcuts="Space">Play</button>
-          <button id="contextPlay">Play with lead-in · C</button>
+          <button id="contextPlay" hidden>Play with lead-in · C</button>
           <button id="fullPlay">Play full trick</button
-          ><button id="loopPlay">Loop selected gesture · L</button>
+          ><button id="loopPlay">Loop selected gesture</button>
           <button id="pathOnly">Show path only</button>
           <button id="fullscreen">Fullscreen</button
           ><a id="original" target="_blank" rel="noopener">Open original video ↗</a>
@@ -461,7 +461,9 @@
         const isolated = !['all', 'context'].includes($('scope').value);
         if (!x.points?.length || !x.times_ms?.length) return;
         const interval = visible || x;
-        if (!isolated && (!$('show').checked || t < interval.onset_s || t > interval.release_s)) return;
+        // Many touches last two frames; keep the path up long enough to see it.
+        const linger = $('scope').value === 'context' ? 0.4 : 0;
+        if (!isolated && (!$('show').checked || t < interval.onset_s || t > interval.release_s + linger)) return;
         const p = x.points, ts = x.times_ms;
         const fraction = (t - interval.onset_s) / (interval.release_s - interval.onset_s);
         const dt = Math.max(0, Math.min(1, fraction || 0)) * ts[ts.length - 1];
@@ -1072,6 +1074,7 @@
           const hasPilot = data.sources.some((x) => pilotSelection(x).length);
           const hasOwn = data.sources.some((x) => x.source_class === 'original_touch');
           $('queue').querySelector('[value=original_touch]').hidden = !hasOwn;
+          $('contextPlay').hidden = !hasOwn;
           const queues = { own: 'original_touch', varied: 'varied_play', kickflip: 'kickflip_routine', pilot: 'pilot', historical: 'historical_trick' };
           $('queue').value =
             queues[params.get('queue')] ||
