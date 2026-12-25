@@ -322,6 +322,61 @@ def finger_file(manifest):
     return path
 
 
+def test_collection_combine_requires_links_without_changing_other_callers(synthetic_recursive_bundle, monkeypatch):
+    import os
+    from trueskate_ai.idm.timed_dataset import combine_bundles
+    src = synthetic_recursive_bundle
+    root = src.parent
+    linked = root / "linked"
+    combine_bundles([src], linked, require_hardlinks=True)
+    for row in json.loads(src.read_bytes())["recordings"]:
+        for key in ("frames", "labels", "pts"):
+            assert (root / row[key]).samefile(linked / row[key])
+
+    def no_space(*_):
+        raise OSError("hard links unavailable")
+
+    monkeypatch.setattr(os, "link", no_space)
+    with pytest.raises(OSError, match="hard links unavailable"):
+        combine_bundles([src], root / "failed", require_hardlinks=True)
+    assert not (root / "failed").exists()
+    copied = combine_bundles([src], root / "copied")
+    assert copied["bundle"] == load_bundle(linked / "bundle.json")[0]
+
+
+def test_recut_reuses_only_complete_digest_bound_rgb(synthetic_recursive_bundle):
+    import shutil
+    from trueskate_ai.idm.timed_recut import _verified_admitted_frames
+
+    source=synthetic_recursive_bundle
+    folder=source.parent/"capture"
+    bundle=folder/"admitted-bundle"
+    bundle.mkdir(parents=True)
+    data=json.loads(source.read_text())
+    row=data["recordings"][0]
+    for key in ("frames","pts","labels"):
+        path=bundle/row[key]
+        path.parent.mkdir(exist_ok=True)
+        shutil.copyfile(source.parent/row[key],path)
+    shutil.copyfile(source.parent/"skateboards.json",bundle/"skateboards.json")
+    row["packed_intervals"]=[[0,120]]
+    data["recordings"]=[row]
+    manifest=bundle/"bundle.json"
+    manifest.write_text(json.dumps(data))
+    times=np.load(bundle/row["pts"]).tolist()
+    admission=dict(bundle_digest=load_bundle(manifest)[0],labels_sha256=hashlib.sha256((bundle/row["labels"]).read_bytes()).hexdigest())
+    reuse=lambda intervals: _verified_admitted_frames(folder,admission,row,times,intervals)
+    assert np.array_equal(reuse([[10,80]])[10:90],np.load(bundle/row["frames"])[10:90])
+    assert reuse([[100,30]]) is None
+    with pytest.raises(ValueError,match="timestamps or labels"):
+        _verified_admitted_frames(folder,admission,row,[t+.001 for t in times],[[10,80]])
+    admission["bundle_digest"]="0"*64
+    with pytest.raises(ValueError,match="digest"):
+        reuse([[10,80]])
+    (bundle/row["frames"]).unlink()
+    assert reuse([[10,80]]) is None
+
+
 def test_recursive_bundle_upload_includes_catalogue_and_identity(synthetic_recursive_bundle,monkeypatch):
     import contextlib
     import importlib.util
@@ -675,6 +730,13 @@ def test_combine_joins_one_recording_bundles_and_test_scores_once(synthetic_recu
     assert json.loads((run/"test-results.json").read_text())==scored
     with pytest.raises(FileExistsError):
         test_once(out/"bundle.json",run,"cpu")
+    # A second run on the same bundle never scores its test split again.
+    again=root/"run-2"
+    train(out/"bundle.json",again,epochs=1,width=4,device="cpu",expected_bundle=identity)
+    with pytest.raises(FileExistsError):
+        test_once(out/"bundle.json",again,"cpu",expected_bundle=identity)
+    assert not (again/"test-exposure.json").exists() and not (again/"test-results.json").exists()
+    assert json.loads((root/"test-exposure"/f"{identity}.json").read_text())["run"]=="run"
     from scripts.idm.train_trick_modal import summary
     assert summary(run)["test"]==scored
 
@@ -859,6 +921,33 @@ def test_v4_modal_assembly_registers_before_launch(tmp_path, monkeypatch):
         assemble(args)
 
 
+def test_v4_modal_assembly_leaves_out_excluded_recordings(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from trueskate_ai.idm import timed_dataset as td
+    modal = pytest.importorskip("modal")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/"scripts/idm"))
+    from v4_stage import assemble
+    held, seen = [], {}
+    monkeypatch.setattr(modal.App, "function", lambda self, **_: lambda fn: held.append(fn) or fn)
+
+    def stop_before_launch(*args, **kwargs):
+        raise RuntimeError("not launched")
+
+    def record(sources, out, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("combined")
+
+    monkeypatch.setattr(modal.App, "run", stop_before_launch)
+    monkeypatch.setattr(td, "combine_bundles", record)
+    with pytest.raises(RuntimeError, match="not launched"):
+        assemble(SimpleNamespace(ledger=tmp_path/"reserved.json", hashes=["a"*64, "b"*64], max_seconds=120,
+                                 cap=25., volume="offline-registration"))
+    with pytest.raises(RuntimeError, match="combined"):
+        held[0](["a"*64, "b"*64])
+    assert seen["exclude"] == td.excluded_recordings() and seen["expected_digests"] == ["a"*64, "b"*64]
+
+
 def test_v4_stage_and_resume_share_one_capped_ledger(tmp_path, monkeypatch):
     from pathlib import Path
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/"scripts/idm"))
@@ -896,3 +985,42 @@ def test_baseline_bound_to_actual_growth_parent(synthetic_recursive_bundle):
     assert base["validation"]==metrics[0]["validation"]
     with pytest.raises(ValueError,match="growth parent"):
         train(p,p.parent/"bad",epochs=1,device="cpu",init=grown,baseline=grown)
+
+
+def test_excluded_recordings_stay_listed_but_never_train(synthetic_recursive_bundle, tmp_path, monkeypatch):
+    from trueskate_ai.idm import timed_dataset as td
+    from trueskate_ai.idm.timed_training import train
+    ledger = td.excluded_recordings()
+    assert len(ledger) == 18 and set(ledger.values()) == {"three-buffer display state"}
+    root = synthetic_recursive_bundle.parent
+    data = json.loads(synthetic_recursive_bundle.read_text())
+    singles = []
+    for row in data["recordings"]:
+        single = root/f"single-{row['id']}"
+        (single/row["id"]).mkdir(parents=True)
+        for key in ("frames", "pts", "labels"):
+            (single/row[key]).write_bytes((root/row[key]).read_bytes())
+        (single/"skateboards.json").write_bytes((root/"skateboards.json").read_bytes())
+        (single/"bundle.json").write_text(json.dumps(dict(schema=BUNDLE_SCHEMA, recordings=[row])))
+        singles.append(single/"bundle.json")
+    fake = tmp_path/"excluded.json"
+    fake.write_text(json.dumps(dict(schema="excluded-recordings-v1", recordings=[
+        dict(id="fixture-test", reason="three-buffer display state")])))
+    monkeypatch.setattr(td, "EXCLUDED_PATH", fake)
+    with pytest.raises(ValueError, match="1 excluded"):
+        train(synthetic_recursive_bundle, root/"refused", epochs=1, width=4, device="cpu")
+    assert not (root/"refused").exists()
+    result = td.combine_bundles(singles, root/"kept", exclude=td.excluded_recordings())
+    assert result["recordings"] == 2 and result["excluded"] == 1
+    made = json.loads((root/"kept/bundle.json").read_text())
+    source, _ = load_bundle(singles[2])
+    assert made["excluded"] == [dict(id="fixture-test", reason="three-buffer display state",
+                                     split="test", source_bundle=source)]
+    assert not (root/"kept/fixture-test").exists()
+    td.refuse_excluded(root/"kept/bundle.json")
+    with pytest.raises(ValueError, match="every recording"):
+        td.combine_bundles(singles[2:], root/"none", exclude=td.excluded_recordings())
+    fake.write_text(json.dumps(dict(schema="excluded-recordings-v1", recordings=[
+        dict(id="a", reason="x"), dict(id="a", reason="y")])))
+    with pytest.raises(ValueError, match="duplicate"):
+        td.excluded_recordings()

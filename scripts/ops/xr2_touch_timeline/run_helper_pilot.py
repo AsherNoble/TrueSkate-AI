@@ -23,8 +23,26 @@ from clock_probe import sample
 from bench_pico_disarmed_link import run as check_board
 from collect_pico_gestures import start_recording
 from play_pico_kickflip import run as play
-from record_pico_kickflips import GAME, http
+from record_pico_kickflips import GAME, http, is_reply_timeout, wda_read
 from trueskate_ai.control.pico_protocol import Knot
+
+
+READ_BUDGET_S = 10.
+
+
+def status_read(phone, path, *, seconds=READ_BUDGET_S, request=None):
+    """Idempotent WDA status read (GET) that tolerates one late reply inside `seconds`.
+
+    A 3-minute smoke lost one reply ~10 s after the stock stop (2026-12-08). The
+    callers' checks are unchanged; taps, launches and stops are never retried.
+    """
+    until = time.monotonic() + seconds
+    def budget():
+        left = until - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("WDA status read budget exhausted: " + path)
+        return left
+    return wda_read(phone + path, budget, request=request or http)["value"]
 
 
 def main():
@@ -120,18 +138,30 @@ def main():
         daemon=subprocess.run(["launchctl","print","system/com.trueskate.remotexpc-tunnel"],capture_output=True,text=True,check=True)
         if "state = running" not in daemon.stdout: raise RuntimeError("recording cleanup tunnel is down")
     phone="http://"+args.phone_ip+":8100"
-    if http(phone+"/status",timeout=4)["value"]["ready"] is not True:
+    def read(path):
+        return status_read(phone, path)
+    if read("/status")["ready"] is not True:
         raise RuntimeError("WDA not ready")
-    if args.phase_anchors and http(phone+"/wda/video",timeout=3)["value"] is not None:
+    if args.phase_anchors and read("/wda/video") is not None:
         raise ValueError("touch anchors must run outside the stock movie")
-    original=http(phone+"/wda/activeAppInfo")["value"]["bundleId"]
-    if args.phase_anchors and (original != GAME or http(phone+"/wda/locked",timeout=3)["value"]
+    original=read("/wda/activeAppInfo")["bundleId"]
+    if args.phase_anchors and (original != GAME or read("/wda/locked")
                                or args.pause_file and args.pause_file.exists()):
         raise ValueError("stock touch anchors require unlocked, unpaused foreground gameplay")
     session=wda_session_id(phone,http,args.wda_session)
     base=phone+"/session/"+session
     def foreground():
         return http(phone+"/wda/activeAppInfo",timeout=3)["value"]["bundleId"]
+
+    def foreground_or_unknown():
+        # For polling loops with their own deadline: a late reply is 'unknown'
+        # (never the expected app), so the loop keeps polling; other errors raise.
+        try:
+            return foreground()
+        except Exception as exc:
+            if is_reply_timeout(exc):
+                return None
+            raise
     bundle = "com.apple.mobilesafari" if args.web_dir else args.helper
     web_document = None
 
@@ -155,6 +185,7 @@ def main():
         return not (args.pause_file and args.pause_file.exists()) and foreground() == bundle and web_ready()
 
     launched=False
+    completed=False
     clock_stop=threading.Event()
     thread=None
     helper_log="Documents/timeline-"+args.run+".jsonl"
@@ -164,7 +195,7 @@ def main():
     def background_helper():
         nonlocal backgrounded
         if launched and args.helper and not backgrounded:
-            if foreground() == bundle:
+            if read("/wda/activeAppInfo")["bundleId"] == bundle:
                 http(phone+"/wda/homescreen", {})
             backgrounded=True
 
@@ -196,7 +227,7 @@ def main():
             http(base+"/wda/apps/launch",{"bundleId":bundle,"arguments":launch_args,
                                          "shouldWaitForQuiescence":False})
             launched=True
-            wait_for_foreground(foreground, bundle)
+            wait_for_foreground(foreground_or_unknown, bundle)
 
             def phone_clock():
                 with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock, (args.out/"phone-clock.jsonl").open("x",buffering=1) as log:
@@ -223,7 +254,7 @@ def main():
                 raise RuntimeError("helper clock did not return five authenticated exchanges")
         if not expected_foreground():
             raise RuntimeError("measurement receiver left foreground")
-        if args.phase_anchors and http(phone+"/wda/video",timeout=3)["value"] is not None:
+        if args.phase_anchors and read("/wda/video") is not None:
             raise ValueError("refusing helper anchors while a recorder is active")
         recording = start_recording(phone,60,event,"helper") if native_video else None
         if recording is not None:
@@ -334,6 +365,7 @@ def main():
         if play_error is not None: raise play_error
         if post_error is not None: raise post_error
         event("complete",native_frames=len(pts),phone_clock_exchanges=counter["valid"])
+        completed=True
     finally:
         clock_stop.set()
         if thread: thread.join(2)
@@ -346,7 +378,13 @@ def main():
             except Exception as error:
                 event("helper-log-unavailable",error=type(error).__name__)
         if launched and original != "com.apple.springboard" and (backgrounded or original != bundle):
-            http(base+"/wda/apps/activate",{"bundleId":original})
+            if (os.getenv("TRUESKATE_V4_GAME_RETURN")=="1" and completed and backgrounded
+                    and args.phase_anchors and args.expected_boot is None and original==GAME
+                    and args.run.startswith("anchors-before-")):
+                from v4_device.navigation import return_after_anchors
+                return_after_anchors(args.out, phone, base, http)
+            else:
+                http(base+"/wda/apps/activate",{"bundleId":original})
         elif launched and args.helper and original=="com.apple.springboard":
             http(base+"/wda/apps/terminate",{"bundleId":args.helper})
         event("session-ended")

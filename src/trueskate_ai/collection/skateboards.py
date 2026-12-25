@@ -1,5 +1,6 @@
 """Immutable XR2 skateboard identities; provenance only."""
 from pathlib import Path
+import os
 import hashlib
 import json
 
@@ -8,6 +9,13 @@ ALL_SLOTS = tuple(range(7))
 SLOTS = (0, 1, 2, 3, 4, 6)
 PARKS = ('Skatepark: Inbound', 'Skateboard GB 2024', 'SLS 2016 Super Crown',
          'SLS 2016 Newark', 'SLS 2013: Super Crown')
+# Only an explicitly selected round-4 release enumerates and qualifies all ten parks.
+# Historical reports still use their original five-park case matrix and profile digest.
+ROUND4_NEW_PARKS = ("SLS 2025 Paris", "The Berrics", "SLS 2015: LosAngeles",
+                    "Skatepark: Double Infinity", "SLS 2015: New Jersey")
+if os.environ.get("TRUESKATE_PARK_PROFILE") == "round4":
+    PARKS = (*PARKS, *ROUND4_NEW_PARKS)
+
 
 
 def validate_slot(slot):

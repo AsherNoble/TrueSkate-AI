@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 from trueskate_ai.excluded_footage import why_excluded
-from trueskate_ai.idm.timed_dataset import combine_bundles,compact_bundle,load_bundle,pack,FRAME_TRANSFORMS,LEGACY_FRAME_TRANSFORM
+from trueskate_ai.idm.timed_dataset import excluded_recordings,combine_bundles,compact_bundle,load_bundle,pack,FRAME_TRANSFORMS,LEGACY_FRAME_TRANSFORM
 from trueskate_ai.idm.timed_training import bundle_preflight, evaluate, export_video, file_hash, load_model, train
 
 
@@ -52,7 +52,7 @@ def main(argv=None):
     if args.action=="pack":
         print(json.dumps({"bundle":pack(args.sources,args.out,selected_only=args.selected_only,frame_transform=args.frame_transform)}))
     elif args.action=="combine":
-        print(json.dumps(combine_bundles(args.manifests,args.out),indent=2))
+        print(json.dumps(combine_bundles(args.manifests,args.out,exclude=excluded_recordings()),indent=2))
     elif args.action=="compact":
         print(json.dumps(compact_bundle(args.manifest,args.out),indent=2))
     elif args.action=="train":

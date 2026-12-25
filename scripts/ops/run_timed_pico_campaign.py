@@ -23,6 +23,9 @@ from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from trueskate_ai.collection.skateboards import validate_slot, condition, PARKS, quotas, verify_selection
 
 HERE = Path(__file__).resolve().parent
+# A failed take's predecessor is finalized by the deferred worker 0.5-2 min
+# after the failure; in-batch recovery waits (read-only) at most this long.
+PREDECESSOR_WAIT_S = 300
 
 
 def read_campaign(manifest):
@@ -99,6 +102,43 @@ def repeat_short_options(limit):
 
 CONTINUOUS_PROFILE='compact-42s-continuous-stock-v1'
 CONTINUOUS_CLIP_CAPS=tuple(range(8,13))
+OVERLAP_CLIP_CAPS=tuple(range(13,21))
+
+
+def continuous_profile(plan):
+    """The plan's continuous stock profile (42 s, or a long 2-/3-minute profile), else None."""
+    from trueskate_ai.collection.pico_training_schedule import CONTINUOUS_PROFILES
+    profile=plan.get('timing_profile')
+    return profile if profile in CONTINUOUS_PROFILES else None
+
+
+def scaled_cap(base,profile):
+    """Campaign caps are stated per 42 s recording; long profiles scale them by duration."""
+    from trueskate_ai.collection.pico_training_schedule import LONG_CONTINUOUS_PROFILES,COMPACT_DURATION_MS
+    if profile not in LONG_CONTINUOUS_PROFILES:return base
+    return base*LONG_CONTINUOUS_PROFILES[profile][0]//COMPACT_DURATION_MS
+
+
+def dense_caps(profile):
+    return {scaled_cap(c,profile) for c in CONTINUOUS_CLIP_CAPS}
+
+
+def overlap_caps(profile):
+    return {scaled_cap(c,profile) for c in OVERLAP_CLIP_CAPS}
+
+
+def all_dense_caps():
+    from trueskate_ai.collection.pico_training_schedule import CONTINUOUS_PROFILES
+    return set().union(*(dense_caps(p) for p in CONTINUOUS_PROFILES))
+
+
+def entry_dense_cap(cap,entry):
+    """A dense continuous cap of this entry's own plan profile.
+
+    Each profile's dense and overlap caps are disjoint, but across profiles
+    they overlap (95 s dense 18-28 against 42 s overlap 13-20), so the test
+    never uses the union. A 42 s plan keeps main's CONTINUOUS_CLIP_CAPS test."""
+    return cap in all_dense_caps() and cap in dense_caps(continuous_profile(load(Path(entry['plan']))))
 
 
 def dense_episode_options(limit, native_frames):
@@ -122,6 +162,23 @@ def dense_episode_options(limit, native_frames):
         yield from possibilities
 
 
+_TAKE_MARGIN={}
+
+
+def take_margin_s(entry):
+    """No take starts with less than its recording length + 5 s left (65 s for one-minute plans)."""
+    plan=entry.get('plan')
+    if plan is None:return 65
+    if plan not in _TAKE_MARGIN:
+        from trueskate_ai.collection.pico_training_schedule import recording_seconds
+        try:
+            profile=load(Path(plan)).get('timing_profile')
+        except (OSError,ValueError):
+            profile=None  # unreadable plans fail later at capture_plan/verify_plan
+        _TAKE_MARGIN[plan]=5+recording_seconds(profile)
+    return _TAKE_MARGIN[plan]
+
+
 def overlap_policy(state,entry):
     config=state.get('continuous_overlap_selection')
     if config is None:return None
@@ -129,24 +186,24 @@ def overlap_policy(state,entry):
             or not 13<=config['cap']<=20 or not isinstance(config.get('historical_ids'),list)):
         raise ValueError('invalid explicit prospective overlap policy')
     if entry['id'] in config['historical_ids']:return None
-    return config if load(Path(entry['plan'])).get('timing_profile')==CONTINUOUS_PROFILE else None
+    return config if continuous_profile(load(Path(entry['plan']))) else None
 
 
 def recording_clip_cap(state,entry):
     base=state.get('clips_per_recording',3)
     policy=overlap_policy(state,entry)
-    if policy:return policy['cap']
+    if policy:return scaled_cap(policy['cap'],continuous_profile(load(Path(entry['plan']))))
     continuous=state.get('continuous_clips_per_recording')
     if continuous is None:return base
     if continuous not in CONTINUOUS_CLIP_CAPS:raise ValueError('invalid explicit continuous clip cap')
-    source=load(Path(entry['plan']))
-    return continuous if source.get('timing_profile')==CONTINUOUS_PROFILE else base
+    profile=continuous_profile(load(Path(entry['plan'])))
+    return scaled_cap(continuous,profile) if profile else base
 
 
 def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repeat_short_windows=False):
     from itertools import combinations
     from trueskate_ai.idm.timed_dataset import select_episodes
-    if clips_per_recording not in (3,4,*CONTINUOUS_CLIP_CAPS):
+    if clips_per_recording not in (3,4,*all_dense_caps()):
         raise ValueError('expected explicit historical or continuous clip cap')
     if smoke:
         try:
@@ -156,7 +213,7 @@ def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repe
                 raise InsufficientSmokeCoverage(str(exc)) from exc
             raise
     limit=min(clips_per_recording,remaining if remaining is not None else clips_per_recording)
-    if clips_per_recording in CONTINUOUS_CLIP_CAPS:
+    if clips_per_recording in all_dense_caps():
         if not repeat_short_windows:raise ValueError('continuous clip cap requires dense nonoverlapping selection')
         from trueskate_ai.idm.timed_dataset import select_episode_options
         return select_episode_options(pts,labels,dense_episode_options(limit,len(pts)))
@@ -181,6 +238,7 @@ def choose_episodes(pts,labels,*,smoke,remaining=None,clips_per_recording=3,repe
 def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_short_windows=False,selected_only_pack=False,frame_transform=None,overlap_strides=None):
     """Rebuild/check a one-recording actual bundle from its physical evidence."""
     from trueskate_ai.idm.timed_dataset import load_bundle, pack,choose_overlap_profile,episode_selection
+    from trueskate_ai.collection import native_decode_cache
     capture = load(out/'capture.json')
     if capture.get('status') != 'captured':
         raise ValueError('acquisition did not finish successfully')
@@ -192,10 +250,13 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
             raise ValueError('cadence compact timing source differs from the campaign')
     if load(out/'plan.json') != expected_plan:
         raise ValueError('saved plan differs from campaign source')
-    if overlap_strides is not None and (smoke or not 13<=clips_per_recording<=20):
-        raise ValueError('overlap requires explicit prospective non-smoke cap 13..20')
-    if (clips_per_recording in CONTINUOUS_CLIP_CAPS or overlap_strides is not None) and (not cadence or expected_plan.get('timing_profile')!=CONTINUOUS_PROFILE):
+    profile=continuous_profile(expected_plan) if cadence else None
+    if overlap_strides is not None and (smoke or clips_per_recording not in overlap_caps(profile)):
+        raise ValueError('overlap requires explicit prospective non-smoke cap 13..20 per 42 s of plan')
+    if (clips_per_recording in all_dense_caps() or overlap_strides is not None) and not profile:
         raise ValueError('higher clip cap is only for explicit continuous stock source')
+    if clips_per_recording in all_dense_caps() and overlap_strides is None and clips_per_recording not in dense_caps(profile):
+        raise ValueError('continuous clip cap does not match the plan duration')
     scene = load(out/'scene.json')
     board_key = 'skateboard' if 'skateboard' in entry else 'deck'
     expected_board = condition(entry)[board_key]
@@ -251,11 +312,17 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
             episodes=choose_episodes(pts,labels,smoke=smoke,remaining=remaining,
                                      clips_per_recording=clips_per_recording,repeat_short_windows=repeat_short_windows)
         if not episodes:
+            native_decode_cache.discard(out)
             return dict(status='no admitted episodes',id=entry['id'])
         row=dict(id=entry['id'],group=entry['id'],split=capture['split'],park=entry['park'],
                  **{board_key: expected_board},video='native.mp4',receipts='receipts.json',
                  clock_evidence='clock-evidence.json',labels='labels.json',episodes=episodes)
         if selection:row['episode_selection']=selection
+        if entry.get('retain_recut_frames') is True and selected_only_pack:
+            from trueskate_ai.idm.timed_recut import recut_episodes
+            from trueskate_ai.idm.timed_dataset import episode_union
+            recut, _, _ = recut_episodes(pts, labels, episodes, selection)
+            row['recut_frame_intervals'] = episode_union(recut, merge_adjacent=True)
         save(out/'sources.json',dict(recordings=[row]))
         pack_options={'selected_only':True} if selected_only_pack else {}
         if frame_transform is not None:pack_options['frame_transform']=frame_transform
@@ -276,6 +343,8 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
             raise ValueError("stored admission differs from the original registered capture or packed bytes")
     else:
         save(receipt,result)
+    # Packed and admitted: no later pass reads this recording's recorded decode.
+    native_decode_cache.discard(out)
     return result
 
 
@@ -409,6 +478,17 @@ def reconcile_historical_empty_pending(root,rows,state,manifest):
     return repairs
 
 
+def record_clean_failure(state, rid, proof):
+    """Charge a proven, permanently withheld capture to the consecutive fault cap."""
+    failures = state['capture_failures']
+    if (rid in failures or load(proof)['status'] != 'clean-failed-capture'
+            or state['recordings'].get(rid) == 'admitted'
+            or any(row['id'] == rid for row in state.get('pending_exports', []))):
+        raise RuntimeError('missing, repeated or conflicting failed-capture proof')
+    failures[rid] = dict(status='permanently withheld', proof_sha256=file_hash(proof))
+    state['recordings'][rid] = 'failed capture; recovered clean; permanently withheld'
+
+
 def run(args):
     cache_dir=getattr(args,'plan_preflight_cache',None)
     if cache_dir is not None:
@@ -439,6 +519,11 @@ def run(args):
         if quota_targets in (quotas(pilot_quotas()),quotas(targets('bulk'))) and any(
                 timed.physical_step(load(Path(row['plan'])),require_version=True)!=timed.STEP_US for row in rows):
             raise ValueError('5ms production collection requires explicit positive physical epoch migration')
+    round_epoch=state.get('round_epoch')
+    if round_epoch:
+        # A later round's own image, receiver and isolated three-length smoke.
+        from recursive_round import validate_binding as validate_round
+        validate_round(args.manifest,args.out,state)
     if state.get('software_predispatch_failures'):
         from reclassify_idle_navigation_predispatch import validated_software_faults
         prior_epoch_failures.update(validated_software_faults(args.out,state))
@@ -482,7 +567,7 @@ def run(args):
         validate_composite(args.manifest,args.out,composite,state=state)
         composite_ids={row['id'] for row in composite['recordings']}
         progress[CONDITION]=composite['clips']
-    smoke_passed=bool(carried or composite)
+    smoke_passed=bool(carried or composite or round_epoch)
     requested_smoke_cap=getattr(args,'smoke_attempts',0)
     smoke_cap=state.get('smoke_attempts_cap',requested_smoke_cap)
     if requested_smoke_cap and requested_smoke_cap!=smoke_cap:
@@ -522,7 +607,7 @@ def run(args):
     if continuous is not None:
         if continuous not in CONTINUOUS_CLIP_CAPS or not smoke_passed or not quota_targets:
             raise ValueError('continuous clip cap needs already established exact smoke and explicit quotas')
-        if not any(load(Path(r['plan'])).get('timing_profile')==CONTINUOUS_PROFILE for r in rows):
+        if not any(continuous_profile(load(Path(r['plan']))) for r in rows):
             raise ValueError('continuous clip cap needs explicit new continuous source plans')
         state['continuous_clips_per_recording']=continuous
     selected_only=bool(state.get('selected_only_pack') or getattr(args,'selected_only_pack',False))
@@ -541,6 +626,8 @@ def run(args):
     receivers=getattr(args,'receiver',None)
     if epoch and receivers and Path(epoch['qualification']['receiver']).resolve() not in {Path(p).resolve() for p in receivers}:
         raise ValueError('new physical epoch must use its independently qualified 5ms receiver')
+    if round_epoch and receivers and Path(round_epoch['receiver']).resolve() not in {Path(p).resolve() for p in receivers}:
+        raise ValueError('round campaign must use its independently qualified receiver')
     pending_limit=getattr(args,'pending_exports',0)
     if pending_limit and (receivers or not quota_targets):
         raise ValueError('capture-ahead needs explicit quotas and external, not rig-local, export')
@@ -740,7 +827,7 @@ def run(args):
             nonlocal last_capture, smoke_passed, consecutive_faults
             if load(folder/'capture.json').get('status')!='captured':
                 raise ValueError('acquisition did not finish successfully')
-            if carried or epoch:stock_capture(folder,timed.physical_step(load(Path(entry['plan'])),require_version=True))
+            if carried or epoch or round_epoch:stock_capture(folder,timed.physical_step(load(Path(entry['plan'])),require_version=True))
             last_capture=folder
             consecutive_faults=0
             disposition=state['recordings'].get(rid)
@@ -770,7 +857,7 @@ def run(args):
                     return defer_smoke('independent timing withheld')
                 return bool(ready is False and (receivers or pending_limit or defer_exhausted) and not smoke)
             options={'clips_per_recording':entry_cap} if entry_cap!=3 else {}
-            if (repeat_short or entry_cap in CONTINUOUS_CLIP_CAPS) and not smoke:options['repeat_short_windows']=True
+            if (repeat_short or entry_dense_cap(entry_cap,entry)) and not smoke:options['repeat_short_windows']=True
             overlap=overlap_policy(state,entry)
             if overlap:options['overlap_strides']=overlap['strides']
             if selected_only:options['selected_only_pack']=True
@@ -865,7 +952,7 @@ def run(args):
                 save(ledger,state)
                 raise RuntimeError(f'{rid}: {reason}')
             if (not retry_limit or not key or args.admission_only or (args.out/'PAUSE').exists()
-                    or time.monotonic()+65>deadline):
+                    or time.monotonic()+take_margin_s(entry)>deadline):
                 return False
             if not all((args.selector_profile,args.selector_qualification,args.selector_state,args.rig_owner)):
                 return False
@@ -874,17 +961,14 @@ def run(args):
                      '--selector-profile',str(args.selector_profile),'--selector-qualification',str(args.selector_qualification),
                      '--selector-state',str(args.selector_state),'--rig-owner',args.rig_owner,
                      '--pause-file',str(args.out/'PAUSE'),'--phone-ip',args.phone_ip,'--port',args.port,
-                     '--tunnel-python',args.tunnel_python]
+                     '--tunnel-python',args.tunnel_python,'--predecessor-wait',str(max(0,min(PREDECESSOR_WAIT_S,deadline-time.monotonic()-take_margin_s(entry))))]
             if args.rsd: command.extend(('--rsd',*args.rsd))
             if args.runner: command.extend(('--runner',args.runner))
             if args.cleanup_python: command.extend(('--cleanup-python',args.cleanup_python))
             if args.attachment_directory: command.extend(('--attachment-directory',args.attachment_directory))
             subprocess.run(command,check=True)
             proof=folder/'retry-recovery'/'proof.json'
-            if load(proof)['status']!='clean-failed-capture':
-                raise RuntimeError('missing positive clean failed-capture proof')
-            failures[rid]=dict(status='permanently withheld',proof_sha256=file_hash(proof))
-            state['recordings'][rid]='failed capture; recovered clean; permanently withheld'
+            record_clean_failure(state, rid, proof)
             save(ledger,state)
             consecutive_faults+=1
             last_capture=None  # the next capture performs the full qualified route
@@ -900,7 +984,7 @@ def run(args):
             # short. Skip untouched rows provisionally without recording a
             # permanent disposition, and move to the next condition once.
             continue
-        if args.admission_only or count>=args.max_captures or time.monotonic()+65>deadline or (args.out/'PAUSE').exists():
+        if args.admission_only or count>=args.max_captures or time.monotonic()+take_margin_s(entry)>deadline or (args.out/'PAUSE').exists():
             if defer_exhausted:continue
             return
         if cross_cell:
@@ -942,10 +1026,26 @@ def run(args):
         if args.rsd: command.extend(('--rsd',*args.rsd))
         if deferred_native:
             if not prior:raise ValueError('deferred native route requires qualified stock cadence')
-            outstanding=[]
-            for saved in [*pending,*unseen.values()]:
-                raw=args.out/saved['id']
-                if physical_completion(raw,allow_deferred=True)=='deferred':outstanding.append(raw)
+            def deferred_raw():
+                found=[]
+                for saved in [*pending,*unseen.values()]:
+                    raw=args.out/saved['id']
+                    if physical_completion(raw,allow_deferred=True)=='deferred':found.append(raw)
+                return found
+            outstanding=deferred_raw()
+            wait_until=getattr(args,'native_capacity_wait_until',None)
+            if len(outstanding)>1 and wait_until is not None:
+                # Two stopped movies await the native worker's decode and exact
+                # cleanup. Wait here (bounded by the batch's physical cutoff)
+                # for one to finish instead of returning an empty callback;
+                # the two-attachment cap itself is unchanged.
+                while (len(outstanding)>1 and time.time()<wait_until and time.monotonic()+take_margin_s(entry)<=deadline
+                       and not (args.out/'PAUSE').exists()):
+                    time.sleep(1.)
+                    if any((raw/'capture.json').is_file() for raw in outstanding):outstanding=deferred_raw()
+                if time.monotonic()+take_margin_s(entry)>deadline or (args.out/'PAUSE').exists():
+                    if defer_exhausted:continue
+                    return
             if len(outstanding)>1:
                 if defer_exhausted:continue
                 return
@@ -953,6 +1053,7 @@ def run(args):
             if outstanding:command.extend(('--previous-raw-acquisition',str(outstanding[0])))
         if getattr(args,'native_codec',None):command.extend(('--native-codec',args.native_codec))
         if args.touch_anchors: command.append('--touch-anchors')
+        if getattr(args,'advisory_menu_check',False): command.append('--advisory-menu-check')
         if args.frame_witnesses: command.append('--frame-witnesses')
         if prior:
             command.extend(('--display-cadence-qualification',str(prior.resolve())))
@@ -1008,6 +1109,7 @@ def main():
     p.add_argument('--plan-preflight-cache',type=Path,help='exact local source preflight memo; actual dispatch still independently checks plan')
     p.add_argument('--defer-native-export',action='store_true',help='bounded external worker owns exact stopped native attachment retrieval and cleanup')
     p.add_argument('--pending-worker-pack',action='store_true',help='wait for exact ordinary registration from the bounded offline worker')
+    p.add_argument('--native-capacity-wait-until',type=float,help='deferred native only: until this epoch, wait for the native worker to free one of two stopped attachments instead of returning')
     p.add_argument('--defer-exhausted-cells',action='store_true',help='continue later cells only when every source in a deficient prior cell is terminal or pending')
     p.add_argument('--pending-cross-cell',action='store_true',help='with two external export reservations, allow one later cell only when earlier residual is fully reserved')
     p.add_argument('--prior-pilot-smoke',type=Path,nargs=2,metavar=('PILOT_MANIFEST','PILOT_ROOT'),
@@ -1025,7 +1127,7 @@ def main():
     p.add_argument('--selected-only-pack','--selected-only',dest='selected_only_pack',action='store_true',help='store exact RGB only at admitted native episode indices; retain full original PTS')
     p.add_argument('--repeat-short-windows',action='store_true',
                    help='after exact smoke, permit repeated independently valid 120/300 clips under four-clip cap')
-    p.add_argument('--retry-clean-faults',type=int,choices=(2,3),default=0,
+    p.add_argument('--retry-clean-faults',type=int,choices=(2,3,4,5),default=0,
                    help='stop after this many consecutive failed acquisitions; retry only with fresh clean recorder/board/scene proof')
     p.add_argument('--fast-admitted-resume',action='store_true',help='previously fully registered local captures only; final corpus still independently verifies')
     p.add_argument('--admission-only',action='store_true',help='offline; never opens a connection')
@@ -1036,6 +1138,7 @@ def main():
     p.add_argument('--runner')
     p.add_argument('--marker-helper')
     p.add_argument('--touch-anchors',action='store_true',help='collect same-boot UIKit calibration outside the movie')
+    p.add_argument('--advisory-menu-check',action='store_true',help='pass --advisory-menu-check to each capture')
     p.add_argument('--frame-witnesses',action='store_true',help='collect independent moving-game screenshots in this movie')
     p.add_argument('--replaykit-config',type=Path,help='private config from the installed ReplayKit extension')
     p.add_argument('--in-app-picker',action='store_true',help='open the authenticated extension picker in its signed helper')
@@ -1070,6 +1173,8 @@ def main():
     if bool(args.replaykit_config) != bool(args.replaykit_qualification) or (args.replaykit_config and
             (args.frame_witnesses or not args.touch_anchors or not args.marker_helper)):
         p.error('ReplayKit requires its config, prior moving diagnostic, --touch-anchors and --marker-helper')
+    if args.native_capacity_wait_until is not None and (not args.defer_native_export or args.admission_only):
+        p.error('native capacity wait applies only to a physical deferred-native callback')
     if args.max_captures<1 or not 0<args.minutes<=480:
         p.error('expected a positive capture cap and at most the project eight-hour window')
     args.out=args.out.resolve()

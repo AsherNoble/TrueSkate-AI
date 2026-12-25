@@ -43,22 +43,33 @@ def transitions(receipts):
     return rows
 
 
-def verify_gameplay(image, *, allow_idle_navigation=False):
+def menu_flags(image, *, allow_idle_navigation=False):
+    """Names of the screenshot menu/editor/modal detectors that fire (empty when clear)."""
     from trueskate_ai.collection.gameplay_filter import is_menu_frame, is_editor_frame, is_bolt_modal_frame
     from PIL import Image
+    with Image.open(image) as shot:
+        return [name for name, hit in (('menu', is_menu_frame(shot, allow_idle_navigation=allow_idle_navigation)),
+                                       ('editor', is_editor_frame(shot)), ('bolt-modal', is_bolt_modal_frame(shot))) if hit]
+
+
+def verify_gameplay(image, *, allow_idle_navigation=False, menu_check=True):
+    """Strict by default. menu_check=False keeps the RESET-menu refusal but leaves the
+    menu/editor/modal detectors to the caller to record (DEPLOYMENT.md: optional where
+    every gesture path avoids the protected controls)."""
     from trueskate_ai.collection.reset_menu import is_reset_menu
     if is_reset_menu(image):
         raise ValueError("RESET menu visible")
-    with Image.open(image) as shot:
-        if is_menu_frame(shot,allow_idle_navigation=allow_idle_navigation) or is_editor_frame(shot) or is_bolt_modal_frame(shot):
-            raise ValueError("menu or editor visible")
+    if menu_check and menu_flags(image, allow_idle_navigation=allow_idle_navigation):
+        raise ValueError("menu or editor visible")
     return hashlib.sha256(image.read_bytes()).hexdigest()
 
 
-def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigation=False, allow_geometry_fallback=True):
+def verify_workshop(image, reference, *, closed_door=False, allow_idle_navigation=False, allow_geometry_fallback=True,
+                    menu_check=True):
     """Match four distributed scenery regions in an independently identified reference view."""
     import cv2
-    screenshot_hash = verify_gameplay(image,allow_idle_navigation=True) if allow_idle_navigation else verify_gameplay(image)
+    options = {k: v for k, v in (('allow_idle_navigation', allow_idle_navigation), ('menu_check', menu_check)) if v is not (k == 'menu_check')}
+    screenshot_hash = verify_gameplay(image, **options)
 
     def scenery(path):
         gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)

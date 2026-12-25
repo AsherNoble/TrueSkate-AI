@@ -36,6 +36,10 @@ class ForegroundPort:
             raise RuntimeError("lost helper foreground")
         return self.port.fileno()
 
+    def cancel_fileno(self):
+        """Only for the final CANCEL, even if foreground was lost during cleanup."""
+        return self.port.fileno()
+
 
 def validate_pts(pts, minimum_duration_s):
     if len(pts) < 2 or not all(math.isfinite(t) for t in pts):

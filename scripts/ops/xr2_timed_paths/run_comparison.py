@@ -15,6 +15,38 @@ from record_pico_kickflips import WRAPPER, http
 from xr2_timed_paths.schedule import RUNS, build
 
 
+WDA_LAUNCH_ATTEMPTS = 3
+WDA_RELAUNCH_BACKOFF_S = 5
+TUNNEL_OPEN_ATTEMPTS = 3
+TUNNEL_RETRY_BACKOFF_S = 5
+OVERLAY = "AutomationModeUI"
+
+
+def reset_overlay(python, address, port, log):
+    """End iOS's automation overlay before a fresh WDA launch.
+
+    Each launch leaves the overlay one unresponsive input connection that the
+    phone's input and display process keeps servicing. Game frames come late
+    more often as they pile up (V4-147-20261214). iOS starts a new overlay for
+    the next session. Best effort: a failed lookup or kill is logged in wda.log
+    and the launch goes ahead.
+    """
+    dvt = [python, "-m", "pymobiledevice3", "developer", "dvt"]
+    rsd = ["--rsd", address, str(port)]
+    try:
+        out = subprocess.run(dvt + ["proclist"] + rsd, capture_output=True, text=True,
+                             timeout=30, check=True).stdout
+        pids = [p["pid"] for p in json.loads(out[out.index("["):]) if p.get("name") == OVERLAY]
+        for pid in pids:
+            done = subprocess.run(dvt + ["kill", str(pid)] + rsd, capture_output=True, text=True, timeout=30)
+            log.write(f"--- overlay reset: ended {OVERLAY} pid {pid} (exit {done.returncode})\n")
+        if not pids:
+            log.write(f"--- overlay reset: no {OVERLAY} running\n")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+        log.write(f"--- overlay reset skipped: {type(error).__name__}\n")
+    log.flush()
+
+
 def finish(process):
     if process.poll() is None:
         process.terminate()
@@ -25,16 +57,21 @@ def finish(process):
             process.wait(5)
 
 
-@contextmanager
-def connection(args, out, *, require_wda=True):
-    with ExitStack() as stack:
-        if args.rsd:
-            address, port = args.rsd
-        else:
-            tunnel = subprocess.Popen(["sudo", "-n", WRAPPER, args.phone_ip], stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, text=True)
-            stack.callback(finish, tunnel)
-            stack.callback(tunnel.stdin.close)
+def open_tunnel(stack, args, out):
+    """Open the batch's own Wi-Fi tunnel, retrying a failure before it is ready.
+
+    Until the tunnel reports ready nothing reaches the phone, so a transient
+    timeout over Wi-Fi is retried a bounded number of times (one stopped
+    V4-147-20261214's cycle L). Each failed attempt is ended and logged in
+    tunnel.log. The last failure is raised unchanged. Identity checks on a
+    ready tunnel are never retried.
+    """
+    for attempt in range(1, TUNNEL_OPEN_ATTEMPTS + 1):
+        if attempt > 1:
+            time.sleep(TUNNEL_RETRY_BACKOFF_S)
+        tunnel = subprocess.Popen(["sudo", "-n", WRAPPER, args.phone_ip], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True)
+        try:
             for line in tunnel.stdout:
                 if not line.startswith("{"):
                     continue
@@ -45,6 +82,26 @@ def connection(args, out, *, require_wda=True):
                     break
             else:
                 raise RuntimeError("XR2 tunnel closed before ready")
+        except RuntimeError as error:
+            tunnel.stdin.close()
+            finish(tunnel)
+            with (out / "tunnel.log").open("a") as log:
+                log.write(f"--- tunnel open attempt {attempt} of {TUNNEL_OPEN_ATTEMPTS} failed: {error}\n")
+            if attempt == TUNNEL_OPEN_ATTEMPTS:
+                raise
+            continue
+        stack.callback(finish, tunnel)
+        stack.callback(tunnel.stdin.close)
+        return tunnel, ready
+
+
+@contextmanager
+def connection(args, out, *, require_wda=True):
+    with ExitStack() as stack:
+        if args.rsd:
+            address, port = args.rsd
+        else:
+            tunnel, ready = open_tunnel(stack, args, out)
             if ready["host"] != args.phone_ip:
                 raise RuntimeError("Wi-Fi tunnel resolved a different address")
             address, port = ready["address"], str(ready["rsd_port"])
@@ -83,15 +140,31 @@ asyncio.run(run())
             if not args.runner:
                 raise RuntimeError("WDA is stopped, provide the installed XR2 runner bundle")
             log = stack.enter_context((out / "wda.log").open("x"))
-            runner = subprocess.Popen([args.tunnel_python, "-m", "pymobiledevice3", "developer", "dvt",
-                                       "xcuitest", args.runner, "--rsd", address, port],
-                                      stdout=log, stderr=subprocess.STDOUT)
-            stack.callback(finish, runner)
-            limit = time.monotonic() + 45
-            while not wda_ready():
-                if runner.poll() is not None or time.monotonic() > limit:
-                    raise RuntimeError("bounded XR2 WDA launch failed, see wda.log")
-                time.sleep(.5)
+            reset_overlay(args.tunnel_python, address, port, log)
+            # WDA is not running here, so a fresh launch restarts nothing
+            # healthy. A transient service connect timeout over the Wi-Fi
+            # tunnel ends the runner early; relaunch it a bounded number of
+            # times before declaring the launch failed. All attempts share
+            # wda.log so connection-only evidence keeps its two file names.
+            for attempt in range(1, WDA_LAUNCH_ATTEMPTS + 1):
+                if attempt > 1:
+                    log.write(f"--- bounded WDA launch attempt {attempt} of {WDA_LAUNCH_ATTEMPTS}\n")
+                    log.flush()
+                    time.sleep(WDA_RELAUNCH_BACKOFF_S)
+                runner = subprocess.Popen([args.tunnel_python, "-m", "pymobiledevice3", "developer", "dvt",
+                                           "xcuitest", args.runner, "--rsd", address, port],
+                                          stdout=log, stderr=subprocess.STDOUT)
+                stack.callback(finish, runner)
+                limit = time.monotonic() + 45
+                while not wda_ready():
+                    if runner.poll() is not None or time.monotonic() > limit:
+                        break
+                    time.sleep(.5)
+                else:
+                    break
+                finish(runner)
+            else:
+                raise RuntimeError("bounded XR2 WDA launch failed, see wda.log")
         yield address, port
 
 

@@ -114,6 +114,9 @@ def test_propose_binds_checkpoint_used_bundle_and_fresh_seed(campaign,tmp_path):
     assert result['accepted/train']==1
     row=json.loads((tmp_path/'new-plans/index.json').read_text())['pilot']['train'][0]
     saved=json.loads(Path(row['plan']).read_text());assert saved['recursive_replay']['prior_bundle']=='test-bundle'
+    with pytest.raises(ValueError,match='repeats a used seed'):
+        recursive.propose(recordings,export,index,tmp_path/'topup-duplicate',
+                          prior_proposals=tmp_path/'new-plans/index.json')
     data['prior_bundle']='other';recordings.write_text(json.dumps(data))
     with pytest.raises(ValueError,match='not trained on'):
         recursive.propose(recordings,export,index,tmp_path/'wrong-bundle')
@@ -170,3 +173,25 @@ def test_mixed_variation_and_jittered_spin_are_seeded_and_recorded(campaign):
     for g in spin:
         assert len(set(g['xs']))==1 and len(set(g['ys']))==1
         assert x0<=round(g['xs'][0]*10000)<=x1 and y0<=round(g['ys'][0]*10000)<=y1
+
+
+def test_physical_candidate_attempts_cover_different_movies():
+    a, b, c = [('a',i,i+1) for i in range(3)]
+    d = ('d',0,1)
+    assert list(recursive.interleave_sources([a,b,c,d],{a},Counter(d=1))) == [b,d,c]
+
+
+def test_excerpts_with_a_short_same_finger_gap_are_dropped_not_repaired(campaign):
+    from plan_timed_teacher_replay import replace_sequence
+    recordings,export,template,sid,lo=campaign
+    labels,source=load_sources(recordings,export)['human']
+    labels['contacts'].pop(2)                       # board + spin overlap, as in the adapter test
+    replace_sequence(template,sid,labels,source,lo,lo+770_000,'exact')   # 72 ms gap: fine
+    close=deepcopy(labels)
+    close['contacts'][1]['down_us']=lo+88_000       # same board track lifted for only 10 ms
+    close['contacts'][1]['samples'][0][0]=lo+88_000
+    spans=recursive.candidate_intervals(close)
+    assert (lo,lo+78_000) in spans and not any(a==lo and b>lo+78_000 for a,b in spans)
+    assert all(not (a<lo+78_000 and b>lo+88_000) for a,b in spans)
+    with pytest.raises(ValueError,match='under 25 ms'):
+        replace_sequence(template,sid,close,source,lo,lo+770_000,'exact')

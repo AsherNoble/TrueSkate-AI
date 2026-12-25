@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-26 — V4 collection code reviewed and merged; not ready to restart ([V4-REVIEW-20261226](experiments/V4-REVIEW-20261226.md))
+
+- **Ran** eight reviewers over the whole stack before merging, then compared both timing methods on 429 accepted recordings on the rig.
+- **Result** No route loses a recording or trains on a refused one. Ordinary stops too often strand a run. The timing methods agree within 1.0 ms. The 25 December smoothing kept V3's stops and jumps, so the labeller would refuse 51% of moving replays; a 34 ms vertex gap cuts that to 19%. Across all 429 recordings, 62% of moving board gestures (11,860 of 19,022) have no label because they are too fast; still ones, 6%.
+- **Decision** Seven defects fixed in the merge; the rest are listed in the record and must be fixed before collection restarts. Rebuild the V3 replay pool. Settle fast-gesture labels before V4 training. Merge the finger-label line before training or labelling.
+
 ## 2026-12-25 — V3's confidence is too weak to filter its touches (IDM-CONFIDENCE-20261225)
 
 - **Ran** V3 again on the stretches around the 301 touches the operator judged in finger batch 1, keeping its raw scores. Measures were fitted on 201 training touches and checked on 100 validation touches.
@@ -16,6 +22,12 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** traced `RPReplay_Final1692488183.mp4` (an in-game replay filmed from the side) through labels, plans and datasets.
 - **Result** the V3 dataset holds one short rig sequence replayed from it, filmed with the normal camera. The rebuilt V3 replay pool never used it.
 - **Decision** operator: keep the file, never use it. `excluded_footage.py` recognises it by content; labelling, finger labels, replay planning and policy data all check it.
+
+## 2026-12-25 — V3 replays now keep the operator's movement (IDM-REPLAY-MOVING-20261225)
+
+- **Ran** offline: smoothed V3's decoded paths before planning, rebuilt the V3 pool, and re-verified every plan. No phone run yet.
+- **Result** 1,971 of 3,119 replayed touches move (63%, as in V3's labels), against 453 of 2,010 before, and their lengths match the labels' spread. 128 training and 32 validation plans, no repeated excerpt or split leak. The line leaves V3's path by 0.2% of the screen (median), 3.6% at worst. A first version bounded same-instant error at 5% and rejected 56% of the longest gestures, because V3 moves in per-frame jumps.
+- **Decision** Retire the V2 and old V3 pools; the planner and tranche builder now refuse them. Next, with approval: one recording on the phone, then point the collector at the new pool and settle the mix without V2.
 
 ## 2026-12-25 — Why IDM-derived replays are nearly all taps (IDM-REPLAY-TAPS-20261225)
 
@@ -29,159 +41,146 @@ them. Link a record only when one exists. Current state lives in
 - **Result** The old recording-wide flag enforced 2,121 random fingers and 182 IDM guesses, and ignored 1,921 of the operator's own. Now 4,181 touches are known (60 distinct index, 325 middle), 3,521 random are undefined and 2,340 await labels. V3 finds touches at event F1 0.473 with the finger ignored (0.418 before). On reviewed touches it picks the right finger 157 of 159 times, but only 2 of those are index.
 - **Decision** V4 training requires the finger file. The operator labels batch 1 (307 touches) next.
 
-## 2026-12-12 — V4 timed teacher preparation (IDM-TIMED-V4-PREP-20261212)
+## 2026-12-19 — A park stop sat 7 hours behind a sleeping laptop (V4-147-20261214, run 2a1eca56)
 
-- **Ran:** grew the validation-selected V3 epoch-15 teacher, implemented rotating unique training windows, shared CPU/GPU reservations and exact-bundle assembly.
-- **Result:** 788,063 → 1,564,043 parameters; largest output difference 0.000379 on the fixed input check with the existing symmetry-breaking growth recipe. Synthetic CPU resume reproduced uninterrupted parameters.
-- **Decision:** retain the V3 corpus, add verified V4 tranches and run one reviewed training job capped at US$25 gross.
+- **Ran** Run 2a1eca56's cycle AM kept two takes and one awaiting admission, then the fourth failed its park check after one detour (00:02 AEDT). Closed as preflight-stopped with the existing route; relaunched at 17:56 as run 1590a709 (3 h, to the end of rig time).
+- **Result** The laptop was lid-closed on battery: it slept, the 2.1 GB backup copy broke at 42 MB, and watcher notices ran about an hour late. A rig-side tar and a resumed, SHA-checked copy worked once it was open on power. Full suite: 4342 passed; 3 load-sensitive failures pass alone.
+- **Decision** Unattended runs need the operator loop (closure, relaunch, watcher) off the laptop. Propose moving it to the rig.
 
-## 2026-12-11 — Direct rig handoff completes v3 upload (IDM-TIMED-V3-RIG-HANDOFF-20261211)
+## 2026-12-18 — Cycle AM stopped after exporting its first take; new closure route (V4-147-20261214, run 8f194e51)
 
-- **Ran** stop mobile laptop upload at 654/677 files; reconstruct the seven missing compact recordings from their admitted native movies on the rig and compare each file hash to the final bundle.
-- **Result** all hashes matched, first 624 MB uploaded in 61 s, all 677 files committed. V3 launched at 17:44 AEDT (60 epochs, patience 10, US$11 cap); same 5,455 clips and warm start.
-- **Decision** use direct rig/Drive-to-Modal bulk transfers going forward; leave laptop as control/review. No collection resumed.
+- **Ran** Run 8f194e51 verified AL (365 clips, 214/h). AM's first take played and exported a verified movie (10,082 frames), then WDA answered HTTP 400 when the marker export returned True Skate to the front. Retry recovery refused: the helper was still in front. First such 400 in any round-4 log.
+- **Result** No route closed a later cycle without kept takes. Added `export-stopped` (5187c1fe): the exact movie exported, decoded and deleted from the phone, withheld, never admitted; all 9 plans spent. Applied; AL received.
+- **Decision** Relaunched from round4am as run 2a1eca56 (16 h, the ntfy budget). If the 400 recurs, read WDA's reply body before changing the activation.
 
-## 2026-12-10 — Why the timed IDM drew no finger paths (IDM-PATH-DECODE-20261210)
+## 2026-12-18 — The iOS update prompt returned; automatic download switched off (V4-147-20261214, runs cc89d8f5, ddc25a95)
 
-- **Ran** offline on v2: compared the move head with its training targets, then re-scored all validation clips and relabelled 151 s of operator footage with paths read from the held-position head instead.
-- **Result** a target bug: every Pico sample's clock window (~3.3 ms) spans more than one 2 ms bin, so the move head never saw a single "moved here" example (0 identified; max probability 0.002 at true moves). The held-position head was trained on every touching bin. Decoding from it: validation track-1 contacts with the whole path within 5%: 4% → 18.5% (median worst error 0.129 → 0.089); event F1 unchanged (0.376). Footage contacts with a path: 0 → 304/374. The ×10 on/off weight is not the cause (v1 at ×1 had a worse held head).
-- **Decision** `decode` reads paths from the held head (new default; tests). v3 trains unchanged; its validation now scores real paths. Paths are still coarse (median per-bin error 0.066), so position accuracy is the next model target after v3.
+- **Ran** Run cc89d8f5's heal found SpringBoard in front: "iOS 18.7.12 is ready to install". Dismissed with Later, then Remind Me Later. Run ddc25a95 verified AJ (365 clips, 234/h) and AK (73), then stopped at its time limit before AL booked anything.
+- **Result** Automatic install of iOS updates was already off; automatic download was on. Switched it off (operator OK), screenshots in `V4-OPERATOR-wifi-20261216/phone-settings/auto-updates/`. AL's unbooked folder moved into the run's `limit-close/` so round4al could be allocated again.
+- **Decision** Relaunched as run 8f194e51 (18 h, to the ntfy budget). The downloaded update may still prompt; dismiss it the same way.
 
-## 2026-12-09 — Net2Net growth step for the timed IDM (IDM-TIMED-V3-PREP)
+## 2026-12-18 — A Wi-Fi drop stopped cycle AJ after its opening calibration (V4-147-20261214, run 4b887fa1)
 
-- **Ran** built `timed_growth.py` + `scripts/idm/grow_checkpoint.py`: widen by duplicating units (outgoing weights split, group-norm statistics weighted by 1/copies), deepen with identity temporal blocks, 1% zero-mean noise to break symmetry; `--init` now takes the architecture from the checkpoint. Grew v2 offline: width 24 → 31, +1 block, 382k → 788k parameters (×2.06).
-- **Result** exact without noise (≤1e-5 in tests); with noise, max logit change 2e-3 on 8 real validation windows and 0 of 91,910 on/off decisions flip. CPU train step ×1.26; estimated ~520–600 s/epoch on L4 at ~2× clips, ~US$4–8.5 for one patience-10 run.
-- **Decision** v3 = one warm-started run from `v3-init.pt` once its data is packed. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V3-PREP/INDEX.md)
+- **Ran** Cycles AG, AH and AI verified 1,095 clips (1,092 trainable) at 216–242/h. Cycle AJ's first take selected its scene and calibrated, then the helper did not return to the foreground while pings to XR2 and the router were both dropping.
+- **Result** No recorder started, so no closure route matched. Added one (db0edf72) that reuses the reviewed withheld-calibration check; it passed on the real take. Closed as `setup-stopped`: 9 IDs retired, nothing recorded.
+- **Decision** Relaunched as run cc89d8f5 (3 h, to the end of the rig grant) from round4aj.
 
-## 2026-12-09 — Timed IDM v2 on both re-cut rounds (IDM-TIMED-V2-20261209)
+## 2026-12-18 — A white banner wall tripped the Bolt-modal check in cycle AG (V4-147-20261214, run 11f29d66)
 
-- **Ran** packed 165 recordings / 2391 clips (train 2017, validation 321, fresh round-2 test 53; round-1 test left out, already scored for v1) and warm-started two Modal L4 runs from v1 (epoch 155) with the contact on/off loss weighted ×3 and ×10, lr 1e-4, early stop after 20 epochs without a better validation event F1. Stopped ×3 at epoch 11 (behind at 10 of 11 epochs). About US$4.3.
-- **Result** ×10 early-stopped at epoch 55; best epoch 35 matched 112 of 186 validation contacts (event F1 0.377; v1 on the same clips 50/186, 0.227). Median onset error 11 ms (v1 15.5); spin 7/14 (v1 3/14); overlapping-finger contacts 19/40 (v1 7/40). Worse: median lift error 175 ms (v1 70), still about 2 predictions per real contact, no finger identity in overlaps. Single test score (4 recordings, 20 contacts): 7 matched, event F1 0.21.
-- **Decision** v2 (`IDM-TIMED-V2-20261209/idm-timed-v2-best.pt`) replaces v1 as the labeller for the round-3 relabel of the operator's footage; next model work targets lift timing and extra predictions. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V2-20261209/INDEX.md)
+- **Ran** Cycles AC–AF verified 1,460 clips at 205–238/h. Before cycle AG's fourth take, the board sat beside a white "True Skate" banner: 22.4% of the centre was near-white, over the Bolt-modal limit of 15% (a real modal is about 60%).
+- **Result** A false stop in normal gameplay. Closed as `preflight-stopped`: two takes kept (146 clips), one awaiting admission, 9 IDs retired.
+- **Decision** Detector unchanged pending operator OK. Relaunched as run 4b887fa1 (6 h, to the ntfy budget) from round4ag.
 
-## 2026-12-09 — IDM clips re-cut so none ends mid-trail (IDM-RECUT-R2-20261209, IDM-RECUT-R1B-20261209)
+## 2026-12-17 — The heal refused a Reset menu seen over another park (V4-147-20261214, run 4a078e37)
 
-- **Ran** the round-2 audit (IDM-CLIP-AUDIT-R2-20261208) stopped at 11: 01/03 cut a trail at the end (lifts 4 and 29 ms before the last frame), 05/11 opened 8–16 ms after an unlabelled contact (round 2 was admitted without the trail re-cut). Added to the re-cut: no contact active at the first frame, and every contact touching down by the last frame lifts ≥200 ms before it (spin holds included); re-ran both rounds' selectors offline.
-- **Result** round 2: 1887 → 1861 clips (120/300/600 = 878/778/205), all 112 recordings keep clips; round 1: 599 → 553 (563 with the start rule alone), 4 recordings lose all clips. 0 violations on an independent re-check; the 4 flagged spans are gone.
-- **Decision** build IDM v2 from the `episodes.json` lists (repack frames); operator re-reviews 50 random re-cut round-2 clips (IDM-CLIP-AUDIT-R2B-20261209).
+- **Ran** Cycle AC's Wi-Fi stop left XR2 on the Reset menu. The next run's heal compared it with the reviewed screenshot and stopped within a minute: the option rows show the park through the panel.
+- **Result** Over 3,650 scene screenshots, 408 of 443 real Reset menus failed the raw match. Comparing only the options' light text passes all 443 (at most 0.384 mismatch) and refuses options moved by 6 px (at least 0.68). The close glyph and title still match exactly.
+- **Decision** Shipped (d6d5a1e4); the setup-stopped cycle retired 9 IDs. Run 11f29d66 healed the same screen live and is collecting from round4ac.
 
-## 2026-12-07 — First timed IDM training on the re-cut clips (IDM-TIMED-V1-20261207)
+## 2026-12-17 — A phone Wi-Fi drop stopped cycle AC before a take (V4-147-20261214, run 631adb7d)
 
-- **Ran** three 150-epoch Modal L4 runs of the timed IDM on the re-cut bundle (58 recordings; 445/89/29 train/validation/test clips): learning rates 3e-4 and 1e-4 at width 24, and 3e-4 at width 48. The old 1e-3 rate predicted no contacts in 80 epochs on the earlier clips. About US$6.
-- **Result** the best run (1e-4, epoch 123) matched 20 of 76 validation contacts (event F1 0.23). Median onset error was 12.7 ms; none passed the strict 8 ms / 2% check. Single test score: matched 9 of 24 (event F1 0.26), median onset 6.4 ms, 0 strict passes. Validation was still rising at epoch 150.
-- **Resumed** the 1e-4 run to epoch 400: validation peaked at epoch 155 (19 of 76 matched, 87 predicted, event F1 0.233) and then drifted down, so more epochs alone do not help. Epoch 155 is the labeller; the test split was already used for epoch 123 and is not scored again.
-- **Decision** use it as a rough first labeller only. For v2, weight the contact on/off loss more heavily and add data. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V1-20261207/INDEX.md)
+- **Ran** Cycles Y, Z, AA and AB verified 1,460 clips at 228–235/h. In cycle AC, after two finished takes, a WDA request timed out during the third take's scene selection, in the same second the rig's ping to XR2 went unanswered.
+- **Result** Closed as `preflight-stopped`: 9 IDs retired, one take kept (73 clips), one awaiting admission. Missed pings to XR2 fell from about 63/h before the phone settings change to about 31/h after, still in bursts; the router leg stays near 3/h.
+- **Decision** Relaunched as run 4a078e37 (13 h, to the ntfy budget) from round4ac. The phone's Wi-Fi leg remains the main stop cause.
 
-## 2026-12-07 — IDM clips re-cut so none opens on an earlier gesture's trail (IDM-RECUT-20261207)
+## 2026-12-17 — A wooden wall tripped the park-editor check in cycle Y (V4-147-20261214, run df06591c)
 
-- **Ran** measured the trail fade at the lift point on 12 Inbound recordings (65 clean contacts), then re-ran each admitted recording's own clip selector with two extra rules: no contact lifts in the 400 ms before a clip's first frame, and the first frame is ≥400 ms after the start of its valid label interval (intervals start right after a refused or calibration contact). Frames repacked offline, same `pyav-area-rgb24-128x288-v1` transform.
-- **Result** trails fade 150–263 ms after lift (one faint 359 ms; ~990 ms readings were warm scenery, checked by eye). 300/599 admitted clips opened inside a fade: 111 right after a labelled lift (median ~13 ms), 209 at an interval head after an unlabelled contact, the case behind audit clips 39 and 45 (20 both). Re-cut: 563 clips (155 unchanged, 408 new spans; 120/300/600 = 326/203/34); 300 ms would give 580.
-- **Decision** train on the re-cut bundle (evidence `IDM-RECUT-20261207/dataset`); unlabelled earlier gestures cannot be pulled into a clip, so those clips start after the fade instead.
+- **Ran** Cycles V, W and X verified 1,095 clips at 197–220/h. In cycle Y, after one finished take, the next take's scene check reported "menu or editor visible" and the cycle stopped before any recorder.
+- **Result** False alarm: the screen was normal gameplay with the board facing an orange wooden wall in shadow. The editor detector found 9% red and 21% dark in its toolbar band (0% in the take before). Closed as `preflight-stopped`, which the laptop now accepts for a later cycle (e6891c8e): 9 IDs retired, the finished take kept awaiting admission.
+- **Decision** Relaunched as run 631adb7d (20 h, to the ntfy budget) from round4y. Tightening the detector needs real park-editor screenshots to test against, so it waits for operator review.
 
-## 2026-12-07 — Jittered spin presses: 50/50 activated spin on XR2 (SPIN-JITTER-20261207)
+## 2026-12-17 — Run d4115eeb reached its 7-hour limit mid-copy; cycle U finished by hand (V4-147-20261214)
 
-- **Ran** spin press point now seeded-uniform in the spin hitbox inset 16 pt (HID x 387–1445, y 3764–4471; host, label and firmware guards); 50 solo 0.8 s presses at 50 points, three native XR2 takes in SLS 2013 on a temporary firmware build, stock image restored and verified.
-- **Result** every USB report carried its planned point, all takes passed receipt checks, and each press was followed by a ~1 s camera view change. The operator marked all 50 OK (spin activated).
-- **Decision** keep the 16 pt inset region; jitter on for new plans. Install the relaxed-guard firmware build before the next collection (current collection images keep the exact centre guard).
+- **Ran** Six cycles, P to U (round4p–u), took 1,241 clips with no fault stop. Cycle U released 219 clips 3 min before the deadline, so the deadline arrived during its Drive copy. The copy finished cleanly; the frozen controller then refused verify.
+- **Result** After a full backup, a one-off script ran the run's own remaining steps with its frozen code: Drive verify and reclaim, then the completion receipt. All 1,241 clips were received into the plan pool. The monitor was closed with the closure tool's checks once the stop alert was confirmed delivered.
+- **Decision** From 2d85da6f a run's last cycle stops recording 45 min before the deadline, enough to pack, copy and verify (U needed 36 min). Relaunched as run df06591c (24 h, 12 cycles) from round4v, after turning off XR2's Bluetooth, AirDrop, Handoff, Ask to Join and Auto Join Hotspot.
 
-## 2026-12-06 — "Model 1" and "Model 2" renamed to the IDM and the policy
+## 2026-12-16 — Cycle O counted; an XR2 link drop timed out cycle P's second take (V4-147-20261214, run c12b4927)
 
-- **Ran** renamed the packages, scripts, tests and current docs: `trueskate_ai.idm`, `trueskate_ai.policy`, `scripts/idm`, `scripts/policy`.
-- **Result** all tests pass. Epoch 46 gave byte-identical outputs from the old and renamed code, and no saved checkpoint pickles a module path. Saved schema, manifest, flag, bundle and Modal names keep `model1`/`model2` (GESTURES.md, Legacy names).
-- **Decision** current docs and new journal entries say IDM and policy; `tests/test_terminology.py` enforces it.
+- **Ran** Cycle O was received: 365/365 clips, 173.9/h including its 36-min Drive stop. In cycle P the XR2 tunnel and WDA connection dropped 78 s into take 100468, so a foreground read went unanswered and the collector could not export the stopped movie.
+- **Result** By hand: a fresh tunnel found exactly that one attachment. The movie was pulled (5,351 HEVC frames, decoded cleanly) and deleted by its UUID. Closed as a guard timeout with 9 IDs retired. Take 100463, which passed timing, keeps its verified movie.
+- **Decision** The closure accepts that operator export (1cabc5b5) and a partial cycle with no admitted take yet. The three XR2/rig network drops today are the main stop cause; a wired rig link would remove the rig's half of them.
 
-## 2026-11-30 — Rig outage was a GPU panic, not idle sleep (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-16 — A DNS outage stopped cycle O's Drive copy; an operator rerun saved the cycle (V4-147-20261214, run c12b4927)
 
-- **Ran** inspected power settings, boot time and system crash reports after remote recovery; installed persistent user keep-awake service and verified launchd restart.
-- **Result** AC/battery sleep already 0 and SleepDisabled=1. GPU restarts and WindowServer watchdog at 07:41 UTC preceded Intel integrated-GPU firmware panic at 07:42 UTC; next boot at 08:32 UTC. Both system and idle sleep assertions now active indefinitely after login.
-- **Decision** keep sleep prevention separate from collection; a GPU/kernel panic cannot be prevented by caffeinate alone. Retain existing recording and admission gates.
+- **Ran** Cycle O took 365 clips in 60 min, then at 18:03 UTC rclone failed with "lookup www.googleapis.com: no such host". Its alert failed for the same reason. DNS worked again by 18:36.
+- **Result** The strict classifier treated exit 1 as permanent. Rerunning the run's own released copy worker by hand verified all 5 recordings and a 189-clip sample. On resume the runner reused that receipt and went on to verify.
+- **Decision** From 87d4c289, rclone exit 1 is retried when rclone could not reach Drive at all (DNS lookup, unreachable network, no route). All other exit-1 failures still stop the run.
 
-## 2026-11-30 — Independent recording and proof queues; Inbound 120/120 (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-16 — A lost XR2 tunnel stopped cycle O after five kept takes (V4-147-20261214, run 4b4d6d20)
 
-- **Ran** completed Inbound quotas, collected three new GB takes while native transfer/strict timing proof ran independently; audited two earlier timing failures against physical display holds.
-- **Result** 120/600 ledger clips. GB 10005 passed and packed 20 overlapping clips awaiting ledger admission. GB 10042, 10130, 10124 rejected on genuine marker/phase evidence, not a looser gate; last raw 10102 stopped safely but tunnel expired before exact cleanup.
-- **Decision** preserve the 5 ms/2% gate, separate proof backlog from on-phone attachment cap, use two-take batches and strict decode checkpoints, continue later cells after exhausting prior sources. No training/spend.
+- **Ran** Cycle O recorded six takes in 68 min, then the seventh batch's tunnel reported transport-lost. Ten link copies through it over 9.5 min found no route to host while XR2 answered ping, and the run stopped as "slow link".
+- **Result** Closed as the new `link-stopped`: 5 takes kept (365 clips, outside the run's count), 1 withheld by timing, 9 IDs retired. Two takes the stopped label worker had already admitted still read "waiting" in the ledger, which updates at the next batch.
+- **Decision** A failed link copy now opens a new tunnel, at most three per batch, inside the same 10-min budget. Relaunched as run c12b4927 (8 h, to the ntfy reset) from round4o.
 
-## 2026-11-30 — Continuous stock, HEVC and overlapping windows passed; 96 total (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-16 — A board left mid-trick hid the park button (V4-147-20261214, run e024ec9b)
 
-- **Ran** 10094 continuous stock without obsolete in-game sweeps, compared 13.1 s H.264/HEVC clips, and used the operator-approved 60-frame overlap stride on two HEVC recordings.
-- **Result** 10094 supported 8 disjoint windows, registered 5 within quota (72 then); HEVC 32.6 MB vs 66.0 MB, finish 20.46 vs 23.54 s, both 60 fps/1656×3584. 10000/10001 each admitted 12 (96 total), ~111 clips/h for the first sequential pair including pause/selection.
-- **Decision** preserve exact label timing and recording-level split, use new cross-cell pipeline; ~2h goal requires 252/h for remaining 504, not yet demonstrated. No training/spend. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
+- **Ran** Cycle N verified 365/365 clips in 93 min (234.8/h). Cycle O's heal then stopped before any take: cycle N's last take left the board balanced on its edge with its trick text showing, and the game kept the navigation bar hidden. Closed as `setup-stopped` (9 IDs retired); the setup closure now accepts a later cycle.
+- **Result** One tap on the game's reset button returned the board and the bar. Of 30 retained heal entry screens, only this one has a hidden bar.
+- **Decision** The heal now makes that one tap when the bar is hidden; the tab check still judges the result. Relaunched as run 4b4d6d20 (10 h, to the ntfy reset) from round4o.
 
-## 2026-11-30 — Bulk speed coverage isolated and a higher receiver tier passed (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-16 — Three stops after the relaunch, one cycle at 235.6 clips/h (V4-147-20261214)
 
-- **Ran** compared 05045 (19/25 speed refusals, zero clips) and 05287 (14/24, four clips), then qualified the additional isolated 5 ms 3.5-tier moving receiver. Old per-layout caps were 2.2–2.73/s; no measured timing/position fault in refused contacts.
-- **Result** six layouts passed at ≥3.6036/s, worst direct clock 0.120 ms, max step 0.018 and receiver error 0.000554 normalized. Original firmware restored and verified. Pilot 50 + bulk 13 = 63. Pilot middle/index/spin/overlap clips 48/29/8/7; first 11 bulk 11/2/1/2.
-- **Decision** use additional receiver prospectively only; original 5 ms/2% actual admission gate and historical labels unchanged. Bulk resumed, no spend. Private rig proof `M1-RECURSIVE-PILOT-20261129/inbound-load-and-pilot-01/five-ms-speed35-physical-01/`.
+- **Ran** Runs 733889bf, 6dbe85b5 and c0c2e6ca from 09:57 UTC; each stop closed with `v4_failed.py`, adding a route where none fitted (stop before any take; timing-withheld take in a partial cycle; monitor stop, released first by `--release-lost-supervisor`).
+- **Result** 733889bf: my link-check helper hid the disk-room count, so batch 1 crashed before recording (fixed, test added). 6dbe85b5: 2 takes kept (146 clips), then a park-selection foreground loss. c0c2e6ca: cycle M verified 365/365 clips in 93 min (235.6/h); in N the scheduled ntfy alert could not be renewed for 2 min, so the runner stopped; N's one take awaits admission.
+- **Decision** Clean cycles beat 147/h; stops are the loss. Heartbeat failures now log their reason; if ntfy renewal fails again, propose refreshing earlier (same message count). Relaunched as e024ec9b from round4n.
 
-## 2026-11-30 — Exact 50-clip pilot completed with both physical cadences (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-16 — Cycle M closed after its foreground timeout (V4-147-20261214, run 15a9f326)
 
-- **Ran** retained the 27 registered 2 ms clips and completed the remaining cell quotas with physically qualified 5 ms capture.
-- **Result** 50/50 clips from 17 actual native recordings: 38×120, 9×300, 3×600; 25 train/16 validation/9 test; physical 27×2 ms/23×5 ms. Slots 00/01/02/03/04/06: 9/9/8/8/8/8. Six old hardware failures retained, zero new 5 ms hardware faults and one post-migration timing withholding. Original firmware restored and verified.
-- **Decision** migrate the remaining bulk to the qualified 5 ms profile; collect 550 more independent clips before training. No Modal spend or training yet. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
+- **Ran** New closure case for a later cycle that kept takes, then stopped on a foreground timeout (`v4_failed.py`, `v4_exclusions.py`); it also accepts a last read that never connected. Dry run, then applied.
+- **Result** Receipt `guard-timeout`: 100368 and 100372 kept (73 clips each); 200506 withheld by display timing; 70288's 5,240-frame movie withheld and deleted from the phone; all nine booked IDs retired.
+- **Decision** Cycle M contributes 146 kept clips outside the run's count. Next: a pre-batch transfer check so a slow link pauses collection instead of spending takes.
 
-## 2026-11-30 — Isolated 5 ms physical fallback qualified (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-16 — The rig-to-XR2 Wi-Fi link slowed 3.5× at 06:05 UTC (V4-147-20261214)
 
-- **Ran** three neutral trials (323/323 each), six fresh direct moving contact-layout checks and one isolated Inbound slot 03 stock capture at 5 ms physical cadence.
-- **Result** all layouts passed; stock completed 4,035/4,035 USB reports and 2,889/2,889 expected changes, maximum lateness 2 µs. Native movie 3,329 frames/55.628 s (59.8 fps); independent clock and four 120-frame clips passed. Original firmware restored and verified; eight disarmed replies passed.
-- **Decision** migrate only future campaign rows to explicit 5 ms delivery; retain 27 prior 2 ms admissions. The four isolated clips are qualification only, excluded from the 600. Model 1 query remains 2 ms; no training or spend.
+- **Ran** Lined up every take's foreground reply times (26 takes with timings, 8 timeouts campaign-wide) against movie pull speed, XR2 battery and heat, and rig load. Evidence: `V4-147-20261214/guard-timeouts/`.
+- **Result** At 06:04 UTC pulls fell from 5–6.5 to 1.5–1.9 MB/s and stayed there; from that take on, nearly every take had 1–1.5 s foreground replies, and two hit the 2 s limit. Earlier today, 13 takes had none over 0.35 s. XR2 was full, on power, cool; the rig was idle. Slow pulls also added about 170 s per take.
+- **Decision** Cause: at 05:59 UTC the rig roamed to a distant access point (−48 → −63 dBm) and stuck there. Rejoining the rig's Wi-Fi put it back beside XR2 (channel 108, −50 dBm); a 40 MB copy from XR2 then ran at 5.4 MB/s. Next: a pre-batch transfer check, since idle foreground polls do not separate good and bad links.
 
-## 2026-11-30 — Pilot reached 27 admissions; physical fallback qualification underway (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-16 — Foreground read timeouts now the main loss (V4-147-20261214, run 15a9f326)
 
-- **Ran** continued independently registered 2 ms pilot capture, validated the stock clock v3 proof, and demonstrated a 50 ms reset press returning to the exact original Inbound reference.
-- **Result** 27/50 actual clips: slots 00/01/02/03 have 9/9/8/1. The separate 5 ms fallback has three neutral trials reporting 323/323 completions and six direct contact-layout passes; actual stock qualification is pending.
-- **Decision** retain all 27 immutable admissions and original scene/timing checks. Finish independent 5 ms stock qualification before using it for new data. No Model 1 training or spend yet.
+- **Ran** 3 h from cycle L. Added a bounded XR2 tunnel retry (8871b09b) and a reviewed SLS park-list close in the heal (b2ec7377); both start with the next launch.
+- **Result** Cycle L: 146 clips in 76 min (115/h). Its Berrics take lost one foreground read (no reply within 2 s) 78 s into playback and was withheld; the cycle then closed early. Cycle M kept 2 takes, then the same failure at 76 s stopped the run (pending export present). Campaign total: 8 such timeouts, 11–151 s into playback, one unanswered read in ~130.
+- **Decision** Cycle M held for a closure extension next session (evidence backed up). Propose finding why a single WDA foreground read stalls before any change to the guard.
 
-## 2026-11-30 — Inbound actual composite smoke and five-park qualification passed (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-16 — First full cycle above the goal, two early stops closed (V4-147-20261214)
 
-- **Ran** independently registered the first-cell captures 08013 validation, 08016 test and 05000 train, and completed each park’s own display-clock qualification.
-- **Result** at 15:46 UTC the actual gate passed: nine admitted clips (one 600, three 300, five 120) across three native recordings, not one. Full source/label bytes unchanged; new bundles declare direct resize.
-- **Decision** continue bounded detached production toward exactly 600, retaining source-family split isolation and all episode gates. No Model 1 training yet. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
+- **Ran** Run db936618 stopped before any take: the earlier foreground loss had left XR2 on the SLS park list, and the heal refuses a menu. One close tap returned it to gameplay. Run 79becdb7 then completed cycle K and stopped at cycle L's start when the batch's Wi-Fi tunnel to XR2 timed out (first such timeout seen); XR2 answered normally right after.
+- **Result** Cycle K: 365 clips verified and archived in 1 h 43 min, **212 clips/hour**. New closure for a later ordinary cycle stopped before any take (connection stop; 20bf6081). Its first receipt used the run start and overlapped cycle K on the service clock; corrected to the cycle's own start, old files kept under `superseded-start`.
+- **Decision** Relaunched 3 hours from cycle L as run 15a9f326. Proposed: let the heal close a reviewed SLS park list itself, and retry a timed-out tunnel open a bounded number of times.
 
-## 2026-11-30 — Faster explicitly versioned native RGB packing (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-16 — Park-selection stop closed, Pico route documented (V4-147-20261214)
 
-- **Ran** benchmarked the same earlier 3,110-frame native movie and 1,020 admitted frame indices, comparing legacy resize, selected legacy resize and direct PyAV area resize; checked all native PTS and dimensions.
-- **Result** local decode/resize loops took 110.49, 46.09 and 14.68 s. Selected legacy pixels were byte-identical; direct resize differed by ≤2/255 for 99% of RGB channels, with mean absolute difference 0.284/255. One-thread cv2 gave no speed gain.
-- **Decision** explicit fast transform for new records only, preserve full native video/labels and original indices, match the declared transform in human inference. Private benchmark `M1-RECURSIVE-PILOT-20261129/native-rgb-packing-benchmark-01/`.
+- **Ran** Run 9d26f72d admitted 200241, 200245 and 70220 (219 clips) and recorded 100575, then stopped when True Skate briefly lost the foreground while 100317 selected New Jersey, before any recorder. XR2 answered over its per-batch Wi-Fi tunnel afterwards with True Skate in front.
+- **Result** I misread the normal Pico-route state (no USB phone, root tunnel 404) as a disconnect. AGENTS.md and DEPLOYMENT.md now say the Pico route is the standard; XR1 is unplugged until its own Pico. The partial closure now also accepts a take stopped in park selection, and a waiting take that display timing withheld (100575). Receipt `preflight-stopped`; all 9 plans spent.
+- **Decision** Relaunched 5 hours as run db936618 on 6e32ccdf, ending inside the rig window.
 
-## 2026-11-30 — Unique display phase rechecked three complete Inbound recordings (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-16 — Board check made record-only, partial-cycle closure (V4-147-20261214)
 
-- **Ran** reanalyzed original native movies and physical display timing logs after four strict 2 ms acquisitions. Required matching foreground evidence, one unique timing phase and held-out checks.
-- **Result** 05030 had 21 candidate offsets (6 out of scope, 14 contradicted, one surviving), 05002 had 108 (60, 47, one); mapping plus timing-log errors were 1.145 and 1.159 ms. Rig supported 300/120 and 120 frames; bidirectional offline 05024 moved from 840 fresh frames/four contacts to 2,842/ten.
-- **Decision** no 600-frame smoke or registered new training clips yet. Use independently proven phases only. Requalify other parks under the same timing limits. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
+- **Ran** Run 7def4a95 admitted 200227 and 200232 (146 clips) and recorded 70204, then refused board 2 at New Jersey: the same checker-plate grip, respawned turned and further away. Tested a feature match and a texture fingerprint on 196 saved takes plus this one; neither separates board 2's repeating grip safely.
+- **Result** Every board refusal so far (3 runs, 196 takes) was the right board. Closed the run with a new partial-cycle receipt that lists the kept takes and 70204 awaiting admission; all 9 plans spent, run counts zero.
+- **Decision** Operator: the board comparison is record-only (82477ad3); manage wear by repairing after a per-board gesture count the operator sets by eye. Relaunched 6 hours as run 9d26f72d on b97d2d7f. Next: archive the kept bundles and admit 70204.
 
-## 2026-11-30 — Asymmetric smoke schedule and strict split provenance (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-16 — Light-read runner promoted, park route fix, 6-hour run (V4-147-20261214)
 
-- **Ran** moved complete sequences into 14.0- and 7.9-second intervals within the existing 42-second plan, retaining all 18 calibration gestures; audited all 396 original proposals and source families.
-- **Result** all 396 nominal 2 ms plans support mixed lengths. Twelve fresh rows were added to the bounded manifest, with original attempted plans unchanged. Source identity checks distinguish historical partition from the one assigned to recursive descendants.
-- **Decision** keep symmetric default and use explicit asymmetric profile for new smoke candidates only. No change to actual contact, timing, frame or episode admission. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
+- **Ran** Promoted the XR2 runner with the light foreground read (fork e638c8da) in place of the temporary-swap route; service check passed. The first 6-hour run (f943f055) stopped selecting its park: the phone already showed Newark, the route's first stop, so selecting it did not reload and its check refused. Closed it with all 9 booked IDs spent. Relaunched as run 7a3b2880 on commit 55e82e26, which skips an unverified intermediate park and still requires the target's check.
+- **Result** On relaunch Newark refused as expected, Double Infinity verified on its first check and recording began. Its first take then refused board 1 before motion: the same drip grip, turned 180° and worn, scored 13.9 against 12. Approved under the standing deck fallback, shipped in every release (no wear ceiling, operator); closed with 9 IDs spent and relaunched as run 7def4a95 on bdbe6afb.
+- **Decision** Operator: exclude from training the 18 recordings with more than half a second of three-buffer state (kept on file, listed in each combined bundle) and record replacements; the 10 with under half a second stay. The 18 held 479 of IDM v3's 5,455 clips, plus one round-4 recording.
 
-## 2026-11-30 — Verified idle navigation and reset marker recovery (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-16 — Pilot 3 closed, fresh pilot on the overlay reset (V4-147-20261214)
 
-- **Ran** compared GB's settled scenery and navigation scores before/during an acknowledged push; reproduced the lost Session Marker after a park change.
-- **Result** GB scenery correlations 0.99988–0.99998; navigation disappeared during motion and returned while stopped. A short reset without marker could select a different waypoint, breaking the original scenery check.
-- **Decision** allow verified idle navigation in protected recursive gameplay only, keep other menu exclusions; deterministically set/confirm marker and permit one guarded alternate park reload. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
+- **Ran** Closed pilot 3 (run db96b386), which stopped selecting Paris because the media offload had deleted two reference screenshots. A new `setup-stopped` closure verified that no recorder had started, retired IDs 100249, 100253 and 100258 and closed its alert. Launched run 759e691c on commit 5a92c2c1 with the overlay reset and tolerant display timing log reader.
+- **Result** Both cycles released: Paris 100266 and Newark 100278 each passed first time, 146 clips in 81 minutes, 0 of 19,379 game frames in three-buffer state, 10 of 10 overlay resets. The first app swap lost its Wi-Fi tunnel and was given back unchanged; a fresh stage worked. Original app restored.
+- **Decision** Keep the reset. Next, a longer approved run with larger cycles to measure the steady rate.
 
-## 2026-11-30 — Inbound 2 ms delivery recovered; longest clip still unavailable (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-15 — Source of late frames on XR2 (V4-147-20261214)
 
-- **Ran** authorized bounded 600-clip campaign (20 per park/skateboard cell, no review; train after full corpus). Tested neutral-repeat omission at 2 ms before and after XR2 brightness was lowered.
-- **Result** earlier active USB completion took 4.265 ms and stopped; next run completed 8,240/8,240, matched 6,360 expected changes, max lateness 2 µs. Verified 2,923 fresh displayed frames, one duplicate excluded, max discrepancy 1.390 ms; 23 contacts qualified. Disjoint 300/120-frame clips available, no 600-frame clip.
-- **Decision** keep 2 ms and the three-length smoke gate, retry fresh bounded plans, optionally register four disjoint clips per qualified recording. 5 ms fallback offline only. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-inbound-run)
+- **Ran** Isolated XR2 trials with the game idle: display timing logs, all-process scheduling logs, phone system logs, recordings of 55 s or less, WDA start/stop cycles and resets of iOS's automation overlay.
+- **Result** Each WDA launch leaves the overlay a stuck input connection that the phone's input and display process keeps servicing. Late frames rose with the count, from 0 a minute at one to 17–19 at 23–27, and recorder three-buffer share from 0 to 0.87. Ending the overlay cleared both. V4 launches WDA 3–4 times per recording. [Evidence](experiments/V4-147-20261214.md#source-of-the-late-frames)
+- **Decision** Propose ending the overlay before each fresh WDA launch and shipping the tolerant display-timing-log reader with it. Cutting three-buffer stretches is the fallback.
 
-## 2026-11-29 — Inbound substitutes for missing Workshop (M1-RECURSIVE-PILOT-20261129)
+## 2026-12-15 — Marker-confirmed timing on saved movies (V4-147-20261214)
 
-- **Ran** calibrated Inbound's fixed route after the operator confirmed Workshop missing after restart; carried forward 78 verified unchanged cases, ran 13 new transitions and one combined check.
-- **Result** 91/91 transitions across 61 ordered pairs and 4/4 combined checks passed, with 331 matching screenshot receipts. Full qualification gate passed; rig released in Inbound, slot 00.
-- **Decision** use Inbound as the fifth collection park and first pilot park. Establish its own display timing and admission before collection, which remains paused.
-
-## 2026-11-29 — Fixed-coordinate selectors (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** replaced OCR/template navigation with manually calibrated fixed XR2 taps, linear gestures and waits; exercised all six boards and four visible parks.
-- **Result** 78/78 accessible transitions (55 board, 23 park; 52 ordered pairs), 14 source setups and 3/3 combined checks manually confirmed. Median 42.5 s board, 60.6 s park. Pico disarmed postflight passed. Finished 10:03 UTC, within two hours.
-- **Decision** fixed routes replace visual selection. Workshop absent: 13 transition cases and one combined check outstanding; full campaign correctly blocked. Collection stays paused.
-
-## 2026-11-29 — Selector qualification shortened and detached (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** tested all 36 active skateboard pairs once, then 14 repeat cases; renewed the developer connection between bounded sessions.
-- **Result** 50/50 consecutive cases passed in the corrected navigation version. The operator reduced the required case set to 91, with 33 accessible and 13 Workshop-dependent cases left after existing passes.
-- **Decision** run the remaining accessible cases on the rig itself, detached from the laptop; retain every earlier result. Collection remains paused.
+- **Ran** Replayed the new fallback rule on all 129 saved movies with a display timing log, each also with markers moved ±1, ±2 refreshes and at random. A first pass lacked the round-4 park list and was rerun for 17 movies.
+- **Result** All 555 shifted replays refused. On accepted movies it gave the same timing within 2 ms or none. It recovered 41 of 97 failures, including all 19 likely V4 ones, at 1.0–4.8 ms. Shifted end markers came from a three-buffer display state that also covers 4.1% of accepted gameplay, where the movie stops tracking the panel. [Evidence](experiments/V4-147-20261214.md)
+- **Decision** Cut three-buffer stretches from training windows before the pilot. Exclude 70000 after 65 s. Training data waits for the operator.

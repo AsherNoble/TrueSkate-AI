@@ -48,6 +48,27 @@ def test_clean_failed_capture_requires_known_owned_export(tmp_path,monkeypatch):
     capture.save(folder/'cleanup.json',dict(remaining_uuids=[]))
     events.insert(0,dict(event='verified-export',uuid=uid)); log()
     assert evidence()['recording_uuid']==uid
+    # A separate --recover invocation appends its export event after the original stop.
+    events.reverse()
+    events[-1]['frames']=61
+    log()
+    with pytest.raises(ValueError,match='no completed exception'):
+        evidence()
+    pts=[i/60 for i in range(61)]
+    capture.save(folder/'native_pts.json',pts)
+    capture.save(folder/'native-clock.json',dict(pts=list(range(61)),time_base='1/60',width=100,height=200))
+    capture.save(folder/'start-intent.json',dict(attachment_directory='tmp/Attachments'))
+    capture.save(folder/'stop.json',dict(uuid=uid,confirmed=True))
+    capture.save(folder/'cleanup-intent.json',dict(uuid=uid,directory='tmp/Attachments',sha256=capture.file_hash(folder/'native.mp4')))
+    capture.save(folder/'recovery.json',capture.validate_duration(pts,0))
+    assert evidence()['recording_uuid']==uid
+    events[-1]['uuid']=str(uuid.uuid4()).upper()
+    log()
+    with pytest.raises(ValueError,match='does not match'):
+        evidence()
+    events[-1]['uuid']=uid
+    events.reverse()
+    log()
     (folder/'native.mp4').write_bytes(b'other contents')
     with pytest.raises(ValueError,match='cleanup not proven'):
         evidence()
@@ -557,6 +578,52 @@ def test_deferred_native_reserves_known_raw_and_passes_only_one_previous_attachm
         assert [r['id'] for r in capture.load(out/'campaign.json')['pending_exports']]==['r0','r1','r2']
 
 
+@pytest.mark.parametrize('finalized',[True,False])
+def test_native_capacity_wait_takes_once_a_stopped_movie_is_finalized(tmp_path,monkeypatch,finalized):
+    import qualify_composite_pilot_smoke as composite
+    out=tmp_path/'campaign';out.mkdir();manifest=tmp_path/'manifest.json'
+    capture.save(manifest,dict(quotas=[dict(park=PARK,skateboard=i,clips=3) for i in range(3)]))
+    rows=[dict(id=f'r{i}',park=PARK,skateboard=i,plan='plan.json',park_reference='park.png') for i in range(3)]
+    capture.save(out/'campaign.json',dict(manifest_sha256=capture.file_hash(manifest),recordings={},
+        composite_smoke=dict(clips=0,recordings=[])))
+    monkeypatch.setattr(composite,'validate_composite',lambda *a,**kw:None)
+    monkeypatch.setattr(campaign,'read_campaign',lambda _:rows)
+    monkeypatch.setattr(campaign,'row_cadence',lambda *a:Path('qualified'))
+    monkeypatch.setattr(campaign,'capture_plan',lambda *a,**kw:None)
+    monkeypatch.setattr(campaign,'export_pending',lambda *a:None)
+    monkeypatch.setattr(capture,'validate_raw_acquisition',lambda folder:capture.load(folder/'raw-acquisition.json'),raising=False)
+    monkeypatch.setattr(fixed_scene_selector,'qualified_profile',lambda *a:None)
+    monkeypatch.setattr(campaign,'register',lambda *a,**kw:pytest.fail('native pending is not an admission'))
+    attempts=[]
+    def execute(cmd,check):
+        folder=Path(cmd[cmd.index('--out')+1]);folder.mkdir()
+        capture.save(folder/'raw-acquisition.json',dict(uuid=folder.name,status='stopped'))
+        attempts.append(cmd)
+    monkeypatch.setattr(campaign.subprocess,'run',execute)
+    args=SimpleNamespace(out=out,manifest=manifest,minutes=100,max_captures=1,admission_only=False,
+        pending_exports=24,pending_cross_cell=True,defer_native_export=True,receiver=None,
+        phone_ip='phone',port='serial',tunnel_python='device-python',selector_profile='profile',
+        selector_qualification='report',selector_state='state',rig_owner='owner',rsd=None,touch_anchors=True,
+        frame_witnesses=False,marker_helper='helper',runner=None,cleanup_python=None,attachment_directory='Attachments')
+    campaign.run(args);campaign.run(args)
+    assert len(attempts)==2
+    clock=[1000.];sleeps=[]
+    monkeypatch.setattr(campaign.time,'time',lambda:clock[0])
+    def sleep(_):
+        sleeps.append(1);clock[0]+=1
+        if finalized and len(sleeps)==3:capture.save(out/'r0'/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(campaign.time,'sleep',sleep)
+    args.native_capacity_wait_until=1010.
+    campaign.run(args)
+    if finalized:
+        # One callback: waited for the native worker, then took the next row.
+        assert len(sleeps)==3 and len(attempts)==3
+        assert Path(attempts[-1][attempts[-1].index('--previous-raw-acquisition')+1])==out/'r1'
+    else:
+        # Bounded by the physical cutoff; still never a third stopped attachment.
+        assert len(sleeps)==10 and len(attempts)==2 and not (out/'r2').exists()
+
+
 def test_exhausted_cell_continues_later_and_fresh_spare_can_fill_earlier(tmp_path,monkeypatch):
     import qualify_composite_pilot_smoke as composite
     out=tmp_path/'campaign';out.mkdir();manifest=tmp_path/'manifest.json'
@@ -725,8 +792,42 @@ def test_deferred_failed_capture_accepts_only_exact_finalized_prior_sibling(tmp_
     capture.save(folder/'attachments-at-start.json',dict(locations=[directory],remaining_uuids=[]))
     with pytest.raises(ValueError,match='sole predecessor'):
         check()
+    # The predecessor's own finalizer removed it before this recorder started.
+    cleanup['remaining_uuids']=[]
+    assert check()['recording_uuid']==old
+    cleanup['remaining_uuids']=[str(uuid.uuid4()).upper()]
+    with pytest.raises(ValueError,match='sole predecessor'):
+        check()
+    cleanup['remaining_uuids']=[old]
     capture.save(folder/'attachments-at-start.json',baseline)
     other=tmp_path/'duplicate';other.mkdir()
     capture.save(other/'raw-acquisition.json',receipt)
     with pytest.raises(ValueError,match='exactly one'):
         check()
+
+
+def test_predecessor_wait_polls_only_pending_predecessor_and_is_bounded():
+    now=[0.0];sleeps=[]
+    def clock():return now[0]
+    def sleep(s):sleeps.append(s);now[0]+=s
+    calls=[]
+    def pending_then_ok():
+        calls.append(now[0])
+        if len(calls)<3:raise recovery.PredecessorPending('deferred predecessor exact final cleanup not proven')
+        return 'identity'
+    assert recovery.wait_for_predecessor(pending_then_ok,60,clock=clock,sleep=sleep,poll=5)=='identity'
+    assert len(calls)==3 and sleeps==[5,5]
+    now[0]=0.0;sleeps.clear()
+    def always_pending():raise recovery.PredecessorPending('pending')
+    with pytest.raises(recovery.PredecessorPending):
+        recovery.wait_for_predecessor(always_pending,12,clock=clock,sleep=sleep,poll=5)
+    assert now[0]<=15
+    other=[]
+    def refused():other.append(1);raise ValueError('failed capture scene receipt differs')
+    with pytest.raises(ValueError,match='scene receipt differs'):
+        recovery.wait_for_predecessor(refused,300,clock=clock,sleep=sleep,poll=5)
+    assert other==[1]
+    def no_wait():raise recovery.PredecessorPending('pending')
+    with pytest.raises(recovery.PredecessorPending):
+        recovery.wait_for_predecessor(no_wait,0,clock=clock,sleep=sleep,poll=5)
+    assert issubclass(recovery.PredecessorPending,ValueError)

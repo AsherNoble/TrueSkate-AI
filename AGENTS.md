@@ -112,25 +112,54 @@ scripts need none).
 
 - The main checkout belongs to the user. Agents only read it: no edits,
   commits, checkouts or pulls there.
-- One worktree per session, at `.claude/worktrees/<name>` on its own branch
-  from `origin/main`. Claude Code sessions start with `claude -w <name>`, which
-  creates the worktree and blocks edits to the main checkout. A session that
-  starts in the main checkout moves to a new worktree before changing anything
-  (Claude Code: `EnterWorktree`; Codex: `git worktree add
-  .claude/worktrees/<name> -b <branch> origin/main`). Existing worktrees
-  elsewhere, such as `tmp/worktrees/`, stay where they are.
-- `.githooks/` refuses commits and merge commits on `main`. Enable it once per
-  clone with `git config core.hooksPath .githooks`. Never bypass it with
-  `--no-verify`.
-- **Handoffs.** A session can be cut off by usage limits without warning; the
-  user then continues the task in the other tool (Claude Code ↔ Codex), which
-  reads the previous session's transcript.
-  - Commit small WIP commits on your branch after each working step, so git
-    always holds the current state. They are squashed at merge.
-  - A session continuing another's work uses that session's worktree
-    (`claude -w <name>` reopens `.claude/worktrees/<name>`; start Codex in
-    that directory). Begin with `git status` and `git log` there, and trust git
-    over the transcript or any handoff note where they disagree.
+- **A branch belongs to a task, not to a session.** Sessions sprawl and
+  stop mid-way; the next agent continues the same branch. Each branch has one
+  worktree, at `worktrees/<name>` in the main checkout, and one agent working in it at a time.
+- **At the start,** after the user's first prompt and before changing any file, run
+  `python3 scripts/ops/branch_check.py` and compare the request with its list of
+  unfinished work:
+  - It continues listed work: work in that worktree, read the draft PR's note, and tell the user in one line what you are continuing and its last
+    step. If that worktree is in use by another program, ask first.
+  - It is new work: from the main checkout, `git fetch origin`, then `git worktree
+    add worktrees/<name> -b <branch> --no-track origin/main`. A git hook prints the
+    list again at that point. If it needs unmerged work, continue that
+    branch or ask to merge it first; don't start a branch from another branch.
+  - It could be either: ask one short question.
+  - It needs no file changes: answer it and leave branches alone.
+  - If you made an empty worktree that you don't need, clear it with `--finish`
+    (below) after leaving it.
+- If the session drifts to unrelated work, put that on its own branch.
+- **While working,** commit small WIP commits after each working step and push
+  each one: `git push origin HEAD:refs/heads/<branch>`. Open a draft PR at the
+  first push. If the public-safety check refuses a push, fix the cause.
+- The draft PR's description is the handoff note: what it is for, what is done,
+  what is next, and anything that would surprise the next agent. Update it when
+  one of those changes. It is public and no check reads it, so keep identifiers
+  out.
+- The user may stop at any moment without a handoff. Begin inherited work with
+  `git status` and `git log`, and trust git over any note or transcript.
+- `.githooks/` refuses commits and merge commits on `main`, and pushes whose
+  new commits add an identifier or bulk file (the public-safety check, commit by
+  commit). Enable it once per clone with `git config core.hooksPath .githooks`.
+  Never bypass it with `--no-verify`; mark a genuine false positive's line with
+  `public-safety: allow`.
+
+## Merging
+
+- **The user signs off every merge; the agent does everything else.** Never merge
+  without a yes to that merge.
+- Ask when the work is finished, or when a branch is over a week old and
+  something in it works (the list marks these). Ask at a natural pause, about one
+  branch at a time, at most once per session. If the user doesn't answer, carry on.
+- Before asking, bring the branch up to date with `main` and get every check
+  passing. Then ask in two or three plain sentences: what it adds, whether the
+  checks pass, anything risky, and "Merge it?". No commit or branch jargon.
+- One yes covers squashing, waiting for the checks, merging and clearing up. If
+  something changes what the user agreed to, ask again.
+- Clear up with `python3 scripts/ops/branch_check.py --finish <branch>`, run from
+  another worktree. It deletes the branch, its GitHub copy and its worktree, and
+  refuses unless everything is already in `main`. If it refuses, report why; never
+  force it or delete by hand.
 
 ## Commit hygiene
 
@@ -155,13 +184,32 @@ scripts need none).
   an open-ended run from maintenance, device power-on, or stale heartbeat data.
   Use explicitly bounded isolated smoke tests when needed. Collector launchd
   jobs and collection watchdogs are disabled; the autonomous fixer is retired.
-- XRs normally attach to `training-server`; use
+- The phones live at `training-server`; use
   `tailscale ssh training-server@training-server`. Do not assume local USB.
-- UDIDs come from `.env`. XR1 WDA/Appium: 8100/4723; XR2: 8103/4726.
-- Keep XCTest recordings at one minute: stop returns the full recording as base64.
-- Root `com.trueskate.remotexpc-tunnel` must be running. Otherwise recording
-  attachments accumulate and wedge the recorder. Recovery uses the documented
-  attachment cleanup tool after confirming the daemon; never hammer recorder start.
+- **The Pico route is the standard for collection.** Only XR2 has one (a Pico 2
+  and debug probe), so XR2 is the only collecting phone. XR1 is unplugged until
+  it gets its own Pico route (a second Pico 2 and debug probe are planned); its
+  Appium agent may still run and is harmless.
+  XR2's cable goes to the Pico, not the rig. The rig reaches it only over Wi-Fi: each V4 batch opens its own
+  pymobiledevice3 tunnel and starts WDA on the phone's address, port 8100, then
+  stops both. So no iPhone on the rig's USB, XRs "unavailable" in `devicectl`,
+  a 404 from the root tunnel registry and a closed WDA port between batches are
+  all normal. They are not faults. See `DEPLOYMENT.md` "XR2 Pico route".
+- UDIDs come from `.env`. XR1 WDA/Appium (USB route, when plugged in):
+  8100/4723. XR2's 8103/4726 belong to the old USB route; V4 does not use them.
+- XCTest recordings: one minute by default; two minutes allowed for the
+  continuous 95 s plans (`continuous-95s-stock-v1`); three minutes allowed for
+  the continuous 155 s plans (`continuous-155s-stock-v1`; operator approval
+  2026-12-09). Stop returns only the UUID; the movie
+  is pulled, fully decoded, then deleted by its exact UUID. At most two stopped
+  movies may wait on the phone. Longer recordings need their own plan profile:
+  never stretch a one-minute plan.
+- Root `com.trueskate.remotexpc-tunnel` must be running for phones recorded
+  over the rig's USB. Otherwise recording attachments accumulate and wedge the
+  recorder. Recovery uses the documented attachment cleanup tool after
+  confirming the daemon; never hammer recorder start. It only finds USB phones,
+  so in the Pico route it loops on "No USB devices found". That is expected:
+  V4 records and cleans up XR2 through its own per-batch Wi-Fi tunnel.
 - Do not restart a healthy WDA service to test a hypothesis. A running WDA
   may survive an expired signing profile that prevents rebuilding it.
 - Respect recorder start-failure caps, foreground guards, per-segment
@@ -196,8 +244,9 @@ scripts need none).
   Journal trims need no tag or ARCHIVE entry.
 - Run `python scripts/ops/check_archive.py --base origin/main` and
   `python scripts/ops/check_public_safety.py --base origin/main` before merging.
-  The second blocks files over 500 KB, JSON over 2,000 lines, UDIDs, Tailscale
-  addresses and personal email addresses. Changing the checkers/workflow is a
+  The second blocks files over 500 KB, JSON over 2,000 lines, UDIDs, IP
+  addresses, Apple Team IDs and personal email addresses; CI runs it on every
+  pushed commit. Changing the checkers/workflow is a
   deliberate policy change requiring review.
 - Git tags do not back up ignored datasets, local logs, `.env`, or cloud volumes.
 - Research holdouts are not refactor tests. Use synthetic fixtures and existing

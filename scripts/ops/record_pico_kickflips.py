@@ -33,6 +33,29 @@ def http(url, payload=None, timeout=20):
         return json.loads(response.read())
 
 
+# A WDA reply that never arrives. On a long-running phone WDA sometimes answers
+# a status read or a tap several seconds late; the request itself may have run.
+WDA_REPLY_TIMEOUT_S = 4.
+
+
+def is_reply_timeout(exc):
+    """True for a request whose reply did not arrive in time (read or connect timeout)."""
+    return isinstance(exc, TimeoutError) or isinstance(getattr(exc, 'reason', None), TimeoutError)
+
+
+def wda_read(url, budget, *, cap=WDA_REPLY_TIMEOUT_S, request=None):
+    """Idempotent WDA status read (GET): up to `cap` s per try and one retry after a
+    lost reply, each bounded by budget() (which raises once the caller's time is up).
+    Only for reads: never use for taps, pushes or app switches."""
+    request = request or http
+    try:
+        return request(url, timeout=min(cap, budget()))
+    except Exception as exc:
+        if not is_reply_timeout(exc):
+            raise
+    return request(url, timeout=min(cap, budget()))
+
+
 class Mjpeg(threading.Thread):
     """Keep every JPEG and its arrival time; decode only after the attempt."""
 

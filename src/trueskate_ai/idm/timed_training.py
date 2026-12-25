@@ -15,7 +15,7 @@ from torch.utils.data import DataLoader
 from .timed_contacts import SCHEMA, STEP_US, sample_states, validate_labels
 from .timed_dataset import (FRAME_SHAPE, WINDOW, TimedWindows, file_hash, load_bundle, query_grid,
                             LEGACY_FRAME_TRANSFORM,DIRECT_FRAME_TRANSFORM,frame_transform_version,make_frame_transform,
-                            episode_selection,evaluation_episodes)
+                            episode_selection,evaluation_episodes,refuse_excluded)
 from .timed_teacher import TimedTeacher, architecture, decode, loss_function
 
 CHECKPOINT = "pico-timed-teacher-v1"
@@ -253,6 +253,7 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
     ``fingers`` is the finger file (finger_labels.py). Its hash joins the config,
     and event F1 then ignores the finger choice, which is reported separately.
     """
+    refuse_excluded(manifest)
     if unique_windows and fingers is None:
         raise ValueError("V4 training requires finger labels")
     identity,records=load_bundle(manifest,**({"fingers":fingers} if fingers is not None else {}))
@@ -466,7 +467,7 @@ def export_video(checkpoint,video,device):
         intervals.append([int(q[0]),int(q[-1])+STEP_US-1])
         contacts.extend(events)
     segment,previous=None,None
-    for t,f in native_frames(video):
+    for t,f in native_frames(video,trimmed=True):
         t=round(t*1e6)
         if segment is None or t-previous>50000:
             close(segment)
@@ -492,6 +493,13 @@ def test_once(manifest,run_dir,device,*,commit=lambda:None,expected_bundle=None,
         raise ValueError("test requires this bundle's validation-selected best.pt")
     if info["config"].get("finger_labels")!=(file_hash(fingers) if fingers is not None else None):
         raise ValueError("test requires the finger labels this model trained with")
+    # One test per bundle, across runs: a second run on the same bundle never
+    # re-scores its test split (as timed_teacher test-once's bundle marker).
+    exposures=run_dir.parent/"test-exposure"
+    exposures.mkdir(exist_ok=True)
+    with (exposures/f"{identity}.json").open("x") as handle:
+        json.dump(dict(bundle=identity,run=run_dir.name,checkpoint=file_hash(run_dir/"best.pt"),
+                       started=time.time()),handle)
     with (run_dir/"test-exposure.json").open("x") as handle:
         json.dump(dict(bundle=identity,checkpoint=file_hash(run_dir/"best.pt"),epoch=info["epoch"],
                        started=time.time()),handle)

@@ -1,0 +1,12 @@
+{
+  "name": "trueskate-v4-watch",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "WATCH", "class_name": "RigWatch" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RigWatch"] }]
+}

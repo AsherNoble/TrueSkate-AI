@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 from collect_timed_pico_capture import (finish_recording, load, recorder_deadline, save, service_for,
                                         start_recording, verify_dispatched_scene)
-from record_pico_kickflips import GAME, http
+from record_pico_kickflips import GAME, http, wda_read
 from xr2_timed_paths.frame_witness.capture import Witnesses, check_route
 from xr2_timed_paths.frame_witness.instruments import InstrumentsWitnesses, compare
 from xr2_timed_paths.game_witness import verify_game
@@ -48,16 +48,23 @@ def push_once(args,phone,recording,expires,expired,event,*,before_send=None):
     if getattr(args, 'method', None) == 'pip-metal':
         from xr2_timed_paths.pip_probe import verify_push_clear
         proof['pip'] = verify_push_clear(args.out/'before-dispatch.png', gesture)
-    active = http(phone+'/wda/video',timeout=2)['value']
+    def budget():
+        left = expires-10-time.monotonic()
+        if left <= 0 or expired.is_set():
+            raise RuntimeError('single push lost recording, foreground, pause or time precondition')
+        return left
+    active = wda_read(phone+'/wda/video',budget,request=http)['value']
     if (not active or uuid.UUID(active['uuid']) != uuid.UUID(recording['uuid'])
-            or http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME
+            or wda_read(phone+'/wda/activeAppInfo',budget,request=http)['value']['bundleId'] != GAME
             or expired.is_set() or args.pause_file.exists() or time.monotonic() >= expires-10):
         raise RuntimeError('single push lost recording, foreground, pause or time precondition')
     # Record the attempt before posting. An ambiguous response can never trigger a retry.
     intent = dict(gesture=gesture,scene=proof,recording_uuid=recording['uuid'])
     with (args.out/'push-intent.json').open('x') as f:
         json.dump(intent,f,allow_nan=False)
-    response = http(phone+'/wda/perform_trick_gestures',gesture['payload'],timeout=3)
+    # A late reply still fails the take (admission requires the acknowledgement);
+    # allow up to 5 s within the remaining time before calling it lost.
+    response = http(phone+'/wda/perform_trick_gestures',gesture['payload'],timeout=max(3.,min(5.,expires-10-time.monotonic())))
     if response['value'] is not None:
         raise RuntimeError('unexpected WDA push response; inspect evidence before any further motion')
     save(args.out/'push-response.json',dict(acknowledged=True,recording_uuid=recording['uuid']))
@@ -222,7 +229,7 @@ def probe(args, rsd, event):
     try:
         if rolling and getattr(args,'absolute_display_phase',False):
             from xr2_timed_paths.frame_witness.cadence import opt_in_diagnostic_profile
-            opt_in_diagnostic_profile(out)
+            opt_in_diagnostic_profile(out,bt709=getattr(args,'bt709_screenshots',False))
         return analyze(out,args.method)
     except ModuleNotFoundError as exc:
         if exc.name not in ('av','cv2'):

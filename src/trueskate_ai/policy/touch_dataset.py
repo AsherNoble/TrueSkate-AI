@@ -93,7 +93,7 @@ def build(recordings_path, raw_path, out, *, lag=DEFAULT_LAG, video_times=None):
                     file_hash(rec["video"])!=gestures["source"]["video_sha256"]):
                 raise ValueError(f"{rid}: teacher labels belong to another movie")
             decoded = [(t, cv2.resize(frame.to_ndarray(format='rgb24'), SIZE, interpolation=cv2.INTER_AREA))
-                       for t, frame in native_frames(rec['video'])]
+                       for t, frame in native_frames(rec['video'], trimmed=True)]
             times = np.array([t for t, _ in decoded])
             frames = np.stack([frame for _, frame in decoded])
         else:

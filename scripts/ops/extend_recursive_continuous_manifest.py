@@ -21,7 +21,7 @@ from extend_recursive_cell_manifest import (SCHEMA,exact_old_attempts,other_pool
 from extend_recursive_smoke_manifest import retain,serialized,sha,source_identities
 from physical_profile_epoch import validate_epoch,extend_epoch_binding,STEP
 from prior_pilot_smoke import stock_capture,smoke_material
-from run_timed_pico_campaign import (read_campaign,CONTINUOUS_PROFILE,CONTINUOUS_CLIP_CAPS)
+from run_timed_pico_campaign import (read_campaign,CONTINUOUS_CLIP_CAPS,continuous_profile)
 from supervise_recursive_bulk import campaign_progress
 from trueskate_ai.collection.skateboards import quotas,pilot_quotas
 from trueskate_ai.control import pico_timed_path as timed
@@ -33,7 +33,7 @@ MODE='continuous-before-unused-v1'
 def smoke_evidence(raw,receiver,*,deep=True):
     raw=Path(raw).resolve()
     _,plan=stock_capture(raw,STEP);verify_plan(plan)
-    if plan.get('timing_profile')!=CONTINUOUS_PROFILE:
+    if not continuous_profile(plan):
         raise ValueError('isolated smoke is not the continuous source profile')
     admission=load(raw/'admission.json');scene=load(raw/'scene.json');clock=load(raw/'clock-evidence.json')
     if (admission.get('schema')!='pico-timed-capture-admission-v1' or admission.get('status')!='admitted'
@@ -97,7 +97,7 @@ def source_pool(index,plans_dir,excluded):
             plan=load(path);verify_plan(plan)
             if (rid in seen or plan['seed'] in seeds or source['split']!=split or plan['split']!=split or plan['seed']!=source['seed']
                     or file_hash(path)!=source['sha256'] or timed.physical_step(plan,require_version=True)!=STEP
-                    or plan.get('timing_profile')!=CONTINUOUS_PROFILE):
+                    or not continuous_profile(plan)):
                 raise ValueError('continuous source index identity/profile differs: '+rid)
             seen.add(rid);seeds.add(plan['seed'])
             if rid in excluded['ids'] or plan['seed'] in excluded['seeds']:continue

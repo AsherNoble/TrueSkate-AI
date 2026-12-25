@@ -184,7 +184,114 @@ def irregular_anchor_pattern(anchors):
             len(times)>=3 and len(set(np.diff(times)))>=2)
 
 
-def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,trace_error,*,eligible_holds=None,allow_equal_pair=False,allow_single_hold=False,prepare_scope=None):
+def _phase_intervals(pts,physical,hold_bounds,max_residual_s,motion,eligible_holds):
+    """Enumerate feasible clock offsets using exactly the same arithmetic in both paths."""
+    period=float(np.median(np.diff(physical)))
+    if not .014<=period<=.019:
+        raise ValueError('expected measured 60 Hz display cadence')
+    def ticks(t):
+        d=np.diff(t); n=np.rint(d/period).astype(int)
+        return np.where((n>=1)&(abs(n*period-d)<=.0045),n,0)
+    ns,gs=ticks(pts),ticks(physical)
+    gaps=np.flatnonzero((ns>=2)&(ns<=12))
+    # Bound the speculative cross product. Full matching always has motion
+    # evidence and still enumerates every possible pair.
+    if motion is None and len(gaps)*len(hold_bounds)>8192:
+        return None
+    pairs=[]
+    for j,(previous,following) in hold_bounds.items():
+        if not 0<=j<len(gs) or not 2<=gs[j]<=12 or not previous<physical[j]<following:
+            raise ValueError('invalid repeated physical swap bounds')
+        if eligible_holds is not None and j not in eligible_holds:
+            continue
+        for k in gaps[ns[gaps]==gs[j]]:
+            k=int(k)
+            if k==0 or k+2>=len(pts) or (motion is not None and not motion[k-1:k+2].all()):
+                continue
+            a,b=float(physical[j]-pts[k]),float(physical[j+1]-pts[k+1])
+            lo,hi=max(a,b)-max_residual_s,min(a,b)+max_residual_s
+            if lo<=hi:
+                pairs.append((lo,hi,k,int(j),a,b))
+    pairs.sort()
+    return period,gs,gaps,pairs
+
+
+def _phase_components(pairs):
+    groups=[]
+    for pair in pairs:
+        if not groups or pair[0]>groups[-1][1]:
+            groups.append([pair[0],pair[1],[pair]])
+        else:
+            groups[-1][1]=max(groups[-1][1],pair[1])
+            groups[-1][2].append(pair)
+    return groups
+
+
+def phase_impossible(pts, physical, hold_bounds, max_residual_s):
+    """Prove no subset of the clock pairs can supply an irregular pattern.
+
+    Motion and foreground checks can only remove pairs, so a full component
+    lies inside a component here. Any three pairs merit the full check, even
+    with regular spacing. Fewer than three bound holds can use special rules.
+    """
+    if not isinstance(hold_bounds, dict) or len(hold_bounds) < 3:
+        return False
+    try:
+        if not (4 <= len(pts) <= 16384 and 4 <= len(physical) <= 16384
+                and len(hold_bounds) < len(physical) and 0 < max_residual_s <= .005):
+            return False
+        pts, physical = np.asarray(pts, float), np.asarray(physical, float)
+        with np.errstate(invalid='raise', over='raise'):
+            if any(t.ndim != 1 or not np.isfinite(t).all() or np.any(np.diff(t) <= 0)
+                   for t in (pts, physical)):
+                return False
+            if any(not isinstance(j, (int, np.integer)) or not np.isfinite((a, b)).all()
+                   for j, (a, b) in hold_bounds.items()):
+                return False
+            intervals = _phase_intervals(pts, physical, hold_bounds, max_residual_s, None, None)
+        if intervals is None:
+            return False
+        _, refreshes, _, pairs = intervals
+        return all(len(group) <= 2 and len({refreshes[p[3]] for p in group}) == 1
+                   for _, _, group in _phase_components(pairs))
+    except (ValueError, TypeError, IndexError, ArithmeticError, MemoryError):
+        return False
+
+
+MARKER_WINDOW_S=.002
+
+
+def marker_phase_group(pairs,refreshes,period,marker_offset,eligible,window=MARKER_WINDOW_S):
+    """Choose the anchors that agree with the independent helper marker offset.
+
+    Used only when the ordinary rule finds no unique phase. Every eligible
+    physical hold either supports the marker offset through exactly one native
+    gap, or has no supporting gap at all. A hold that fits one or two refreshes
+    away instead suggests a slipped clock, so the recording is refused.
+    """
+    if not (np.isfinite(marker_offset) and 0<period and 0<window<period/4):
+        raise ValueError('invalid marker phase evidence')
+    def near(p,shift):
+        return p[0]-window<=marker_offset+shift<=p[1]+window
+    group=[]
+    for j in sorted(eligible):
+        own=[p for p in pairs if p[3]==j]
+        support=[p for p in own if near(p,0.)]
+        if len(support)>1:
+            raise ValueError('marker phase retains ambiguous native gap for one physical hold')
+        if support:
+            group.append(support[0])
+        elif any(near(p,n*period) for p in own for n in (-2,-1,1,2)):
+            raise ValueError('a physical hold matches one or two refreshes away from the marker phase')
+    if len({p[3] for p in group})<2:
+        raise ValueError(f'marker phase needs two physical holds, observed {len({p[3] for p in group})}')
+    lo,hi=max(p[0] for p in group),min(p[1] for p in group)
+    if lo>hi or not lo-window<=marker_offset<=hi+window:
+        raise ValueError('marker phase anchors do not share one offset')
+    return lo,hi,group
+
+
+def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,trace_error,*,eligible_holds=None,allow_equal_pair=False,allow_single_hold=False,prepare_scope=None,marker_offset=None):
     """Find a unique absolute clock phase even when the movie skips fresh frames.
 
     Each exact moving hold supplies a closed interval of feasible clock offsets.
@@ -199,30 +306,8 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
             or not all(np.isfinite(a).all() for a in (pts,physical,delta))
             or min(np.diff(pts))<=0 or min(np.diff(physical))<=0):
         raise ValueError('invalid absolute clock evidence')
-    period=float(np.median(np.diff(physical)))
-    if not .014<=period<=.019:
-        raise ValueError('expected measured 60 Hz display cadence')
-    def ticks(t):
-        d=np.diff(t); n=np.rint(d/period).astype(int)
-        return np.where((n>=1)&(abs(n*period-d)<=.0045),n,0)
-    ns,gs=ticks(pts),ticks(physical)
     motion=(delta>=.65).sum(axis=1)>=3
-    gaps=np.flatnonzero((ns>=2)&(ns<=12))
-    pairs=[]
-    for j,(previous,following) in hold_bounds.items():
-        if not 0<=j<len(gs) or not 2<=gs[j]<=12 or not previous<physical[j]<following:
-            raise ValueError('invalid repeated physical swap bounds')
-        if eligible_holds is not None and j not in eligible_holds:
-            continue
-        for k in gaps[ns[gaps]==gs[j]]:
-            k=int(k)
-            if k==0 or k+2>=len(pts) or not motion[k-1:k+2].all():
-                continue
-            a,b=float(physical[j]-pts[k]),float(physical[j+1]-pts[k+1])
-            lo,hi=max(a,b)-max_residual_s,min(a,b)+max_residual_s
-            if lo<=hi:
-                pairs.append((lo,hi,k,int(j),a,b))
-    pairs.sort()
+    period,gs,gaps,pairs=_phase_intervals(pts,physical,hold_bounds,max_residual_s,motion,eligible_holds)
     # The new profile may use exactly two equal-duration physical holds if
     # their independently measured elapsed separation identifies ONE ordered
     # pair of moving native gaps. Enumerate every candidate, not a best score.
@@ -231,13 +316,13 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
     single_hold=allow_single_hold and len(hold_bounds)==1 and eligible==set(hold_bounds)
     if allow_equal_pair and len(hold_bounds)==2 and eligible==set(hold_bounds):
         first,second=sorted(hold_bounds)
-        if gs[first]==gs[second]:
-            left=[p for p in pairs if p[3]==first]
-            right=[p for p in pairs if p[3]==second]
-            ordered=[(a,b) for a in left for b in right if a[2]<b[2]]
-            compatible=[(a,b) for a,b in ordered if max(a[0],b[0])<=min(a[1],b[1])]
-            if len(compatible)!=1:
-                raise ValueError(f'expected one equal-duration elapsed-separation pair, observed {len(compatible)}')
+        left=[p for p in pairs if p[3]==first]
+        right=[p for p in pairs if p[3]==second]
+        ordered=[(a,b) for a in left for b in right if a[2]<b[2]]
+        compatible=[(a,b) for a,b in ordered if max(a[0],b[0])<=min(a[1],b[1])]
+        if gs[first]==gs[second] and len(compatible)!=1 and marker_offset is None:
+            raise ValueError(f'expected one equal-duration elapsed-separation pair, observed {len(compatible)}')
+        if gs[first]==gs[second] and len(compatible)==1:
             a,b=compatible[0]
             physical_elapsed=float(physical[second]-physical[first])
             native_elapsed=float(pts[b[2]]-pts[a[2]])
@@ -251,13 +336,7 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
             # so no discarded single-hold option meets the two-hold requirement.
             groups=[[max(a[0],b[0]),min(a[1],b[1]),[a,b]]]
     if equal_pair is None:
-        groups=[]
-        for pair in pairs:
-            if not groups or pair[0]>groups[-1][1]:
-                groups.append([pair[0],pair[1],[pair]])
-            else:
-                groups[-1][1]=max(groups[-1][1],pair[1])
-                groups[-1][2].append(pair)
+        groups=_phase_components(pairs)
     def rows(group):
         return [dict(native_frame=k,game_index=j,refreshes=int(gs[j])) for _,_,k,j,_,_ in group]
     # The optional caller may prefetch original pixels for the union of every
@@ -293,8 +372,26 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
             contradicted+=1
         else:
             survivors.append((lo,hi,group))
+    marker_phase=None
+    if len(survivors)!=1 and marker_offset is not None and equal_pair is None and not single_hold:
+        # The video recorder can keep a game frame the panel skipped, so moving
+        # imagery during a held panel swap does not rule a phase out. Fall back
+        # to the independent helper marker offset; screenshot scope still applies.
+        lo,hi,group=marker_phase_group(pairs,gs,period,float(marker_offset),eligible)
+        if scope(lo,hi) is None:
+            raise ValueError('marker phase is outside the authenticated game screenshot scope')
+        marker_phase=dict(marker_offset_s=float(marker_offset),window_ms=1000*MARKER_WINDOW_S,
+                          ordinary_survivors=len(survivors),physical_holds=sorted(int(p[3]) for p in group))
+        survivors=[(lo,hi,group)]
     if len(survivors)!=1:
-        raise ValueError(f'expected one independently supported absolute display phase, observed {len(survivors)}')
+        # Preserve the failed decision and the evidence behind it. The native
+        # decode cache is discarded on a withhold, so otherwise distinguishing
+        # a missing anchor from a contradicted phase requires a second decode.
+        raise ValueError(
+            f'expected one independently supported absolute display phase, observed {len(survivors)} '
+            f'(physical_holds={len(hold_bounds)}, eligible_holds={len(eligible)}, native_gaps={len(gaps)}, '
+            f'matched_pairs={len(pairs)}, assessed={assessed}, out_of_scope={out_of_scope}, '
+            f'contradicted={contradicted})')
     lo,hi,group=survivors[0]
     group=sorted(group,key=lambda row:row[3])
     # A surviving component is only a phase possibility. Every anchor must
@@ -332,6 +429,8 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
                 extension='absolute-offset-injective-fresh-physical-presentations')
     if equal_pair is not None:
         result['equal_duration_elapsed_pair']=equal_pair
+    if marker_phase is not None:
+        result['marker_phase']=marker_phase
     if single_hold:
         # This is explicitly provisional; cadence.measure independently
         # validates both raw marker blocks before it may return a witness.

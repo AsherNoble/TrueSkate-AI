@@ -72,6 +72,17 @@ def test_ambiguous_or_zero_time_does_not_count():
         ev.ScopedTrace(io.BytesIO(), CODES).write(b'bad')
 
 
+def test_header_word_size_tolerates_stale_bytes_but_not_32_bit():
+    stale = bytearray(header())
+    stale[20:24] = b'st00'
+    event = record(100000000, ON_GLASS, 1, 0, 1, 1)
+    assert ev.decode(bytes(stale)+event, CODES, BEFORE, AFTER)['on_glass']
+    narrow = bytearray(header())
+    struct.pack_into('<I', narrow, 20, 0)
+    with pytest.raises(ValueError, match='word size'):
+        ev.decode(bytes(narrow)+event, CODES, BEFORE, AFTER)
+
+
 def test_ownership_and_native_triggers(tmp_path):
     run = tmp_path/'native'; run.mkdir()
     (run/'capture-control').mkdir()
@@ -153,7 +164,7 @@ def test_input_to_driver_stages_require_ordered_events_and_independent_clock_off
 
 def test_stock_observer_reserves_one_second_for_stop():
     from xr2_timed_paths.frame_witness.dvt_transition import capture_duration
-    assert [capture_duration(n) for n in [4,33,52,59]] == [4,33,52,59]
-    for bad in [True,3,60,52.5]:
+    assert [capture_duration(n) for n in [4,33,52,59,119,179]] == [4,33,52,59,119,179]
+    for bad in [True,3,180,52.5]:
         with pytest.raises(ValueError, match='stop allowance'):
             capture_duration(bad)

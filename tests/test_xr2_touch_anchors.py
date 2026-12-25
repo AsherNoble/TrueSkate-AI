@@ -112,7 +112,7 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         prior=dict(recording_uuid=str(uuid.uuid4()),hitches=2,matched_frames=675,display_sha256='a'*64)
         monkeypatch.setattr(cadence,'qualify_diagnostic',lambda path,**kw:prior)
         @contextmanager
-        def observe(args,rsd,event):
+        def observe(args,rsd,event,*,seconds=59):
             assert not recording[0] and steps==['before']
             observed.append('trace')
             try: yield source_process
@@ -197,7 +197,8 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
             recording[0]=False
             steps.append('stop')
     monkeypatch.setattr(cap,'recorder_deadline',stop)
-    def player(*a,expected_boot,witness_worker=None,after_disarm=None,broadcast_receiver=None):
+    def player(*a,expected_boot,witness_worker=None,after_disarm=None,broadcast_receiver=None,session=None):
+        assert session=='test'
         assert broadcast_receiver is (source_process if broadcast or cadence_mode else None)
         assert recording[0] and expected_boot==391
         assert witness_worker==('worker' if witnesses else None)
@@ -278,7 +279,7 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
             assert result['frame_witness_source']==cadence.SOURCE
             assert cap.load(out/cadence.MANIFEST)==dict(schema=cadence.SCHEMA,run='bookends',
                 recording_uuid=recording_id,moving_diagnostic=prior,prelude='cadence-prelude',
-                alignment_profile=cadence.ABSOLUTE_BOOKENDS_PROFILE)
+                alignment_profile=cadence.MARKER_PROFILE)
 
 
 def test_helper_anchor_reuses_owner_session_and_standalone_can_start_one():

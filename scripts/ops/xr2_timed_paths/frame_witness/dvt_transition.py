@@ -25,8 +25,9 @@ def save_ready(path, value):
 
 
 def capture_duration(seconds):
-    if type(seconds) is not int or not 4 <= seconds <= 59:
-        raise ValueError('display observation must be 4–59 seconds with a one-second stop allowance')
+    # 59 s for one-minute recordings; up to 179 s for the long-recording profiles.
+    if type(seconds) is not int or not 4 <= seconds <= 179:
+        raise ValueError('display observation must be 4–179 seconds with a one-second stop allowance')
     return seconds
 
 
@@ -155,7 +156,7 @@ if __name__ == '__main__':
     parser.add_argument('run', type=Path)
     parser.add_argument('--device-id-file', type=Path, default=Path('/usr/local/libexec/trueskate/xr2.udid'))
     parser.add_argument('--rules', type=Path, default=base.RULES)
-    parser.add_argument('--capture-seconds', type=int, choices=range(4,60), default=33, metavar='4..59',
+    parser.add_argument('--capture-seconds', type=int, choices=range(4,180), default=33, metavar='4..179',
                         help='maximum active profile, excluding one second reserved for stop')
     parser.add_argument('--game-first', action='store_true', help='start during game foreground; verify any unmapped helper from its own signed log')
     parser.add_argument('--arm-before-recording', action='store_true',

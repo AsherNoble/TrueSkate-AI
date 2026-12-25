@@ -21,7 +21,8 @@ import uuid
 from bench_pico_disarmed_link import run as check_board
 from collect_pico_gestures import start_recording, verify_gameplay, verify_workshop
 from play_pico_kickflip import run as play
-from record_pico_kickflips import GAME, RUNNER, http
+from record_pico_kickflips import GAME, RUNNER, http, is_reply_timeout, wda_read
+from wda_foreground import PLAYBACK_POLL_S, NoReplyTimeout, PlaybackDeadline, PollTiming, V4PollTiming
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.workshop_bookends import Bookends
@@ -55,7 +56,7 @@ def file_hash(path):
 def capture_plan(path, *, cadence=False):
     plan=load(path)
     verify_plan(plan)
-    if plan.get('timing_profile')==sched.CONTINUOUS_PROFILE and not cadence:
+    if plan.get('timing_profile') in sched.CONTINUOUS_PROFILES and not cadence:
         raise ValueError('continuous stock plan requires independent display cadence and same-run touch anchors')
     if cadence and plan['duration_ms']==sched.DURATION_MS:
         from compact_timed_pico_plan import compact_plan
@@ -77,8 +78,9 @@ def verify_plan(plan):
     step = sched.timed.physical_step(plan, require_version=True)
     sched.timed.verify_retimed_source(plan)
     profile = plan.get('timing_profile')
-    duration_ms = sched.COMPACT_DURATION_MS if profile in sched.COMPACT_PROFILES else sched.DURATION_MS
-    if (profile not in (None, *sched.COMPACT_PROFILES) or plan.get('schema') != sched.SCHEMA
+    duration_ms = sched.profile_duration_ms(profile)
+    long_profile = sched.LONG_CONTINUOUS_PROFILES.get(profile)
+    if (profile not in (None, *sched.COMPACT_PROFILES, *sched.LONG_CONTINUOUS_PROFILES) or plan.get('schema') != sched.SCHEMA
             or plan.get('board_phase_us') != sched.BOARD_PHASE_US
             or plan.get('duration_ms') != duration_ms or plan['split'] not in ('train','validation','test')):
         raise ValueError('unsupported timed native capture manifest')
@@ -87,16 +89,18 @@ def verify_plan(plan):
         raise ValueError('missing or duplicate gesture identities')
     mix = plan.get('requested_mix')
     allowed = ({'procedural':.8,'human-derived':.2}, {'procedural':.5,'human-derived':.5})
-    if mix not in allowed or (profile in sched.COMPACT_PROFILES and mix != allowed[1]):
+    pure = profile == 'continuous-155s-stock-v1' and mix == {'procedural':1.,'human-derived':0.}
+    if not pure and (mix not in allowed or ((profile in sched.COMPACT_PROFILES or long_profile) and mix != allowed[1])):
         raise ValueError('unsupported requested sequence mix')
-    expected_counts = {origin:round(weight*10) for origin,weight in mix.items()}
+    sequence_count = long_profile[3] if long_profile else 10
+    expected_counts = {origin:round(weight*sequence_count) for origin,weight in mix.items() if weight}
     if (min(g['onset_ms'] for g in paths) < 0 or max(map(sched.end_ms, paths)) > plan['duration_ms']
             or Counter(s['origin'] for s in plan['sequences']) != expected_counts):
         raise ValueError('plan duration or sequence mix invalid')
     clock = sorted((g for g in paths if g['purpose'] != 'training'), key=lambda g:g['onset_ms'])
     if clock != sched.calibration(duration_ms,profile):
         raise ValueError('wrong sweep identities or holdouts')
-    if profile==sched.CONTINUOUS_PROFILE and any(plan.get('preflight',{}).get(k)!=0 for k in ('calibration_fit_gestures','calibration_check_gestures')):
+    if profile in sched.CONTINUOUS_PROFILES and any(plan.get('preflight',{}).get(k)!=0 for k in ('calibration_fit_gestures','calibration_check_gestures')):
         raise ValueError('continuous stock profile must explicitly declare no in-game calibration sweeps')
     training = {g['gesture_id']:g for g in paths if g['purpose'] == 'training'}
     intervals = tuple(tuple(span) for span in plan.get('scheduled_training_intervals_ms',[]))
@@ -162,9 +166,24 @@ def native_timeline(movie, ffprobe, *, include_codec=False):
                 **({'codec_name':stream.get('codec_name')} if include_codec else {})), pts
 
 
+def recording_limit(plan_seconds):
+    """The native recorder length of the profile a plan of this length belongs to.
+
+    One minute unless the plan is exactly a long continuous profile's length:
+    a one-minute plan is never stretched to a longer recording."""
+    for duration_ms,_,seconds,_ in sched.LONG_CONTINUOUS_PROFILES.values():
+        if round(plan_seconds*1000)==duration_ms:
+            return seconds
+    return sched.recording_seconds(None)
+
+
 def validate_duration(pts, min_seconds):
     duration = pts[-1]-pts[0]
-    if not min_seconds <= duration <= 60 or len(pts) < .95*60*duration:
+    # Upper bound: the plan's own recording profile. With no plan length (0), as
+    # when a stopped movie is only exported, the longest profile bounds it.
+    longest=(recording_limit(min_seconds) if min_seconds>0 else
+             max(sched.recording_seconds(p) for p in (None,*sched.LONG_CONTINUOUS_PROFILES)))
+    if not min_seconds <= duration <= longest or len(pts) < .95*60*duration:
         raise ValueError(f'native clip duration or frame count failed: {duration:.3f}s/{len(pts)}')
     return dict(frames=len(pts), duration_s=duration, max_frame_gap_s=max(b-a for a,b in zip(pts,pts[1:])))
 
@@ -216,14 +235,24 @@ def idle_navigation_options(args):
                                                and args.park in PARKS) else {}
 
 
+def menu_check_options(args):
+    """Advisory screenshot menu checks: opt-in, recursive named parks only (DEPLOYMENT.md)."""
+    return {'menu_check':False} if (getattr(args,'advisory_menu_check',False) and args.park in PARKS) else {}
+
+
 def validate_scene(image, park_reference, park, deck_reference, deck, *, skateboard=None, skateboard_reference=None,
-                   allow_idle_navigation=False):
+                   allow_idle_navigation=False, menu_check=True):
     # Workshop has distinct closed-door landmarks; other settled park views
     # use four independently matched regions above the equipped skateboard.
     if allow_idle_navigation and park not in PARKS:
         raise ValueError('idle navigation allowance is limited to named recursive parks')
     idle={'allow_idle_navigation':True} if allow_idle_navigation else {}
-    park_proof = dict(verify_workshop(image, park_reference, closed_door=park in ('Workshop', 'The Workshop'), **idle), park=park)
+    park_proof = dict(verify_workshop(image, park_reference, closed_door=park in ('Workshop', 'The Workshop'), menu_check=menu_check, **idle), park=park)
+    if not menu_check:
+        if park not in PARKS:
+            raise ValueError('advisory menu check is limited to named recursive parks')
+        from collect_pico_gestures import menu_flags
+        park_proof['menu_check']=dict(mode='advisory',flags=menu_flags(image,**idle))
     if skateboard is not None:
         validate_slot(skateboard)
         if not skateboard_reference or deck is not None or deck_reference is not None:
@@ -244,7 +273,11 @@ def validate_scene(image, park_reference, park, deck_reference, deck, *, skatebo
             score = float(np.abs(a-b).mean())
             orientation={}
         if score > 12:
-            raise ValueError('visible deck differs from the supplied deck reference')
+            if skateboard is None:
+                raise ValueError('visible deck differs from the supplied deck reference')
+            # Record only (operator, 2026-12-16): the selector's menu check proves the
+            # board; a turned or worn respawn must not stop collection.
+            deck_proof['deck_check']='recorded-mismatch'
         deck_proof.update(reference_sha256=file_hash(reference), grip_mean_abs_colour_error=score,
                           evidence='operator-identified reference and visible grip comparison',**orientation)
     else:
@@ -469,12 +502,29 @@ def prepare_scene_selection(args, selector, qualification_sha256):
     reuse=reusable_selection(args,selector,qualification_sha256)
     park_receipt=board_receipt=None
     fresh=False
+    reuse_needs_reload=False
     if reuse:
         previous,scene,proof=reuse
         same_reference=scene['park']['reference_sha256']==file_hash(args.park_reference)
         if scene['park']['park']==args.park and same_reference:
-            if checked_park('reuse-park-start') is not None:
+            # After a short reset the deck or marker check can fail on
+            # these routes. For a moved view only, use the existing guarded
+            # detour before any reset. Settled views still reuse directly.
+            direct_reload=(bool(idle) and scene['skateboard']['id']==args.skateboard
+                           and (args.park,args.skateboard) in (('SLS 2015: New Jersey',2),
+                                                               ('Skatepark: Double Infinity',0),
+                                                               ('Skatepark: Double Infinity',1)))
+            if checked_park('reuse-park-start',reset_limit=0 if direct_reload else 1) is not None:
                 park_receipt=reuse_receipt(selector,previous,proof,'park')
+            else:
+                reuse_needs_reload=True
+    if park_receipt is None and reuse_needs_reload and idle:
+        # Re-selecting the current park can keep its game position. Allow
+        # one alternate-park reload and require the same scenery reference.
+        fresh=True
+        park_receipt=reselect_via_alternate()
+        if checked_park('detoured-park-start',reset_limit=5) is None:
+            raise ValueError('settled park reference failed after one alternate park detour')
     if park_receipt is None:
         fresh=True
         park_receipt=selector.select('park',args.park)
@@ -538,13 +588,49 @@ def cadence_dispatch_guard(args,phone,recording,deadline,expired,*,minimum=0.,as
         return remaining
     if assert_selection is not None:
         assert_selection()
-    active=http(phone+'/wda/video',timeout=min(2.,budget()))['value']
+    # Status reads tolerate one late WDA reply inside the same budget; the checks are unchanged.
+    active=wda_read(phone+'/wda/video',budget,request=http)['value']
     if (not active or uuid.UUID(active['uuid'])!=uuid.UUID(recording['uuid'])
             or recording.get('recovered_start')):
         raise RuntimeError('cadence reset lost its owned active recorder')
-    if http(phone+'/wda/activeAppInfo',timeout=min(2.,budget()))['value']['bundleId']!=GAME:
+    if wda_read(phone+'/wda/activeAppInfo',budget,request=http)['value']['bundleId']!=GAME:
         raise RuntimeError('cadence reset lost True Skate foreground')
     return budget()
+
+
+def _rolling_scene_shot(args,phone,recording,deadline,expired,assert_selection):
+    """One read-only sample during the unlabelled coast. Never substitutes for the reset check."""
+    started=time.monotonic()
+    limit=min(started+3.,deadline-2.)  # Preserve the ordinary pre-reset shot's minimum.
+    def guard():
+        return cadence_dispatch_guard(args,phone,recording,limit,expired,assert_selection=assert_selection)
+    folder=args.out/'cadence-prelude'
+    shot=folder/'rolling-shot.png'
+    proof=folder/'rolling-shot.json'
+    if not folder.is_dir() or folder.is_symlink() or proof.exists() or proof.is_symlink():
+        raise RuntimeError('rolling shot requires the original prelude and fresh evidence')
+    guard()
+    # Claim this recording's one request before sending it. A lost reply leaves
+    # the claim in place and cannot trigger a second attempt.
+    with shot.open('xb') as image:
+        sent=time.monotonic()
+        timeout=min(2.,limit-sent)
+        if timeout<=0 or expired.is_set() or args.pause_file.exists():
+            raise RuntimeError('rolling shot lost time budget or operator pause')
+        encoded=http(phone+'/screenshot',timeout=timeout)['value']
+        received=time.monotonic()
+        if received-sent>timeout:
+            raise TimeoutError('rolling screenshot exceeded its reply budget')
+        image.write(base64.b64decode(encoded,validate=True))
+    digest=verify_gameplay(shot,**idle_navigation_options(args))
+    guard()
+    checked=time.monotonic()
+    with proof.open('x') as stream:
+        json.dump(dict(recording_uuid=recording['uuid'],screenshot=shot.name,screenshot_sha256=digest,
+                       guard_start_host_s=started,request_start_host_s=sent,reply_end_host_s=received,
+                       guard_end_host_s=checked),stream,allow_nan=False)
+    if time.monotonic()>=limit:
+        raise RuntimeError('rolling shot exceeded its prelude budget')
 
 
 def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,event,*,assert_selection=None):
@@ -557,6 +643,8 @@ def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,ev
     def guard(minimum=0.):
         return cadence_dispatch_guard(args,phone,recording,deadline,expired,
                                       minimum=minimum,assert_selection=assert_selection)
+    if os.getenv('TRUESKATE_V4_GAME_RETURN')=='1' and os.getenv('TRUESKATE_V4_ROLLING_SHOT')=='1':
+        _rolling_scene_shot(args,phone,recording,deadline,expired,assert_selection)
     remaining=guard(2.)
     shot=args.out/'cadence-reset-before.png'
     shot.write_bytes(base64.b64decode(http(phone+'/screenshot',timeout=min(2.,remaining))['value'],validate=True))
@@ -589,7 +677,25 @@ def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,ev
     remaining=deadline-time.monotonic()
     if expired.is_set() or args.pause_file.exists() or remaining<=1.:
         raise RuntimeError('cadence reset lost native time budget or operator pause')
-    http(base+'/wda/touchAndHold',dict(x=207,y=50,duration=.05),timeout=min(2.,remaining))
+    try:
+        http(base+'/wda/touchAndHold',dict(x=207,y=50,duration=.05),timeout=min(4.,remaining-.5))
+    except Exception as exc:
+        if not is_reply_timeout(exc):
+            raise
+        # The reply was lost; the tap may or may not have run. Never tap again.
+        # Record what the screen shows; the independent scene matcher
+        # (verify_dispatched_scene) still decides before any motion.
+        after=args.out/'cadence-reset-after.png'
+        lost=dict(recording_uuid=recording['uuid'])
+        try:
+            after.write_bytes(base64.b64decode(wda_read(phone+'/screenshot',lambda:guard(.5),cap=2.,request=http)['value'],validate=True))
+            lost['screenshot_sha256']=file_hash(after)
+        except Exception as shot_exc:
+            if not is_reply_timeout(shot_exc):
+                raise
+        guard()
+        event('cadence-reset-reply-lost',**lost)
+        return
     guard()
     event('cadence-reset-acknowledged',recording_uuid=recording['uuid'])
 
@@ -607,14 +713,17 @@ def verify_dispatched_scene(args, phone, deadline, event):
         image.write_bytes(base64.b64decode(encoded,validate=True))
         timing = dict(attempt=attempt,request_start_host_s=started,reply_end_host_s=received)
         try:
-            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args),**idle_navigation_options(args))
+            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args),**idle_navigation_options(args),**menu_check_options(args))
         except ValueError as exc:
             rejected = args.out/f'before-dispatch-rejected-{attempt}.png'
             image.rename(rejected)
             event('dispatch-scene',**timing,screenshot=rejected.name,verified=False,error=str(exc))
             time.sleep(max(0.,min(.10,deadline-time.monotonic())))
         else:
-            event('dispatch-scene',**timing,screenshot=image.name,verified=True)
+            board=proof.get('skateboard',{})
+            event('dispatch-scene',**timing,screenshot=image.name,verified=True,
+                  **({'deck_check':board['deck_check'],
+                      'grip_mean_abs_colour_error':board['grip_mean_abs_colour_error']} if board.get('deck_check') else {}))
             return proof
     raise ValueError('settled stock scene did not match before the motion dispatch deadline')
 
@@ -632,6 +741,12 @@ def cleanup_step(stage, event):
         event('cleanup-failed',stage=stage,error=str(exc))
 
 
+def recorder_timing(out, **fields):
+    """Append-only recorder stop/pull timings (diagnostic; never read by admission)."""
+    with (out/'recorder-timing.jsonl').open('a') as f:
+        f.write(json.dumps(dict(host_s=time.monotonic(),**fields))+'\n')
+
+
 def stop_owned_recording(out, phone):
     record = load(out/'recording.json')
     uid = str(uuid.UUID(record['uuid'])).upper()
@@ -640,7 +755,10 @@ def stop_owned_recording(out, phone):
         if str(uuid.UUID(active['uuid'])).upper() != uid:
             raise ValueError('a different recording is active; check saved UUID before recovery')
         try:
+            asked = time.monotonic()
             stopped = http(phone+'/wda/video/stop',{},timeout=75)['value']
+            recorder_timing(out,step='stop',reply_s=time.monotonic()-asked,
+                            reply_bytes=len(json.dumps(stopped)))
         except Exception:
             if http(phone+'/wda/video')['value'] is not None:
                 raise
@@ -729,7 +847,9 @@ def export_stopped_recording(out,service,ffprobe,minimum_seconds,event,attachmen
     else:
         temp = out/'native.mp4.partial'
         folder = attachment_directory or 'Attachments'
+        asked = time.monotonic()
         exported = service('pull_phone_file.py','--path',folder+'/'+record['uuid'],'--output',str(temp))
+        recorder_timing(out,step='pull',seconds=time.monotonic()-asked,bytes=exported.get('bytes'))
         if not temp.is_file() or not temp.stat().st_size == exported['bytes'] > 0:
             raise ValueError('partial phone export retained; attachment preserved')
         temp.replace(movie)
@@ -784,7 +904,7 @@ def raw_acquisition_members(folder):
            'clock-postflight.json','clock-postflight.bin','phone-clock.jsonl','phone.jsonl',
            'marker-bookends.json','marker-intent.json','touch-anchors.json','events.jsonl',
            'display-cadence-witness.json','anchors-before-plan.json','anchors-after-plan.json'}
-    for optional in ('source-plan.json','cadence-reset-intent.json','cadence-reset-before.png',
+    for optional in ('source-plan.json','cadence-reset-intent.json','cadence-reset-before.png','cadence-reset-after.png',
                      'clock-menu-preflight.json','clock-menu-preflight.bin'):
         if (folder/optional).is_file():names.add(optional)
     for part in ('anchors-before','anchors-after','switch-instruments','cadence-prelude','scene-selection','capture-control'):
@@ -956,31 +1076,103 @@ def board_probe(args, stage):
             raise RuntimeError(f'{stage} disarmed board clock check failed')
 
 
-def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=None, after_disarm=None, broadcast_receiver=None):
+def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, reader=None, timing: PollTiming | None = None):
+    """One foreground poll. Keep failure categories, never raw app names or endpoint details."""
+    try:
+        if broadcast_receiver is not None and broadcast_receiver.poll() is not None:
+            return 'frame-witness-stopped'
+        if witness_worker and witness_worker[0].exitcode not in (None, 0):
+            return 'screenshot-worker-failed'
+        if pause.exists():
+            return 'operator-pause'
+        url = phone+'/wda/activeAppInfo'
+        if reader is not None:
+            reply = reader.read(url, timeout=PLAYBACK_POLL_S)
+            return None if reply['value']['bundleId'] == GAME else 'other-foreground'
+        # urllib's timeout applies to each socket operation. A reply can arrive
+        # late even if no individual read times out. Never retry during motion.
+        start = time.monotonic()
+        if timing is not None:
+            timing.begin(start)
+        request = getattr(timing, 'request', http)
+        reply = request(url, timeout=PLAYBACK_POLL_S)
+        end = time.monotonic()
+        if timing is not None:
+            timing.received(end)
+        # Only a valid game reply can become a recoverable late response.
+        if reply['value']['bundleId'] != GAME:
+            return 'other-foreground'
+        if end - start > PLAYBACK_POLL_S:
+            return 'guard-read-timeout'
+        if timing is not None:
+            timing.complete(end - start)
+    except Exception as exc:
+        if isinstance(timing, V4PollTiming):
+            # urllib wraps connection failures. A timeout after any response byte
+            # cannot prove which app was foreground and must not permit recovery.
+            silent = isinstance(getattr(exc, 'reason', exc), NoReplyTimeout)
+            return 'guard-read-timeout' if silent else 'guard-read-failed'
+        return 'guard-read-timeout' if is_reply_timeout(exc) else 'guard-read-failed'
+    return None
+
+
+def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=None, after_disarm=None, broadcast_receiver=None, session=None):
     done = threading.Event()
+    failures = []
+    reader = None
+    # Only the named capture may use a persistent connection for its read-only polls.
+    pilot = os.environ.get('TRUESKATE_WDA_FOREGROUND_TAKE')
+    if pilot and pilot == args.out.name:
+        from wda_foreground import ForegroundReader
+        timed_take = os.environ.get('TRUESKATE_WDA_FOREGROUND_TIMING_TAKE')
+        if (timed_take == pilot and len(pilot) <= 80
+                and all(c.isascii() and (c.isalnum() or c in '-_') for c in pilot)):
+            reader = ForegroundReader(phone, retain_times=True)
+        else:
+            reader = ForegroundReader(phone)
+    timing = deadline = None
+    if reader is None and os.getenv('TRUESKATE_V4_GAME_RETURN') == '1':
+        deadline = PlaybackDeadline(done, unsafe, time.monotonic)
+        if os.getenv('TRUESKATE_V4_IDENTITY_CHECK') == '1':
+            # V4 bookings set this; the promoted XR2 runner serves the route.
+            from v4_identity_reader import IdentityTiming
+            timing = IdentityTiming(deadline, session)
+        else:
+            timing = V4PollTiming(deadline)
+    stop = deadline.stop if deadline else done.set
     def confirmed_disarm():
-        done.set()
+        stop()
         after_disarm()
     def guard():
-        while not done.wait(.5):
-            try:
-                if broadcast_receiver is not None and broadcast_receiver.poll() is not None:
-                    raise RuntimeError('live frame witness stopped during motion')
-                if witness_worker and witness_worker[0].exitcode not in (None, 0):
-                    raise RuntimeError('game screenshot process failed')
-                if not args.pause_file.exists() and http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] == GAME:
+        try:
+            while not done.wait(.5):
+                reason = motion_guard_failure(args.pause_file, phone, witness_worker, broadcast_receiver,
+                                              reader=reader, timing=timing)
+                if deadline:
+                    if deadline.finish(reason):
+                        return
                     continue
-            except Exception:
-                pass
-            # A request issued while armed can return during the closing helper switch.
-            if not done.is_set():
-                unsafe.set()
-            return
+                if reason is None:
+                    continue
+                # A request issued while armed can return during the closing helper switch.
+                if not done.is_set():
+                    unsafe.set()
+                    failures.append(reason)
+                return
+        finally:
+            if reader is not None:
+                reader.close()
     guard_thread = threading.Thread(target=guard,daemon=True)
     with board_port(args) as port:
         time.sleep(.25)
         port.reset_input_buffer()
-        guard_thread.start()
+        if deadline:
+            deadline.start()
+        try:
+            guard_thread.start()
+        except BaseException:
+            stop()
+            raise
         was_enabled = gc.isenabled()
         gc.collect()
         gc.disable()
@@ -994,8 +1186,29 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
         finally:
             if was_enabled:
                 gc.enable()
-            done.set()
+            stop()
             guard_thread.join(3)
+            reader_joined = not guard_thread.is_alive()
+            if deadline:
+                reason = deadline.result(reader_joined)
+                if reason:
+                    failures.append(reason)
+            # Only report after playback exits. A logging error must never mask cancellation.
+            if failures:
+                try:
+                    event_logger(args.out/'events.jsonl')('motion-guard-stopped',reason=failures[0])
+                except OSError:
+                    pass
+            measured = reader if reader is not None else timing
+            if measured is not None and reader_joined:
+                try:
+                    event_logger(args.out/'events.jsonl')('foreground-read-counts',**measured.stats())
+                except OSError:
+                    pass
+                except Exception:
+                    # Optional V4 instrumentation cannot replace a playback failure.
+                    if timing is None:
+                        raise
     save(args.out/'player.json',result)
     if result['status'] != 'passed' or unsafe.is_set() or not result['timed_receipt_check']['matched']:
         raise RuntimeError('player, receipts or foreground guard failed')
@@ -1049,6 +1262,7 @@ def _run_capture(args, rsd, event, resources):
             raise ValueError('stock display cadence needs its verified park prelude reference')
         qualification=cadence.qualify_diagnostic(prior_cadence,park=args.park,reference=args.park_reference,
                                                    cache_dir=getattr(args,'display_cadence_cache',None))
+        display_profile=cadence.stock_profile(qualification)
         if plan.get('timing_parent_sha256')==file_hash(args.plan):
             shutil.copyfile(args.plan,out/'source-plan.json')
     if args.pause_file.exists():
@@ -1136,7 +1350,8 @@ def _run_capture(args, rsd, event, resources):
         if marks.foreground()!=GAME:
             marks.activate(GAME)
         display_stack=resources.enter_context(ExitStack())
-        display_process=display_stack.enter_context(stock_capture.observer(args,rsd,event))
+        display_process=display_stack.enter_context(stock_capture.observer(
+            args,rsd,event,seconds=sched.recording_seconds(plan.get('timing_profile'))-1))
         marks.preterminate()
         event('cadence-helper-preterminated')
     recording = None
@@ -1168,7 +1383,10 @@ def _run_capture(args, rsd, event, resources):
                  **({'requested_native_codec':codec} if codec else {})))
             recording = start_recording(phone,60,event,'timed-native',**({'native_codec':codec} if codec else {}))
             save(out/'recording.json',recording)
-        stop_deadline = min(start+58.5, source_limit) if replaykit else start+58.5
+        # The native recorder is stopped 1.5 s before the plan's recording length
+        # (58.5 s for the one-minute default; long continuous profiles: 118.5/178.5 s).
+        native_stop_s = sched.recording_seconds(plan.get('timing_profile'))-1.5
+        stop_deadline = min(start+native_stop_s, source_limit) if replaykit else start+native_stop_s
         # At the first stock run the scene passed 3 s after recorder start and the
         # cutoff interrupted the closing marker. Reserve startup and closing time before arming.
         reserved_seconds = 4.0 if marks else 2.5
@@ -1257,9 +1475,9 @@ def _run_capture(args, rsd, event, resources):
                             save(out/'screenshot-call-widths.json',shots.timing(5000))
                     run_player(args,plan,phone,expired,expected_boot=boot,
                                witness_worker=worker,after_disarm=close_after_disarm,
-                               broadcast_receiver=broadcast_receiver or display_process)
+                               broadcast_receiver=broadcast_receiver or display_process,session=session)
             else:
-                run_player(args,plan,phone,expired,expected_boot=boot)
+                run_player(args,plan,phone,expired,expected_boot=boot,session=session)
                 if marks:
                     marks.closing()
                     event('closing-marker-finished',remaining_s=stop_deadline-time.monotonic())
@@ -1282,7 +1500,9 @@ def _run_capture(args, rsd, event, resources):
                         elif marks.foreground() == marks.helper:
                             marks.activate(GAME)
                 if recording and boot is not None and sys.exc_info()[1] is None:
-                    if http(phone+'/wda/video',timeout=3)['value'] is not None:
+                    # Status read: one late WDA reply is tolerated inside 10 s; the check is unchanged.
+                    post_stop=time.monotonic()+10
+                    if wda_read(phone+'/wda/video',lambda:max(.1,post_stop-time.monotonic()),request=http)['value'] is not None:
                         raise RuntimeError('stock recorder still active before closing touch anchors')
                     touch_anchors.capture(args,rsd,'after',expected_boot=boot,session_id=session, report_step_us=sched.timed.physical_step(plan))
                     clocks = [folder/f'clock-{stage}.json' for folder in (out/'anchors-before',out,out/'anchors-after')
@@ -1303,14 +1523,21 @@ def _run_capture(args, rsd, event, resources):
         if not deferred:validate_duration(load(out/'native_pts.json'),plan['duration_ms']/1000)
         shot = out/'after.png'
         shot.write_bytes(base64.b64decode(http(phone+'/screenshot')['value'],validate=True))
-        verify_gameplay(shot,**idle_navigation_options(args))
         metadata = {}
+        if menu_check_options(args):
+            # Record, never discard: a complete take is not thrown away for an
+            # in-game bar or badge. A RESET menu still refuses the take.
+            from collect_pico_gestures import menu_flags
+            verify_gameplay(shot,**idle_navigation_options(args),menu_check=False)
+            metadata['after_menu_check']=dict(mode='advisory',flags=menu_flags(shot,**idle_navigation_options(args)))
+        else:
+            verify_gameplay(shot,**idle_navigation_options(args))
         if recording.get('requested_native_codec'):
             metadata['native_codec']=recording['requested_native_codec']
         if prior_cadence:
             save(out/cadence.MANIFEST,dict(schema='xr2-stock-display-cadence-v1',run=marks.run,
                  recording_uuid=recording['uuid'],moving_diagnostic=qualification,prelude='cadence-prelude',
-                 alignment_profile=cadence.ABSOLUTE_BOOKENDS_PROFILE))
+                 alignment_profile=display_profile))
             metadata['frame_witness_source']=cadence.SOURCE
         if replaykit:
             # The operator can safely open Control Center only after the touch-anchor runs.
@@ -1353,6 +1580,8 @@ def main():
     parser.add_argument('--attachment-directory',choices=('Attachments','tmp/Attachments'))
     parser.add_argument('--runner',default=RUNNER)
     parser.add_argument('--touch-anchors',action='store_true',help='capture signed-helper tap edges before/after the stock movie')
+    parser.add_argument('--advisory-menu-check',action='store_true',
+                        help='recursive parks only: record (not refuse) screenshot menu/editor detectors at the pre-motion scene and after-take checks; RESET menu still refuses')
     parser.add_argument('--frame-witnesses',action='store_true',
                         help='capture signed on-device screenshots before, during and after the Pico motion')
     parser.add_argument('--replaykit-config',type=Path,help='use the authenticated ReplayKit receiver instead of screenshots')

@@ -137,3 +137,107 @@ def test_tunnel_only_connection_verifies_target_and_never_queries_wda(tmp_path,m
     args=SimpleNamespace(rsd=['registered','1234'],tunnel_python='python',device_id_file='registered-identity')
     with run_comparison.connection(args,tmp_path,require_wda=False) as info:assert info==('registered','1234')
     assert len(calls)==1 and calls[0][-3:]==['registered','1234','registered-identity']
+
+
+def _launch_fixture(tmp_path,monkeypatch,outcomes):
+    """outcomes: per runner, 'exit' (ends before ready) or 'ready'."""
+    monkeypatch.setattr(run_comparison.subprocess,'run',lambda args,**kw:SimpleNamespace(stdout='[]',returncode=0))
+    monkeypatch.setattr(run_comparison.time,'sleep',lambda _:None)
+    ready=[False];runners=[]
+    class Runner:
+        def __init__(self,cmd,**kw):
+            self.outcome=outcomes[len(runners)];runners.append(self);self.done=False
+            if self.outcome=='ready':ready[0]=True
+        def poll(self):return None if self.outcome=='ready' and not self.done else 1
+        def terminate(self):self.done=True
+        def wait(self,timeout=None):return 0
+    monkeypatch.setattr(run_comparison.subprocess,'Popen',Runner)
+    monkeypatch.setattr(run_comparison,'http',lambda *_a,**_kw:{'value':{'ready':ready[0]}})
+    args=SimpleNamespace(rsd=['registered','1234'],tunnel_python='python',device_id_file='id',phone_ip='phone',runner='runner')
+    return args,runners
+
+
+def test_wda_launch_relaunches_a_runner_that_ended_before_ready(tmp_path,monkeypatch):
+    args,runners=_launch_fixture(tmp_path,monkeypatch,['exit','ready'])
+    with run_comparison.connection(args,tmp_path) as info:assert info==('registered','1234')
+    assert len(runners)==2 and 'attempt 2 of 3' in (tmp_path/'wda.log').read_text()
+    assert sorted(p.name for p in tmp_path.iterdir())==['wda.log']
+
+
+def test_fresh_wda_launch_first_ends_only_the_automation_overlay(tmp_path,monkeypatch):
+    args,runners=_launch_fixture(tmp_path,monkeypatch,['ready'])
+    calls=[]
+    listing='noise\n'+json.dumps([{'pid':7,'name':'AutomationModeUI'},{'pid':8,'name':'SpringBoard'}])
+    def run(cmd,**kw):
+        calls.append(cmd)
+        return SimpleNamespace(stdout=listing if 'proclist' in cmd else '',returncode=0)
+    monkeypatch.setattr(run_comparison.subprocess,'run',run)
+    with run_comparison.connection(args,tmp_path):pass
+    kills=[c for c in calls if 'kill' in c]
+    assert [c[c.index('kill')+1] for c in kills]==['7'] and kills[0][-3:]==['--rsd','registered','1234']
+    assert 'ended AutomationModeUI pid 7' in (tmp_path/'wda.log').read_text() and len(runners)==1
+
+
+def test_overlay_reset_failure_does_not_block_the_launch(tmp_path,monkeypatch):
+    args,runners=_launch_fixture(tmp_path,monkeypatch,['ready'])
+    def run(cmd,**kw):
+        if 'proclist' in cmd:raise run_comparison.subprocess.TimeoutExpired(cmd,30)
+        return SimpleNamespace(stdout='',returncode=0)
+    monkeypatch.setattr(run_comparison.subprocess,'run',run)
+    with run_comparison.connection(args,tmp_path) as info:assert info==('registered','1234')
+    assert 'overlay reset skipped: TimeoutExpired' in (tmp_path/'wda.log').read_text()
+
+
+def test_wda_launch_fails_after_bounded_attempts(tmp_path,monkeypatch):
+    args,runners=_launch_fixture(tmp_path,monkeypatch,['exit']*3)
+    with pytest.raises(RuntimeError,match='bounded XR2 WDA launch failed'):
+        with run_comparison.connection(args,tmp_path):pytest.fail('no WDA')
+    assert len(runners)==run_comparison.WDA_LAUNCH_ATTEMPTS==3
+
+
+def _tunnel_fixture(tmp_path,monkeypatch,outcomes):
+    """outcomes: per tunnel, 'timeout', 'closed', 'ready' or 'elsewhere'."""
+    import io
+    monkeypatch.setattr(run_comparison.subprocess,'run',lambda args,**kw:SimpleNamespace(stdout='[]',returncode=0))
+    sleeps=[];monkeypatch.setattr(run_comparison.time,'sleep',sleeps.append)
+    tunnels=[]
+    class Tunnel:
+        def __init__(self,cmd,**kw):
+            o=outcomes[len(tunnels)];tunnels.append(self);self.ended=False
+            lines={'timeout':['starting\n',json.dumps({'event':'pmd3-tunnel-error','error':'TimeoutError: '})+'\n'],
+                   'closed':['starting\n'],
+                   'ready':[json.dumps({'event':'pmd3-tunnel-ready','host':'phone','address':'rsd','rsd_port':1})+'\n'],
+                   'elsewhere':[json.dumps({'event':'pmd3-tunnel-ready','host':'other','address':'rsd','rsd_port':1})+'\n']}[o]
+            self.stdout=io.StringIO(''.join(lines));self.stdin=io.StringIO()
+        def poll(self):return 0 if self.ended else None
+        def terminate(self):self.ended=True
+        def wait(self,timeout=None):return 0
+    monkeypatch.setattr(run_comparison.subprocess,'Popen',Tunnel)
+    args=SimpleNamespace(rsd=None,phone_ip='phone',tunnel_python='python',device_id_file='id')
+    return args,tunnels,sleeps
+
+
+@pytest.mark.parametrize('first',['timeout','closed'])
+def test_tunnel_open_retries_a_failure_before_ready(tmp_path,monkeypatch,first):
+    args,tunnels,sleeps=_tunnel_fixture(tmp_path,monkeypatch,[first,first,'ready'])
+    with run_comparison.connection(args,tmp_path,require_wda=False) as info:
+        assert info==('rsd','1')
+        assert [t.ended for t in tunnels]==[True,True,False] and tunnels[0].stdin.closed
+    assert tunnels[2].ended and sleeps==[run_comparison.TUNNEL_RETRY_BACKOFF_S]*2
+    log=(tmp_path/'tunnel.log').read_text()
+    assert 'attempt 1 of 3 failed' in log and 'attempt 2 of 3 failed' in log and 'attempt 3' not in log
+
+
+def test_tunnel_open_gives_up_after_bounded_attempts_with_the_same_error(tmp_path,monkeypatch):
+    args,tunnels,_=_tunnel_fixture(tmp_path,monkeypatch,['timeout']*3)
+    with pytest.raises(RuntimeError,match='^TimeoutError: $'):
+        with run_comparison.connection(args,tmp_path,require_wda=False):pytest.fail('no tunnel')
+    assert len(tunnels)==run_comparison.TUNNEL_OPEN_ATTEMPTS==3 and all(t.ended for t in tunnels)
+    assert sorted(p.name for p in tmp_path.iterdir())==['tunnel.log']
+
+
+def test_tunnel_to_a_different_address_is_never_retried(tmp_path,monkeypatch):
+    args,tunnels,sleeps=_tunnel_fixture(tmp_path,monkeypatch,['elsewhere','ready'])
+    with pytest.raises(RuntimeError,match='different address'):
+        with run_comparison.connection(args,tmp_path,require_wda=False):pytest.fail('wrong phone')
+    assert len(tunnels)==1 and tunnels[0].ended and not sleeps

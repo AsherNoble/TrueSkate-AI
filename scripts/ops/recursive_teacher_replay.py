@@ -8,6 +8,7 @@ import argparse
 from collections import Counter, defaultdict
 from copy import deepcopy
 import json
+from itertools import zip_longest
 from pathlib import Path
 import random
 
@@ -170,12 +171,31 @@ def candidate_intervals(labels, max_us=2_500_000, max_contacts=8):
                     for j,a in enumerate(contents) for b in contents[j+1:])
             if bad:
                 break
+            # A board track lifting under 25 ms before touching down again is
+            # one continuous path in the game; drop such excerpts (GESTURES.md).
+            last,close={},False
+            for c in sorted(contents,key=lambda c:c['down_us']):
+                if c['track'] in (0,1):
+                    close|=c['track'] in last and c['down_us']-last[c['track']]<sched.MIN_SAME_FINGER_GAP_MS*1000
+                    last[c['track']]=c['up_us']
+            if close:
+                break
             result.append((lo,hi))
     return result
 
 
+def interleave_sources(eligible, seen, frequency):
+    """Use the physical preflight attempt budget across distinct source movies."""
+    groups = defaultdict(list)
+    for key in eligible:
+        if key not in seen:
+            groups[key[0]].append(key)
+    movies = sorted(groups, key=lambda movie: frequency[movie])
+    return (key for layer in zip_longest(*(groups[m] for m in movies)) for key in layer if key is not None)
+
+
 def adapt_template(template, sources, seen, *, template_sha256, variation='exact',
-                   replace_count=3, max_attempts=100, prior_bundle=None):
+                   replace_count=3, max_attempts=100, prior_bundle=None, require_5ms=False):
     verify_plan(template)
     if (template.get('reviewed_only') is not True or
             template.get('requested_mix') != {'procedural':.5,'human-derived':.5}
@@ -203,7 +223,8 @@ def adapt_template(template, sources, seen, *, template_sha256, variation='exact
     for slot in slots[:replace_count]:
         attempts = 0
         frequency = Counter(source_id for source_id,_,_ in seen)
-        order = sorted(eligible, key=lambda candidate: frequency[candidate[0]])
+        order = (interleave_sources(eligible, seen, frequency) if require_5ms else
+                 sorted(eligible, key=lambda candidate: frequency[candidate[0]]))
         for source_id,lo,hi in order:
             key=(source_id,lo,hi)
             if key in seen:
@@ -213,7 +234,10 @@ def adapt_template(template, sources, seen, *, template_sha256, variation='exact
             try:
                 chosen=(sched.choose(random.Random(f'teacher-replay-variation/{template["seed"]}/{slot}/{source_id}/{lo}'),
                                      MIXED_VARIATION) if variation=='mixed' else variation)
-                candidate=replace_sequence(plan,slot,labels,source,lo,hi,chosen)
+                candidate=replace_sequence(plan,slot,labels,source,lo,hi,chosen,smooth=require_5ms)
+                if require_5ms:
+                    group = [g for g in candidate['gestures'] if g['sequence_id'] == slot]
+                    sched.replay_shift_5ms(group, 0)
                 compact_plan(candidate)
             except ValueError as error:
                 rejected[str(error)] += 1
@@ -235,7 +259,10 @@ def adapt_template(template, sources, seen, *, template_sha256, variation='exact
     return plan, rejected
 
 
-def propose(recordings, export, templates, out, *, replace_count=3, max_attempts=100, variation='exact'):
+def propose(recordings, export, templates, out, *, replace_count=3, max_attempts=100, variation='exact',
+            teacher_version='v2', prior_proposals=None):
+    if teacher_version not in ('v2','v3'):
+        raise ValueError('unknown replay teacher version')
     manifest=read(recordings)
     if manifest.get('schema') != SOURCE_SCHEMA:
         raise ValueError('expected additional human recordings manifest')
@@ -257,6 +284,22 @@ def propose(recordings, export, templates, out, *, replace_count=3, max_attempts
     result={stage:{split:[] for split in (*SPLITS,'test')} for stage in index}
     used_seeds={seed for _,seed in manifest['admitted_plan_seeds']}
     seen, stats, rejects = set(), Counter(), Counter()
+    placed = {split: [0, 0] for split in SPLITS}
+    if prior_proposals is not None:
+        for splits in read(prior_proposals).values():
+            for split, entries in splits.items():
+                for entry in entries:
+                    prior = read(prior_proposals.parent / entry['plan'])
+                    if (entry['seed'] != prior['seed'] or prior['split'] != split
+                            or prior['recursive_replay']['prior_bundle'] != manifest['prior_bundle']):
+                        raise ValueError('prior proposal split, seed or training corpus differs')
+                    used_seeds.add(prior['seed'])
+                    for seq in prior['sequences']:
+                        if seq.get('label_origin') == 'model1-prediction':
+                            if seq['teacher']['checkpoint'] != raw['checkpoint']:
+                                raise ValueError('prior proposal belongs to another teacher')
+                            seen.add((seq['source_id'], *seq['source_interval_us']))
+        stats['previous_excerpts'] = len(seen)
     for stage, splits in index.items():
         stats['excluded_test_templates']+=len(splits.get('test',[]))
         for split in SPLITS:
@@ -270,23 +313,35 @@ def propose(recordings, export, templates, out, *, replace_count=3, max_attempts
                 stats[f'attempted/{split}']+=1
                 plan,rejected=adapt_template(template,sources,seen,template_sha256=file_hash(path),
                     replace_count=replace_count,max_attempts=max_attempts,prior_bundle=manifest['prior_bundle'],
-                    variation=variation)
+                    variation=variation,require_5ms=teacher_version=='v3')
                 rejects.update(rejected)
                 if plan is None:
                     stats[f'no_candidate/{split}']+=1
                     continue
-                ident=f'recursive-v2-{template["seed"]:05d}'
+                ident=f'recursive-{teacher_version}-{template["seed"]:05d}'
                 target=out/f'{ident}.json'
                 write(target,plan)
+                placed[split] = [a+b for a, b in zip(placed[split], sched.replay_movement([plan]))]
                 result[stage][split].append(dict(id=ident,plan=str(target.resolve()),
                                                   seed=template['seed'],split=split))
                 stats[f'accepted/{split}']+=1
                 stats[f'replaced/{split}']+=len(plan['recursive_replay']['replaced'])
-    write(out/'index.json',result)
-    write(out/'summary.json',dict(attempts=dict(stats),rejections=dict(rejects),
+    movement = {}
+    for split in SPLITS:
+        lengths = [sched.path_length([s[1:] for s in c['samples']]+[c['lift_xy']])
+                   for labels, source, _ in sources.values() if source['split'] == split
+                   for c in labels['contacts'] if c['track'] < 2]
+        movement[split] = dict(replayed_moving=placed[split][0], replayed=placed[split][1],
+                               source_moving=sum(v >= sched.MOVED for v in lengths), source=len(lengths))
+    write(out/'summary.json',dict(movement=movement,attempts=dict(stats),rejections=dict(rejects),
          checkpoint=raw['checkpoint'],prior_bundle=manifest['prior_bundle'],
          source_candidates={i:len(v[2]) for i,v in sources.items()},
          source_excerpts=dict(Counter(source_id for source_id,_,_ in seen))))
+    # The index is what makes a pool usable, so write it only once the pool passes.
+    for row in movement.values():
+        sched.check_replay_movement(row['replayed_moving'], row['replayed'],
+                                    source_share=row['source_moving']/max(1, row['source']))
+    write(out/'index.json',result)
     return dict(stats)
 
 
@@ -307,6 +362,8 @@ def main():
     replay=sub.add_parser('propose',help='automatically replace fresh 50:50 plan slots with complete predicted excerpts')
     for name in ('recordings','export','templates','out'):
         replay.add_argument('--'+name,type=Path,required=True)
+    replay.add_argument('--teacher-version',choices=('v2','v3'),default='v2')
+    replay.add_argument('--prior-proposals',type=Path,help='previous short proposal index to exclude used seeds and excerpts')
     replay.add_argument('--replace-count',type=int,choices=(1,2,3),default=3)
     replay.add_argument('--max-attempts',type=int,default=100)
     replay.add_argument('--variation',choices=(*sched.VARIANT_MIX,'mixed'),default='exact',
@@ -328,7 +385,7 @@ def main():
             p.error('--max-attempts must be positive')
         print(json.dumps(propose(args.recordings,args.export,args.templates,args.out,
                                  replace_count=args.replace_count,max_attempts=args.max_attempts,
-                                 variation=args.variation)))
+                                 variation=args.variation,teacher_version=args.teacher_version,prior_proposals=args.prior_proposals)))
 
 
 if __name__=='__main__':

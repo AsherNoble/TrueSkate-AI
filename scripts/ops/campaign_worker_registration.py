@@ -22,11 +22,11 @@ def resolved_entry(manifest,row):
 
 
 def options(state,entry,remaining):
-    from run_timed_pico_campaign import recording_clip_cap,overlap_policy,CONTINUOUS_CLIP_CAPS
+    from run_timed_pico_campaign import recording_clip_cap,overlap_policy,entry_dense_cap
     cap=recording_clip_cap(state,entry)
     result=dict(smoke=False,remaining=remaining)
     if cap!=3:result['clips_per_recording']=cap
-    if state.get('repeat_short_windows') or cap in CONTINUOUS_CLIP_CAPS:result['repeat_short_windows']=True
+    if state.get('repeat_short_windows') or entry_dense_cap(cap,entry):result['repeat_short_windows']=True
     if state.get('selected_only_pack'):result['selected_only_pack']=True
     if state.get('frame_transform'):result['frame_transform']=state['frame_transform']
     overlap=overlap_policy(state,entry)
@@ -88,12 +88,27 @@ def worker_module_matches(row):
     except (OSError,ValueError,KeyError,TypeError,SyntaxError):return False
 
 
+def manifest_lineage(state,old,new):
+    """True when old == new, or the ledger's recorded manifest migrations lead from old to new.
+
+    An audited migration (extension or re-plan) keeps every touched row verbatim;
+    consume() still requires the receipt's row to equal the current row exactly."""
+    if old==new:return True
+    steps={m.get('old_manifest_sha256'):m.get('new_manifest_sha256') for m in state.get('manifest_migrations',[])}
+    seen=set()
+    while old in steps and old not in seen:
+        seen.add(old);old=steps[old]
+        if old==new:return True
+    return False
+
+
 def consume(manifest,root,folder,entry,state,*,remaining,cap):
     marker=folder/RECEIPT
     if not marker.is_file():return None
     row=load(marker);reservation=row['reservation'];rid=entry['id']
     amount=reservation['reserved_clips']
-    if (row.get('schema')!=SCHEMA or row['manifest_sha256']!=file_hash(manifest) or row['entry']!=entry
+    if (row.get('schema')!=SCHEMA or not manifest_lineage(state,row['manifest_sha256'],file_hash(manifest))
+            or state['manifest_sha256']!=file_hash(manifest) or row['entry']!=entry
             or row['capture_sha256']!=file_hash(folder/'capture.json')
             or reservation['id']!=rid or (reservation['park'],reservation['skateboard'])!=(entry['park'],entry['skateboard'])
             or not 1<=amount<=cap or row['options']!=options(state,entry,amount)):

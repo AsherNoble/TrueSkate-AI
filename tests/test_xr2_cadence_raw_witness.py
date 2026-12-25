@@ -33,7 +33,7 @@ def log(path, rows):
     path.write_text(''.join(json.dumps(r)+'\n' for r in rows))
 
 
-def native_movie(folder, ticks, dispatch):
+def native_movie(folder, ticks, dispatch, *, bt709=False):
     av = pytest.importorskip('av')
     rng = np.random.default_rng(1647)
     scenery = rng.integers(20,230,size=(108,50),dtype=np.uint8).repeat(4,axis=0).repeat(4,axis=1)
@@ -41,6 +41,10 @@ def native_movie(folder, ticks, dispatch):
     with av.open(str(folder/'native.mp4'),mode='w') as movie:
         stream = movie.add_stream('libx264',rate=60)
         stream.width,stream.height,stream.pix_fmt = 200,432,'yuv444p'
+        if bt709:
+            stream.pix_fmt='yuvj420p'
+            ctx=stream.codec_context
+            ctx.color_range,ctx.colorspace,ctx.color_primaries,ctx.color_trc=2,1,1,13
         stream.time_base = stream.codec_context.time_base = Fraction(1,60)
         stream.options = dict(crf='0',preset='ultrafast',bf='0')
         for i,tick in enumerate(ticks):
@@ -57,7 +61,13 @@ def native_movie(folder, ticks, dispatch):
                 if dispatch>OPENING+2 and i>=dispatch:
                     pixels[:128] = 255-pixels[:128]
                 if i==dispatch:
-                    assert cv2.imwrite(str(folder/'before-dispatch.png'),pixels)
+                    if bt709:
+                        from PIL import Image, PngImagePlugin
+                        info=PngImagePlugin.PngInfo()
+                        info.add(b'sRGB',bytes((0,)))
+                        Image.fromarray(pixels).convert('RGB').save(folder/'before-dispatch.png',pnginfo=info)
+                    else:
+                        assert cv2.imwrite(str(folder/'before-dispatch.png'),pixels)
             else:
                 pixels = np.full((432,200),80,dtype=np.uint8)
                 cells = [255]+[255 if i & (1<<j) else 0 for j in range(16)]+[0]
@@ -65,6 +75,9 @@ def native_movie(folder, ticks, dispatch):
                     pixels[52:67,10+10*k:20+10*k] = v
                 lifecycle.append(dict(kind='presented',frame_id=i,presented_uptime_s=phone_s))
             frame = av.VideoFrame.from_ndarray(np.repeat(pixels[:,:,None],3,axis=2),format='rgb24')
+            if bt709:
+                frame=frame.reformat(format='yuvj420p')
+                frame.color_range,frame.colorspace,frame.color_primaries,frame.color_trc=2,1,1,13
             frame.pts,frame.time_base = int(tick),Fraction(1,60)
             for packet in stream.encode(frame):
                 movie.mux(packet)
@@ -104,14 +117,14 @@ def display_trace(folder, uid, ticks):
     return out/'display.ktrace',mutated_offset
 
 
-def recording(folder, *, dispatch=OPENING+2):
+def recording(folder, *, dispatch=OPENING+2, bt709=False):
     uid = str(uuid4())
     steps = np.ones(LENGTH-1,dtype=int)
     steps[OPENING+20],steps[OPENING+38] = 3,5
     ticks = np.r_[0,np.cumsum(steps)]
     prelude = folder/'cadence-prelude'
     prelude.mkdir()
-    native_movie(folder,ticks,dispatch)
+    native_movie(folder,ticks,dispatch,bt709=bt709)
     movie = folder/'native.mp4'
     save(folder/'recording.json',dict(uuid=uid))
     save(folder/'export.json',dict(uuid=uid,bytes=movie.stat().st_size,sha256=cadence.digest(movie)))
@@ -304,6 +317,57 @@ def test_new_stock_alignment_profile_requires_authenticated_reentry_and_preserve
     # Removing the profile restores the historical alignment semantics exactly.
     save(tmp_path/cadence.MANIFEST,manifest)
     assert cadence.verify_stock(tmp_path,5000)==legacy
+
+
+def test_bt709_stock_requires_its_own_park_qualification_and_full_scope(tmp_path,monkeypatch):
+    dispatch=OPENING+45
+    recording(tmp_path,dispatch=dispatch,bt709=True)
+    manifest=cadence.load(tmp_path/cadence.MANIFEST)
+    uid=manifest['recording_uuid']
+    prior=manifest['moving_diagnostic']
+    assert cadence.stock_profile(prior)==cadence.MARKER_PROFILE
+    qualified=dict(prior,alignment_profile=cadence.DIAGNOSTIC_BT709_PROFILE)
+    with pytest.raises(ValueError,match='park-specific reference'):
+        cadence.stock_profile(qualified)
+    qualified.update(park='Workshop',reference_sha256='b'*64)
+    profile=cadence.stock_profile(qualified)
+    assert profile==cadence.MARKER_BT709_PROFILE
+    with pytest.raises(ValueError,match='unsupported stock'):
+        cadence.measure(tmp_path,stock=False,alignment_profile=profile)
+    save(tmp_path/cadence.MANIFEST,dict(manifest,alignment_profile=profile))
+    with pytest.raises(ValueError,match='matching moving diagnostic'):
+        cadence.verify_stock(tmp_path,5000)
+    save(tmp_path/cadence.MANIFEST,dict(manifest,moving_diagnostic=qualified,alignment_profile=profile))
+    events=[json.loads(r) for r in (tmp_path/'events.jsonl').read_text().splitlines()]
+    events[1]['host_s']=events[1]['reply_end_host_s']+.001
+    events[1:1]=[dict(event='opening-helper-ready',host_s=HOST+.1,recording_uuid=uid),
+                 dict(event='game-reentry-begin',host_s=HOST+.2,recording_uuid=uid),
+                 dict(event='game-activation-settled',host_s=HOST+.3),
+                 dict(event='game-reentry-foreground',host_s=HOST+.35,recording_uuid=uid)]
+    log(tmp_path/'events.jsonl',events)
+    witness=cadence.verify_stock(tmp_path,5000)
+    assert witness['match']['alignment_profile']==profile
+    assert witness['game_frames']==[dispatch+1,CLOSING-2]
+    assert [a['refreshes'] for a in witness['match']['anchors']]==[3,5]
+    monkeypatch.setenv('TRUESKATE_LAZY_SCOPE_GRIDS','1')
+    assert cadence.verify_stock(tmp_path,5000)==witness
+    # Recordings saved under the v3 BT.709 profile still verify the same way.
+    save(tmp_path/cadence.MANIFEST,dict(manifest,moving_diagnostic=qualified,
+                                       alignment_profile=cadence.STOCK_BT709_BOOKENDS_PROFILE))
+    old=cadence.verify_stock(tmp_path,5000)
+    assert old['game_frames']==witness['game_frames'] and old['match']['anchors']==witness['match']['anchors']
+    save(tmp_path/cadence.MANIFEST,dict(manifest,moving_diagnostic=qualified,alignment_profile=profile))
+    # Give the wrong picture a consistent digest. The fixed request window must reject it.
+    from PIL import Image, PngImagePlugin
+    info=PngImagePlugin.PngInfo()
+    info.add(b'sRGB',bytes((0,)))
+    shot=tmp_path/'before-dispatch.png'
+    Image.new('RGB',(200,432),(0,0,0)).save(shot,pnginfo=info)
+    scene=cadence.load(tmp_path/'scene.json')
+    scene['before_dispatch']['park']['screenshot_sha256']=cadence.digest(shot)
+    save(tmp_path/'scene.json',scene)
+    with pytest.raises(ValueError,match='display phase|not seen|screenshot scope'):
+        cadence.verify_stock(tmp_path,5000)
 
 
 @pytest.mark.parametrize('profile',[None,cadence.ABSOLUTE_BOOKENDS_PROFILE])

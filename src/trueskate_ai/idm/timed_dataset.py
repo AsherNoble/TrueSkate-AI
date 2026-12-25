@@ -220,6 +220,100 @@ def load_bundle(manifest, *, member_hashes=None, fingers=None):
     return digest.hexdigest(),records
 
 
+def _verify_compact_copy(original, moved, frames, raw_times, short_frames, short_times):
+    """Check every remap and each distinct source/destination pair after both flushes."""
+    def signatures():
+        arrays = (frames, raw_times, short_frames, short_times)
+        return tuple((s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+                     for s in (os.stat(a.filename) for a in arrays))
+
+    before = signatures()
+    if (not original or len(original) != len(moved)
+            or raw_times.ndim != 1 or short_times.ndim != 1 or short_times.dtype != raw_times.dtype
+            or frames.shape != (len(raw_times), *FRAME_SHAPE) or frames.dtype != np.uint8
+            or short_frames.shape != (len(short_times), *FRAME_SHAPE) or short_frames.dtype != frames.dtype):
+        raise ValueError("inconsistent compact copy shape or membership")
+    source_end = written = 0
+    previous = (-1, 0)
+    for (start, length), (offset, size) in zip(original, moved, strict=True):
+        # Source episodes are sorted. Their union up to this point is a packed prefix.
+        if (any(type(v) is not int for v in (start, length, offset, size))
+                or (start, length) <= previous or start < 0 or size != length
+                or length not in (120, 300, 600) or start+length > len(raw_times)
+                or offset < 0 or offset+size > len(short_times)):
+            raise ValueError("invalid compact copy span")
+        overlap = max(0, source_end-start)
+        if offset != written-overlap:
+            raise ValueError("compact copy offset differs from native union")
+        for i in range(overlap, length, 8):
+            j = min(i+8, length)
+            if (not np.array_equal(short_frames[offset+i:offset+j], frames[start+i:start+j])
+                    or not np.array_equal(short_times[offset+i:offset+j], raw_times[start+i:start+j])
+                    or short_times[offset+i:offset+j].tobytes() != raw_times[start+i:start+j].tobytes()):
+                raise ValueError("compact bundle changed original admitted pixels or times")
+        written += max(0, length-overlap)
+        source_end = max(source_end, start+length)
+        previous = start, length
+    if written != len(short_times) or signatures() != before:
+        raise ValueError("compact copy length or file identity changed")
+
+
+def _compact_signature(p):
+    import stat
+    s = p.lstat()
+    if not stat.S_ISREG(s.st_mode) or p.resolve() != p:
+        raise ValueError("compact copy file identity changed")
+    return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+
+def _check_compact_inputs(pins, roots):
+    # Keep the existing exclusive-owner requirement through publication.
+    for root in roots:
+        if any(os.path.lexists(root / name) for name in (*MARKERS, "timed-test-exposure.json")):
+            raise ValueError("compact copy contamination or exposure marker")
+    for p, before in pins.items():
+        if _compact_signature(p) != before:
+            raise ValueError("compact copy file identity changed")
+        if any(os.path.lexists(p.parent / m) or os.path.lexists(p.with_suffix(m)) for m in MARKERS):
+            raise ValueError("compact copy member contamination marker")
+
+
+def _pin_compact_source(manifest, data, pins):
+    root = manifest.parent
+    members = {row[key] for row in data["recordings"] for key in ("frames", "pts", "labels")}
+    if any("skateboard" in row for row in data["recordings"]):
+        members.add("skateboards.json")
+    for name in members:
+        p = root / name
+        if Path(name).is_absolute() or not p.resolve().is_relative_to(root) or p == manifest:
+            raise ValueError("invalid compact source")
+        pins[p] = _compact_signature(p)
+    _check_compact_inputs(pins, (root,))
+
+
+def _compact_array_start(p, offset, expected_size):
+    if not 0 < offset <= 4096:
+        raise ValueError("unsupported compact copy header")
+    with p.open("rb") as f:
+        header = f.read(offset)
+    if len(header) != offset:
+        raise ValueError("truncated compact copy header")
+    identity = _compact_signature(p)[:3]
+    if identity[2] != expected_size:
+        raise ValueError("compact copy file size changed")
+    return identity, header
+
+
+def _compare_persisted_copy(row, episodes, frames, raw_times, targets, opened, pins):
+    for name, expected in zip(targets, opened, strict=True):
+        pins[name] = _compact_signature(name)
+        if _compact_array_start(name, len(expected[1]), expected[0][2]) != expected:
+            raise ValueError("compact copy file identity changed")
+    # Compare the actual files, even if a previous mapping is still readable.
+    stored_frames, stored_times = (np.load(name, mmap_mode="r", allow_pickle=False) for name in targets)
+    _verify_compact_copy(row["episodes"], episodes, frames, raw_times, stored_frames, stored_times)
+
+
 def compact_bundle(manifest, out):
     """Copy precisely the admitted frame slices into a separate training-only bundle.
 
@@ -230,11 +324,16 @@ def compact_bundle(manifest, out):
     manifest, out = Path(manifest).resolve(), Path(out).resolve()
     if out.exists():
         raise FileExistsError(out)
+    unique = os.environ.get("TRUESKATE_COMPACT_UNIQUE_CHECKS") == "1"
+    if unique:
+        pins = {manifest: _compact_signature(manifest)}
     data = json.loads(manifest.read_text())
     if (manifest.parent/"timed-test-exposure.json").exists():
         raise ValueError("original bundle already exposed its test split")
     if "compact_of" in data:
         raise ValueError("compact an original admitted bundle, not another compact bundle")
+    if unique:
+        _pin_compact_source(manifest, data, pins)
     source_hashes = {}
     source_identity, records = load_bundle(manifest, member_hashes=source_hashes)
     root = manifest.parent
@@ -256,6 +355,10 @@ def compact_bundle(manifest, out):
                 dtype=frames.dtype, shape=(count,*FRAME_SHAPE))
             short_times = np.lib.format.open_memmap(directory/"pts.npy", mode="w+",
                 dtype=raw_times.dtype, shape=(count,))
+            if unique:
+                targets = (directory/"frames.npy", directory/"pts.npy")
+                opened = tuple(_compact_array_start(p, x.offset, x.offset + x.nbytes)
+                               for p, x in zip(targets, (short_frames, short_times), strict=True))
             offset,locations=0,[]
             for start,length in ranges:
                 short_frames[offset:offset+length]=frames[start:start+length]
@@ -266,12 +369,19 @@ def compact_bundle(manifest, out):
                 a,_,offset=next((a,n,o) for a,n,o in locations if a<=start and start+length<=a+n)
                 episodes.append([offset+start-a,length])
             short_frames.flush(); short_times.flush()
-            for (start,length), (offset,_) in zip(row["episodes"], episodes):
-                if (not np.array_equal(short_frames[offset:offset+length], frames[start:start+length])
-                        or not np.array_equal(short_times[offset:offset+length], raw_times[start:start+length])):
-                    raise ValueError("compact bundle changed original admitted pixels or times")
-            del short_frames, short_times
+            if unique:
+                # macOS can update file times again when a writable mapping closes.
+                del short_frames, short_times
+                _compare_persisted_copy(row, episodes, frames, raw_times, targets, opened, pins)
+            else:
+                for (start,length), (offset,_) in zip(row["episodes"], episodes):
+                    if (not np.array_equal(short_frames[offset:offset+length], frames[start:start+length])
+                            or not np.array_equal(short_times[offset:offset+length], raw_times[start:start+length])):
+                        raise ValueError("compact bundle changed original admitted pixels or times")
+                del short_frames, short_times
             shutil.copyfile(root/row["labels"],directory/"labels.json")
+            if unique:
+                pins[directory/"labels.json"] = _compact_signature(directory/"labels.json")
             rewritten = dict(row, episodes=episodes, source_episodes=row["episodes"],
                              source_member_sha256=source_hashes[row["id"]])
             if "packed_intervals" in rewritten:
@@ -285,31 +395,72 @@ def compact_bundle(manifest, out):
             rows.append(rewritten)
         if any("skateboard" in row for row in rows):
             shutil.copyfile(root/"skateboards.json",dest/"skateboards.json")
+            if unique:
+                pins[dest/"skateboards.json"] = _compact_signature(dest/"skateboards.json")
+                if (dest/"skateboards.json").read_bytes() != (root/"skateboards.json").read_bytes():
+                    raise ValueError("compact copy catalogue changed")
         index = dest/"bundle.json"
-        index.write_text(json.dumps(dict(data, compact_of=source_identity, recordings=rows),indent=2))
+        content = json.dumps(dict(data, compact_of=source_identity, recordings=rows),indent=2)
+        index.write_text(content)
+        if unique:
+            pins[index] = _compact_signature(index)
+            if index.read_bytes() != content.encode("utf-8"):
+                raise ValueError("compact copy manifest changed")
+            _check_compact_inputs(pins, (root, dest))
         identity, compact = load_bundle(index)
         if len(compact)!=len(records):
             raise ValueError("compact bundle changed recording membership")
         compact_bytes = sum(path.stat().st_size for path in dest.rglob("*") if path.is_file())
+        if unique:
+            _check_compact_inputs(pins, (root, dest))
         dest.rename(out)
     return dict(bundle=identity, compact_of=source_identity, recordings=len(rows),
                 episodes=sum(len(row["episodes"]) for row in rows),
                 source_bytes=source_bytes, compact_bytes=compact_bytes)
 
 
-def combine_bundles(manifests, out, *, expected_digests=None):
+EXCLUDED_PATH = Path(__file__).with_name("excluded_recordings.json")
+
+
+def excluded_recordings():
+    """Recordings kept on file but never trained on, by ID, with their reasons."""
+    data = json.loads(EXCLUDED_PATH.read_text())
+    if data.get("schema") != "excluded-recordings-v1":
+        raise ValueError("unknown excluded-recordings schema")
+    rows = {r["id"]: r["reason"] for r in data["recordings"]}
+    if len(rows) != len(data["recordings"]) or not all(rows.values()):
+        raise ValueError("duplicate or unexplained excluded recording")
+    return rows
+
+
+def refuse_excluded(manifest):
+    """Training must never see a recording the operator excluded."""
+    data = json.loads(Path(manifest).read_text())
+    found = sorted({r["id"] for r in data["recordings"]} & set(excluded_recordings()))
+    if found:
+        raise ValueError(f"bundle holds {len(found)} excluded recordings; rebuild it with combine: "
+                         + ", ".join(found[:5]))
+
+
+def combine_bundles(manifests, out, *, expected_digests=None, require_hardlinks=False, exclude=None):
     """Join one-recording admitted bundles into one multi-recording bundle.
+
+    ``exclude`` maps recording IDs to reasons. Those recordings are left out
+    and listed under ``excluded`` with their source bundle, so the result
+    still records them without training on them.
 
     Every source is checked by ``load_bundle`` first. Members are hard-linked
     (copied across filesystems), so bytes, splits and episodes stay unchanged;
-    each recording keeps the split its admission assigned.
+    each recording keeps the split its admission assigned. A space-bounded
+    collector can prohibit fallback copies by requiring hard links.
     """
     out = Path(out).resolve()
     if out.exists():
         raise FileExistsError(out)
     if expected_digests is not None and len(expected_digests) != len(manifests):
         raise ValueError("source digest count differs from manifest count")
-    rows, catalogues = [], set()
+    rows, catalogues, left_out = [], set(), []
+    exclude = exclude or {}
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as staging:
         dest = Path(staging)/"bundle"
@@ -320,12 +471,16 @@ def combine_bundles(manifests, out, *, expected_digests=None):
             data = json.loads(manifest.read_text())
             if (root/"timed-test-exposure.json").exists():
                 raise ValueError(f"source bundle already exposed its test split: {manifest}")
-            identity, _ = load_bundle(manifest)
-            if expected_digests is not None and identity != expected_digests[ordinal]:
+            source_identity, _ = load_bundle(manifest)
+            if expected_digests is not None and source_identity != expected_digests[ordinal]:
                 raise ValueError("input bundle differs from requested digest")
             if (root/"skateboards.json").exists():
                 catalogues.add((root/"skateboards.json").read_bytes())
             for row in data["recordings"]:
+                if row["id"] in exclude:
+                    left_out.append(dict(id=row["id"], reason=exclude[row["id"]],
+                                         split=row["split"], source_bundle=source_identity))
+                    continue
                 folder = dest/row["id"]
                 if folder.exists():
                     raise ValueError(f"duplicate recording {row['id']}")
@@ -339,6 +494,8 @@ def combine_bundles(manifests, out, *, expected_digests=None):
                     try:
                         os.link(source, target)
                     except OSError:
+                        if require_hardlinks:
+                            raise
                         shutil.copyfile(source, target)
                     moved[key] = f"{row['id']}/{source.name}"
                 rows.append(moved)
@@ -346,10 +503,17 @@ def combine_bundles(manifests, out, *, expected_digests=None):
             raise ValueError("source bundles disagree on the skateboard catalogue")
         if catalogues:
             (dest/"skateboards.json").write_bytes(catalogues.pop())
-        (dest/"bundle.json").write_text(json.dumps(dict(schema=BUNDLE_SCHEMA, recordings=rows), indent=2))
+        if not rows:
+            raise ValueError("every recording is excluded")
+        if len({r["id"] for r in left_out}) != len(left_out):
+            raise ValueError("duplicate excluded recording")
+        payload = dict(schema=BUNDLE_SCHEMA, recordings=rows)
+        if left_out:
+            payload["excluded"] = left_out
+        (dest/"bundle.json").write_text(json.dumps(payload, indent=2))
         identity, records = load_bundle(dest/"bundle.json")
         dest.rename(out)
-    return dict(bundle=identity, recordings=len(records),
+    return dict(bundle=identity, recordings=len(records), excluded=len(left_out),
                 episodes=sum(len(r[0]["episodes"]) for r in records))
 
 
@@ -379,6 +543,32 @@ def _saved_native_clock(folder):
     if json.loads((folder/"native_pts.json").read_text())!=times:
         raise ValueError("saved native PTS disagree with strict decoder clock")
     return ticks,scale,size
+
+
+class _RecordedFrame:
+    """One frame of the strict PyAV decode recorded by native_decode_cache."""
+    __slots__=("pts","time_base","width","height","packed_rgb")
+
+    def __init__(self,pts,time_base,width,height,packed_rgb):
+        self.pts,self.time_base,self.width,self.height,self.packed_rgb=pts,time_base,width,height,packed_rgb
+
+
+def _packing_frames(capture,video,native_clock,frame_transform):
+    """Native frames for the RGB pass: the recorded decode when one exactly matches, else decode.
+
+    The recorded values receive the same per-frame PTS, size and count checks
+    against the strict export clock as a fresh decode.
+    """
+    from trueskate_ai.collection.native_video import native_frames
+    if native_clock is not None and frame_transform==DIRECT_FRAME_TRANSFORM:
+        from trueskate_ai.collection import native_decode_cache
+        if native_decode_cache.root() is not None:
+            recorded=native_decode_cache.read(capture,need=("pts","ticks","rgb"))
+            if recorded is not None and Path(video).resolve()==(Path(capture)/"native.mp4").resolve():
+                scale=Fraction(recorded.time_base)
+                return ((t,_RecordedFrame(p,scale,recorded.width,recorded.height,rgb))
+                        for t,p,rgb in zip(recorded.pts.tolist(),recorded.ticks.tolist(),recorded.rgb_rows()))
+    return native_frames(video)
 
 
 def pack(sources_manifest,out,*,selected_only=False,frame_transform=LEGACY_FRAME_TRANSFORM):
@@ -441,13 +631,16 @@ def pack(sources_manifest,out,*,selected_only=False,frame_transform=LEGACY_FRAME
             if selected_only:
                 intervals=_validate_packed_intervals(
                     episode_union(row["episodes"],merge_adjacent=True) if episode_selection(row) else row["episodes"],len(times))
+                if row.get("recut_frame_intervals"):
+                    extra = _validate_packed_intervals(row["recut_frame_intervals"], len(times))
+                    intervals = episode_union([*intervals, *extra], merge_adjacent=True)
                 selected=np.zeros(len(times),dtype=bool)
                 for start,length in intervals:
                     selected[start:start+length]=True
             frames=np.lib.format.open_memmap(folder/"frames.npy",mode="w+",dtype=np.uint8,
                                             shape=(len(times),*FRAME_SHAPE))
             count=0
-            for i,(t,f) in enumerate(native_frames(video)):
+            for i,(t,f) in enumerate(_packing_frames(clock.parent,video,native_clock,frame_transform)):
                 if i>=len(times):
                     raise ValueError("native decode exceeds expected frame count")
                 if native_clock is None:
@@ -462,7 +655,7 @@ def pack(sources_manifest,out,*,selected_only=False,frame_transform=LEGACY_FRAME
                 # compare actual PTS/size above; only expensive RGB conversion
                 # and pixel writes are skipped.
                 if selected is None or selected[i]:
-                    frames[i]=transform(f)
+                    frames[i]=f.packed_rgb if isinstance(f,_RecordedFrame) else transform(f)
                 count+=1
             if count!=len(frames):
                 raise ValueError("incomplete native decode")

@@ -22,6 +22,38 @@ CONTINUOUS_PROFILE = 'compact-42s-continuous-stock-v1'
 CONTINUOUS_INTERVALS = ((700,41_300),)
 COMPACT_PROFILES = {COMPACT_PROFILE: COMPACT_INTERVALS, ASYMMETRIC_PROFILE: ASYMMETRIC_INTERVALS,
                     CONTINUOUS_PROFILE: CONTINUOUS_INTERVALS}
+# Longer continuous stock plans for 2- and 3-minute native recordings (explore
+# smoke 2026-12-08). profile -> (duration_ms, intervals, recording_s, sequences).
+# Same sequence density as the 42 s plan (10 sequences per 40.6 s), 50:50 mix.
+# The 95 s profile is the two-minute default: in the campaign the in-recording
+# setup took 13.4-14.1 s, which leaves 100 s plans under 1 s of the 4 s reserve.
+# The 155 s profile is the three-minute one (operator, 2026-12-09) with the same
+# 19.5 s setup allowance: 180 - 1.5 stop - 4 reserve - 155 = 19.5 s. The 160 s
+# smoke profile leaves only 14.5 s and stays experimental.
+LONG_CONTINUOUS_PROFILES = {
+    'continuous-95s-stock-v1': (95_000, ((700, 94_300),), 120, 22),
+    'continuous-100s-stock-v1': (100_000, ((700, 99_300),), 120, 24),
+    'continuous-155s-stock-v1': (155_000, ((700, 154_300),), 180, 38),
+    'continuous-160s-stock-v1': (160_000, ((700, 159_300),), 180, 40),
+}
+CONTINUOUS_PROFILES = {CONTINUOUS_PROFILE, *LONG_CONTINUOUS_PROFILES}
+RECORDING_SECONDS = 60
+# A board finger lifted for less than this before touching down again is not
+# seen by the game: it draws one continuous path, so labels (two contacts)
+# disagree with the screen. Round-3 audit clip 35: 10 ms merged; 30-35 ms
+# gaps were seen (GESTURES.md, IDM-CLIP-AUDIT-R3-20261210). Builders reject it.
+MIN_SAME_FINGER_GAP_MS = 25
+
+
+def profile_duration_ms(profile):
+    if profile in LONG_CONTINUOUS_PROFILES:
+        return LONG_CONTINUOUS_PROFILES[profile][0]
+    return COMPACT_DURATION_MS if profile in COMPACT_PROFILES else DURATION_MS
+
+
+def recording_seconds(profile):
+    """Native recorder length the plan was sized for (one minute unless a long profile)."""
+    return LONG_CONTINUOUS_PROFILES[profile][2] if profile in LONG_CONTINUOUS_PROFILES else RECORDING_SECONDS
 
 # All start differences across concurrently active contacts exceed the XR 120 ms stagger.
 CONTACT_MIX = {'single': 0.40, 'dual': 0.30, 'finger-spin': 0.15, 'dual-spin': 0.15}
@@ -45,6 +77,28 @@ def end_ms(gesture):
 
 def shifted(gestures, ms):
     return [dict(g, onset_ms=round(g['onset_ms'] + ms, 3)) for g in gestures]
+
+
+def check_same_finger_gaps(gestures, *, report_step_us=None, board_phase_us=BOARD_PHASE_US,
+                           min_gap_ms=MIN_SAME_FINGER_GAP_MS):
+    """Reject a board finger (0/1) lifting for under ``min_gap_ms`` before its next contact.
+
+    With ``report_step_us`` the physical down/lift report slots are checked
+    (the 5 ms retime can shorten an authored gap by up to one report).
+    """
+    origin = 1_000_000 + board_phase_us
+    def edge(ms):
+        us = origin + round(ms * 1000)
+        return us if report_step_us is None else timed._nearest_slot(us, report_step_us)
+    last = {}
+    for g in sorted(gestures, key=lambda g: g['onset_ms']):
+        finger = g['finger']
+        if finger not in (0, 1):
+            continue
+        down, up = edge(g['onset_ms']), edge(end_ms(g))
+        if finger in last and down - last[finger] < min_gap_ms * 1000:
+            raise ValueError(f'same finger lifts for under {min_gap_ms} ms between contacts')
+        last[finger] = max(up, last.get(finger, up))
 
 
 def check_geometry(gestures):
@@ -79,6 +133,60 @@ def preflight(gestures, duration_ms, *, report_step_us=timed.STEP_US):
             for other, a, b in edges[i+1:]:
                 if other != finger and min(stop, b) > max(start, a) and abs(start-a) < 120_000:
                     raise ValueError('physical overlapping downs need a 120 ms stagger')
+
+
+MOVED = .03  # a board contact whose path is at least this long (normalised) moves
+MIN_MOVING_SHARE = .4  # about two thirds of V3's board contacts move
+MIN_CONTACTS = 20  # too few to judge below this
+
+
+def path_length(points):
+    return sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+
+
+def replay_movement(plans):
+    """(moving, all) board contacts among the IDM-derived replays of these plans."""
+    moving = total = 0
+    for plan in plans:
+        ids = {s.get('sequence_id') for s in plan['sequences'] if s.get('label_origin') == 'model1-prediction'}
+        for g in plan.get('gestures', ()):
+            if g['sequence_id'] in ids and g['finger'] < 2:
+                total += 1
+                moving += path_length(list(zip(g['xs'], g['ys']))) >= MOVED
+    return moving, total
+
+
+def check_replay_movement(moving, total, *, source_share=None):
+    """Refuse a pool that replays the operator's moving gestures as near-still taps.
+
+    Path-less V2 labels and a V3 filter that rejected moving paths both did this
+    without any error (IDM-REPLAY-TAPS-20261225).
+    """
+    if total < MIN_CONTACTS:
+        return
+    floor = max(MIN_MOVING_SHARE, .75*(source_share or 0))
+    if moving/total < floor:
+        raise ValueError(f'only {moving} of {total} replayed board contacts move; expected at least {floor:.0%}')
+
+
+def replay_shift_5ms(gestures, desired_shift_ms):
+    """Place a complete 2 ms replay on the 5 ms grid by moving only its start."""
+    # Three 60 Hz receiver ticks and ten 5 ms reports repeat every 50 ms.
+    # Even shifts preserve every vertex's original phase on the 2 ms grid.
+    first = min(g['onset_ms'] for g in gestures) + desired_shift_ms
+    skip = 50 * (math.floor(first / 50) - 2)
+    offsets = [0] + [sign * ms for ms in range(2, 26, 2) for sign in (-1, 1)]
+    last_error = None
+    for offset in offsets:
+        local = shifted(gestures, desired_shift_ms + offset - skip)
+        try:
+            check_same_finger_gaps(local, report_step_us=5000)
+            preflight(local, max(map(end_ms, local)), report_step_us=5000)
+        except ValueError as exc:
+            last_error = exc
+        else:
+            return desired_shift_ms + offset
+    raise ValueError(f'complete replay cannot run on the 5 ms grid: {last_error}')
 
 
 def check_contact_profile(gestures, profile):
@@ -244,6 +352,11 @@ def _human_sequence(rng, parent, variation, *, budget_ms=5000):
 
 
 def training_intervals(duration_ms, timing_profile=None):
+    if timing_profile in LONG_CONTINUOUS_PROFILES:
+        expected, intervals, _, _ = LONG_CONTINUOUS_PROFILES[timing_profile]
+        if duration_ms != expected:
+            raise ValueError('unsupported training schedule duration')
+        return intervals
     if duration_ms == DURATION_MS and timing_profile is None:
         return TRAINING_INTERVALS
     if duration_ms == COMPACT_DURATION_MS and (timing_profile is None or timing_profile in COMPACT_PROFILES):
@@ -256,7 +369,7 @@ def calibration(duration_ms=DURATION_MS, timing_profile=None):
     # board/phone exchanges and actual native/display evidence, not these old
     # in-game straight sweeps. Only the explicit continuous profile omits them.
     intervals=training_intervals(duration_ms,timing_profile)
-    if timing_profile==CONTINUOUS_PROFILE:
+    if timing_profile in CONTINUOUS_PROFILES:
         return []
     # Keep the original 350 and 450 ms clearances after the two training blocks.
     first, second = intervals
@@ -319,6 +432,7 @@ def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections, contac
             if max(map(end_ms, contacts)) > limit_ms:
                 raise ValueError('does not fit bounded sequence interval')
             check_contact_profile(contacts, contact_profile)
+            check_same_finger_gaps(contacts)
             placed = shifted(contacts, start_ms)
             preflight(placed, max(map(end_ms, placed)))
         except ValueError as exc:
@@ -353,8 +467,8 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
                   allow_reviewed_routine_fallback=False, spin_jitter=False):
     if split not in ('train','validation','test') or any(p['split'] != split for p in parents):
         raise ValueError('parent split mismatch')
-    if human_percent not in (20, 50):
-        raise ValueError('human-derived share must be 20 or 50 percent')
+    if human_percent not in (0, 20, 50):
+        raise ValueError('human-derived share must be 0, 20 or 50 percent')
     if contact_profile not in CONTACT_PROFILES:
         raise ValueError('unknown contact profile')
     if reviewed_only:
@@ -372,7 +486,10 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
     layouts = list(weights)
     layouts.extend(choose(rng, weights) for _ in range(10-human_count-len(layouts)))
     rng.shuffle(layouts)
-    if human_percent == 20:
+    if human_percent == 0:
+        outcomes = []
+        banks = [[("procedural", layout, 2000) for layout in layouts[i:i+5]] for i in (0,5)]
+    elif human_percent == 20:
         # Retain the earlier pilot's RNG order, source identities and complete paths.
         secondary = ('varied','failed','nominal-success','failed','nominal-success')[seed % 5]
         outcomes = ['varied',secondary]
@@ -419,6 +536,7 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
         traces = jitter_spin_taps(traces, random.Random(spin_key))
     preflight(traces, DURATION_MS)
     check_contact_profile(traces, contact_profile)
+    check_same_finger_gaps(traces)
     return dict(schema=SCHEMA, trajectory_version=timed.VERSION, seed=seed, split=split,
         board_phase_us=BOARD_PHASE_US, duration_ms=DURATION_MS, gestures=traces, sequences=sequences,
         scheduled_training_intervals_ms=TRAINING_INTERVALS, requested_mix={'procedural':(100-human_percent)/100,'human-derived':human_percent/100},

@@ -71,7 +71,7 @@ def main(argv=None):
     p.add_argument('--udid', required=True)
     p.add_argument('--host', required=True)
     p.add_argument('--pair-dir', required=True)
-    p.add_argument('--lifetime', type=int, default=900, choices=range(1, 901), metavar='1..900')
+    p.add_argument('--lifetime', type=int, default=900, choices=range(1, 1801), metavar='1..1800')
     a = p.parse_args(argv)
     try:
         return asyncio.run(run(a))

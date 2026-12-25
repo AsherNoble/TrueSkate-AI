@@ -54,11 +54,11 @@ def assemble(args):
     @app.function(image=image, volumes={"/data": volume}, cpu=(4,4), memory=(16384,16384),
                   timeout=seconds, retries=0, max_containers=1, scaledown_window=2, serialized=True)
     def combine(hashes):
-        from trueskate_ai.idm.timed_dataset import combine_bundles, load_bundle
+        from trueskate_ai.idm.timed_dataset import combine_bundles, excluded_recordings, load_bundle
         root = Path("/data")
         sources = [root/h/"bundle.json" for h in hashes]
         temp = root / (".assembling-v4-" + uuid.uuid4().hex)
-        result = combine_bundles(sources, temp, expected_digests=hashes)
+        result = combine_bundles(sources, temp, expected_digests=hashes, exclude=excluded_recordings())
         dest = root / result["bundle"]
         if dest.exists():
             if load_bundle(dest/"bundle.json")[0] != result["bundle"]:
