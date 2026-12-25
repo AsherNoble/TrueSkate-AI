@@ -17,7 +17,7 @@ from trueskate_ai.collection.pico_seed_library import load_parents, SPLITS
 from trueskate_ai.collection.pico_training_schedule import make_schedule, reviewed_parents
 
 
-def build(root, reviews, out, *, start_seed=5000, pilot=(24, 6, 6), bulk=(240, 60, 60)):
+def build(root, reviews, out, *, start_seed=5000, pilot=(24, 6, 6), bulk=(240, 60, 60), spin_jitter=True):
     snapshot = reviews.read_bytes()
     sidecar = json.loads(snapshot)
     role_proof = dict(schema=sidecar['schema'], revision=sidecar.get('revision'),
@@ -53,7 +53,7 @@ def build(root, reviews, out, *, start_seed=5000, pilot=(24, 6, 6), bulk=(240, 6
                 try:
                     plan = make_schedule(current, split, parents[split], human_percent=50,
                         reviewed_only=True, contact_profile='two-active',
-                        allow_reviewed_routine_fallback=(split=='test'))
+                        allow_reviewed_routine_fallback=(split=='test'), spin_jitter=spin_jitter)
                     plan['operator_role_review'] = role_proof
                     compact = compact_plan(plan)
                 except ValueError as exc:
@@ -88,8 +88,10 @@ if __name__ == '__main__':
     p.add_argument('--start-seed', type=int, default=5000)
     p.add_argument('--pilot-counts', type=int, nargs=3, default=(24,6,6), metavar=('TRAIN','VAL','TEST'))
     p.add_argument('--bulk-counts', type=int, nargs=3, default=(240,60,60), metavar=('TRAIN','VAL','TEST'))
+    p.add_argument('--fixed-spin', action='store_true',
+                   help='press spin at the legacy centre point instead of a seeded point in the hitbox')
     args=p.parse_args()
     if any(n < 0 for n in args.pilot_counts+args.bulk_counts):
         p.error('counts must be nonnegative')
     build(args.evidence_root,args.roles,args.out,start_seed=args.start_seed,
-          pilot=args.pilot_counts,bulk=args.bulk_counts)
+          pilot=args.pilot_counts,bulk=args.bulk_counts,spin_jitter=not args.fixed_spin)

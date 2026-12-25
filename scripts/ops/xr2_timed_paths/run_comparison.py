@@ -15,6 +15,10 @@ from record_pico_kickflips import WRAPPER, http
 from xr2_timed_paths.schedule import RUNS, build
 
 
+WDA_LAUNCH_ATTEMPTS = 3
+WDA_RELAUNCH_BACKOFF_S = 5
+
+
 def finish(process):
     if process.poll() is None:
         process.terminate()
@@ -83,15 +87,30 @@ asyncio.run(run())
             if not args.runner:
                 raise RuntimeError("WDA is stopped, provide the installed XR2 runner bundle")
             log = stack.enter_context((out / "wda.log").open("x"))
-            runner = subprocess.Popen([args.tunnel_python, "-m", "pymobiledevice3", "developer", "dvt",
-                                       "xcuitest", args.runner, "--rsd", address, port],
-                                      stdout=log, stderr=subprocess.STDOUT)
-            stack.callback(finish, runner)
-            limit = time.monotonic() + 45
-            while not wda_ready():
-                if runner.poll() is not None or time.monotonic() > limit:
-                    raise RuntimeError("bounded XR2 WDA launch failed, see wda.log")
-                time.sleep(.5)
+            # WDA is not running here, so a fresh launch restarts nothing
+            # healthy. A transient service connect timeout over the Wi-Fi
+            # tunnel ends the runner early; relaunch it a bounded number of
+            # times before declaring the launch failed. All attempts share
+            # wda.log so connection-only evidence keeps its two file names.
+            for attempt in range(1, WDA_LAUNCH_ATTEMPTS + 1):
+                if attempt > 1:
+                    log.write(f"--- bounded WDA launch attempt {attempt} of {WDA_LAUNCH_ATTEMPTS}\n")
+                    log.flush()
+                    time.sleep(WDA_RELAUNCH_BACKOFF_S)
+                runner = subprocess.Popen([args.tunnel_python, "-m", "pymobiledevice3", "developer", "dvt",
+                                           "xcuitest", args.runner, "--rsd", address, port],
+                                          stdout=log, stderr=subprocess.STDOUT)
+                stack.callback(finish, runner)
+                limit = time.monotonic() + 45
+                while not wda_ready():
+                    if runner.poll() is not None or time.monotonic() > limit:
+                        break
+                    time.sleep(.5)
+                else:
+                    break
+                finish(runner)
+            else:
+                raise RuntimeError("bounded XR2 WDA launch failed, see wda.log")
         yield address, port
 
 

@@ -256,3 +256,128 @@ def test_per_cell_ready_heads_do_not_wait_for_unrelated_earlier_proof(setup):
     old=ahead.snapshot(args.manifest,args.out,rows,max_pending=24)
     new=ahead.snapshot(args.manifest,args.out,rows,max_pending=24,per_cell_order=True)
     assert not old['head_ready'] and new['ready_heads']=={'r2'}
+
+
+def test_physical_cutoff_stops_new_takes_but_keeps_native_drain(setup,monkeypatch):
+    import collect_timed_pico_capture as collector
+    args,rows,worker=setup
+    args.max_new_captures=3;args.worker_pack=True;args.defer_native_export=True;args.proof_backlog=24
+    args.label_worker_control=args.out.parent/'persistent-label';args.label_worker_control.mkdir()
+    args.label_worker_token='stable-label-token';args.native_drain_seconds=120;args.physical_cutoff_minutes=10
+    save(args.label_worker_control/'worker-status.json',dict(status='running',worker_token=args.label_worker_token,
+         manifest_sha256=file_hash(args.manifest),active_id=None,proof_backlog=24))
+    args.campaign_args=['--','--touch-anchors','--phone-ip','phone','--tunnel-python','python',
+        '--rig-owner','owner','--attachment-directory','Attachments','--rsd','address','port','--pending-cross-cell']
+    monkeypatch.setattr(collector,'validate_raw_acquisition',lambda f:load(f/'raw-acquisition.json'),raising=False)
+    clock=[1000.]
+    monkeypatch.setattr(ahead.time,'time',lambda:clock[0])
+    calls=[]
+    def execute(cmd,**kwargs):
+        calls.append(cmd)
+        # Retry grace: the campaign may start a clean-fault retry until 85 s after the cutoff.
+        assert float(cmd[cmd.index('--minutes')+1])==pytest.approx((600+ahead.RETRY_GRACE_S)/60)
+        folder=args.out/'r0';folder.mkdir();save(folder/'raw-acquisition.json',dict(recording_uuid='r0'))
+        ledger(args,recordings={'r0':'awaiting ordered independent admission'},pending=['r0'])
+        clock[0]+=601  # the take ends after the cutoff
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(ahead.subprocess,'run',execute)
+    def sleep(_):
+        save(args.out/'r0'/'capture.json',dict(status='captured'))
+    monkeypatch.setattr(ahead.time,'sleep',sleep)
+    result=ahead.supervise(args)
+    assert result['reason']=='physical attempt cap; native attachments drained' and len(calls)==1
+    assert result['config']['physical_cutoff_minutes']==10
+
+
+def test_physical_cutoff_must_precede_deadline(setup):
+    args,rows,worker=setup
+    args.physical_cutoff_minutes=200
+    with pytest.raises(ValueError,match='physical cutoff'):
+        ahead.supervise(args)
+
+
+def test_native_handoff_ends_batch_once_movie_is_saved_not_decoded(setup,monkeypatch):
+    import collect_timed_pico_capture as collector
+    args,rows,worker=setup
+    args.max_new_captures=3;args.worker_pack=True;args.defer_native_export=True;args.proof_backlog=24
+    args.label_worker_control=args.out.parent/'persistent-label';args.label_worker_control.mkdir()
+    args.label_worker_token='stable-label-token';args.native_drain_seconds=120;args.physical_cutoff_minutes=10
+    args.native_handoff=True
+    save(args.label_worker_control/'worker-status.json',dict(status='running',worker_token=args.label_worker_token,
+         manifest_sha256=file_hash(args.manifest),active_id=None,proof_backlog=24))
+    args.campaign_args=['--','--touch-anchors','--phone-ip','phone','--tunnel-python','python',
+        '--rig-owner','owner','--attachment-directory','Attachments','--rsd','address','port','--pending-cross-cell']
+    monkeypatch.setattr(collector,'validate_raw_acquisition',lambda f:load(f/'raw-acquisition.json'),raising=False)
+    clock=[1000.]
+    monkeypatch.setattr(ahead.time,'time',lambda:clock[0])
+    calls=[];sleeps=[]
+    def execute(cmd,**kwargs):
+        calls.append(cmd)
+        folder=args.out/'r0';folder.mkdir();save(folder/'raw-acquisition.json',dict(recording_uuid='R0'))
+        ledger(args,recordings={'r0':'awaiting ordered independent admission'},pending=['r0'])
+        clock[0]+=601
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(ahead.subprocess,'run',execute)
+    def sleep(_):
+        sleeps.append(1);folder=args.out/'r0'
+        if len(sleeps)==1:return  # still pulling: no export proof yet
+        if len(sleeps)==2:
+            # cleanup already started: wait for the exact drain instead
+            (folder/'native.mp4').write_bytes(b'movie');save(folder/'export.json',dict(uuid='R0',bytes=5))
+            save(folder/'cleanup-intent.json',{});return
+        (folder/'cleanup-intent.json').unlink(missing_ok=True)
+    monkeypatch.setattr(ahead.time,'sleep',sleep)
+    result=ahead.supervise(args)
+    assert result['reason']==ahead.HANDOFF and len(calls)==1 and len(sleeps)==3
+    assert result['config']['native_handoff'] is True
+    assert not (args.out/'r0'/'capture.json').exists()
+
+
+def test_native_handoff_needs_cutoff(setup):
+    args,rows,worker=setup
+    args.max_new_captures=3;args.worker_pack=True;args.defer_native_export=True;args.proof_backlog=24
+    args.label_worker_control=args.out.parent/'persistent-label';args.label_worker_control.mkdir()
+    args.label_worker_token='stable-label-token';args.native_handoff=True
+    save(args.label_worker_control/'worker-status.json',dict(status='running',worker_token=args.label_worker_token,
+         manifest_sha256=file_hash(args.manifest),active_id=None,proof_backlog=24))
+    args.campaign_args=['--','--touch-anchors','--phone-ip','phone','--tunnel-python','python',
+        '--rig-owner','owner','--attachment-directory','Attachments','--rsd','address','port','--pending-cross-cell']
+    with pytest.raises(ValueError,match='native handoff'):
+        ahead.supervise(args)
+
+
+def test_native_capacity_wait_passes_the_physical_cutoff_to_take_callbacks(setup,monkeypatch):
+    import collect_timed_pico_capture as collector
+    args,rows,worker=setup
+    args.max_new_captures=3;args.worker_pack=True;args.defer_native_export=True;args.proof_backlog=24
+    args.label_worker_control=args.out.parent/'persistent-label';args.label_worker_control.mkdir()
+    args.label_worker_token='stable-label-token';args.native_drain_seconds=120;args.physical_cutoff_minutes=10
+    args.native_capacity_wait=True
+    save(args.label_worker_control/'worker-status.json',dict(status='running',worker_token=args.label_worker_token,
+         manifest_sha256=file_hash(args.manifest),active_id=None,proof_backlog=24))
+    args.campaign_args=['--','--touch-anchors','--phone-ip','phone','--tunnel-python','python',
+        '--rig-owner','owner','--attachment-directory','Attachments','--rsd','address','port','--pending-cross-cell']
+    monkeypatch.setattr(collector,'validate_raw_acquisition',lambda f:load(f/'raw-acquisition.json'),raising=False)
+    clock=[1000.]
+    monkeypatch.setattr(ahead.time,'time',lambda:clock[0])
+    calls=[]
+    def execute(cmd,**kwargs):
+        calls.append(cmd)
+        folder=args.out/'r0';folder.mkdir();save(folder/'raw-acquisition.json',dict(recording_uuid='r0'))
+        ledger(args,recordings={'r0':'awaiting ordered independent admission'},pending=['r0'])
+        clock[0]+=601
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(ahead.subprocess,'run',execute)
+    monkeypatch.setattr(ahead.time,'sleep',lambda _:save(args.out/'r0'/'capture.json',dict(status='captured')))
+    result=ahead.supervise(args)
+    assert len(calls)==1 and float(calls[0][calls[0].index('--native-capacity-wait-until')+1])==pytest.approx(1600)
+    assert result['config']['native_capacity_wait'] is True
+
+
+def test_native_capacity_wait_needs_cutoff(setup):
+    args,rows,worker=setup
+    args.defer_native_export=True;args.native_capacity_wait=True
+    args.campaign_args=['--','--touch-anchors','--phone-ip','phone','--tunnel-python','python',
+        '--rig-owner','owner','--attachment-directory','Attachments','--rsd','address','port']
+    with pytest.raises(ValueError,match='native capacity wait'):
+        ahead.supervise(args)

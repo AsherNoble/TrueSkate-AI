@@ -101,6 +101,7 @@ def evaluate(model, records, split, device):
     from .timed_metrics import ContactBreakdown
     totals=np.zeros(5,np.int64)
     errors=[]
+    per_track={}
     groups={}
     detail=ContactBreakdown()
     clip_memberships=region_count=unique_frames=0
@@ -118,6 +119,8 @@ def evaluate(model, records, split, device):
             detail.add(row,labels,pred,q,matched,t[a:a+n])
             totals+=counts
             errors+=err
+            for k,(_,track_errors) in enumerate(tracks):
+                per_track.setdefault(k,[]).extend(track_errors)
             for group,value in [(f"{row['park']}/{condition_name(row)}",counts)]+[(f"track-{k}",v[0]) for k,v in enumerate(tracks)]:
                 groups.setdefault(group,np.zeros(5,np.int64))[:] += value
     if not totals[0]:
@@ -130,6 +133,16 @@ def evaluate(model, records, split, device):
     metrics["by_condition_and_track"]={g:fmt(c) for g,c in groups.items()}
     metrics["matched_p90_down_us_lift_us_xy"]=np.quantile(errors,.9,axis=0).tolist() if errors else None
     metrics.update(detail.report())
+    def spread(rows):
+        # Matched contacts only: onset/lift error in ms and worst same-time path distance.
+        if not rows:
+            return None
+        e=np.asarray(rows,float)
+        return dict(matched=len(e),median_down_ms=float(np.median(e[:,0])/1e3),median_lift_ms=float(np.median(e[:,1])/1e3),
+                    p90_down_ms=float(np.quantile(e[:,0],.9)/1e3),p90_lift_ms=float(np.quantile(e[:,1],.9)/1e3),
+                    down_within_8ms=float(np.mean(e[:,0]<=8000)),lift_within_8ms=float(np.mean(e[:,1]<=8000)),
+                    path_within_2pct=float(np.mean(e[:,2]<=.02)),path_within_5pct=float(np.mean(e[:,2]<=.05)))
+    metrics["matched_error_summary"]=dict(all=spread(errors),**{f"track-{k}":spread(v) for k,v in sorted(per_track.items())})
     if used_overlap:
         metrics.update(evaluation_scope='unique-native-overlap-union-v1',
                        clip_memberships=clip_memberships,unique_evaluation_regions=region_count,
@@ -188,7 +201,16 @@ def bundle_preflight(manifest, *, width=12):
     return result
 
 
-def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None):
+def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None,lr=.001,
+          onoff_weight=1.,patience=None,init=None):
+    """Fit on the train split; keep the validation-selected best.pt.
+
+    v2 options (absent from the config at their defaults, so v1 runs stay
+    resumable): ``onoff_weight`` scales the contact on/off losses;
+    ``patience`` selects on validation event F1 (strict F1 breaks ties) and
+    stops after that many epochs without a new best; ``init`` warm-starts from
+    another timed checkpoint of the same width, scored on validation as epoch 0.
+    """
     identity,records=load_bundle(manifest)
     if expected_bundle is not None and identity!=expected_bundle:
         raise ValueError("timed bundle contents changed after upload")
@@ -201,6 +223,17 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
     if latest.exists()!=resume or epochs<1 or width<1:
         raise ValueError("invalid resume state, epoch count or model width")
     config=dict(width=width,seed=seed,bundle=identity,step_us=STEP_US)
+    if lr!=.001:
+        # Older checkpoints omit the original 1e-3 rate; keep their configs resumable.
+        config["lr"]=lr
+    if onoff_weight!=1:
+        config["onoff_weight"]=float(onoff_weight)
+    if patience is not None:
+        if patience<1:
+            raise ValueError("patience must be positive")
+        config.update(select="event_f1",patience=int(patience))
+    if init is not None:
+        config["init"]=file_hash(init)
     transforms=Counter(frame_transform_version(row) for row,_,_,_ in records if row["split"]=="train")
     if any(episode_selection(row) for row,_,_,_ in records):
         config['evaluation_scope']='unique-native-overlap-union-v1'
@@ -211,8 +244,12 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
         config.update(frame_transform=DIRECT_FRAME_TRANSFORM,training_frame_transforms=dict(transforms))
     torch.manual_seed(seed)
     model=TimedTeacher(width).to(device)
-    opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.01)
+    opt=torch.optim.AdamW(model.parameters(),lr=lr,weight_decay=.01)
     first,best,history=1,(-1.,-1.),[]
+    def selection_key(val):
+        return (val["event_f1"],val["strict_f1"]) if patience is not None else (val["strict_f1"],val["event_f1"])
+    def best_epoch():
+        return max(history,key=lambda row:(selection_key(row["validation"]),-row["epoch"]))["epoch"] if history else 0
     if resume:
         ck=torch.load(latest,map_location=device,weights_only=False)
         if ck["schema"]!=CHECKPOINT or ck["config"]!=config:
@@ -220,20 +257,37 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
         first,best,history=ck["epoch"]+1,tuple(ck["best"]),ck["history"]
+    elif init is not None:
+        start=torch.load(init,map_location=device,weights_only=False)
+        if start.get("schema")!=CHECKPOINT or start["config"]["width"]!=width or start["config"]["step_us"]!=STEP_US:
+            raise ValueError("warm start needs a timed checkpoint of the same width")
+        model.load_state_dict(start["model"])
+        began=time.monotonic()
+        val=evaluate(model,records,"validation",device)
+        history.append(dict(epoch=0,validation=val,seconds=time.monotonic()-began,init_epoch=start["epoch"]))
+        best=selection_key(val)
+        payload=dict(schema=CHECKPOINT,config=config,model=model.state_dict(),epoch=0)
+        atomic_save(payload,out/"best.pt")
+        atomic_save(dict(**payload,best=best,history=history,optimizer=opt.state_dict()),latest)
+        (out/"validation.json").write_text(json.dumps(history,indent=2))
+        commit()
+        print(json.dumps(history[-1]),flush=True)
     for epoch in range(first,epochs+1):
+        if patience is not None and history and history[-1]["epoch"]-best_epoch()>=patience:
+            break
         began=time.monotonic()
         model.train()
         batches=DataLoader(dataset,batch_size=1,shuffle=True,generator=torch.Generator().manual_seed(seed+epoch))
         for item in batches:
             item={k:v.to(device) for k,v in item.items()}
             opt.zero_grad(set_to_none=True)
-            loss=loss_function(model(item["video"],item["frame_s"],item["query_s"]),item)
+            loss=loss_function(model(item["video"],item["frame_s"],item["query_s"]),item,onoff_weight)
             if not torch.isfinite(loss):
                 raise ValueError("nonfinite timed teacher loss")
             loss.backward()
             opt.step()
         val=evaluate(model,records,"validation",device)
-        key=(val["strict_f1"],val["event_f1"])
+        key=selection_key(val)
         metrics=dict(epoch=epoch,validation=val,seconds=time.monotonic()-began)
         history.append(metrics)
         payload=dict(schema=CHECKPOINT,config=config,model=model.state_dict(),epoch=epoch)
@@ -262,27 +316,108 @@ def load_model(checkpoint,device):
     return model.eval(),data
 
 
+class StreamingInference:
+    """infer_arrays over one continuous segment, fed one frame at a time.
+
+    Keeps only one window plus its context in memory, so a long human video
+    never needs all of its frames at once. Results match infer_arrays.
+    """
+    def __init__(self,model,device):
+        self.model,self.device=model,device
+        self.frames,self.pts=[],[]
+        self.offset=0        # absolute index of self.frames[0]
+        self.next=0          # absolute start of the next window to run
+        self.first=None
+        self.parts={}
+        model.eval()
+
+    def _run(self,a,b,last_us):
+        lo,hi=max(0,a-7),b+8
+        frames=self.frames[lo-self.offset:hi-self.offset]
+        pts=np.asarray(self.pts[lo-self.offset:hi-self.offset],np.int64)
+        start,stop=self.pts[a-self.offset],self.pts[b-self.offset]
+        q=query_grid(self.first,last_us)
+        qi=q[(q>=start)&(q<stop)]
+        if not len(qi):
+            return
+        device=self.device
+        x=torch.from_numpy(np.array(frames)).permute(0,3,1,2)[None].to(device)
+        def relative(t):
+            return torch.as_tensor((t-pts[0])/1e6,dtype=torch.float32,device=device)[None]
+        with torch.inference_mode():
+            pred=self.model(x,relative(pts),relative(qi))
+        for key,value in pred.items():
+            self.parts.setdefault(key,[]).append(value[0].cpu().numpy())
+
+    def push(self,pts_us,frame):
+        if self.first is None:
+            self.first=pts_us
+        self.frames.append(frame);self.pts.append(pts_us)
+        n=self.offset+len(self.frames)
+        # A window is final only when it ends at the last frame; run earlier ones once
+        # their right context exists and their end is not the segment's last frame.
+        while self.next+WINDOW+8 < n:
+            a=self.next;b=a+WINDOW
+            # Any q below pts[b] is far from the unknown segment end, so any later last_us gives the same cells.
+            self._run(a,b,self.pts[b-self.offset]+WINDOW*STEP_US)
+            self.next=b
+            drop=max(0,self.next-7-self.offset)
+            del self.frames[:drop];del self.pts[:drop];self.offset+=drop
+
+    def finish(self):
+        n=self.offset+len(self.frames)
+        last=self.pts[-1]
+        for a in range(self.next,n-1,WINDOW):
+            self._run(a,min(a+WINDOW,n-1),last)
+        if not self.parts:
+            raise ValueError("video has no complete 2 ms intervals")
+        q=query_grid(self.first,last)
+        return q,decode({key:np.concatenate(vals) for key,vals in self.parts.items()},q)
+
+
 def export_video(checkpoint,video,device):
     from trueskate_ai.collection.native_video import native_frames
     model,info=load_model(checkpoint,device)
     version=frame_transform_version(info["config"])
     transform=make_frame_transform(version)
-    times,frames=[],[]
-    for t,f in native_frames(video):
-        times.append(round(t*1e6))
-        frames.append(transform(f))
-    pts=np.array(times,np.int64)
-    images=np.array(frames)
-    cuts=np.r_[0,np.flatnonzero(np.diff(pts)>50000)+1,len(pts)]
     intervals,contacts=[],[]
-    for a,b in zip(cuts[:-1],cuts[1:]):
-        if b-a<2 or pts[b-1]-pts[a]<2*STEP_US:
-            continue
-        q,events=infer_arrays(model,images[a:b],pts[a:b],device)
+    def close(segment):
+        if segment is None or len(segment.pts)+segment.offset<2 or segment.pts[-1]-segment.first<2*STEP_US:
+            return
+        q,events=segment.finish()
         intervals.append([int(q[0]),int(q[-1])+STEP_US-1])
         contacts.extend(events)
+    segment,previous=None,None
+    for t,f in native_frames(video,trimmed=True):
+        t=round(t*1e6)
+        if segment is None or t-previous>50000:
+            close(segment)
+            segment=StreamingInference(model,device)
+        segment.push(t,transform(f))
+        previous=t
+    close(segment)
     return validate_labels(dict(schema=SCHEMA,timebase="native-video-us",tracks_known=[True]*3,roles_known=[False]*2,
         source=dict(kind="model1-prediction",checkpoint=file_hash(checkpoint),epoch=info["epoch"],
                     training_bundle=info["config"]["bundle"],video_sha256=file_hash(video),
                     **({"frame_transform":version} if "frame_transform" in info["config"] else {})),
         contacts=contacts,valid_intervals_us=intervals))
+
+
+def test_once(manifest,run_dir,device,*,commit=lambda:None,expected_bundle=None):
+    """Score the validation-selected best.pt on the test split exactly once per run."""
+    run_dir=Path(run_dir)
+    identity,records=load_bundle(manifest)
+    if expected_bundle is not None and identity!=expected_bundle:
+        raise ValueError("timed bundle contents changed after upload")
+    model,info=load_model(run_dir/"best.pt",device)
+    if info["config"]["bundle"]!=identity:
+        raise ValueError("test requires this bundle's validation-selected best.pt")
+    with (run_dir/"test-exposure.json").open("x") as handle:
+        json.dump(dict(bundle=identity,checkpoint=file_hash(run_dir/"best.pt"),epoch=info["epoch"],
+                       started=time.time()),handle)
+    commit()
+    result=dict(bundle=identity,epoch=info["epoch"],checkpoint=file_hash(run_dir/"best.pt"),
+                test=evaluate(model,records,"test",device))
+    (run_dir/"test-results.json").write_text(json.dumps(result,indent=2))
+    commit()
+    return result

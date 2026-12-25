@@ -137,3 +137,35 @@ def test_tunnel_only_connection_verifies_target_and_never_queries_wda(tmp_path,m
     args=SimpleNamespace(rsd=['registered','1234'],tunnel_python='python',device_id_file='registered-identity')
     with run_comparison.connection(args,tmp_path,require_wda=False) as info:assert info==('registered','1234')
     assert len(calls)==1 and calls[0][-3:]==['registered','1234','registered-identity']
+
+
+def _launch_fixture(tmp_path,monkeypatch,outcomes):
+    """outcomes: per runner, 'exit' (ends before ready) or 'ready'."""
+    monkeypatch.setattr(run_comparison.subprocess,'run',lambda args,**kw:None)
+    monkeypatch.setattr(run_comparison.time,'sleep',lambda _:None)
+    ready=[False];runners=[]
+    class Runner:
+        def __init__(self,cmd,**kw):
+            self.outcome=outcomes[len(runners)];runners.append(self);self.done=False
+            if self.outcome=='ready':ready[0]=True
+        def poll(self):return None if self.outcome=='ready' and not self.done else 1
+        def terminate(self):self.done=True
+        def wait(self,timeout=None):return 0
+    monkeypatch.setattr(run_comparison.subprocess,'Popen',Runner)
+    monkeypatch.setattr(run_comparison,'http',lambda *_a,**_kw:{'value':{'ready':ready[0]}})
+    args=SimpleNamespace(rsd=['registered','1234'],tunnel_python='python',device_id_file='id',phone_ip='phone',runner='runner')
+    return args,runners
+
+
+def test_wda_launch_relaunches_a_runner_that_ended_before_ready(tmp_path,monkeypatch):
+    args,runners=_launch_fixture(tmp_path,monkeypatch,['exit','ready'])
+    with run_comparison.connection(args,tmp_path) as info:assert info==('registered','1234')
+    assert len(runners)==2 and 'attempt 2 of 3' in (tmp_path/'wda.log').read_text()
+    assert sorted(p.name for p in tmp_path.iterdir())==['wda.log']
+
+
+def test_wda_launch_fails_after_bounded_attempts(tmp_path,monkeypatch):
+    args,runners=_launch_fixture(tmp_path,monkeypatch,['exit']*3)
+    with pytest.raises(RuntimeError,match='bounded XR2 WDA launch failed'):
+        with run_comparison.connection(args,tmp_path):pytest.fail('no WDA')
+    assert len(runners)==run_comparison.WDA_LAUNCH_ATTEMPTS==3

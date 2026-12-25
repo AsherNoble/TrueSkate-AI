@@ -15,7 +15,7 @@ from .dvt_transition import save_ready
 
 
 @contextmanager
-def observer(args, rsd, event):
+def observer(args, rsd, event, *, seconds=59):
     from collect_timed_pico_capture import cleanup_step
     # Load and validate the fixed gesture before consuming the native recorder budget.
     motion_probe.workshop_push()
@@ -25,7 +25,7 @@ def observer(args, rsd, event):
     challenge=secrets.token_hex(16)
     save_ready(endpoint,dict(address=rsd[0],port=int(rsd[1]),challenge=challenge))
     cmd=[args.tunnel_python,str(Path(__file__).with_name('dvt_transition.py')),str(args.out),
-         '--device-id-file',str(args.device_id_file),'--arm-before-recording','--game-first','--capture-seconds','59']
+         '--device-id-file',str(args.device_id_file),'--arm-before-recording','--game-first','--capture-seconds',str(seconds)]
     try:
         with (control/'observer.log').open('x') as log:
             before=time.monotonic()

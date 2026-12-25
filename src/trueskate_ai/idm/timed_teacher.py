@@ -50,7 +50,7 @@ class TimedTeacher(nn.Module):
                     move_xy=self.move_xy(ctx).sigmoid().reshape(b,n,2,2,2))
 
 
-def _track_loss(pred, target, index, swap):
+def _track_loss(pred, target, index, swap, onoff_weight=1.):
     order = [1,0,2] if swap else [0,1,2]
     known = target["known"][index][:,order]
     levels = target["level"][index][:,order]
@@ -60,8 +60,9 @@ def _track_loss(pred, target, index, swap):
         return (value*mask).sum()/mask.sum().clamp(min=1)
     event_weight = torch.tensor(24.,device=edges.device)
     occupancy_known=known & target["level_known"][index][:,order]
-    loss = masked(F.binary_cross_entropy_with_logits(pred["level"][index],levels,reduction="none"),occupancy_known)
-    loss += masked(F.binary_cross_entropy_with_logits(pred["edges"][index],target["soft_edges"][index][:,order],
+    # Contact on/off: occupancy plus touch-down/lift edges (``onoff_weight`` scales both).
+    loss = onoff_weight*masked(F.binary_cross_entropy_with_logits(pred["level"][index],levels,reduction="none"),occupancy_known)
+    loss += onoff_weight*masked(F.binary_cross_entropy_with_logits(pred["edges"][index],target["soft_edges"][index][:,order],
                    reduction="none",pos_weight=event_weight),known[...,None])
     position_in_cell=pred["offsets"][index]
     outside=F.relu(target["edge_lower"][index][:,order]-position_in_cell)+F.relu(position_in_cell-target["edge_upper"][index][:,order])
@@ -85,12 +86,12 @@ def _track_loss(pred, target, index, swap):
     return loss+masked(move_error,move_mask[...,None])
 
 
-def loss_function(pred, target):
+def loss_function(pred, target, onoff_weight=1.):
     losses = []
     for i, role in enumerate(target["roles"]):
-        same = _track_loss(pred,target,i,False)
+        same = _track_loss(pred,target,i,False,onoff_weight)
         # Anatomy-free examples supervise consistent tracks across a window.
-        losses.append(same if role.any() else torch.minimum(same,_track_loss(pred,target,i,True)))
+        losses.append(same if role.any() else torch.minimum(same,_track_loss(pred,target,i,True,onoff_weight)))
     return torch.stack(losses).mean()
 
 

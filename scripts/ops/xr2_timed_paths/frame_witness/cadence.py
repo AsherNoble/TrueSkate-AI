@@ -103,6 +103,7 @@ def physical_recording(folder,uid,windows,budget,*,include_bounds=False):
 def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
     """Extract layout images and screenshot grids from the verified marker decode."""
     from trueskate_ai.collection.native_video import make_swscale_reformatter
+    from trueskate_ai.collection import native_decode_cache as decode_cache
     small,grids=[],[]
     layout,full_gray=make_swscale_reformatter(),make_swscale_reformatter()
     lazy=os.environ.get('TRUESKATE_LAZY_SCOPE_GRIDS')=='1'
@@ -117,6 +118,8 @@ def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
             shape=(frame.height,frame.width)
             if source_shape is None:source_shape=shape
             elif source_shape!=shape:raise ValueError('native frame size changed during phase verification')
+            if writer is not None:
+                writer.frame(frame)
             return
         gray=full_gray(frame,format='gray').to_ndarray()
         if xy is None:
@@ -125,9 +128,42 @@ def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
                       (w*(.08+.84*(np.arange(80)+.5)/80)).astype(int))
         sums=gray[xy].reshape(32,4,20,4).sum(axis=(1,3))
         grids.append(((sums+8)//16).astype(np.uint8).ravel())
-    native,(pts,_,opening,closing,_)=fit_bookends(folder,max_time_us,observe_frame=observe)
+        if writer is not None:
+            writer.frame(frame)
+    writer=None
+    if decode_cache.root() is not None:
+        # One strict decode serves publish and the later verify_export/pack.
+        # Lazy scope grids record no grids; their selected grids are rebuilt
+        # from the movie exactly as after an ordinary decode.
+        witness_modules=_decode_cache_modules()
+        cached=decode_cache.read(folder,need=('pts','codes','small') if lazy else ('pts','codes','small','grids'),
+                                 witness_modules=witness_modules)
+        if cached is not None:
+            native,(pts,_,opening,closing,_)=fit_bookends(folder,max_time_us,
+                decoded=(cached.pts.tolist(),cached.marker_codes()))
+            grids=(DeferredScopeGrids(folder,pts,(cached.height,cached.width)) if lazy else cached.grids)
+            result=native,pts,cached.small,grids
+            return (*result,(opening,closing)) if include_bookends else result
+        try:
+            writer=decode_cache.Writer(folder,len(load(folder/'native_pts.json')),witness_modules)
+        except (OSError,ValueError,KeyError,TypeError):
+            writer=None
+    codes=[]
+    try:
+        native,(pts,_,opening,closing,_)=fit_bookends(folder,max_time_us,observe_frame=observe,record=codes.extend)
+    except BaseException:
+        if writer is not None:writer.abort()
+        raise
     result=native,pts,np.stack(small),DeferredScopeGrids(folder,pts,source_shape) if lazy else np.stack(grids)
+    if writer is not None:
+        writer.commit(codes,result[2],None if lazy else result[3])
     return (*result,(opening,closing)) if include_bookends else result
+
+
+def _decode_cache_modules():
+    """Modules whose code produces cached marker codes, layout images and grids."""
+    from .. import acquisition_clock,game_witness
+    return (acquisition_clock,game_witness,sys.modules[__name__])
 
 
 class DeferredScopeGrids:
@@ -536,10 +572,10 @@ def _diagnostic_code_identity():
     from . import cadence_pixels,display_events
     from .. import acquisition_clock,clock_envelope,game_witness,workshop_bookends
     from ..replaykit import game_scope,game_coast
-    from trueskate_ai.collection import native_video,gameplay_filter,skateboards
+    from trueskate_ai.collection import native_video,gameplay_filter,skateboards,native_decode_cache
     modules=(sys.modules[__name__],cadence_pixels,display_events,acquisition_clock,clock_envelope,
              game_witness,workshop_bookends,game_scope,game_coast,collect_pico_gestures,record_pico_kickflips,
-             native_video,gameplay_filter,skateboards)
+             native_video,gameplay_filter,skateboards,native_decode_cache)
     return dict(sources={m.__name__:digest(Path(m.__file__)) for m in modules},
                 python=sys.version,opencv=cv2.__version__,numpy=np.__version__,pillow=PIL.__version__,
                 pyav=av.__version__,av_libraries={name:list(version) for name,version in av.library_versions.items()})

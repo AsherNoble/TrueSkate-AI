@@ -112,7 +112,7 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
         prior=dict(recording_uuid=str(uuid.uuid4()),hitches=2,matched_frames=675,display_sha256='a'*64)
         monkeypatch.setattr(cadence,'qualify_diagnostic',lambda path,**kw:prior)
         @contextmanager
-        def observe(args,rsd,event):
+        def observe(args,rsd,event,*,seconds=59):
             assert not recording[0] and steps==['before']
             observed.append('trace')
             try: yield source_process

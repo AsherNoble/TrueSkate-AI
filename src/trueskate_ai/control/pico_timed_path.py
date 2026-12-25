@@ -7,6 +7,7 @@ import json
 
 from trueskate_ai.control import pico_protocol as wire
 from trueskate_ai.control.live_touch import SPIN_POINT
+from trueskate_ai.data.control_hitboxes import spin_tap_is_valid
 from trueskate_ai.data.usable_region import path_is_usable
 from trueskate_ai.policy.execution_trace import receiver_slot_us
 
@@ -124,8 +125,9 @@ def prepare_gestures(gestures, *, allow_reset=False):
         xy = tuple((_hid(x), _hid(y)) for x, y in points)
         reset = allow_reset and finger == 0 and all(p == RESET_POINT for p in xy)
         if finger == 2:
-            if any(p != SPIN_HID for p in xy):
-                raise ValueError('spin must remain at the dedicated spin point')
+            # Any point inside the inset spin hitbox; one stationary press.
+            if any(p != xy[0] for p in xy) or not spin_tap_is_valid(xy[0]):
+                raise ValueError('spin must be a stationary press inside the spin hitbox')
         elif not reset and (not path_is_usable(points) or
                             not path_is_usable([(x / 10000, y / 10000) for x, y in xy])):
             raise ValueError('authored path leaves the operator-approved region')

@@ -6,7 +6,8 @@ import random
 from trueskate_ai.collection.pico_gestures import FAMILIES, sample_gesture
 from trueskate_ai.control import pico_timed_path as timed
 from trueskate_ai.control.live_touch import SPIN_POINT
-from trueskate_ai.data.control_hitboxes import segment_is_safe
+from trueskate_ai.data.control_hitboxes import (SPIN_TAP_JITTER_VERSION, SPIN_TAP_REGION_HID,
+                                                 CONTROL_SAFETY_MARGIN_POINTS, segment_is_safe, spin_tap_point)
 
 SCHEMA = 'pico-training-schedule-v2'
 BOARD_PHASE_US = 942
@@ -21,6 +22,38 @@ CONTINUOUS_PROFILE = 'compact-42s-continuous-stock-v1'
 CONTINUOUS_INTERVALS = ((700,41_300),)
 COMPACT_PROFILES = {COMPACT_PROFILE: COMPACT_INTERVALS, ASYMMETRIC_PROFILE: ASYMMETRIC_INTERVALS,
                     CONTINUOUS_PROFILE: CONTINUOUS_INTERVALS}
+# Longer continuous stock plans for 2- and 3-minute native recordings (explore
+# smoke 2026-12-08). profile -> (duration_ms, intervals, recording_s, sequences).
+# Same sequence density as the 42 s plan (10 sequences per 40.6 s), 50:50 mix.
+# The 95 s profile is the two-minute default: in the campaign the in-recording
+# setup took 13.4-14.1 s, which leaves 100 s plans under 1 s of the 4 s reserve.
+# The 155 s profile is the three-minute one (operator, 2026-12-09) with the same
+# 19.5 s setup allowance: 180 - 1.5 stop - 4 reserve - 155 = 19.5 s. The 160 s
+# smoke profile leaves only 14.5 s and stays experimental.
+LONG_CONTINUOUS_PROFILES = {
+    'continuous-95s-stock-v1': (95_000, ((700, 94_300),), 120, 22),
+    'continuous-100s-stock-v1': (100_000, ((700, 99_300),), 120, 24),
+    'continuous-155s-stock-v1': (155_000, ((700, 154_300),), 180, 38),
+    'continuous-160s-stock-v1': (160_000, ((700, 159_300),), 180, 40),
+}
+CONTINUOUS_PROFILES = {CONTINUOUS_PROFILE, *LONG_CONTINUOUS_PROFILES}
+RECORDING_SECONDS = 60
+# A board finger lifted for less than this before touching down again is not
+# seen by the game: it draws one continuous path, so labels (two contacts)
+# disagree with the screen. Round-3 audit clip 35: 10 ms merged; 30-35 ms
+# gaps were seen (GESTURES.md, IDM-CLIP-AUDIT-R3-20261210). Builders reject it.
+MIN_SAME_FINGER_GAP_MS = 25
+
+
+def profile_duration_ms(profile):
+    if profile in LONG_CONTINUOUS_PROFILES:
+        return LONG_CONTINUOUS_PROFILES[profile][0]
+    return COMPACT_DURATION_MS if profile in COMPACT_PROFILES else DURATION_MS
+
+
+def recording_seconds(profile):
+    """Native recorder length the plan was sized for (one minute unless a long profile)."""
+    return LONG_CONTINUOUS_PROFILES[profile][2] if profile in LONG_CONTINUOUS_PROFILES else RECORDING_SECONDS
 
 # All start differences across concurrently active contacts exceed the XR 120 ms stagger.
 CONTACT_MIX = {'single': 0.40, 'dual': 0.30, 'finger-spin': 0.15, 'dual-spin': 0.15}
@@ -44,6 +77,28 @@ def end_ms(gesture):
 
 def shifted(gestures, ms):
     return [dict(g, onset_ms=round(g['onset_ms'] + ms, 3)) for g in gestures]
+
+
+def check_same_finger_gaps(gestures, *, report_step_us=None, board_phase_us=BOARD_PHASE_US,
+                           min_gap_ms=MIN_SAME_FINGER_GAP_MS):
+    """Reject a board finger (0/1) lifting for under ``min_gap_ms`` before its next contact.
+
+    With ``report_step_us`` the physical down/lift report slots are checked
+    (the 5 ms retime can shorten an authored gap by up to one report).
+    """
+    origin = 1_000_000 + board_phase_us
+    def edge(ms):
+        us = origin + round(ms * 1000)
+        return us if report_step_us is None else timed._nearest_slot(us, report_step_us)
+    last = {}
+    for g in sorted(gestures, key=lambda g: g['onset_ms']):
+        finger = g['finger']
+        if finger not in (0, 1):
+            continue
+        down, up = edge(g['onset_ms']), edge(end_ms(g))
+        if finger in last and down - last[finger] < min_gap_ms * 1000:
+            raise ValueError(f'same finger lifts for under {min_gap_ms} ms between contacts')
+        last[finger] = max(up, last.get(finger, up))
 
 
 def check_geometry(gestures):
@@ -243,6 +298,11 @@ def _human_sequence(rng, parent, variation, *, budget_ms=5000):
 
 
 def training_intervals(duration_ms, timing_profile=None):
+    if timing_profile in LONG_CONTINUOUS_PROFILES:
+        expected, intervals, _, _ = LONG_CONTINUOUS_PROFILES[timing_profile]
+        if duration_ms != expected:
+            raise ValueError('unsupported training schedule duration')
+        return intervals
     if duration_ms == DURATION_MS and timing_profile is None:
         return TRAINING_INTERVALS
     if duration_ms == COMPACT_DURATION_MS and (timing_profile is None or timing_profile in COMPACT_PROFILES):
@@ -255,7 +315,7 @@ def calibration(duration_ms=DURATION_MS, timing_profile=None):
     # board/phone exchanges and actual native/display evidence, not these old
     # in-game straight sweeps. Only the explicit continuous profile omits them.
     intervals=training_intervals(duration_ms,timing_profile)
-    if timing_profile==CONTINUOUS_PROFILE:
+    if timing_profile in CONTINUOUS_PROFILES:
         return []
     # Keep the original 350 and 450 ms clearances after the two training blocks.
     first, second = intervals
@@ -318,6 +378,7 @@ def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections, contac
             if max(map(end_ms, contacts)) > limit_ms:
                 raise ValueError('does not fit bounded sequence interval')
             check_contact_profile(contacts, contact_profile)
+            check_same_finger_gaps(contacts)
             placed = shifted(contacts, start_ms)
             preflight(placed, max(map(end_ms, placed)))
         except ValueError as exc:
@@ -329,8 +390,27 @@ def _sequence(rng, kind, config, parents, limit_ms, start_ms, rejections, contac
     raise ValueError(f'unable to construct {kind}/{config} after preflight: {dict(rejections)}')
 
 
+def jitter_spin_taps(gestures, rng):
+    """Move every spin press to its own uniform point inside the inset spin hitbox.
+
+    Returns new gesture dicts; the press stays stationary for its whole hold.
+    """
+    result = []
+    for g in gestures:
+        if g['finger'] == 2:
+            x, y = spin_tap_point(rng)
+            g = dict(g, xs=[x]*len(g['xs']), ys=[y]*len(g['ys']))
+        result.append(g)
+    return result
+
+
+def spin_tap_metadata(seed_key):
+    return dict(version=SPIN_TAP_JITTER_VERSION, rng_key=seed_key, region_hid=list(SPIN_TAP_REGION_HID),
+                inset_points=CONTROL_SAFETY_MARGIN_POINTS)
+
+
 def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False, contact_profile='all',
-                  allow_reviewed_routine_fallback=False):
+                  allow_reviewed_routine_fallback=False, spin_jitter=False):
     if split not in ('train','validation','test') or any(p['split'] != split for p in parents):
         raise ValueError('parent split mismatch')
     if human_percent not in (20, 50):
@@ -392,14 +472,21 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
             sequences.append(dict(metadata, sequence_id=sid, gesture_ids=ids))
             onset += width+margin
     traces.sort(key=lambda g:(g['onset_ms'],g['finger']))
+    spin_key = None
+    if spin_jitter:
+        # A separate stream: the board geometry matches the fixed-spin plan of the same seed.
+        spin_key = f'pico-spin-tap-v1/{split}/{seed}'
+        traces = jitter_spin_taps(traces, random.Random(spin_key))
     preflight(traces, DURATION_MS)
     check_contact_profile(traces, contact_profile)
+    check_same_finger_gaps(traces)
     return dict(schema=SCHEMA, trajectory_version=timed.VERSION, seed=seed, split=split,
         board_phase_us=BOARD_PHASE_US, duration_ms=DURATION_MS, gestures=traces, sequences=sequences,
         scheduled_training_intervals_ms=TRAINING_INTERVALS, requested_mix={'procedural':(100-human_percent)/100,'human-derived':human_percent/100},
         random_family_weights=FAMILIES, random_layout_weights=weights, human_variant_weights=VARIANT_MIX,
         **({'reviewed_only': True} if reviewed_only else {}),
         **({'contact_profile': contact_profile} if contact_profile != 'all' else {}),
+        **({'spin_tap': spin_tap_metadata(spin_key)} if spin_jitter else {}),
         requested_human_slots=outcomes,
         five_seed_human_mix=({'varied':0.,'failed':.20,'nominal-success':.80} if fallback
                              else {'varied':.60,'failed':.20,'nominal-success':.20}),

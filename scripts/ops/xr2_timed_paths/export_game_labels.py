@@ -343,8 +343,8 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),
         from .replaykit.stock import MANIFEST, SOURCE, verify_stock
         from .frame_witness import cadence
         source_mode = capture.get('frame_witness_source')
-        from trueskate_ai.collection.pico_training_schedule import CONTINUOUS_PROFILE
-        if plan.get('timing_profile')==CONTINUOUS_PROFILE:
+        from trueskate_ai.collection.pico_training_schedule import CONTINUOUS_PROFILES
+        if plan.get('timing_profile') in CONTINUOUS_PROFILES:
             # Only the current independent stock route can omit the historical
             # in-game optical calibration sweeps. The signed helper, board and
             # native/display evidence remain mandatory and are checked below.
@@ -488,6 +488,10 @@ def publish(folder,receiver,max_time_us,max_xy,additional_receivers=()):
             (Path(work)/name).replace(folder/name)
     if proof['status']=='passed':
         stock_cache.write(cache,proof.get('witness'))
+    else:
+        # No pack follows a withheld proof; drop its recorded decode now.
+        from trueskate_ai.collection import native_decode_cache
+        native_decode_cache.discard(folder)
     return proof
 
 

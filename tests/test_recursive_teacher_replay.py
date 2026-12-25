@@ -140,3 +140,49 @@ def test_used_report_accepts_only_same_corpus_compact_lineage(tmp_path,monkeypat
     monkeypatch.setattr(timed_dataset,'load_bundle',lambda *a:('compact',[({'id':'different'},None,None,None)]))
     with pytest.raises(ValueError,match='membership differ'):
         recursive.used_families(coverage,compact)
+
+
+def test_mixed_variation_and_jittered_spin_are_seeded_and_recorded(campaign):
+    from trueskate_ai.data.control_hitboxes import SPIN_TAP_REGION_HID
+    recordings,export,_,_,lo=campaign
+    labels,source=load_sources(recordings,export)['human']
+    labels['contacts'].pop(2) # two-active overlap with spin
+    sources={'human':(labels,source,[(lo+150_000,lo+770_000)])}
+    rows=parents()
+    for row in rows:
+        row['roles']=['index','middle']
+        row['role_details']=[dict(role_source='manual',geometry_status='as_proposed')]*2
+        row.update(seed_family=row['source_id'],video_sha256='1'*64)
+    template=sched.make_schedule(17,'train',rows,human_percent=50,reviewed_only=True,
+                                 contact_profile='two-active',spin_jitter=True)
+    def adapt():
+        return recursive.adapt_template(template,sources,set(),template_sha256='a'*64,replace_count=1,
+                                        prior_bundle=source['teacher']['training_bundle'],variation='mixed')[0]
+    plan=adapt()
+    assert plan==adapt()
+    replaced=plan['recursive_replay']['replaced'][0]
+    assert replaced['variation'] in recursive.MIXED_VARIATION
+    changed=next(s for s in plan['sequences'] if s.get('label_origin')=='model1-prediction')
+    assert changed['variation']==replaced['variation'] and changed['perturbation']['time_scale']!=1
+    spin=[g for g in plan['gestures'] if g['sequence_id']==changed['sequence_id'] and g['finger']==2]
+    assert spin
+    x0,y0,x1,y1=SPIN_TAP_REGION_HID
+    for g in spin:
+        assert len(set(g['xs']))==1 and len(set(g['ys']))==1
+        assert x0<=round(g['xs'][0]*10000)<=x1 and y0<=round(g['ys'][0]*10000)<=y1
+
+
+def test_excerpts_with_a_short_same_finger_gap_are_dropped_not_repaired(campaign):
+    from plan_timed_teacher_replay import replace_sequence
+    recordings,export,template,sid,lo=campaign
+    labels,source=load_sources(recordings,export)['human']
+    labels['contacts'].pop(2)                       # board + spin overlap, as in the adapter test
+    replace_sequence(template,sid,labels,source,lo,lo+770_000,'exact')   # 72 ms gap: fine
+    close=deepcopy(labels)
+    close['contacts'][1]['down_us']=lo+88_000       # same board track lifted for only 10 ms
+    close['contacts'][1]['samples'][0][0]=lo+88_000
+    spans=recursive.candidate_intervals(close)
+    assert (lo,lo+78_000) in spans and not any(a==lo and b>lo+78_000 for a,b in spans)
+    assert all(not (a<lo+78_000 and b>lo+88_000) for a,b in spans)
+    with pytest.raises(ValueError,match='under 25 ms'):
+        replace_sequence(template,sid,close,source,lo,lo+770_000,'exact')

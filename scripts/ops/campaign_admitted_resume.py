@@ -46,14 +46,26 @@ def semantic_hash(path, *, omit_functions=(), omit_methods=(), only_functions=No
     return hashlib.sha256(ast.dump(tree,include_attributes=False).encode()).hexdigest()
 
 
+def _module_file(name):
+    # Locate the module's source without executing it: importing
+    # timed_dataset only for its path costs ~5.5 s of torch import per callback.
+    import importlib.util,sys
+    module=sys.modules.get(name)
+    if module is not None:return Path(module.__file__)
+    spec=importlib.util.find_spec(name)
+    if spec is None or not spec.origin or not spec.has_location:raise ValueError('admission code module not found: '+name)
+    return Path(spec.origin)
+
+
 def _code_paths():
     from xr2_timed_paths import export_game_labels, direct_touch_clock, analyze
-    from trueskate_ai.idm import timed_dataset
     from trueskate_ai.collection import skateboards
     from trueskate_ai.control import pico_timed_path
     files=[Path(__file__),Path(__file__).with_name('run_timed_pico_campaign.py'),
            Path(__file__).with_name('prior_pilot_smoke.py'),
-           *(Path(m.__file__) for m in (export_game_labels,direct_touch_clock,analyze,timed_dataset,skateboards,pico_timed_path))]
+           *(Path(m.__file__) for m in (export_game_labels,direct_touch_clock,analyze)),
+           _module_file('trueskate_ai.idm.timed_dataset'),
+           *(Path(m.__file__) for m in (skateboards,pico_timed_path))]
     return {p.name:p.resolve() for p in files}
 
 

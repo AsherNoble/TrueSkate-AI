@@ -212,3 +212,57 @@ def test_reviewed_only_missing_varied_test_parent_uses_explicit_routine_fallback
     assert all(g['role'] in ('index','middle') for g in plan['gestures'] if g['role_source'] == 'manual')
     with pytest.raises(ValueError, match='reviewed-only'):
         sched.make_schedule(7, 'test', rows, allow_reviewed_routine_fallback=True)
+
+
+def test_long_continuous_profiles_size_recording_and_omit_sweeps():
+    from trueskate_ai.collection import pico_training_schedule as sched
+    assert sched.recording_seconds(None) == sched.recording_seconds(sched.CONTINUOUS_PROFILE) == 60
+    for profile, (duration, intervals, seconds, _) in sched.LONG_CONTINUOUS_PROFILES.items():
+        assert sched.profile_duration_ms(profile) == duration
+        assert sched.training_intervals(duration, profile) == intervals
+        assert sched.calibration(duration, profile) == []
+        # Gameplay fits the native stop (seconds - 1.5) after ~10 s setup and the 4 s reserve.
+        assert duration / 1000 <= seconds - 1.5 - 10 - 4
+        with pytest.raises(ValueError):
+            sched.training_intervals(sched.COMPACT_DURATION_MS, profile)
+
+
+def test_same_finger_gap_minimum_is_25_ms_authored_and_physical():
+    def g(finger, onset, length=100.):
+        return dict(finger=finger, onset_ms=onset, times_ms=[0., length])
+    sched.check_same_finger_gaps([g(0, 0), g(0, 125)])               # 25 ms: allowed
+    sched.check_same_finger_gaps([g(0, 0), g(1, 110), g(2, 101)])    # other finger / spin: not a gap
+    with pytest.raises(ValueError, match='under 25 ms'):
+        sched.check_same_finger_gaps([g(0, 0), g(0, 110)])           # round-3 clip 35: 10 ms
+    with pytest.raises(ValueError, match='under 25 ms'):             # an earlier longer contact still holds
+        sched.check_same_finger_gaps([g(1, 0, 500), g(1, 200, 50), g(1, 510)])
+    # physical 5 ms report slots: rounding is monotonic, so 25 ms authored stays >= 25 ms
+    for phase in (0, 942, 2_400, 4_999):
+        sched.check_same_finger_gaps([g(0, 0, 101.3), g(0, 126.3)], report_step_us=5_000, board_phase_us=phase)
+        with pytest.raises(ValueError, match='under 25 ms'):
+            sched.check_same_finger_gaps([g(0, 0, 101.3), g(0, 111.3)], report_step_us=5_000, board_phase_us=phase)
+
+
+def test_procedural_and_human_schedules_never_hold_a_short_same_finger_gap():
+    for seed in range(40):
+        for _ in (0,):
+            plan = sched.make_schedule(seed, 'train', parents(), human_percent=50,
+                                       contact_profile=('two-active', 'all')[seed % 2], spin_jitter=True)
+            sched.check_same_finger_gaps(plan['gestures'])
+
+
+
+def test_human_excerpt_with_a_short_same_finger_gap_is_rejected_not_repaired():
+    close = parents()
+    varied = close[2]                                           # whole routines stay as they are
+    varied['roles'] = ['middle', 'middle']                      # same finger, lifted 10 ms
+    varied['gestures'][1] = dict(varied['gestures'][1], onset_s=1.21, release_s=1.51)
+    seen = 0
+    for seed in range(20):
+        try:
+            plan = sched.make_schedule(seed, 'train', close, human_percent=50)
+        except ValueError:
+            continue
+        sched.check_same_finger_gaps(plan['gestures'])
+        seen += any('under 25 ms' in r['reason'] for r in plan['rejections'])
+    assert seen

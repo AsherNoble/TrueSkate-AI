@@ -47,8 +47,13 @@ def phone_log(folder):
     return path, rows
 
 
-def read_movie(folder, top_fraction=.12, *, observe_frame=None):
-    """Check every decoded PTS and read marker cells. An observer receives the same frames."""
+def read_movie(folder, top_fraction=.12, *, observe_frame=None, decoded=None, record=None):
+    """Check every decoded PTS and read marker cells. An observer receives the same frames.
+
+    decoded: (times, codes) recorded from this same strict decode by
+    native_decode_cache; every check below is made on those recorded values.
+    record: called once with the marker codes after a complete checked decode.
+    """
     from trueskate_ai.collection.native_video import native_frames
     import os
     marker_reformat=None
@@ -58,6 +63,16 @@ def read_movie(folder, top_fraction=.12, *, observe_frame=None):
     saved = np.asarray(load(folder/'native_pts.json'), dtype=float)
     if saved.ndim != 1 or not np.isfinite(saved).all() or len(saved)<2 or np.any(np.diff(saved)<=0):
         raise ValueError('invalid saved native frame times')
+    if decoded is not None:
+        times,codes=decoded
+        if observe_frame is not None or len(times)!=len(codes):
+            raise ValueError('recorded native decode cannot feed a frame observer')
+        for i,t in enumerate(times):
+            if i >= len(saved) or abs(t-saved[i]) > .51e-6:
+                raise ValueError('original decoded PTS differs from saved clock')
+        if len(codes) != len(saved):
+            raise ValueError('native PTS and frame count disagree')
+        return saved, list(codes)
     codes=[]
     for i,(t,frame) in enumerate(native_frames(folder/'native.mp4')):
         if i >= len(saved) or abs(t-saved[i]) > .51e-6:
@@ -69,6 +84,8 @@ def read_movie(folder, top_fraction=.12, *, observe_frame=None):
             observe_frame(frame)
     if len(codes) != len(saved):
         raise ValueError('native PTS and frame count disagree')
+    if record is not None:
+        record(codes)
     return saved, codes
 
 

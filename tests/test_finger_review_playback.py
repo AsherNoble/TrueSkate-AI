@@ -122,11 +122,11 @@ def isolated_review(tmp_path, gestures=None):
                 pytest.fail(f'Chrome exited during startup: {process.returncode}')
             lines = port_file.read_text().splitlines() if port_file.is_file() else []
             return lines[0] if lines else None
-        port = eventually(debug_port)
+        port = eventually(debug_port, timeout=60)  # Chrome can start slowly on a busy CI machine
         def tab():
             with urlopen(f'http://127.0.0.1:{port}/json/list',timeout=2) as listing:
                 return next((t for t in json.load(listing) if t['url']=='about:blank'),None)
-        sock = websocket.create_connection(eventually(tab)['webSocketDebuggerUrl'],suppress_origin=True,timeout=5)
+        sock = websocket.create_connection(eventually(tab, timeout=60)['webSocketDebuggerUrl'],suppress_origin=True,timeout=5)
         stack.callback(sock.close)
         page = ChromePage(sock)
         page.call('Emulation.setDeviceMetricsOverride',width=1000,height=900,deviceScaleFactor=1,mobile=False)

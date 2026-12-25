@@ -171,6 +171,40 @@ clock evidence and measured USB labels. If all proposals fail, keep the report
 and improve the teacher or select more originals; do not substitute predictions
 as training labels.
 
+### Two- and three-minute recording rounds (round 3 onwards)
+
+Rounds from round 3 use 95 s continuous plans in two-minute native recordings
+(`continuous-95s-stock-v1`, the builder default). The 100 s profile left under
+1 s of the 4 s reserve after the campaign's 13–14 s setup. From round 3b
+(operator, 2026-12-09) three-minute recordings are allowed with 155 s plans
+(`--profile continuous-155s-stock-v1`, 38 sequences, four parents, the same
+19.5 s setup allowance); the 160 s smoke profile stays experimental. Each long
+plan joins whole sequences from consecutive 52 s originals of one split. Every
+long plan is half procedural and half human-derived (22 sequences at 95 s);
+any predicted replays are always kept.
+
+```bash
+python scripts/ops/build_long_recording_plans.py procedural --evidence-root "$evidence" \
+    --roles "$roles" --start-seed "$seed" --counts 240 60 60 --out "$round/plans-2m"
+python scripts/ops/build_long_recording_plans.py convert \
+    --proposals "$v2plans/index.json" --out "$round/human/plans-2m"
+python scripts/ops/build_recursive_round_manifest.py --index "$round/plans-2m/index.json" \
+    --park-inputs "$round/park-inputs.json" --clips-per-cell "$clips" --rows-per-cell "$rows" \
+    --plans-dir "$rig_round/plans-2m" --name "$name" --out "$round/manifest-01.json"
+python scripts/ops/extend_round_manifest.py ...   # human-derived rows, --interleave
+```
+
+The campaign's clip caps are stated per 42 s of recording. A long plan scales
+them: for 95 s, a dense cap of 12 becomes 27 and the overlap cap of 20 becomes
+45; for 155 s they become 44 and 73.
+`run_timed_pico_campaign.py` does this automatically. Do not start a take
+with less than its recording length plus 5 s left. Size wrapper batches with
+`scripts/ops/round_batch_timing.py`: two-minute takes give 2 per 900 s tunnel
+batch and 6 per 1800 s; three-minute takes give 2 and 4. To move a bound round's
+untouched rows to another plan length, pause it and run
+`scripts/ops/replan_round_rows.py` (retires untouched rows, keeps every touched
+row and ledger disposition, records the migration and an audit folder).
+
 ## Offline verification
 
 ```bash
@@ -461,6 +495,27 @@ pixels on the rig before enabling it. On the laptop the bounded profile
 reproduced the actual proof and label bytes while using less process CPU,
 but did not improve single-recording wall time. VideoToolbox was slower
 after exact format normalization and is not enabled.
+
+Without a cache, each recording is decoded four times: ffprobe's strict
+check, the stock witness in publish, the witness again in `verify_export`
+during pack, and the RGB pass. Set `TRUESKATE_NATIVE_DECODE_CACHE` to an
+owner-only scratch directory in the label worker's and campaign's environment
+and publish's single PyAV decode also records each frame's PTS, marker code,
+layout image, screenshot grid and `pyav-area-rgb24-128x288-v1` RGB. Pack's
+`verify_export` then reruns the whole witness and label reconstruction on
+those values, and pack copies the same RGB rows. No frame is decoded again,
+and every check still runs. Each entry, about 650 MB, is bound to the
+movie's SHA-256, the producing code and library versions, and per-array
+digests. Any mismatch is an ordinary miss, which decodes as before. Entries
+are dropped after registration or a withheld proof, and at most four are
+kept. ffprobe remains the one strict pre-cleanup decode: plain PyAV accepted
+three of five byte-flipped HEVC files that `-err_detect explode` refused.
+With lazy scope grids (`TRUESKATE_LAZY_SCOPE_GRIDS=1`, the rig default) the
+entry holds no screenshot grids: publish still decodes only the selected-grid
+prefix after its single full pass, `verify_export` reuses the recorded PTS,
+marker codes and layout images and rebuilds only those selected grids, and
+pack copies the recorded RGB rows (read sequentially, not memory-mapped). The
+legacy RGB transform is unchanged and always decodes.
 
 The standard physical cadence is 2 ms. An offline-only fallback for a USB host
 stall is a distinct timed firmware build with

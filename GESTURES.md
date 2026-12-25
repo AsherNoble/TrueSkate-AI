@@ -62,7 +62,7 @@ The kind depends only on the path, never on speed.
 | Term | Meaning |
 |---|---|
 | **request** | One call to WDA that performs gestures: a W3C `perform()` or a `perform_trick_gestures` call. One request per sequential gesture ([hard rule](#one-request-per-gesture-hard-rule)). |
-| **recording** | One XCTest screen recording, one minute long. |
+| **recording** | One XCTest screen recording: one minute long, two minutes for the continuous 95 s plan profile, or three minutes for the continuous 155 s plan profile (allowed 2026-12-09). |
 | **clip** | A window of a recording used for training: 120 frames (2 s at 60 fps) for curved and trick IDM, 32 frames for linear IDM. |
 | **label** | The commanded gestures attached to a clip, in clip time. |
 | **trail** | The line True Skate draws under a moving finger. |
@@ -554,8 +554,23 @@ segments relative to one board-clock origin. Down and lift use the nearest
 its requested position, and the final down report carries the endpoint.
 Between those points the board reports the intended position at the midpoint
 of each 2 ms interval. Lift retains the last active coordinates. Each finger
-needs a distinct lift report before its next contact. Different fingers can
-overlap, and spin uses the established third-contact position.
+needs a distinct lift report before its next contact, and plan builders keep
+every board finger lifted for at least 25 ms between contacts
+(`pico_training_schedule.MIN_SAME_FINGER_GAP_MS`). The game misses a shorter
+lift and draws one continuous path, so the labels' two contacts disagree with
+the screen: in the round-3 clip spot check (IDM-CLIP-AUDIT-R3-20261210) a 10 ms
+same-finger gap merged into one path (clip 35), while clips with 30–35 ms gaps
+showed two. Procedural and human-derived schedules, IDM-proposed replay
+excerpts and joined long plans that would break this minimum are rejected,
+never repaired; IDM training drops clips that contain such a gap. Different
+fingers can overlap, and spin uses the third contact. Spin is one stationary press anywhere inside
+the spin hitbox inset by 16 logical points (`control_hitboxes.SPIN_TAP_REGION_HID`,
+HID x 387–1445, y 3764–4471; the firmware guard checks the same box and refuses a
+moving spin). New plans from `plan_timed_pico_capture.py` and
+`build_recursive_pico_plans.py` draw each press point from a seeded stream
+(`spin-tap-uniform-inset16-v1`, plan key `spin_tap`) that leaves board geometry
+unchanged; `--fixed-spin` and `make_schedule(spin_jitter=False)` keep the legacy
+centre (916, 4118). Labels record the press point the USB reports carried.
 
 The player's evidence keeps the original gesture, scheduled windows, USB
 submissions, successful completions and raw lifts separately. The current

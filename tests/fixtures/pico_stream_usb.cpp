@@ -206,7 +206,15 @@ static void physical_profile() {
   next.contacts[0]={true,5000,1500};assert(!xr_profile(prev,next,nullptr)); // missing corner
   next.contacts[0]={true,5000,7000};assert(xr_profile(prev,next,nullptr));
   next.contacts[2]={true,916,4118};assert(xr_profile(prev,next,nullptr));
-  next.contacts[2].x=917;assert(!xr_profile(prev,next,nullptr));
+  next.contacts[2]={true,387,3764};assert(xr_profile(prev,next,nullptr)); // inset corner
+  next.contacts[2]={true,1445,4471};assert(xr_profile(prev,next,nullptr)); // opposite corner
+  next.contacts[2]={true,386,4118};assert(!xr_profile(prev,next,nullptr)); // outside inset
+  next.contacts[2]={true,916,4472};assert(!xr_profile(prev,next,nullptr));
+  next.contacts[2]={true,1446,4118};assert(!xr_profile(prev,next,nullptr));
+  prev[2]={true,916,4118};next.contacts[2]={true,917,4118};
+  assert(!xr_profile(prev,next,nullptr)); // spin never moves while held
+  next.contacts[2]={true,916,4118};assert(xr_profile(prev,next,nullptr));
+  prev[2]={};
   prev={};next={};next.contacts[0]={true,5000,700};assert(!xr_profile(prev,next,nullptr)); // near reset: forbidden
   prev={};next={};next.contacts[0]={true,5000,692};assert(xr_profile(prev,next,nullptr)); // exact reset tap
   prev[0]={true,5000,692};assert(xr_profile(prev,next,nullptr)); // held in place

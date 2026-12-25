@@ -12,6 +12,7 @@ epoch; fetch them with `modal volume get trueskate-models trick-model1-v0/<run> 
   train    --bundle-hash H --run NAME --approved-budget-usd X --max-seconds S [--epochs N] [--batch-size N]
            [--resume] [--pico]
   test     --bundle-hash H --run NAME --approved-budget-usd X --max-seconds S   (once per run)
+           [--timed --budget-ledger L]   (timed: scores the run's validation-selected best.pt)
   summary  --run-dir DIR   (a fetched run: the chosen epoch's validation, and test if scored)
 """
 from __future__ import annotations
@@ -30,7 +31,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/"src"))
 
-DATA_VOLUME = "trueskate-trick-model1"
+DATA_VOLUME = os.environ.get("TRUESKATE_IDM_DATA_VOLUME", "trueskate-trick-model1")  # override per dataset
 MODELS_VOLUME = "trueskate-models"
 RUNS = "trick-model1-v0"
 PICO_RUNS = "pico-model1"
@@ -68,17 +69,23 @@ def execute(args) -> dict:
         raise ValueError("absolute training deadline has expired")
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.run) or not re.fullmatch(r"[a-f0-9]{64}", args.bundle_hash):
         raise ValueError("a simple run name and an exact bundle hash are required")
-    recipe = {k: getattr(args, k, None) for k in ("epochs", "base_channels", "batch_size")}
+    recipe = {k: getattr(args, k, None) for k in ("epochs", "base_channels", "batch_size", "lr",
+                                                    "onoff_weight", "patience", "init")}
     recipe = {k: v for k, v in recipe.items() if v is not None}
     timed = getattr(args,"timed",False)
+    if recipe.keys() & {"lr","onoff_weight","patience","init"} and not timed:
+        raise ValueError("--lr, --onoff-weight, --patience and --init apply to the timed teacher only")
+    if "init" in recipe and (not re.fullmatch(r"[a-zA-Z0-9_-]+/best\.pt", recipe["init"])):
+        raise ValueError("--init names <run>/best.pt under the timed runs folder")
     if timed:
-        if args.command!="train" or getattr(args,"test_after",False) or args.pico:
+        if getattr(args,"test_after",False) or args.pico:
             raise ValueError("timed teacher uses a separate training run and explicit final test")
         if recipe.get("batch_size",1) != 1:
             raise ValueError("timed teacher currently uses one native window per batch")
         if not args.budget_ledger:
             raise ValueError("timed training requires a shared cumulative budget ledger")
         job_identity=dict(run=args.run,bundle_hash=args.bundle_hash,recipe=recipe,
+                          **({"command":"test"} if args.command=="test" else {}),
                           seconds=seconds,resume=getattr(args,"resume",False))
         if args.job_file and args.job_file.exists():
             prior=json.loads(args.job_file.read_text())
@@ -98,7 +105,9 @@ def execute(args) -> dict:
     models = modal.Volume.from_name(MODELS_VOLUME)
 
     @app.function(image=image, gpu="L4", cpu=(4, 4), memory=(16384, 16384), timeout=seconds, serialized=True,
-                  retries=0, max_containers=1, scaledown_window=2, ephemeral_disk=128*1024, volumes={"/data": data, "/models": models})
+                  retries=0, max_containers=1, scaledown_window=2,
+                  # Modal now rejects ephemeral disks under 512 GiB; the timed teacher reads the volume directly.
+                  **({} if timed else dict(ephemeral_disk=512*1024)), volumes={"/data": data, "/models": models})
     def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after, launch_token, stop_at, timed):
         if launch_token:
             # The same Modal input may restart on a new container after preemption.
@@ -121,10 +130,17 @@ def execute(args) -> dict:
             if left<1:
                 raise TimeoutError("timed teacher runtime reservation expired")
             signal.alarm(left)
-            from trueskate_ai.idm.timed_training import train as timed_train
+            from trueskate_ai.idm.timed_training import train as timed_train, test_once as timed_test
+            if mode=="test":
+                return timed_test(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,"cuda",
+                                  commit=models.commit,expected_bundle=bundle_hash)
             return timed_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,
                                width=recipe.get("base_channels",24),epochs=recipe.get("epochs",60),
-                               device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash)
+                               device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash,
+                               **({"lr":recipe["lr"]} if "lr" in recipe else {}),
+                               **({"onoff_weight":recipe["onoff_weight"]} if "onoff_weight" in recipe else {}),
+                               **({"patience":recipe["patience"]} if "patience" in recipe else {}),
+                               **({"init":Path("/models")/TIMED_RUNS/recipe["init"]} if "init" in recipe else {}))
         if pico:  # frames are stored compressed; expand them onto local disk to memory-map
             from trueskate_ai.idm.pico_clips import bundle_hash as pico_hash, expand
             bundle = expand(bundle, Path("/tmp/bundle"))
@@ -243,9 +259,12 @@ def summary(run_dir: Path) -> dict:
                 or latest["epoch"]!=history[-1]["epoch"]):
             raise ValueError("inconsistent timed checkpoint or validation history")
         chosen=next(row for row in history if row["epoch"]==best["epoch"])
-        return dict(schema=CHECKPOINT,epochs=latest["epoch"],chosen_epoch=best["epoch"],
+        result=dict(schema=CHECKPOINT,epochs=latest["epoch"],chosen_epoch=best["epoch"],
                     bundle=latest["config"]["bundle"],config=latest["config"],
                     validation=chosen["validation"],epoch_seconds=[row["seconds"] for row in history])
+        if (run_dir/"test-results.json").exists():
+            result["test"]=json.loads((run_dir/"test-results.json").read_text())
+        return result
     pointer = json.loads((run_dir/"latest.json").read_text())
     chosen = int(pointer["best_checkpoint"][6:9])
     validation = json.loads((run_dir/f"validation-{chosen:03}.json").read_text())["summary"]
@@ -281,15 +300,19 @@ def main(argv=None):
         r.add_argument("--approved-budget-usd", type=float, required=True)
         r.add_argument("--max-seconds", type=int, required=True)
         r.add_argument("--pico", action="store_true", help="a Pico bundle (idm/pico_clips.py)")
+        r.add_argument("--timed",action="store_true",help="three-track timed Pico teacher")
+        r.add_argument("--budget-ledger",type=Path,help="same local ledger for every timed campaign GPU reservation")
+        r.add_argument("--job-file", type=Path)
         if mode == "train":
             r.add_argument("--epochs", type=int)
             r.add_argument("--base-channels", type=int)
             r.add_argument("--batch-size", type=int)
             r.add_argument("--resume", action="store_true")
-            r.add_argument("--job-file", type=Path)
+            r.add_argument("--lr", type=float, help="timed teacher AdamW rate (default 1e-3)")
+            r.add_argument("--onoff-weight", type=float, help="timed: scale of the contact on/off losses (default 1)")
+            r.add_argument("--patience", type=int, help="timed: stop after N epochs without a better validation event F1")
+            r.add_argument("--init", help="timed: warm-start from <run>/best.pt on the models volume")
             r.add_argument("--test-after", action="store_true")
-            r.add_argument("--timed",action="store_true",help="three-track timed Pico teacher")
-            r.add_argument("--budget-ledger",type=Path,help="same local ledger for every timed campaign GPU reservation")
             r.add_argument("--deadline-epoch",type=float,help="absolute UTC POSIX deadline, in addition to the runtime cap")
     s = sub.add_parser("summary")
     s.add_argument("--run-dir", type=Path, required=True)

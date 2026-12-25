@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from trueskate_ai.control.live_touch import SPIN_POINT
+from trueskate_ai.data.control_hitboxes import SPIN_TAP_REGION
 
 SCHEMA = "pico-timed-contacts-v1"
 STEP_US = 2_000
@@ -48,8 +49,12 @@ def validate_labels(labels):
         pts = np.array([s[1:] for s in samples] + [c["lift_xy"]], dtype=float)
         if pts.shape != (len(samples) + 1, 2) or not np.isfinite(pts).all() or np.any((pts < 0) | (pts > 1)):
             raise ValueError("invalid normalized contact coordinates")
-        if track == 2 and not np.allclose(pts, SPIN_XY, rtol=0, atol=.000051):
-            raise ValueError("spin changed position")
+        if track == 2:
+            # Older captures press the centre; jittered ones anywhere in the inset hitbox.
+            x0, y0, x1, y1 = SPIN_TAP_REGION
+            if (not np.allclose(pts, pts[0], rtol=0, atol=.000051)
+                    or not (x0 - .000051 <= pts[0, 0] <= x1 + .000051 and y0 - .000051 <= pts[0, 1] <= y1 + .000051)):
+                raise ValueError("spin changed position or left the spin hitbox")
         for field,stamp in (("down_interval_us",down),("up_interval_us",up)):
             lo,hi=c.get(field,(stamp,stamp))
             if type(lo) is not int or type(hi) is not int or not lo<=stamp<=hi:
