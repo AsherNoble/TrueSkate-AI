@@ -11,11 +11,23 @@ them. Link a record only when one exists. Current state lives in
 - **Result** One connection carried all 300 replies with reuse enabled, versus 300 connections before. The first failed poll still cancelled playback. Rig latency and admission rates remain unmeasured.
 - **Decision** Keep the original client by default. Allow an exact recording name to opt in on a future batch and record only counters and maximum reply latency.
 
+## 2026-12-13 — Original and compact restore coverage (offline)
+
+- **Ran** checked E and G admission and training indexes against the saved sample receipts. Ran 52 isolated staging and verification tests.
+- **Result** the samples shared only labels and the skateboard catalogue with their respective compact bundles. Neither restored any compact frame or timestamp array. Both receipts failed the compact proof check as expected.
+- **Decision** restore each compact archive once in private scratch after ordinary verification. Recheck the staged bytes and source listing, reconstruct links and verify the loader before any separately reviewed cleanup.
+
 ## 2026-12-13 — Verified V4g archive and fresh schedules (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
 
 - **Ran** Matched the four V4g admissions to the storage receipts and checked 426 more schedules offline against the existing plan pool.
 - **Result** All 47 archive objects matched. A 189-file restore passed ordinary admission. The 1,039 schedules use 4,156 unique parent seeds. All 72,702 same-finger gaps were at least 25 ms.
 - **Decision** Keep V4h's 15 plans fixed. Use the expanded pool from V4i. Recheck free space and include verification and cleanup in the rate.
+
+## 2026-12-13 — Compact metadata timing and R2 inventory (offline)
+
+- **Ran** checked F receipt times, replayed all ten metadata reads per pair against simulated storage and reconciled 112 legacy R2 receipts with removal and audit records.
+- **Result** F averaged 86 seconds per pair. Its recorded 13–16 second gap between names includes local checks. With 20 ms simulated delay per read, paired checks took 138 ms median versus 257 ms serial. All 218 storage tests passed.
+- **Decision** leave serial reads as default and measure both dry runs under a future reviewed lease. The five shortlisted R2 pairs are 2.33 GiB logically and contribute zero capacity until independently cleared and verified.
 
 ## 2026-12-13 — V4g foreground stop and idle decode handoff (M1-RECURSIVE-ROUND4G-20261213)
 
@@ -23,17 +35,41 @@ them. Link a record only when one exists. Current state lives in
 - **Result** Four complete takes yielded 292 trainable clips. V4a–f have 2,267 verified clips. Across 190 offline tests the collector kept the two-thread ceiling, strict native decode, admission checks and single-take tunnel.
 - **Decision** On fresh park and board blocks, allow a fully transferred movie to finish decoding in the next tunnel only if the previous labels and packs are complete. Drain normally after a fault or withhold. Count time through storage release before judging the gain.
 
+## 2026-12-13 — R4g verified handback and F compact recovery (IDM-DRIVE-TRANCHE-ROUND4G-20261213)
+
+- **Ran** archived four G takes and the 292-clip bundle, restored 189 files through ordinary admission and checked 47 cloud objects independently. Restored F separately and matched the original loader and all 15 hard-link pairs.
+- **Result** A–G reached 2,559 verified clips. Releasing eight G originals left 72.29 GiB free. Five reviewed F frame pairs raised it to 75.17 GiB. Total elapsed time to release was 48.16 minutes.
+- **Decision** size future windows from actual disk readings. Keep E and G compact data, all sidecars, withheld movies and audit evidence. The E–G mix projects about 92 GiB more retained evidence after compact rotation.
+
+## 2026-12-13 — R4f verified handback (IDM-DRIVE-TRANCHE-ROUND4F-20261213)
+
+- **Ran** verified five recording archives and the training bundle, restored a full 189-file recording through ordinary admission and checked the protected evidence after reclaiming ten inactive original pixel files.
+- **Result** all 58 cloud objects matched, bringing A–F to 2,267 clips. Active work took 29.64 minutes. A service restart delayed independent checks and total elapsed time reached 54.46 minutes. The rig released with 75.35 GiB free.
+- **Decision** resume interrupted handbacks from receipts. Keep withheld movies and compact data. The proposed G release passed 541 offline tests and still needs a matching closed handoff.
+
 ## 2026-12-13 — Double Infinity marker stop and V4f closure (M1-RECURSIVE-ROUND4F-20261213)
 
 - **Ran** Recovered 70136 after WDA dropped out following disarm. Decoded all 10,481 frames, verified attachment cleanup and withheld the 180.298 s movie. Reviewed only the deck on 70120. Settled 70124 with capture paused.
 - **Result** V4f closed at 365 eligible clips from five takes. The first 73 Double Infinity clips bring all ten parks into the corpus. Preflight 70468 stopped before dispatch on a disabled marker option, as in V4d.
 - **Decision** Preserve the unused attempt. On a moved Double Infinity view with board 0, take the same guarded detour used for New Jersey board 2. All 79 collector tests passed offline. Confirm on a future repeat visit.
 
+## 2026-12-13 — R4e handback and earlier compact recovery (IDM-DRIVE-TRANCHE-ROUND4E-20261213)
+
+- **Ran** archived five E recordings, restored one through the original admission checks during training bundle publication, then independently restored A–D and verified their original loader digests.
+- **Result** all 58 E objects matched. A–E total 1,902 clips. E verification and original cleanup took 32.08 minutes. Reclaiming 24 older compact pairs added 84.18 minutes. The rig released with 80.09 GiB free.
+- **Decision** keep the 50 GiB floor and all withheld footage. Test batching read-only preflight checks offline while retaining fresh per-file checks, receipts and exclusive rig ownership.
+
 ## 2026-12-13 — First saved movie overlap (M1-RECURSIVE-ROUND4F-20261213)
 
 - **Ran** Started the second Newark recording 44 seconds after the first transfer finished. Kept one recording per tunnel and two decode threads. Checked all 58 Drive objects for V4e through the storage handback.
 - **Result** The second recording overlapped 167 seconds of the first decode. Both native files were decoded and both phone attachments cleared after 1,029 seconds. The first recording lacked a supported display phase. The second passed for 73 clips. The five closed archives total 1,902 clips.
 - **Decision** Keep the first recording withheld. This pair alone does not establish a throughput gain. Continue the ordinary sequence and include storage and recovery time in estimates.
+
+## 2026-12-13 — Scoped compact recovery and withheld movie review (IDM-DRIVE-RETENTION-20261212)
+
+- **Ran** tested the E-only booking check on disposable campaigns, reproduced both historical loader builds and matched all four private A–D compact scopes. Tested lossless recovery for independent timing and recovered fault examples.
+- **Result** the older loader passed 122 tests and matched 17 pairs. The E and prospective F builds passed 368 and 397 tests and matched seven pairs. Active reservations, changed sources and uncertain movie evidence stopped the affected operation.
+- **Decision** consider only the reviewed compact pairs after E releases and its own archive passes. Require fresh proof and a live plan. Keep all withheld movies pending individual review at later handoffs.
 
 ## 2026-12-13 — New Jersey preflight and V4e closure (M1-RECURSIVE-ROUND4E-20261213)
 
@@ -47,6 +83,18 @@ them. Link a record only when one exists. Current state lives in
 - **Result** Two board 0 recordings passed timing and admission for 146 clips. A board 1 timeout left a 196.597 s movie. Its saved export and recorder cleanup verified, and it failed duration as expected.
 - **Decision** Keep the Paris conversion and 5 ms gate. Retain the failed movie as evidence only. Resume after a fresh scene check and settlement of the earlier admission.
 
+## 2026-12-13 — Offline R4e verification and disk budget (IDM-DRIVE-RETENTION-20261212)
+
+- **Ran** tested the storage verifier against the E collector, including changes to the booking, closure, locks and timing evidence. Checked the A–D recording indexes and clip review inputs on the laptop.
+- **Result** all 327 tests passed. The 24 indexes matched 1,537 source windows. The largest sample needed 2.595 GiB including packs. D's board showed a deferred scratch task that yields to the physical lock.
+- **Decision** recheck the exact terms and live ownership after E releases. Reserve about 53 GiB free and check the actual sample size. Test CPU admission during compact upload only under exclusive storage control. Keep all cleanup gates.
+
+## 2026-12-13 — Verified R4d archive and rig release (IDM-DRIVE-TRANCHE-ROUND4D-20261212)
+
+- **Ran** archived six admitted recordings and 438 clips. The laptop matched all 69 Drive objects. A full 190-file restore reproduced the admission digest on the rig. No model was scored.
+- **Result** publication took 20m23s at 41.4 GB/h of source data, deep restore took 12m23s, and handback took 44m18s overall. Reclaiming the 12 verified inactive original pixel files freed 6.36 GiB. The final check found 73.08 GiB free and matched all 13 preserved preflight files for 70464.
+- **Decision** use actual free space for the next batch. Keep the compact files, timestamps, proof files and withheld recordings. The October reservation blocked the optional overlap, so the sample check ran separately.
+
 ## 2026-12-13 — Double Infinity preflight and V4d archive (M1-RECURSIVE-ROUND4D-20261212)
 
 - **Ran** Reviewed a reversed deck and a later Reset menu refusal. Preserved the entire preflight and closed the paused batch through ordinary offline admission.
@@ -58,6 +106,18 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Checked two saved movies after a foreground check timed out and blocked the earlier cleanup. Reviewed the stale menu and repeated the fixed route from the visible tabs.
 - **Result** Newark and The Berrics both matched, the equipment check passed and the receiver was disarmed. The interrupted movie remains excluded. The complete one had no supported absolute timing phase.
 - **Decision** Return to one recording per tunnel with two decode threads. Two of the first three pairs stopped. Preserve all timing and fault limits.
+
+## 2026-12-12 — Offline V4d storage timing check (IDM-DRIVE-RETENTION-20261212)
+
+- **Ran** tested isolated admission during the compact upload with the ten-park collector and disposable copies. Checked the 18 saved recording indexes and 1,099 audit windows.
+- **Result** all 256 combined tests passed. Lost leases, incomplete admission and changed inputs blocked the receipt. A retry checked the existing upload again. The projected 9–10 minute saving has no live measurement.
+- **Decision** use the overlap only with a clear exclusive booking, adequate scratch and a settled collector. Keep separate laptop verification and exact review before reclaiming any inactive pixels.
+
+## 2026-12-12 — Verified R4c storage handback (IDM-DRIVE-TRANCHE-ROUND4C-20261212)
+
+- **Ran** archived the admitted take and its compact bundle, matched all 16 Drive objects from the laptop and restored all 267 source files on the rig under the ten-park collector.
+- **Result** the original admission digest matched for all 73 validation clips. Upload and checks took 5m42s, restore and admission took 12m51s. The rig released 21m56s after the collector, with 79.76 GiB free. All four takes stayed local.
+- **Decision** keep the two timing withholds and the recovered failed take outside training. Allow for the full restore even on short handoffs and size each recording group from available scratch space.
 
 ## 2026-12-12 — First two-take V4 tranche (M1-RECURSIVE-ROUND4C-20261212)
 
@@ -71,6 +131,18 @@ them. Link a record only when one exists. Current state lives in
 - **Result** The old conversion alone exceeded four intensity levels on all five Paris pairs. Matching BT.709 luma kept all five within 0.01. The wrong image still failed and both marker checks passed on the correct one.
 - **Decision** For future captures choose the conversion once from the independent park diagnostic. Only Paris has the new tag. Preserve the current release, historical receipts and 5 ms limit.
 
+## 2026-12-12 — Offline V4 recovery and native clip audits (IDM-DRIVE-RETENTION-20261212)
+
+- **Ran** reconciled 17 compact pairs and 12 withheld paths, tested recovery across two windows and interrupted cleanup on synthetic fixtures, and checked native clip review against 254 saved recording indexes.
+- **Result** each training member downloaded once. Recovery reproduced the loader digest, links and withheld bytes. The latest collector matched all 1,026 A+B windows. Storage passed 144 tests and the R4c overlay passed 216.
+- **Decision** use one compact proof per cleared set and separate movie proofs. Keep the full restore, exclusive booking, exact plan approval and fresh cloud checks before removal. Use `clip-audit` with the collector's final episode list.
+
+## 2026-12-12 — Verified R4b storage handback (IDM-DRIVE-TRANCHE-ROUND4B-20261212)
+
+- **Ran** archived the 15 settled admits and 880-clip bundle in bounded exclusive windows, checked 172 Drive objects from the laptop, and reproduced the original admission digest on a full 188-file restore with the pinned collector.
+- **Result** 13.25 GB in recording archives and 8.18 GB in the training bundle. Archive and commit checks took 40.66 min, restore and admission took 12.36 min, and total handback time was 60.35 min. Verified removal of 30 approved inactive pixel files raised free space from 72.08 to 86.16 GiB.
+- **Decision** preserve the independent bundle index for direct Modal staging. Size later windows from measured free space and packing reserve. Measure compact and per-recording retention by inode and keep withheld evidence pending separate authorization.
+
 ## 2026-12-12 — Five new park display checks (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
 
 - **Ran** compared two withheld Paris recordings with swapped screenshot controls, then checked fresh timing in every new park.
@@ -83,11 +155,23 @@ them. Link a record only when one exists. Current state lives in
 - **Result** 154 park switches, 50 board switches, 18 setup moves and four combined cases passed. This covers all 100 ordered park pairs and 36 board pairs. The controller confirmed disarm and released the rig.
 - **Decision** use the [revised category routes](experiments/M1-ROUND4-PARK-ROUTES-20261211.md) and require separate display timing evidence for each additional park.
 
+## 2026-12-12 — First verified closed V4a storage handoff (IDM-DRIVE-TRANCHE-ROUND4A-20261211)
+
+- **Ran** archived the settled two-take tranche and 146-clip compact bundle in an exclusive storage booking, independently checked 25 cloud objects, and restored a full take through ordinary deep admission before approved pixel eviction.
+- **Result** 1.955 GB recording storage and 1.131 GB training bundle verified in 610 seconds; the 167-file restore reproduced its admission digest. Released with 97.38 GiB free after removing only the four matching inactive pixel files.
+- **Decision** retain both timing-withheld takes and local compact files pending separate evidence and dependency review. Pass exact manifest, ledger, bundle and independent index hashes to the next collector.
+
 ## 2026-12-12 — Lost rig connection during menu qualification (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
 
 - **Ran** checked both VPN paths, verified SSH and uptime on return, compared wireless logs with the WDA timeout and checked the saved menu receipts against the rig.
 - **Result** Wi-Fi disconnected at 07:57:27 UTC. The Mac stayed up through 99 failed joins and rejoined at 08:57:49 UTC. The Real tab had opened before the timeout. All 93 completed transitions passed review. The interrupted Los Angeles to Berrics route passed on fresh execution after disarm and scene checks.
 - **Decision** resume only missing cases. Prioritize an independent wired route and test it on site. [Manual recovery](../docs/RIG_RECOVERY.md) worked for status. Network wake remains untested.
+
+## 2026-12-12 — Full verified synthetic IDM archive (IDM-DRIVE-FULL-20261211)
+
+- **Ran** kept a resumable loose-file catalog, verified each tar member and uploaded object, restored a 256-member tar directly, and rehashed all 263,119 eligible files still on the rig.
+- **Result** 237 recording archives and 425 referenced supplemental objects independently verified from the laptop. Catalog covers 267,277 paths, 404.49 GB original; 65.33 GB of source paths verified in the first full parallel supplemental hour, including deduplication. Zero transfer errors.
+- **Decision** released exclusive storage at 05:54 AEDT with 99.78 GiB available. Preserve the independent catalog and recording receipts. Round 4 uses exclusive closed-tranche storage windows.
 
 ## 2026-12-12 — V4 disk reservations for admitted clips (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
 
@@ -95,93 +179,8 @@ them. Link a record only when one exists. Current state lives in
 - **Result** all 1,026 clips matched. Reserving one compact copy with 16 MiB overhead per recording used 8.94 GiB of the space budget versus 17.61 GiB for full timelines. No change to admission or training bytes.
 - **Decision** reserve compact sizes after admission and 3 GiB per pending or new take. Retain 2 GiB of scratch space, the 50 GiB floor and checks on each recording. Require hard links at V4 closure to prevent a second full copy.
 
-## 2026-12-12 — Fixed routes after the park list changed (M1-ROUND4-TEN-PARK-QUAL-20261212)
+## 2026-12-12 — Training bundle gates tranche eviction
 
-- **Ran** inspected the interrupted menu cases, measured all four tabs, repeated the full list scan and tried the two revised True Skate routes with the board disarmed.
-- **Result** Double Infinity stayed in the menu on the old route. The Glass House and The Workshop reappeared above eight targets. The new taps loaded Double Infinity with the progress strip hidden and Inbound with it visible, retaining board 00.
-- **Decision** retain the failures and restart the full matrix on separate evidence. Scroll a fixed number of times within each category, keep every PLAY tap at or above y=636 and require the usual independent timing checks before collection.
-
-## 2026-12-12 — V4 sampler coverage on V3 training timestamps (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
-
-- **Ran** compared all 120 window rotations against independently deduplicated 2 ms queries from 4,438 clips across 182 training recordings.
-- **Result** every rotation kept the same 3,008,419 positions within the 916 original spans. Input counts fell from 1,245,720 to 403,604–404,040 frames per epoch.
-- **Decision** keep the rotating sampler for V4. Check timestamp coverage again on the final additions and measure actual throughput and validation accuracy in the reviewed run.
-
-## 2026-12-12 — Select V4 audit clips from archived manifests (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
-
-- **Ran** checked the first two closed batches against the saved Drive indexes. Passed a synthetic recording through the re-cut and native reviewer without the training RGB array.
-- **Result** all 1,026 source windows matched 17 distinct movies. The synthetic review decoded 300 frames at the exact new start with all three contacts.
-- **Decision** draw the operator sample across all closed V4 clips when collection ends. Restore only the selected recordings and verify the full re-cut for each before review.
-
-## 2026-12-12 — V4 source separation and physical gaps (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
-
-- **Ran** checked all 613 V4 pool plans at the physical 5 ms report rate and matched source splits against V3's 225 recordings and admitted V4 plans.
-- **Result** 42,704 same-finger board gaps, minimum 25 ms. All 533 source videos and families stayed in one split each. No repeated plan seed within a split. No holdout scores computed.
-- **Decision** keep the plan pools, validate actual timings on every admission and require both closed collection and verified storage receipts before the next tranche.
-
-## 2026-12-12 — Close the second V4 batch (M1-RECURSIVE-ROUND4B-20261212)
-
-- **Ran** settled the final exported recording under the paused collector lease, checked all admission receipts and loaded the compact training bundle.
-- **Result** 15 recordings supplied 880 admitted clips, including 73 from 70016. All 880 survived the re-cut. Five takes failed timing checks, five were permanently withheld after capture faults and six plan rows were skipped at quota. Stock restoration passed, pending exports fell to zero and the stop field was null.
-- **Decision** give storage the settled batch. For future concurrent export stops, verify the exact recovered fault and all earlier native receipts before offline settlement. Measure two-take batches with two decode threads.
-
-## 2026-12-12 — Pack future V4 training clips from verified admission frames
-
-- **Ran** compared the usual native re-cut with copying verified RGB on two 3-minute training takes. Checked the collector, storage index and V4 loader on ten synthetic parks.
-- **Result** both methods produced identical loader digests for 41 and 73 clips. The 73-clip compact frames, timestamps and labels also matched the original V3 training files. Laptop re-cuts took 2.48 and 2.73 s versus 75.29 and 75.50 s, excluding admission, compaction and transfer. The ten-park loader check passed.
-- **Decision** reserve the required re-cut intervals during ordinary future V4 admission. At closure, use the validated source frames when coverage is complete and decode the saved movie when pixels are missing.
-
-## 2026-12-12 — Recover a stopped V4 recording after a tunnel reset (M1-RECURSIVE-ROUND4B-20261212)
-
-- **Ran** recovered the exact stopped movie on a fresh connection. Its 10,736 frames spanned 191.83 seconds. Inspected gameplay and the ME menu, then reselected Super Crown and the same board through the fixed route.
-- **Result** the rig retained the fully decoded movie, removed its single phone attachment and permanently withheld the take. The separate completed take added 73 clips, bringing this batch to 579.
-- **Decision** resume the same finite manifest. A bright concrete floor resembled an open menu to the recovery script. On this view, open ME once and confirm the menu before using its park tab.
-
-## 2026-12-12 — First V4 batch with all three recipes (M1-RECURSIVE-ROUND4B-20261212)
-
-- **Ran** four takes using procedural, V2-derived and V3-derived plans. The first tunnel's settled admissions supplied 73 procedural, 73 V2 and 18 V3 clips.
-- **Result** a later camera-position mismatch and a lost calibration foreground produced two permanently withheld takes. The latter's recovery also needed the preceding stopped recording to finish exact cleanup.
-- **Decision** continue the original finite manifest one take per tunnel, settling its saved native movie on a fresh connection before the next take. Keep the original admission checks and fault budget.
-
-## 2026-12-12 — Preserve the final take across tunnel expiry (M1-RECURSIVE-ROUND4B-20261212)
-
-- **Ran** four three-minute takes on one tunnel. WDA refused the final idle check during cleanup of the fourth saved movie. Stock firmware restoration passed.
-- **Result** the original native finalizer completed that same stopped recording on a fresh connection and reproduced its capture proof.
-- **Decision** close the capture tunnel before settling outstanding native exports on a fresh connection, then continue the same manifest with its original fault cap.
-
-## 2026-12-12 — First V4 admissions (M1-RECURSIVE-ROUND4A-20261211)
-
-- **Ran** four three-minute Inbound takes, restored stock firmware and reconciled the outstanding export under the paused collector lease.
-- **Result** two recordings supplied 73 clips each. Independent display timing withheld the other two. The final native movie and labels were complete when the physical wrapper exited, while its admission was still pending.
-- **Decision** finish queued proof and packing, then run the ordinary admission-only callback before closing each tranche.
-
-## 2026-12-12 — Stage fourfold V4 collection (M1-RECURSIVE-ROUND4-20261212)
-
-- **Ran:** checked legacy plan provenance, prepared a true procedural-only recipe, V2/V3 replay pools, receipt-driven allocation and closed-tranche packaging.
-- **Result:** the two ordinary staged initial plans are historical 50:50 recipes. The new random recipe has 38 procedural sequences and passes the unchanged geometry, gap and timing preflight.
-- **Result** V3 labeled 396 human videos (11.48 hours). Screening complete excerpts on the 5 ms grid and aligning their starts yielded 107 runnable long plans, up from zero. Of 1,261 V3 excerpts, 419 moved more than 0.5% along a screen axis.
-- **Decision** use actual admissions to balance recipes and parks. For V3, choose a different excerpt when its intact path cannot run on the physical grid.
-
-## 2026-12-11 — Round 4a staged, then held at operator request (M1-RECURSIVE-ROUND4A-20261211)
-
-- **Ran** built four fresh 155 s v2-derived/procedural plans (all passed the 25 ms gap check), staged Inbound slots 0/1 for up to 228 clips, and bound the fresh ledger to the qualified round-2 image. Disk guard checks free space each one-take batch.
-- **Result** operator requested hold during initial scene heal. PAUSE stopped the launcher before any firmware transaction or recording. Zero new clips; lease released.
-- **Decision** await the operator's prerequisite with the four-plan tranche preserved; reserve most round 4 for v3 labels.
-
-## 2026-12-11 — Five additional fixed park routes (M1-ROUND4-PARK-ROUTES-20261211)
-
-- **Ran** screenshot discovery followed by two coordinate-only menu passes in different orders on XR2.
-- **Result** 10/10 correct park loads (Paris, Berrics, LosAngeles, Double Infinity, New Jersey); Pico disarmed pre/post checks passed.
-- **Decision** use the expanded 10-park profile after qualification; retain six boards and the existing admission gates. [Record](experiments/M1-ROUND4-PARK-ROUTES-20261211.md)
-
-## 2026-12-10 — Close round 3b at 3,013 clips (M1-RECURSIVE-ROUND3B-20261209)
-
-- **Ran** verified admitted receipts and confirmed supervisor stopped after all manifest-03 rows were used; no admission or timing gate changed.
-- **Result** 3,013/3,054 clips (98.7%); remaining 41 in SLS 2016 Newark, skateboard 1. Three unused 155 s plans passed the 25 ms gap check.
-- **Decision** operator accepted the shortfall and declined the top-up. Keep the supervisor stopped; pack admitted rounds 1–3b for one capped v3 run.
-
-## 2026-12-09 — Three decode threads raise timing withholds; back to two (M1-RECURSIVE-ROUND3B-20261209)
-
-- **Ran** the native pull/decode worker at 3 threads instead of 2 (per-batch `decode-threads` file read by the round wrapper; label worker unchanged, both nice 19) for 3.7 h, then 2 threads again for 1.8 h.
-- **Result** setup times did not change (start to play 9–13 s; cadence reset 0.6–1.3 s). 3 threads: 31 takes, 15 admitted, 12 withheld on timing (mostly no independently supported display phase), 10.5 admitted gameplay min/h. 2 threads: 16 takes, 12 admitted, 1 withheld, 17.5 min/h (9 takes/h, ~390 clips/h).
-- **Decision** keep 2 threads. Decode load during a recording costs display-phase evidence even when setup looks healthy.
+- **Ran** bound the supplied recut/compact bundle's loader digest and original label/video identities to its closed tranche, then tested interruption, exact restore and corrupted training-payload refusal.
+- **Result** queue completion requires independent recording and training bundle receipts; the exact restored bundle digest matches the Modal staging verifier. Eviction rejected a missing or corrupt bundle. All 40 targeted archive/queue tests passed.
+- **Decision** publish every tranche's ready training bundle before evicting its admitted frame arrays. Preserve takes omitted by recut for separate review.
