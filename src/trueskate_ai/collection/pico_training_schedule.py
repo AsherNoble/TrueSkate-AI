@@ -135,6 +135,40 @@ def preflight(gestures, duration_ms, *, report_step_us=timed.STEP_US):
                     raise ValueError('physical overlapping downs need a 120 ms stagger')
 
 
+MOVED = .03  # a board contact whose path is at least this long (normalised) moves
+MIN_MOVING_SHARE = .4  # about two thirds of V3's board contacts move
+MIN_CONTACTS = 20  # too few to judge below this
+
+
+def path_length(points):
+    return sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+
+
+def replay_movement(plans):
+    """(moving, all) board contacts among the IDM-derived replays of these plans."""
+    moving = total = 0
+    for plan in plans:
+        ids = {s.get('sequence_id') for s in plan['sequences'] if s.get('label_origin') == 'model1-prediction'}
+        for g in plan.get('gestures', ()):
+            if g['sequence_id'] in ids and g['finger'] < 2:
+                total += 1
+                moving += path_length(list(zip(g['xs'], g['ys']))) >= MOVED
+    return moving, total
+
+
+def check_replay_movement(moving, total, *, source_share=None):
+    """Refuse a pool that replays the operator's moving gestures as near-still taps.
+
+    Path-less V2 labels and a V3 filter that rejected moving paths both did this
+    without any error (IDM-REPLAY-TAPS-20261225).
+    """
+    if total < MIN_CONTACTS:
+        return
+    floor = max(MIN_MOVING_SHARE, .75*(source_share or 0))
+    if moving/total < floor:
+        raise ValueError(f'only {moving} of {total} replayed board contacts move; expected at least {floor:.0%}')
+
+
 def replay_shift_5ms(gestures, desired_shift_ms):
     """Place a complete 2 ms replay on the 5 ms grid by moving only its start."""
     # Three 60 Hz receiver ticks and ten 5 ms reports repeat every 50 ms.

@@ -221,7 +221,7 @@ def convert(proposals, out, *, profile, teacher_version="v2"):
     index = {'pilot': {s: [] for s in SPLITS}, 'bulk': {s: [] for s in SPLITS}}
     stats = dict(profile=profile, report_step_us=STEP, proposals=str(proposals),
                  proposals_sha256=sha256(proposals.read_bytes()).hexdigest(), planned={}, rejections={}, unused={},
-                 close_gap_dropped={})
+                 close_gap_dropped={}, movement={})
     need = parents_needed(profile)
     for split in SPLITS:
         entries = sorted((e for stage in source.values() for e in stage.get(split, [])), key=lambda e: e['seed'])
@@ -238,7 +238,7 @@ def convert(proposals, out, *, profile, teacher_version="v2"):
             if plan['split'] != split or plan['seed'] != e['seed']:
                 raise ValueError('proposal identity differs from its index: ' + e['id'])
             queue.append((raw, plan))
-        rows, failures, dropped = index['bulk'][split], Counter(), []
+        rows, failures, dropped, moved = index['bulk'][split], Counter(), [], [0, 0]
         while len(queue) >= need:
             originals = queue[:need]
             try:
@@ -250,6 +250,9 @@ def convert(proposals, out, *, profile, teacher_version="v2"):
             del queue[:need]
             rid = f'recursive-{teacher_version}-{TAGS[profile]}-{originals[0][1]["seed"]:05d}'
             rows.append(_emit(out, rid, originals, compact, retimed, split, profile))
+            moved = [a + b for a, b in zip(moved, sched.replay_movement([retimed]))]
+        sched.check_replay_movement(*moved)
+        stats['movement'][split] = dict(replayed_moving=moved[0], replayed=moved[1])
         stats['planned'][split], stats['rejections'][split] = len(rows), dict(failures)
         stats['unused'][split] = [p['seed'] for _, p in queue]
         stats['close_gap_dropped'][split] = sorted({tuple(d.values()) for d in dropped})

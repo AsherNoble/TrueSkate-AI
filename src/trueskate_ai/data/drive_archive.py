@@ -263,8 +263,9 @@ class Rclone:
                 # Four recording workers need at most 4 * 4 * 16 MiB
                 # of nominal Drive chunk buffers when uploading ZIPs.
                 tuning[1] = "4"
+            # Compare contents, not dates: a retry rebuilds identical ZIPs with new dates.
             self.run("copy", str(source), str(target), "--files-from-raw", selection.name,
-                     "--immutable", *tuning, "--checkers", "4", "--stats", "0")
+                     "--immutable", "--checksum", *tuning, "--checkers", "4", "--stats", "0")
 
     def copy_from_drive(self, source: str, target: str) -> None:
         base = DEFAULT_REMOTE + "/recordings/"
@@ -275,7 +276,7 @@ class Rclone:
     def copy_index(self, content: bytes, remote: str) -> None:
         with tempfile.NamedTemporaryFile() as f:
             f.write(content); f.flush()
-            self.run("copyto", f.name, remote, "--immutable", "--stats", "0")
+            self.run("copyto", f.name, remote, "--immutable", "--checksum", "--stats", "0")
 
 
 def verify_listing(index: dict, listing: list[dict]) -> dict:

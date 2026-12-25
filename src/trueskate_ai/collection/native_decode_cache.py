@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import sys
@@ -29,6 +30,7 @@ import numpy as np
 ENV = 'TRUESKATE_NATIVE_DECODE_CACHE'
 SCHEMA = 'native-decode-products-cache-v1'
 MAX_ENTRIES = 4
+ENTRY_NAME = re.compile('[0-9a-f]{32}')
 MARKER_TOP_FRACTION = .12
 ARRAYS = ('pts', 'ticks', 'codes', 'small', 'grids', 'rgb')
 
@@ -204,9 +206,9 @@ class Writer:
 
 
 def _evict(keep):
-    """Bound disk use: keep at most MAX_ENTRIES newest entries."""
+    """Bound disk use: keep at most MAX_ENTRIES newest entries, touching nothing else."""
     try:
-        entries = [p for p in keep.parent.iterdir() if not p.name.startswith('.') and p.is_dir()]
+        entries = [p for p in keep.parent.iterdir() if ENTRY_NAME.fullmatch(p.name) and p.is_dir()]
         entries.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         for old in entries[MAX_ENTRIES:]:
             if old != keep:

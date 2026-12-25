@@ -22,7 +22,13 @@ def _open_kwargs():
     return {'hwaccel': HWAccel(device_type=device)}
 
 
-def native_frames(path):
+def native_frames(path, *, trimmed=False):
+    """Yield (time, frame) for every shown frame, refusing an incomplete decode.
+
+    `trimmed` allows a clip whose edit list hides some frames, as cutting a video
+    on the phone does. The container still counts those frames, so exactly the
+    hidden ones may be missing. Rig recordings are never trimmed and stay strict.
+    """
     with av.open(str(path), **_open_kwargs()) as movie:
         stream = movie.streams.video[0]
         # H.264 native recordings are frame-parallel. Keep a bounded CPU
@@ -32,20 +38,23 @@ def native_frames(path):
         stream.codec_context.thread_count = native_decode_threads()
         previous = -math.inf
         count = 0
-        for frame in movie.decode(stream):
+        hidden = 0
+
+        def decoded():
+            nonlocal hidden
+            for packet in movie.demux(stream):
+                hidden += trimmed and packet.is_discard
+                yield from packet.decode()
+
+        for frame in decoded():
             t = frame.time
             if frame.is_corrupt or t is None or not math.isfinite(t) or t <= previous:
                 raise ValueError(f"invalid native frame {count} at {t}")
             previous = t
             count += 1
             yield t, frame
-        if count >= 2 and stream.frames and count < stream.frames and os.environ.get('TRUESKATE_NATIVE_HWACCEL'):
-            # VideoToolbox can drop a few trailing frames at flush; acceptable only
-            # for offline human-footage labelling (opt-in), never for rig admission.
-            print(f"warning: hardware decode stopped at {count} of {stream.frames} frames: {path}", flush=True)
-            return
-        if count < 2 or (stream.frames and count != stream.frames):
-            raise ValueError(f"incomplete native decode: {count} of {stream.frames}, last PTS {previous}")
+        if count < 2 or (stream.frames and count != stream.frames - hidden):
+            raise ValueError(f"incomplete native decode: {count} of {stream.frames - hidden}, last PTS {previous}")
 
 
 def swscale_threads():

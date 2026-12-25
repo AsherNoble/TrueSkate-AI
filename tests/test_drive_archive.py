@@ -680,3 +680,25 @@ def test_bundle_index_rejects_changed_member_after_loader_verifies_it(recording,
     monkeypatch.setattr(idm, "_load_timed_bundle", load_then_mutate)
     with pytest.raises(ValueError, match="bundle member changed during validation"):
         idm.bundle_index(bundle)
+
+
+def test_real_rclone_resumes_an_upload_with_rebuilt_dates_but_refuses_new_contents(tmp_path):
+    import os
+    import shutil
+    binary = shutil.which("rclone")
+    if not binary:
+        pytest.skip("rclone is not installed")
+    source, target = tmp_path/"source", tmp_path/"target"
+    source.mkdir(); target.mkdir()
+    for name in ("a.zip", "b.zip"):
+        (source/name).write_bytes(name.encode())
+    store = ar.Rclone(binary)
+    store.copy_members(source, str(target), ["a.zip"])
+    os.utime(source/"a.zip", (1, 1))
+    store.copy_members(source, str(target), ["a.zip", "b.zip"])
+    assert (target/"b.zip").read_bytes() == b"b.zip"
+    store.copy_index(b"{}", str(target/"index.json")); store.copy_index(b"{}", str(target/"index.json"))
+    (source/"a.zip").write_bytes(b"other")
+    with pytest.raises(Exception):
+        store.copy_members(source, str(target), ["a.zip"])
+    assert (target/"a.zip").read_bytes() == b"a.zip"

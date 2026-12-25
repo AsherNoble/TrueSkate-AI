@@ -112,27 +112,54 @@ scripts need none).
 
 - The main checkout belongs to the user. Agents only read it: no edits,
   commits, checkouts or pulls there.
-- One worktree per session, at `.claude/worktrees/<name>` on its own branch
-  from `origin/main`. Claude Code sessions start with `claude -w <name>`, which
-  creates the worktree and blocks edits to the main checkout. A session that
-  starts in the main checkout moves to a new worktree before changing anything
-  (Claude Code: `EnterWorktree`; Codex: `git worktree add
-  .claude/worktrees/<name> -b <branch> origin/main`). Existing worktrees
-  elsewhere, such as `tmp/worktrees/`, stay where they are.
+- **A branch belongs to a task, not to a session.** Sessions sprawl and
+  stop mid-way; the next agent continues the same branch. Each branch has one
+  worktree, at `worktrees/<name>` in the main checkout, and one agent working in it at a time.
+- **At the start,** after the user's first prompt and before changing any file, run
+  `python3 scripts/ops/branch_check.py` and compare the request with its list of
+  unfinished work:
+  - It continues listed work: work in that worktree, read the draft PR's note, and tell the user in one line what you are continuing and its last
+    step. If that worktree is in use by another program, ask first.
+  - It is new work: from the main checkout, `git fetch origin`, then `git worktree
+    add worktrees/<name> -b <branch> --no-track origin/main`. A git hook prints the
+    list again at that point. If it needs unmerged work, continue that
+    branch or ask to merge it first; don't start a branch from another branch.
+  - It could be either: ask one short question.
+  - It needs no file changes: answer it and leave branches alone.
+  - If you made an empty worktree that you don't need, clear it with `--finish`
+    (below) after leaving it.
+- If the session drifts to unrelated work, put that on its own branch.
+- **While working,** commit small WIP commits after each working step and push
+  each one: `git push origin HEAD:refs/heads/<branch>`. Open a draft PR at the
+  first push. If the public-safety check refuses a push, fix the cause.
+- The draft PR's description is the handoff note: what it is for, what is done,
+  what is next, and anything that would surprise the next agent. Update it when
+  one of those changes. It is public and no check reads it, so keep identifiers
+  out.
+- The user may stop at any moment without a handoff. Begin inherited work with
+  `git status` and `git log`, and trust git over any note or transcript.
 - `.githooks/` refuses commits and merge commits on `main`, and pushes whose
   new commits add an identifier or bulk file (the public-safety check, commit by
   commit). Enable it once per clone with `git config core.hooksPath .githooks`.
   Never bypass it with `--no-verify`; mark a genuine false positive's line with
   `public-safety: allow`.
-- **Handoffs.** A session can be cut off by usage limits without warning; the
-  user then continues the task in the other tool (Claude Code ↔ Codex), which
-  reads the previous session's transcript.
-  - Commit small WIP commits on your branch after each working step, so git
-    always holds the current state. They are squashed at merge.
-  - A session continuing another's work uses that session's worktree
-    (`claude -w <name>` reopens `.claude/worktrees/<name>`; start Codex in
-    that directory). Begin with `git status` and `git log` there, and trust git
-    over the transcript or any handoff note where they disagree.
+
+## Merging
+
+- **The user signs off every merge; the agent does everything else.** Never merge
+  without a yes to that merge.
+- Ask when the work is finished, or when a branch is over a week old and
+  something in it works (the list marks these). Ask at a natural pause, about one
+  branch at a time, at most once per session. If the user doesn't answer, carry on.
+- Before asking, bring the branch up to date with `main` and get every check
+  passing. Then ask in two or three plain sentences: what it adds, whether the
+  checks pass, anything risky, and "Merge it?". No commit or branch jargon.
+- One yes covers squashing, waiting for the checks, merging and clearing up. If
+  something changes what the user agreed to, ask again.
+- Clear up with `python3 scripts/ops/branch_check.py --finish <branch>`, run from
+  another worktree. It deletes the branch, its GitHub copy and its worktree, and
+  refuses unless everything is already in `main`. If it refuses, report why; never
+  force it or delete by hand.
 
 ## Commit hygiene
 

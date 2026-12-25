@@ -251,3 +251,16 @@ def test_bounded_entries(tmp_path, monkeypatch):
         cadence.read_cadence_movie(other, 5000)
     assert len(list(cache.iterdir())) == native_decode_cache.MAX_ENTRIES
     assert native_decode_cache.read(first, need=('pts',)) is None
+
+
+def test_cleanup_never_touches_folders_it_did_not_make(tmp_path, monkeypatch):
+    cache = tmp_path/'shared'
+    monkeypatch.setenv(native_decode_cache.ENV, str(cache))
+    others = [cache/f'evidence-{i}' for i in range(native_decode_cache.MAX_ENTRIES+2)]
+    for folder in others:
+        folder.mkdir(parents=True, mode=0o700); (folder/'native.mp4').write_bytes(b'movie')
+    cache.chmod(0o700)
+    stock_capture(tmp_path/'first', monkeypatch)
+    cadence.read_cadence_movie(tmp_path/'first', 5000)
+    assert len(list(cache.iterdir())) == len(others)+1
+    assert all((folder/'native.mp4').read_bytes() == b'movie' for folder in others)

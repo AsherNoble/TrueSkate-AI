@@ -222,3 +222,26 @@ def test_pins_from_saved_listing():
     rows = [dict(Path="a/x.zip", Size=3, IsDir=False, Hashes=dict(sha256="a" * 64)),
             dict(Path="a", Size=0, IsDir=True), dict(Path="b", Size=1, IsDir=False, Hashes={})]
     assert dm.pins_from_listing(rows, BASE + "/recordings/") == {BASE + "/recordings/a/x.zip": (3, "a" * 64)}
+
+
+def test_keep_entries_cover_folders_and_must_match_something(rig):
+    home, _, _ = rig
+    write(home / "ev/A/one.mp4", b"1"); write(home / "ev/A/sub/two.mp4", b"2"); write(home / "ev/B/three.mp4", b"3")
+    def left(*keep):
+        return [rel for rel, _ in dm.inventory(home, ["ev"], keep=keep)]
+    assert left("ev/A") == left("./ev/A/\r") == left(str(home / "ev/A")) == ["ev/B/three.mp4"]
+    assert left("ev/A/one.mp4") == ["ev/A/sub/two.mp4", "ev/B/three.mp4"]
+    for wrong in ("A/one.mp4", "ev/missing.mp4", "../outside", "."):
+        with pytest.raises(ValueError, match="keep entry"):
+            left(wrong)
+
+
+def test_a_new_listing_cannot_replace_an_older_verified_pin(tmp_path):
+    first = dm.Catalogs([], tmp_path / "first.sqlite")
+    with first.new:
+        first.new.execute("INSERT INTO pins VALUES('drive:a.zip',3,'verified')")
+    second = dm.Catalogs([tmp_path / "first.sqlite"], tmp_path / "second.sqlite")
+    with second.new:
+        second.new.executemany("INSERT INTO pins VALUES(?,?,?)",
+                               [("drive:a.zip", 3, "changed"), ("drive:b.zip", 4, "new")])
+    assert second.pins() == {"drive:a.zip": (3, "verified"), "drive:b.zip": (4, "new")}

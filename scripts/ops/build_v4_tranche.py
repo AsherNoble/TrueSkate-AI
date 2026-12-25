@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from collect_timed_pico_capture import file_hash, load, verify_plan
+from trueskate_ai.collection.pico_training_schedule import check_replay_movement, replay_movement
 from trueskate_ai.collection.skateboards import PARKS, SLOTS
 
 TARGET = 17361
@@ -131,6 +132,7 @@ def allocation(histories, pools, park_inputs, teachers, limit, remote_dir, *, en
         quotas[cell] += goal
         park_clips[cell[0]] += goal
         budget -= goal
+    moved = defaultdict(Counter)
     order = None
     if ensure_mix:
         stock = {v: sum(len(available[v, s]) for s in ("train", "validation", "test")) for v in RECIPES}
@@ -162,6 +164,8 @@ def allocation(histories, pools, park_inputs, teachers, limit, remote_dir, *, en
                     or entry["id"] in reserved or plan["split"]!=split or plan["seed"]!=entry["seed"]):
                 raise ValueError("pool identity or provenance mismatch: "+entry["id"])
             verify_plan(plan)
+            moving, contacts = replay_movement([plan])
+            moved[recipe].update(moving=moving, contacts=contacts)
             if set(park_inputs[cell[0]]) != {"park_reference","display_cadence_qualification"}:
                 raise ValueError("missing per-park reference or cadence evidence")
             rid = entry["id"]
@@ -172,6 +176,11 @@ def allocation(histories, pools, park_inputs, teachers, limit, remote_dir, *, en
             by_split[split] += goal/3
         totals[recipe] += goal
         by_recipe_cell[recipe,cell] += goal
+    for recipe, count in moved.items():
+        try:
+            check_replay_movement(count["moving"], count["contacts"])
+        except ValueError as exc:
+            raise ValueError(f"{recipe} pool is not fit to collect: {exc}") from None
     if ensure_mix and len(quotas) >= 3 and set(order) != set(RECIPES):
         raise ValueError("incomplete recipe mix")
     # Multiple blocks can merge into one quota. A spare from the first

@@ -389,7 +389,7 @@ def export_video(checkpoint,video,device):
         intervals.append([int(q[0]),int(q[-1])+STEP_US-1])
         contacts.extend(events)
     segment,previous=None,None
-    for t,f in native_frames(video):
+    for t,f in native_frames(video,trimmed=True):
         t=round(t*1e6)
         if segment is None or t-previous>50000:
             close(segment)

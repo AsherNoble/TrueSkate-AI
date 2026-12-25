@@ -581,7 +581,8 @@ python scripts/ops/drive_media.py "${DM[@]}" publish  # restore catalogue to Dri
 ```
 
 `scan` skips files changed within six hours, symlinks, software folders and the
-keep list. `cloud` relists Drive and checks every object a file depends on: its
+keep list. A keep line may be a file or a folder; `scan` stops if one matches
+nothing. `cloud` relists Drive and checks every object a file depends on: its
 SHA-256, a content-addressed tar's name, or a pinned hash from a saved listing
 for older ZIP packs. `evict` refuses a Drive check over six hours old. It
 deletes a file only if its object passed and its inode, size and modification
@@ -1075,7 +1076,7 @@ after exact format normalization and is not enabled.
 Without a cache, each recording is decoded four times: ffprobe's strict
 check, the stock witness in publish, the witness again in `verify_export`
 during pack, and the RGB pass. Set `TRUESKATE_NATIVE_DECODE_CACHE` to an
-owner-only scratch directory in the label worker's and campaign's environment
+dedicated owner-only directory in the label worker's and campaign's environment
 and publish's single PyAV decode also records each frame's PTS, marker code,
 layout image, screenshot grid and `pyav-area-rgb24-128x288-v1` RGB. Pack's
 `verify_export` then reruns the whole witness and label reconstruction on
@@ -1386,6 +1387,9 @@ evidence for all 204 cases and four combined checks after a profile change.
 Generate all-random plans with `build_long_recording_plans.py procedural --procedural-only`
 and the 155-second profile. For human plans use `recursive_teacher_replay.py propose` and
 `build_long_recording_plans.py convert` with the matching `--teacher-version v2|v3`.
+V3 replays follow the decoded path with a few lines (`replay_fidelity.method: smoothed`), because an
+exact copy does not fit the 5 ms report grid. `propose`, `convert` and `build_v4_tranche.py` all refuse
+a pool whose replayed board contacts barely move. This includes every V2 pool.
 `v4_replay_sources.py` prepares V3 replay inputs after the complete human label export.
 For reserve plans, supply a fresh template seed range and pass the previous short
 proposal index to `propose --prior-proposals` to preserve excerpt and seed diversity.

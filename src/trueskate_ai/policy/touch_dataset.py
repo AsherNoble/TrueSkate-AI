@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from .touch_states import touch_states
+from trueskate_ai.excluded_footage import why_excluded
 from trueskate_ai.idm.timed_contacts import SCHEMA as TIMED_SCHEMA, sample_states, support_mask, validate_labels
 
 CHUNK = 6
@@ -77,6 +78,8 @@ def build(recordings_path, raw_path, out, *, lag=DEFAULT_LAG, video_times=None):
         rid = rec['id']
         if rid in excluded or rid not in gesture_files:
             skipped.append(dict(id=rid, reason='excluded' if rid in excluded else 'no labels')); continue
+        if why_excluded(rec['video']):
+            skipped.append(dict(id=rid, reason=why_excluded(rec['video']))); continue
         gestures = json.loads(Path(gesture_files[rid]).read_text())
         timed = isinstance(gestures, dict)
         if timed:
@@ -90,7 +93,7 @@ def build(recordings_path, raw_path, out, *, lag=DEFAULT_LAG, video_times=None):
                     file_hash(rec["video"])!=gestures["source"]["video_sha256"]):
                 raise ValueError(f"{rid}: teacher labels belong to another movie")
             decoded = [(t, cv2.resize(frame.to_ndarray(format='rgb24'), SIZE, interpolation=cv2.INTER_AREA))
-                       for t, frame in native_frames(rec['video'])]
+                       for t, frame in native_frames(rec['video'], trimmed=True)]
             times = np.array([t for t, _ in decoded])
             frames = np.stack([frame for _, frame in decoded])
         else:

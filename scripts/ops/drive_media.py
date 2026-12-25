@@ -67,9 +67,24 @@ def is_sha(value) -> bool:
 
 # ---------------------------------------------------------------- inventory
 
+def kept_paths(home: Path, lines) -> set:
+    """Relative paths of the kept files; a folder keeps everything inside it."""
+    out = set()
+    for line in lines:
+        name = line.strip()
+        if not name:
+            continue
+        p = Path(os.path.normpath(home / name))
+        if not p.is_relative_to(home) or p == home or not os.path.lexists(p):
+            raise ValueError(f"keep entry matches no file under {home}: {name}")
+        inside = p.rglob("*") if p.is_dir() and not p.is_symlink() else ()
+        out.update(q.relative_to(home).as_posix() for q in (p, *inside))
+    return out
+
+
 def inventory(home: Path, trees, *, keep=(), skip=(), quiet_seconds=6 * 3600, clock=time.time):
     """Yield (relative path, Path) for media files that may leave the rig."""
-    keep = set(keep)
+    keep = kept_paths(home, keep)
     patterns = (*ALWAYS_SKIP, *skip)
     newest = clock() - quiet_seconds
     for tree in trees:
@@ -152,8 +167,9 @@ class Catalogs:
         return None
 
     def pins(self):
+        # The oldest pin was verified first; a later listing must not replace it.
         out = {}
-        for db in self.all():
+        for db in reversed(self.all()):
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='pins'").fetchone():
                 out.update({r: (n, s) for r, n, s in db.execute("SELECT remote, bytes, sha FROM pins")})
         return out
@@ -194,7 +210,7 @@ class Drive:
 
     def put(self, local: Path, remote):
         self.guard()
-        self.rclone.run("copyto", str(local), remote, "--immutable", "--stats", "0")
+        self.rclone.run("copyto", str(local), remote, "--immutable", "--checksum", "--stats", "0")
 
     def get(self, remote, local: Path):
         self.guard()
