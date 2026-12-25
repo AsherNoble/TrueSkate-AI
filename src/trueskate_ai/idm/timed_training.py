@@ -45,50 +45,75 @@ def infer_arrays(model, frames, pts_us, device):
     return q,contacts
 
 
-def score_episode(true, guesses, first, last, *, contact_results=None):
-    actual = [c for c in true["contacts"] if first<=c["down_us"]<c["up_us"]<=last]
-    def on_track(k,pred_slot):
-        refs = [c for c in actual if c["track"]==k]
-        preds = [c for c in guesses if c["track"]==pred_slot and first<=c["down_us"]<c["up_us"]<=last]
-        if not true["tracks_known"][k]:
+def compare_contact(ref, p):
+    """(strict, (onset error, lift error, worst same-time distance)) of a matched pair."""
+    onset,lift = abs(ref["down_us"]-p["down_us"]), abs(ref["up_us"]-p["up_us"])
+    lo,hi = max(ref["down_us"],p["down_us"]),min(ref["up_us"],p["up_us"])
+    if hi<=lo:
+        return False,(onset,lift,1.5)
+    ticks=np.unique([lo]+[s[0] for c in (ref,p) for s in c["samples"] if lo<=s[0]<hi])
+    k,slot=ref["track"],p["track"]
+    rstate=sample_states({"contacts":[ref]},ticks)
+    pstate=sample_states({"contacts":[p]},ticks)
+    max_xy=0. if k==2 else float(np.linalg.norm(rstate[:,3*k+1:3*k+3]-pstate[:,3*slot+1:3*slot+3],axis=1).max())
+    if k<2:
+        max_xy=max(max_xy,float(np.linalg.norm(np.subtract(ref["samples"][0][1:],p["samples"][0][1:]))),
+                   float(np.linalg.norm(np.subtract(ref["lift_xy"],p["lift_xy"]))))
+    return onset<=8000 and lift<=8000 and max_xy<=.02,(onset,lift,max_xy)
+
+
+def score_episode(true, guesses, first, last, *, contact_results=None, finger_results=None):
+    """Match reference and predicted touches within one episode.
+
+    With finger labels the two board tracks are pooled: a touch counts as found
+    whichever finger the model chose, and ``finger_results`` collects the finger
+    choice separately. Without them, tracks are compared as in v1-v3.
+    """
+    def inside(rows):
+        return [c for c in rows if first<=c["down_us"]<c["up_us"]<=last]
+    actual,predicted = inside(true["contacts"]),inside(guesses)
+    pooled = "finger_spans" in true
+    def on_track(ref_tracks,pred_tracks):
+        refs = [c for c in actual if c["track"] in ref_tracks]
+        preds = [c for c in predicted if c["track"] in pred_tracks]
+        if not all(true["tracks_known"][k] for k in ref_tracks):
             return np.zeros(5,np.int64),[],{}
-        candidates = sorted((abs(c["down_us"]-p["down_us"]),i,j) for i,c in enumerate(refs)
+        def cost(c,p):
+            onset=abs(c["down_us"]-p["down_us"])
+            # Two fingers can land together; position then says which touch is which.
+            apart=float(np.linalg.norm(np.subtract(c["samples"][0][1:],p["samples"][0][1:]))) if len(ref_tracks)>1 else 0.
+            return onset/33000+min(1.,apart/.1) if len(ref_tracks)>1 else onset
+        candidates = sorted((cost(c,p),i,j) for i,c in enumerate(refs)
                             for j,p in enumerate(preds) if abs(c["down_us"]-p["down_us"])<=33000)
-        match, used, err = set(),set(),[]
+        match, used, err = {},set(),[]
         passed=0
         matched_refs={}
         for _,i,j in candidates:
             if i in match or j in used:
                 continue
-            ref,p = refs[i],preds[j]
-            match.add(i); used.add(j)
-            onset,lift = abs(ref["down_us"]-p["down_us"]), abs(ref["up_us"]-p["up_us"])
-            lo,hi = max(ref["down_us"],p["down_us"]),min(ref["up_us"],p["up_us"])
-            if hi<=lo:
-                err.append((onset,lift,1.5))
-                matched_refs[(k,ref["down_us"])]=(False,err[-1])
-                continue
-            ticks=np.unique([lo]+[s[0] for c in (ref,p) for s in c["samples"] if lo<=s[0]<hi])
-            rstate=sample_states({"contacts":[ref]},ticks)
-            pstate=sample_states({"contacts":[p]},ticks)
-            max_xy=0. if k==2 else float(np.linalg.norm(rstate[:,3*k+1:3*k+3]-
-                pstate[:,3*pred_slot+1:3*pred_slot+3],axis=1).max())
-            if k<2:
-                max_xy=max(max_xy,float(np.linalg.norm(np.subtract(ref["samples"][0][1:],p["samples"][0][1:]))),
-                           float(np.linalg.norm(np.subtract(ref["lift_xy"],p["lift_xy"]))))
-            strict=onset<=8000 and lift<=8000 and max_xy<=.02
+            match[i]=j; used.add(j)
+            strict,error=compare_contact(refs[i],preds[j])
             passed+=strict
-            err.append((onset,lift,max_xy))
-            matched_refs[(k,ref["down_us"])]=(strict,err[-1])
+            err.append(error)
+            matched_refs[(refs[i]["track"],refs[i]["down_us"])]=(strict,error)
+        if len(ref_tracks)>1 and finger_results is not None:
+            for i,ref in enumerate(refs):
+                chosen=preds[match[i]]["track"] if i in match else None
+                double=chosen is not None and any(
+                    j not in used and p["track"]!=chosen and cost(ref,p)<=1 for j,p in enumerate(preds))
+                finger_results.append(dict(finger=ref["finger"],reason=ref["reason"],touch=ref.get("touch"),
+                                           chosen=chosen,both=double))
         return np.array([len(refs),len(preds),len(match),passed,len(preds)-len(used)],dtype=np.int64),err,matched_refs
     def pairing(order):
-        rows=[on_track(k,p) for k,p in enumerate(order)]
+        rows=[on_track(*pair) for pair in order]
         return sum((r[0] for r in rows)),[e for _,errors,_ in rows for e in errors],rows
-    direct=pairing([0,1,2])
-    chosen=direct
-    if not any(true["roles_known"]):
-        alt=pairing([1,0,2])
-        chosen=max((direct,alt),key=lambda r:(r[0][3],r[0][2],-sum(x[2] for x in r[1])))
+    if pooled:
+        chosen=pairing([((0,1),(0,1)),((2,),(2,))])
+    else:
+        chosen=pairing([((k,),(k,)) for k in range(3)])
+        if not any(true["roles_known"]):
+            alt=pairing([((0,),(1,)),((1,),(0,)),((2,),(2,))])
+            chosen=max((chosen,alt),key=lambda r:(r[0][3],r[0][2],-sum(x[2] for x in r[1])))
     counts,errors,rows=chosen
     if contact_results is not None:
         for _,_,matched_refs in rows:
@@ -98,7 +123,12 @@ def score_episode(true, guesses, first, last, *, contact_results=None):
 
 @torch.inference_mode()
 def evaluate(model, records, split, device):
-    from .timed_metrics import ContactBreakdown
+    from .timed_metrics import ContactBreakdown, finger_report
+    pooled={'finger_spans' in labels for row,_,_,labels in records if row['split']==split}
+    if len(pooled)>1:
+        raise ValueError('finger labels must cover every scored recording')
+    names=('board','spin') if pooled=={True} else ('track-0','track-1','track-2')
+    finger_rows=[]
     totals=np.zeros(5,np.int64)
     errors=[]
     per_track={}
@@ -115,13 +145,14 @@ def evaluate(model, records, split, device):
             region_count+=1;unique_frames+=n
             q,pred=infer_arrays(model,frames[a:a+n],t[a:a+n],device)
             matched={}
-            counts,err,tracks=score_episode(labels,pred,int(q[0]),int(q[-1])+STEP_US,contact_results=matched)
+            counts,err,tracks=score_episode(labels,pred,int(q[0]),int(q[-1])+STEP_US,
+                                            contact_results=matched,finger_results=finger_rows)
             detail.add(row,labels,pred,q,matched,t[a:a+n])
             totals+=counts
             errors+=err
             for k,(_,track_errors) in enumerate(tracks):
                 per_track.setdefault(k,[]).extend(track_errors)
-            for group,value in [(f"{row['park']}/{condition_name(row)}",counts)]+[(f"track-{k}",v[0]) for k,v in enumerate(tracks)]:
+            for group,value in [(f"{row['park']}/{condition_name(row)}",counts)]+[(names[k],v[0]) for k,v in enumerate(tracks)]:
                 groups.setdefault(group,np.zeros(5,np.int64))[:] += value
     if not totals[0]:
         raise ValueError(f"no known reference contacts in {split}")
@@ -142,7 +173,9 @@ def evaluate(model, records, split, device):
                     p90_down_ms=float(np.quantile(e[:,0],.9)/1e3),p90_lift_ms=float(np.quantile(e[:,1],.9)/1e3),
                     down_within_8ms=float(np.mean(e[:,0]<=8000)),lift_within_8ms=float(np.mean(e[:,1]<=8000)),
                     path_within_2pct=float(np.mean(e[:,2]<=.02)),path_within_5pct=float(np.mean(e[:,2]<=.05)))
-    metrics["matched_error_summary"]=dict(all=spread(errors),**{f"track-{k}":spread(v) for k,v in sorted(per_track.items())})
+    metrics["matched_error_summary"]=dict(all=spread(errors),**{names[k]:spread(v) for k,v in sorted(per_track.items())})
+    if pooled=={True}:
+        metrics.update(finger_scoring='touch-pooled-v1',fingers=finger_report(finger_rows))
     if used_overlap:
         metrics.update(evaluation_scope='unique-native-overlap-union-v1',
                        clip_memberships=clip_memberships,unique_evaluation_regions=region_count,
@@ -205,7 +238,7 @@ def bundle_preflight(manifest, *, width=12):
 
 
 def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None,lr=.001,
-          onoff_weight=1.,patience=None,init=None,unique_windows=False,stop_at=None,baseline=None):
+          onoff_weight=1.,patience=None,init=None,unique_windows=False,stop_at=None,baseline=None,fingers=None):
     """Fit on the train split; keep the validation-selected best.pt.
 
     v2 options (absent from the config at their defaults, so v1 runs stay
@@ -216,8 +249,13 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
     With ``init`` the architecture (width, extra temporal blocks, weighted
     norms of a grown checkpoint, timed_growth.py) comes from that checkpoint;
     ``width`` may be omitted.
+
+    ``fingers`` is the finger file (finger_labels.py). Its hash joins the config,
+    and event F1 then ignores the finger choice, which is reported separately.
     """
-    identity,records=load_bundle(manifest)
+    if unique_windows and fingers is None:
+        raise ValueError("V4 training requires finger labels")
+    identity,records=load_bundle(manifest,**({"fingers":fingers} if fingers is not None else {}))
     if expected_bundle is not None and identity!=expected_bundle:
         raise ValueError("timed bundle contents changed after upload")
     dataset=TimedWindows(records,"train", unique_epoch=1 if unique_windows else None, seed=seed)
@@ -240,6 +278,8 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
     if latest.exists()!=resume or epochs<1 or width is None or width<1:
         raise ValueError("invalid resume state, epoch count or model width")
     config=dict(width=width,seed=seed,bundle=identity,step_us=STEP_US)
+    if fingers is not None:
+        config["finger_labels"]=file_hash(fingers)
     if baseline is not None:
         digest = file_hash(baseline)
         growth = start["config"].get("growth", []) if start is not None else []
@@ -441,15 +481,17 @@ def export_video(checkpoint,video,device):
         contacts=contacts,valid_intervals_us=intervals))
 
 
-def test_once(manifest,run_dir,device,*,commit=lambda:None,expected_bundle=None):
+def test_once(manifest,run_dir,device,*,commit=lambda:None,expected_bundle=None,fingers=None):
     """Score the validation-selected best.pt on the test split exactly once per run."""
     run_dir=Path(run_dir)
-    identity,records=load_bundle(manifest)
+    identity,records=load_bundle(manifest,**({"fingers":fingers} if fingers is not None else {}))
     if expected_bundle is not None and identity!=expected_bundle:
         raise ValueError("timed bundle contents changed after upload")
     model,info=load_model(run_dir/"best.pt",device)
     if info["config"]["bundle"]!=identity:
         raise ValueError("test requires this bundle's validation-selected best.pt")
+    if info["config"].get("finger_labels")!=(file_hash(fingers) if fingers is not None else None):
+        raise ValueError("test requires the finger labels this model trained with")
     with (run_dir/"test-exposure.json").open("x") as handle:
         json.dump(dict(bundle=identity,checkpoint=file_hash(run_dir/"best.pt"),epoch=info["epoch"],
                        started=time.time()),handle)

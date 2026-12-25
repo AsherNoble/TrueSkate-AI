@@ -120,3 +120,25 @@ class ContactBreakdown:
                 "reversed_bins", "assignment_changes_within_overlap")
         return dict(reference_contact_breakdown=dict(strata),
                     two_finger_identity={key: int(self.identity[key]) for key in keys})
+
+
+def finger_report(rows):
+    """Was the right finger chosen? Only the operator's own labels are scored."""
+    report = {}
+    for k, finger in enumerate(("index", "middle")):
+        mine = [r for r in rows if r["finger"] == finger]
+        found = [r for r in mine if r["chosen"] is not None]
+        right = sum(r["chosen"] == k for r in found)
+        report[finger] = dict(labelled=len(mine), found=len(found), right=right, wrong=len(found)-right,
+                              accuracy=right/len(found) if found else None,
+                              distinct_touches=len({r["touch"] for r in mine}))
+    scores = [report[f]["accuracy"] for f in report]
+    report["balanced_accuracy"] = sum(scores)/2 if None not in scores else None
+    # Nothing teaches a finger here; a lopsided split shows the model drifting to one.
+    for name, wanted in (("random", True), ("other_undefined", False)):
+        free = [r for r in rows if r["finger"] == "undefined" and (r["reason"] == "random") == wanted]
+        report[name+"_chosen"] = dict(index=sum(r["chosen"] == 0 for r in free),
+                                      middle=sum(r["chosen"] == 1 for r in free),
+                                      missed=sum(r["chosen"] is None for r in free))
+    report["reported_on_both"] = sum(r["both"] for r in rows)
+    return report

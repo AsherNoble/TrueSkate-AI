@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -83,6 +84,17 @@ def execute(args) -> dict:
         if not unique_windows or not recipe.get("init") or not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.pt", reference):
             raise ValueError("baseline requires a V4 Net2Net init and a timed checkpoint path")
         recipe["baseline"] = reference
+    fingers = getattr(args, "finger_labels", None)
+    if fingers and not timed:
+        raise ValueError("--finger-labels applies to the timed teacher only")
+    if unique_windows and not fingers:
+        raise ValueError("V4 training requires --finger-labels (build_finger_labels.py)")
+    finger_text = None
+    if fingers:
+        from trueskate_ai.idm.finger_labels import read
+        read(fingers)
+        finger_text = Path(fingers).read_text()
+        recipe["finger_labels"] = hashlib.sha256(finger_text.encode()).hexdigest()
     if recipe.keys() & {"lr","onoff_weight","patience","init"} and not timed:
         raise ValueError("--lr, --onoff-weight, --patience and --init apply to the timed teacher only")
     if "init" in recipe and (not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.pt", recipe["init"])):
@@ -118,7 +130,7 @@ def execute(args) -> dict:
                   retries=0, max_containers=1, scaledown_window=2,
                   # Modal now rejects ephemeral disks under 512 GiB; the timed teacher reads the volume directly.
                   **({} if timed else dict(ephemeral_disk=512*1024)), volumes={"/data": data, "/models": models})
-    def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after, launch_token, stop_at, timed):
+    def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after, launch_token, stop_at, timed, finger_text=None):
         if launch_token:
             # The same Modal input may restart on a new container after preemption.
             # Its reservation has a single wall-clock deadline across those incarnations.
@@ -141,13 +153,17 @@ def execute(args) -> dict:
                 raise TimeoutError("timed teacher runtime reservation expired")
             signal.alarm(left)
             from trueskate_ai.idm.timed_training import train as timed_train, test_once as timed_test
+            fingers=None
+            if finger_text is not None:
+                fingers=Path("/tmp/finger-labels.json")
+                fingers.write_text(finger_text)
             if mode=="test":
-                return timed_test(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,"cuda",
+                return timed_test(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,"cuda",fingers=fingers,
                                   commit=models.commit,expected_bundle=bundle_hash)
             return timed_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,
                                width=recipe.get("base_channels",None if "init" in recipe else 24),epochs=recipe.get("epochs",60),
                                device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash,
-                               unique_windows=recipe.get("unique_windows", False),
+                               unique_windows=recipe.get("unique_windows", False),fingers=fingers,
                                baseline=(Path("/models")/TIMED_RUNS/recipe["baseline"] if "baseline" in recipe else None),
                                stop_at=stop_at if recipe.get("unique_windows") else None,
                                **({"lr":recipe["lr"]} if "lr" in recipe else {}),
@@ -170,7 +186,8 @@ def execute(args) -> dict:
         return test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
 
     arguments = (args.command, args.bundle_hash, args.run, getattr(args, "resume", False), recipe,
-                 getattr(args, "pico", False), getattr(args, "test_after", False), getattr(args, "launch_token", None), min(time.time() + seconds, deadline) if deadline is not None else time.time() + seconds, timed)
+                 getattr(args, "pico", False), getattr(args, "test_after", False), getattr(args, "launch_token", None), min(time.time() + seconds, deadline) if deadline is not None else time.time() + seconds, timed,
+                 *([finger_text] if finger_text is not None else []))
     job_file = getattr(args, "job_file", None)
     if job_file and job_file.exists():
         return dict(job_id=json.loads(job_file.read_text())["job_id"])
@@ -322,6 +339,7 @@ def main(argv=None):
         r.add_argument("--timed",action="store_true",help="three-track timed Pico teacher")
         r.add_argument("--budget-ledger",type=Path,help="same local ledger for every timed campaign GPU reservation")
         r.add_argument("--job-file", type=Path)
+        r.add_argument("--finger-labels", type=Path, help="timed: build_finger_labels.py output; required for V4")
         if mode == "train":
             r.add_argument("--epochs", type=int)
             r.add_argument("--base-channels", type=int)

@@ -305,6 +305,23 @@ def synthetic_recursive_bundle(tmp_path):
     return manifest
 
 
+def finger_file(manifest):
+    """Name the fixture's board touches and leave every finger undefined."""
+    from trueskate_ai.idm import finger_labels
+    recordings = {}
+    for row in json.loads(manifest.read_text())["recordings"]:
+        path = manifest.parent/row["labels"]
+        lab = json.loads(path.read_text())
+        for i, c in enumerate(lab["contacts"]):
+            c["gesture_id"] = f"t{i}"
+        path.write_text(json.dumps(lab))
+        recordings[row["id"]] = dict(labels_sha256=finger_labels.file_sha256(path), touches={
+            c["gesture_id"]: dict(finger="undefined", reason="random") for c in lab["contacts"] if c["track"] < 2})
+    path = manifest.with_name("finger-labels.json")
+    path.write_text(json.dumps(dict(schema=finger_labels.SCHEMA, recordings=recordings)))
+    return path
+
+
 def test_recursive_bundle_upload_includes_catalogue_and_identity(synthetic_recursive_bundle,monkeypatch):
     import contextlib
     import importlib.util
@@ -813,7 +830,7 @@ def test_unique_training_resume_reproduces_uninterrupted_weights(synthetic_recur
     from trueskate_ai.idm.timed_training import load_model, train
     manifest = synthetic_recursive_bundle
     full, partial = (manifest.parent/name for name in ("all-epochs", "resumed-epochs"))
-    args = dict(width=4, device="cpu", unique_windows=True)
+    args = dict(width=4, device="cpu", unique_windows=True, fingers=finger_file(manifest))
     train(manifest, full, epochs=2, **args)
     train(manifest, partial, epochs=1, **args)
     train(manifest, partial, epochs=2, resume=True, **args)
@@ -867,12 +884,13 @@ def test_baseline_bound_to_actual_growth_parent(synthetic_recursive_bundle):
     from trueskate_ai.idm.timed_training import train
     from trueskate_ai.idm.timed_growth import grow_checkpoint
     p=synthetic_recursive_bundle
+    fingers=finger_file(p)
     train(p,p.parent/"parent",epochs=1,width=4,device="cpu")
     parent=p.parent/"parent/best.pt"
     grown=p.parent/"grown.pt"
     digest=hashlib.sha256(parent.read_bytes()).hexdigest()
     torch.save(grow_checkpoint(torch.load(parent,weights_only=False),noise=0.,source_sha256=digest),grown)
-    metrics=train(p,p.parent/"grown-run",epochs=1,device="cpu",init=grown,unique_windows=True,baseline=parent)
+    metrics=train(p,p.parent/"grown-run",epochs=1,device="cpu",init=grown,unique_windows=True,fingers=fingers,baseline=parent)
     base=json.loads((p.parent/"grown-run/baseline-validation.json").read_text())
     assert base["checkpoint"]==digest
     assert base["validation"]==metrics[0]["validation"]

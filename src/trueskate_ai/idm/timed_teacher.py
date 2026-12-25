@@ -93,14 +93,17 @@ class TimedTeacher(nn.Module):
                     move_xy=self.move_xy(ctx).sigmoid().reshape(b,n,2,2,2))
 
 
-def _track_loss(pred, target, index, swap, onoff_weight=1.):
+def _bin_loss(pred, target, index, swap, onoff_weight=1.):
+    """Loss of one window split over its query bins; the bins sum to the window's loss."""
     order = [1,0,2] if swap else [0,1,2]
     known = target["known"][index][:,order]
     levels = target["level"][index][:,order]
     edges = target["edges"][index][:,order]
     def masked(value, mask):
+        # Swapping tracks inside a bin leaves mask.sum() unchanged, so bins with
+        # different finger assignments still add up to one correctly scaled loss.
         mask = mask.expand_as(value)
-        return (value*mask).sum()/mask.sum().clamp(min=1)
+        return (value*mask).flatten(1).sum(1)/mask.sum().clamp(min=1)
     event_weight = torch.tensor(24.,device=edges.device)
     occupancy_known=known & target["level_known"][index][:,order]
     # Contact on/off: occupancy plus touch-down/lift edges (``onoff_weight`` scales both).
@@ -130,11 +133,25 @@ def _track_loss(pred, target, index, swap, onoff_weight=1.):
 
 
 def loss_function(pred, target, onoff_weight=1.):
+    """Window loss. A known finger must be right; an undefined one may be either.
+
+    With finger labels, every group of overlapping touches is judged on its own.
+    Without them (v1-v3 bundles), one flag still covers the whole window.
+    """
     losses = []
     for i, role in enumerate(target["roles"]):
-        same = _track_loss(pred,target,i,False,onoff_weight)
-        # Anatomy-free examples supervise consistent tracks across a window.
-        losses.append(same if role.any() else torch.minimum(same,_track_loss(pred,target,i,True,onoff_weight)))
+        same = _bin_loss(pred,target,i,False,onoff_weight)
+        if "finger_span" in target:
+            span, free = target["finger_span"][i], target["finger_free"][i]
+            other = _bin_loss(pred,target,i,True,onoff_weight)
+            zero = same.new_zeros(int(span.max())+1)
+            per_span = [zero.index_add(0,span,torch.where(free,bins,same)) for bins in (same,other)]
+            losses.append(torch.minimum(*per_span).sum())
+        elif role.any():
+            losses.append(same.sum())
+        else:
+            # Anatomy-free examples supervise consistent tracks across a window.
+            losses.append(torch.minimum(same.sum(),_bin_loss(pred,target,i,True,onoff_weight).sum()))
     return torch.stack(losses).mean()
 
 

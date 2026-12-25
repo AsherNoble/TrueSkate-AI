@@ -314,8 +314,9 @@
       <section id="studio">
         <div class="videoActions">
           <button id="play" aria-keyshortcuts="Space">Play</button>
+          <button id="contextPlay">Play with lead-in · C</button>
           <button id="fullPlay">Play full trick</button
-          ><button id="loopPlay">Loop selected gesture</button>
+          ><button id="loopPlay">Loop selected gesture · L</button>
           <button id="pathOnly">Show path only</button>
           <button id="fullscreen">Fullscreen</button
           ><a id="original" target="_blank" rel="noopener">Open original video ↗</a>
@@ -344,6 +345,7 @@
             <option value="1">Normal speed</option>
           </select>
           <select id="scope" aria-label="Playback range" hidden>
+            <option value="context">With lead-in</option>
             <option value="gesture" selected>Loop gesture</option>
             <option value="path">Path only</option>
             <option value="all">Whole trick</option>
@@ -353,6 +355,7 @@
       <aside>
         <label
           >Review queue<select id="queue">
+            <option value="original_touch">Touches in your own play</option>
             <option value="pilot">Pilot capture excerpts</option>
             <option value="varied_play">Varied play · full library</option>
             <option value="kickflip_routine">Three-push kickflips</option>
@@ -375,7 +378,7 @@
         </div>
         <div class="roles">
           <button id="roleIndex">Index · I</button><button id="roleMiddle">Middle · M</button
-          ><button id="roleUnsure">Unsure · ?</button
+          ><button id="roleUnsure">Unsure · U</button
           ><button id="roleInvalid" title="Duplicate, wrongly split or otherwise unreliable gesture">
             Bad detection · X
           </button>
@@ -455,7 +458,7 @@
         lastT = t;
         svg.replaceChildren();
         const x = gesture(), visible = x.review_visible;
-        const isolated = $('scope').value !== 'all';
+        const isolated = !['all', 'context'].includes($('scope').value);
         if (!x.points?.length || !x.times_ms?.length) return;
         const interval = visible || x;
         if (!isolated && (!$('show').checked || t < interval.onset_s || t > interval.release_s)) return;
@@ -482,7 +485,7 @@
       function hasBackdrop() {
         const mode = $('scope').value;
         if (mode === 'path') return true;
-        if (mode === 'all' || gesture().review_visible) return false;
+        if (mode === 'all' || mode === 'context' || gesture().review_visible) return false;
         if (overlapsAnotherContact) return true;
         if (!times.length) return false;
         const [first, last] = bounds();
@@ -501,6 +504,8 @@
       function bounds() {
         if ($('scope').value === 'all') return [0, times.length - 1];
         const target = gesture().review_visible || gesture();
+        // The lead-in shows what came before the touch, at normal speed.
+        if ($('scope').value === 'context') return [timeAt(target.onset_s - 2), timeAt(target.release_s + 0.7)];
         if (Number.isInteger(target.first_frame) && Number.isInteger(target.last_frame))
           return [target.first_frame, target.last_frame];
         let first = timeAt(target.onset_s);
@@ -513,6 +518,7 @@
       }
       function status(playing) {
         if ($('scope').value === 'all') return playing ? 'Playing full recording' : 'Paused';
+        if ($('scope').value === 'context') return playing ? 'Looping with 2 s lead-in' : 'Paused · press Space to play';
         const interval = gesture().review_visible || gesture();
         const [first, last] = bounds();
         if (times[first] > interval.release_s || times[last] < interval.onset_s)
@@ -536,7 +542,7 @@
         const start = index - index % batchSize;
         let batch = batches.get(start);
         if (batch) return batch.ready;
-        if (batches.size >= 6) {
+        if (batches.size >= 12) {
           const [oldest, expired] = batches.entries().next().value;
           batches.delete(oldest);
           discard(expired);
@@ -747,7 +753,10 @@
         };
         const r = src.decisions?.[g];
         const target = gesture();
-        const mode = $('scope').value === 'all' ? 'Full recording' : hasBackdrop() ? 'Reconstructed path on a still' : 'Original footage';
+        const own = src.source_class === 'original_touch';
+        names.invalid = own ? 'Not a touch' : 'Bad detection';
+        $('roleInvalid').textContent = names.invalid + ' · X';
+        const mode = $('scope').value === 'context' ? 'Original footage with lead-in' : $('scope').value === 'all' ? 'Full recording' : hasBackdrop() ? 'Reconstructed path on a still' : 'Original footage';
         $('targetCue').textContent = 'Label gesture ' + (g + 1) + ' · ' + mode;
         $('source').replaceChildren();
         data.sources.forEach((x, i) => {
@@ -755,7 +764,10 @@
         });
         $('source').value = s;
         $('explain').textContent =
-          target.review_visible?.description || r?.reason || 'Which finger made the highlighted movement?';
+          own ? 'Which finger did you use for the green touch? ' + (target.guesses
+              ? 'IDM guess: ' + target.guesses.map((x) => names[x]).join(' or ') + '.'
+              : 'Finger test: the IDM guess is hidden.')
+            : target.review_visible?.description || r?.reason || 'Which finger made the highlighted movement?';
         const group = groupFor(src, g);
         $('meta').textContent = [
           src.source_filename,
@@ -822,7 +834,7 @@
         overlapsAnotherContact = current().gestures.some((x, i) =>
           i !== g && x.release_s > target.onset_s && x.onset_s < target.release_s);
         if (changed) times = [];
-        setScope('gesture');
+        setScope(current().source_class === 'original_touch' ? 'context' : 'gesture');
         panel();
         if (changed) {
           fi = requestedFrame = 0;
@@ -981,15 +993,16 @@
       $('play').onclick = () => play();
       $('picture').onclick = () => play();
       $('time').oninput = () => native(Number($('time').value));
-      const speeds = {gesture: '.25', path: '.25', all: '1'};
+      const speeds = {gesture: '.25', path: '.25', all: '1', context: '1'};
       function setScope(mode) {
         speeds[$('scope').value] = $('speed').value;
         $('scope').value = mode;
         $('speed').value = speeds[mode];
-        $('show').disabled = mode !== 'all';
-        if (mode !== 'all') $('show').checked = true;
+        $('show').disabled = !['all', 'context'].includes(mode);
+        if ($('show').disabled) $('show').checked = true;
         $('fullPlay').setAttribute('aria-pressed', mode === 'all');
         $('loopPlay').setAttribute('aria-pressed', mode === 'gesture');
+        $('contextPlay').setAttribute('aria-pressed', mode === 'context');
         $('pathOnly').setAttribute('aria-pressed', mode === 'path');
       }
       function chooseRange(mode) {
@@ -1004,6 +1017,7 @@
       }
       $('pathOnly').onclick = () => chooseRange('path');
       $('fullPlay').onclick = () => chooseRange('all');
+      $('contextPlay').onclick = () => chooseRange('context');
       $('loopPlay').onclick = () => chooseRange('gesture');
       $('fullscreen').onclick = () =>
         document.fullscreenElement
@@ -1034,6 +1048,9 @@
           i: () => assign('index'),
           m: () => assign('middle'),
           '?': () => assign('unsure'),
+          u: () => assign('unsure'),
+          c: () => $('contextPlay').click(),
+          l: () => $('loopPlay').click(),
           x: () => assign('invalid'),
           z: () => $('undo').click(),
           '[': () => move(-1),
@@ -1053,10 +1070,12 @@
           const params = new URLSearchParams(location.search),
             hasVaried = data.sources.some((x) => x.source_class === 'varied_play');
           const hasPilot = data.sources.some((x) => pilotSelection(x).length);
-          const queues = { varied: 'varied_play', kickflip: 'kickflip_routine', pilot: 'pilot', historical: 'historical_trick' };
+          const hasOwn = data.sources.some((x) => x.source_class === 'original_touch');
+          $('queue').querySelector('[value=original_touch]').hidden = !hasOwn;
+          const queues = { own: 'original_touch', varied: 'varied_play', kickflip: 'kickflip_routine', pilot: 'pilot', historical: 'historical_trick' };
           $('queue').value =
             queues[params.get('queue')] ||
-            (params.has('view')
+            (hasOwn ? 'original_touch' : params.has('view')
               ? 'kickflip_routine'
               : hasPilot
                 ? 'pilot'

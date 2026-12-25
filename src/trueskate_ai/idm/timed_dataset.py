@@ -13,6 +13,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from . import finger_labels
 from .timed_contacts import STEP_US, query_targets, validate_labels
 from .pico_clips import MARKERS
 from trueskate_ai.collection.skateboards import condition, CATALOGUE, catalogue
@@ -136,7 +137,10 @@ def _validate_packed_intervals(intervals, count):
     return intervals
 
 
-def load_bundle(manifest, *, member_hashes=None):
+def load_bundle(manifest, *, member_hashes=None, fingers=None):
+    """Validate a bundle. ``fingers`` is a finger file covering every recording in it."""
+    if fingers is not None:
+        fingers = finger_labels.read(fingers)["recordings"]
     manifest = Path(manifest).resolve()
     root = manifest.parent
     data = json.loads(manifest.read_text())
@@ -174,6 +178,11 @@ def load_bundle(manifest, *, member_hashes=None):
             hashes[key] = identity
             paths[key] = p
         labels = validate_labels(json.loads(paths["labels"].read_text()))
+        if fingers is not None:
+            try:
+                labels = validate_labels(finger_labels.apply(labels, fingers.get(name), hashes["labels"]))
+            except ValueError as error:
+                raise ValueError(f"{name}: {error}") from error
         source=labels["source"]
         if source["kind"] != "pico-usb-completion" or source.get("admission")!="passed":
             raise ValueError("teacher training requires admitted USB execution truth")
