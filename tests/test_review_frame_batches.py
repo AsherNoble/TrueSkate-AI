@@ -81,3 +81,13 @@ def test_reject_mismatched_native_timestamps(movies):
     reader = NativeFrameBatches({"bad": dict(original, times=shifted)})
     with pytest.raises(ValueError, match="timestamps"):
         reader.batch("bad", 0)
+
+
+def test_squashed_pixels_are_shown_at_the_recorded_shape(movies, tmp_path):
+    squashed = tmp_path / "squashed.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-copyts", "-i", str(movies["original"]["video"]),
+                    "-c", "copy", "-bsf:v", "h264_metadata=sample_aspect_ratio=1/2", str(squashed)], check=True)
+    reader = NativeFrameBatches({"s": dict(movies["original"], video=squashed)})
+    assert unpack(reader.batch("s", 0))[0].shape == (1024, 96)
+    paused = cv2.imdecode(np.frombuffer(reader.frame("s", 0), np.uint8), cv2.IMREAD_GRAYSCALE)
+    assert paused.shape == (1024, 96)

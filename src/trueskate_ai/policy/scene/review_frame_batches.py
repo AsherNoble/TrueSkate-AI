@@ -40,8 +40,10 @@ def _decode(video, expected, seek, *, full_size=False):
     start, end = expected[0] - tolerance, expected[-1] + tolerance
     filters = (f"select=between(t\\,{start:.9f}\\,{end:.9f}),"
                "showinfo=checksum=0")
-    if not full_size:
-        filters += ",scale='min(480,iw)':-1"
+    # Some recordings store squashed pixels plus a display ratio (sar), which JPEG
+    # viewers ignore, so write square pixels.
+    width = "iw" if full_size else "min(480,iw)"
+    filters += f",scale='{width}':'round(ow*ih/iw/sar)',setsar=1"
     command = ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-v", "info",
                "-ss", str(seek), "-copyts", "-threads", "2", "-i", str(video),
                "-map", "0:v:0", "-vf", filters, "-frames:v", str(len(expected)),
