@@ -1,4 +1,6 @@
 from fractions import Fraction
+import shutil
+import subprocess
 
 import numpy as np
 import pytest
@@ -67,3 +69,36 @@ def test_explicit_worker_decoder_thread_caps_do_not_change_default(monkeypatch):
     monkeypatch.setenv('TRUESKATE_NATIVE_DECODE_THREADS','0')
     with pytest.raises(ValueError,match='must be'):
         native_decode_threads()
+
+
+class Short:
+    """A movie whose last packet never arrives."""
+    def __init__(self,movie): self.movie,self.streams=movie,movie.streams
+    def __enter__(self): return self
+    def __exit__(self,*_): self.movie.close()
+    def demux(self,stream):
+        packets=[p for p in self.movie.demux(stream) if p.size]
+        yield from packets[:-1]
+
+
+def test_a_trimmed_clip_may_miss_only_the_frames_it_hides(tmp_path, monkeypatch):
+    av=pytest.importorskip('av')
+    from trueskate_ai.collection import native_video
+    ffmpeg=shutil.which('ffmpeg')
+    if not ffmpeg:
+        pytest.skip('ffmpeg is not installed')
+    whole,cut=tmp_path/'whole.mp4',tmp_path/'cut.mp4'
+    subprocess.run([ffmpeg,'-v','error','-f','lavfi','-i','testsrc=size=128x64:rate=30:duration=3','-c:v','libx264',
+                    '-pix_fmt','yuv420p','-g','90','-bf','0',str(whole)],check=True,timeout=30)
+    subprocess.run([ffmpeg,'-v','error','-ss','1','-i',str(whole),'-c','copy',str(cut)],check=True,timeout=30)
+    assert len(list(native_frames(whole)))==len(list(native_frames(whole,trimmed=True)))==90
+    with av.open(str(cut)) as movie:
+        assert movie.streams.video[0].frames==90
+    with pytest.raises(ValueError,match='incomplete native decode'):
+        list(native_frames(cut))
+    assert len(list(native_frames(cut,trimmed=True)))==60
+    # Any other missing frame is still refused.
+    real=native_video.av.open
+    monkeypatch.setattr(native_video.av,'open',lambda *a,**k: Short(real(*a,**k)))
+    with pytest.raises(ValueError,match='incomplete native decode'):
+        list(native_frames(cut,trimmed=True))

@@ -1,7 +1,7 @@
 #!/bin/bash
 # One-time rig setup, run once from the rig's Terminal:
 #   sudo bash install_xr2_wifi_tunnel_sudo.sh
-# Lets the rig user start the bounded XR2 Wi-Fi tunnel (ios_wifi_tunnel.py, 15-minute
+# Lets the rig user start the bounded XR2 Wi-Fi tunnel (ios_wifi_tunnel.py, 30-minute
 # cap, never pairs) without a password. Root owns the wrapper and the tunnel script, and
 # the sudo rule names only that wrapper, which accepts nothing but an optional IPv4 address. The wrapper runs the rig
 # user's Python 3.13 environment as root, so the rule is only as strong as that account.
@@ -28,7 +28,7 @@ if [ "\$#" = 1 ]; then
   HOST=\$1
 fi
 exec "$PYTHON" "$DEST/ios_wifi_tunnel.py" --udid "\$(cat $DEST/xr2.udid)" \\
-  --host "\$HOST" --pair-dir "$HOME_DIR/.pymobiledevice3" --lifetime 900
+  --host "\$HOST" --pair-dir "$HOME_DIR/.pymobiledevice3" --lifetime 1800
 WRAP
 chown root:wheel "$DEST" "$DEST/xr2.udid" "$DEST/xr2-wifi-tunnel"
 chmod 0755 "$DEST" "$DEST/xr2-wifi-tunnel"; chmod 0644 "$DEST/xr2.udid"

@@ -153,7 +153,7 @@ def test_input_to_driver_stages_require_ordered_events_and_independent_clock_off
 
 def test_stock_observer_reserves_one_second_for_stop():
     from xr2_timed_paths.frame_witness.dvt_transition import capture_duration
-    assert [capture_duration(n) for n in [4,33,52,59]] == [4,33,52,59]
-    for bad in [True,3,60,52.5]:
+    assert [capture_duration(n) for n in [4,33,52,59,119,179]] == [4,33,52,59,119,179]
+    for bad in [True,3,180,52.5]:
         with pytest.raises(ValueError, match='stop allowance'):
             capture_duration(bad)

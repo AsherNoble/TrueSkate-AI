@@ -178,7 +178,7 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
             if not np.isfinite(bracket).all() or not all(a<b for a,b in zip(bracket,bracket[1:])):
                 raise ValueError('raw stock re-entry or dispatch bracket is out of order')
             opening_begin=foreground['host_s']
-            permitted={'cadence-reset-intent','cadence-reset-acknowledged','cadence-reset-not-needed',
+            permitted={'cadence-reset-intent','cadence-reset-acknowledged','cadence-reset-reply-lost','cadence-reset-not-needed',
                        'dispatch-scene','player-started','board-disarmed'}
             # Require event ordering as emitted by the collector, not merely
             # timestamps sorted after the fact. An intervening switch, failure

@@ -620,3 +620,114 @@ def test_prospective_overlap_policy_excludes_all_earlier_ids(tmp_path):
     assert overlap_policy(state,dict(id='old',plan=str(old))) is None
     assert recording_clip_cap(state,dict(id='old',plan=str(old)))==12
     assert recording_clip_cap(state,dict(id='new',plan=str(old)))==20
+
+
+def test_combine_joins_one_recording_bundles_and_test_scores_once(synthetic_recursive_bundle):
+    from pathlib import Path
+    from trueskate_ai.idm.timed_dataset import combine_bundles
+    from trueskate_ai.idm.timed_training import test_once, train
+    root=synthetic_recursive_bundle.parent
+    data=json.loads(synthetic_recursive_bundle.read_text())
+    singles=[]
+    for row in data["recordings"]:
+        single=root/f"single-{row['id']}"
+        (single/row["id"]).mkdir(parents=True)
+        for key in ("frames","pts","labels"):
+            (single/row[key]).write_bytes((root/row[key]).read_bytes())
+        (single/"skateboards.json").write_bytes((root/"skateboards.json").read_bytes())
+        (single/"bundle.json").write_text(json.dumps(dict(schema=BUNDLE_SCHEMA,recordings=[row])))
+        singles.append(single/"bundle.json")
+    out=root/"combined"
+    result=combine_bundles(singles,out)
+    assert result["recordings"]==3 and result["episodes"]==3
+    identity,records=load_bundle(out/"bundle.json")
+    assert identity==result["bundle"]
+    assert sorted(r[0]["split"] for r in records)==["test","train","validation"]
+    for row,frames,_,_ in records:
+        assert np.array_equal(frames,np.load(root/f"{row['id']}/frames.npy"))
+    with pytest.raises(FileExistsError):
+        combine_bundles(singles,out)
+    with pytest.raises(ValueError,match="duplicate"):
+        combine_bundles(singles+singles[:1],root/"twice")
+    run=root/"run"
+    train(out/"bundle.json",run,epochs=1,width=4,device="cpu",expected_bundle=identity,lr=3e-4)
+    assert torch.load(run/"latest.pt",weights_only=False)["config"]["lr"]==3e-4
+    scored=test_once(out/"bundle.json",run,"cpu",expected_bundle=identity)
+    assert scored["bundle"]==identity and scored["epoch"]==1 and "strict_f1" in scored["test"]
+    assert set(scored["test"]["matched_error_summary"])=={"all","track-0","track-1","track-2"}
+    assert json.loads((run/"test-results.json").read_text())==scored
+    with pytest.raises(FileExistsError):
+        test_once(out/"bundle.json",run,"cpu")
+    from scripts.idm.train_trick_modal import summary
+    assert summary(run)["test"]==scored
+
+
+@pytest.mark.parametrize("count",[2,130,128+120,400])
+def test_streaming_inference_matches_whole_segment(count):
+    from trueskate_ai.idm.timed_training import StreamingInference, infer_arrays
+    from trueskate_ai.idm.timed_teacher import TimedTeacher
+    torch.manual_seed(1)
+    base=TimedTeacher(4)
+    class Pulsing(torch.nn.Module):
+        # Periodic activity on top of the real network, so decode finds contacts.
+        def forward(self,video,frame_s,query_s):
+            out=base(video,frame_s,query_s)
+            wave=torch.sin(query_s*25)[...,None]
+            out["level"]=out["level"]+6*wave
+            out["edges"]=out["edges"]+6*torch.cos(query_s*25)[...,None,None]*torch.tensor([1.,-1.])
+            return out
+    model=Pulsing()
+    rng=np.random.default_rng(count)
+    frames=rng.integers(0,255,(count,288,128,3),dtype=np.uint8)
+    pts=np.cumsum(rng.integers(15000,18500,count)).astype(np.int64)
+    whole=infer_arrays(model,frames,pts,"cpu")
+    stream=StreamingInference(model,"cpu")
+    for t,f in zip(pts,frames):
+        stream.push(int(t),f)
+    q,events=stream.finish()
+    assert np.array_equal(q,whole[0])
+    assert json.dumps(events)==json.dumps(whole[1])
+    assert count<200 or len(events)>2
+    assert len(stream.frames)<=WINDOW_LIMIT
+WINDOW_LIMIT=120+8+7+1
+
+
+def test_onoff_weight_scales_only_contact_on_off_terms():
+    lab=labels();q=query_grid(0,50000)
+    target={k:torch.tensor(v)[None] for k,v in query_targets(lab,q).items()}
+    target["roles"][:]=True  # no swapped-order minimum, so the loss is linear in the weight
+    model=TimedTeacher(4)
+    torch.manual_seed(0)
+    out=model(torch.randint(255,(1,4,3,32,16),dtype=torch.uint8),torch.arange(4)[None]/60,
+              torch.tensor(q/1e6,dtype=torch.float32)[None])
+    base,heavy,heavier=(loss_function(out,target,w).item() for w in (1.,3.,10.))
+    assert base<heavy<heavier
+    # Linear in the weight: the difference is exactly the on/off part.
+    assert abs((heavier-base)-4.5*(heavy-base))<1e-4*heavier
+
+
+def test_v2_warm_start_scores_init_as_epoch_zero_and_stops_on_patience(synthetic_recursive_bundle,monkeypatch):
+    from trueskate_ai.idm import timed_training
+    from trueskate_ai.idm.timed_training import train, load_model
+    manifest=synthetic_recursive_bundle
+    first=manifest.parent/"v1"
+    train(manifest,first,epochs=1,width=4,device="cpu")
+    scores=iter([.5,.2,.3,.1,.9])
+    real=timed_training.evaluate
+    def scored(*a):
+        val=real(*a);val["event_f1"]=next(scores);val["strict_f1"]=0.
+        return val
+    monkeypatch.setattr(timed_training,"evaluate",scored)
+    out=manifest.parent/"v2"
+    history=train(manifest,out,epochs=10,width=4,device="cpu",init=first/"best.pt",onoff_weight=3.,patience=2,lr=1e-4)
+    # Epoch 0 (the warm start) stays best; two worse epochs stop the run before the 0.9 epoch.
+    assert [row["epoch"] for row in history]==[0,1,2]
+    _,chosen=load_model(out/"best.pt","cpu")
+    assert chosen["epoch"]==0
+    assert chosen["config"]["onoff_weight"]==3. and chosen["config"]["patience"]==2
+    assert chosen["config"]["select"]=="event_f1" and len(chosen["config"]["init"])==64
+    # Resuming a finished early stop trains nothing more.
+    assert train(manifest,out,epochs=10,width=4,device="cpu",init=first/"best.pt",onoff_weight=3.,patience=2,
+                 lr=1e-4,resume=True)==history
+    with pytest.raises(ValueError,match="same width"):
+        train(manifest,manifest.parent/"v2b",epochs=1,width=8,device="cpu",init=first/"best.pt")

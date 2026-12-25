@@ -38,7 +38,12 @@ The user-approved keep-awake LaunchAgent runs `/usr/bin/caffeinate -i -s` with `
 
 XR1 uses WDA 8100/Appium 4723; XR2 uses 8103/4726. Confirm USB and WDA health
 before collecting. The tunnel daemon must be reachable before recording.
-Keep segments at one minute. Service templates live in `scripts/ops`;
+Keep segments at one minute, two minutes with the continuous 95 s plan
+profile, or three minutes with the continuous 155 s plan profile (operator
+approval 2026-12-09; the 160 s smoke profile stays experimental). The recorder stops 1.5 s before the plan's recording
+length. Recorder start-failure caps, exact-UUID pull/decode/delete and the
+two-attachment cap are unchanged. Size wrapper batches with
+`scripts/ops/round_batch_timing.py`. Service templates live in `scripts/ops`;
 the pre-migration installed definitions are preserved in ARCH-004.
 
 **Current XR1 exception (2026-11-01):** its instrumented WDA remains owned by

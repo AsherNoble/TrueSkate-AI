@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from trueskate_ai.idm.timed_dataset import compact_bundle,load_bundle,pack,FRAME_TRANSFORMS,LEGACY_FRAME_TRANSFORM
+from trueskate_ai.idm.timed_dataset import combine_bundles,compact_bundle,load_bundle,pack,FRAME_TRANSFORMS,LEGACY_FRAME_TRANSFORM
 from trueskate_ai.idm.timed_training import bundle_preflight, evaluate, export_video, file_hash, load_model, train
 
 
@@ -22,6 +22,9 @@ def main(argv=None):
     compact=sub.add_parser("compact",help="copy only already-admitted episodes to a training-only bundle")
     compact.add_argument("manifest",type=Path)
     compact.add_argument("--out",required=True,type=Path)
+    combine=sub.add_parser("combine",help="join one-recording admitted bundles into one bundle")
+    combine.add_argument("manifests",type=Path,nargs="+")
+    combine.add_argument("--out",required=True,type=Path)
     fit=sub.add_parser("train")
     fit.add_argument("manifest",type=Path)
     fit.add_argument("--out",type=Path,required=True)
@@ -45,6 +48,8 @@ def main(argv=None):
     args=p.parse_args(argv)
     if args.action=="pack":
         print(json.dumps({"bundle":pack(args.sources,args.out,selected_only=args.selected_only,frame_transform=args.frame_transform)}))
+    elif args.action=="combine":
+        print(json.dumps(combine_bundles(args.manifests,args.out),indent=2))
     elif args.action=="compact":
         print(json.dumps(compact_bundle(args.manifest,args.out),indent=2))
     elif args.action=="train":

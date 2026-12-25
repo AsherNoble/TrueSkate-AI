@@ -105,7 +105,7 @@ def check_raw(folder,raw,args):
         raise ValueError('deferred export identity, owner, directory or bounded stopped attachment receipt differs')
     plan=load(folder/'plan.json')
     minimum=float(raw['minimum_seconds'])
-    if not math.isfinite(minimum) or not 0<minimum<=60 or minimum!=plan['duration_ms']/1000:
+    if not math.isfinite(minimum) or not 0<minimum<=180 or minimum!=plan['duration_ms']/1000:
         raise ValueError('deferred export minimum duration differs from exact acquisition plan')
     stop=load(folder/'stop.json')
     if canonical(load(folder/'recording.json')['uuid'])!=uid or canonical(stop['uuid'])!=uid or stop.get('confirmed') is not True:

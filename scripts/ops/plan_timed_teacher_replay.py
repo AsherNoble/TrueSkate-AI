@@ -12,6 +12,7 @@ from collect_timed_pico_capture import file_hash, load, verify_plan
 from trueskate_ai.collection import pico_training_schedule as sched
 from trueskate_ai.control import pico_timed_path as timed
 from trueskate_ai.control.live_touch import SPIN_POINT
+from trueskate_ai.data.control_hitboxes import spin_tap_point
 from trueskate_ai.idm.timed_contacts import validate_labels
 
 
@@ -236,7 +237,10 @@ def replace_sequence(plan, sequence_id, labels, source, lo, hi, variation, revie
         times = [board(s[0]) for s in c['samples']]+[board(c['up_us'])]
         points = [s[1:] for s in c['samples']]+[c['lift_xy']]
         if track==2:
-            xs,ys = [SPIN_POINT[0]]*len(points),[SPIN_POINT[1]]*len(points)
+            # Jittered-spin templates press each replayed spin at its own seeded point.
+            spin = (spin_tap_point(random.Random(f"{plan['spin_tap']['rng_key']}/replay/{sequence_id}/{i}"))
+                    if plan.get('spin_tap') else SPIN_POINT)
+            xs,ys = [spin[0]]*len(points),[spin[1]]*len(points)
         else:
             xs,ys = sched.transform_points(points,transform)
         raw = dict(finger=fingers[i], source_track=track, family='timed-teacher', role=role,
@@ -253,6 +257,8 @@ def replace_sequence(plan, sequence_id, labels, source, lo, hi, variation, revie
         sequence_id=sequence_id, gesture_ids=[g['gesture_id'] for g in gestures],
         variation=variation, perturbation=transform)
     plan['gestures'] = sorted(others+gestures,key=lambda g:(g['onset_ms'],g['finger']))
+    # Never repaired: an excerpt that leaves a finger lifted under 25 ms is rejected.
+    sched.check_same_finger_gaps(plan['gestures'])
     plan['realized_human_sources'] = [dict(source=s['source_id'],source_class=s['source_class'],
         outcome=s['source_outcome'],source_group=s.get('source_episode_id'),original_indices=s['source_gesture_indices'])
         for s in seqs if s['origin']=='human-derived']
