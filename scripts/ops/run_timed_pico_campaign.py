@@ -309,6 +309,11 @@ def register(out, entry, *, smoke, remaining=None, clips_per_recording=3,repeat_
                  **{board_key: expected_board},video='native.mp4',receipts='receipts.json',
                  clock_evidence='clock-evidence.json',labels='labels.json',episodes=episodes)
         if selection:row['episode_selection']=selection
+        if entry.get('retain_recut_frames') is True and selected_only_pack:
+            from trueskate_ai.idm.timed_recut import recut_episodes
+            from trueskate_ai.idm.timed_dataset import episode_union
+            recut, _, _ = recut_episodes(pts, labels, episodes, selection)
+            row['recut_frame_intervals'] = episode_union(recut, merge_adjacent=True)
         save(out/'sources.json',dict(recordings=[row]))
         pack_options={'selected_only':True} if selected_only_pack else {}
         if frame_transform is not None:pack_options['frame_transform']=frame_transform

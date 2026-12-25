@@ -305,6 +305,61 @@ def synthetic_recursive_bundle(tmp_path):
     return manifest
 
 
+def test_collection_combine_requires_links_without_changing_other_callers(synthetic_recursive_bundle, monkeypatch):
+    import os
+    from trueskate_ai.idm.timed_dataset import combine_bundles
+    src = synthetic_recursive_bundle
+    root = src.parent
+    linked = root / "linked"
+    combine_bundles([src], linked, require_hardlinks=True)
+    for row in json.loads(src.read_bytes())["recordings"]:
+        for key in ("frames", "labels", "pts"):
+            assert (root / row[key]).samefile(linked / row[key])
+
+    def no_space(*_):
+        raise OSError("hard links unavailable")
+
+    monkeypatch.setattr(os, "link", no_space)
+    with pytest.raises(OSError, match="hard links unavailable"):
+        combine_bundles([src], root / "failed", require_hardlinks=True)
+    assert not (root / "failed").exists()
+    copied = combine_bundles([src], root / "copied")
+    assert copied["bundle"] == load_bundle(linked / "bundle.json")[0]
+
+
+def test_recut_reuses_only_complete_digest_bound_rgb(synthetic_recursive_bundle):
+    import shutil
+    from trueskate_ai.idm.timed_recut import _verified_admitted_frames
+
+    source=synthetic_recursive_bundle
+    folder=source.parent/"capture"
+    bundle=folder/"admitted-bundle"
+    bundle.mkdir(parents=True)
+    data=json.loads(source.read_text())
+    row=data["recordings"][0]
+    for key in ("frames","pts","labels"):
+        path=bundle/row[key]
+        path.parent.mkdir(exist_ok=True)
+        shutil.copyfile(source.parent/row[key],path)
+    shutil.copyfile(source.parent/"skateboards.json",bundle/"skateboards.json")
+    row["packed_intervals"]=[[0,120]]
+    data["recordings"]=[row]
+    manifest=bundle/"bundle.json"
+    manifest.write_text(json.dumps(data))
+    times=np.load(bundle/row["pts"]).tolist()
+    admission=dict(bundle_digest=load_bundle(manifest)[0],labels_sha256=hashlib.sha256((bundle/row["labels"]).read_bytes()).hexdigest())
+    reuse=lambda intervals: _verified_admitted_frames(folder,admission,row,times,intervals)
+    assert np.array_equal(reuse([[10,80]])[10:90],np.load(bundle/row["frames"])[10:90])
+    assert reuse([[100,30]]) is None
+    with pytest.raises(ValueError,match="timestamps or labels"):
+        _verified_admitted_frames(folder,admission,row,[t+.001 for t in times],[[10,80]])
+    admission["bundle_digest"]="0"*64
+    with pytest.raises(ValueError,match="digest"):
+        reuse([[10,80]])
+    (bundle/row["frames"]).unlink()
+    assert reuse([[10,80]]) is None
+
+
 def test_recursive_bundle_upload_includes_catalogue_and_identity(synthetic_recursive_bundle,monkeypatch):
     import contextlib
     import importlib.util

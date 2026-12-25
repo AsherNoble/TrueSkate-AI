@@ -202,10 +202,13 @@ def main():
     p.add_argument('--game-coast-seconds',type=int,choices=range(4,13),default=8)
     p.add_argument('--qualification-cache',type=Path)
     p.add_argument('--absolute-display-phase',action='store_true',help='explicit new held-swap phase for moving diagnostics')
+    p.add_argument('--bt709-screenshots',action='store_true',help='compare tagged sRGB screenshots with full-range BT.709 diagnostic video')
     p.add_argument('--coast-pushes',action='store_true',help='two extra protected unlabelled pushes during a 12-second coast')
     p.add_argument('--minutes',type=int,choices=range(5,61),default=30)
     p.add_argument('--check-only',action='store_true',help='verify input paths and selector proof only')
     args=p.parse_args()
+    if args.bt709_screenshots and not args.absolute_display_phase:
+        p.error('BT.709 screenshot comparison requires explicit absolute display phase')
     if args.coast_pushes and (args.game_coast_seconds!=12 or not args.absolute_display_phase):
         p.error('coast pushes require 12 seconds and absolute display phase')
     os.umask(0o077)

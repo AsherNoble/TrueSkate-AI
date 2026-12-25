@@ -563,7 +563,14 @@ same-finger gap merged into one path (clip 35), while clips with 30–35 ms gaps
 showed two. Procedural and human-derived schedules, IDM-proposed replay
 excerpts and joined long plans that would break this minimum are rejected,
 never repaired; IDM training drops clips that contain such a gap. Different
-fingers can overlap, and spin uses the third contact. Spin is one stationary press anywhere inside
+fingers can overlap, and spin uses the third contact.
+
+For V3 human-derived replay the builder can shift a whole excerpt by up to
+24 ms inside the available neutral time, in 2 ms steps. This preserves the
+authored path and relative timings while testing each placement on the
+5 ms report grid. A path with no executable placement is rejected.
+
+Spin is one stationary press anywhere inside
 the spin hitbox inset by 16 logical points (`control_hitboxes.SPIN_TAP_REGION_HID`,
 HID x 387–1445, y 3764–4471; the firmware guard checks the same box and refuses a
 moving spin). New plans from `plan_timed_pico_capture.py` and

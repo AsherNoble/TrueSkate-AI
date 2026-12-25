@@ -294,7 +294,14 @@ def absolute_phase_match(pts,physical,hold_bounds,delta,scope,max_residual_s,tra
         else:
             survivors.append((lo,hi,group))
     if len(survivors)!=1:
-        raise ValueError(f'expected one independently supported absolute display phase, observed {len(survivors)}')
+        # Preserve the failed decision and the evidence behind it. The native
+        # decode cache is discarded on a withhold, so otherwise distinguishing
+        # a missing anchor from a contradicted phase requires a second decode.
+        raise ValueError(
+            f'expected one independently supported absolute display phase, observed {len(survivors)} '
+            f'(physical_holds={len(hold_bounds)}, eligible_holds={len(eligible)}, native_gaps={len(gaps)}, '
+            f'matched_pairs={len(pairs)}, assessed={assessed}, out_of_scope={out_of_scope}, '
+            f'contradicted={contradicted})')
     lo,hi,group=survivors[0]
     group=sorted(group,key=lambda row:row[3])
     # A surviving component is only a phase possibility. Every anchor must

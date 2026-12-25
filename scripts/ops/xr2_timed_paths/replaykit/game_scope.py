@@ -10,10 +10,28 @@ from ..acquisition_clock import digest, load
 from ..clock_envelope import fit, phone_exchanges
 
 
-def _shot_cells(path, expected_sha, begin, end):
+def _bt709_screenshot(path):
+    """Match tagged 8-bit sRGB samples to the movie's full-range BT.709 Y' plane."""
+    from PIL import Image
+    with Image.open(path) as image:
+        if (image.format!='PNG' or image.mode!='RGB' or image.info.get('srgb') not in range(4)
+                or 'icc_profile' in image.info or 'transparency' in image.info or image.n_frames!=1
+                or image.getexif().get(274,1)!=1):
+            raise ValueError('expected an upright, tagged sRGB game screenshot')
+        with path.open('rb') as src:
+            header=src.read(26)
+        if header[12:16]!=b'IHDR' or header[24:26]!=bytes((8,2)):
+            raise ValueError('expected 8-bit RGB PNG')
+        rgb=np.asarray(image,dtype=np.uint32)
+    # Fixed coefficients from ITU-R BT.709, rounded to the nearest byte.
+    # No fitted shift, contrast normalization or choice between conversions.
+    return ((2126*rgb[:,:,0]+7152*rgb[:,:,1]+722*rgb[:,:,2]+5000)//10000).astype(np.uint8)
+
+
+def _shot_cells(path, expected_sha, begin, end, *, bt709=False):
     if digest(path) != expected_sha or not (math.isfinite(begin+end) and begin < end):
         raise ValueError('game screenshot content or request interval differs')
-    gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    gray = _bt709_screenshot(path) if bt709 else cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
     if gray is None or abs(gray.shape[0]/gray.shape[1]-896/414)>.02:
         raise ValueError('invalid game screenshot')
     h,w = gray.shape
@@ -22,8 +40,8 @@ def _shot_cells(path, expected_sha, begin, end):
     return ((gray[np.ix_(ys,xs)].reshape(32,4,20,4).sum(axis=(1,3))+8)//16).ravel()
 
 
-def _shot_seen(path, expected_sha, host_times, grids, begin, end):
-    cells=_shot_cells(path,expected_sha,begin,end)
+def _shot_seen(path, expected_sha, host_times, grids, begin, end, *, bt709=False):
+    cells=_shot_cells(path,expected_sha,begin,end,bt709=bt709)
     # At request entry, the previously presented image can still be on screen.
     # This extra refresh is only for identifying the scene, never for timing a label.
     selected = grids[(host_times[:,1]>=begin-.020)&(host_times[:,0]<=end)]
@@ -33,8 +51,9 @@ def _shot_seen(path, expected_sha, host_times, grids, begin, end):
 
 class CandidateScopeCache:
     """Per-proof reuse only: unchanged inputs and exactly the same pixel distances."""
-    def __init__(self, folder,run,uid,grids):
+    def __init__(self, folder,run,uid,grids,*,bt709=False):
         self.identity=(folder,run,uid)
+        self.bt709=bt709
         self.grids=grids
         self.files={}
         self.distances={}
@@ -58,7 +77,7 @@ class CandidateScopeCache:
         mask=(host_times[:,1]>=begin-.020)&(host_times[:,0]<=end)
         if hasattr(self.grids,'prefetch'):
             if key not in self.shot_cells:
-                self.shot_cells[key]=_shot_cells(path,expected_sha,begin,end)
+                self.shot_cells[key]=_shot_cells(path,expected_sha,begin,end,bt709=self.bt709)
             if not np.any(mask):
                 raise ValueError('authenticated game screenshot was not seen in the same native recording')
             if self.collect_only:
@@ -72,7 +91,7 @@ class CandidateScopeCache:
                 raise ValueError('authenticated game screenshot was not seen in the same native recording')
             return
         if key not in self.distances:
-            cells=_shot_cells(path,expected_sha,begin,end)
+            cells=_shot_cells(path,expected_sha,begin,end,bt709=self.bt709)
             # Each row uses the same subtraction, abs and mean as _shot_seen.
             # The original selected-row reduction is a subset of these rows.
             self.distances[key]=np.abs(self.grids.astype(float)-cells).mean(axis=1)
@@ -81,11 +100,12 @@ class CandidateScopeCache:
             raise ValueError('authenticated game screenshot was not seen in the same native recording')
 
 
-def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_anchors=None, stock_anchors=None, anchor_profile=None, candidate_cache=None):
+def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_anchors=None, stock_anchors=None, anchor_profile=None, candidate_cache=None,bt709=False):
     from record_pico_kickflips import GAME
     exchanges = folder/'phone-clock.jsonl'
     if candidate_cache is not None:
-        if candidate_cache.identity!=(folder,run,uid) or candidate_cache.grids is not grids:
+        if (candidate_cache.identity!=(folder,run,uid) or candidate_cache.grids is not grids
+                or candidate_cache.bt709!=bt709):
             raise ValueError('candidate scope cache belongs to another recording')
         candidate_cache.watch(exchanges)
     clock=candidate_cache.clock if candidate_cache is not None else None
@@ -196,7 +216,7 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
         raise ValueError('invalid foreground game interval')
     for path,sha,begin,finish in shots:
         if candidate_cache is None:
-            _shot_seen(path,sha,host_times,grids,begin,finish)
+            _shot_seen(path,sha,host_times,grids,begin,finish,bt709=bt709)
         else:
             candidate_cache.shot_seen(path,sha,host_times,begin,finish)
     if coast_anchors is not None or stock_anchors is not None:

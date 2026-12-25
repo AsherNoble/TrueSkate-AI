@@ -87,10 +87,38 @@ def choose_work(manifest,root,rows,identity,backlog,*,pack_pending):
     return None
 
 
+def finish_choice(manifest, root, identity, chosen, receivers, *, publish_fn, pack_fn, verify_final):
+    from campaign_worker_registration import resolved_entry
+    from run_timed_pico_campaign import matching_receivers
+
+    rid,folder,entry,reservation,state,action=chosen
+    before=file_hash(folder/'capture.json')
+    if (folder/'raw-acquisition.json').is_file():verify_final(folder)
+    if action=='publish':
+        first,*other=matching_receivers(folder,receivers)
+        proof=publish_fn(folder,first,5000,.02,other)
+        # A positive proof may be packed next; no positive label
+        # field is silently synthesized or accepted here.
+        if proof_status(folder,pack_pending=False) is not None:
+            raise ValueError('ordinary proof did not finalize native recording')
+    else:
+        # Rebind the precise reservation at dispatch. Physical
+        # callbacks may update OTHER queue rows concurrently.
+        latest=load(root/'campaign.json')
+        if (latest.get('manifest_sha256')!=identity or latest['recordings'].get(rid)!=PENDING
+                or reservation not in latest.get('pending_exports',[])):
+            raise ValueError('label pack reservation changed before dispatch')
+        proof=pack_fn(manifest,root,resolved_entry(manifest,entry),latest,reservation)
+        if proof_status(folder,pack_pending=True) is not None:
+            raise ValueError('ordinary pack did not publish exact registration receipt')
+    if file_hash(manifest)!=identity or file_hash(folder/'capture.json')!=before:
+        raise ValueError('source manifest or completed native capture changed during offline proof')
+    return proof
+
+
 def run(manifest,root,control,receivers,deadline,nice_level,token,*,pack_pending=True,backlog=MAX_BACKLOG,
         poll=.8,publish_fn=None,pack_fn=None,verify_final=None):
-    from run_timed_pico_campaign import matching_receivers
-    from campaign_worker_registration import resolved_entry,pack_reserved
+    from campaign_worker_registration import pack_reserved
     if publish_fn is None:
         from xr2_timed_paths.export_game_labels import publish
         publish_fn=publish
@@ -139,27 +167,8 @@ def run(manifest,root,control,receivers,deadline,nice_level,token,*,pack_pending
                     time.sleep(poll);continue
                 rid,folder,entry,reservation,state,action=chosen
                 update(active_id=rid,active_action=action,active_started_epoch_s=time.time())
-                before=file_hash(folder/'capture.json')
-                if (folder/'raw-acquisition.json').is_file():verify_final(folder)
-                if action=='publish':
-                    first,*other=matching_receivers(folder,receivers)
-                    proof=publish_fn(folder,first,5000,.02,other)
-                    # A positive proof may be packed next; no positive label
-                    # field is silently synthesized or accepted here.
-                    if proof_status(folder,pack_pending=False) is not None:
-                        raise ValueError('ordinary proof did not finalize native recording')
-                else:
-                    # Rebind the precise reservation at dispatch. Physical
-                    # callbacks may update OTHER queue rows concurrently.
-                    latest=load(root/'campaign.json')
-                    if (latest.get('manifest_sha256')!=identity or latest['recordings'].get(rid)!=PENDING
-                            or reservation not in latest.get('pending_exports',[])):
-                        raise ValueError('label pack reservation changed before dispatch')
-                    proof=pack_fn(manifest,root,resolved_entry(manifest,entry),latest,reservation)
-                    if proof_status(folder,pack_pending=True) is not None:
-                        raise ValueError('ordinary pack did not publish exact registration receipt')
-                if file_hash(manifest)!=identity or file_hash(folder/'capture.json')!=before:
-                    raise ValueError('source manifest or completed native capture changed during offline proof')
+                proof=finish_choice(manifest,root,identity,chosen,receivers,publish_fn=publish_fn,
+                                    pack_fn=pack_fn,verify_final=verify_final)
                 with status_lock:
                     status['processed'][rid]=proof['status']
                     for k in ('active_id','active_action','active_started_epoch_s'):status.pop(k,None)

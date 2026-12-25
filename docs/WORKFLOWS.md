@@ -482,6 +482,15 @@ PYTHONPATH=src:scripts/ops python scripts/ops/probe_xr2_frame_witness.py \
 
 The collector records a single WDA push in the prelude. When the rolling game resumes, distinctive pauses in its display refreshes can identify exactly which native images were on screen. The 42-second plan preserves the five human-derived sequences, five random sequences and their finger assignments. Only Pico reports from the planned training intervals supply labels. The export checks each recording's own game images, display events, same-boot UIKit anchors and USB receipts. Campaign registration requires separate 120-, 300- and 600-frame episodes from the first admitted recording.
 
+The park diagnostic fixes the brightness conversion before the new recording starts.
+Only a park qualified with the tagged BT.709 diagnostic uses
+`stock-absolute-held-swap-phase-v3-bt709-full`. It compares the brightness of
+the tagged sRGB dispatch screenshot with the native full-range BT.709 luma
+plane on the same grid in the same request interval. Missing or conflicting
+tags fail the check. The four-level brightness limit, physical clock checks,
+bookends and 5 ms budget are unchanged. Replay the original profile recorded
+in each witness. Never try another conversion after a rejection.
+
 Start the bounded transaction with a fresh instance of the GUI launcher in the training Mac’s existing desktop session. This gave the sender enough time to replenish the Pico queue before its 100 ms watchdog expired. [Rig launcher](../scripts/ops/gui_run/README.md)
 
 The timed player needs the tested Pico firmware. After installing it, wait for XR2 to identify the Pico USB accessory and check eight advancing board-clock replies on the same boot before the neutral-report test. Finish the booking by restoring and verifying the saved firmware. The campaign command itself operates the recorder and player.
@@ -783,3 +792,104 @@ to the model.
 Menu qualification is distinct from gameplay/timing qualification. Collection
 stays paused until explicitly authorized; all existing recording and timing
 admission gates continue to apply.
+
+### V4 finite collection and Drive handoff
+
+The staged four-plan Inbound transaction uses the pinned five-park release.
+For later rounds that use the expanded selector set `TRUESKATE_PARK_PROFILE=round4`
+in the isolated release environment and run the existing full selector and per-park
+cadence qualification with `config/xr2_fixed_selector_round4.json`. Count only
+qualified parks when calling `build_v4_tranche.py`. A pair of menu screenshots alone
+does not establish the timing qualification.
+
+The December 12 ten-park profile uses the Show All filter with separate tabs.
+Start with the All list at the top and verify the first two entries are Paris
+and Skateboard GB 2024. Keep that tab at the top throughout the run. The SLS and
+Real tabs home to their first entry. The True Skate tab homes to the bottom,
+then moves back one measured distance for Double Infinity and Inbound. The
+selector never reads pixels to choose a route. Stop if the list or viewport
+changes or a button moves outside the measured layout. Use fresh qualification
+evidence for all 204 cases and four combined checks after a profile change.
+
+Generate all-random plans with `build_long_recording_plans.py procedural --procedural-only`
+and the 155-second profile. For human plans use `recursive_teacher_replay.py propose` and
+`build_long_recording_plans.py convert` with the matching `--teacher-version v2|v3`.
+`v4_replay_sources.py` prepares V3 replay inputs after the complete human label export.
+For reserve plans, supply a fresh template seed range and pass the previous short
+proposal index to `propose --prior-proposals` to preserve excerpt and seed diversity.
+`build_v4_tranche.py` consumes the qualified park references, indexes, checkpoint identities
+and previous closed handoffs and writes a finite manifest and the referenced plans.
+
+The optional `TRUESKATE_WDA_FOREGROUND_TAKE` setting takes one exact recording
+directory name in the isolated collector. During that playback only, the guard
+can reuse one HTTP connection. Every poll still sends a new read of
+`/wda/activeAppInfo` after the usual half-second wait. A timeout, broken
+connection, unreadable response or different foreground app stops play without
+a retry. Only the connection and poll counts and maximum reply time are logged.
+Leave the setting unset for the original transport. No menu, recording or
+dispatch commands use this connection.
+
+At handoff, keep the collector lease and pause the campaign after the native exports finish.
+When named label or pack reservations remain, or an interrupted callback left partial
+quota counts, give the closure command
+`--settle-from <transaction>/command-base.json --settlement-audit <new-directory>`.
+It runs the ordinary offline label and packing checks, then calls ordered admission
+with `--admission-only` while the campaign stays paused. The audit retains the ledger
+before and after that callback. At the end of a capture tunnel, let its workers and connection
+exit. If a named stopped take still needs native finalization, use `finalize_saved_batch.py`
+through the GUI launcher with the original command base and native export config, a new
+connection directory, and the owned capture root and manifest. This opens a fresh tunnel,
+checks the exact stopped take and runs the standard native verification and cleanup.
+
+If a new hardware fault stopped the capture wrapper during a concurrent export,
+verify the stock restore and disarmed probe first. Under the paused lease,
+`settle_v4_tranche.verified_recovered_stop` checks both stop reports, the exact
+withheld recording, its recovery proof and the native status of earlier takes.
+On success use the normal offline settlement above. A failed check requires
+inspection. A cap still requires the operator's decision before more captures.
+
+Run `close_v4_tranche.py` through the rig GUI launcher with the manifest, capture root,
+output folder, teacher identities, owner, and verified firmware restore and clock receipts.
+Keep handoff.json and pass its manifest/ledger digests, complete admitted ID list and compact
+bundle path/digest to the storage owner. Release the rig for exclusive archive. Retain
+withheld takes, qualifications, diagnostics and human footage. Resume in a fresh unique
+campaign root after storage returns its receipts and releases the rig. A closed ledger is
+immutable. Take the next quota from actual admitted clip counts.
+Check the collector postflight's `progress.stop` before automatically handing the
+rig to the next collector. A hardware or smoke cap requires the operator's decision.
+
+The default two-take wrapper drains the last saved movie separately on a fresh
+tunnel. For a bounded overlap trial, `next_batch_movie` in
+`finalize_saved_batch.py` checks the exited supervisor, exact saved bytes, raw
+evidence, reservation, worker, remaining time and disk budget. A returned ID may
+go only to the immediately following ordinary two-thread native worker. Verify
+its finalization after that batch. If no next batch starts, call `finish_saved`
+for the named pending work. A failed check blocks dispatch. All checks for
+native decode, exact cleanup, timing, quota and training admission still apply.
+
+### Review the archived V4 training clips
+
+After the last handback, use the local collector results, storage releases, compact
+`bundle.json` files and storage queues. Repeat the four arguments to `--tranche`
+in collection order for every closed tranche. Set `PYTHONPATH=src:scripts/ops`
+and `TRUESKATE_PARK_PROFILE=round4`. Use the main checkout's Python.
+
+```sh
+"$PYTHON" scripts/ops/v4_review.py --seed "$SEED" --count 50 --out "$AUDIT" \
+    --tranche "$RESULT" "$RELEASE" "$COMPACT_MANIFEST" "$QUEUE"
+```
+
+The command checks the archive indexes, admission digests, labels, timing,
+splits and original frame spans before sampling uniformly across clips.
+The private `audit-plan.json` lists one restore per selected movie. Give storage
+the key and expected index hash for each `clip-audit` restore to a single empty
+root on an unmetered connection. Leave training arrays on Drive.
+
+Repeat the same command with `--restored "$RESTORED_ROOT"` to check all the
+selected native inputs and reproduce each movie's full re-cut, including the
+25 ms same-finger rule. Use the resulting `admitted.txt` and `episodes.json`
+in the native timed reviewer with `--episodes` and the same count. The selection
+is already random. Omit the viewer's optional second draw. The viewer needs
+the re-cut list support from `review/idm-clip-audit` with this release's
+`timed_recut` module, ten-park catalogue and matching dataset loader.
+Save the operator's exported decisions before launching training.

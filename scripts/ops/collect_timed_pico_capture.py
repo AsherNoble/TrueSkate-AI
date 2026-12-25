@@ -88,10 +88,11 @@ def verify_plan(plan):
         raise ValueError('missing or duplicate gesture identities')
     mix = plan.get('requested_mix')
     allowed = ({'procedural':.8,'human-derived':.2}, {'procedural':.5,'human-derived':.5})
-    if mix not in allowed or ((profile in sched.COMPACT_PROFILES or long_profile) and mix != allowed[1]):
+    pure = profile == 'continuous-155s-stock-v1' and mix == {'procedural':1.,'human-derived':0.}
+    if not pure and (mix not in allowed or ((profile in sched.COMPACT_PROFILES or long_profile) and mix != allowed[1])):
         raise ValueError('unsupported requested sequence mix')
     sequence_count = long_profile[3] if long_profile else 10
-    expected_counts = {origin:round(weight*sequence_count) for origin,weight in mix.items()}
+    expected_counts = {origin:round(weight*sequence_count) for origin,weight in mix.items() if weight}
     if (min(g['onset_ms'] for g in paths) < 0 or max(map(sched.end_ms, paths)) > plan['duration_ms']
             or Counter(s['origin'] for s in plan['sequences']) != expected_counts):
         raise ValueError('plan duration or sequence mix invalid')
@@ -501,19 +502,24 @@ def prepare_scene_selection(args, selector, qualification_sha256):
     reuse=reusable_selection(args,selector,qualification_sha256)
     park_receipt=board_receipt=None
     fresh=False
-    reuse_reset_failed=False
+    reuse_needs_reload=False
     if reuse:
         previous,scene,proof=reuse
         same_reference=scene['park']['reference_sha256']==file_hash(args.park_reference)
         if scene['park']['park']==args.park and same_reference:
-            if checked_park('reuse-park-start') is not None:
+            # A short reset can put a stripe under board 2 at New Jersey or
+            # reverse board 0 at Double Infinity. On a moved view use the
+            # existing guarded detour before resetting these two pairs.
+            direct_reload=(bool(idle) and scene['skateboard']['id']==args.skateboard
+                           and (args.park,args.skateboard) in (('SLS 2015: New Jersey',2),
+                                                               ('Skatepark: Double Infinity',0)))
+            if checked_park('reuse-park-start',reset_limit=0 if direct_reload else 1) is not None:
                 park_receipt=reuse_receipt(selector,previous,proof,'park')
             else:
-                reuse_reset_failed=True
-    if park_receipt is None and reuse_reset_failed and idle:
-        # The already loaded park failed its one guarded reset. Re-selecting
-        # the same park keeps its game position, so go straight to the one
-        # alternate-park reload (same bounded resets and park reference).
+                reuse_needs_reload=True
+    if park_receipt is None and reuse_needs_reload and idle:
+        # Re-selecting the current park can keep its game position. Allow
+        # one alternate-park reload and require the same scenery reference.
         fresh=True
         park_receipt=reselect_via_alternate()
         if checked_park('detoured-park-start',reset_limit=5) is None:
@@ -1048,26 +1054,50 @@ def board_probe(args, stage):
             raise RuntimeError(f'{stage} disarmed board clock check failed')
 
 
+def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, reader=None):
+    """One foreground poll. Keep failure categories, never raw app names or endpoint details."""
+    try:
+        if broadcast_receiver is not None and broadcast_receiver.poll() is not None:
+            return 'frame-witness-stopped'
+        if witness_worker and witness_worker[0].exitcode not in (None, 0):
+            return 'screenshot-worker-failed'
+        if pause.exists():
+            return 'operator-pause'
+        request = reader.read if reader is not None else http
+        if request(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME:
+            return 'other-foreground'
+    except Exception as exc:
+        return 'guard-read-timeout' if is_reply_timeout(exc) else 'guard-read-failed'
+    return None
+
+
 def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=None, after_disarm=None, broadcast_receiver=None):
     done = threading.Event()
+    failures = []
+    reader = None
+    # Only the named capture may use a persistent connection for its read-only polls.
+    pilot = os.environ.get('TRUESKATE_WDA_FOREGROUND_TAKE')
+    if pilot and pilot == args.out.name:
+        from wda_foreground import ForegroundReader
+        reader = ForegroundReader(phone)
     def confirmed_disarm():
         done.set()
         after_disarm()
     def guard():
-        while not done.wait(.5):
-            try:
-                if broadcast_receiver is not None and broadcast_receiver.poll() is not None:
-                    raise RuntimeError('live frame witness stopped during motion')
-                if witness_worker and witness_worker[0].exitcode not in (None, 0):
-                    raise RuntimeError('game screenshot process failed')
-                if not args.pause_file.exists() and http(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] == GAME:
+        try:
+            while not done.wait(.5):
+                reason = motion_guard_failure(args.pause_file, phone, witness_worker, broadcast_receiver,
+                                              reader=reader)
+                if reason is None:
                     continue
-            except Exception:
-                pass
-            # A request issued while armed can return during the closing helper switch.
-            if not done.is_set():
-                unsafe.set()
-            return
+                # A request issued while armed can return during the closing helper switch.
+                if not done.is_set():
+                    unsafe.set()
+                    failures.append(reason)
+                return
+        finally:
+            if reader is not None:
+                reader.close()
     guard_thread = threading.Thread(target=guard,daemon=True)
     with board_port(args) as port:
         time.sleep(.25)
@@ -1088,6 +1118,17 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
                 gc.enable()
             done.set()
             guard_thread.join(3)
+            # Only report after playback exits. A logging error must never mask cancellation.
+            if failures:
+                try:
+                    event_logger(args.out/'events.jsonl')('motion-guard-stopped',reason=failures[0])
+                except OSError:
+                    pass
+            if reader is not None and not guard_thread.is_alive():
+                try:
+                    event_logger(args.out/'events.jsonl')('foreground-read-counts',**reader.stats())
+                except OSError:
+                    pass
     save(args.out/'player.json',result)
     if result['status'] != 'passed' or unsafe.is_set() or not result['timed_receipt_check']['matched']:
         raise RuntimeError('player, receipts or foreground guard failed')
@@ -1141,6 +1182,7 @@ def _run_capture(args, rsd, event, resources):
             raise ValueError('stock display cadence needs its verified park prelude reference')
         qualification=cadence.qualify_diagnostic(prior_cadence,park=args.park,reference=args.park_reference,
                                                    cache_dir=getattr(args,'display_cadence_cache',None))
+        display_profile=cadence.stock_profile(qualification)
         if plan.get('timing_parent_sha256')==file_hash(args.plan):
             shutil.copyfile(args.plan,out/'source-plan.json')
     if args.pause_file.exists():
@@ -1415,7 +1457,7 @@ def _run_capture(args, rsd, event, resources):
         if prior_cadence:
             save(out/cadence.MANIFEST,dict(schema='xr2-stock-display-cadence-v1',run=marks.run,
                  recording_uuid=recording['uuid'],moving_diagnostic=qualification,prelude='cadence-prelude',
-                 alignment_profile=cadence.ABSOLUTE_BOOKENDS_PROFILE))
+                 alignment_profile=display_profile))
             metadata['frame_witness_source']=cadence.SOURCE
         if replaykit:
             # The operator can safely open Control Center only after the touch-anchor runs.

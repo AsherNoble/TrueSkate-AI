@@ -288,12 +288,13 @@ def compact_bundle(manifest, out):
                 source_bytes=source_bytes, compact_bytes=compact_bytes)
 
 
-def combine_bundles(manifests, out):
+def combine_bundles(manifests, out, *, require_hardlinks=False):
     """Join one-recording admitted bundles into one multi-recording bundle.
 
     Every source is checked by ``load_bundle`` first. Members are hard-linked
     (copied across filesystems), so bytes, splits and episodes stay unchanged;
-    each recording keeps the split its admission assigned.
+    each recording keeps the split its admission assigned. A space-bounded
+    collector can prohibit fallback copies by requiring hard links.
     """
     out = Path(out).resolve()
     if out.exists():
@@ -326,6 +327,8 @@ def combine_bundles(manifests, out):
                     try:
                         os.link(source, target)
                     except OSError:
+                        if require_hardlinks:
+                            raise
                         shutil.copyfile(source, target)
                     moved[key] = f"{row['id']}/{source.name}"
                 rows.append(moved)
@@ -454,6 +457,9 @@ def pack(sources_manifest,out,*,selected_only=False,frame_transform=LEGACY_FRAME
             if selected_only:
                 intervals=_validate_packed_intervals(
                     episode_union(row["episodes"],merge_adjacent=True) if episode_selection(row) else row["episodes"],len(times))
+                if row.get("recut_frame_intervals"):
+                    extra = _validate_packed_intervals(row["recut_frame_intervals"], len(times))
+                    intervals = episode_union([*intervals, *extra], merge_adjacent=True)
                 selected=np.zeros(len(times),dtype=bool)
                 for start,length in intervals:
                     selected[start:start+length]=True

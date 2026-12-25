@@ -135,6 +135,26 @@ def preflight(gestures, duration_ms, *, report_step_us=timed.STEP_US):
                     raise ValueError('physical overlapping downs need a 120 ms stagger')
 
 
+def replay_shift_5ms(gestures, desired_shift_ms):
+    """Place a complete 2 ms replay on the 5 ms grid by moving only its start."""
+    # Three 60 Hz receiver ticks and ten 5 ms reports repeat every 50 ms.
+    # Even shifts preserve every vertex's original phase on the 2 ms grid.
+    first = min(g['onset_ms'] for g in gestures) + desired_shift_ms
+    skip = 50 * (math.floor(first / 50) - 2)
+    offsets = [0] + [sign * ms for ms in range(2, 26, 2) for sign in (-1, 1)]
+    last_error = None
+    for offset in offsets:
+        local = shifted(gestures, desired_shift_ms + offset - skip)
+        try:
+            check_same_finger_gaps(local, report_step_us=5000)
+            preflight(local, max(map(end_ms, local)), report_step_us=5000)
+        except ValueError as exc:
+            last_error = exc
+        else:
+            return desired_shift_ms + offset
+    raise ValueError(f'complete replay cannot run on the 5 ms grid: {last_error}')
+
+
 def check_contact_profile(gestures, profile):
     """Apply the physical contact constraints to both sampled and human paths."""
     if profile not in CONTACT_PROFILES:
@@ -413,8 +433,8 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
                   allow_reviewed_routine_fallback=False, spin_jitter=False):
     if split not in ('train','validation','test') or any(p['split'] != split for p in parents):
         raise ValueError('parent split mismatch')
-    if human_percent not in (20, 50):
-        raise ValueError('human-derived share must be 20 or 50 percent')
+    if human_percent not in (0, 20, 50):
+        raise ValueError('human-derived share must be 0, 20 or 50 percent')
     if contact_profile not in CONTACT_PROFILES:
         raise ValueError('unknown contact profile')
     if reviewed_only:
@@ -432,7 +452,10 @@ def make_schedule(seed, split, parents, *, human_percent=20, reviewed_only=False
     layouts = list(weights)
     layouts.extend(choose(rng, weights) for _ in range(10-human_count-len(layouts)))
     rng.shuffle(layouts)
-    if human_percent == 20:
+    if human_percent == 0:
+        outcomes = []
+        banks = [[("procedural", layout, 2000) for layout in layouts[i:i+5]] for i in (0,5)]
+    elif human_percent == 20:
         # Retain the earlier pilot's RNG order, source identities and complete paths.
         secondary = ('varied','failed','nominal-success','failed','nominal-success')[seed % 5]
         outcomes = ['varied',secondary]
