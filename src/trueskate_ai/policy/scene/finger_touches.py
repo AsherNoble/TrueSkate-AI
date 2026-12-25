@@ -10,6 +10,7 @@ import math
 from pathlib import Path
 import random
 
+from trueskate_ai.excluded_footage import why_excluded
 from trueskate_ai.idm import finger_labels as fl
 
 STRETCH_GAP_S = 3.
@@ -119,6 +120,8 @@ def catalogue(rows, plans, sources, movies, paths):
                 epoch=s["teacher"]["epoch"])
     result = []
     for video, found in sorted(detections.items()):
+        if why_excluded(sha256=video):
+            continue
         movie = located[video]
         touches = [dict(id=f"{video[:16]}@{group[0]['down_us']}/{group[0]['track']}", members=group)
                    for group in merge(found.values())]

@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-25 — One side-camera recording ruled out of every corpus
+
+- **Ran** traced `RPReplay_Final1692488183.mp4` (an in-game replay filmed from the side) through labels, plans and datasets.
+- **Result** the V3 dataset holds one short rig sequence replayed from it, filmed with the normal camera. The rebuilt V3 replay pool never used it.
+- **Decision** operator: keep the file, never use it. `excluded_footage.py` recognises it by content; labelling, finger labels, replay planning and policy data all check it.
+
 ## 2026-12-25 — Why IDM-derived replays are nearly all taps (IDM-REPLAY-TAPS-20261225)
 
 - **Ran** offline: tested V3's touches from 60 operator videos against the planner's per-touch checks, then ran the real planner on 10 templates with and without path smoothing.
@@ -179,10 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** homed the numbered board carousel, equipped each slot, and loaded four requested parks through the homed All list. Compared selection receipts with actual gameplay and verified the park-filter cycle.
 - **Result** all six active slots and four park scenes mapped. Slot 05 differed from the iPhone 11 description. Workshop was absent from the observed All and Installed lists; its actual name still needs a selectable route.
 - **Decision** operator excluded slot 05. Train with integer skateboard provenance; require 183 ordered menu transitions and four combined checks before a new campaign. Collection remains paused. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#equipment-and-park-menu-preparation)
-
-## 2026-11-29 — Debug Probe v2.3.1 restored communication (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** backed up and updated the Mac-facing Debug Probe. Checked SWD, disarmed clock replies and XR2's attached USB accessory, then ran zero-contact USB tests with the timed Pico image.
-- **Result** all 24 production clock checks passed. The one-second run completed 819/819 USB reports. The ten-second run stopped at 5.227 seconds with a late-report fault, 2,436/2,437 confirmed completions and zero contacts down.
-- **Decision** the original Pico firmware was restored and verified. Collection is paused at the operator’s request. [Load test and evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#debug-probe-update-and-zero-contact-load-test)
-

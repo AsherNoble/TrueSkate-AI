@@ -2,7 +2,9 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 
+from trueskate_ai.excluded_footage import why_excluded
 from trueskate_ai.idm.timed_dataset import combine_bundles,compact_bundle,load_bundle,pack,FRAME_TRANSFORMS,LEGACY_FRAME_TRANSFORM
 from trueskate_ai.idm.timed_training import bundle_preflight, evaluate, export_video, file_hash, load_model, train
 
@@ -81,6 +83,10 @@ def main(argv=None):
         for record in data["recordings"]:
             name=record["id"]
             if name in excluded:
+                continue
+            reason=why_excluded(record["video"])
+            if reason:
+                print(f"skipped {name}: {reason}",file=sys.stderr)
                 continue
             if Path(name).name!=name or name in paths:
                 raise ValueError("invalid or duplicate source recording ID")

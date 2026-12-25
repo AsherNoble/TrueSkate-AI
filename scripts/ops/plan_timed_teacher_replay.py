@@ -13,6 +13,7 @@ from trueskate_ai.collection import pico_training_schedule as sched
 from trueskate_ai.control import pico_timed_path as timed
 from trueskate_ai.control.live_touch import SPIN_POINT
 from trueskate_ai.data.control_hitboxes import spin_tap_point
+from trueskate_ai.excluded_footage import why_excluded
 from trueskate_ai.idm.timed_contacts import validate_labels
 
 
@@ -30,7 +31,10 @@ def load_sources(recordings, export, source_ids=None):
     excluded = {item['id'] for item in manifest.get('excluded', [])}
     if raw.get('schema') != 'pico-timed-expert-export-v1' or not re.fullmatch('[0-9a-f]{64}', raw['checkpoint']):
         raise ValueError('expected a timed teacher export with a checkpoint digest')
-    selected = list(raw['gesture_files'] if source_ids is None else source_ids)
+    ruled_out = {row['id'] for row in rows
+                 if row.get('origin') == 'human' and why_excluded((recordings.parent / row['video']).resolve())}
+    excluded |= ruled_out
+    selected = [s for s in raw['gesture_files'] if s not in ruled_out] if source_ids is None else list(source_ids)
     if len(set(selected)) != len(selected):
         raise ValueError('duplicate requested source')
     for source_id in selected:

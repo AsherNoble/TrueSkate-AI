@@ -14,6 +14,8 @@ import json
 import math
 from pathlib import Path
 
+from trueskate_ai.excluded_footage import why_excluded
+
 SCHEMA = "idm-finger-labels-v1"
 FINGERS = ("index", "middle")
 UNDEFINED = "undefined"
@@ -112,6 +114,8 @@ def resolve(labels, plan, reviewed, found):
         finger, touch = UNDEFINED, None
         if origin == "random":
             reason = "random"
+        elif why_excluded(sha256=s.get("video_sha256") or ""):
+            reason = "excluded recording"
         elif origin == "review":
             index = g["source_gesture_index"]
             touch = f"{s['source_recording']}#{index}"

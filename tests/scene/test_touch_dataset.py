@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 import cv2
@@ -23,7 +24,7 @@ def test_clip_states_place_the_finger_and_leave_spin_off():
     assert not s[:, 3:].any()
 
 
-def test_build_writes_clips_skips_excluded_and_untimed(tmp_path):
+def test_build_writes_clips_skips_excluded_and_untimed(tmp_path, monkeypatch):
     video = tmp_path/'a.mp4'
     w = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*'mp4v'), 60, (60, 130))
     for i in range(30):
@@ -37,5 +38,10 @@ def test_build_writes_clips_skips_excluded_and_untimed(tmp_path):
     (tmp_path/'raw.json').write_text(json.dumps(dict(gesture_files=dict(a=str(gfile), b=str(bad), c=str(gfile)))))
     m = build(tmp_path/'r.json', tmp_path/'raw.json', tmp_path/'out', lag=4, video_times=lambda v: np.arange(30)/60)
     assert [r['id'] for r in m['recordings']] == ['a'] and {s['id'] for s in m['skipped']} == {'b', 'c'}
+    from trueskate_ai import excluded_footage
+    monkeypatch.setitem(excluded_footage.EXCLUDED, hashlib.sha256(video.read_bytes()).hexdigest(),
+                        dict(bytes=video.stat().st_size, reason='side camera'))
+    ruled_out = build(tmp_path/'r.json', tmp_path/'raw.json', tmp_path/'none', lag=4, video_times=lambda v: np.arange(30)/60)
+    assert not ruled_out['recordings'] and ruled_out['skipped'][0] == dict(id='a', reason='side camera')
     d = np.load(tmp_path/'out'/'a.npz')
     assert d['frames'].shape == (30, 224, 104, 3) and d['states'].shape == (30, 7) and d['states'][:, 0].sum() == 6

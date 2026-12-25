@@ -16,6 +16,7 @@ from compact_timed_pico_plan import compact_plan
 from plan_timed_teacher_replay import load_sources, replace_sequence
 from trueskate_ai.collection.pico_seed_library import human_catalog
 from trueskate_ai.collection import pico_training_schedule as sched
+from trueskate_ai.excluded_footage import why_excluded
 
 
 USED_SCHEMA = 'pico-recursive-used-families-v1'
@@ -239,8 +240,9 @@ def propose(recordings, export, templates, out, *, replace_count=3, max_attempts
     if manifest.get('schema') != SOURCE_SCHEMA:
         raise ValueError('expected additional human recordings manifest')
     raw=read(export)
-    expected={r['id'] for r in manifest['recordings']}
-    if set(raw['gesture_files']) != expected:
+    ruled_out={r['id'] for r in manifest['recordings'] if why_excluded((recordings.parent/r['video']).resolve())}
+    expected={r['id'] for r in manifest['recordings']}-ruled_out
+    if set(raw['gesture_files'])-ruled_out != expected:
         raise ValueError('teacher export must cover exactly the additional human manifest')
     used_families,used_videos=set(manifest['prior_families']),set(manifest['prior_videos'])
     sources={}

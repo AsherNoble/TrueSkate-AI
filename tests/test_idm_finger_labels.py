@@ -230,3 +230,14 @@ def test_batch_hides_validation_guesses_and_round_trips_to_labels(tmp_path):
     assert {v["touch"] for v in labels.values()} == {first["id"]} and len(labels) == len(first["members"])
     skipped = ft.choose(found, dict(train=10), skip={first["id"]}, points=True)
     assert first["id"] not in {t["id"] for m in skipped["movies"] for t in m["touches"]}
+
+
+def test_touches_from_excluded_footage_never_teach_a_finger(monkeypatch):
+    from trueskate_ai import excluded_footage
+    labels = execution([touch("h", 1, 11_000, 15_000)])
+    p = plan([dict(gesture_id="h", sequence_id="s", finger=1, role="middle", source_gesture_index=2)],
+             [dict(sequence_id="s", origin="human-derived", video_sha256="v", gesture_sha256="g", source_recording="kick")])
+    reviewed = {("kick", "g", 2): dict(role="middle", role_source="operator_rule")}
+    assert fl.resolve(labels, p, reviewed, {})[0]["h"]["finger"] == "middle"
+    monkeypatch.setitem(excluded_footage.EXCLUDED, "v", dict(bytes=1, reason="side"))
+    assert fl.resolve(labels, p, reviewed, {})[0]["h"] == dict(finger="undefined", reason="excluded recording")

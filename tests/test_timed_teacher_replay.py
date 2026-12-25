@@ -196,3 +196,15 @@ def test_cli_exports_review_and_collectible_schedule(campaign,tmp_path):
     replay.verify_plan(result)
     g, = [g for g in result['gestures'] if g['sequence_id']==sid]
     assert g['finger']==1 and g['source_track']==0 and g['role_source']=='manual'
+
+
+def test_footage_the_operator_excluded_is_never_replayed(campaign, monkeypatch):
+    from trueskate_ai import excluded_footage
+    recordings, export, _, _, _ = campaign
+    movie = Path(json.loads(recordings.read_text())['recordings'][0]['video'])
+    assert list(replay.load_sources(recordings, export)) == ['human']
+    monkeypatch.setitem(excluded_footage.EXCLUDED, hashlib.sha256(movie.read_bytes()).hexdigest(),
+                        dict(bytes=movie.stat().st_size, reason='side camera'))
+    assert replay.load_sources(recordings, export) == {}
+    with pytest.raises(ValueError, match='included human'):
+        replay.load_source(recordings, export, 'human')
