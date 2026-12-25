@@ -14,6 +14,7 @@ from trueskate_ai.idm import finger_labels as fl
 
 STRETCH_GAP_S = 3.
 STRETCH_MAX = 8
+MOVED = .03
 
 
 def frame_times(path):
@@ -48,8 +49,51 @@ def merge(detections):
     return touches
 
 
-def catalogue(rows, plans, sources, movies):
+def path_length(contact):
+    points = [s[1:] for s in contact["samples"]]+[contact["lift_xy"]]
+    return sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+
+
+def attach_paths(touches, contacts):
+    """Give each touch the full gesture seen at that moment, so the reviewer has a line to follow.
+
+    V1 and V2 exported press points without movement (IDM-PATH-DECODE-20261210), and
+    could split one gesture into several touches. ``contacts`` come from a later IDM
+    with real paths. Touches on the same gesture become one item. If one IDM
+    reported two tracks there, only the closest touch gets the line, so no line appears twice.
+    """
+    matches, result = [], []
+    for touch in touches:
+        first, best = touch["members"][0], None
+        for i, c in enumerate(contacts):
+            overlap = min(c["up_us"], first["up_us"]+20_000)-max(c["down_us"], first["down_us"]-20_000)
+            distance = min(math.dist(s[1:], first["xy"]) for s in c["samples"]) if overlap >= 0 else 1.
+            if distance < .12 and (best is None or distance < best[0]):
+                best = distance, i
+        if best:
+            matches.append((*best, touch))
+        else:
+            result.append(touch)
+    owners = {}
+    for _, i, touch in sorted(matches, key=lambda m: m[0]):
+        owner = owners.get(i)
+        if owner is None:
+            display = {k: contacts[i][k] for k in ("down_us", "up_us", "samples", "lift_xy")}
+            owners[i] = dict(touch, members=list(touch["members"]), display=display, moves=path_length(display) >= MOVED)
+        elif any(a["teacher"] == b["teacher"] and a["track"] != b["track"]
+                 for a in owner["members"] for b in touch["members"]):
+            result.append(touch)  # The other finger: the closer touch keeps this line.
+        else:
+            owner["members"] += touch["members"]
+    return sorted([*result, *owners.values()], key=lambda t: (t.get("display") or t["members"][0])["down_us"])
+
+
+def catalogue(rows, plans, sources, movies, paths):
     """Every model-found touch replayed in these recordings, on its original movie's clock."""
+    seen = {}
+    for path in sorted(paths.rglob("*.timed-contacts.json")):
+        data = json.loads(path.read_text())
+        seen[data["source"]["video_sha256"]] = [c for c in data["contacts"] if c["track"] < 2]
     files = {}
     for root in sources:
         for path in sorted(root.rglob("*.json")):
@@ -78,22 +122,24 @@ def catalogue(rows, plans, sources, movies):
         movie = located[video]
         touches = [dict(id=f"{video[:16]}@{group[0]['down_us']}/{group[0]['track']}", members=group)
                    for group in merge(found.values())]
+        touches = attach_paths(touches, seen.get(video, []))
         result.append(dict(id=movie["id"], video=movie["video"], video_sha256=video,
                            split=identity[video], touches=touches))
     return dict(schema="idm-finger-touches-v1", movies=result)
 
 
-def stretches(movie, skip=()):
+def stretches(movie, skip=(), *, points=False):
     """Consecutive touches, so each is judged with what came before it."""
     groups = []
     for touch in movie["touches"]:
-        if touch["id"] in skip:
+        if touch["id"] in skip or not (points or touch.get("moves")):
             continue
-        down = touch["members"][0]["down_us"]/1e6
-        if groups and len(groups[-1]) < STRETCH_MAX and down-groups[-1][-1]["members"][0]["up_us"]/1e6 <= STRETCH_GAP_S:
+        when = touch.get("display") or touch["members"][0]
+        if groups and len(groups[-1]) < STRETCH_MAX and when["down_us"]-last <= STRETCH_GAP_S*1e6:
             groups[-1].append(touch)
         else:
             groups.append([touch])
+        last = when["up_us"]
     return groups
 
 
@@ -105,7 +151,7 @@ def value(group):
     return sum(map(one, group))/len(group)+.1*min(len(group), 4)
 
 
-def choose(found, wanted, *, seed=0, skip=()):
+def choose(found, wanted, *, seed=0, skip=(), points=False):
     """One stretch per movie per pass until each split has enough touches.
 
     Validation stretches are drawn blindly: they test the finger choice, so the
@@ -117,7 +163,7 @@ def choose(found, wanted, *, seed=0, skip=()):
         queues = []
         for movie in found["movies"]:
             if movie["split"] == split:
-                groups = stretches(movie, skip)
+                groups = stretches(movie, skip, points=points)
                 rng.shuffle(groups)
                 if split == "train":
                     groups.sort(key=value, reverse=True)
@@ -160,7 +206,7 @@ def load_batch(folder):
             raise ValueError(f"batch changed or movie missing: {movie['id']}")
         gestures = []
         for touch in movie["touches"]:
-            first = max(touch["members"], key=lambda m: m["epoch"] if m["track"] < 2 else -1)
+            first = touch.get("display") or touch["members"][0]
             down, up = first["down_us"]/1e6, first["up_us"]/1e6
             points = [s[1:] for s in first["samples"]]+[first["lift_xy"]]
             times = [(s[0]-first["down_us"])/1e3 for s in first["samples"]]+[(first["up_us"]-first["down_us"])/1e3]
@@ -182,11 +228,12 @@ def main():
     parser.add_argument("--train", type=int, default=200)
     parser.add_argument("--validation", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--points", action="store_true", help="also pick touches without a visible path")
     parser.add_argument("--previous", type=Path, nargs="*", default=(), help="earlier batch folders to skip")
     args = parser.parse_args()
     skip = {t["id"] for p in args.previous for m in json.loads((p/"batch.json").read_text())["movies"] for t in m["touches"]}
     batch = choose(json.loads(args.catalogue.read_text()), dict(validation=args.validation, train=args.train),
-                   seed=args.seed, skip=skip)
+                   seed=args.seed, skip=skip, points=args.points)
     write_batch(batch, args.out)
     for split in ("train", "validation"):
         rows = [m for m in batch["movies"] if m["split"] == split]

@@ -102,6 +102,7 @@ def main():
     parser.add_argument("--touch-batches", type=Path, nargs="*", default=(), help="labelling batch folders")
     parser.add_argument("--sources", type=Path, nargs="*", default=(), help="IDM label folders; also writes catalogue.json")
     parser.add_argument("--movies", type=Path, help="recordings.json locating each original movie (with --sources)")
+    parser.add_argument("--paths", type=Path, help="label folder of an IDM with full paths, drawn on the page (with --sources)")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     rows = list(bundles(args.bundles))
@@ -116,10 +117,11 @@ def main():
         print(problem)
     if args.sources:
         from trueskate_ai.policy.scene.finger_touches import catalogue
-        found = catalogue(rows, plans, args.sources, json.loads(args.movies.read_text()))
+        found = catalogue(rows, plans, args.sources, json.loads(args.movies.read_text()), args.paths)
         path = args.out.with_name("catalogue.json")
         path.write_text(json.dumps(found))
-        print("touches to label:", dict(Counter(m["split"] for m in found["movies"] for _ in m["touches"])), path)
+        print("touches to label:", dict(Counter(m["split"]+("/line" if t.get("moves") else "/point")
+                                                for m in found["movies"] for t in m["touches"])), path)
 
 
 if __name__ == "__main__":

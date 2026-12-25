@@ -750,7 +750,7 @@ labelling export or new tranche. Execution labels and bundle digests do not chan
 ```sh
 "$PYTHON" scripts/idm/build_finger_labels.py --bundles "$V3_BUNDLE" "$V4_LABELS" --plans "${PLAN_ROOTS[@]}" \
   --review "$ROLE_REVIEW/role-assignments.json" --touch-batches "$FINGERS"/batch-* \
-  --sources "${IDM_LABEL_ROOTS[@]}" --movies "$FOOTAGE/recordings.json" --out "$FINGERS/finger-labels.json"
+  --sources "${IDM_LABEL_ROOTS[@]}" --movies "$FOOTAGE/recordings.json" --paths "$V3_LABELS" --out "$FINGERS/finger-labels.json"
 "$PYTHON" -m trueskate_ai.policy.scene.finger_touches --catalogue "$FINGERS/catalogue.json" \
   --previous "$FINGERS/batch-01" --out "$FINGERS/batch-02"
 "$PYTHON" -m trueskate_ai.policy.scene.finger_review --touches "$FINGERS/batch-02"

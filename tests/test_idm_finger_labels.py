@@ -208,7 +208,13 @@ def test_batch_hides_validation_guesses_and_round_trips_to_labels(tmp_path):
         movies.append(dict(id=split, video=str(video), video_sha256=fl.file_sha256(video), split=split,
                            touches=[dict(id=f"{split}{i}", members=g) for i, g in enumerate(groups)]))
     found = dict(schema="x", movies=movies)
-    batch = ft.choose(found, dict(train=10, validation=1))
+    # A later IDM saw the first touch and its fragment as one moving gesture.
+    swipe = dict(down_us=995_000, up_us=1_060_000, samples=[[995_000, .4, .5], [1_040_000, .6, .5]], lift_xy=[.7, .5], track=1)
+    joined = ft.attach_paths([dict(id="a", members=groups[0]), dict(id="b", members=[hit(1_045_000, groups[0][0]["track"], xy=(.6, .5))]),
+                              dict(id="c", members=[hit(9_000_000, 1)])], [swipe])
+    assert [(t["id"], len(t["members"]), t.get("moves")) for t in joined] == [("a", len(groups[0])+1, True), ("c", 1, None)]
+    assert "track" not in joined[0]["display"] and not ft.stretches(dict(touches=[joined[1]]))
+    batch = ft.choose(found, dict(train=10, validation=1), points=True)
     assert {m["split"]: len(m["touches"]) for m in batch["movies"]} == dict(train=3, validation=batch and
             len(next(m for m in batch["movies"] if m["split"] == "validation")["touches"]))
     ft.write_batch(batch, tmp_path/"batch")
@@ -222,5 +228,5 @@ def test_batch_hides_validation_guesses_and_round_trips_to_labels(tmp_path):
     labels = fl.touch_index([(json.loads((tmp_path/"batch/batch.json").read_text()), exported)])
     first = next(m for m in batch["movies"] if m["id"] == "train")["touches"][0]
     assert {v["touch"] for v in labels.values()} == {first["id"]} and len(labels) == len(first["members"])
-    skipped = ft.choose(found, dict(train=10), skip={first["id"]})
+    skipped = ft.choose(found, dict(train=10), skip={first["id"]}, points=True)
     assert first["id"] not in {t["id"] for m in skipped["movies"] for t in m["touches"]}

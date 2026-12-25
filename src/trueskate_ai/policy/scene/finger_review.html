@@ -418,6 +418,7 @@
         height = 896,
         playbackRequest = 0,
         wantsPlayback = false,
+        previewing = false,
         mediaSelection = -1,
         displayedVersion = -1,
         overlapsAnotherContact = false,
@@ -461,17 +462,30 @@
         const isolated = !['all', 'context'].includes($('scope').value);
         if (!x.points?.length || !x.times_ms?.length) return;
         const interval = visible || x;
-        // Many touches last two frames; keep the path up long enough to see it.
-        const linger = $('scope').value === 'context' ? 0.4 : 0;
-        if (!isolated && (!$('show').checked || t < interval.onset_s || t > interval.release_s + linger)) return;
+        // The lead-in view keeps the target line up throughout: faint and dashed
+        // while waiting, solid with a moving dot while the finger is down.
+        const context = $('scope').value === 'context';
+        const down = t >= interval.onset_s - 0.01 && t <= interval.release_s + 0.01;
+        if (context) {
+          $('targetCue').textContent = 'Label gesture ' + (g + 1) + ' · ' + (down ? 'TOUCH NOW'
+            : t < interval.onset_s ? 'touch in ' + (interval.onset_s - t).toFixed(1) + ' s' : 'touch ended');
+        }
+        if (!isolated && (!$('show').checked || (!context && (t < interval.onset_s || t > interval.release_s)))) return;
         const p = x.points, ts = x.times_ms;
         const fraction = (t - interval.onset_s) / (interval.release_s - interval.onset_s);
         const dt = Math.max(0, Math.min(1, fraction || 0)) * ts[ts.length - 1];
         const c = '#8bffcc';
         mark('polyline', {
           points: p.map(a => a.map(u => u * 1000).join(',')).join(' '),
-          fill: 'none', stroke: c, 'stroke-width': 3, 'vector-effect': 'non-scaling-stroke',
+          fill: 'none', stroke: c, 'stroke-width': context && down ? 6 : 3, 'vector-effect': 'non-scaling-stroke',
+          ...(context && !down ? {'stroke-dasharray': '7 6', opacity: 0.75} : {}),
         });
+        if (context) {
+          // Ring at the start of the touch, so its direction is readable.
+          mark('ellipse', {cx: p[0][0] * 1000, cy: p[0][1] * 1000, rx: 26, ry: 26 * width / height,
+            fill: 'none', stroke: c, 'stroke-width': 3, 'vector-effect': 'non-scaling-stroke'});
+          if (!down) return;
+        }
         let pos = p[0];
         if (p.length > 1) {
           let k = 1;
@@ -620,6 +634,7 @@
       async function native(index) {
         if (!times.length) return;
         stop();
+        previewing = false;
         const [first, last] = bounds();
         requestedFrame = Math.max(first, Math.min(last, index));
         const ticket = playbackRequest;
@@ -650,7 +665,9 @@
             const now = await new Promise(requestAnimationFrame);
             if (ticket !== playbackRequest) return;
             // Keep the last painted frame visible while a new chunk decodes.
-            t += Math.min(100, now - clock) * Number($('speed').value) / 1000;
+            // Slow down around the touch itself: many last only a few frames.
+            const slow = $('scope').value === 'context' && t > interval.onset_s - 0.1 && t < interval.release_s + 0.05;
+            t += Math.min(100, now - clock) * Math.min(slow ? 0.25 : 4, Number($('speed').value)) / 1000;
             clock = now;
             if (t >= end) t = start + (t - start) % length;
             const next = Math.max(first, Math.min(last, timeAt(t)));
@@ -677,7 +694,9 @@
         $('mediaStatus').textContent = 'Loading frames…';
         if (times.length) {
           const [first, last] = bounds();
-          runFrames(restart || fi < first || fi > last ? first : fi, ticket);
+          const lead = previewing;
+          previewing = false;
+          runFrames(lead || restart || fi < first || fi > last ? first : fi, ticket);
         }
       }
       function previousPattern() {
@@ -871,7 +890,10 @@
           $('time').max = last;
           if (wantsPlayback) play(true);
           else {
-            await native(first);
+            // Paused, show the touch itself; Play then starts from the lead-in.
+            const own = $('scope').value === 'context';
+            await native(own ? timeAt((target.onset_s + target.release_s) / 2) : first);
+            if (own && my === version) previewing = true;
             if (my === version && !wantsPlayback && !hasBackdrop()) frameBatch(first).catch(() => {});
           }
         } catch (error) {
