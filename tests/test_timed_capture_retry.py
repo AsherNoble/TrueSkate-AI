@@ -48,6 +48,27 @@ def test_clean_failed_capture_requires_known_owned_export(tmp_path,monkeypatch):
     capture.save(folder/'cleanup.json',dict(remaining_uuids=[]))
     events.insert(0,dict(event='verified-export',uuid=uid)); log()
     assert evidence()['recording_uuid']==uid
+    # A separate --recover invocation appends its export event after the original stop.
+    events.reverse()
+    events[-1]['frames']=61
+    log()
+    with pytest.raises(ValueError,match='no completed exception'):
+        evidence()
+    pts=[i/60 for i in range(61)]
+    capture.save(folder/'native_pts.json',pts)
+    capture.save(folder/'native-clock.json',dict(pts=list(range(61)),time_base='1/60',width=100,height=200))
+    capture.save(folder/'start-intent.json',dict(attachment_directory='tmp/Attachments'))
+    capture.save(folder/'stop.json',dict(uuid=uid,confirmed=True))
+    capture.save(folder/'cleanup-intent.json',dict(uuid=uid,directory='tmp/Attachments',sha256=capture.file_hash(folder/'native.mp4')))
+    capture.save(folder/'recovery.json',capture.validate_duration(pts,0))
+    assert evidence()['recording_uuid']==uid
+    events[-1]['uuid']=str(uuid.uuid4()).upper()
+    log()
+    with pytest.raises(ValueError,match='does not match'):
+        evidence()
+    events[-1]['uuid']=uid
+    events.reverse()
+    log()
     (folder/'native.mp4').write_bytes(b'other contents')
     with pytest.raises(ValueError,match='cleanup not proven'):
         evidence()

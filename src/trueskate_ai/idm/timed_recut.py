@@ -44,7 +44,9 @@ from .timed_dataset import (BUNDLE_SCHEMA, DIRECT_FRAME_TRANSFORM, FRAME_SHAPE, 
 
 TRAIL_FADE_US = 400_000
 END_MARGIN_US = 200_000
-RECUT_SCHEMA = "timed-episode-trail-recut-v2"
+MIN_SAME_TRACK_GAP_US = 25_000
+BOARD_TRACKS = (0, 1)
+RECUT_SCHEMA = "timed-episode-trail-recut-v3"
 
 
 def trail_clear(t_us, labels, a, fade_us=TRAIL_FADE_US):
@@ -60,6 +62,25 @@ def end_clear(t_us, labels, a, n, margin_us=END_MARGIN_US):
     """True when every contact touching down by the last frame lifted ``margin_us`` before it."""
     last = int(t_us[a+n-1])
     return not any(c["down_us"] <= last and c["up_us"] > last-margin_us for c in labels["contacts"])
+
+
+def close_gaps(labels, min_gap_us=MIN_SAME_TRACK_GAP_US):
+    """[(lift_us, next_down_us, track)] of same-board-track gaps shorter than ``min_gap_us``."""
+    found, last = [], {}
+    for c in sorted(labels["contacts"], key=lambda c: c["down_us"]):
+        track = c["track"]
+        if track in BOARD_TRACKS:
+            if track in last and c["down_us"]-last[track] < min_gap_us:
+                found.append((last[track], c["down_us"], track))
+            last[track] = c["up_us"]
+    return found
+
+
+def gap_clear(t_us, labels, a, n, min_gap_us=MIN_SAME_TRACK_GAP_US, gaps=None):
+    """True when no too-short same-finger gap overlaps frames ``a`` .. ``a+n-1``."""
+    first, last = int(t_us[a]), int(t_us[a+n-1])
+    gaps = close_gaps(labels, min_gap_us) if gaps is None else gaps
+    return not any(lift <= last and down >= first for lift, down, _ in gaps)
 
 
 def clip_clear(t_us, labels, a, n, fade_us=TRAIL_FADE_US, margin_us=END_MARGIN_US):
@@ -84,7 +105,7 @@ def _quota_options(lengths):
 
 
 def recut_episodes(pts_seconds, labels, episodes, selection=None, *, fade_us=TRAIL_FADE_US,
-                   end_margin_us=END_MARGIN_US):
+                   end_margin_us=END_MARGIN_US, min_gap_us=MIN_SAME_TRACK_GAP_US):
     """Re-run the admission selector on the same recording with the trail rule added.
 
     Returns (new_episodes, new_selection, summary). The selector, its stride
@@ -106,6 +127,10 @@ def recut_episodes(pts_seconds, labels, episodes, selection=None, *, fade_us=TRA
         new_selection = None
         new = select_episode_options(pts_seconds, labels, _quota_options([n for _, n in episodes]), admit=admit)
     new = sorted(map(list, new))
+    gaps = close_gaps(labels, min_gap_us) if min_gap_us else []
+    t_us = np.rint(np.asarray(pts_seconds, dtype=float)*1e6).astype(np.int64)
+    gap_dropped = [e for e in new if not gap_clear(t_us, labels, *e, gaps=gaps)]
+    new = [e for e in new if e not in gap_dropped]
     if new:
         validate_episode_spans(dict(episodes=new, **({"episode_selection": new_selection} if new_selection else {})),
                                len(pts_seconds))
@@ -113,7 +138,8 @@ def recut_episodes(pts_seconds, labels, episodes, selection=None, *, fade_us=TRA
     summary = dict(kept=sum(tuple(e) in old for e in new), old=len(episodes), new=len(new),
                    removed=[list(e) for e in sorted(old - {tuple(e) for e in new})],
                    added=[e for e in new if tuple(e) not in old],
-                   stride_changed=bool(selection and new_selection != selection))
+                   stride_changed=bool(selection and new_selection != selection),
+                   gap_dropped=gap_dropped, close_gaps=len(gaps))
     return new, new_selection, summary
 
 
@@ -136,14 +162,16 @@ def admitted_inputs(folder):
     return admission, row, pts, labels
 
 
-def recut_list(folders, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_US, log=print):
+def recut_list(folders, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_US, min_gap_us=MIN_SAME_TRACK_GAP_US,
+               log=print):
     """Re-cut episode spans for each admitted capture without decoding video."""
     records = []
     for folder in folders:
         folder = Path(folder)
         admission, row, pts, labels = admitted_inputs(folder)
         episodes, selection, changes = recut_episodes(pts, labels, admission["episodes"], episode_selection(row),
-                                                      fade_us=fade_us, end_margin_us=end_margin_us)
+                                                      fade_us=fade_us, end_margin_us=end_margin_us,
+                                                      min_gap_us=min_gap_us)
         records.append(dict(id=admission["id"], capture=str(folder), split=row.get("split"), park=row.get("park"),
                             admission_sha256=file_hash(folder/"admission.json"),
                             labels_sha256=admission["labels_sha256"], video_sha256=admission["video_sha256"],
@@ -151,10 +179,30 @@ def recut_list(folders, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_US, l
                             old_selection=row.get("episode_selection"), episodes=episodes,
                             episode_selection=selection, changes=changes))
         log(f"{admission['id']}: {len(admission['episodes'])} -> {len(episodes)} episodes, {changes['kept']} unchanged")
-    return dict(schema=RECUT_SCHEMA, fade_us=fade_us, end_margin_us=end_margin_us, recordings=records)
+    return dict(schema=RECUT_SCHEMA, fade_us=fade_us, end_margin_us=end_margin_us, min_gap_us=min_gap_us,
+                recordings=records)
 
 
-def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_US, frame_transform=DIRECT_FRAME_TRANSFORM, log=print, finish=True):
+def _verified_admitted_frames(folder, admission, row, pts, intervals):
+    """Reuse only native indices proven present in the exact original admission."""
+    root = folder/"admitted-bundle"
+    if not (root/row["frames"]).is_file():
+        return None  # Metadata-only copies still have their source movie.
+    packed = row.get("packed_intervals", [[0, len(pts)]])
+    if not all(any(a <= start and start+n <= a+size for a, size in packed)
+               for start, n in intervals):
+        return None
+    identity, records = load_bundle(root/"bundle.json")
+    if identity != admission["bundle_digest"] or len(records) != 1:
+        raise ValueError("admitted frames do not match admission digest")
+    if (not np.array_equal(np.load(root/row["pts"], allow_pickle=False), pts)
+            or file_hash(root/row["labels"]) != admission["labels_sha256"]):
+        raise ValueError("admitted frame timestamps or labels differ from capture")
+    return records[0][1]
+
+
+def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_US, min_gap_us=MIN_SAME_TRACK_GAP_US,
+               frame_transform=DIRECT_FRAME_TRANSFORM, log=print, finish=True):
     """Decode each admitted native movie and write a re-cut training bundle.
 
     ``sources``: list of dicts with ``folder`` (capture folder holding
@@ -193,7 +241,7 @@ def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_
         pts = json.loads((folder/"native_pts.json").read_text())
         selection = episode_selection(old)
         episodes, selection, changes = recut_episodes(pts, labels, admission["episodes"], selection, fade_us=fade_us,
-                                                      end_margin_us=end_margin_us)
+                                                      end_margin_us=end_margin_us, min_gap_us=min_gap_us)
         done = folder.name
         target = staging/name
         if (target/"done.json").exists():
@@ -215,16 +263,23 @@ def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_
             raise ValueError("native movie differs from admission")
         frames = np.lib.format.open_memmap(target/"frames.npy", mode="w+", dtype=np.uint8, shape=(len(pts), *FRAME_SHAPE))
         times = np.empty(len(pts), dtype=float)
-        count = 0
-        for i, (t, frame) in enumerate(native_frames(video)):
-            if i >= len(pts) or t != pts[i]:
-                raise ValueError("decoded native PTS differ from native_pts.json")
-            times[i] = t
-            if wanted[i]:
-                frames[i] = transform(frame)
-            count += 1
-        if count != len(pts):
-            raise ValueError("incomplete native decode")
+        admitted_frames = _verified_admitted_frames(folder, admission, old, pts, intervals)
+        if admitted_frames is not None:
+            times[:] = pts
+            for a, length in intervals:
+                frames[a:a+length] = admitted_frames[a:a+length]
+            del admitted_frames
+        else:
+            count = 0
+            for i, (t, frame) in enumerate(native_frames(video)):
+                if i >= len(pts) or t != pts[i]:
+                    raise ValueError("decoded native PTS differ from native_pts.json")
+                times[i] = t
+                if wanted[i]:
+                    frames[i] = transform(frame)
+                count += 1
+            if count != len(pts):
+                raise ValueError("incomplete native decode")
         frames.flush(); del frames
         np.save(target/"pts.npy", times)
         (target/"labels.json").write_bytes(labels_bytes)
@@ -234,7 +289,8 @@ def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_
             row["episode_selection"] = selection
         row.update(packed_intervals=intervals, frame_transform=frame_transform,
                    frames=f"{name}/frames.npy", pts=f"{name}/pts.npy", labels=f"{name}/labels.json",
-                   recut=dict(schema=RECUT_SCHEMA, fade_us=fade_us, end_margin_us=end_margin_us, admission_sha256=file_hash(folder/"admission.json"),
+                   recut=dict(schema=RECUT_SCHEMA, fade_us=fade_us, end_margin_us=end_margin_us,
+                              min_gap_us=min_gap_us, admission_sha256=file_hash(folder/"admission.json"),
                               admitted_bundle_digest=admission["bundle_digest"], admitted_episodes=admission["episodes"],
                               admitted_selection=old.get("episode_selection")))
         record = dict(id=name, campaign=source.get("campaign"), capture=done,
@@ -253,7 +309,8 @@ def pack_recut(sources, out, *, fade_us=TRAIL_FADE_US, end_margin_us=END_MARGIN_
     identity, _ = load_bundle(manifest)
     for row in rows:
         (staging/row["id"]/"done.json").unlink()
-    (staging/"recut.json").write_text(json.dumps(dict(schema=RECUT_SCHEMA, fade_us=fade_us, end_margin_us=end_margin_us, bundle_sha256=identity,
+    (staging/"recut.json").write_text(json.dumps(dict(schema=RECUT_SCHEMA, fade_us=fade_us, end_margin_us=end_margin_us,
+                                                     min_gap_us=min_gap_us, bundle_sha256=identity,
                                                      recordings=provenance), indent=1))
     staging.rename(out)
     return identity

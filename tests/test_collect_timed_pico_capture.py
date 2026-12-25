@@ -22,6 +22,53 @@ def silence(*args,**kwargs):
     pass
 
 
+@pytest.mark.parametrize('reply,reason',[
+    ({'value':{'bundleId':capture.GAME}},None),
+    ({'value':{'bundleId':'unrelated-app'}},'other-foreground'),
+    ({'value':{}},'guard-read-failed'),
+    (TimeoutError(),'guard-read-timeout'),
+    (ConnectionRefusedError(),'guard-read-failed'),
+])
+def test_motion_guard_always_uses_one_bounded_read(tmp_path,monkeypatch,reply,reason):
+    requests=[]
+    def http(url,*,timeout):
+        requests.append((url,timeout))
+        if isinstance(reply,Exception):
+            raise reply
+        return reply
+    monkeypatch.setattr(capture,'http',http)
+    check=capture.motion_guard_failure
+    pause=tmp_path/'PAUSE'
+    assert check(pause,'phone',None,None)==reason
+    assert check(pause,'phone',None,SimpleNamespace(poll=lambda:0))=='frame-witness-stopped'
+    assert check(pause,'phone',[SimpleNamespace(exitcode=1)],None)=='screenshot-worker-failed'
+    pause.touch()
+    assert check(pause,'phone',None,None)=='operator-pause'
+    assert requests==[('phone/wda/activeAppInfo',2)]
+
+
+def test_motion_guard_cancels_before_reporting_even_if_play_raises(tmp_path,monkeypatch):
+    unsafe=capture.threading.Event()
+    args=SimpleNamespace(pause_file=tmp_path/'PAUSE',out=tmp_path)
+    plan=dict(gestures=[],duration_ms=2000,board_phase_us=0)
+    port=SimpleNamespace(reset_input_buffer=silence)
+    monkeypatch.setattr(capture,'board_port',lambda a:capture.nullcontext(port))
+    monkeypatch.setattr(capture.sched.timed,'physical_step',lambda *a,**k:5000)
+    def timeout(*a,**kw):
+        raise TimeoutError('private details')
+    def play(port,**kw):
+        assert unsafe.wait(3)
+        assert not (tmp_path/'events.jsonl').exists()
+        port.fileno()
+    monkeypatch.setattr(capture,'http',timeout)
+    monkeypatch.setattr(capture,'play',play)
+    with pytest.raises(RuntimeError,match='lost helper foreground'):
+        capture.run_player(args,plan,'phone',unsafe)
+    event=json.loads((tmp_path/'events.jsonl').read_bytes())
+    assert event['event']=='motion-guard-stopped' and event['reason']=='guard-read-timeout'
+    assert 'private details' not in str(event)
+
+
 def test_timeout_after_owned_stop_recovers_full_movie_and_exact_cleanup(recorded,monkeypatch):
     out,uid=recorded
     replies=iter([{'value':{'uuid':uid}},TimeoutError(),{'value':None}])
@@ -380,6 +427,70 @@ def test_failed_reuse_reset_goes_straight_to_one_alternate_park_detour(tmp_path,
     # No same-park re-selection before the detour: other park once, then the target once.
     assert [e for e in events if isinstance(e,tuple)]==[('park',other),('park',park)]
     assert events.count([['press',207,50,.05]])==(1 if detour_works else 5)
+
+
+@pytest.mark.parametrize('park,target_slot',[('SLS 2015: New Jersey',2),('Skatepark: Double Infinity',0)])
+@pytest.mark.parametrize('condition',['moved','settled','overlay','overlay-before-detour',
+                                      'overlay-in-alternate','wrong-return','different-board'])
+def test_reuse_keeps_scene_guards_and_one_fixed_detour(tmp_path,monkeypatch,park,target_slot,condition):
+    other='Skateboard GB 2024'
+    slot=1 if condition=='different-board' else target_slot
+    monkeypatch.setattr(capture,'PARKS',('Skatepark: Inbound',other,park))
+    reference=tmp_path/'park-reference.png'
+    reference.write_bytes(b'reference')
+    scene=dict(park=dict(park=park,reference_sha256=capture.file_hash(reference)),
+               skateboard=dict(id=slot))
+    monkeypatch.setattr(capture,'reusable_selection',lambda *a:(tmp_path,scene,{}))
+    monkeypatch.setattr(capture,'reuse_receipt',lambda *a:dict(kind=a[-1],target=park if a[-1]=='park' else slot))
+    events=[]
+    guarded=[]
+    class Selector:
+        identity='profile'
+        out=tmp_path/'scene-selection'
+        current_park=park
+        def current(self):return dict(park=self.current_park,skateboard=slot)
+        def shot(self,label):return dict(path='scene-selection/'+label+'.png')
+        def verify_game(self,kind,target):return self.shot('retained-'+kind)
+        def sleep(self,_):pass
+        def select(self,kind,target):
+            events.append((kind,target))
+            assert kind=='park'
+            self.current_park=target
+            return dict(kind=kind,target=target,gameplay=self.shot('alternate' if target==other else 'return'))
+    def guard(path,**kwargs):
+        assert kwargs==dict(allow_idle_navigation=True)
+        guarded.append(path.stem)
+        if path.stem=={'overlay':'reuse-park-start','overlay-before-detour':'before-park-detour',
+                       'overlay-in-alternate':'alternate'}.get(condition):
+            raise ValueError('menu or editor visible')
+    def scenery(path,ref,**kwargs):
+        assert ref==reference and kwargs==dict(closed_door=False,allow_idle_navigation=True)
+        if condition=='wrong-return' or (path.stem=='reuse-park-start' and condition!='settled'):
+            raise ValueError('moved camera')
+    monkeypatch.setattr(capture,'short_reset_press',lambda s:events.append('reset'))
+    monkeypatch.setattr(capture,'verify_gameplay',guard)
+    monkeypatch.setattr(capture,'verify_workshop',scenery)
+    monkeypatch.setattr(capture,'validate_scene',lambda *a,**kw:events.append('board'))
+    monkeypatch.setattr(capture,'set_session_marker',lambda a,s,r:events.append('marker') or dict(after=r))
+    args=SimpleNamespace(park=park,skateboard=slot,park_reference=reference,allow_idle_navigation=True)
+    if condition.startswith('overlay'):
+        with pytest.raises(ValueError,match='menu or editor'):
+            capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert events==([('park',other)] if condition=='overlay-in-alternate' else [])
+    elif condition=='wrong-return':
+        with pytest.raises(ValueError,match='one alternate'):
+            capture.prepare_scene_selection(args,Selector(),'qualification')
+        assert events==[('park',other),('park',park)]+['reset']*5
+    else:
+        proof=capture.prepare_scene_selection(args,Selector(),'qualification')
+        if condition=='moved':
+            assert events==[('park',other),('park',park),'board','marker']
+            assert proof['park_detour']['target']==other and proof['park']['target']==park
+            assert {'reuse-park-start','before-park-detour','alternate','detoured-park-start','retained-park'}<=set(guarded)
+        elif condition=='settled':
+            assert events==['board'] and 'park_detour' not in proof
+        else:
+            assert events==['reset','board'] and 'park_detour' not in proof
 
 
 def test_automatic_export_never_dispatches_past_withheld_first_recording(tmp_path,monkeypatch):

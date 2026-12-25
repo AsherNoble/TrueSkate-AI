@@ -627,9 +627,13 @@ def test_single_hold_phase_requires_unique_scoped_candidate_not_best_score():
     bounds={70:(physical[70]-period,physical[71])}
     pts=np.delete(physical,25)-999
     delta=np.ones((len(pts)-1,4))
-    with pytest.raises(ValueError,match='observed 0'):
+    with pytest.raises(ValueError,match=r'observed 0 .*physical_holds=1, eligible_holds=1, native_gaps=2, '
+                                       r'matched_pairs=2, assessed=0, out_of_scope=0, contradicted=0'):
         absolute_phase_match(pts,physical,bounds,delta,lambda a,b:(0,len(pts)-1),.0049,.0001)
-    with pytest.raises(ValueError,match='observed 2'):
+    with pytest.raises(ValueError,match=r'observed 0 .*assessed=2, out_of_scope=2, contradicted=0'):
+        absolute_phase_match(pts,physical,bounds,delta,lambda a,b:None,.0049,.0001,
+                             allow_single_hold=True)
+    with pytest.raises(ValueError,match=r'observed 2 .*assessed=2, out_of_scope=0, contradicted=0'):
         absolute_phase_match(pts,physical,bounds,delta,lambda a,b:(0,len(pts)-1),.0049,.0001,
                              allow_single_hold=True)
     # Independent screenshot evidence excludes the entire alternative offset.

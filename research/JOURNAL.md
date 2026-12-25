@@ -5,6 +5,175 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-13 — Reusing the WDA connection during one playback
+
+- **Ran** Sent 300 fresh foreground reads through each client to a local mock server. Checked broken connections, late replies and app changes.
+- **Result** One connection carried all 300 replies with reuse enabled, versus 300 connections before. The first failed poll still cancelled playback. Rig latency and admission rates remain unmeasured.
+- **Decision** Keep the original client by default. Allow an exact recording name to opt in on a future batch and record only counters and maximum reply latency.
+
+## 2026-12-13 — Verified V4g archive and fresh schedules (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
+
+- **Ran** Matched the four V4g admissions to the storage receipts and checked 426 more schedules offline against the existing plan pool.
+- **Result** All 47 archive objects matched. A 189-file restore passed ordinary admission. The 1,039 schedules use 4,156 unique parent seeds. All 72,702 same-finger gaps were at least 25 ms.
+- **Decision** Keep V4h's 15 plans fixed. Use the expanded pool from V4i. Recheck free space and include verification and cleanup in the rate.
+
+## 2026-12-13 — V4g foreground stop and idle decode handoff (M1-RECURSIVE-ROUND4G-20261213)
+
+- **Ran** Reconciled two interrupted attempts. Preserved the six setup files for 70152 after True Skate left the foreground before recording. Closed the paused ledger with zero pending exports.
+- **Result** Four complete takes yielded 292 trainable clips. V4a–f have 2,267 verified clips. Across 190 offline tests the collector kept the two-thread ceiling, strict native decode, admission checks and single-take tunnel.
+- **Decision** On fresh park and board blocks, allow a fully transferred movie to finish decoding in the next tunnel only if the previous labels and packs are complete. Drain normally after a fault or withhold. Count time through storage release before judging the gain.
+
+## 2026-12-13 — Double Infinity marker stop and V4f closure (M1-RECURSIVE-ROUND4F-20261213)
+
+- **Ran** Recovered 70136 after WDA dropped out following disarm. Decoded all 10,481 frames, verified attachment cleanup and withheld the 180.298 s movie. Reviewed only the deck on 70120. Settled 70124 with capture paused.
+- **Result** V4f closed at 365 eligible clips from five takes. The first 73 Double Infinity clips bring all ten parks into the corpus. Preflight 70468 stopped before dispatch on a disabled marker option, as in V4d.
+- **Decision** Preserve the unused attempt. On a moved Double Infinity view with board 0, take the same guarded detour used for New Jersey board 2. All 79 collector tests passed offline. Confirm on a future repeat visit.
+
+## 2026-12-13 — First saved movie overlap (M1-RECURSIVE-ROUND4F-20261213)
+
+- **Ran** Started the second Newark recording 44 seconds after the first transfer finished. Kept one recording per tunnel and two decode threads. Checked all 58 Drive objects for V4e through the storage handback.
+- **Result** The second recording overlapped 167 seconds of the first decode. Both native files were decoded and both phone attachments cleared after 1,029 seconds. The first recording lacked a supported display phase. The second passed for 73 clips. The five closed archives total 1,902 clips.
+- **Decision** Keep the first recording withheld. This pair alone does not establish a throughput gain. Continue the ordinary sequence and include storage and recovery time in estimates.
+
+## 2026-12-13 — New Jersey preflight and V4e closure (M1-RECURSIVE-ROUND4E-20261213)
+
+- **Ran** Reviewed the two reversed checker-plate deck appearances separately. Reloaded each scene, verified the original guards and settled all pending exports with capture paused.
+- **Result** Five takes supplied 365 training clips, including 73 from New Jersey. Five failed timing and three failed capture. The final New Jersey preflight stopped before recording after a short reset put the bright stripe under the board.
+- **Decision** Keep that failed preflight intact. On a moved New Jersey view with board 2, use the fixed alternate park route after the idle check. Keep the same menu, scenery, board and timing checks.
+
+## 2026-12-13 — Stock Paris timing (M1-RECURSIVE-ROUND4E-20261213)
+
+- **Ran** Used the same BT.709 brightness conversion for the qualified Paris diagnostic and stock recording checks.
+- **Result** Two board 0 recordings passed timing and admission for 146 clips. A board 1 timeout left a 196.597 s movie. Its saved export and recorder cleanup verified, and it failed duration as expected.
+- **Decision** Keep the Paris conversion and 5 ms gate. Retain the failed movie as evidence only. Resume after a fresh scene check and settlement of the earlier admission.
+
+## 2026-12-13 — Double Infinity preflight and V4d archive (M1-RECURSIVE-ROUND4D-20261212)
+
+- **Ran** Reviewed a reversed deck and a later Reset menu refusal. Preserved the entire preflight and closed the paused batch through ordinary offline admission.
+- **Result** Six recordings yielded 438 usable clips. Five failed timing, two failed capture and one stopped before recorder start. Drive checks covered all 69 objects. The restored recording reproduced its admission digest.
+- **Decision** Use one take per tunnel. Count recovery and the 44-minute archive in the forecast. Keep the rejected recordings excluded and the three-fault cap unchanged.
+
+## 2026-12-12 — Paired recording stop at The Berrics (M1-RECURSIVE-ROUND4D-20261212)
+
+- **Ran** Checked two saved movies after a foreground check timed out and blocked the earlier cleanup. Reviewed the stale menu and repeated the fixed route from the visible tabs.
+- **Result** Newark and The Berrics both matched, the equipment check passed and the receiver was disarmed. The interrupted movie remains excluded. The complete one had no supported absolute timing phase.
+- **Decision** Return to one recording per tunnel with two decode threads. Two of the first three pairs stopped. Preserve all timing and fault limits.
+
+## 2026-12-12 — First two-take V4 tranche (M1-RECURSIVE-ROUND4C-20261212)
+
+- **Ran** collected four attempts with two takes per tunnel and two decode threads. Storage verified the admitted recording, restored it and replayed admission.
+- **Result** 73 validation clips passed. Two recordings lacked a unique supported timing phase and one hit a late USB completion. The first pair took 1,015 seconds. Closure through archive took another 21.9 minutes.
+- **Decision** Keep the three withholds. Measure the longer run across the other four new parks. The 1,099 verified clips span 18 distinct recordings and the combined corpus would contain 6,554 clips.
+
+## 2026-12-12 — Paris stock screenshot matching (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
+
+- **Ran** checked 50 synthetic colour pairs from park previews and a complete tagged stock recording fixture, including a deliberately wrong dispatch image.
+- **Result** The old conversion alone exceeded four intensity levels on all five Paris pairs. Matching BT.709 luma kept all five within 0.01. The wrong image still failed and both marker checks passed on the correct one.
+- **Decision** For future captures choose the conversion once from the independent park diagnostic. Only Paris has the new tag. Preserve the current release, historical receipts and 5 ms limit.
+
+## 2026-12-12 — Five new park display checks (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
+
+- **Ran** compared two withheld Paris recordings with swapped screenshot controls, then checked fresh timing in every new park.
+- **Result** All five passed with 2–5 anchors and 877–890 frames. Matching BT.709 luma resolved the Paris colour bias. New Jersey passed the same popup guard with the grey board.
+- **Decision** Keep the new brightness conversion specific to tagged diagnostics. Use the verified board for the last two V4c cells and retain all training gates. [Evidence](experiments/M1-ROUND4-PARK-ROUTES-20261211.md)
+
+## 2026-12-12 — Ten-park route review (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
+
+- **Ran** reviewed the 672 screenshots of fixed park and board selections, then verified every review against the completed report.
+- **Result** 154 park switches, 50 board switches, 18 setup moves and four combined cases passed. This covers all 100 ordered park pairs and 36 board pairs. The controller confirmed disarm and released the rig.
+- **Decision** use the [revised category routes](experiments/M1-ROUND4-PARK-ROUTES-20261211.md) and require separate display timing evidence for each additional park.
+
+## 2026-12-12 — Lost rig connection during menu qualification (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
+
+- **Ran** checked both VPN paths, verified SSH and uptime on return, compared wireless logs with the WDA timeout and checked the saved menu receipts against the rig.
+- **Result** Wi-Fi disconnected at 07:57:27 UTC. The Mac stayed up through 99 failed joins and rejoined at 08:57:49 UTC. The Real tab had opened before the timeout. All 93 completed transitions passed review. The interrupted Los Angeles to Berrics route passed on fresh execution after disarm and scene checks.
+- **Decision** resume only missing cases. Prioritize an independent wired route and test it on site. [Manual recovery](../docs/RIG_RECOVERY.md) worked for status. Network wake remains untested.
+
+## 2026-12-12 — V4 disk reservations for admitted clips (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
+
+- **Ran** recomputed the training spans for the 17 closed V4a and V4b recordings using the original labels and timestamps. Compared the resulting file sizes with both verified Drive indexes.
+- **Result** all 1,026 clips matched. Reserving one compact copy with 16 MiB overhead per recording used 8.94 GiB of the space budget versus 17.61 GiB for full timelines. No change to admission or training bytes.
+- **Decision** reserve compact sizes after admission and 3 GiB per pending or new take. Retain 2 GiB of scratch space, the 50 GiB floor and checks on each recording. Require hard links at V4 closure to prevent a second full copy.
+
+## 2026-12-12 — Fixed routes after the park list changed (M1-ROUND4-TEN-PARK-QUAL-20261212)
+
+- **Ran** inspected the interrupted menu cases, measured all four tabs, repeated the full list scan and tried the two revised True Skate routes with the board disarmed.
+- **Result** Double Infinity stayed in the menu on the old route. The Glass House and The Workshop reappeared above eight targets. The new taps loaded Double Infinity with the progress strip hidden and Inbound with it visible, retaining board 00.
+- **Decision** retain the failures and restart the full matrix on separate evidence. Scroll a fixed number of times within each category, keep every PLAY tap at or above y=636 and require the usual independent timing checks before collection.
+
+## 2026-12-12 — V4 sampler coverage on V3 training timestamps (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
+
+- **Ran** compared all 120 window rotations against independently deduplicated 2 ms queries from 4,438 clips across 182 training recordings.
+- **Result** every rotation kept the same 3,008,419 positions within the 916 original spans. Input counts fell from 1,245,720 to 403,604–404,040 frames per epoch.
+- **Decision** keep the rotating sampler for V4. Check timestamp coverage again on the final additions and measure actual throughput and validation accuracy in the reviewed run.
+
+## 2026-12-12 — Select V4 audit clips from archived manifests (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
+
+- **Ran** checked the first two closed batches against the saved Drive indexes. Passed a synthetic recording through the re-cut and native reviewer without the training RGB array.
+- **Result** all 1,026 source windows matched 17 distinct movies. The synthetic review decoded 300 frames at the exact new start with all three contacts.
+- **Decision** draw the operator sample across all closed V4 clips when collection ends. Restore only the selected recordings and verify the full re-cut for each before review.
+
+## 2026-12-12 — V4 source separation and physical gaps (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
+
+- **Ran** checked all 613 V4 pool plans at the physical 5 ms report rate and matched source splits against V3's 225 recordings and admitted V4 plans.
+- **Result** 42,704 same-finger board gaps, minimum 25 ms. All 533 source videos and families stayed in one split each. No repeated plan seed within a split. No holdout scores computed.
+- **Decision** keep the plan pools, validate actual timings on every admission and require both closed collection and verified storage receipts before the next tranche.
+
+## 2026-12-12 — Close the second V4 batch (M1-RECURSIVE-ROUND4B-20261212)
+
+- **Ran** settled the final exported recording under the paused collector lease, checked all admission receipts and loaded the compact training bundle.
+- **Result** 15 recordings supplied 880 admitted clips, including 73 from 70016. All 880 survived the re-cut. Five takes failed timing checks, five were permanently withheld after capture faults and six plan rows were skipped at quota. Stock restoration passed, pending exports fell to zero and the stop field was null.
+- **Decision** give storage the settled batch. For future concurrent export stops, verify the exact recovered fault and all earlier native receipts before offline settlement. Measure two-take batches with two decode threads.
+
+## 2026-12-12 — Pack future V4 training clips from verified admission frames
+
+- **Ran** compared the usual native re-cut with copying verified RGB on two 3-minute training takes. Checked the collector, storage index and V4 loader on ten synthetic parks.
+- **Result** both methods produced identical loader digests for 41 and 73 clips. The 73-clip compact frames, timestamps and labels also matched the original V3 training files. Laptop re-cuts took 2.48 and 2.73 s versus 75.29 and 75.50 s, excluding admission, compaction and transfer. The ten-park loader check passed.
+- **Decision** reserve the required re-cut intervals during ordinary future V4 admission. At closure, use the validated source frames when coverage is complete and decode the saved movie when pixels are missing.
+
+## 2026-12-12 — Recover a stopped V4 recording after a tunnel reset (M1-RECURSIVE-ROUND4B-20261212)
+
+- **Ran** recovered the exact stopped movie on a fresh connection. Its 10,736 frames spanned 191.83 seconds. Inspected gameplay and the ME menu, then reselected Super Crown and the same board through the fixed route.
+- **Result** the rig retained the fully decoded movie, removed its single phone attachment and permanently withheld the take. The separate completed take added 73 clips, bringing this batch to 579.
+- **Decision** resume the same finite manifest. A bright concrete floor resembled an open menu to the recovery script. On this view, open ME once and confirm the menu before using its park tab.
+
+## 2026-12-12 — First V4 batch with all three recipes (M1-RECURSIVE-ROUND4B-20261212)
+
+- **Ran** four takes using procedural, V2-derived and V3-derived plans. The first tunnel's settled admissions supplied 73 procedural, 73 V2 and 18 V3 clips.
+- **Result** a later camera-position mismatch and a lost calibration foreground produced two permanently withheld takes. The latter's recovery also needed the preceding stopped recording to finish exact cleanup.
+- **Decision** continue the original finite manifest one take per tunnel, settling its saved native movie on a fresh connection before the next take. Keep the original admission checks and fault budget.
+
+## 2026-12-12 — Preserve the final take across tunnel expiry (M1-RECURSIVE-ROUND4B-20261212)
+
+- **Ran** four three-minute takes on one tunnel. WDA refused the final idle check during cleanup of the fourth saved movie. Stock firmware restoration passed.
+- **Result** the original native finalizer completed that same stopped recording on a fresh connection and reproduced its capture proof.
+- **Decision** close the capture tunnel before settling outstanding native exports on a fresh connection, then continue the same manifest with its original fault cap.
+
+## 2026-12-12 — First V4 admissions (M1-RECURSIVE-ROUND4A-20261211)
+
+- **Ran** four three-minute Inbound takes, restored stock firmware and reconciled the outstanding export under the paused collector lease.
+- **Result** two recordings supplied 73 clips each. Independent display timing withheld the other two. The final native movie and labels were complete when the physical wrapper exited, while its admission was still pending.
+- **Decision** finish queued proof and packing, then run the ordinary admission-only callback before closing each tranche.
+
+## 2026-12-12 — Stage fourfold V4 collection (M1-RECURSIVE-ROUND4-20261212)
+
+- **Ran:** checked legacy plan provenance, prepared a true procedural-only recipe, V2/V3 replay pools, receipt-driven allocation and closed-tranche packaging.
+- **Result:** the two ordinary staged initial plans are historical 50:50 recipes. The new random recipe has 38 procedural sequences and passes the unchanged geometry, gap and timing preflight.
+- **Result** V3 labeled 396 human videos (11.48 hours). Screening complete excerpts on the 5 ms grid and aligning their starts yielded 107 runnable long plans, up from zero. Of 1,261 V3 excerpts, 419 moved more than 0.5% along a screen axis.
+- **Decision** use actual admissions to balance recipes and parks. For V3, choose a different excerpt when its intact path cannot run on the physical grid.
+
+## 2026-12-11 — Round 4a staged, then held at operator request (M1-RECURSIVE-ROUND4A-20261211)
+
+- **Ran** built four fresh 155 s v2-derived/procedural plans (all passed the 25 ms gap check), staged Inbound slots 0/1 for up to 228 clips, and bound the fresh ledger to the qualified round-2 image. Disk guard checks free space each one-take batch.
+- **Result** operator requested hold during initial scene heal. PAUSE stopped the launcher before any firmware transaction or recording. Zero new clips; lease released.
+- **Decision** await the operator's prerequisite with the four-plan tranche preserved; reserve most round 4 for v3 labels.
+
+## 2026-12-11 — Five additional fixed park routes (M1-ROUND4-PARK-ROUTES-20261211)
+
+- **Ran** screenshot discovery followed by two coordinate-only menu passes in different orders on XR2.
+- **Result** 10/10 correct park loads (Paris, Berrics, LosAngeles, Double Infinity, New Jersey); Pico disarmed pre/post checks passed.
+- **Decision** use the expanded 10-park profile after qualification; retain six boards and the existing admission gates. [Record](experiments/M1-ROUND4-PARK-ROUTES-20261211.md)
+
 ## 2026-12-10 — Close round 3b at 3,013 clips (M1-RECURSIVE-ROUND3B-20261209)
 
 - **Ran** verified admitted receipts and confirmed supervisor stopped after all manifest-03 rows were used; no admission or timing gate changed.
@@ -16,171 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** the native pull/decode worker at 3 threads instead of 2 (per-batch `decode-threads` file read by the round wrapper; label worker unchanged, both nice 19) for 3.7 h, then 2 threads again for 1.8 h.
 - **Result** setup times did not change (start to play 9–13 s; cadence reset 0.6–1.3 s). 3 threads: 31 takes, 15 admitted, 12 withheld on timing (mostly no independently supported display phase), 10.5 admitted gameplay min/h. 2 threads: 16 takes, 12 admitted, 1 withheld, 17.5 min/h (9 takes/h, ~390 clips/h).
 - **Decision** keep 2 threads. Decode load during a recording costs display-phase evidence even when setup looks healthy.
-
-## 2026-12-09 — Round 3b switched to three-minute recordings (155 s plans)
-
-- **Ran** (operator: "yes 1.45x gameplay 3 minute recordings") new profile `continuous-155s-stock-v1` (38 sequences, 4 parents, same 19.5 s setup allowance as 95 s); 3-min batches (4 takes per 1800 s tunnel); one bounded retry on post-stop anchor status reads; `replan_round_rows.py`. Under PAUSE, 91 untouched 95 s rows → 70 three-minute rows in 24 cells (human-derived from the same IDM v2 proposals, procedural fresh seeds), manifest-02 with a ledger migration and audit. Worker receipts made before the swap named manifest-01 and blocked 4 batches; release-04 accepts them across a recorded migration.
-- **Result** first 3-min takes: 50018 and 40361 stopped before motion on GB 2024/1 scene faults (a mission banner; then lost foreground during the cadence reset), recovered clean. 40365, 50031 and 50036 ran clean: stop at ~167 s, anchors 15–18 s later with no WDA timeouts, pull ~87–96 s, decode 207 s, exact cleanup; 40365 admitted 73 clips. Take-to-take ~270–320 s. IDM check: v2 labels of the operator's footage are stationary (2 of 103,751 board contacts have a path sample; its validation path accuracy is 0–4% on the finger tracks). That is the model's output, not an export bug. Replay spin taps are jittered.
-- **Decision** keep 3-min rows (no recorder, attachment or post-stop faults). Next: v3 needs a fix for its movement head before human-derived replays carry flicks or curves.
-
-## 2026-12-09 — Round 3 closed at 288 clips; round 3b continues with late-WDA tolerance and scheduled XR2 reboots (M1-RECURSIVE-ROUND3B-20261209)
-
-- **Ran** round 3 stopped on its consecutive fault cap: 3 setup timeouts in a row (40006, 50199: the reply to the one-time cadence-reset tap lost within 2 s; 50112, 50196: earlier WDA status replies lost). XR2 had been up ~45 h. Operator: keep the cap, close round 3, start a new campaign. release-02: the tap is never repeated; a lost reply (now 4 s) is recorded (`cadence-reset-reply-lost`) and the unchanged scene matcher decides before motion; status reads retry once in budget; the pre-switch push may reply within 5 s and must still be acknowledged. Supervisor reboots XR2 (no passcode) after 24 h uptime at a batch boundary: restart, DDI mount, WDA relaunch, True Skate, Pico accessory and clock probe, heal.
-- **Result** round 3 final: 7 admitted takes, 288 clips (Inbound boards 0/1/2). Round 3b: round 3's 106 unstarted rows in 27 cells, quota 3054 clips, fresh ledger on the same binding, cap 3. Test reboot: back in ~3 min, every check passed, heal passed and takes resumed. First 3b takes (02:31–02:50 PST): 5 recorded with no setup faults (3 cadence-reset taps all acknowledged); 40069 admitted 45 clips; 50013 withheld (marker presentation fit exceeds clock budget); 3 awaiting admission.
-- **Decision** collect round 3b to quota under its supervisor; if the Pico is not listed after a reboot, the supervisor stops and asks the operator to replug it.
-
-## 2026-12-09 — IDM collection round 3 started on two-minute recordings (M1-RECURSIVE-ROUND3-20261209)
-
-- **Ran** (operator: "go 2-min") 120 rows of 95 s plans: 60 procedural (40/10/10) and 60 human-derived (51/9 by source video) from IDM v2 labels of 391 new operator videos (`propose --variation mixed`: 230/230 accepted, 690 replays from 384 videos; 63 long plans). 30 cells × (2 + 2 alternating rows), quota 114 clips per cell (3420 ≈ 2 h). Bound to round-2 qualification-06 (image 07cba6), clean-fault cap 3, 1800 s tunnel (6 takes per batch), round-3 supervisor; round-2 supervisor off.
-- **Result** first 32 min (00:59–01:31 PST): 8 takes; admitted 39, 45, 45 clips (40000, 50000, 50005); 40063 withheld (no independent display phase, known class); 50196 setup timeout before gameplay, recovered clean and withheld. Two wrapper restarts by the coordinator (hardware-fault block, label worker start), then steady at ~1 take per 3.7 min (~16 takes/h, ~25 recorded gameplay min/h). Launch fixes: lease keeps the round-2 owner (firmware.py checks it); own jitter-candidate copy and `round3-` firmware log tag (round-2 log names collided). Nothing was flashed on the failed launches.
-- **Decision** collect to quota under the supervisor; no training until the operator reviews sample clips (worn decks included).
-
-## 2026-12-09 — Round-3 tooling for two-minute recordings; isolated mini-campaign passed
-
-- **Ran** (operator: "go 2-min") the campaign path for long plans: clip caps scale with plan length (20 per 42 s → 45 for 95 s), take-start margin = recording + 5 s, label-worker bound, `build_long_recording_plans.py procedural|convert`, `round_batch_timing.py`, and a round-3 wrapper (evidence `round3/`). Then an isolated mini-campaign (`mini-01`: 3 × 100 s rows, one cell, round-2 image and receiver) through the real wrapper, capture-ahead, label worker and admission.
-- **Result** 3/3 recorded, exact cleanup each time, phone empty after; 2 admitted (47 and 43 overlap clips, 600-frame clips included), 1 withheld: phone-clock held-out exchange off by 2.9 ms. This reason never appeared in round 2; the other 6 long takes were 0.0 ms. 900 s tunnel: 2 takes per batch (490 s). In the campaign, setup inside the recording took 13.4–14.1 s, so 100 s plans had only 0.9–1.2 s left at the end.
-- **Decision** two-minute rounds use 95 s plans (22 sequences; 19.5 s setup allowance). Ready for round 3; watch the held-out clock withholdings, and run the Step-5 sudo (1800 s tunnel, 6 takes per batch).
-
-## 2026-12-08 — 2- and 3-minute native recordings work on XR2 (LONG-RECORDING-20261208)
-
-- **Ran** (operator: "run the recording tests") isolated XR2 takes with new continuous 100 s and 160 s plans (`build_long_recording_plans.py`; 24/40 sequences, same 5 ms firmware, spin jitter and checks) in 2-/3-minute recordings; recorder stop 1.5 s before the recording length. Three more one-minute limits had to be lifted first: the display observer (59 s), the timed player (60 s) and the native duration check (60 s).
-- **Result** 6 recordings, 0 recorder start failures, 0 stop timeouts, 0 attachments left behind, stock firmware restored each time. Stop replies took 0.1–0.2 s and returned about 100 bytes: the movie is pulled, not sent back in base64. 2 min: 278 MB, 43 s pull, 6,730 frames, about 162 s from stop to verified export. 3 min: 429 MB, 72–87 s pull, about 10,350 frames, about 265 s. Setup ~9–10 s, about 5 s left at the end. Rig RAM ≤ 4.9 GiB used, swap flat at 277 MB. Timing proof: 2 min, 2 of 3 passed (1 withheld: no display phase, 17 of 110 round-2 takes). 3 min, 1 of 2 passed (1 withheld: no equal-duration pair, 3 of 110 round-2 takes). A third 3-min take recorded and cleaned up, then failed its post-stop touch-anchor check on a WDA timeout.
-- **Decision** longer recordings are viable. Adopting them needs the operator's go: regenerate unstarted rows as 100 s plans through the manifest extension path, admission/campaign support for the long profiles, and the AGENTS.md/DEPLOYMENT.md one-minute rule changed. Recommend 2 min first. Live campaign resumed.
-
-## 2026-12-08 — Round-2 release-11: no empty callbacks, faster native decode, direct park detour
-
-- **Ran** release-11 on coordinator-14 (0.52 h, 9 takes, then the Step-0 PAUSE): a failed reuse-park reset goes straight to one alternate-park detour; a take callback that finds two stopped movies waits (until the batch cutoff) for the native worker instead of returning empty; the admission code identity no longer imports torch (−5.5 s per callback, identity hash unchanged); the per-batch native worker decodes with 2 threads (same strict ffprobe decode; idle bench 392 → 211 s); up to 5 takes per batch.
-- **Result** empty callbacks 7 → 0; native decode 155 s → 60–130 s per take; takes now start 1–8 s after the previous one ends. Rate 17.8 → 17.3 takes/h (12.5 → 12.1 gameplay min/h), but 4 of 9 takes were cell changes (board switch + session marker, 130–250 s setup) and the sample is short. Not done: one long-lived take process (it would weaken the one-take-per-callback fault isolation; the per-callback start-up work is now ~3 s plus imports). Step 4 found little to trim: the ~13 s before and ~17 s after each recording are touch-anchor clock calibrations and attachment proofs.
-- **Decision** keep release-11. Next lever is Step 5 (30-min tunnel, one operator sudo run) and fewer cell changes per hour; re-measure over ≥ 1 h after the Step-0 tests.
-
-## 2026-12-08 — Round-2 throughput fixes: rig supervisor, batch-end handoff, binding memo
-
-- **Ran** (operator: "all three") release-10 on coordinator-13: capture-ahead `--native-handoff` ends a batch once the last take's movie is saved; the next batch's worker decodes it and does the unchanged decode-before-delete cleanup while it records. `round_binding_memo.py` skips the 21 s per-callback round-binding re-hash while every file it read keeps its exact stat identity (≤ 6 h). Rig launchd supervisor (`supervisor/` in the evidence folder) restarts dead coordinators (auto-recover → heal → next coordinator) and sends one ntfy on a real stop or a deck-review item.
-- **Result** binding check 21.2 → 0.95 s; both live batches handed off and the handed-off takes finished with exact cleanup in the next batch; take start 13–19 s (was ~21 s). Steady 15.6 → 17.7 takes/h and 10.9 → 12.4 recorded gameplay min/h (20 min sample). Supervisor started coordinator-13 by itself after the swap. manifest-02 was already grouped by cell with selector reuse, so no reorder was needed.
-- **Decision** keep collecting on release-10 under the supervisor. To disable it, `touch supervisor/OFF` (see INDEX.md). Remaining 842 clips ≈ 5–6 h of running time.
-
-## 2026-12-08 — Agent-approved deck fallback; round 2 resumed (M1-RECURSIVE-ROUND2-20261207)
-
-- **Ran** visual review of the 4 SLS 2016 board-0 pre-dispatch rejects (30033, 20008, 30069, 20028): reference vs rejected screenshot.
-- **Result** the same pink-camo deck each time, respawned rotated 180° after the cadence reset (reversed grip score 12.19 > 12).
-- **Decision** operator: "skip the check … and treat it as if it has passed … an agentic fall back". release-09: `captures/deck-check-approvals.json` (per park + board, written by `approve_deck.py` only after an agent sees the same deck); failing takes there pass the deck check logged `deck_check: agent-approved`; deck failures are copied to `captures/deck-review-queue/` for review. A different deck is never approved. Cap 4 → 5 (operator-authorised); coordinator-12 started.
-
-## 2026-12-07 — Round-2 collection throughput profile and batch changes
-
-- **Ran** timeline of coordinator-08 run-04 (3.26 h steady, 23 tunnel batches, 46 takes) from batch, supervisor and take file times. Each 900 s Wi-Fi tunnel batch took ~511 s for 2 takes: ~27 s start, ~125–150 s per take, ~175 s waiting for the last take's strict decode and phone cleanup. 14.1 takes/h, 9.9 gameplay min/h.
-- **Result** the fixed per-batch cost (start + final drain, ~205 s) is the main waste. Longer plans don't fit: in-recording setup is 9–10 s, so 58.5 s stop − 4 s reserve allows ≤ ~44.5 s. The held-frames gate would withhold two admitted round-2 takes (20045, 20046), so it was not deployed.
-- **Decision** release-08: up to 4 takes per tunnel with no new take after 7.5 min (drain still inside the tunnel), and up to 3 WDA launches when WDA is not ready. Plans stay 42 s. Collection is stopped by the consecutive-fault cap: SLS 2016 board-0's reversed grip check scores 12.19 > 12 on all 4 takes, which needs an operator decision.
-
-## 2026-12-07 — IDM collection round 2 started (M1-RECURSIVE-ROUND2-20261207)
-
-- **Ran** new campaign bound to its own image (07cba6, the 5 ms image + spin guard) by `recursive_round.py`: fresh 5 ms receiver, then isolated smokes until admitted clips covered 120/300/600 with a supported jittered spin (19005/06/07/10/11; 19011 gave the 600s). Manifest: 360 continuous spin-jittered procedural plans (12/cell, 33 clips/cell) plus 90 IDM-v1 human-derived replays interleaved by `extend_round_manifest.py --interleave` (+10 clips per plan; 1,890 clips target).
-- **Result** early smokes hit pre-dispatch time-budget faults and one receiver-list setup error; later smokes admitted 4 of 5. Screenshot menu checks are now advisory on recursive parks (recorded, RESET still refuses). The delivered human plans reused procedural template seeds 20100–20199, so they were rebuilt from fresh seeds 30000+.
-- **Decision** collect to quota with the round-1 coordinator/wrapper pattern; no training until the corpus is reviewed (see memory: review and wear first).
-## 2026-12-09 — Timed IDM v2 on both re-cut rounds (IDM-TIMED-V2-20261209)
-
-- **Ran** packed 165 recordings / 2391 clips (train 2017, validation 321, fresh round-2 test 53; round-1 test left out, already scored for v1) and warm-started two Modal L4 runs from v1 (epoch 155) with the contact on/off loss weighted ×3 and ×10, lr 1e-4, early stop after 20 epochs without a better validation event F1. Stopped ×3 at epoch 11 (behind at 10 of 11 epochs). About US$4.3.
-- **Result** ×10 early-stopped at epoch 55; best epoch 35 matched 112 of 186 validation contacts (event F1 0.377; v1 on the same clips 50/186, 0.227). Median onset error 11 ms (v1 15.5); spin 7/14 (v1 3/14); overlapping-finger contacts 19/40 (v1 7/40). Worse: median lift error 175 ms (v1 70), still about 2 predictions per real contact, no finger identity in overlaps. Single test score (4 recordings, 20 contacts): 7 matched, event F1 0.21.
-- **Decision** v2 (`IDM-TIMED-V2-20261209/idm-timed-v2-best.pt`) replaces v1 as the labeller for the round-3 relabel of the operator's footage; next model work targets lift timing and extra predictions. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V2-20261209/INDEX.md)
-
-## 2026-12-09 — IDM clips re-cut so none ends mid-gesture (IDM-RECUT-R2-20261209, IDM-RECUT-R1B-20261209)
-
-- **Ran** the round-2 audit (IDM-CLIP-AUDIT-R2-20261208) stopped at 11: 01/03 cut a gesture at the end (lifts 4 and 29 ms before the last frame), 05/11 opened 8–16 ms after an unlabelled contact (round 2 was admitted without the trail re-cut). Added to the re-cut: no contact active at the first frame, and every contact touching down by the last frame lifts ≥200 ms before it (spin holds included); re-ran both rounds' selectors offline.
-- **Result** round 2: 1887 → 1861 clips (120/300/600 = 878/778/205), all 112 recordings keep clips; round 1: 599 → 553 (563 with the start rule alone), 4 recordings lose all clips. 0 violations on an independent re-check; the 4 flagged spans are gone.
-- **Decision** build IDM v2 from the `episodes.json` lists (repack frames); operator re-reviews 50 random re-cut round-2 clips (IDM-CLIP-AUDIT-R2B-20261209).
-
-## 2026-12-07 — First timed IDM training on the re-cut clips (IDM-TIMED-V1-20261207)
-
-- **Ran** three 150-epoch Modal L4 runs of the timed IDM on the re-cut bundle (58 recordings; 445/89/29 train/validation/test clips): learning rates 3e-4 and 1e-4 at width 24, and 3e-4 at width 48. The old 1e-3 rate predicted no contacts in 80 epochs on the earlier clips. About US$6.
-- **Result** the best run (1e-4, epoch 123) matched 20 of 76 validation contacts (event F1 0.23). Median onset error was 12.7 ms; none passed the strict 8 ms / 2% check. Single test score: matched 9 of 24 (event F1 0.26), median onset 6.4 ms, 0 strict passes. Validation was still rising at epoch 150.
-- **Resumed** the 1e-4 run to epoch 400: validation peaked at epoch 155 (19 of 76 matched, 87 predicted, event F1 0.233) and then drifted down, so more epochs alone do not help. Epoch 155 is the labeller; the test split was already used for epoch 123 and is not scored again.
-- **Decision** use it as a rough first labeller only. For v2, weight the contact on/off loss more heavily and add data. [Evidence](/Users/ashernoble/TrueSkate-evidence/IDM-TIMED-V1-20261207/INDEX.md)
-
-## 2026-12-07 — IDM clips re-cut so none opens on an earlier gesture's trail (IDM-RECUT-20261207)
-
-- **Ran** measured the trail fade at the lift point on 12 Inbound recordings (65 clean contacts), then re-ran each admitted recording's own clip selector with two extra rules: no contact lifts in the 400 ms before a clip's first frame, and the first frame is ≥400 ms after the start of its valid label interval (intervals start right after a refused or calibration contact). Frames repacked offline, same `pyav-area-rgb24-128x288-v1` transform.
-- **Result** trails fade 150–263 ms after lift (one faint 359 ms; ~990 ms readings were warm scenery, checked by eye). 300/599 admitted clips opened inside a fade: 111 right after a labelled lift (median ~13 ms), 209 at an interval head after an unlabelled contact, the case behind audit clips 39 and 45 (20 both). Re-cut: 563 clips (155 unchanged, 408 new spans; 120/300/600 = 326/203/34); 300 ms would give 580.
-- **Decision** train on the re-cut bundle (evidence `IDM-RECUT-20261207/dataset`); unlabelled earlier gestures cannot be pulled into a clip, so those clips start after the fade instead.
-
-## 2026-12-07 — Jittered spin presses: 50/50 activated spin on XR2 (SPIN-JITTER-20261207)
-
-- **Ran** spin press point now seeded-uniform in the spin hitbox inset 16 pt (HID x 387–1445, y 3764–4471; host, label and firmware guards); 50 solo 0.8 s presses at 50 points, three native XR2 takes in SLS 2013 on a temporary firmware build, stock image restored and verified.
-- **Result** every USB report carried its planned point, all takes passed receipt checks, and each press was followed by a ~1 s camera view change. The operator marked all 50 OK (spin activated).
-- **Decision** keep the 16 pt inset region; jitter on for new plans. Install the relaxed-guard firmware build before the next collection (current collection images keep the exact centre guard).
-
-## 2026-12-07 — One PyAV decode per recording for publish, verify and pack
-
-- **Ran** counted full native decodes in the offline worker (ffprobe native step, publish witness, `verify_export` witness during pack, pack RGB) on 10027, 10008 and 05037. Then reran them with the opt-in `TRUESKATE_NATIVE_DECODE_CACHE`, all on one laptop.
-- **Result** 1 ffprobe + 3 PyAV decodes became 1 ffprobe + 1 PyAV. Per recording: 36.7→21.7 s, 36.5→21.9 s and 122.9→65.6 s; pack went from 19–62 s to about 2 s. Every proof, label, admission, bundle and `frames.npy` byte was identical. Only the worker receipt's code identity changed. Plain PyAV accepted 3 of 5 byte-flipped files that ffprobe's explode check refused.
-- **Decision** keep ffprobe as the strict pre-cleanup decode. Deploy the cache to the rig's label worker after a single-recording byte check there.
-
-## 2026-12-06 — "Model 1" and "Model 2" renamed to the IDM and the policy
-
-- **Ran** renamed the packages, scripts, tests and current docs: `trueskate_ai.idm`, `trueskate_ai.policy`, `scripts/idm`, `scripts/policy`.
-- **Result** all tests pass. Epoch 46 gave byte-identical outputs from the old and renamed code, and no saved checkpoint pickles a module path. Saved schema, manifest, flag, bundle and Modal names keep `model1`/`model2` (GESTURES.md, Legacy names).
-- **Decision** current docs and new journal entries say IDM and policy; `tests/test_terminology.py` enforces it.
-
-## 2026-11-30 — Rig outage was a GPU panic, not idle sleep (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** inspected power settings, boot time and system crash reports after remote recovery; installed persistent user keep-awake service and verified launchd restart.
-- **Result** AC/battery sleep already 0 and SleepDisabled=1. GPU restarts and WindowServer watchdog at 07:41 UTC preceded Intel integrated-GPU firmware panic at 07:42 UTC; next boot at 08:32 UTC. Both system and idle sleep assertions now active indefinitely after login.
-- **Decision** keep sleep prevention separate from collection; a GPU/kernel panic cannot be prevented by caffeinate alone. Retain existing recording and admission gates.
-
-## 2026-11-30 — Independent recording and proof queues; Inbound 120/120 (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** completed Inbound quotas, collected three new GB takes while native transfer/strict timing proof ran independently; audited two earlier timing failures against physical display holds.
-- **Result** 120/600 ledger clips. GB 10005 passed and packed 20 overlapping clips awaiting ledger admission. GB 10042, 10130, 10124 rejected on genuine marker/phase evidence, not a looser gate; last raw 10102 stopped safely but tunnel expired before exact cleanup.
-- **Decision** preserve the 5 ms/2% gate, separate proof backlog from on-phone attachment cap, use two-take batches and strict decode checkpoints, continue later cells after exhausting prior sources. No training/spend.
-
-## 2026-11-30 — Continuous stock, HEVC and overlapping windows passed; 96 total (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** 10094 continuous stock without obsolete in-game sweeps, compared 13.1 s H.264/HEVC clips, and used the operator-approved 60-frame overlap stride on two HEVC recordings.
-- **Result** 10094 supported 8 disjoint windows, registered 5 within quota (72 then); HEVC 32.6 MB vs 66.0 MB, finish 20.46 vs 23.54 s, both 60 fps/1656×3584. 10000/10001 each admitted 12 (96 total), ~111 clips/h for the first sequential pair including pause/selection.
-- **Decision** preserve exact label timing and recording-level split, use new cross-cell pipeline; ~2h goal requires 252/h for remaining 504, not yet demonstrated. No training/spend. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
-
-## 2026-11-30 — Bulk speed coverage isolated and a higher receiver tier passed (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** compared 05045 (19/25 speed refusals, zero clips) and 05287 (14/24, four clips), then qualified the additional isolated 5 ms 3.5-tier moving receiver. Old per-layout caps were 2.2–2.73/s; no measured timing/position fault in refused contacts.
-- **Result** six layouts passed at ≥3.6036/s, worst direct clock 0.120 ms, max step 0.018 and receiver error 0.000554 normalized. Original firmware restored and verified. Pilot 50 + bulk 13 = 63. Pilot middle/index/spin/overlap clips 48/29/8/7; first 11 bulk 11/2/1/2.
-- **Decision** use additional receiver prospectively only; original 5 ms/2% actual admission gate and historical labels unchanged. Bulk resumed, no spend. Private rig proof `M1-RECURSIVE-PILOT-20261129/inbound-load-and-pilot-01/five-ms-speed35-physical-01/`.
-
-## 2026-11-30 — Exact 50-clip pilot completed with both physical cadences (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** retained the 27 registered 2 ms clips and completed the remaining cell quotas with physically qualified 5 ms capture.
-- **Result** 50/50 clips from 17 actual native recordings: 38×120, 9×300, 3×600; 25 train/16 validation/9 test; physical 27×2 ms/23×5 ms. Slots 00/01/02/03/04/06: 9/9/8/8/8/8. Six old hardware failures retained, zero new 5 ms hardware faults and one post-migration timing withholding. Original firmware restored and verified.
-- **Decision** migrate the remaining bulk to the qualified 5 ms profile; collect 550 more independent clips before training. No Modal spend or training yet. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
-
-## 2026-11-30 — Isolated 5 ms physical fallback qualified (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** three neutral trials (323/323 each), six fresh direct moving contact-layout checks and one isolated Inbound slot 03 stock capture at 5 ms physical cadence.
-- **Result** all layouts passed; stock completed 4,035/4,035 USB reports and 2,889/2,889 expected changes, maximum lateness 2 µs. Native movie 3,329 frames/55.628 s (59.8 fps); independent clock and four 120-frame clips passed. Original firmware restored and verified; eight disarmed replies passed.
-- **Decision** migrate only future campaign rows to explicit 5 ms delivery; retain 27 prior 2 ms admissions. The four isolated clips are qualification only, excluded from the 600. Model 1 query remains 2 ms; no training or spend.
-
-## 2026-11-30 — Pilot reached 27 admissions; physical fallback qualification underway (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** continued independently registered 2 ms pilot capture, validated the stock clock v3 proof, and demonstrated a 50 ms reset press returning to the exact original Inbound reference.
-- **Result** 27/50 actual clips: slots 00/01/02/03 have 9/9/8/1. The separate 5 ms fallback has three neutral trials reporting 323/323 completions and six direct contact-layout passes; actual stock qualification is pending.
-- **Decision** retain all 27 immutable admissions and original scene/timing checks. Finish independent 5 ms stock qualification before using it for new data. No Model 1 training or spend yet.
-
-## 2026-11-30 — Inbound actual composite smoke and five-park qualification passed (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** independently registered the first-cell captures 08013 validation, 08016 test and 05000 train, and completed each park’s own display-clock qualification.
-- **Result** at 15:46 UTC the actual gate passed: nine admitted clips (one 600, three 300, five 120) across three native recordings, not one. Full source/label bytes unchanged; new bundles declare direct resize.
-- **Decision** continue bounded detached production toward exactly 600, retaining source-family split isolation and all episode gates. No Model 1 training yet. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-composite-smoke-pass-and-production-release)
-
-## 2026-11-30 — Faster explicitly versioned native RGB packing (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** benchmarked the same earlier 3,110-frame native movie and 1,020 admitted frame indices, comparing legacy resize, selected legacy resize and direct PyAV area resize; checked all native PTS and dimensions.
-- **Result** local decode/resize loops took 110.49, 46.09 and 14.68 s. Selected legacy pixels were byte-identical; direct resize differed by ≤2/255 for 99% of RGB channels, with mean absolute difference 0.284/255. One-thread cv2 gave no speed gain.
-- **Decision** explicit fast transform for new records only, preserve full native video/labels and original indices, match the declared transform in human inference. Private benchmark `M1-RECURSIVE-PILOT-20261129/native-rgb-packing-benchmark-01/`.
-
-## 2026-11-30 — Unique display phase rechecked three complete Inbound recordings (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** reanalyzed original native movies and physical display timing logs after four strict 2 ms acquisitions. Required matching foreground evidence, one unique timing phase and held-out checks.
-- **Result** 05030 had 21 candidate offsets (6 out of scope, 14 contradicted, one surviving), 05002 had 108 (60, 47, one); mapping plus timing-log errors were 1.145 and 1.159 ms. Rig supported 300/120 and 120 frames; bidirectional offline 05024 moved from 840 fresh frames/four contacts to 2,842/ten.
-- **Decision** no 600-frame smoke or registered new training clips yet. Use independently proven phases only. Requalify other parks under the same timing limits. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)
-
-## 2026-11-30 — Asymmetric smoke schedule and strict split provenance (M1-RECURSIVE-PILOT-20261129)
-
-- **Ran** moved complete sequences into 14.0- and 7.9-second intervals within the existing 42-second plan, retaining all 18 calibration gestures; audited all 396 original proposals and source families.
-- **Result** all 396 nominal 2 ms plans support mixed lengths. Twelve fresh rows were added to the bounded manifest, with original attempted plans unchanged. Source identity checks distinguish historical partition from the one assigned to recursive descendants.
-- **Decision** keep symmetric default and use explicit asymmetric profile for new smoke candidates only. No change to actual contact, timing, frame or episode admission. [Evidence](experiments/M1-RECURSIVE-PILOT-20261129.md#november-30-display-clock-and-scene-recovery)

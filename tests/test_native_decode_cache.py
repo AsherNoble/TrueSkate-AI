@@ -44,7 +44,7 @@ def outputs(folder):
     return {name: (folder/name).read_bytes() for name in OUTPUTS}
 
 
-def pack(folder, out, monkeypatch, cached):
+def pack(folder, out, monkeypatch, cached, *, recut_intervals=None):
     if cached is None:
         monkeypatch.delenv(native_decode_cache.ENV, raising=False)
     else:
@@ -52,7 +52,8 @@ def pack(folder, out, monkeypatch, cached):
     labels = json.loads((folder/'labels.json').read_text())
     save(folder/'sources.json', dict(recordings=[dict(
         id='unit', group='unit', split='train', park='Workshop', deck='example', video='native.mp4',
-        receipts='receipts.json', clock_evidence='clock-evidence.json', labels='labels.json', episodes=[[24, 120]])]))
+        receipts='receipts.json', clock_evidence='clock-evidence.json', labels='labels.json', episodes=[[24, 120]],
+        **({'recut_frame_intervals':recut_intervals} if recut_intervals else {}))]))
     assert labels['source']['admission'] == 'passed'
     # The synthetic movie is too short for a supported 120-frame label window;
     # this test compares packed bytes, not episode admission.
@@ -83,6 +84,20 @@ def test_one_decode_reproduces_publish_verify_and_pack_bytes(tmp_path, monkeypat
     assert export.serialize(export.verify_export(raw)) == before['labels.json'] and decodes == ['raw']
     assert pack(raw, tmp_path/'bundle-b', monkeypatch, cache) == uncached
     assert decodes == ['raw']
+
+
+def test_admission_keeps_additional_rgb_for_recut_without_counting_clips(tmp_path, monkeypatch):
+    raw = tmp_path/'raw'
+    receiver = stock_capture(raw, monkeypatch)
+    assert export.publish(raw, receiver, 5000, .02)['status'] == 'passed'
+    plain, extra = tmp_path/'old', tmp_path/'extra'
+    pack(raw, plain, monkeypatch, None)
+    pack(raw, extra, monkeypatch, None, recut_intervals=[[10,30]])
+    row, = json.loads((extra/'bundle.json').read_text())['recordings']
+    assert row['episodes'] == [[24,120]] and row['packed_intervals'] == [[10,134]]
+    base, kept = [np.load(p/'unit/frames.npy', mmap_mode='r') for p in (plain, extra)]
+    assert not np.any(base[:24]) and np.any(kept[10:24]) and not np.any(kept[:10])
+    assert np.array_equal(base[24:], kept[24:])
 
 
 def test_recorded_products_equal_a_fresh_decode(tmp_path, monkeypatch):

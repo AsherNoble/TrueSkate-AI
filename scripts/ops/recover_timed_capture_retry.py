@@ -16,7 +16,8 @@ import uuid
 from collect_timed_pico_capture import (GAME, RUNNER, board_probe, connection, file_hash,
                                         http, load, save, service_for, validate_scene,
                                         verify_gameplay, wda_session_id, idle_navigation_options, verify_plan,
-                                        validate_raw_acquisition, previous_cleanup_verified)
+                                        validate_raw_acquisition, previous_cleanup_verified,
+                                        native_decode_material, validate_duration)
 from trueskate_ai.collection.reset_menu import is_reset_menu
 from fixed_scene_selector import LEASE, profile_digest, qualified_profile, read_profile
 from trueskate_ai.collection.skateboards import validate_slot, verify_selection
@@ -75,13 +76,31 @@ def deferred_failure_predecessor(folder,uid,export,baseline,cleanup,*,rig_owner,
                 finalization_sha256=file_hash(path.parent/'native-finalization.json'))
 
 
+def verify_later_export(folder, events):
+    """The ordinary --recover CLI may finish the same stopped UUID on a new tunnel."""
+    if ([e['event'] for e in events[-2:]] != ['stopped', 'verified-export']
+            or not (folder/'start-intent.json').is_file() or not (folder/'recovery.json').is_file()):
+        raise ValueError('no completed exception/cleanup record; interrupted or unknown state')
+    uid = str(uuid.UUID(load(folder/'recording.json')['uuid'])).upper()
+    native = native_decode_material(folder, uid)
+    event = events[-1]
+    directory = load(folder/'start-intent.json').get('attachment_directory')
+    intent = dict(uuid=uid, directory=directory, sha256=native['movie_sha256'])
+    if (event.get('uuid') != uid or event.get('frames') != native['frames']
+            or directory not in ('Attachments', 'tmp/Attachments')
+            or load(folder/'stop.json') != dict(uuid=uid, confirmed=True)
+            or load(folder/'cleanup-intent.json') != intent
+            or load(folder/'recovery.json') != validate_duration(load(folder/'native_pts.json'), 0)):
+        raise ValueError('later native recovery does not match the stopped UUID and decoded movie')
+
+
 def failed_capture_evidence(folder, park, slot, profile, qualification, *, rig_owner=None, attachment_directory=None):
     """Only failures after a complete, independently checked selection qualify."""
     if (folder/'capture.json').exists():
         raise ValueError('completed capture is not a retry candidate')
     events = [json.loads(line) for line in (folder/'events.jsonl').read_text().splitlines()]
     if not events or events[-1]['event'] != 'stopped':
-        raise ValueError('no completed exception/cleanup record; interrupted or unknown state')
+        verify_later_export(folder, events)
     scene = load(folder/'scene.json')
     selection = verify_selection(folder, scene, park, slot)
     if (selection['profile_sha256'] != profile_digest(profile)
