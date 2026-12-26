@@ -197,7 +197,8 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
             recording[0]=False
             steps.append('stop')
     monkeypatch.setattr(cap,'recorder_deadline',stop)
-    def player(*a,expected_boot,witness_worker=None,after_disarm=None,broadcast_receiver=None):
+    def player(*a,expected_boot,witness_worker=None,after_disarm=None,broadcast_receiver=None,session=None):
+        assert session=='test'
         assert broadcast_receiver is (source_process if broadcast or cadence_mode else None)
         assert recording[0] and expected_boot==391
         assert witness_worker==('worker' if witnesses else None)

@@ -93,10 +93,15 @@ def finish_choice(manifest, root, identity, chosen, receivers, *, publish_fn, pa
 
     rid,folder,entry,reservation,state,action=chosen
     before=file_hash(folder/'capture.json')
-    if (folder/'raw-acquisition.json').is_file():verify_final(folder)
+    transfer=verify_final(folder) if (folder/'raw-acquisition.json').is_file() else None
     if action=='publish':
         first,*other=matching_receivers(folder,receivers)
-        proof=publish_fn(folder,first,5000,.02,other)
+        # Only the V4 collector can opt a freshly verified native transfer
+        # into an early refusal. Historic exports and packing stay unchanged.
+        options={}
+        if transfer and os.environ.get('TRUESKATE_V4_EARLY_PHASE_CHECK')=='1':
+            options['fresh_transfer']=transfer
+        proof=publish_fn(folder,first,5000,.02,other,**options)
         # A positive proof may be packed next; no positive label
         # field is silently synthesized or accepted here.
         if proof_status(folder,pack_pending=False) is not None:

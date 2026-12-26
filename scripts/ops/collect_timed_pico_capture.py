@@ -22,6 +22,7 @@ from bench_pico_disarmed_link import run as check_board
 from collect_pico_gestures import start_recording, verify_gameplay, verify_workshop
 from play_pico_kickflip import run as play
 from record_pico_kickflips import GAME, RUNNER, http, is_reply_timeout, wda_read
+from wda_foreground import PLAYBACK_POLL_S, NoReplyTimeout, PlaybackDeadline, PollTiming, V4PollTiming
 from xr2_timed_paths.run_comparison import connection
 from xr2_timed_paths.replaykit.receive import operator_wait_seconds
 from xr2_timed_paths.workshop_bookends import Bookends
@@ -507,12 +508,13 @@ def prepare_scene_selection(args, selector, qualification_sha256):
         previous,scene,proof=reuse
         same_reference=scene['park']['reference_sha256']==file_hash(args.park_reference)
         if scene['park']['park']==args.park and same_reference:
-            # A short reset can put a stripe under board 2 at New Jersey or
-            # reverse board 0 at Double Infinity. On a moved view use the
-            # existing guarded detour before resetting these two pairs.
+            # After a short reset the deck or marker check can fail on
+            # these routes. For a moved view only, use the existing guarded
+            # detour before any reset. Settled views still reuse directly.
             direct_reload=(bool(idle) and scene['skateboard']['id']==args.skateboard
                            and (args.park,args.skateboard) in (('SLS 2015: New Jersey',2),
-                                                               ('Skatepark: Double Infinity',0)))
+                                                               ('Skatepark: Double Infinity',0),
+                                                               ('Skatepark: Double Infinity',1)))
             if checked_park('reuse-park-start',reset_limit=0 if direct_reload else 1) is not None:
                 park_receipt=reuse_receipt(selector,previous,proof,'park')
             else:
@@ -597,6 +599,41 @@ def cadence_dispatch_guard(args,phone,recording,deadline,expired,*,minimum=0.,as
     return budget()
 
 
+def _rolling_scene_shot(args,phone,recording,deadline,expired,assert_selection):
+    """One read-only sample during the unlabelled coast. Never substitutes for the reset check."""
+    started=time.monotonic()
+    limit=min(started+3.,deadline-2.)  # Preserve the ordinary pre-reset shot's minimum.
+    def guard():
+        return cadence_dispatch_guard(args,phone,recording,limit,expired,assert_selection=assert_selection)
+    folder=args.out/'cadence-prelude'
+    shot=folder/'rolling-shot.png'
+    proof=folder/'rolling-shot.json'
+    if not folder.is_dir() or folder.is_symlink() or proof.exists() or proof.is_symlink():
+        raise RuntimeError('rolling shot requires the original prelude and fresh evidence')
+    guard()
+    # Claim this recording's one request before sending it. A lost reply leaves
+    # the claim in place and cannot trigger a second attempt.
+    with shot.open('xb') as image:
+        sent=time.monotonic()
+        timeout=min(2.,limit-sent)
+        if timeout<=0 or expired.is_set() or args.pause_file.exists():
+            raise RuntimeError('rolling shot lost time budget or operator pause')
+        encoded=http(phone+'/screenshot',timeout=timeout)['value']
+        received=time.monotonic()
+        if received-sent>timeout:
+            raise TimeoutError('rolling screenshot exceeded its reply budget')
+        image.write(base64.b64decode(encoded,validate=True))
+    digest=verify_gameplay(shot,**idle_navigation_options(args))
+    guard()
+    checked=time.monotonic()
+    with proof.open('x') as stream:
+        json.dump(dict(recording_uuid=recording['uuid'],screenshot=shot.name,screenshot_sha256=digest,
+                       guard_start_host_s=started,request_start_host_s=sent,reply_end_host_s=received,
+                       guard_end_host_s=checked),stream,allow_nan=False)
+    if time.monotonic()>=limit:
+        raise RuntimeError('rolling shot exceeded its prelude budget')
+
+
 def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,event,*,assert_selection=None):
     """At most one unlabelled reset, after opening bookends and before dispatch.
 
@@ -607,6 +644,8 @@ def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,ev
     def guard(minimum=0.):
         return cadence_dispatch_guard(args,phone,recording,deadline,expired,
                                       minimum=minimum,assert_selection=assert_selection)
+    if os.getenv('TRUESKATE_V4_GAME_RETURN')=='1' and os.getenv('TRUESKATE_V4_ROLLING_SHOT')=='1':
+        _rolling_scene_shot(args,phone,recording,deadline,expired,assert_selection)
     remaining=guard(2.)
     shot=args.out/'cadence-reset-before.png'
     shot.write_bytes(base64.b64decode(http(phone+'/screenshot',timeout=min(2.,remaining))['value'],validate=True))
@@ -1054,7 +1093,7 @@ def board_probe(args, stage):
             raise RuntimeError(f'{stage} disarmed board clock check failed')
 
 
-def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, reader=None):
+def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, reader=None, timing: PollTiming | None = None):
     """One foreground poll. Keep failure categories, never raw app names or endpoint details."""
     try:
         if broadcast_receiver is not None and broadcast_receiver.poll() is not None:
@@ -1063,15 +1102,38 @@ def motion_guard_failure(pause, phone, witness_worker, broadcast_receiver, *, re
             return 'screenshot-worker-failed'
         if pause.exists():
             return 'operator-pause'
-        request = reader.read if reader is not None else http
-        if request(phone+'/wda/activeAppInfo',timeout=2)['value']['bundleId'] != GAME:
+        url = phone+'/wda/activeAppInfo'
+        if reader is not None:
+            reply = reader.read(url, timeout=PLAYBACK_POLL_S)
+            return None if reply['value']['bundleId'] == GAME else 'other-foreground'
+        # urllib's timeout applies to each socket operation. A reply can arrive
+        # late even if no individual read times out. Never retry during motion.
+        start = time.monotonic()
+        if timing is not None:
+            timing.begin(start)
+        request = getattr(timing, 'request', http)
+        reply = request(url, timeout=PLAYBACK_POLL_S)
+        end = time.monotonic()
+        if timing is not None:
+            timing.received(end)
+        # Only a valid game reply can become a recoverable late response.
+        if reply['value']['bundleId'] != GAME:
             return 'other-foreground'
+        if end - start > PLAYBACK_POLL_S:
+            return 'guard-read-timeout'
+        if timing is not None:
+            timing.complete(end - start)
     except Exception as exc:
+        if isinstance(timing, V4PollTiming):
+            # urllib wraps connection failures. A timeout after any response byte
+            # cannot prove which app was foreground and must not permit recovery.
+            silent = isinstance(getattr(exc, 'reason', exc), NoReplyTimeout)
+            return 'guard-read-timeout' if silent else 'guard-read-failed'
         return 'guard-read-timeout' if is_reply_timeout(exc) else 'guard-read-failed'
     return None
 
 
-def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=None, after_disarm=None, broadcast_receiver=None):
+def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=None, after_disarm=None, broadcast_receiver=None, session=None):
     done = threading.Event()
     failures = []
     reader = None
@@ -1079,15 +1141,34 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
     pilot = os.environ.get('TRUESKATE_WDA_FOREGROUND_TAKE')
     if pilot and pilot == args.out.name:
         from wda_foreground import ForegroundReader
-        reader = ForegroundReader(phone)
+        timed_take = os.environ.get('TRUESKATE_WDA_FOREGROUND_TIMING_TAKE')
+        if (timed_take == pilot and len(pilot) <= 80
+                and all(c.isascii() and (c.isalnum() or c in '-_') for c in pilot)):
+            reader = ForegroundReader(phone, retain_times=True)
+        else:
+            reader = ForegroundReader(phone)
+    timing = deadline = None
+    if reader is None and os.getenv('TRUESKATE_V4_GAME_RETURN') == '1':
+        deadline = PlaybackDeadline(done, unsafe, time.monotonic)
+        if os.getenv('TRUESKATE_V4_IDENTITY_CHECK') == '1':
+            # Only a booking bound to the temporary XR2 runner sets this.
+            from v4_identity_reader import IdentityTiming
+            timing = IdentityTiming(deadline, session)
+        else:
+            timing = V4PollTiming(deadline)
+    stop = deadline.stop if deadline else done.set
     def confirmed_disarm():
-        done.set()
+        stop()
         after_disarm()
     def guard():
         try:
             while not done.wait(.5):
                 reason = motion_guard_failure(args.pause_file, phone, witness_worker, broadcast_receiver,
-                                              reader=reader)
+                                              reader=reader, timing=timing)
+                if deadline:
+                    if deadline.finish(reason):
+                        return
+                    continue
                 if reason is None:
                     continue
                 # A request issued while armed can return during the closing helper switch.
@@ -1102,7 +1183,13 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
     with board_port(args) as port:
         time.sleep(.25)
         port.reset_input_buffer()
-        guard_thread.start()
+        if deadline:
+            deadline.start()
+        try:
+            guard_thread.start()
+        except BaseException:
+            stop()
+            raise
         was_enabled = gc.isenabled()
         gc.collect()
         gc.disable()
@@ -1116,19 +1203,29 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
         finally:
             if was_enabled:
                 gc.enable()
-            done.set()
+            stop()
             guard_thread.join(3)
+            reader_joined = not guard_thread.is_alive()
+            if deadline:
+                reason = deadline.result(reader_joined)
+                if reason:
+                    failures.append(reason)
             # Only report after playback exits. A logging error must never mask cancellation.
             if failures:
                 try:
                     event_logger(args.out/'events.jsonl')('motion-guard-stopped',reason=failures[0])
                 except OSError:
                     pass
-            if reader is not None and not guard_thread.is_alive():
+            measured = reader if reader is not None else timing
+            if measured is not None and reader_joined:
                 try:
-                    event_logger(args.out/'events.jsonl')('foreground-read-counts',**reader.stats())
+                    event_logger(args.out/'events.jsonl')('foreground-read-counts',**measured.stats())
                 except OSError:
                     pass
+                except Exception:
+                    # Optional V4 instrumentation cannot replace a playback failure.
+                    if timing is None:
+                        raise
     save(args.out/'player.json',result)
     if result['status'] != 'passed' or unsafe.is_set() or not result['timed_receipt_check']['matched']:
         raise RuntimeError('player, receipts or foreground guard failed')
@@ -1395,9 +1492,9 @@ def _run_capture(args, rsd, event, resources):
                             save(out/'screenshot-call-widths.json',shots.timing(5000))
                     run_player(args,plan,phone,expired,expected_boot=boot,
                                witness_worker=worker,after_disarm=close_after_disarm,
-                               broadcast_receiver=broadcast_receiver or display_process)
+                               broadcast_receiver=broadcast_receiver or display_process,session=session)
             else:
-                run_player(args,plan,phone,expired,expected_boot=boot)
+                run_player(args,plan,phone,expired,expected_boot=boot,session=session)
                 if marks:
                     marks.closing()
                     event('closing-marker-finished',remaining_s=stop_deadline-time.monotonic())

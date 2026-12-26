@@ -7,6 +7,7 @@ restoration re-creates the evidence tree, not a rewritten proof or label set.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path, PurePosixPath
 import os
 
@@ -308,16 +309,22 @@ def selection(index, profile="full", *, files=None):
     raise ValueError("unknown restore profile")
 
 
-def verify_restored_recording(root, index, *, deep=False):
+def verify_restored_recording(root, index, *, deep=False, timings=None):
     """Use the ordinary loader; optional deep check calls the ordinary assembler.
 
     This is a data-contract check, not a model evaluation on a holdout.
     """
+    if timings is not None:
+        if not deep or type(timings) is not dict or timings:
+            raise ValueError("timings need a fresh dict and an independent deep check")
+        started = time.monotonic()
     m = _recording_meta(index); root = Path(root).resolve(strict=True)
     take = root / m["recording_path"]
     expected = archive.members(index)
     if any(not archive.match_file(root, row) for row in expected):
         raise ValueError("the full restored recording or dependency is missing/different")
+    if timings is not None:
+        restored = time.monotonic()
     manifest = root / m["campaign_manifest"]; ledger = root / m["ledger"]
     row = _campaign(manifest, ledger, m["recording_id"])
     digest, records = _load_timed_bundle(take / "admitted-bundle" / "bundle.json")
@@ -325,6 +332,8 @@ def verify_restored_recording(root, index, *, deep=False):
             or records[0][0]["park"] != m["park"] or records[0][0]["split"] != m["split"]):
         raise ValueError("restored bundle does not reproduce the admitted identity")
     if deep:
+        if timings is not None:
+            loaded = time.monotonic()
         # Restore the *path argument*, never edit the archived manifest or
         # evidence. Relative receiver/sibling references remain unchanged.
         from assemble_timed_pico_corpus import registered
@@ -332,6 +341,9 @@ def verify_restored_recording(root, index, *, deep=False):
         checked = registered(take, dict(row, plan=str(plan)), read(plan))
         if checked["bundle_digest"] != digest:
             raise ValueError("ordinary registered verification differs after restoration")
+        if timings is not None:
+            timings.update(members_seconds=restored-started, loader_seconds=loaded-restored,
+                           registered_seconds=time.monotonic()-loaded)
     return dict(recording=m["recording_id"], bundle_digest=digest, files=len(expected),
                 split=m["split"], deep=deep, checked=True)
 

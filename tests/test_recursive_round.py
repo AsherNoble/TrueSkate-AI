@@ -155,20 +155,23 @@ def test_interleave_alternates_with_untouched_rows_only(round_campaign, tmp_path
     assert ids[:5] == [first, 'recursive-30000', old[1], 'recursive-30001', old[2]]
 
 
-def test_binding_memo_skips_only_unchanged_exact_evidence(round_campaign, tmp_path):
+@pytest.mark.parametrize("split", ["0", "1"])
+def test_binding_memo_skips_only_unchanged_exact_evidence(round_campaign, tmp_path, split):
     import round_binding_memo
     manifest, root, summary, pool, proof, monkeypatch = round_campaign
     recursive_round.bind(manifest, root, summary, retry_clean_faults=3)
     state = load(root / 'campaign.json')
     monkeypatch.setenv(round_binding_memo.ENV, str(tmp_path / 'memo'))
+    monkeypatch.setenv("TRUESKATE_SPLIT_ROUND_MEMO", split)
     calls = []
     real = recursive_round.qualify
     monkeypatch.setattr(recursive_round, 'qualify', lambda *a, **k: (calls.append(1), real(*a, **k))[1])
     recursive_round.validate_binding(manifest, root, state)
     recursive_round.validate_binding(manifest, root, state)
     assert len(calls) == 1
-    memo, = (tmp_path / 'memo').glob('*.json')
-    assert str(summary.resolve()) in load(memo)['files']
+    memos = list((tmp_path / 'memo').glob('*.json'))
+    assert len(memos) == 1 + int(split)
+    assert any(str(summary.resolve()) in load(memo)['files'] for memo in memos)
     save(summary, dict(qualified=True, changed=1))
     with pytest.raises(ValueError, match='changed'):
         recursive_round.validate_binding(manifest, root, state)

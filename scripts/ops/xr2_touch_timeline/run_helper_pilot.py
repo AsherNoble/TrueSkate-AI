@@ -185,6 +185,7 @@ def main():
         return not (args.pause_file and args.pause_file.exists()) and foreground() == bundle and web_ready()
 
     launched=False
+    completed=False
     clock_stop=threading.Event()
     thread=None
     helper_log="Documents/timeline-"+args.run+".jsonl"
@@ -364,6 +365,7 @@ def main():
         if play_error is not None: raise play_error
         if post_error is not None: raise post_error
         event("complete",native_frames=len(pts),phone_clock_exchanges=counter["valid"])
+        completed=True
     finally:
         clock_stop.set()
         if thread: thread.join(2)
@@ -376,7 +378,13 @@ def main():
             except Exception as error:
                 event("helper-log-unavailable",error=type(error).__name__)
         if launched and original != "com.apple.springboard" and (backgrounded or original != bundle):
-            http(base+"/wda/apps/activate",{"bundleId":original})
+            if (os.getenv("TRUESKATE_V4_GAME_RETURN")=="1" and completed and backgrounded
+                    and args.phase_anchors and args.expected_boot is None and original==GAME
+                    and args.run.startswith("anchors-before-")):
+                from v4_device.navigation import return_after_anchors
+                return_after_anchors(args.out, phone, base, http)
+            else:
+                http(base+"/wda/apps/activate",{"bundleId":original})
         elif launched and args.helper and original=="com.apple.springboard":
             http(base+"/wda/apps/terminate",{"bundleId":args.helper})
         event("session-ended")
