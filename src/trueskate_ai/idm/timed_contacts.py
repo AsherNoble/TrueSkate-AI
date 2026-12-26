@@ -6,6 +6,8 @@ import numpy as np
 from trueskate_ai.control.live_touch import SPIN_POINT
 from trueskate_ai.data.control_hitboxes import SPIN_TAP_REGION
 
+from .finger_labels import span_targets
+
 SCHEMA = "pico-timed-contacts-v1"
 STEP_US = 2_000
 SPIN_XY = tuple(round(axis * 10000) / 10000 for axis in SPIN_POINT)
@@ -186,4 +188,5 @@ def query_targets(labels, query_us):
                 move_lower=move_lo, move_upper=move_hi,
                 soft_edges=soft_edges,edge_lower=edge_lo,edge_upper=edge_hi,level_known=level_known,
                 known=valid[:, None] & np.array(labels["tracks_known"], dtype=bool),
-                roles=np.array(labels["roles_known"], dtype=bool))
+                roles=np.array(labels["roles_known"], dtype=bool),
+                **(span_targets(labels, q) if "finger_spans" in labels else {}))

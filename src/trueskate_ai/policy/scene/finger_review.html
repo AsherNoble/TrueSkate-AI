@@ -314,6 +314,7 @@
       <section id="studio">
         <div class="videoActions">
           <button id="play" aria-keyshortcuts="Space">Play</button>
+          <button id="contextPlay" hidden>Play with lead-in · C</button>
           <button id="fullPlay">Play full trick</button
           ><button id="loopPlay">Loop selected gesture</button>
           <button id="pathOnly">Show path only</button>
@@ -344,6 +345,7 @@
             <option value="1">Normal speed</option>
           </select>
           <select id="scope" aria-label="Playback range" hidden>
+            <option value="context">With lead-in</option>
             <option value="gesture" selected>Loop gesture</option>
             <option value="path">Path only</option>
             <option value="all">Whole trick</option>
@@ -353,6 +355,7 @@
       <aside>
         <label
           >Review queue<select id="queue">
+            <option value="original_touch">Touches in your own play</option>
             <option value="pilot">Pilot capture excerpts</option>
             <option value="varied_play">Varied play · full library</option>
             <option value="kickflip_routine">Three-push kickflips</option>
@@ -375,7 +378,7 @@
         </div>
         <div class="roles">
           <button id="roleIndex">Index · I</button><button id="roleMiddle">Middle · M</button
-          ><button id="roleUnsure">Unsure · ?</button
+          ><button id="roleUnsure">Unsure · U</button
           ><button id="roleInvalid" title="Duplicate, wrongly split or otherwise unreliable gesture">
             Bad detection · X
           </button>
@@ -415,6 +418,7 @@
         height = 896,
         playbackRequest = 0,
         wantsPlayback = false,
+        previewing = false,
         mediaSelection = -1,
         displayedVersion = -1,
         overlapsAnotherContact = false,
@@ -455,18 +459,33 @@
         lastT = t;
         svg.replaceChildren();
         const x = gesture(), visible = x.review_visible;
-        const isolated = $('scope').value !== 'all';
+        const isolated = !['all', 'context'].includes($('scope').value);
         if (!x.points?.length || !x.times_ms?.length) return;
         const interval = visible || x;
-        if (!isolated && (!$('show').checked || t < interval.onset_s || t > interval.release_s)) return;
+        // The lead-in view keeps the target line up throughout: faint and dashed
+        // while waiting, solid with a moving dot while the finger is down.
+        const context = $('scope').value === 'context';
+        const down = t >= interval.onset_s - 0.01 && t <= interval.release_s + 0.01;
+        if (context) {
+          $('targetCue').textContent = 'Label gesture ' + (g + 1) + ' · ' + (down ? 'TOUCH NOW'
+            : t < interval.onset_s ? 'touch in ' + (interval.onset_s - t).toFixed(1) + ' s' : 'touch ended');
+        }
+        if (!isolated && (!$('show').checked || (!context && (t < interval.onset_s || t > interval.release_s)))) return;
         const p = x.points, ts = x.times_ms;
         const fraction = (t - interval.onset_s) / (interval.release_s - interval.onset_s);
         const dt = Math.max(0, Math.min(1, fraction || 0)) * ts[ts.length - 1];
         const c = '#8bffcc';
         mark('polyline', {
           points: p.map(a => a.map(u => u * 1000).join(',')).join(' '),
-          fill: 'none', stroke: c, 'stroke-width': 3, 'vector-effect': 'non-scaling-stroke',
+          fill: 'none', stroke: c, 'stroke-width': context && down ? 6 : 3, 'vector-effect': 'non-scaling-stroke',
+          ...(context && !down ? {'stroke-dasharray': '7 6', opacity: 0.75} : {}),
         });
+        if (context) {
+          // Ring at the start of the touch, so its direction is readable.
+          mark('ellipse', {cx: p[0][0] * 1000, cy: p[0][1] * 1000, rx: 26, ry: 26 * width / height,
+            fill: 'none', stroke: c, 'stroke-width': 3, 'vector-effect': 'non-scaling-stroke'});
+          if (!down) return;
+        }
         let pos = p[0];
         if (p.length > 1) {
           let k = 1;
@@ -482,7 +501,7 @@
       function hasBackdrop() {
         const mode = $('scope').value;
         if (mode === 'path') return true;
-        if (mode === 'all' || gesture().review_visible) return false;
+        if (mode === 'all' || mode === 'context' || gesture().review_visible) return false;
         if (overlapsAnotherContact) return true;
         if (!times.length) return false;
         const [first, last] = bounds();
@@ -501,6 +520,8 @@
       function bounds() {
         if ($('scope').value === 'all') return [0, times.length - 1];
         const target = gesture().review_visible || gesture();
+        // The lead-in shows what came before the touch, at normal speed.
+        if ($('scope').value === 'context') return [timeAt(target.onset_s - 2), timeAt(target.release_s + 0.7)];
         if (Number.isInteger(target.first_frame) && Number.isInteger(target.last_frame))
           return [target.first_frame, target.last_frame];
         let first = timeAt(target.onset_s);
@@ -513,6 +534,7 @@
       }
       function status(playing) {
         if ($('scope').value === 'all') return playing ? 'Playing full recording' : 'Paused';
+        if ($('scope').value === 'context') return playing ? 'Looping with 2 s lead-in' : 'Paused · press Space to play';
         const interval = gesture().review_visible || gesture();
         const [first, last] = bounds();
         if (times[first] > interval.release_s || times[last] < interval.onset_s)
@@ -536,7 +558,7 @@
         const start = index - index % batchSize;
         let batch = batches.get(start);
         if (batch) return batch.ready;
-        if (batches.size >= 6) {
+        if (batches.size >= 24) {
           const [oldest, expired] = batches.entries().next().value;
           batches.delete(oldest);
           discard(expired);
@@ -612,6 +634,7 @@
       async function native(index) {
         if (!times.length) return;
         stop();
+        previewing = false;
         const [first, last] = bounds();
         requestedFrame = Math.max(first, Math.min(last, index));
         const ticket = playbackRequest;
@@ -619,6 +642,12 @@
           await paint(requestedFrame, ticket, true);
           if (ticket === playbackRequest) $('mediaStatus').textContent = status(false);
         } catch (error) { reportFrameError(error, ticket); }
+      }
+      async function loadClip(first, last, my) {
+        // Fetch the whole lead-in clip in order, so its loop never waits for a decode.
+        for (let i = first - first % batchSize; i <= last && my === version; i += batchSize) {
+          try { await frameBatch(i); } catch { return; }
+        }
       }
       async function runFrames(index, ticket) {
         const [first, last] = bounds();
@@ -642,7 +671,9 @@
             const now = await new Promise(requestAnimationFrame);
             if (ticket !== playbackRequest) return;
             // Keep the last painted frame visible while a new chunk decodes.
-            t += Math.min(100, now - clock) * Number($('speed').value) / 1000;
+            // Slow down around the touch itself: many last only a few frames.
+            const slow = $('scope').value === 'context' && t > interval.onset_s - 0.1 && t < interval.release_s + 0.05;
+            t += Math.min(100, now - clock) * Math.min(slow ? 0.25 : 4, Number($('speed').value)) / 1000;
             clock = now;
             if (t >= end) t = start + (t - start) % length;
             const next = Math.max(first, Math.min(last, timeAt(t)));
@@ -669,7 +700,9 @@
         $('mediaStatus').textContent = 'Loading frames…';
         if (times.length) {
           const [first, last] = bounds();
-          runFrames(restart || fi < first || fi > last ? first : fi, ticket);
+          const lead = previewing;
+          previewing = false;
+          runFrames(lead || restart || fi < first || fi > last ? first : fi, ticket);
         }
       }
       function previousPattern() {
@@ -747,7 +780,10 @@
         };
         const r = src.decisions?.[g];
         const target = gesture();
-        const mode = $('scope').value === 'all' ? 'Full recording' : hasBackdrop() ? 'Reconstructed path on a still' : 'Original footage';
+        const own = src.source_class === 'original_touch';
+        names.invalid = own ? 'Not a touch' : 'Bad detection';
+        $('roleInvalid').textContent = names.invalid + ' · X';
+        const mode = $('scope').value === 'context' ? 'Original footage with lead-in' : $('scope').value === 'all' ? 'Full recording' : hasBackdrop() ? 'Reconstructed path on a still' : 'Original footage';
         $('targetCue').textContent = 'Label gesture ' + (g + 1) + ' · ' + mode;
         $('source').replaceChildren();
         data.sources.forEach((x, i) => {
@@ -755,7 +791,10 @@
         });
         $('source').value = s;
         $('explain').textContent =
-          target.review_visible?.description || r?.reason || 'Which finger made the highlighted movement?';
+          own ? 'Which finger did you use for the green touch? ' + (target.guesses
+              ? 'IDM guess: ' + target.guesses.map((x) => names[x]).join(' or ') + '.'
+              : 'Finger test: the IDM guess is hidden.')
+            : target.review_visible?.description || r?.reason || 'Which finger made the highlighted movement?';
         const group = groupFor(src, g);
         $('meta').textContent = [
           src.source_filename,
@@ -822,7 +861,7 @@
         overlapsAnotherContact = current().gestures.some((x, i) =>
           i !== g && x.release_s > target.onset_s && x.onset_s < target.release_s);
         if (changed) times = [];
-        setScope('gesture');
+        setScope(current().source_class === 'original_touch' ? 'context' : 'gesture');
         panel();
         if (changed) {
           fi = requestedFrame = 0;
@@ -855,9 +894,13 @@
           const [first, last] = bounds();
           $('time').min = first;
           $('time').max = last;
+          if ($('scope').value === 'context') loadClip(first, last, my);
           if (wantsPlayback) play(true);
           else {
-            await native(first);
+            // Paused, show the touch itself; Play then starts from the lead-in.
+            const own = $('scope').value === 'context';
+            await native(own ? timeAt((target.onset_s + target.release_s) / 2) : first);
+            if (own && my === version) previewing = true;
             if (my === version && !wantsPlayback && !hasBackdrop()) frameBatch(first).catch(() => {});
           }
         } catch (error) {
@@ -981,15 +1024,16 @@
       $('play').onclick = () => play();
       $('picture').onclick = () => play();
       $('time').oninput = () => native(Number($('time').value));
-      const speeds = {gesture: '.25', path: '.25', all: '1'};
+      const speeds = {gesture: '.25', path: '.25', all: '1', context: '1'};
       function setScope(mode) {
         speeds[$('scope').value] = $('speed').value;
         $('scope').value = mode;
         $('speed').value = speeds[mode];
-        $('show').disabled = mode !== 'all';
-        if (mode !== 'all') $('show').checked = true;
+        $('show').disabled = !['all', 'context'].includes(mode);
+        if ($('show').disabled) $('show').checked = true;
         $('fullPlay').setAttribute('aria-pressed', mode === 'all');
         $('loopPlay').setAttribute('aria-pressed', mode === 'gesture');
+        $('contextPlay').setAttribute('aria-pressed', mode === 'context');
         $('pathOnly').setAttribute('aria-pressed', mode === 'path');
       }
       function chooseRange(mode) {
@@ -1004,6 +1048,7 @@
       }
       $('pathOnly').onclick = () => chooseRange('path');
       $('fullPlay').onclick = () => chooseRange('all');
+      $('contextPlay').onclick = () => chooseRange('context');
       $('loopPlay').onclick = () => chooseRange('gesture');
       $('fullscreen').onclick = () =>
         document.fullscreenElement
@@ -1034,6 +1079,9 @@
           i: () => assign('index'),
           m: () => assign('middle'),
           '?': () => assign('unsure'),
+          u: () => assign('unsure'),
+          c: () => $('contextPlay').click(),
+          l: () => $('loopPlay').click(),
           x: () => assign('invalid'),
           z: () => $('undo').click(),
           '[': () => move(-1),
@@ -1053,10 +1101,13 @@
           const params = new URLSearchParams(location.search),
             hasVaried = data.sources.some((x) => x.source_class === 'varied_play');
           const hasPilot = data.sources.some((x) => pilotSelection(x).length);
-          const queues = { varied: 'varied_play', kickflip: 'kickflip_routine', pilot: 'pilot', historical: 'historical_trick' };
+          const hasOwn = data.sources.some((x) => x.source_class === 'original_touch');
+          $('queue').querySelector('[value=original_touch]').hidden = !hasOwn;
+          $('contextPlay').hidden = !hasOwn;
+          const queues = { own: 'original_touch', varied: 'varied_play', kickflip: 'kickflip_routine', pilot: 'pilot', historical: 'historical_trick' };
           $('queue').value =
             queues[params.get('queue')] ||
-            (params.has('view')
+            (hasOwn ? 'original_touch' : params.has('view')
               ? 'kickflip_routine'
               : hasPilot
                 ? 'pilot'

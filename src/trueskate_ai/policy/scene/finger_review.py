@@ -20,6 +20,7 @@ from trueskate_ai.idm.curved.capture import file_sha256
 from trueskate_ai.collection.pico_seed_library import human_catalog
 from .finger_historical import historical_sources
 from .finger_rules import decide, kickflip_roles
+from .finger_touches import frame_times, load_batch
 from .finger_visible import display_gestures
 from .labelling import video_times
 from .review import NativeFrames, parse_byte_range
@@ -302,14 +303,34 @@ class Review:
 
 
 def server(review, port):
-    from .review_frame_batches import NativeFrameBatches
+    from .review_frame_batches import AheadFrameBatches, NativeFrameBatches
 
     sources = {str(i): dict(video=s["video"]) for i, s in enumerate(review.sources)}
     for i, source in enumerate(review.sources):
         if "native_review_times" in source:
             sources[str(i)]["times"] = source["native_review_times"]
     frames = NativeFrames(sources)
-    batches = NativeFrameBatches(sources)
+    times_lock = threading.Lock()
+
+    def load_times(key):
+        source = sources[key]
+        with times_lock:
+            if "times" not in source:
+                own = review.sources[int(key)].get("source_class") == "original_touch"
+                source["times"] = frame_times(source["video"]) if own else video_times(source["video"]).tolist()
+        return source["times"]
+
+    # The touch queue is long and plays each clip with a lead-in: decode ahead of the reviewer.
+    queue = [(i, j, g) for i, s in enumerate(review.sources) if s.get("source_class") == "original_touch"
+             for j, g in enumerate(s["gestures"])]
+
+    def pending(position):
+        i, j, _ = queue[position]
+        with review.lock:
+            return str(j) not in review.state()["roles"].get(review.sources[i]["id"], {})
+
+    batches = (AheadFrameBatches(sources, [(str(i), g["onset_s"] - 2.1, g["release_s"] + .8) for i, _, g in queue],
+                                 pending, load_times).start() if queue else NativeFrameBatches(sources))
     path = Path(__file__).with_name("finger_review.html")
     template = Path(__file__).parents[2] / "idm/trick/review.html"
     style = re.search(r"<style>(.*?)</style>", template.read_text(), re.S).group(1).encode()
@@ -374,11 +395,9 @@ def server(review, port):
                     return self.send_error(404)
                 if kind == "video":
                     return self.video(key)
-                source = sources[key]
-                if "times" not in source:
-                    source["times"] = video_times(source["video"]).tolist()
+                load_times(key)
                 if kind == "times":
-                    return self.reply({"times": source["times"]})
+                    return self.reply({"times": sources[key]["times"]})
                 if kind == "frames":
                     return self.reply(batches.batch(key, int(frame)), "application/octet-stream")
                 return self.reply(frames.frame(key, int(frame)), "image/jpeg")
@@ -421,18 +440,26 @@ def server(review, port):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--evidence-root", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--evidence-root", type=Path)
+    parser.add_argument("--touches", type=Path, help="a finger_touches.py batch; labels are saved inside it")
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--port", type=int, default=8784)
     parser.add_argument("--plans", type=Path, nargs="+", default=(),
                         help="explicit plan JSONs or a folder of pilot-<split>-*.json files")
     parser.add_argument("--plan-split", choices=("train", "validation"), default="train",
                         help="only select pilot targets from plans and original sources in this split")
     args = parser.parse_args()
+    if args.touches:
+        if args.evidence_root or args.plans:
+            parser.error("--touches replaces --evidence-root and --plans")
+        args.out = args.out or args.touches
+    elif not args.evidence_root or not args.out:
+        parser.error("--evidence-root and --out are required without --touches")
     args.out.mkdir(exist_ok=True, parents=True)
     with (args.out / "server.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        review = Review(load_inventory(args.evidence_root), args.out, args.plans, plan_split=args.plan_split)
+        sources = load_batch(args.touches) if args.touches else load_inventory(args.evidence_root)
+        review = Review(sources, args.out, args.plans, plan_split=args.plan_split)
         review.publish()
         with server(review, args.port) as httpd:
             print(f"http://127.0.0.1:{httpd.server_port}/  {len(review.sources)} original recordings", flush=True)

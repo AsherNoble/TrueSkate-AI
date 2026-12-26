@@ -29,7 +29,7 @@ def test_oracle_reconstructs_physical_tracks_spin_and_between_frame_pulse():
     p={k:v.copy() for k,v in truth.items() if k not in ("roles","known")}
     for k in ("level","edges","moves"):
         p[k]=np.where(p[k],12.,-12.)
-    events=decode(p,q)
+    events=decode(p,q,path="moves")
     assert [(c["track"],c["down_us"],c["up_us"]) for c in events]==[
         (c["track"],c["down_us"],c["up_us"]) for c in lab["contacts"]]
     counts,errors,_=score_episode(lab,events,0,34000)
@@ -303,6 +303,23 @@ def synthetic_recursive_bundle(tmp_path):
     manifest=tmp_path/"bundle.json"
     manifest.write_text(json.dumps(dict(schema=BUNDLE_SCHEMA,recordings=rows)))
     return manifest
+
+
+def finger_file(manifest):
+    """Name the fixture's board touches and leave every finger undefined."""
+    from trueskate_ai.idm import finger_labels
+    recordings = {}
+    for row in json.loads(manifest.read_text())["recordings"]:
+        path = manifest.parent/row["labels"]
+        lab = json.loads(path.read_text())
+        for i, c in enumerate(lab["contacts"]):
+            c["gesture_id"] = f"t{i}"
+        path.write_text(json.dumps(lab))
+        recordings[row["id"]] = dict(labels_sha256=finger_labels.file_sha256(path), touches={
+            c["gesture_id"]: dict(finger="undefined", reason="random") for c in lab["contacts"] if c["track"] < 2})
+    path = manifest.with_name("finger-labels.json")
+    path.write_text(json.dumps(dict(schema=finger_labels.SCHEMA, recordings=recordings)))
+    return path
 
 
 def test_collection_combine_requires_links_without_changing_other_callers(synthetic_recursive_bundle, monkeypatch):
@@ -793,6 +810,181 @@ def test_v2_warm_start_scores_init_as_epoch_zero_and_stops_on_patience(synthetic
                  lr=1e-4,resume=True)==history
     with pytest.raises(ValueError,match="same width"):
         train(manifest,manifest.parent/"v2b",epochs=1,width=8,device="cpu",init=first/"best.pt")
+
+
+def test_grown_checkpoint_warm_starts_with_its_own_architecture_and_resumes(synthetic_recursive_bundle):
+    from trueskate_ai.idm.timed_growth import grow_checkpoint
+    from trueskate_ai.idm.timed_training import evaluate, load_bundle, load_model, train
+    manifest=synthetic_recursive_bundle
+    train(manifest,manifest.parent/"v2",epochs=1,width=4,device="cpu")
+    small,ck=load_model(manifest.parent/"v2"/"best.pt","cpu")
+    grown=manifest.parent/"v3-init.pt"
+    torch.save(grow_checkpoint(ck,noise=0.),grown)
+    out=manifest.parent/"v3"
+    history=train(manifest,out,epochs=1,device="cpu",init=grown,lr=1e-4)  # no width: taken from the checkpoint
+    _,records=load_bundle(manifest)
+    # Epoch 0 scores the grown model, which predicts what v2 predicted.
+    assert history[0]["validation"]==evaluate(small,records,"validation","cpu")
+    model,data=load_model(out/"latest.pt","cpu")
+    assert data["config"]["width"]>4 and data["config"]["extra_temporal"]==1 and data["config"]["weighted_norm"]
+    assert len(model.temporal_extra)==1
+    history=train(manifest,out,epochs=2,device="cpu",init=grown,lr=1e-4,resume=True)
+    assert [row["epoch"] for row in history]==[0,1,2]
+    with pytest.raises(ValueError,match="same width"):
+        train(manifest,manifest.parent/"v3b",epochs=1,width=4,device="cpu",init=grown)
+
+
+def _held_prediction(lab,q):
+    truth=query_targets(validate_labels(lab),q)
+    p={k:v.copy() for k,v in truth.items() if k not in ("roles","known")}
+    for k in ("level","edges"):
+        p[k]=np.where(p[k],12.,-12.)
+    p["moves"]=np.full_like(p["moves"],-12.)  # a silent move head, as trained up to v2
+    return p
+
+
+def test_held_path_recovers_movement_from_held_position_head():
+    lab=labels();q=np.arange(0,34000,2000)
+    p=_held_prediction(lab,q)
+    moved=next(c for c in decode(p,q) if c["track"]==0)
+    # Each change appears at the first 2 ms query holding it; 8061 and 9972 us
+    # share the bin ending at 10000 us, so only the later position survives.
+    assert np.array([s[1:] for s in moved["samples"]])==pytest.approx(np.array([[.25,.5],[.45,.57],[.27,.52]]))
+    assert [s[0] for s in moved["samples"][1:]]==[10000,14000]
+    assert all(c["samples"]==[[c["down_us"],*c["samples"][0][1:]]] for c in decode(p,q) if c["track"]!=0)
+    assert len(next(c for c in decode(p,q,path="moves") if c["track"]==0)["samples"])==1
+
+
+def test_held_path_ignores_changes_below_step():
+    lab=labels();q=np.arange(0,34000,2000)
+    lab["contacts"][1]["samples"]=lab["contacts"][1]["samples"][:1]
+    lab["contacts"][1]["lift_xy"]=[.25,.5]
+    p=_held_prediction(lab,q)
+    p["xy"][:,0]+=np.linspace(0,.004,len(q))[:,None]  # sub-step drift only
+    still=next(c for c in decode(p,q) if c["track"]==0)
+    assert len(still["samples"])==1
+    with pytest.raises(ValueError):
+        decode(p,q,path="other")
+
+
+def test_rotating_unique_queries_cover_native_union_without_crossing_compacted_gap():
+    from trueskate_ai.idm.timed_dataset import TimedWindows, query_grid
+    pts = np.arange(540, dtype=np.int64) * 16667
+    pts[420:] += 900000
+    row = dict(id="fixture", split="train", episodes=[[0, 300], [120, 300], [420, 120]],
+               source_episodes=[[0, 300], [120, 300], [800, 120]],
+               episode_selection=dict(profile="native-overlap-stride-v1", stride_frames=60))
+    records = [(row, None, pts, None)]
+    expected = np.concatenate([query_grid(pts[0], pts[419]), query_grid(pts[420], pts[-1])])
+    def cuts(epoch):
+        windows = TimedWindows(records, "train", unique_epoch=epoch, seed=5).windows
+        seen = []
+        for _, _, _, _, a, b, first, stop, last in windows:
+            assert b <= 420 or a >= 420
+            seen.extend(query_grid(first, min(last, stop+1998)))
+        np.testing.assert_array_equal(seen, expected)
+        return [(w[6],w[7]) for w in windows]
+    assert cuts(7) == cuts(7)
+    assert cuts(7) != cuts(8)
+
+
+def test_unique_training_resume_reproduces_uninterrupted_weights(synthetic_recursive_bundle):
+    from trueskate_ai.idm.timed_training import load_model, train
+    manifest = synthetic_recursive_bundle
+    full, partial = (manifest.parent/name for name in ("all-epochs", "resumed-epochs"))
+    args = dict(width=4, device="cpu", unique_windows=True, fingers=finger_file(manifest))
+    train(manifest, full, epochs=2, **args)
+    train(manifest, partial, epochs=1, **args)
+    train(manifest, partial, epochs=2, resume=True, **args)
+    a, _ = load_model(full/"latest.pt", "cpu")
+    b, _ = load_model(partial/"latest.pt", "cpu")
+    for x, y in zip(a.parameters(), b.parameters()):
+        torch.testing.assert_close(x, y, rtol=0, atol=0)
+
+
+def test_v4_modal_assembly_registers_before_launch(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+    modal = pytest.importorskip("modal")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/"scripts/idm"))
+    from v4_stage import assemble
+    ledger = tmp_path / "reserved.json"
+
+    def stop_before_launch(*args, **kwargs):
+        assert ledger.is_file()
+        raise RuntimeError("offline registration complete")
+
+    monkeypatch.setattr(modal.App, "run", stop_before_launch)
+    args = SimpleNamespace(ledger=ledger, hashes=["a"*64, "b"*64], max_seconds=120,
+                           cap=25., volume="offline-registration")
+    with pytest.raises(RuntimeError, match="offline registration complete"):
+        assemble(args)
+
+
+def test_v4_modal_assembly_leaves_out_excluded_recordings(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from trueskate_ai.idm import timed_dataset as td
+    modal = pytest.importorskip("modal")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/"scripts/idm"))
+    from v4_stage import assemble
+    held, seen = [], {}
+    monkeypatch.setattr(modal.App, "function", lambda self, **_: lambda fn: held.append(fn) or fn)
+
+    def stop_before_launch(*args, **kwargs):
+        raise RuntimeError("not launched")
+
+    def record(sources, out, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("combined")
+
+    monkeypatch.setattr(modal.App, "run", stop_before_launch)
+    monkeypatch.setattr(td, "combine_bundles", record)
+    with pytest.raises(RuntimeError, match="not launched"):
+        assemble(SimpleNamespace(ledger=tmp_path/"reserved.json", hashes=["a"*64, "b"*64], max_seconds=120,
+                                 cap=25., volume="offline-registration"))
+    with pytest.raises(RuntimeError, match="combined"):
+        held[0](["a"*64, "b"*64])
+    assert seen["exclude"] == td.excluded_recordings() and seen["expected_digests"] == ["a"*64, "b"*64]
+
+
+def test_v4_stage_and_resume_share_one_capped_ledger(tmp_path, monkeypatch):
+    from pathlib import Path
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/"scripts/idm"))
+    from train_trick_modal import reserve_cloud_cost, reserve_timed_budget
+    ledger = tmp_path/"reserved.json"
+    reserve_cloud_cost(ledger, "Drive-stage", 1800, .08, 25.)
+    reserve_timed_budget(ledger, "v4", 43200, 25., v4=True)
+    reserve_timed_budget(ledger, "v4", 20000, 25., v4=True)
+    with pytest.raises(ValueError, match="budget exhausted"):
+        reserve_timed_budget(ledger, "v4", 20000, 25., v4=True)
+    assert len(json.loads(ledger.read_text())) == 3
+
+
+def test_assembly_rejects_wrong_tranche_digest(synthetic_recursive_bundle):
+    from trueskate_ai.idm.timed_dataset import combine_bundles
+    out = synthetic_recursive_bundle.parent/"new-bundle"
+    with pytest.raises(ValueError, match="requested digest"):
+        combine_bundles([synthetic_recursive_bundle], out, expected_digests=["0"*64])
+    assert not out.exists()
+
+
+def test_baseline_bound_to_actual_growth_parent(synthetic_recursive_bundle):
+    from trueskate_ai.idm.timed_training import train
+    from trueskate_ai.idm.timed_growth import grow_checkpoint
+    p=synthetic_recursive_bundle
+    fingers=finger_file(p)
+    train(p,p.parent/"parent",epochs=1,width=4,device="cpu")
+    parent=p.parent/"parent/best.pt"
+    grown=p.parent/"grown.pt"
+    digest=hashlib.sha256(parent.read_bytes()).hexdigest()
+    torch.save(grow_checkpoint(torch.load(parent,weights_only=False),noise=0.,source_sha256=digest),grown)
+    metrics=train(p,p.parent/"grown-run",epochs=1,device="cpu",init=grown,unique_windows=True,fingers=fingers,baseline=parent)
+    base=json.loads((p.parent/"grown-run/baseline-validation.json").read_text())
+    assert base["checkpoint"]==digest
+    assert base["validation"]==metrics[0]["validation"]
+    with pytest.raises(ValueError,match="growth parent"):
+        train(p,p.parent/"bad",epochs=1,device="cpu",init=grown,baseline=grown)
 
 
 def test_excluded_recordings_stay_listed_but_never_train(synthetic_recursive_bundle, tmp_path, monkeypatch):

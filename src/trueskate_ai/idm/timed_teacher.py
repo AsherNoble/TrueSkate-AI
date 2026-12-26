@@ -9,17 +9,54 @@ from torch.nn import functional as F
 from .timed_contacts import STEP_US, SPIN_XY
 
 
+class WeightedGroupNorm(nn.Module):
+    """GroupNorm with explicit channel groups and per-channel statistic weights.
+
+    A grown teacher duplicates channels; weighting each copy by 1/copies keeps
+    every group's mean and variance exactly those of the narrower model. With
+    contiguous equal groups and uniform weights it equals ``nn.GroupNorm``.
+    """
+    def __init__(self, groups, channels, eps=1e-5):
+        super().__init__()
+        self.groups, self.eps = groups, eps
+        self.weight = nn.Parameter(torch.ones(channels))
+        self.bias = nn.Parameter(torch.zeros(channels))
+        size = channels//groups
+        self.register_buffer("group", torch.arange(channels).div(max(1,size),rounding_mode="floor").clamp(max=groups-1))
+        self.register_buffer("stat_weight", torch.full((channels,), 1/max(1,size)))
+
+    def forward(self, x):
+        mix = F.one_hot(self.group,self.groups).to(x.dtype).T*self.stat_weight.to(x.dtype)  # (G,C)
+        mean = (x.mean((2,3))@mix.T)[:,self.group,None,None]
+        centred = x-mean
+        var = ((centred*centred).mean((2,3))@mix.T)[:,self.group,None,None]
+        return centred*torch.rsqrt(var+self.eps)*self.weight[:,None,None]+self.bias[:,None,None]
+
+
+def temporal_block(channels):
+    return nn.Sequential(nn.Conv1d(channels,channels,5,padding=2), nn.SiLU(),
+                         nn.Conv1d(channels,channels,5,padding=4,dilation=2))
+
+
+def architecture(config):
+    """Model shape from a checkpoint config; v1/v2 configs carry only ``width``."""
+    return dict(width=int(config["width"]), extra_temporal=int(config.get("extra_temporal",0)),
+                weighted_norm=bool(config.get("weighted_norm",False)))
+
+
 class TimedTeacher(nn.Module):
-    def __init__(self, width=24):
+    def __init__(self, width=24, extra_temporal=0, weighted_norm=False):
         super().__init__()
         self.width = width
+        norm = WeightedGroupNorm if weighted_norm else nn.GroupNorm
         self.encoder = nn.Sequential(
-            nn.Conv2d(6, width, 5, stride=2, padding=2), nn.GroupNorm(1,width), nn.SiLU(),
-            nn.Conv2d(width, 2*width, 3, stride=2, padding=1), nn.GroupNorm(2,2*width), nn.SiLU(),
-            nn.Conv2d(2*width, 3*width, 3, stride=2, padding=1), nn.GroupNorm(3,3*width), nn.SiLU(),
+            nn.Conv2d(6, width, 5, stride=2, padding=2), norm(1,width), nn.SiLU(),
+            nn.Conv2d(width, 2*width, 3, stride=2, padding=1), norm(2,2*width), nn.SiLU(),
+            nn.Conv2d(2*width, 3*width, 3, stride=2, padding=1), norm(3,3*width), nn.SiLU(),
             nn.AdaptiveAvgPool2d((8,4)), nn.Flatten(), nn.Linear(3*width*32,4*width), nn.SiLU())
-        self.temporal = nn.Sequential(nn.Conv1d(4*width,4*width,5,padding=2), nn.SiLU(),
-                                      nn.Conv1d(4*width,4*width,5,padding=4,dilation=2))
+        self.temporal = temporal_block(4*width)
+        # Residual blocks added by growth (timed_growth.py); none in v1/v2.
+        self.temporal_extra = nn.ModuleList(temporal_block(4*width) for _ in range(extra_temporal))
         self.query = nn.Sequential(nn.Linear(8*width+2,4*width), nn.SiLU())
         self.occupancy = nn.Linear(4*width,3)
         self.edges = nn.Linear(4*width,6)
@@ -30,12 +67,18 @@ class TimedTeacher(nn.Module):
         self.move_offset = nn.Linear(4*width,4)
         self.move_xy = nn.Linear(4*width,8)
 
+    @classmethod
+    def from_config(cls, config):
+        return cls(**architecture(config))
+
     def forward(self, video, frame_s, query_s):
         b, t, _, h, w = video.shape
         x = video.float()/255
         diff = torch.cat((torch.zeros_like(x[:,:1]),torch.abs(x[:,1:] - x[:,:-1])), dim=1)
         feat = self.encoder(torch.cat([x,diff],dim=2).reshape(b*t,6,h,w)).reshape(b,t,-1)
         feat = feat + self.temporal(feat.transpose(1,2)).transpose(1,2)
+        for block in self.temporal_extra:
+            feat = feat + block(feat.transpose(1,2)).transpose(1,2)
         right = torch.searchsorted(frame_s.contiguous(), query_s.contiguous()).clamp(1,t-1)
         left = right-1
         rows = torch.arange(b,device=x.device)[:,None]
@@ -50,14 +93,17 @@ class TimedTeacher(nn.Module):
                     move_xy=self.move_xy(ctx).sigmoid().reshape(b,n,2,2,2))
 
 
-def _track_loss(pred, target, index, swap, onoff_weight=1.):
+def _bin_loss(pred, target, index, swap, onoff_weight=1.):
+    """Loss of one window split over its query bins; the bins sum to the window's loss."""
     order = [1,0,2] if swap else [0,1,2]
     known = target["known"][index][:,order]
     levels = target["level"][index][:,order]
     edges = target["edges"][index][:,order]
     def masked(value, mask):
+        # Swapping tracks inside a bin leaves mask.sum() unchanged, so bins with
+        # different finger assignments still add up to one correctly scaled loss.
         mask = mask.expand_as(value)
-        return (value*mask).sum()/mask.sum().clamp(min=1)
+        return (value*mask).flatten(1).sum(1)/mask.sum().clamp(min=1)
     event_weight = torch.tensor(24.,device=edges.device)
     occupancy_known=known & target["level_known"][index][:,order]
     # Contact on/off: occupancy plus touch-down/lift edges (``onoff_weight`` scales both).
@@ -87,16 +133,40 @@ def _track_loss(pred, target, index, swap, onoff_weight=1.):
 
 
 def loss_function(pred, target, onoff_weight=1.):
+    """Window loss. A known finger must be right; an undefined one may be either.
+
+    With finger labels, every group of overlapping touches is judged on its own.
+    Without them (v1-v3 bundles), one flag still covers the whole window.
+    """
     losses = []
     for i, role in enumerate(target["roles"]):
-        same = _track_loss(pred,target,i,False,onoff_weight)
-        # Anatomy-free examples supervise consistent tracks across a window.
-        losses.append(same if role.any() else torch.minimum(same,_track_loss(pred,target,i,True,onoff_weight)))
+        same = _bin_loss(pred,target,i,False,onoff_weight)
+        if "finger_span" in target:
+            span, free = target["finger_span"][i], target["finger_free"][i]
+            other = _bin_loss(pred,target,i,True,onoff_weight)
+            zero = same.new_zeros(int(span.max())+1)
+            per_span = [zero.index_add(0,span,torch.where(free,bins,same)) for bins in (same,other)]
+            losses.append(torch.minimum(*per_span).sum())
+        elif role.any():
+            losses.append(same.sum())
+        else:
+            # Anatomy-free examples supervise consistent tracks across a window.
+            losses.append(torch.minimum(same.sum(),_bin_loss(pred,target,i,True,onoff_weight).sum()))
     return torch.stack(losses).mean()
 
 
-def decode(pred, query_us):
-    """Recover event times, held positions, and between-query pulses from one sequence."""
+def decode(pred, query_us, path="held", path_step=.01):
+    """Recover event times, held positions, and between-query pulses from one sequence.
+
+    ``path="held"`` reads a board contact's path from the per-bin held-position
+    head, adding a sample at a bin whenever it has moved ``path_step`` from the
+    last sample. Up to v2 the move head never saw a positive target (every
+    measured sample's clock interval spans more than one 2 ms bin, so
+    ``query_targets`` masked it), so ``path="moves"`` yields almost no paths
+    from a trained model; it remains for exact target round trips.
+    """
+    if path not in ("held", "moves"):
+        raise ValueError("unknown path decoding")
     q = np.asarray(query_us, dtype=np.int64)
     contacts = []
     if len(q) < 2:
@@ -123,7 +193,14 @@ def decode(pred, query_us):
                 # USB completion phase can move two consecutive changed positions
                 # into one video-clock bin. Preserve each timestamp independently.
                 moves=[]
-                for i in range(max(0,first-1),min(len(q),stop+1)):
+                if path=="held":
+                    last=np.asarray(xy,float)
+                    for i in range(first,min(len(q),stop)):
+                        t=int(q[i])
+                        if down<t<up and np.linalg.norm(pred["xy"][i,k]-last)>=path_step:
+                            last=np.asarray(pred["xy"][i,k],float)
+                            moves.append((t,last))
+                for i in (range(max(0,first-1),min(len(q),stop+1)) if path=="moves" else ()):
                     for lane in np.flatnonzero(pred["moves"][i,k]>0):
                         t=int(q[i])+min(STEP_US-1,round(float(pred["move_offsets"][i,k,lane])*STEP_US))
                         if down<t<up:

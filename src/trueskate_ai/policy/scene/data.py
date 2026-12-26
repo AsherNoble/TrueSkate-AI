@@ -5,6 +5,7 @@ import filecmp
 import hashlib
 import json
 import random
+from trueskate_ai.excluded_footage import why_excluded
 from trueskate_ai.research.audit_video import _decode_source_frames
 import numpy as np
 import torch
@@ -94,6 +95,8 @@ def recordings(path, previous=None):
         source = Path(row["video"])
         if not source.is_absolute() or not source.is_file() or contaminated(source):
             raise ValueError("absolute, existing, uncontaminated source video required")
+        if why_excluded(source):
+            raise ValueError(f"{row['id']} is excluded from every corpus: {why_excluded(source)}")
         if not row.get("device") or row.get("park") != "The Workshop" or row.get("trail_visible") is not True:
             raise ValueError("reviewed Workshop/device/trail provenance required")
         if row.get("origin") not in ("human", "executor"):
