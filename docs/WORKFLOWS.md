@@ -1387,6 +1387,9 @@ evidence for all 204 cases and four combined checks after a profile change.
 Generate all-random plans with `build_long_recording_plans.py procedural --procedural-only`
 and the 155-second profile. For human plans use `recursive_teacher_replay.py propose` and
 `build_long_recording_plans.py convert` with the matching `--teacher-version v2|v3`.
+V3 replays follow the decoded path with a few lines (`replay_fidelity.method: smoothed`), because an
+exact copy does not fit the 5 ms report grid. `propose`, `convert` and `build_v4_tranche.py` all refuse
+a pool whose replayed board contacts barely move. This includes every V2 pool.
 `v4_replay_sources.py` prepares V3 replay inputs after the complete human label export.
 For reserve plans, supply a fresh template seed range and pass the previous short
 proposal index to `propose --prior-proposals` to preserve excerpt and seed diversity.

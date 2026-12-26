@@ -17,6 +17,7 @@ from compact_timed_pico_plan import compact_plan
 from plan_timed_teacher_replay import load_sources, replace_sequence
 from trueskate_ai.collection.pico_seed_library import human_catalog
 from trueskate_ai.collection import pico_training_schedule as sched
+from trueskate_ai.excluded_footage import why_excluded
 
 
 USED_SCHEMA = 'pico-recursive-used-families-v1'
@@ -233,7 +234,7 @@ def adapt_template(template, sources, seen, *, template_sha256, variation='exact
             try:
                 chosen=(sched.choose(random.Random(f'teacher-replay-variation/{template["seed"]}/{slot}/{source_id}/{lo}'),
                                      MIXED_VARIATION) if variation=='mixed' else variation)
-                candidate=replace_sequence(plan,slot,labels,source,lo,hi,chosen)
+                candidate=replace_sequence(plan,slot,labels,source,lo,hi,chosen,smooth=require_5ms)
                 if require_5ms:
                     group = [g for g in candidate['gestures'] if g['sequence_id'] == slot]
                     sched.replay_shift_5ms(group, 0)
@@ -266,8 +267,9 @@ def propose(recordings, export, templates, out, *, replace_count=3, max_attempts
     if manifest.get('schema') != SOURCE_SCHEMA:
         raise ValueError('expected additional human recordings manifest')
     raw=read(export)
-    expected={r['id'] for r in manifest['recordings']}
-    if set(raw['gesture_files']) != expected:
+    ruled_out={r['id'] for r in manifest['recordings'] if why_excluded((recordings.parent/r['video']).resolve())}
+    expected={r['id'] for r in manifest['recordings']}-ruled_out
+    if set(raw['gesture_files'])-ruled_out != expected:
         raise ValueError('teacher export must cover exactly the additional human manifest')
     used_families,used_videos=set(manifest['prior_families']),set(manifest['prior_videos'])
     sources={}
@@ -282,6 +284,7 @@ def propose(recordings, export, templates, out, *, replace_count=3, max_attempts
     result={stage:{split:[] for split in (*SPLITS,'test')} for stage in index}
     used_seeds={seed for _,seed in manifest['admitted_plan_seeds']}
     seen, stats, rejects = set(), Counter(), Counter()
+    placed = {split: [0, 0] for split in SPLITS}
     if prior_proposals is not None:
         for splits in read(prior_proposals).values():
             for split, entries in splits.items():
@@ -318,15 +321,27 @@ def propose(recordings, export, templates, out, *, replace_count=3, max_attempts
                 ident=f'recursive-{teacher_version}-{template["seed"]:05d}'
                 target=out/f'{ident}.json'
                 write(target,plan)
+                placed[split] = [a+b for a, b in zip(placed[split], sched.replay_movement([plan]))]
                 result[stage][split].append(dict(id=ident,plan=str(target.resolve()),
                                                   seed=template['seed'],split=split))
                 stats[f'accepted/{split}']+=1
                 stats[f'replaced/{split}']+=len(plan['recursive_replay']['replaced'])
-    write(out/'index.json',result)
-    write(out/'summary.json',dict(attempts=dict(stats),rejections=dict(rejects),
+    movement = {}
+    for split in SPLITS:
+        lengths = [sched.path_length([s[1:] for s in c['samples']]+[c['lift_xy']])
+                   for labels, source, _ in sources.values() if source['split'] == split
+                   for c in labels['contacts'] if c['track'] < 2]
+        movement[split] = dict(replayed_moving=placed[split][0], replayed=placed[split][1],
+                               source_moving=sum(v >= sched.MOVED for v in lengths), source=len(lengths))
+    write(out/'summary.json',dict(movement=movement,attempts=dict(stats),rejections=dict(rejects),
          checkpoint=raw['checkpoint'],prior_bundle=manifest['prior_bundle'],
          source_candidates={i:len(v[2]) for i,v in sources.items()},
          source_excerpts=dict(Counter(source_id for source_id,_,_ in seen))))
+    # The index is what makes a pool usable, so write it only once the pool passes.
+    for row in movement.values():
+        sched.check_replay_movement(row['replayed_moving'], row['replayed'],
+                                    source_share=row['source_moving']/max(1, row['source']))
+    write(out/'index.json',result)
     return dict(stats)
 
 

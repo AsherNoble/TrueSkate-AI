@@ -196,3 +196,69 @@ def test_cli_exports_review_and_collectible_schedule(campaign,tmp_path):
     replay.verify_plan(result)
     g, = [g for g in result['gestures'] if g['sequence_id']==sid]
     assert g['finger']==1 and g['source_track']==0 and g['role_source']=='manual'
+
+
+def staircase(duration=120_000):
+    """A curved flick as V3 decodes it: 1% holds with jitter, and a lift head that disagrees slightly."""
+    path = [(.4+.25*f, .7-.3*f*f) for f in (i/200 for i in range(201))]
+    samples, last = [[0, *path[0]]], path[0]
+    for i, p in enumerate(path):
+        if math.dist(p, last) >= .01:
+            last = p
+            samples.append([round(i/200*duration), p[0]+.002*(-1)**i, p[1]])
+    return samples, [.655, .4]
+
+
+def test_smooth_replay_accepts_a_v3_staircase_the_exact_copy_cannot_send():
+    samples, lift = staircase()
+    raw = dict(finger=1,onset_ms=100.,times_ms=[],xs=[s[1] for s in samples]+[lift[0]],ys=[s[2] for s in samples]+[lift[1]])
+    times = [replay.ORIGIN_US+100_000+s[0] for s in samples]+[replay.ORIGIN_US+220_000]
+    with pytest.raises(ValueError,match='beyond the replay bound'):
+        replay.compact_contact(raw,times,replay.MAX_XY_ERROR)
+    g = replay.compact_contact(raw,times,replay.MAX_XY_ERROR,smooth=True)
+    sched.replay_shift_5ms([dict(g,sequence_id='s')],0)
+    assert g['times_ms'][0]==0 and g['times_ms'][-1]==120
+    assert (g['xs'][0],g['ys'][0])==tuple(samples[0][1:]) and [g['xs'][-1],g['ys'][-1]]==lift
+    assert 3<=len(g['xs'])<=6 and min(b-a for a,b in zip(g['times_ms'],g['times_ms'][1:]))>=33
+    assert g['replay_fidelity']['method']=='smoothed' and g['replay_fidelity']['max_path_error']<.02
+
+
+def test_smooth_replay_keeps_short_and_spin_contacts_exact_and_refuses_a_jump():
+    def fit(finger,duration,points):
+        n = len(points)-1
+        times = [replay.ORIGIN_US+100_000+round(duration*i/n) for i in range(n+1)]
+        raw = dict(finger=finger,onset_ms=100.,times_ms=[],xs=[p[0] for p in points],ys=[p[1] for p in points])
+        return replay.compact_contact(raw,times,replay.MAX_XY_ERROR,smooth=True)
+    for g in (fit(0,8000,[(.5,.5)]*2), fit(2,60_000,[SPIN_XY]*2)):
+        assert 'method' not in g['replay_fidelity']
+    with pytest.raises(ValueError,match='position bound'):
+        fit(0,60_000,[(.3,.5),(.3,.5),(.75,.5),(.75,.5)])
+    with pytest.raises(ValueError,match='leaves the source path'):
+        fit(0,20_000,[(.5,.5),(.5,.6),(.5,.5)])  # there and back faster than the vertex gap
+    assert fit(0,100_000,[(.5,.8-.08*i) for i in range(7)])['replay_fidelity']['max_path_error']<.01
+
+
+def test_pool_of_near_still_replays_is_refused():
+    def plan(moving):
+        return dict(sequences=[dict(sequence_id='r',label_origin='model1-prediction'),dict(sequence_id='h')],
+            gestures=[dict(sequence_id='r',finger=1,xs=[.5,.6 if i<moving else .501],ys=[.5,.5]) for i in range(30)]
+                +[dict(sequence_id='h',finger=0,xs=[.1,.9],ys=[.5,.5]),dict(sequence_id='r',finger=2,xs=[.2,.2],ys=[.5,.5])])
+    assert sched.replay_movement([plan(7)])==(7,30)
+    with pytest.raises(ValueError,match='only 7 of 30'):
+        sched.check_replay_movement(7,30)
+    sched.check_replay_movement(14,30)
+    with pytest.raises(ValueError):
+        sched.check_replay_movement(14,30,source_share=.66)
+    sched.check_replay_movement(0,5)
+
+
+def test_footage_the_operator_excluded_is_never_replayed(campaign, monkeypatch):
+    from trueskate_ai import excluded_footage
+    recordings, export, _, _, _ = campaign
+    movie = Path(json.loads(recordings.read_text())['recordings'][0]['video'])
+    assert list(replay.load_sources(recordings, export)) == ['human']
+    monkeypatch.setitem(excluded_footage.EXCLUDED, hashlib.sha256(movie.read_bytes()).hexdigest(),
+                        dict(bytes=movie.stat().st_size, reason='side camera'))
+    assert replay.load_sources(recordings, export) == {}
+    with pytest.raises(ValueError, match='included human'):
+        replay.load_source(recordings, export, 'human')

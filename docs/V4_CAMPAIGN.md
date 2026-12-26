@@ -1,5 +1,7 @@
 # Bounded V4 collection on XR2
 
+**Do not launch yet.** Fix the defects listed in [V4-REVIEW-20261226](../research/experiments/V4-REVIEW-20261226.md) first.
+
 The operator approves the park pool, recording profile, cycle limits, time budget and storage mode. Automatic fleet collection stays off. One explicit launch runs a finite campaign on `training-server`. No laptop connection, interactive shell, training job or new fleet service is needed during execution.
 
 ## Before preparing a packet
