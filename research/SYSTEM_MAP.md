@@ -1,6 +1,6 @@
 # System map
 
-Updated 2026-12-13. The goal set for November 20 was a learned trick on a real phone through WDA or the robotic hand. The first slice is one plain kickflip in The Workshop. Explore mode is current.
+Updated 2026-12-14. The goal set for November 20 was a learned trick on a real phone through WDA or the robotic hand. The first slice is one plain kickflip in The Workshop. Explore mode is current.
 
 Names: the **IDM** (inverse dynamics model, formerly Model 1) labels expert play offline from frames before and after each gesture. The **policy** (formerly Model 2) is trained on those labels and plays live from past frames. Older records and experiment IDs (`M1-…`) keep the old names.
 
@@ -12,6 +12,8 @@ Paris screenshots and video use different brightness conversions by default. The
 V4 training rotates window boundaries between epochs so overlapping clips contribute each 2 ms training position once. On the V3 training split, every rotation preserved all 3,008,419 distinct positions and kept context inside the original spans. This reduces frame inputs by about 68%. Validation accuracy and wall time still need measuring.
 
 ## Where we are
+
+The laptop now owns development and deployment. The collector and archive tools share a release branch. H has two local admissions (146 clips), one pending timing rejection and a menu refusal before dispatch. Preserve the reversed deck and all evidence. Settle the ordered callback offline before claiming a closed batch. Only an independently verified archive adds to the total.
 
 The first seven V4 archives contain 2,559 eligible clips across 38 recordings. At the observed V4e–g rate, keeping every rejected movie and proof would take about 92 GiB more even after reclaiming eligible compact frames. The rig needs more capacity or fewer failed attempts. Preserve protected evidence. All ten parks have admitted clips. Keep one recording per tunnel and two decode threads. V4f overlapped 167 seconds of decode with the next recording. One of the two takes passed. The next trial can use another fresh park and board block only when earlier proof work is complete. Measure admitted clips per hour including storage and recovery. If a moved view in Double Infinity on board 0 disables the marker, the guarded park reload is available as for New Jersey board 2.
 
@@ -50,6 +52,14 @@ The repository includes the live scene policy and the XR2 tools for matching Pic
 The linear IDM used 32 frames over 2.3 s and reached 91.04% on its isolated-gesture task. The untrained curved v1 data check scored 83/100. In Macba, a separate 430-clip curved pilot recovered the commanded gesture on 20 of 80 test clips. The trained October trick model scored 99% on both ends' timing and 37% within 2% across the path on 78 test gestures. These are historical benchmark results. Keep epoch 46 for expert labels until an alternative improves unchanged trick replay. [Linear model](experiments/M1-HALFRES-20260928.md) · [Macba curved pilot](experiments/LEARN-REPLAY-PILOT-20261013.md) · [Trick teacher](experiments/MODEL1-TRICK-MVP-20261016.md) · [WDA endpoint teacher and paired replays](experiments/M1-COMMAND-RECOVERY-20261027.md)
 
 The earlier November 26 study used XR2 in Workshop with the Pico Debug Probe. All 23,682 submitted reports completed, but only four isolated first-frame glows qualified for the eight-anchor timing fit. None of the 120/300/600-frame episodes reached admission. The old orange threshold read slow starts late. Measuring the first glow against the local background put six held-out centre crossings inside their 240 fps camera intervals. Median error to the interval midpoint fell from 31 to 5 ms. This measures visible response. Actual game input time is still unknown.
+
+## Storage
+
+Keep expert originals on the laptop. The permanent synthetic archive is the operator's Google Drive. The rig holds active work and protected evidence. The earlier 237 recordings passed a full catalogue check. The first cleanup restored free space from 22.60 to 100.008 GiB. Budget for [exclusive storage](../docs/WORKFLOWS.md#archive-completed-synthetic-idm-recordings-to-google-drive), a complete sample restore and the 50 GiB floor on every cycle.
+
+Verify the closed manifest, ledger, exact admissions and training bundle. Restore a recording through the original collector and independently check all Drive objects before reclaiming any approved inactive synthetic pixels. A recording sample does not prove compact frame coverage. Restore each compact archive and its supplements separately and reproduce the loader digest and hard links before considering a reviewed pair. A–D and F compact pairs passed. E and G remain protected. Keep all withheld movies, timestamps, labels and evidence. [Retention checks](../docs/WORKFLOWS.md#fit-retention-work-into-a-closed-v4-handoff)
+
+G uploaded 6.81 GB of recording content in 8.81 minutes. Its 189-file sample and admission check during the bundle upload took 12.69 minutes. Recovering F's five reviewed compact pairs added 16.08 minutes. G released with 75.17 GiB free. Measure through release and use actual remaining space to size the next booking. The final timed review uses the clip-audit restore and original re-cut list.
 
 ## Decision in front of us
 
