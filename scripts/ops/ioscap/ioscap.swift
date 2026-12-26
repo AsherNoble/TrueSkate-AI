@@ -38,7 +38,16 @@ var device: AVCaptureDevice? = nil
 for _ in 0..<50 {   // devices appear asynchronously after enabling
   let found = AVCaptureDevice.DiscoverySession(deviceTypes: [.external], mediaType: .muxed, position: .unspecified).devices
               + AVCaptureDevice.DiscoverySession(deviceTypes: [.external], mediaType: .video, position: .unspecified).devices
-  device = found.first { same($0.uniqueID, udid) }
+  if udid.hasPrefix("display-name=") {
+    let name = String(udid.dropFirst("display-name=".count))
+    let screens = AVCaptureDevice.devices().filter {
+      $0.hasMediaType(.muxed) && $0.modelID == "iOS Device" && $0.localizedName == name
+    }
+    if screens.count > 1 { print("AMBIGUOUS_DISPLAY_NAME"); exit(2) }
+    device = screens.first
+  } else {
+    device = found.first { same($0.uniqueID, udid) }
+  }
   if device != nil { break }
   RunLoop.current.run(until: Date().addingTimeInterval(0.2))
 }
