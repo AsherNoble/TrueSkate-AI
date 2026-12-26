@@ -1,0 +1,82 @@
+{
+  "schema": "xr2-workshop-h1-candidates-v1",
+  "device": "iPhone_XR2",
+  "park": "The Workshop",
+  "device_logical_size": [414, 896],
+  "operator_review": {
+    "status": "unqualified",
+    "reviewer": null,
+    "note": "Candidate geometry is borrowed or hypothesized. Review XR2 Workshop screenshots, board response, and exact input timing before any live attempt."
+  },
+  "settings": {},
+  "board": {},
+  "initial_state": {},
+  "candidates": [
+    {
+      "id": "ground_push",
+      "kind": "single_contact",
+      "condition": "operator_video_ground_push_proxy",
+      "pre_sample_reset": true,
+      "points": [[0.813, 0.27], [0.74, 0.522]],
+      "times_ms": [0, 130],
+      "reason": "Operator-filmed push trajectory supplied in XR1 kickflip repeatability notes; unqualified for XR2 Workshop.",
+      "source": "src/trueskate_ai/research/kickflip_repeatability.py:KICKFLIP push_start/push_end/push_s",
+      "hypothesized_effect": "Ground travel; actual XR2 movement and axis unknown."
+    },
+    {
+      "id": "tail_pop",
+      "kind": "single_contact",
+      "condition": "operator_video_tail_pop_proxy",
+      "pre_sample_reset": true,
+      "points": [[0.505, 0.56], [0.52, 0.73]],
+      "times_ms": [0, 50],
+      "reason": "Shorter tail-pop candidate from XR1 repeatability variants; unqualified for XR2 Workshop.",
+      "source": "src/trueskate_ai/research/kickflip_repeatability.py:VARIANTS pop_end/pop_s",
+      "hypothesized_effect": "Board pitch/pop; actual XR2 movement and axis unknown."
+    },
+    {
+      "id": "lateral_drag",
+      "kind": "single_contact",
+      "condition": "lateral_motion_probe",
+      "pre_sample_reset": true,
+      "points": [[0.51, 0.6], [0.68, 0.64]],
+      "times_ms": [0, 300],
+      "reason": "Simple lateral command proposed for the bounded H1 axis/travel pilot; not copied from an observed XR2 execution.",
+      "source": "XR2-WORKSHOP-TRANSFER-PILOT planning hypothesis, 2026-10-14",
+      "hypothesized_effect": "Lateral travel or yaw; actual XR2 effect unknown."
+    },
+    {
+      "id": "slow_tail_drag",
+      "kind": "single_contact",
+      "condition": "slow_tail_motion_probe",
+      "pre_sample_reset": true,
+      "points": [[0.5, 0.52], [0.55, 0.72]],
+      "times_ms": [0, 500],
+      "reason": "Slow tail-direction comparison command proposed for the bounded H1 pilot; not copied from an observed XR2 execution.",
+      "source": "XR2-WORKSHOP-TRANSFER-PILOT planning hypothesis, 2026-10-14",
+      "hypothesized_effect": "Slower pitch/travel than tail_pop; actual XR2 effect unknown."
+    },
+    {
+      "id": "no_touch_after_reset",
+      "kind": "no_touch",
+      "condition": "no_touch_after_pre_sample_reset",
+      "pre_sample_reset": true,
+      "points": [],
+      "times_ms": [],
+      "reason": "Stationary baseline after a 5 s reset, with no sample contact at 14 s.",
+      "source": "XR2-WORKSHOP-TRANSFER-PILOT control proposal, 2026-10-14",
+      "hypothesized_effect": "Background motion and camera drift after reset; no commanded sample contact."
+    },
+    {
+      "id": "no_touch_no_reset",
+      "kind": "no_touch",
+      "condition": "no_touch_without_pre_sample_reset",
+      "pre_sample_reset": false,
+      "points": [],
+      "times_ms": [],
+      "reason": "Free evolution baseline without the 5 s reset, with no sample contact at 14 s.",
+      "source": "XR2-WORKSHOP-TRANSFER-PILOT control proposal, 2026-10-14",
+      "hypothesized_effect": "Natural scene/board drift; initial state and actual motion unknown."
+    }
+  ]
+}

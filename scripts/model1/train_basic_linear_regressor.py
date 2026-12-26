@@ -107,6 +107,81 @@ def _fingerprint(paths: tuple[Path, ...]) -> str:
     return f"sha256:{len(paths)}:{digest.hexdigest()}"
 
 
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while block := source.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _load_pilot_pretraining(model: BasicLinearRegressor, path: Path,
+                            *, checkpoint_sha256: str, model_config: dict,
+                            image_width: int, image_height: int,
+                            experiment_manifest_fingerprint: str | None = None) -> dict:
+    """Warm-start an explicit pilot; the real source must match this split."""
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    kind = payload.get("checkpoint_kind") if isinstance(payload, dict) else None
+    source = {
+        "synthetic_linear_pilot_pretraining_v1": "open_skate_synthetic",
+        "real_linear_compute_matched_pretraining_v1": "real_train",
+    }.get(kind)
+    counts = (payload.get("epochs"), payload.get("steps"), payload.get("seed")) \
+        if isinstance(payload, dict) else ()
+    if (source is None or
+            payload.get("model_config") != model_config or
+            payload.get("image_width") != image_width or
+            payload.get("image_height") != image_height or
+            not isinstance(payload.get("state_dict"), dict) or
+            len(counts) != 3 or any(not isinstance(value, int) or isinstance(value, bool)
+                                    for value in counts) or
+            payload["epochs"] < 1 or payload["steps"] < 1):
+        raise ValueError(f"incompatible pilot pretraining checkpoint: {path}")
+    if source == "open_skate_synthetic":
+        if (not str(payload.get("synthetic_manifest_sha256", "")).startswith("sha256:") or
+                payload.get("synthetic_arm") not in {"trace_synthetic", "full_synthetic"} or
+                not payload.get("open_skate_sha") or
+                not isinstance(payload.get("synthetic_samples"), int) or
+                payload["synthetic_samples"] < 1):
+            raise ValueError(f"incompatible synthetic pilot pretraining checkpoint: {path}")
+    elif (experiment_manifest_fingerprint is None or
+          payload.get("experiment_manifest_fingerprint") != experiment_manifest_fingerprint or
+          payload.get("pretraining_partition") != "train" or
+          payload.get("sampling") != "replacement_fixed_examples_per_epoch" or
+          not isinstance(payload.get("real_train_samples"), int) or
+          payload["real_train_samples"] < 1 or
+          not isinstance(payload.get("matched_synthetic_samples"), int) or
+          payload["matched_synthetic_samples"] < 1 or
+          not isinstance(payload.get("reference_pilot_report_sha256"), str) or
+          len(payload["reference_pilot_report_sha256"]) != 64 or
+          any(c not in "0123456789abcdef" for c in payload["reference_pilot_report_sha256"])):
+        raise ValueError(f"incompatible real-train pilot pretraining checkpoint: {path}")
+    if _file_sha256(path) != checkpoint_sha256:
+        raise ValueError("pilot pretraining checkpoint changed while loading")
+    model.load_state_dict(payload["state_dict"], strict=True)
+    info = {
+        "checkpoint_path": str(path), "checkpoint_sha256": checkpoint_sha256,
+        "checkpoint_kind": kind, "pretraining_source": source,
+        "epochs": int(payload["epochs"]), "steps": int(payload["steps"]),
+        "seed": int(payload["seed"]),
+        "pretraining_image_size": [image_width, image_height],
+    }
+    if source == "open_skate_synthetic":
+        info.update(synthetic_manifest_sha256=payload["synthetic_manifest_sha256"],
+                    synthetic_arm=payload["synthetic_arm"],
+                    open_skate_sha=payload["open_skate_sha"],
+                    synthetic_samples=int(payload["synthetic_samples"]),
+                    synthetic_image_size=[image_width, image_height])
+    else:
+        info.update(experiment_manifest_fingerprint=payload["experiment_manifest_fingerprint"],
+                    pretraining_partition="train",
+                    real_train_samples=int(payload["real_train_samples"]),
+                    matched_synthetic_samples=int(payload["matched_synthetic_samples"]),
+                    reference_pilot_report_sha256=payload["reference_pilot_report_sha256"],
+                    sampling=payload["sampling"])
+    return info
+
+
 _RESUME_CHECKPOINT_VERSION = 1
 
 
@@ -354,7 +429,8 @@ def train(*, data: Path, out: Path, epochs: int, batch_size: int, lr: float,
           checkpoint_callback: Callable[[], None] | None = None,
           decode_mode: str = "seek",
           max_hours: float | None = None,
-          lr_schedule: str = "constant") -> dict:
+          lr_schedule: str = "constant",
+          pilot_pretraining_checkpoint: Path | None = None) -> dict:
     """Train one model. ``max_hours`` (opt-in) is a spend guard: after each
     committed epoch, stop if cumulative epoch time, or cumulative time plus the
     median committed epoch time for every remaining epoch, exceeds it. The resume
@@ -435,6 +511,11 @@ def train(*, data: Path, out: Path, epochs: int, batch_size: int, lr: float,
         record_train_metrics=record_train_metrics, decode_mode=decode_mode,
         lr_schedule=lr_schedule,
     )
+    pilot_sha = None
+    if pilot_pretraining_checkpoint is not None:
+        pilot_pretraining_checkpoint = Path(pilot_pretraining_checkpoint).resolve(strict=True)
+        pilot_sha = _file_sha256(pilot_pretraining_checkpoint)
+        resume_config["pilot_pretraining_checkpoint_sha256"] = pilot_sha
     # Explicit generator: with the default, shuffle order is drawn from the GLOBAL
     # RNG, whose position depends on how much randomness model construction happened
     # to consume.  Two arms at the same `--seed` therefore saw different minibatch
@@ -452,6 +533,21 @@ def train(*, data: Path, out: Path, epochs: int, batch_size: int, lr: float,
                                  trajectory_track=trajectory_track, line_fit=line_fit,
                                  irls_iterations=irls_iterations, huber_delta=huber_delta,
                                  knots=knots).to(device)
+    pilot_pretraining = None
+    if pilot_pretraining_checkpoint is not None:
+        pilot_pretraining = _load_pilot_pretraining(
+            model, pilot_pretraining_checkpoint, checkpoint_sha256=pilot_sha,
+            image_width=image_width, image_height=image_height,
+            experiment_manifest_fingerprint=experiment_fingerprint,
+            model_config={
+                "base_channels": base_channels, "start_onset": start_onset,
+                "start_sigma": start_sigma, "end_onset": end_onset,
+                "temporal_mixer": temporal_mixer,
+                "trajectory_track": trajectory_track, "line_fit": line_fit,
+                "irls_iterations": irls_iterations, "huber_delta": huber_delta,
+                "knots": knots,
+            },
+        )
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
     best: dict | None = None
     # Whole-curve record.  The reported figure is the ARGMAX of a statistic whose
@@ -666,6 +762,17 @@ def train(*, data: Path, out: Path, epochs: int, batch_size: int, lr: float,
         "passes_acceptance": passes_basic_linear_acceptance(test) if test is not None else None,
         "state_dict": best["state_dict"],
     }
+    if pilot_pretraining is not None:
+        payload["pilot_pretraining"] = {
+            **pilot_pretraining,
+            "real_training_samples": len(train_indices),
+            "real_validation_samples": len(val_indices),
+            "real_test_samples": len(test_indices),
+            "real_dataset_fingerprint": dataset_fingerprint,
+            "real_experiment_manifest_fingerprint": experiment_fingerprint,
+            "real_finetune_seed": seed,
+            "real_finetune_epochs": epochs,
+        }
     _atomic_torch_save(payload, out)
     if resume_path is not None and resume_path.exists():
         resume_path.unlink()
