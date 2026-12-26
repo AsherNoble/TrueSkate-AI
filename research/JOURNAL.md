@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-26 — V3 replay pool rebuilt with the corrected smoothing (IDM-REPLAY-MOVING-20261226)
+
+- **Ran** offline: rebuilt the 25 December pool from `main` with the same seeds, re-verified every plan, then simulated labelling on every plan of both pools.
+- **Result** 128 training and 32 validation plans. The labeller would refuse 21% of moving training replays (51% before) and 13% of validation ones (48% before). 61% of training touches move, as before. The cost is a looser fit: the line leaves V3's path by 0.5% of the screen (median) and 4.5% at worst, against 0.2% and 3.6%. No repeated excerpt, split leak or excluded footage.
+- **Decision** use this pool in place of the 25 December one. It is not wired into the collector and has not been played on the phone; V4 collection stays off.
+
 ## 2026-12-26 — Leftover branches folded into main or archived
 
 - **Ran** compared every local and remote branch with `main` and the archive tags.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Closed pilot 3 (run db96b386), which stopped selecting Paris because the media offload had deleted two reference screenshots. A new `setup-stopped` closure verified that no recorder had started, retired IDs 100249, 100253 and 100258 and closed its alert. Launched run 759e691c on commit 5a92c2c1 with the overlay reset and tolerant display timing log reader.
 - **Result** Both cycles released: Paris 100266 and Newark 100278 each passed first time, 146 clips in 81 minutes, 0 of 19,379 game frames in three-buffer state, 10 of 10 overlay resets. The first app swap lost its Wi-Fi tunnel and was given back unchanged; a fresh stage worked. Original app restored.
 - **Decision** Keep the reset. Next, a longer approved run with larger cycles to measure the steady rate.
-
-## 2026-12-15 — Source of late frames on XR2 (V4-147-20261214)
-
-- **Ran** Isolated XR2 trials with the game idle: display timing logs, all-process scheduling logs, phone system logs, recordings of 55 s or less, WDA start/stop cycles and resets of iOS's automation overlay.
-- **Result** Each WDA launch leaves the overlay a stuck input connection that the phone's input and display process keeps servicing. Late frames rose with the count, from 0 a minute at one to 17–19 at 23–27, and recorder three-buffer share from 0 to 0.87. Ending the overlay cleared both. V4 launches WDA 3–4 times per recording. [Evidence](experiments/V4-147-20261214.md#source-of-the-late-frames)
-- **Decision** Propose ending the overlay before each fresh WDA launch and shipping the tolerant display-timing-log reader with it. Cutting three-buffer stretches is the fallback.
