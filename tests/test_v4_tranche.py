@@ -386,3 +386,28 @@ def test_recipe_stock_before_three_quota_threshold(tmp_path, monkeypatch):
     history["reserved_ids"] = ["v2-0","v2-1"]
     assert len(run(146)[1]) == 1
     assert list(run(146, ensure_mix=True)[1]) == ["v3-0","v3-1","v3-2"]
+
+
+@pytest.mark.parametrize("length,ok", [(.001, False), (.1, True)])
+def test_allocation_refuses_replays_that_barely_move(tmp_path, monkeypatch, length, ok):
+    monkeypatch.setattr(b, "verify_plan", lambda p: None)
+    rows = []
+    for n in range(3):
+        plan = dict(seed=n, split="train",
+                    sequences=[dict(sequence_id="s", origin="human-derived", label_origin="model1-prediction",
+                                    teacher=dict(checkpoint="sha"))],
+                    gestures=[dict(sequence_id="s", finger=1, xs=[.5, .5+length], ys=[.5, .5])]*10)
+        path = tmp_path/f"r{n}.json"
+        path.write_text(json.dumps(plan))
+        rows.append(dict(id=f"r{n}", seed=n, split="train", plan=path.name,
+                         sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+    index = tmp_path/"index.json"
+    index.write_text(json.dumps(dict(bulk=dict(train=rows, validation=[], test=[]))))
+    def allocate():
+        return b.allocation([], {"v3": index}, {b.PARKS[0]: dict(park_reference="r", display_cadence_qualification="d")},
+                            {"sha": "v3"}, 73, tmp_path)
+    if ok:
+        assert len(allocate()[1]) == 3
+    else:
+        with pytest.raises(ValueError, match="v3 pool is not fit to collect: only 0 of 30"):
+            allocate()

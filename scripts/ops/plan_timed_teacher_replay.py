@@ -13,10 +13,22 @@ from trueskate_ai.collection import pico_training_schedule as sched
 from trueskate_ai.control import pico_timed_path as timed
 from trueskate_ai.control.live_touch import SPIN_POINT
 from trueskate_ai.data.control_hitboxes import spin_tap_point
+from trueskate_ai.excluded_footage import why_excluded
 from trueskate_ai.idm.timed_contacts import validate_labels
 
 
 MAX_XY_ERROR = .002  # Euclidean distance in normalized screen coordinates.
+# V3 paths are decoded as a staircase of small holds. Copying it needs more vertices
+# than the 5 ms report grid holds, so smooth replays follow it with a few lines.
+SMOOTH_XY = .01  # add a vertex where a line strays further than this
+# 2 ms reports between vertices: two video frames. V3 moves once per frame, so a
+# shorter gap copies its stops and jumps, and the labeller refuses the jumps as too fast.
+SMOOTH_GAP = 17
+SMOOTH_MAX_ERROR = .05  # refuse lines that leave the source path by more than this
+# V3 moves once per video frame, so a fast gesture is a series of jumps, and a line
+# differs from them at any one instant. Bounding that tightly rejected 56% of the
+# longest gestures. This only refuses a leap no finger makes.
+SMOOTH_MAX_LEAP = .15
 ORIGIN_US = 1_000_000 + sched.BOARD_PHASE_US
 
 
@@ -30,7 +42,10 @@ def load_sources(recordings, export, source_ids=None):
     excluded = {item['id'] for item in manifest.get('excluded', [])}
     if raw.get('schema') != 'pico-timed-expert-export-v1' or not re.fullmatch('[0-9a-f]{64}', raw['checkpoint']):
         raise ValueError('expected a timed teacher export with a checkpoint digest')
-    selected = list(raw['gesture_files'] if source_ids is None else source_ids)
+    ruled_out = {row['id'] for row in rows
+                 if row.get('origin') == 'human' and why_excluded((recordings.parent / row['video']).resolve())}
+    excluded |= ruled_out
+    selected = [s for s in raw['gesture_files'] if s not in ruled_out] if source_ids is None else list(source_ids)
     if len(set(selected)) != len(selected):
         raise ValueError('duplicate requested source')
     for source_id in selected:
@@ -153,8 +168,38 @@ def board_fingers(selected, roles):
     return fingers
 
 
-def compact_contact(raw, board_times, max_error):
-    """Fit the board interpolation to held source positions at every active report."""
+def path_error(points, vertices):
+    """Furthest any source point lies from the line through the vertices, ignoring time."""
+    def distance(p, a, b):
+        dx, dy = b[0]-a[0], b[1]-a[1]
+        f = max(0, min(1, ((p[0]-a[0])*dx+(p[1]-a[1])*dy)/((dx*dx+dy*dy) or 1)))
+        return math.hypot(a[0]+f*dx-p[0], a[1]+f*dy-p[1])
+    return max(min(distance(p, a, b) for a, b in zip(vertices, vertices[1:])) for p in points)
+
+
+def smooth_pins(points_at, slots, first, last, start, end):
+    """Vertices of the fewest-split line fit to the held path, at least SMOOTH_GAP apart."""
+    pins = {0: (first, start), len(slots)-1: (last, end)}
+    pending = [(0, len(slots)-1)]
+    while pending:
+        a, b = pending.pop()
+        (t0, xy0), (t1, xy1) = pins[a], pins[b]
+        def stray(j):
+            f = (slots[j]+timed.STEP_US//2-t0)/(t1-t0)
+            return math.hypot(*(p+f*(q-p)-r for p, q, r in zip(xy0, xy1, points_at[j])))
+        distance, i = max(((stray(j), j) for j in range(a+SMOOTH_GAP, b-SMOOTH_GAP+1)), default=(0, None))
+        if distance > SMOOTH_XY:
+            pins[i] = (slots[i]+timed.STEP_US//2, points_at[i])
+            pending.extend(((a, i), (i, b)))
+    return pins
+
+
+def compact_contact(raw, board_times, max_error, *, smooth=False):
+    """Fit the board interpolation to held source positions at every active report.
+
+    ``smooth`` fits lines to a board contact of 10 ms or more and records the error;
+    endpoints and times stay exact. Shorter contacts keep the exact copy.
+    """
     first, last = board_times[0], board_times[-1]
     down, lift = timed._nearest_slot(first), timed._nearest_slot(last)
     slots = list(range(down, lift, timed.STEP_US))
@@ -167,12 +212,18 @@ def compact_contact(raw, board_times, max_error):
     target = [points[max(0,bisect_right(sample_times,s)-1)] for s in slots]
     def error(hid, xy):
         return math.hypot(hid[0]/10000-xy[0], hid[1]/10000-xy[1])
-    if (error(quantized[0],target[0]) > max_error or error(quantized[-1],target[-1]) > max_error
+    smooth = smooth and raw['finger'] < 2 and last-first >= 10_000
+    if smooth:
+        max_error = SMOOTH_MAX_LEAP
+        target[-1] = points[-1]
+    elif (error(quantized[0],target[0]) > max_error or error(quantized[-1],target[-1]) > max_error
             or (len(slots)==1 and quantized[0] != quantized[-1])):
         raise ValueError('board-pinned down/lift differs from held source beyond the replay bound')
     # An interior vertex at the report midpoint pins that slot in the firmware model.
     pins = {0: (first, points[0]), len(slots)-1: (last, points[-1])}
-    pending = [(0,len(slots)-1)]
+    if smooth:
+        pins = smooth_pins(target, slots, first, last, points[0], points[-1])
+    pending = [] if smooth else [(0,len(slots)-1)]
     while pending:
         a,b = pending.pop()
         if b <= a+1:
@@ -201,10 +252,16 @@ def compact_contact(raw, board_times, max_error):
     result['replay_fidelity'] = dict(source_samples=len(points)-1, vertices=len(vertices),
         reports=len(slots), max_xy_error=max(measured), xy_error_bound=max_error,
         down_rounding_us=down-first, lift_rounding_us=lift-last)
+    if smooth:
+        strayed = path_error(points, [xy for _,xy in vertices])
+        if strayed > SMOOTH_MAX_ERROR:
+            raise ValueError('smoothed replay leaves the source path')
+        result['replay_fidelity'].update(method='smoothed', max_path_error=strayed)
     return result
 
 
-def replace_sequence(plan, sequence_id, labels, source, lo, hi, variation, review=None, max_error=MAX_XY_ERROR):
+def replace_sequence(plan, sequence_id, labels, source, lo, hi, variation, review=None, max_error=MAX_XY_ERROR,
+                     smooth=False):
     verify_plan(plan)
     if source['split'] != plan['split']:
         raise ValueError('human-video replay and template split differ')
@@ -250,7 +307,7 @@ def replace_sequence(plan, sequence_id, labels, source, lo, hi, variation, revie
             gesture_id=f'{sequence_id}-{len(gestures):02d}', purpose='training',
             onset_ms=(times[0]-ORIGIN_US)/1000, times_ms=[(t-times[0])/1000 for t in times],xs=xs,ys=ys)
         sched.check_geometry([raw])
-        gestures.append(compact_contact(raw,times,max_error))
+        gestures.append(compact_contact(raw,times,max_error,smooth=smooth))
     seqs[seqs.index(seq)] = dict(source, origin='human-derived', source_class='varied_play',
         source_outcome='unrated', source_episode_id=f"{source['source_id']}@{lo}-{hi}us",
         source_gesture_indices=[i for i,_ in selected], source_interval_us=[lo,hi],

@@ -5,6 +5,18 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-26 — V4 collection code reviewed and merged; not ready to restart ([V4-REVIEW-20261226](experiments/V4-REVIEW-20261226.md))
+
+- **Ran** eight reviewers over the whole stack before merging, then compared both timing methods on 429 accepted recordings on the rig.
+- **Result** No route loses a recording or trains on a refused one. Ordinary stops too often strand a run. The timing methods agree within 1.0 ms. The 25 December smoothing kept V3's stops and jumps, so the labeller would refuse 51% of moving replays; a 34 ms vertex gap cuts that to 19%. Across all 429 recordings, 62% of moving board gestures (11,860 of 19,022) have no label because they are too fast; still ones, 6%.
+- **Decision** Seven defects fixed in the merge; the rest are listed in the record and must be fixed before collection restarts. Rebuild the V3 replay pool. Settle fast-gesture labels before V4 training. Merge the finger-label line before training or labelling.
+
+## 2026-12-25 — V3 replays now keep the operator's movement (IDM-REPLAY-MOVING-20261225)
+
+- **Ran** offline: smoothed V3's decoded paths before planning, rebuilt the V3 pool, and re-verified every plan. No phone run yet.
+- **Result** 1,971 of 3,119 replayed touches move (63%, as in V3's labels), against 453 of 2,010 before, and their lengths match the labels' spread. 128 training and 32 validation plans, no repeated excerpt or split leak. The line leaves V3's path by 0.2% of the screen (median), 3.6% at worst. A first version bounded same-instant error at 5% and rejected 56% of the longest gestures, because V3 moves in per-frame jumps.
+- **Decision** Retire the V2 and old V3 pools; the planner and tranche builder now refuse them. Next, with approval: one recording on the phone, then point the collector at the new pool and settle the mix without V2.
+
 ## 2026-12-19 — A park stop sat 7 hours behind a sleeping laptop (V4-147-20261214, run 2a1eca56)
 
 - **Ran** Run 2a1eca56's cycle AM kept two takes and one awaiting admission, then the fourth failed its park check after one detour (00:02 AEDT). Closed as preflight-stopped with the existing route; relaunched at 17:56 as run 1590a709 (3 h, to the end of rig time).
@@ -172,15 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Compared a shorter app check with the usual one on XR2. The robot and recorder stayed off. Restored the original signed runner and checked its live version.
 - **Result** All 215 idle replies named the game. Median time fell from 230 to 129 ms. Both methods stayed within two seconds. Including the earlier Paris stop gives 80.42 verified clips per service hour. [Evidence](experiments/V4-147-20261214.md)
 - **Decision** Keep collection off and the original runner installed. Test the shorter check under recording load only with separate approval. Keep the 5 ms and two-second limits.
-
-## 2026-12-14 — Paris connection failures (V4-147-20261214)
-
-- **Ran** Retried the empty scene setup via Inbound and ran three fresh Paris schedules. Replayed historical costs at two simultaneous Drive uploads.
-- **Result** Two foreground checks timed out during play and the last screenshot timed out before play. The controller released the rig with zero clips. The estimated clean rate rises from 106 to 160 per hour when two recordings share an archive. [Pilot and assumptions](experiments/V4-147-20261214.md)
-- **Decision** Leave the stopped packet closed to dispatch. Measure connection delays without recording. Keep the original timing and safety limits.
-
-## 2026-12-14 — V4 service clock (V4-147-20261214)
-
-- **Ran** Replayed the eight releases and three zero-yield attempts, excluding only the 69,934.609908 seconds between H02 release and H03 start.
-- **Result** The 2,705 archived clips took 32.806 service hours at 82.45 per hour. Resampling the eleven attempts puts the middle 80% at 149–226 hours for the remaining 14,656 clips.
-- **Decision** Keep 147 verified clips per hour fixed. Count failures and recovery. Preserve original calendar clocks and prior launch scores.
