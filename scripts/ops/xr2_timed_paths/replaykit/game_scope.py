@@ -230,6 +230,11 @@ def game_frame_bounds(folder, run, uid, pts, grids, native_model, *, coast_ancho
         if anchor_profile=='single-hold-bookends':
             if stock_anchors is None or len(anchors)!=1:
                 raise ValueError('single held swap with independent bookends requires stock scope')
+        elif anchor_profile=='marker-confirmed':
+            # Helper marker bookends chose the phase; two separate holds confirm it.
+            if (stock_anchors is None or len(anchors)<2 or len({a['game_index'] for a in anchors})!=len(anchors)
+                    or len({a['native_frame'] for a in anchors})!=len(anchors)):
+                raise ValueError('marker-confirmed phase requires two distinct stock hold anchors')
         elif anchor_profile=='equal-elapsed-pair':
             if (len(anchors)!=2 or len({a['refreshes'] for a in anchors})!=1
                     or len({a['game_index'] for a in anchors})!=2

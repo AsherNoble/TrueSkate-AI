@@ -325,13 +325,13 @@ def test_bt709_stock_requires_its_own_park_qualification_and_full_scope(tmp_path
     manifest=cadence.load(tmp_path/cadence.MANIFEST)
     uid=manifest['recording_uuid']
     prior=manifest['moving_diagnostic']
-    assert cadence.stock_profile(prior)==cadence.ABSOLUTE_BOOKENDS_PROFILE
+    assert cadence.stock_profile(prior)==cadence.MARKER_PROFILE
     qualified=dict(prior,alignment_profile=cadence.DIAGNOSTIC_BT709_PROFILE)
     with pytest.raises(ValueError,match='park-specific reference'):
         cadence.stock_profile(qualified)
     qualified.update(park='Workshop',reference_sha256='b'*64)
     profile=cadence.stock_profile(qualified)
-    assert profile==cadence.STOCK_BT709_BOOKENDS_PROFILE
+    assert profile==cadence.MARKER_BT709_PROFILE
     with pytest.raises(ValueError,match='unsupported stock'):
         cadence.measure(tmp_path,stock=False,alignment_profile=profile)
     save(tmp_path/cadence.MANIFEST,dict(manifest,alignment_profile=profile))
@@ -351,6 +351,12 @@ def test_bt709_stock_requires_its_own_park_qualification_and_full_scope(tmp_path
     assert [a['refreshes'] for a in witness['match']['anchors']]==[3,5]
     monkeypatch.setenv('TRUESKATE_LAZY_SCOPE_GRIDS','1')
     assert cadence.verify_stock(tmp_path,5000)==witness
+    # Recordings saved under the v3 BT.709 profile still verify the same way.
+    save(tmp_path/cadence.MANIFEST,dict(manifest,moving_diagnostic=qualified,
+                                       alignment_profile=cadence.STOCK_BT709_BOOKENDS_PROFILE))
+    old=cadence.verify_stock(tmp_path,5000)
+    assert old['game_frames']==witness['game_frames'] and old['match']['anchors']==witness['match']['anchors']
+    save(tmp_path/cadence.MANIFEST,dict(manifest,moving_diagnostic=qualified,alignment_profile=profile))
     # Give the wrong picture a consistent digest. The fixed request window must reject it.
     from PIL import Image, PngImagePlugin
     info=PngImagePlugin.PngInfo()
@@ -360,7 +366,7 @@ def test_bt709_stock_requires_its_own_park_qualification_and_full_scope(tmp_path
     scene=cadence.load(tmp_path/'scene.json')
     scene['before_dispatch']['park']['screenshot_sha256']=cadence.digest(shot)
     save(tmp_path/'scene.json',scene)
-    with pytest.raises(ValueError,match='display phase|not seen'):
+    with pytest.raises(ValueError,match='display phase|not seen|screenshot scope'):
         cadence.verify_stock(tmp_path,5000)
 
 

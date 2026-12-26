@@ -57,11 +57,30 @@ def rolling_stop(row):
     index = row.get("rolling_cycle")
     previous = row.get("previous_verified")
     guards = row.get("failure_proofs")
+    ids = row["reserved_ids"]
+    unrecorded = row.get("unrecorded_ids")
     return (
         row["schema"] == "v4-rolling-failed-1"
+        and len(ids) == 3
         and (
-            (row["reason"] == "timing-withheld" and row["gameplay"] == 3
-             and "failure_proofs" not in row)
+            (row["reason"] == "timing-withheld" and row["gameplay"] == row["recorders"] == 3
+             and "failure_proofs" not in row and unrecorded is None)
+            # The collector's disk guard closed the block after its first
+            # recording(s); every plan, recorded or not, is still spent.
+            or (
+                row["reason"] == "disk-closed"
+                and "failure_proofs" not in row
+                and isinstance(unrecorded, list) and 1 <= len(unrecorded) <= 2
+                and unrecorded == ids[len(ids) - len(unrecorded) :]
+                and row["gameplay"] == row["recorders"] == len(ids) - len(unrecorded)
+            )
+            # The first arm stopped while selecting its park: no recorder
+            # started, but its three plans stay spent like any other stop.
+            or (
+                row["reason"] == "setup-stopped"
+                and "failure_proofs" not in row and index == 0
+                and unrecorded == ids and row["gameplay"] == row["recorders"] == 0
+            )
             or (
                 row["reason"] == "predispatch-timeout-cap" and row["gameplay"] == 2
                 and index == 0
@@ -69,10 +88,10 @@ def rolling_stop(row):
                 and all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)
                         for v in guards.values())
                 and len(set(guards.values())) == 3
+                and row["recorders"] == 3 and unrecorded is None
             )
         )
         and row["clips"] == 0
-        and row["recorders"] == len(row["reserved_ids"]) == 3
         and PROVENANCE.intersection(row) == {"mode", "spent_plans"}
         and row["mode"] == "reclaim"
         and type(index) is int
@@ -111,14 +130,128 @@ def valid_stop(item):
                 item["reason"] == "deck-rejected"
                 and item["gameplay"] == 0
                 and item["recorders"] == 1
-                and (opening(item) or closed_rejection(item))
+                and (opening(item) or closed_rejection(item) or first_deck(item))
             )
+            or partial_deck(item)
             or (
                 item["reason"] == "timing-withheld"
                 and item["gameplay"] == item["recorders"] == 3
                 and item.get("mode") in ("retain", "reclaim")
             )
+            or setup_stop(item)
+            or monitor_stop(item)
+            or link_stop(item)
         )
+    )
+
+
+def first_deck(item):
+    """A first cycle whose first take was refused for its deck before motion."""
+    ids = item["reserved_ids"]
+    return (
+        item["reason"] == "deck-rejected"
+        and item["gameplay"] == 0
+        and item["recorders"] == 1
+        and item.get("unrecorded_ids") == ids[1:]
+        and spent_block(item)
+    )
+
+
+def partial_deck(item):
+    """A cycle with earlier takes (admitted, awaiting admission or timing-withheld) that then
+    refused one for its deck, stopped one selecting its park, or timed one out. Every plan stays spent."""
+    ids = item["reserved_ids"]
+    kept = item.get("kept")
+    pending = item.get("pending_ids")
+    stopped = item["reason"] == "preflight-stopped"
+    # A foreground timeout recorded gameplay; its movie is withheld, never admitted.
+    guard = item["reason"] == "guard-timeout"
+    # A take that played and exported its movie, then stopped before admission,
+    # may be a cycle's first: it needs no earlier take.
+    export = item["reason"] == "export-stopped"
+    rid = item.get("stopped_id" if stopped else "guard_id" if guard
+                   else "export_id" if export else "rejected_id")
+    unrecorded = item.get("unrecorded_ids")
+    timed = item.get("timing_withheld_ids", [])
+    if not (isinstance(kept, dict) and isinstance(pending, list) and isinstance(timed, list)
+            and (kept or pending or timed or export) and isinstance(unrecorded, list) and rid in ids):
+        return False
+    parts = [*kept, *pending, *timed, rid, *unrecorded]
+    return (
+        item["reason"] in ("deck-rejected", "preflight-stopped", "guard-timeout", "export-stopped")
+        and sum(k in item for k in ("rejected_id", "stopped_id", "guard_id", "export_id")) == 1
+        and len(parts) == len(set(parts)) and set(parts) == set(ids)
+        and unrecorded == [x for x in ids if x in unrecorded]
+        and all(
+            type(v.get("clips")) is int and v["clips"] > 0
+            and re.fullmatch("[0-9a-f]{64}", str(v.get("admission_sha256")))
+            for v in kept.values()
+        )
+        and item["recorders"] == len(kept) + len(pending) + len(timed) + (not stopped)
+        and item["gameplay"] == len(kept) + len(pending) + len(timed) + (guard or export)
+        and spent_block(item)
+    )
+
+
+def monitor_stop(item):
+    """A cycle stopped on a heartbeat fault between finished takes. Every plan stays spent."""
+    return item["reason"] == "monitor-stopped" and between_takes(item)
+
+
+def link_stop(item):
+    """A cycle whose next link check gave up between finished takes. Every plan stays spent."""
+    return item["reason"] == "link-stopped" and between_takes(item)
+
+
+def between_takes(item):
+    """Every recorded take finished; the rest of the block was never recorded."""
+    ids = item["reserved_ids"]
+    kept = item.get("kept")
+    pending = item.get("pending_ids")
+    timed = item.get("timing_withheld_ids", [])
+    unrecorded = item.get("unrecorded_ids")
+    if not (isinstance(kept, dict) and isinstance(pending, list)
+            and isinstance(timed, list) and isinstance(unrecorded, list)):
+        return False
+    parts = [*kept, *pending, *timed, *unrecorded]
+    recorded = len(ids) - len(unrecorded)
+    return (
+        item["reason"] in ("monitor-stopped", "link-stopped")
+        and not {"rejected_id", "stopped_id", "guard_id", "export_id"}.intersection(item)
+        and len(parts) == len(set(parts)) and set(parts) == set(ids)
+        and unrecorded == [x for x in ids if x in unrecorded]
+        and all(
+            type(v.get("clips")) is int and v["clips"] > 0
+            and re.fullmatch("[0-9a-f]{64}", str(v.get("admission_sha256")))
+            for v in kept.values()
+        )
+        and item["recorders"] == item["gameplay"] == recorded
+        and spent_block(item)
+    )
+
+
+def setup_stop(item):
+    """A cycle that stopped selecting its park, before any recorder. Every booked plan stays spent."""
+    ids = item["reserved_ids"]
+    return (
+        item["reason"] == "setup-stopped"
+        and item["gameplay"] == item["recorders"] == 0
+        and item.get("unrecorded_ids") == ids
+        and spent_block(item)
+    )
+
+
+def spent_block(item):
+    """Every booked plan of an ordinary first cycle stays spent."""
+    ids = item["reserved_ids"]
+    plans = item.get("spent_plans")
+    return (
+        item["schema"] == "v4-failed-1"
+        and 3 <= len(ids) <= 15
+        and "validation_after" not in item
+        and item.get("mode") in ("retain", "reclaim")
+        and isinstance(plans, dict) and set(plans) == set(ids)
+        and all(isinstance(pin, str) and re.fullmatch("[0-9a-f]{64}", pin) for pin in plans.values())
     )
 
 
@@ -133,12 +266,14 @@ def exclusions(failures, reserved):
             and run not in seen
             and valid_stop(item)
             and item["delivered"] >= 1
-            and len(ids) == len(set(ids)) == 3
+            and len(ids) == len(set(ids))
+            and (len(ids) == 3 or setup_stop(item) or first_deck(item) or partial_deck(item)
+                 or monitor_stop(item) or link_stop(item))
             and all(RID.fullmatch(rid) for rid in ids)
             and not (lost | reserved).intersection(ids)
-            and when(item["started"])
-            < when(item["released_at"])
-            <= when(item["blocked"])
+            and when(item["started"]) < when(item["released_at"])
+            # A monitor stop blocks first; its lease is released afterwards.
+            and (when(item["released_at"]) <= when(item["blocked"])) != monitor_stop(item)
             and all(
                 re.fullmatch("[0-9a-f]{64}", item[k])
                 for k in ("intent", "key", "manifest_sha256")
@@ -150,7 +285,8 @@ def exclusions(failures, reserved):
         seen.add(run)
     by_run = {row["run"]: row for row in failures}
     for row in failures:
-        if opening(row) or row["schema"] == "v4-rolling-failed-1":
+        if (opening(row) or row["schema"] == "v4-rolling-failed-1" or setup_stop(row)
+                or first_deck(row) or partial_deck(row) or monitor_stop(row) or link_stop(row)):
             continue
         parent = by_run.get(row.get("validation_after"))
         require(

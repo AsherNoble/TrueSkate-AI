@@ -702,3 +702,118 @@ def test_single_hold_final_stock_scope_requires_proven_endpoints(tmp_path,authen
     with pytest.raises(ValueError,match='anchor endpoints exceed'):
         module.game_frame_bounds(tmp_path,*args,stock_anchors=[dict(anchor,native_frame=0)],
                                 anchor_profile='single-hold-bookends')
+
+
+def _marker_case(extra_inside_hold=True):
+    # Holds 17 (2 refreshes) and 41 (3) match the movie; in hold 78 the recorder
+    # kept a frame the panel skipped, which the v3 rule reads as a contradiction.
+    period=1/60
+    steps=np.ones(160,dtype=int)
+    holds=(17,41,78)
+    steps[list(holds)]=[2,3,2]
+    physical=1000+np.r_[0,np.cumsum(steps)]*period
+    bounds={j:(physical[j]-period,physical[j+1]) for j in holds}
+    pts=physical-999
+    if extra_inside_hold:
+        pts=np.sort(np.r_[pts,physical[78]+period-999])
+    delta=np.ones((len(pts)-1,4))
+    return period,physical,bounds,pts,delta
+
+
+def test_marker_phase_accepts_when_moving_video_contradicts_a_held_panel():
+    from xr2_timed_paths.frame_witness.cadence_pixels import absolute_phase_match
+    period,physical,bounds,pts,delta=_marker_case()
+    scope=lambda lo,hi:(0,len(pts)-1)
+    with pytest.raises(ValueError,match='expected one independently supported'):
+        absolute_phase_match(pts,physical,bounds,delta,scope,.0049,.0001)
+    result=absolute_phase_match(pts,physical,bounds,delta,scope,.0049,.0001,marker_offset=999.0004)
+    assert result['offset_s']==pytest.approx(999)
+    assert result['marker_phase']['physical_holds']==[17,41]
+    assert result['marker_phase']['ordinary_survivors']==0
+    assert result['max_difference_ms']<.01
+
+
+@pytest.mark.parametrize('shift',[-2,-1,1,2])
+def test_marker_phase_refuses_markers_one_or_two_refreshes_off(shift):
+    from xr2_timed_paths.frame_witness.cadence_pixels import absolute_phase_match
+    period,physical,bounds,pts,delta=_marker_case()
+    with pytest.raises(ValueError):
+        absolute_phase_match(pts,physical,bounds,delta,lambda lo,hi:(0,len(pts)-1),.0049,.0001,
+                             marker_offset=999+shift*period)
+
+
+def test_marker_phase_refuses_random_marker_offsets():
+    from xr2_timed_paths.frame_witness.cadence_pixels import absolute_phase_match
+    period,physical,bounds,pts,delta=_marker_case()
+    rng=np.random.default_rng(7)
+    # Within ~7 ms the marker still names the true phase (the bookend check limits it).
+    for shift in rng.uniform(.01,.5,40)*rng.choice([-1,1],40):
+        with pytest.raises(ValueError):
+            absolute_phase_match(pts,physical,bounds,delta,lambda lo,hi:(0,len(pts)-1),.0049,.0001,
+                                 marker_offset=999+shift)
+
+
+def test_marker_phase_respects_screenshot_scope():
+    from xr2_timed_paths.frame_witness.cadence_pixels import absolute_phase_match
+    period,physical,bounds,pts,delta=_marker_case()
+    with pytest.raises(ValueError,match='screenshot scope'):
+        absolute_phase_match(pts,physical,bounds,delta,lambda lo,hi:None,.0049,.0001,marker_offset=999.)
+
+
+def test_marker_phase_never_changes_an_ordinary_v3_phase():
+    from xr2_timed_paths.frame_witness.cadence_pixels import absolute_phase_match
+    period=1/60
+    steps=np.ones(160,dtype=int)
+    holds=(17,41,78,123)
+    steps[list(holds)]=[2,3,2,4]
+    physical=1000+np.r_[0,np.cumsum(steps)]*period
+    bounds={j:(physical[j]-period,physical[j+1]) for j in holds}
+    pts=np.delete(physical,[30,60,96])-999
+    delta=np.ones((len(pts)-1,4))
+    scope=lambda lo,hi:(0,len(pts)-1) if lo<999.15 and hi>998.85 else None
+    plain=absolute_phase_match(pts,physical,bounds,delta,scope,.0049,.0001)
+    for offset in (999.,999+1/60,990.):
+        assert absolute_phase_match(pts,physical,bounds,delta,scope,.0049,.0001,marker_offset=offset)==plain
+
+
+def test_marker_phase_group_rules():
+    from xr2_timed_paths.frame_witness.cadence_pixels import marker_phase_group
+    p=1/60
+    def pair(j,k,offset):
+        return (offset-.004,offset+.004,k,j,offset,offset)
+    ok=[pair(1,10,5.),pair(2,40,5.001),pair(3,70,9.)]
+    lo,hi,group=marker_phase_group(ok,None,p,5.0005,{1,2,3})
+    assert [g[3] for g in group]==[1,2] and lo<=5.0005<=hi
+    with pytest.raises(ValueError,match='refreshes away'):
+        marker_phase_group(ok+[pair(3,71,5.+p)],None,p,5.,{1,2,3})
+    with pytest.raises(ValueError,match='ambiguous'):
+        marker_phase_group(ok+[pair(1,11,5.002)],None,p,5.,{1,2,3})
+    with pytest.raises(ValueError,match='two physical holds'):
+        marker_phase_group(ok[:1],None,p,5.,{1})
+    with pytest.raises(ValueError,match='share one offset'):
+        marker_phase_group([pair(1,10,5.),pair(2,40,5.010)],None,p,5.005,{1,2})
+    # A hold outside the eligible (foreground) set is ignored entirely.
+    assert len(marker_phase_group(ok+[pair(4,90,5.+p)],None,p,5.,{1,2,3})[2])==2
+
+
+def test_marker_offset_uses_first_sighting_of_each_code_in_both_bookends():
+    from xr2_timed_paths.frame_witness import cadence
+    def block(offset):
+        rows=[]
+        for code in range(16):
+            rows.append((code,code*.05,code,code*.05+offset,code*.05+offset+.016))
+            rows.append((code,code*.05+.016,code,code*.05+offset+.5,code*.05+offset+.6))  # later sighting ignored
+        return rows
+    assert cadence.marker_offset([block(10.),block(10.002)])==pytest.approx(10.001)
+    with pytest.raises(ValueError,match='twelve codes'):
+        cadence.marker_offset([block(10.)[:8],block(10.)])
+    assert cadence._marker_offset_or_none([block(10.)]) is None
+
+
+def test_new_recordings_use_marker_profiles_and_old_bt709_still_verifies():
+    from xr2_timed_paths.frame_witness import cadence
+    assert cadence.stock_profile({})==cadence.MARKER_PROFILE
+    bt709=dict(alignment_profile=cadence.DIAGNOSTIC_BT709_PROFILE,park='Paris',reference_sha256='a'*64)
+    assert cadence.stock_profile(bt709)==cadence.MARKER_BT709_PROFILE
+    assert cadence.STOCK_BT709_BOOKENDS_PROFILE in cadence.STOCK_BT709_PROFILES
+    assert set(cadence.MARKER_PROFILES)<=set(cadence.BOOKENDS_PROFILES)

@@ -14,7 +14,16 @@ from xr2_timed_paths.run_comparison import connection
 
 from v4_device.context import PILOT, QUAL, active_root
 from v4_device.context import guard as supervised
-from v4_device.navigation import confirm_park, require_tabs, reviewed_reset_exit
+from v4_device.navigation import (
+    confirm_park,
+    hidden_navigation_exit,
+    references,
+    require_tabs,
+    reviewed_park_list_exit,
+    reviewed_reset_exit,
+)
+
+UNREACHED = "fixed park route did not reach verified scenery"
 from v4_exclusions import PAIR, check_selection
 from v4_runtime import regular, require
 
@@ -113,6 +122,8 @@ def main():
 
                 inspect_idle(root, booking, out / shot["path"], endpoint, opt, s)
             shot = reviewed_reset_exit(s, root, out, record, shot)
+            shot = reviewed_park_list_exit(s, root, out, record, shot)
+            shot = hidden_navigation_exit(s, root, out, record, shot, references(SEL))
             require_tabs(s, SEL, out, record, shot)
             inputs = json.loads((root / "controller" / "park-inputs.json").read_text())
             if entry["park_reference"] != inputs[park]["park_reference"]:
@@ -124,9 +135,18 @@ def main():
             for destination in (via, park):
                 receipt = s.select_park(destination)
                 record["steps"].append(receipt)
-                confirm_park(
-                    s, out, receipt, Path(inputs[destination]["park_reference"])
-                )
+                try:
+                    confirm_park(
+                        s, out, receipt, Path(inputs[destination]["park_reference"])
+                    )
+                except ValueError as exc:
+                    # Selecting the park the phone is already in does not reload
+                    # it, so the intermediate park can fail its start view. The
+                    # phone is then outside the target, so the target selection
+                    # still reloads; its own scenery check stays mandatory.
+                    if destination != via or "scene_retry" in booking or str(exc) != UNREACHED:
+                        raise
+                    record["steps"].append({"via_unverified": via})
             cur = json.loads(state.read_text())
             save(state, dict(cur, ready=False))
             route = next(b for b in s.profile["skateboards"] if b["skateboard"] == slot)

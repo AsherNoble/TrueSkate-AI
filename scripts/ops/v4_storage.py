@@ -244,6 +244,43 @@ def serial_restore(work, store, scratch, plan, pins):
     }
 
 
+# rclone exits 1 before any transfer when it cannot reach Drive to open the
+# remote at all, as in the 2026-12-16 rig DNS outage.
+DIAL = (
+    r"dial tcp(?:: lookup \S+(?: on \S+)?: (?:no such host|i/o timeout)"
+    r"| \S+: connect: (?:network is unreachable|no route to host))"
+)
+DATE = r"\d{4}/\d\d/\d\d \d\d:\d\d:\d\d "
+STAMP = DATE + r"(?:NOTICE|ERROR|CRITICAL) ?: "
+OPEN_FAILED = r"CRITICAL: Failed to create file system for \"[^\"\n]*\": .*"
+# drive_archive keeps only the last 500 characters of rclone's stderr.
+STDERR_TAIL = 500
+
+
+def unreached(message):
+    """Every line rclone printed is a failure to dial Drive, ending in the fatal
+    CRITICAL line that it could not open the remote. Only the first line of a
+    tail cut at STDERR_TAIL characters may have lost its start."""
+    whole = re.fullmatch(r"rclone [a-z0-9-]+ failed \(exit 1\): (.*)", message, re.DOTALL)
+    if not whole:
+        return False
+    tail = whole.group(1)
+    lines = tail.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    if not lines or not all(line and re.search(DIAL + "$", line) for line in lines):
+        return False
+    cut = len(tail) >= STDERR_TAIL
+    complete = lines[1:] if cut else lines
+    if not all(re.fullmatch(STAMP + ".*", line) for line in complete):
+        return False
+    if complete:
+        return bool(re.fullmatch(DATE + OPEN_FAILED, complete[-1]))
+    # A single fatal line longer than the tail: what is left must still be it.
+    return bool(re.search(r"(?:Failed to create file system for \"[^\"\n]*\"|[^\"\n]*\")"
+                          r": couldn't find root directory ID: ", lines[0]))
+
+
 def transient_upload(message):
     # Only a positive transport failure merits automatic retry. Never retry a
     # failed identity, duplicate, space, permission, admission or receipt check.
@@ -253,6 +290,7 @@ def transient_upload(message):
             message,
             re.DOTALL,
         )
+        or unreached(message)
     )
 
 

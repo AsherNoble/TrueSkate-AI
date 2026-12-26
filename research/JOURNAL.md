@@ -5,6 +5,168 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-19 — A park stop sat 7 hours behind a sleeping laptop (V4-147-20261214, run 2a1eca56)
+
+- **Ran** Run 2a1eca56's cycle AM kept two takes and one awaiting admission, then the fourth failed its park check after one detour (00:02 AEDT). Closed as preflight-stopped with the existing route; relaunched at 17:56 as run 1590a709 (3 h, to the end of rig time).
+- **Result** The laptop was lid-closed on battery: it slept, the 2.1 GB backup copy broke at 42 MB, and watcher notices ran about an hour late. A rig-side tar and a resumed, SHA-checked copy worked once it was open on power. Full suite: 4342 passed; 3 load-sensitive failures pass alone.
+- **Decision** Unattended runs need the operator loop (closure, relaunch, watcher) off the laptop. Propose moving it to the rig.
+
+## 2026-12-18 — Cycle AM stopped after exporting its first take; new closure route (V4-147-20261214, run 8f194e51)
+
+- **Ran** Run 8f194e51 verified AL (365 clips, 214/h). AM's first take played and exported a verified movie (10,082 frames), then WDA answered HTTP 400 when the marker export returned True Skate to the front. Retry recovery refused: the helper was still in front. First such 400 in any round-4 log.
+- **Result** No route closed a later cycle without kept takes. Added `export-stopped` (5187c1fe): the exact movie exported, decoded and deleted from the phone, withheld, never admitted; all 9 plans spent. Applied; AL received.
+- **Decision** Relaunched from round4am as run 2a1eca56 (16 h, the ntfy budget). If the 400 recurs, read WDA's reply body before changing the activation.
+
+## 2026-12-18 — The iOS update prompt returned; automatic download switched off (V4-147-20261214, runs cc89d8f5, ddc25a95)
+
+- **Ran** Run cc89d8f5's heal found SpringBoard in front: "iOS 18.7.12 is ready to install". Dismissed with Later, then Remind Me Later. Run ddc25a95 verified AJ (365 clips, 234/h) and AK (73), then stopped at its time limit before AL booked anything.
+- **Result** Automatic install of iOS updates was already off; automatic download was on. Switched it off (operator OK), screenshots in `V4-OPERATOR-wifi-20261216/phone-settings/auto-updates/`. AL's unbooked folder moved into the run's `limit-close/` so round4al could be allocated again.
+- **Decision** Relaunched as run 8f194e51 (18 h, to the ntfy budget). The downloaded update may still prompt; dismiss it the same way.
+
+## 2026-12-18 — A Wi-Fi drop stopped cycle AJ after its opening calibration (V4-147-20261214, run 4b887fa1)
+
+- **Ran** Cycles AG, AH and AI verified 1,095 clips (1,092 trainable) at 216–242/h. Cycle AJ's first take selected its scene and calibrated, then the helper did not return to the foreground while pings to XR2 and the router were both dropping.
+- **Result** No recorder started, so no closure route matched. Added one (db0edf72) that reuses the reviewed withheld-calibration check; it passed on the real take. Closed as `setup-stopped`: 9 IDs retired, nothing recorded.
+- **Decision** Relaunched as run cc89d8f5 (3 h, to the end of the rig grant) from round4aj.
+
+## 2026-12-18 — A white banner wall tripped the Bolt-modal check in cycle AG (V4-147-20261214, run 11f29d66)
+
+- **Ran** Cycles AC–AF verified 1,460 clips at 205–238/h. Before cycle AG's fourth take, the board sat beside a white "True Skate" banner: 22.4% of the centre was near-white, over the Bolt-modal limit of 15% (a real modal is about 60%).
+- **Result** A false stop in normal gameplay. Closed as `preflight-stopped`: two takes kept (146 clips), one awaiting admission, 9 IDs retired.
+- **Decision** Detector unchanged pending operator OK. Relaunched as run 4b887fa1 (6 h, to the ntfy budget) from round4ag.
+
+## 2026-12-17 — The heal refused a Reset menu seen over another park (V4-147-20261214, run 4a078e37)
+
+- **Ran** Cycle AC's Wi-Fi stop left XR2 on the Reset menu. The next run's heal compared it with the reviewed screenshot and stopped within a minute: the option rows show the park through the panel.
+- **Result** Over 3,650 scene screenshots, 408 of 443 real Reset menus failed the raw match. Comparing only the options' light text passes all 443 (at most 0.384 mismatch) and refuses options moved by 6 px (at least 0.68). The close glyph and title still match exactly.
+- **Decision** Shipped (d6d5a1e4); the setup-stopped cycle retired 9 IDs. Run 11f29d66 healed the same screen live and is collecting from round4ac.
+
+## 2026-12-17 — A phone Wi-Fi drop stopped cycle AC before a take (V4-147-20261214, run 631adb7d)
+
+- **Ran** Cycles Y, Z, AA and AB verified 1,460 clips at 228–235/h. In cycle AC, after two finished takes, a WDA request timed out during the third take's scene selection, in the same second the rig's ping to XR2 went unanswered.
+- **Result** Closed as `preflight-stopped`: 9 IDs retired, one take kept (73 clips), one awaiting admission. Missed pings to XR2 fell from about 63/h before the phone settings change to about 31/h after, still in bursts; the router leg stays near 3/h.
+- **Decision** Relaunched as run 4a078e37 (13 h, to the ntfy budget) from round4ac. The phone's Wi-Fi leg remains the main stop cause.
+
+## 2026-12-17 — A wooden wall tripped the park-editor check in cycle Y (V4-147-20261214, run df06591c)
+
+- **Ran** Cycles V, W and X verified 1,095 clips at 197–220/h. In cycle Y, after one finished take, the next take's scene check reported "menu or editor visible" and the cycle stopped before any recorder.
+- **Result** False alarm: the screen was normal gameplay with the board facing an orange wooden wall in shadow. The editor detector found 9% red and 21% dark in its toolbar band (0% in the take before). Closed as `preflight-stopped`, which the laptop now accepts for a later cycle (e6891c8e): 9 IDs retired, the finished take kept awaiting admission.
+- **Decision** Relaunched as run 631adb7d (20 h, to the ntfy budget) from round4y. Tightening the detector needs real park-editor screenshots to test against, so it waits for operator review.
+
+## 2026-12-17 — Run d4115eeb reached its 7-hour limit mid-copy; cycle U finished by hand (V4-147-20261214)
+
+- **Ran** Six cycles, P to U (round4p–u), took 1,241 clips with no fault stop. Cycle U released 219 clips 3 min before the deadline, so the deadline arrived during its Drive copy. The copy finished cleanly; the frozen controller then refused verify.
+- **Result** After a full backup, a one-off script ran the run's own remaining steps with its frozen code: Drive verify and reclaim, then the completion receipt. All 1,241 clips were received into the plan pool. The monitor was closed with the closure tool's checks once the stop alert was confirmed delivered.
+- **Decision** From 2d85da6f a run's last cycle stops recording 45 min before the deadline, enough to pack, copy and verify (U needed 36 min). Relaunched as run df06591c (24 h, 12 cycles) from round4v, after turning off XR2's Bluetooth, AirDrop, Handoff, Ask to Join and Auto Join Hotspot.
+
+## 2026-12-16 — Cycle O counted; an XR2 link drop timed out cycle P's second take (V4-147-20261214, run c12b4927)
+
+- **Ran** Cycle O was received: 365/365 clips, 173.9/h including its 36-min Drive stop. In cycle P the XR2 tunnel and WDA connection dropped 78 s into take 100468, so a foreground read went unanswered and the collector could not export the stopped movie.
+- **Result** By hand: a fresh tunnel found exactly that one attachment. The movie was pulled (5,351 HEVC frames, decoded cleanly) and deleted by its UUID. Closed as a guard timeout with 9 IDs retired. Take 100463, which passed timing, keeps its verified movie.
+- **Decision** The closure accepts that operator export (1cabc5b5) and a partial cycle with no admitted take yet. The three XR2/rig network drops today are the main stop cause; a wired rig link would remove the rig's half of them.
+
+## 2026-12-16 — A DNS outage stopped cycle O's Drive copy; an operator rerun saved the cycle (V4-147-20261214, run c12b4927)
+
+- **Ran** Cycle O took 365 clips in 60 min, then at 18:03 UTC rclone failed with "lookup www.googleapis.com: no such host". Its alert failed for the same reason. DNS worked again by 18:36.
+- **Result** The strict classifier treated exit 1 as permanent. Rerunning the run's own released copy worker by hand verified all 5 recordings and a 189-clip sample. On resume the runner reused that receipt and went on to verify.
+- **Decision** From 87d4c289, rclone exit 1 is retried when rclone could not reach Drive at all (DNS lookup, unreachable network, no route). All other exit-1 failures still stop the run.
+
+## 2026-12-16 — A lost XR2 tunnel stopped cycle O after five kept takes (V4-147-20261214, run 4b4d6d20)
+
+- **Ran** Cycle O recorded six takes in 68 min, then the seventh batch's tunnel reported transport-lost. Ten link copies through it over 9.5 min found no route to host while XR2 answered ping, and the run stopped as "slow link".
+- **Result** Closed as the new `link-stopped`: 5 takes kept (365 clips, outside the run's count), 1 withheld by timing, 9 IDs retired. Two takes the stopped label worker had already admitted still read "waiting" in the ledger, which updates at the next batch.
+- **Decision** A failed link copy now opens a new tunnel, at most three per batch, inside the same 10-min budget. Relaunched as run c12b4927 (8 h, to the ntfy reset) from round4o.
+
+## 2026-12-16 — A board left mid-trick hid the park button (V4-147-20261214, run e024ec9b)
+
+- **Ran** Cycle N verified 365/365 clips in 93 min (234.8/h). Cycle O's heal then stopped before any take: cycle N's last take left the board balanced on its edge with its trick text showing, and the game kept the navigation bar hidden. Closed as `setup-stopped` (9 IDs retired); the setup closure now accepts a later cycle.
+- **Result** One tap on the game's reset button returned the board and the bar. Of 30 retained heal entry screens, only this one has a hidden bar.
+- **Decision** The heal now makes that one tap when the bar is hidden; the tab check still judges the result. Relaunched as run 4b4d6d20 (10 h, to the ntfy reset) from round4o.
+
+## 2026-12-16 — Three stops after the relaunch, one cycle at 235.6 clips/h (V4-147-20261214)
+
+- **Ran** Runs 733889bf, 6dbe85b5 and c0c2e6ca from 09:57 UTC; each stop closed with `v4_failed.py`, adding a route where none fitted (stop before any take; timing-withheld take in a partial cycle; monitor stop, released first by `--release-lost-supervisor`).
+- **Result** 733889bf: my link-check helper hid the disk-room count, so batch 1 crashed before recording (fixed, test added). 6dbe85b5: 2 takes kept (146 clips), then a park-selection foreground loss. c0c2e6ca: cycle M verified 365/365 clips in 93 min (235.6/h); in N the scheduled ntfy alert could not be renewed for 2 min, so the runner stopped; N's one take awaits admission.
+- **Decision** Clean cycles beat 147/h; stops are the loss. Heartbeat failures now log their reason; if ntfy renewal fails again, propose refreshing earlier (same message count). Relaunched as e024ec9b from round4n.
+
+## 2026-12-16 — Cycle M closed after its foreground timeout (V4-147-20261214, run 15a9f326)
+
+- **Ran** New closure case for a later cycle that kept takes, then stopped on a foreground timeout (`v4_failed.py`, `v4_exclusions.py`); it also accepts a last read that never connected. Dry run, then applied.
+- **Result** Receipt `guard-timeout`: 100368 and 100372 kept (73 clips each); 200506 withheld by display timing; 70288's 5,240-frame movie withheld and deleted from the phone; all nine booked IDs retired.
+- **Decision** Cycle M contributes 146 kept clips outside the run's count. Next: a pre-batch transfer check so a slow link pauses collection instead of spending takes.
+
+## 2026-12-16 — The rig-to-XR2 Wi-Fi link slowed 3.5× at 06:05 UTC (V4-147-20261214)
+
+- **Ran** Lined up every take's foreground reply times (26 takes with timings, 8 timeouts campaign-wide) against movie pull speed, XR2 battery and heat, and rig load. Evidence: `V4-147-20261214/guard-timeouts/`.
+- **Result** At 06:04 UTC pulls fell from 5–6.5 to 1.5–1.9 MB/s and stayed there; from that take on, nearly every take had 1–1.5 s foreground replies, and two hit the 2 s limit. Earlier today, 13 takes had none over 0.35 s. XR2 was full, on power, cool; the rig was idle. Slow pulls also added about 170 s per take.
+- **Decision** Cause: at 05:59 UTC the rig roamed to a distant access point (−48 → −63 dBm) and stuck there. Rejoining the rig's Wi-Fi put it back beside XR2 (channel 108, −50 dBm); a 40 MB copy from XR2 then ran at 5.4 MB/s. Next: a pre-batch transfer check, since idle foreground polls do not separate good and bad links.
+
+## 2026-12-16 — Foreground read timeouts now the main loss (V4-147-20261214, run 15a9f326)
+
+- **Ran** 3 h from cycle L. Added a bounded XR2 tunnel retry (8871b09b) and a reviewed SLS park-list close in the heal (b2ec7377); both start with the next launch.
+- **Result** Cycle L: 146 clips in 76 min (115/h). Its Berrics take lost one foreground read (no reply within 2 s) 78 s into playback and was withheld; the cycle then closed early. Cycle M kept 2 takes, then the same failure at 76 s stopped the run (pending export present). Campaign total: 8 such timeouts, 11–151 s into playback, one unanswered read in ~130.
+- **Decision** Cycle M held for a closure extension next session (evidence backed up). Propose finding why a single WDA foreground read stalls before any change to the guard.
+
+## 2026-12-16 — First full cycle above the goal, two early stops closed (V4-147-20261214)
+
+- **Ran** Run db936618 stopped before any take: the earlier foreground loss had left XR2 on the SLS park list, and the heal refuses a menu. One close tap returned it to gameplay. Run 79becdb7 then completed cycle K and stopped at cycle L's start when the batch's Wi-Fi tunnel to XR2 timed out (first such timeout seen); XR2 answered normally right after.
+- **Result** Cycle K: 365 clips verified and archived in 1 h 43 min, **212 clips/hour**. New closure for a later ordinary cycle stopped before any take (connection stop; 20bf6081). Its first receipt used the run start and overlapped cycle K on the service clock; corrected to the cycle's own start, old files kept under `superseded-start`.
+- **Decision** Relaunched 3 hours from cycle L as run 15a9f326. Proposed: let the heal close a reviewed SLS park list itself, and retry a timed-out tunnel open a bounded number of times.
+
+## 2026-12-16 — Park-selection stop closed, Pico route documented (V4-147-20261214)
+
+- **Ran** Run 9d26f72d admitted 200241, 200245 and 70220 (219 clips) and recorded 100575, then stopped when True Skate briefly lost the foreground while 100317 selected New Jersey, before any recorder. XR2 answered over its per-batch Wi-Fi tunnel afterwards with True Skate in front.
+- **Result** I misread the normal Pico-route state (no USB phone, root tunnel 404) as a disconnect. AGENTS.md and DEPLOYMENT.md now say the Pico route is the standard; XR1 is unplugged until its own Pico. The partial closure now also accepts a take stopped in park selection, and a waiting take that display timing withheld (100575). Receipt `preflight-stopped`; all 9 plans spent.
+- **Decision** Relaunched 5 hours as run db936618 on 6e32ccdf, ending inside the rig window.
+
+## 2026-12-16 — Board check made record-only, partial-cycle closure (V4-147-20261214)
+
+- **Ran** Run 7def4a95 admitted 200227 and 200232 (146 clips) and recorded 70204, then refused board 2 at New Jersey: the same checker-plate grip, respawned turned and further away. Tested a feature match and a texture fingerprint on 196 saved takes plus this one; neither separates board 2's repeating grip safely.
+- **Result** Every board refusal so far (3 runs, 196 takes) was the right board. Closed the run with a new partial-cycle receipt that lists the kept takes and 70204 awaiting admission; all 9 plans spent, run counts zero.
+- **Decision** Operator: the board comparison is record-only (82477ad3); manage wear by repairing after a per-board gesture count the operator sets by eye. Relaunched 6 hours as run 9d26f72d on b97d2d7f. Next: archive the kept bundles and admit 70204.
+
+## 2026-12-16 — Light-read runner promoted, park route fix, 6-hour run (V4-147-20261214)
+
+- **Ran** Promoted the XR2 runner with the light foreground read (fork e638c8da) in place of the temporary-swap route; service check passed. The first 6-hour run (f943f055) stopped selecting its park: the phone already showed Newark, the route's first stop, so selecting it did not reload and its check refused. Closed it with all 9 booked IDs spent. Relaunched as run 7a3b2880 on commit 55e82e26, which skips an unverified intermediate park and still requires the target's check.
+- **Result** On relaunch Newark refused as expected, Double Infinity verified on its first check and recording began. Its first take then refused board 1 before motion: the same drip grip, turned 180° and worn, scored 13.9 against 12. Approved under the standing deck fallback, shipped in every release (no wear ceiling, operator); closed with 9 IDs spent and relaunched as run 7def4a95 on bdbe6afb.
+- **Decision** Operator: exclude from training the 18 recordings with more than half a second of three-buffer state (kept on file, listed in each combined bundle) and record replacements; the 10 with under half a second stay. The 18 held 479 of IDM v3's 5,455 clips, plus one round-4 recording.
+
+## 2026-12-16 — Pilot 3 closed, fresh pilot on the overlay reset (V4-147-20261214)
+
+- **Ran** Closed pilot 3 (run db96b386), which stopped selecting Paris because the media offload had deleted two reference screenshots. A new `setup-stopped` closure verified that no recorder had started, retired IDs 100249, 100253 and 100258 and closed its alert. Launched run 759e691c on commit 5a92c2c1 with the overlay reset and tolerant display timing log reader.
+- **Result** Both cycles released: Paris 100266 and Newark 100278 each passed first time, 146 clips in 81 minutes, 0 of 19,379 game frames in three-buffer state, 10 of 10 overlay resets. The first app swap lost its Wi-Fi tunnel and was given back unchanged; a fresh stage worked. Original app restored.
+- **Decision** Keep the reset. Next, a longer approved run with larger cycles to measure the steady rate.
+
+## 2026-12-15 — Source of late frames on XR2 (V4-147-20261214)
+
+- **Ran** Isolated XR2 trials with the game idle: display timing logs, all-process scheduling logs, phone system logs, recordings of 55 s or less, WDA start/stop cycles and resets of iOS's automation overlay.
+- **Result** Each WDA launch leaves the overlay a stuck input connection that the phone's input and display process keeps servicing. Late frames rose with the count, from 0 a minute at one to 17–19 at 23–27, and recorder three-buffer share from 0 to 0.87. Ending the overlay cleared both. V4 launches WDA 3–4 times per recording. [Evidence](experiments/V4-147-20261214.md#source-of-the-late-frames)
+- **Decision** Propose ending the overlay before each fresh WDA launch and shipping the tolerant display-timing-log reader with it. Cutting three-buffer stretches is the fallback.
+
+## 2026-12-15 — Marker-confirmed timing on saved movies (V4-147-20261214)
+
+- **Ran** Replayed the new fallback rule on all 129 saved movies with a display timing log, each also with markers moved ±1, ±2 refreshes and at random. A first pass lacked the round-4 park list and was rerun for 17 movies.
+- **Result** All 555 shifted replays refused. On accepted movies it gave the same timing within 2 ms or none. It recovered 41 of 97 failures, including all 19 likely V4 ones, at 1.0–4.8 ms. Shifted end markers came from a three-buffer display state that also covers 4.1% of accepted gameplay, where the movie stops tracking the panel. [Evidence](experiments/V4-147-20261214.md)
+- **Decision** Cut three-buffer stretches from training windows before the pilot. Exclude 70000 after 65 s. Training data waits for the operator.
+
+## 2026-12-15 — Old rig media moved to Drive (RIG-MEDIA-OFFLOAD-20261215)
+
+- **Ran** `drive_media.py` hashed media under 57 rig folders, uploaded what Drive lacked and relisted every object before deleting.
+- **Result** 210,142 files (253.5 GB) left the rig; free space rose from 102 to 314 GiB. Eight sample restores matched. V4 inputs and timing-test folders stayed.
+- **Decision** Restore from the catalogue in the evidence folder. A second pass covers the kept timing-test folders.
+
+## 2026-12-15 — Marker check on failed timing (V4-147-20261214)
+
+- **Ran** Compared start and end marker offsets with the game display holds on 216 passing receipts and 129 saved movies. Read only.
+- **Result** The start markers agreed with all 216 accepted offsets within 1.02 ms. In the failed movies the video often kept recording game pictures while the panel repeated one, which the matching rule treats as impossible. Nineteen of 29 failed V4 movies have agreeing markers at both ends and at least two matching holds. [Evidence](experiments/V4-147-20261214.md)
+- **Decision** Propose a marker-confirmed profile within the same 5 ms limit. Change no admission until the operator approves it and it passes on fresh recordings.
+
+## 2026-12-15 — Faster app check during play (V4-147-20261214)
+
+- **Ran** One Paris recording on XR2 with the tested app and its shorter check. The rig then restored and verified the original app by itself.
+- **Result** All 285 checks during play returned, the slowest in 62 ms. The complete movie still failed display timing: four game holds, 13 video gaps and one contradicted match. Disk space allowed no second attempt. Zero clips, 79.7 per service hour. [Evidence](experiments/V4-147-20261214.md)
+- **Decision** Keep the faster check as the candidate. One recording does not prove it. Free rig space before another pilot and treat display timing as the main blocker.
+
 ## 2026-12-14 — XR2 foreground comparison (V4-147-20261214)
 
 - **Ran** Compared a shorter app check with the usual one on XR2. The robot and recorder stayed off. Restored the original signed runner and checked its live version.
@@ -22,165 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Replayed the eight releases and three zero-yield attempts, excluding only the 69,934.609908 seconds between H02 release and H03 start.
 - **Result** The 2,705 archived clips took 32.806 service hours at 82.45 per hour. Resampling the eleven attempts puts the middle 80% at 149–226 hours for the remaining 14,656 clips.
 - **Decision** Keep 147 verified clips per hour fixed. Count failures and recovery. Preserve original calendar clocks and prior launch scores.
-
-## 2026-12-14 — V4 handback pricing and restart checks (V4-RELIABILITY-20261214)
-
-- **Ran** Priced storage for C–H and replayed the six overlapping release pairs B–C through G–H using only earlier history. Interrupted the two-cycle offline runner from launch through alert cleanup.
-- **Result** Keeping full storage time cut median absolute error from 20.75 to 17.07 minutes. The six pair forecasts missed by a median 3.32 hours at launch and 2.64 at the second start. Four of six fell inside each range. Failed alert registration blocked dispatch. [Evidence](experiments/V4-RELIABILITY-20261214.md)
-- **Decision** Keep measured storage time for new campaigns. Preserve recorded forecasts, suspend unsupported estimates and leave collection off. Two consecutive live releases remain unproven.
-
-## 2026-12-14 — Time between bookings explains much of V4 variability (V4-RELIABILITY-20261214)
-
-- **Ran** Reconciled 23 collector bookings for D–H with the five archive releases, then checked the interruption clocks for three stopped blocks.
-- **Result** Between-booking gaps inside D–H totaled 23.48 hours. The three stops added 1.72 interrupted hours. Together they account for 48.26% of the 52.23 campaign hours. The longest single gap was 19 hours 26 minutes before H03.
-- **Decision** Keep these costs in the estimate. Measure the transition from collection to storage on future releases. Do not assume that every gap can be removed.
-
-## 2026-12-14 — Newark validation spent the remaining three schedules (V4-RELIABILITY-20261214)
-
-- **Ran** Checked all three withheld movies and matched 30,185 native timestamps. Replayed the four completed Paris and Newark timing refusals from laptop backups.
-- **Result** One Newark fit missed 5 ms on all 67 held-out codes. The other two had no distinctive game display pattern. All four original refusals reproduced. The new early check found the three impossible alignments in about a second each. [Results](experiments/V4-RELIABILITY-20261214.md)
-- **Decision** Keep collection off. Both validation blocks yielded zero and the rig is released. Keep the nine spent IDs excluded. Resolve the timing and foreground issues before another launch.
-
-## 2026-12-14 — Paris validation withheld at the independent clock gate (V4-RELIABILITY-20261214)
-
-- **Ran** Checked all three stored movies against the released rig receipts. Independent decoding matched all 14,570 presentation timestamps. The final 168.365-second recording had three eligible holds and nine native gaps.
-- **Result** Twelve candidate pairs gave no qualifying pattern for an absolute display phase. Withholding the entire 73-clip block cost 41.14 minutes including 9.22 minutes interrupted. The hardware cap was clear. No archive was published. [Timing and recovery](experiments/V4-RELIABILITY-20261214.md)
-- **Decision** Keep all three movies and exclude all three schedules. Limit the remaining validation to the three original Newark schedules. Keep the 5 ms rule and count this time against throughput.
-
-## 2026-12-14 — XR2 foreground timeouts during Paris validation (V4-RELIABILITY-20261214)
-
-- **Ran** Used one persistent connection for the first scheduled Paris playback. The next fresh take used the original client. Both used the same two-second guard.
-- **Result** The first client completed 41 of 42 reads, with 178 ms median and 1,253 ms maximum completed latency. The two playbacks stopped after 34.54 and 11.00 seconds. Both exports cleared and remained withheld. The second stop recovered automatically.
-- **Decision** Leave the persistent client disabled for V4. An offline replay showed that two short reads could return a valid reply after 2.255 seconds. Check total elapsed time and keep the same limit and fault cap. Phone and link latency remain unresolved.
-
-## 2026-12-14 — Opening V4i attempt preserved after three stops (V4-RELIABILITY-20261214)
-
-- **Ran** Renewed the existing XR2 builds after a WDA refusal. Resumed twice after inspected opening calibrations. Verified disarm and stock firmware after each attempt.
-- **Result** Two schedules stopped before recording. The third failed all ten deck checks before gameplay. Export and cleanup passed, and an independent decode found 1,194 frames. The 114.91 minutes included 94.14 interrupted, with zero yield. Four separate incidents reached the notification provider.
-- **Decision** Preserve the blocked run, including the movie, and exclude all three IDs. With operator review, validate two 73-clip cycles on previously successful Paris and Newark boards within the original cutoff.
-
-## 2026-12-14 — V4h settled offline and archived (V4-RELIABILITY-20261214)
-
-- **Ran** Reconciled H03 without a new take. Reopened the closed bundle, restored 169 files for 70168, repeated deep admission and checked all 27 cloud objects from the laptop and rig.
-- **Result** Two recordings contributed 146 clips. The reversed deck, timing failure and pre-dispatch menu refusal contributed zero. Reclaiming four verified originals left 73.09 GiB free. A–H reached 2,705 clips in 48.87 active campaign hours including recovery.
-- **Decision** Keep the protected evidence. Run the controller from the rig with the 155-second V4 profile, three-minute recording cap, one take per tunnel and separate storage release.
-
-## 2026-12-13 — Reusing the WDA connection during one playback
-
-- **Ran** Sent 300 fresh foreground reads through each client to a local mock server. Checked broken connections, late replies and app changes.
-- **Result** One connection carried all 300 replies with reuse enabled, versus 300 connections before. The first failed poll still cancelled playback. Rig latency and admission rates remain unmeasured.
-- **Decision** Keep the original client by default. Allow an exact recording name to opt in on a future batch and record only counters and maximum reply latency.
-
-## 2026-12-13 — Original and compact restore coverage (offline)
-
-- **Ran** checked E and G admission and training indexes against the saved sample receipts. Ran 52 isolated staging and verification tests.
-- **Result** the samples shared only labels and the skateboard catalogue with their respective compact bundles. Neither restored any compact frame or timestamp array. Both receipts failed the compact proof check as expected.
-- **Decision** restore each compact archive once in private scratch after ordinary verification. Recheck the staged bytes and source listing, reconstruct links and verify the loader before any separately reviewed cleanup.
-
-## 2026-12-13 — Verified V4g archive and fresh schedules (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
-
-- **Ran** Matched the four V4g admissions to the storage receipts and checked 426 more schedules offline against the existing plan pool.
-- **Result** All 47 archive objects matched. A 189-file restore passed ordinary admission. The 1,039 schedules use 4,156 unique parent seeds. All 72,702 same-finger gaps were at least 25 ms.
-- **Decision** Keep V4h's 15 plans fixed. Use the expanded pool from V4i. Recheck free space and include verification and cleanup in the rate.
-
-## 2026-12-13 — Compact metadata timing and R2 inventory (offline)
-
-- **Ran** checked F receipt times, replayed all ten metadata reads per pair against simulated storage and reconciled 112 legacy R2 receipts with removal and audit records.
-- **Result** F averaged 86 seconds per pair. Its recorded 13–16 second gap between names includes local checks. With 20 ms simulated delay per read, paired checks took 138 ms median versus 257 ms serial. All 218 storage tests passed.
-- **Decision** leave serial reads as default and measure both dry runs under a future reviewed lease. The five shortlisted R2 pairs are 2.33 GiB logically and contribute zero capacity until independently cleared and verified.
-
-## 2026-12-13 — V4g foreground stop and idle decode handoff (M1-RECURSIVE-ROUND4G-20261213)
-
-- **Ran** Reconciled two interrupted attempts. Preserved the six setup files for 70152 after True Skate left the foreground before recording. Closed the paused ledger with zero pending exports.
-- **Result** Four complete takes yielded 292 trainable clips. V4a–f have 2,267 verified clips. Across 190 offline tests the collector kept the two-thread ceiling, strict native decode, admission checks and single-take tunnel.
-- **Decision** On fresh park and board blocks, allow a fully transferred movie to finish decoding in the next tunnel only if the previous labels and packs are complete. Drain normally after a fault or withhold. Count time through storage release before judging the gain.
-
-## 2026-12-13 — R4g verified handback and F compact recovery (IDM-DRIVE-TRANCHE-ROUND4G-20261213)
-
-- **Ran** archived four G takes and the 292-clip bundle, restored 189 files through ordinary admission and checked 47 cloud objects independently. Restored F separately and matched the original loader and all 15 hard-link pairs.
-- **Result** A–G reached 2,559 verified clips. Releasing eight G originals left 72.29 GiB free. Five reviewed F frame pairs raised it to 75.17 GiB. Total elapsed time to release was 48.16 minutes.
-- **Decision** size future windows from actual disk readings. Keep E and G compact data, all sidecars, withheld movies and audit evidence. The E–G mix projects about 92 GiB more retained evidence after compact rotation.
-
-## 2026-12-13 — R4f verified handback (IDM-DRIVE-TRANCHE-ROUND4F-20261213)
-
-- **Ran** verified five recording archives and the training bundle, restored a full 189-file recording through ordinary admission and checked the protected evidence after reclaiming ten inactive original pixel files.
-- **Result** all 58 cloud objects matched, bringing A–F to 2,267 clips. Active work took 29.64 minutes. A service restart delayed independent checks and total elapsed time reached 54.46 minutes. The rig released with 75.35 GiB free.
-- **Decision** resume interrupted handbacks from receipts. Keep withheld movies and compact data. The proposed G release passed 541 offline tests and still needs a matching closed handoff.
-
-## 2026-12-13 — Double Infinity marker stop and V4f closure (M1-RECURSIVE-ROUND4F-20261213)
-
-- **Ran** Recovered 70136 after WDA dropped out following disarm. Decoded all 10,481 frames, verified attachment cleanup and withheld the 180.298 s movie. Reviewed only the deck on 70120. Settled 70124 with capture paused.
-- **Result** V4f closed at 365 eligible clips from five takes. The first 73 Double Infinity clips bring all ten parks into the corpus. Preflight 70468 stopped before dispatch on a disabled marker option, as in V4d.
-- **Decision** Preserve the unused attempt. On a moved Double Infinity view with board 0, take the same guarded detour used for New Jersey board 2. All 79 collector tests passed offline. Confirm on a future repeat visit.
-
-## 2026-12-13 — R4e handback and earlier compact recovery (IDM-DRIVE-TRANCHE-ROUND4E-20261213)
-
-- **Ran** archived five E recordings, restored one through the original admission checks during training bundle publication, then independently restored A–D and verified their original loader digests.
-- **Result** all 58 E objects matched. A–E total 1,902 clips. E verification and original cleanup took 32.08 minutes. Reclaiming 24 older compact pairs added 84.18 minutes. The rig released with 80.09 GiB free.
-- **Decision** keep the 50 GiB floor and all withheld footage. Test batching read-only preflight checks offline while retaining fresh per-file checks, receipts and exclusive rig ownership.
-
-## 2026-12-13 — First saved movie overlap (M1-RECURSIVE-ROUND4F-20261213)
-
-- **Ran** Started the second Newark recording 44 seconds after the first transfer finished. Kept one recording per tunnel and two decode threads. Checked all 58 Drive objects for V4e through the storage handback.
-- **Result** The second recording overlapped 167 seconds of the first decode. Both native files were decoded and both phone attachments cleared after 1,029 seconds. The first recording lacked a supported display phase. The second passed for 73 clips. The five closed archives total 1,902 clips.
-- **Decision** Keep the first recording withheld. This pair alone does not establish a throughput gain. Continue the ordinary sequence and include storage and recovery time in estimates.
-
-## 2026-12-13 — Scoped compact recovery and withheld movie review (IDM-DRIVE-RETENTION-20261212)
-
-- **Ran** tested the E-only booking check on disposable campaigns, reproduced both historical loader builds and matched all four private A–D compact scopes. Tested lossless recovery for independent timing and recovered fault examples.
-- **Result** the older loader passed 122 tests and matched 17 pairs. The E and prospective F builds passed 368 and 397 tests and matched seven pairs. Active reservations, changed sources and uncertain movie evidence stopped the affected operation.
-- **Decision** consider only the reviewed compact pairs after E releases and its own archive passes. Require fresh proof and a live plan. Keep all withheld movies pending individual review at later handoffs.
-
-## 2026-12-13 — New Jersey preflight and V4e closure (M1-RECURSIVE-ROUND4E-20261213)
-
-- **Ran** Reviewed the two reversed checker-plate deck appearances separately. Reloaded each scene, verified the original guards and settled all pending exports with capture paused.
-- **Result** Five takes supplied 365 training clips, including 73 from New Jersey. Five failed timing and three failed capture. The final New Jersey preflight stopped before recording after a short reset put the bright stripe under the board.
-- **Decision** Keep that failed preflight intact. On a moved New Jersey view with board 2, use the fixed alternate park route after the idle check. Keep the same menu, scenery, board and timing checks.
-
-## 2026-12-13 — Stock Paris timing (M1-RECURSIVE-ROUND4E-20261213)
-
-- **Ran** Used the same BT.709 brightness conversion for the qualified Paris diagnostic and stock recording checks.
-- **Result** Two board 0 recordings passed timing and admission for 146 clips. A board 1 timeout left a 196.597 s movie. Its saved export and recorder cleanup verified, and it failed duration as expected.
-- **Decision** Keep the Paris conversion and 5 ms gate. Retain the failed movie as evidence only. Resume after a fresh scene check and settlement of the earlier admission.
-
-## 2026-12-13 — Offline R4e verification and disk budget (IDM-DRIVE-RETENTION-20261212)
-
-- **Ran** tested the storage verifier against the E collector, including changes to the booking, closure, locks and timing evidence. Checked the A–D recording indexes and clip review inputs on the laptop.
-- **Result** all 327 tests passed. The 24 indexes matched 1,537 source windows. The largest sample needed 2.595 GiB including packs. D's board showed a deferred scratch task that yields to the physical lock.
-- **Decision** recheck the exact terms and live ownership after E releases. Reserve about 53 GiB free and check the actual sample size. Test CPU admission during compact upload only under exclusive storage control. Keep all cleanup gates.
-
-## 2026-12-13 — Verified R4d archive and rig release (IDM-DRIVE-TRANCHE-ROUND4D-20261212)
-
-- **Ran** archived six admitted recordings and 438 clips. The laptop matched all 69 Drive objects. A full 190-file restore reproduced the admission digest on the rig. No model was scored.
-- **Result** publication took 20m23s at 41.4 GB/h of source data, deep restore took 12m23s, and handback took 44m18s overall. Reclaiming the 12 verified inactive original pixel files freed 6.36 GiB. The final check found 73.08 GiB free and matched all 13 preserved preflight files for 70464.
-- **Decision** use actual free space for the next batch. Keep the compact recording bundles, timestamps, proof files and withheld recordings. The October reservation blocked the optional overlap, so the sample check ran separately.
-
-## 2026-12-13 — Double Infinity preflight and V4d archive (M1-RECURSIVE-ROUND4D-20261212)
-
-- **Ran** Reviewed a reversed deck and a later Reset menu refusal. Preserved the entire preflight and closed the paused batch through ordinary offline admission.
-- **Result** Six recordings yielded 438 usable clips. Five failed timing, two failed capture and one stopped before recorder start. Drive checks covered all 69 objects. The restored recording reproduced its admission digest.
-- **Decision** Use one take per tunnel. Count recovery and the 44-minute archive in the forecast. Keep the rejected recordings excluded and the three-fault cap unchanged.
-
-## 2026-12-12 — Paired recording stop at The Berrics (M1-RECURSIVE-ROUND4D-20261212)
-
-- **Ran** Checked two saved movies after a foreground check timed out and blocked the earlier cleanup. Reviewed the stale menu and repeated the fixed route from the visible tabs.
-- **Result** Newark and The Berrics both matched, the equipment check passed and the receiver was disarmed. The interrupted movie remains excluded. The complete one had no supported absolute timing phase.
-- **Decision** Return to one recording per tunnel with two decode threads. Two of the first three pairs stopped. Preserve all timing and fault limits.
-
-## 2026-12-12 — Offline V4d storage timing check (IDM-DRIVE-RETENTION-20261212)
-
-- **Ran** tested isolated admission during the compact upload with the ten-park collector and disposable copies. Checked the 18 saved recording indexes and 1,099 audit windows.
-- **Result** all 256 combined tests passed. Lost leases, incomplete admission and changed inputs blocked the receipt. A retry checked the existing upload again. The projected 9–10 minute saving has no live measurement.
-- **Decision** use the overlap only with a clear exclusive booking, adequate scratch and a settled collector. Keep separate laptop verification and exact review before reclaiming any inactive pixels.
-
-## 2026-12-12 — Verified R4c storage handback (IDM-DRIVE-TRANCHE-ROUND4C-20261212)
-
-- **Ran** archived the admitted take and its compact bundle, matched all 16 Drive objects from the laptop and restored all 267 source files on the rig under the ten-park collector.
-- **Result** the original admission digest matched for all 73 validation clips. Upload and checks took 5m42s, restore and admission took 12m51s. The rig released 21m56s after the collector, with 79.76 GiB free. All four takes stayed local.
-- **Decision** keep the two timing withholds and the recovered failed take outside training. Allow for the full restore even on short handoffs and size each recording group from available scratch space.
-
-## 2026-12-12 — First two-take V4 tranche (M1-RECURSIVE-ROUND4C-20261212)
-
-- **Ran** collected four attempts with two takes per tunnel and two decode threads. Storage verified the admitted recording, restored it and replayed admission.
-- **Result** 73 validation clips passed. Two recordings lacked a unique supported timing phase and one hit a late USB completion. The first pair took 1,015 seconds. Closure through archive took another 21.9 minutes.
-- **Decision** Keep the three withholds. Measure the longer run across the other four new parks. The 1,099 verified clips span 18 distinct recordings and the combined corpus would contain 6,554 clips.

@@ -41,6 +41,7 @@ DETAILS = {
     "capture": {
         "independent timing withheld": "No eligible clips. All schedules were spent and independent timing failed. Keep the movies for review.",
         "guard read timed out": "XR2 foreground check timed out during playback. Review the recording, cleanup and booking before continuing.",
+        "Wi-Fi link to XR2 stayed slow": "The Wi-Fi link to XR2 stayed slow for up to 10 minutes before a take, so nothing was recorded. Check the rig's Wi-Fi signal and rejoin it if it roamed to a distant access point.",
     },
     "stop": {
         "foreground timeout at fault cap": "XR2 foreground check timed out during playback and reached the fault cap. Operator review required.",

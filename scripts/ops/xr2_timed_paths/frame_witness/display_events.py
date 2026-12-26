@@ -46,7 +46,10 @@ def header_bounds(data):
     if len(data) < THREAD_MAP_OFFSET or data[:4] != V2_MAGIC:
         raise ValueError('expected 64-bit ktrace v2 header')
     count = struct.unpack_from('<I', data, 4)[0]
-    if struct.unpack_from('<I', data, 20)[0] != 1:
+    # Zero marks 32-bit records. XR2's instruments service can leave stale
+    # bytes from an earlier reply in this field while the rest of the header
+    # and the 64-byte records stay valid (seen 2026-12-15), so only zero fails.
+    if struct.unpack_from('<I', data, 20)[0] == 0:
         raise ValueError('unsupported ktrace word size')
     end = -(-(THREAD_MAP_OFFSET + THREAD.size * count) // 4096) * 4096
     if end > len(data):

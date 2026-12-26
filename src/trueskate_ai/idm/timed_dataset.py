@@ -410,8 +410,35 @@ def compact_bundle(manifest, out):
                 source_bytes=source_bytes, compact_bytes=compact_bytes)
 
 
-def combine_bundles(manifests, out, *, require_hardlinks=False):
+EXCLUDED_PATH = Path(__file__).with_name("excluded_recordings.json")
+
+
+def excluded_recordings():
+    """Recordings kept on file but never trained on, by ID, with their reasons."""
+    data = json.loads(EXCLUDED_PATH.read_text())
+    if data.get("schema") != "excluded-recordings-v1":
+        raise ValueError("unknown excluded-recordings schema")
+    rows = {r["id"]: r["reason"] for r in data["recordings"]}
+    if len(rows) != len(data["recordings"]) or not all(rows.values()):
+        raise ValueError("duplicate or unexplained excluded recording")
+    return rows
+
+
+def refuse_excluded(manifest):
+    """Training must never see a recording the operator excluded."""
+    data = json.loads(Path(manifest).read_text())
+    found = sorted({r["id"] for r in data["recordings"]} & set(excluded_recordings()))
+    if found:
+        raise ValueError(f"bundle holds {len(found)} excluded recordings; rebuild it with combine: "
+                         + ", ".join(found[:5]))
+
+
+def combine_bundles(manifests, out, *, require_hardlinks=False, exclude=None):
     """Join one-recording admitted bundles into one multi-recording bundle.
+
+    ``exclude`` maps recording IDs to reasons. Those recordings are left out
+    and listed under ``excluded`` with their source bundle, so the result
+    still records them without training on them.
 
     Every source is checked by ``load_bundle`` first. Members are hard-linked
     (copied across filesystems), so bytes, splits and episodes stay unchanged;
@@ -421,7 +448,8 @@ def combine_bundles(manifests, out, *, require_hardlinks=False):
     out = Path(out).resolve()
     if out.exists():
         raise FileExistsError(out)
-    rows, catalogues = [], set()
+    rows, catalogues, left_out = [], set(), []
+    exclude = exclude or {}
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as staging:
         dest = Path(staging)/"bundle"
@@ -432,10 +460,14 @@ def combine_bundles(manifests, out, *, require_hardlinks=False):
             data = json.loads(manifest.read_text())
             if (root/"timed-test-exposure.json").exists():
                 raise ValueError(f"source bundle already exposed its test split: {manifest}")
-            load_bundle(manifest)
+            source_identity, _ = load_bundle(manifest)
             if (root/"skateboards.json").exists():
                 catalogues.add((root/"skateboards.json").read_bytes())
             for row in data["recordings"]:
+                if row["id"] in exclude:
+                    left_out.append(dict(id=row["id"], reason=exclude[row["id"]],
+                                         split=row["split"], source_bundle=source_identity))
+                    continue
                 folder = dest/row["id"]
                 if folder.exists():
                     raise ValueError(f"duplicate recording {row['id']}")
@@ -458,10 +490,17 @@ def combine_bundles(manifests, out, *, require_hardlinks=False):
             raise ValueError("source bundles disagree on the skateboard catalogue")
         if catalogues:
             (dest/"skateboards.json").write_bytes(catalogues.pop())
-        (dest/"bundle.json").write_text(json.dumps(dict(schema=BUNDLE_SCHEMA, recordings=rows), indent=2))
+        if not rows:
+            raise ValueError("every recording is excluded")
+        if len({r["id"] for r in left_out}) != len(left_out):
+            raise ValueError("duplicate excluded recording")
+        payload = dict(schema=BUNDLE_SCHEMA, recordings=rows)
+        if left_out:
+            payload["excluded"] = left_out
+        (dest/"bundle.json").write_text(json.dumps(payload, indent=2))
         identity, records = load_bundle(dest/"bundle.json")
         dest.rename(out)
-    return dict(bundle=identity, recordings=len(records),
+    return dict(bundle=identity, recordings=len(records), excluded=len(left_out),
                 episodes=sum(len(r[0]["episodes"]) for r in records))
 
 

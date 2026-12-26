@@ -21,7 +21,13 @@ from v4_identity_sample import compare
 from v4_identity_stage import DIAG_REVISION, RECEIPT, desktop_signer, stage, validate, validate_original
 from v4_runtime import Lease, append, locked, read, regular, require, sha, utc, write
 from v4_service_check import GAME
-from v4_services import APPS, REVISION, config, ready
+from v4_services import APPS, PREVIOUS_REVISION as REVISION, config
+from v4_services import ready as service_ready
+
+
+def ready(rig, deadline):
+    """The temporary swap restores the runner the promotion replaced."""
+    return service_ready(rig, deadline, REVISION)
 from v4_xctest import confirm
 from wda_foreground import PATH, PLAYBACK_POLL_S, V4PollTiming
 from xr2_timed_paths.run_comparison import connection

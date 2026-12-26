@@ -15,7 +15,7 @@ from torch.utils.data import DataLoader
 from .timed_contacts import SCHEMA, STEP_US, sample_states, validate_labels
 from .timed_dataset import (FRAME_SHAPE, WINDOW, TimedWindows, file_hash, load_bundle, query_grid,
                             LEGACY_FRAME_TRANSFORM,DIRECT_FRAME_TRANSFORM,frame_transform_version,make_frame_transform,
-                            episode_selection,evaluation_episodes)
+                            episode_selection,evaluation_episodes,refuse_excluded)
 from .timed_teacher import TimedTeacher, decode, loss_function
 
 CHECKPOINT = "pico-timed-teacher-v1"
@@ -211,6 +211,7 @@ def train(manifest,out,*,epochs,width,device,seed=0,resume=False,commit=lambda:N
     stops after that many epochs without a new best; ``init`` warm-starts from
     another timed checkpoint of the same width, scored on validation as epoch 0.
     """
+    refuse_excluded(manifest)
     identity,records=load_bundle(manifest)
     if expected_bundle is not None and identity!=expected_bundle:
         raise ValueError("timed bundle contents changed after upload")
@@ -412,6 +413,13 @@ def test_once(manifest,run_dir,device,*,commit=lambda:None,expected_bundle=None)
     model,info=load_model(run_dir/"best.pt",device)
     if info["config"]["bundle"]!=identity:
         raise ValueError("test requires this bundle's validation-selected best.pt")
+    # One test per bundle, across runs: a second run on the same bundle never
+    # re-scores its test split (as timed_teacher test-once's bundle marker).
+    exposures=run_dir.parent/"test-exposure"
+    exposures.mkdir(exist_ok=True)
+    with (exposures/f"{identity}.json").open("x") as handle:
+        json.dump(dict(bundle=identity,run=run_dir.name,checkpoint=file_hash(run_dir/"best.pt"),
+                       started=time.time()),handle)
     with (run_dir/"test-exposure.json").open("x") as handle:
         json.dump(dict(bundle=identity,checkpoint=file_hash(run_dir/"best.pt"),epoch=info["epoch"],
                        started=time.time()),handle)

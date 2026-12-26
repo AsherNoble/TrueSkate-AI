@@ -127,3 +127,21 @@ def test_receipt_survives_only_a_recorded_manifest_migration(pending,monkeypatch
     assert worker.consume(manifest,root,folder,entry,state,remaining=20,cap=20)==admission
     with pytest.raises(ValueError,match='differs'):
         worker.consume(manifest,root,folder,dict(entry,skateboard=2),state,remaining=20,cap=20)
+
+
+def test_dense_cap_is_judged_against_the_entry_own_profile(pending,tmp_path):
+    """A 42 s overlap cap of 18-20 equals a scaled 95 s/100 s dense cap. Only the
+    entry's own profile decides, so 42 s receipts keep main's options."""
+    from trueskate_ai.collection.pico_training_schedule import LONG_CONTINUOUS_PROFILES
+    manifest,root,folder,entry,state,reservation=pending
+    assert campaign.recording_clip_cap(state,entry)==20 and 20 in campaign.all_dense_caps()
+    assert 'repeat_short_windows' not in worker.options(state,entry,5)
+    dense=dict(state);dense.pop('continuous_overlap_selection')
+    assert worker.options(dense,entry,5)['repeat_short_windows'] is True  # 42 s cap 12
+    for profile in LONG_CONTINUOUS_PROFILES:
+        plan=tmp_path/f'{profile}.json';save(plan,dict(timing_profile=profile))
+        long=dict(entry,plan=str(plan))
+        cap=campaign.recording_clip_cap(dense,long)
+        assert campaign.entry_dense_cap(cap,long) and worker.options(dense,long,5)['repeat_short_windows'] is True
+        overlap=campaign.recording_clip_cap(state,long)
+        assert not campaign.entry_dense_cap(overlap,long) and 'repeat_short_windows' not in worker.options(state,long,5)

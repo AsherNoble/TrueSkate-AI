@@ -234,6 +234,44 @@ def test_no_blind_close_of_reset_overlay(tmp_path, monkeypatch):
         navigation.reviewed_reset_exit(SimpleNamespace(), tmp_path, out, {}, shot)
 
 
+def test_reset_menu_matches_over_any_park_but_not_moved_options():
+    """Run 4a078e37's heal found the Reset menu over another park and refused
+    it: the option rows show the scenery through the panel."""
+    import numpy as np
+
+    def menu(background, shift=0, glyph=255.0):
+        a = np.full((896, 414, 3), background, dtype=np.float32)
+        a[25:50, 12:40] = glyph  # close glyph
+        a[95:120, 15:95] = (200, 20, 40)  # RESET title
+        for y in (160, 242, 360):  # option text
+            a[y + shift:y + shift + 16, 35:200:6] = 240
+        return [a[y0:y1, x0:x1] for x0, y0, x1, y1 in (
+            (6, 19, 47, 59), (10, 84, 105, 129), (29, 152, 243, 183),
+            (29, 234, 265, 269), (29, 350, 213, 387))]
+
+    def scenic(regions, level):
+        # Scenery shows through the panel; text pixels stay light and neutral.
+        out = [r.copy() for r in regions]
+        for r in out[2:]:
+            dark = r.min(-1) < 200
+            r[dark] = (level, level * 0.6, level * 0.3)
+        return out
+
+    reference = menu(30)
+    errors, text = navigation.reset_match(scenic(menu(30), 90), reference)
+    assert max(errors) < 6 and max(text) < navigation.TEXT_LIMIT
+    # The old raw comparison refused this same screen.
+    assert max(navigation.score(scenic(menu(30), 90), reference)) >= 6
+    for wrong in (menu(30, shift=6), menu(30, shift=20), menu(30, glyph=60.0)):
+        with pytest.raises(ValueError, match="inspected reset menu"):
+            navigation.reset_match(wrong, reference)
+    blank = menu(30)
+    for r in blank[2:]:
+        r[:] = 30
+    with pytest.raises(ValueError, match="inspected reset menu"):
+        navigation.reset_match(blank, reference)
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -336,14 +374,199 @@ def test_opening_game_return_is_single_and_requires_idle_cold_scene(
         assert actions == (["launch"] if case in ("wrong_scene", "declined") else [])
 
 
-def test_identity_check_needs_the_bounded_pilot_booking(monkeypatch):
+def test_identity_check_follows_any_v4_booking(monkeypatch):
     key = "TRUESKATE_V4_IDENTITY_CHECK"
     monkeypatch.setenv(key, "1")
     book = dict(rolling_pair=True, target=73, plans={"0": "b" * 64}, identity_check=True)
     assert transaction.capture_env(book)[key] == "1"
+    assert transaction.capture_env(dict(identity_check=True))[key] == "1"
     for plain in (None, {}, {k: v for k, v in book.items() if k != "identity_check"}):
         assert key not in transaction.capture_env(plain)
-    for bad in (dict(book, identity_check=1), dict(book, identity_check=False),
-                dict(identity_check=True)):
+    for bad in (dict(book, identity_check=1), dict(book, identity_check=False)):
         with pytest.raises(rt.Blocked, match="identity"):
             transaction.capture_env(bad)
+
+
+def _screen(seed, red=True):
+    """A native screenshot of noise, with a red title bar when it is a menu."""
+    import numpy as np
+
+    a = np.random.default_rng(seed).integers(0, 256, (1792, 828, 3), dtype=np.uint8)
+    if red:
+        a[168:258, 16:340] = (220, 30, 30)
+    return a
+
+
+def _vary(a, y0, y1, x0, x1, seed):
+    import numpy as np
+
+    b = a.copy()
+    b[y0:y1, x0:x1] = np.random.default_rng(seed).integers(0, 256, b[y0:y1, x0:x1].shape, dtype=np.uint8)
+    return b
+
+
+@pytest.fixture
+def park_list(tmp_path, monkeypatch):
+    from PIL import Image
+
+    from collect_timed_pico_capture import file_hash
+
+    base = _screen(1)
+    prior = tmp_path / navigation.PARK_LIST_RUN
+    ref = prior / navigation.PARK_LIST_SHOT
+    ref.parent.mkdir(parents=True)
+    Image.fromarray(base).save(ref)
+    put(prior / "failed.json", {})
+    monkeypatch.setattr(navigation, "REVIEWED_PARK_LIST", file_hash(ref))
+    root = tmp_path / "M1-RECURSIVE-X"
+    out = root / "heals/before-batch"
+    (out / "selector").mkdir(parents=True)
+    screens = {
+        # The same list with other park cards and another coin count.
+        "list": _vary(_vary(base, 400, 1600, 0, 828, 2), 90, 140, 600, 800, 3),
+        "other_tab": _vary(base, 266, 360, 420, 620, 4),
+        # Another full-screen menu: a red title bar with its own title text.
+        "other_menu": _vary(_screen(5), 190, 230, 30, 200, 7),
+        "gameplay": _screen(6, red=False),
+    }
+
+    class Phone:
+        def __init__(self):
+            self.frames, self.taps, self.n = [], [], 0
+
+        def sleep(self, _):
+            pass
+
+        def check_idle(self):
+            pass
+
+        def execute(self, moves):
+            self.taps.append(moves)
+
+        def shot(self, name):
+            self.n += 1
+            path = out / "selector" / f"{self.n:05d}-{name}.png"
+            Image.fromarray(screens[self.frames.pop(0)]).save(path)
+            return {"path": f"selector/{path.name}", "sha256": file_hash(path)}
+
+    def run(first, *later):
+        phone = Phone()
+        phone.frames = [first, *later]
+        shot = phone.shot("heal-before")
+        record = {"steps": []}
+        result = navigation.reviewed_park_list_exit(phone, root, out, record, shot)
+        return phone, shot, result, record
+
+    return run, ref, prior
+
+
+def test_reviewed_park_list_is_closed_once_and_never_chooses_a_park(park_list):
+    run, *_ = park_list
+    phone, _, after, record = run("list", "list", "gameplay")
+    assert phone.taps == [[["tap", 26, 40]]] and not phone.frames
+    assert after["path"].endswith("after-reviewed-park-list-close.png")
+    assert [max(step["errors"]) < 6 for step in record["steps"][:2]] == [True, True]
+    assert record["steps"][2]["closed"] == [26, 40]
+
+
+@pytest.mark.parametrize("screen", ["gameplay", "other_menu"])
+def test_other_screens_pass_through_untouched(park_list, screen):
+    run, ref, _ = park_list
+    if screen == "gameplay":
+        ref.unlink()  # gameplay never needs the reference
+    phone, shot, result, record = run(screen)
+    assert result == shot and not phone.taps and not record["steps"]
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [("other_tab",), ("list", "other_tab"), ("list", "gameplay"), ("list", "list", "list")],
+)
+def test_park_list_exit_refuses_anything_unreviewed(park_list, frames):
+    run, *_ = park_list
+    with pytest.raises(ValueError) as err:
+        run(*frames)
+    closed = frames == ("list", "list", "list")
+    assert ("did not close" if closed else "differs") in str(err.value)
+
+
+@pytest.mark.parametrize("change", ["hash", "open", "missing"])
+def test_park_list_exit_needs_the_closed_reviewed_reference(park_list, change):
+    run, ref, prior = park_list
+    if change == "hash":
+        ref.write_bytes(ref.read_bytes() + b"x")
+    elif change == "open":
+        (prior / "failed.json").unlink()
+    else:
+        ref.unlink()
+    with pytest.raises((ValueError, FileNotFoundError)):
+        run("list", "list", "gameplay")
+
+
+@pytest.fixture
+def hidden_bar(tmp_path):
+    """Idle navigation matches a black reference; ME navigation is white."""
+    import numpy as np
+    from PIL import Image
+
+    from collect_timed_pico_capture import file_hash
+
+    black = np.zeros((1792, 828, 3), dtype=np.uint8)
+    refs = [navigation.regions(black.astype(np.float32)[::2, ::2]),
+            navigation.regions(np.full((896, 414, 3), 255, dtype=np.float32))]
+    root = tmp_path / "M1-RECURSIVE-X"
+    out = root / "heals/before-batch"
+    (out / "selector").mkdir(parents=True)
+    screens = {"bar": black, "hidden": _screen(8, red=False), "menu": _screen(9)}
+
+    class Phone:
+        def __init__(self, frames):
+            self.frames, self.taps, self.n = list(frames), [], 0
+
+        def sleep(self, _):
+            pass
+
+        def check_idle(self):
+            pass
+
+        def execute(self, moves):
+            self.taps.append(moves)
+
+        def shot(self, name):
+            self.n += 1
+            path = out / "selector" / f"{self.n:05d}-{name}.png"
+            Image.fromarray(screens[self.frames.pop(0)]).save(path)
+            return {"path": f"selector/{path.name}", "sha256": file_hash(path)}
+
+    def run(*frames, where=out):
+        phone = Phone(frames)
+        shot = phone.shot("heal-before")
+        record = {"steps": []}
+        return phone, shot, navigation.hidden_navigation_exit(phone, root, where, record, shot, refs), record
+
+    return run
+
+
+def test_hidden_bar_gets_one_reset_tap(hidden_bar):
+    phone, shot, after, record = hidden_bar("hidden", "hidden", "bar")
+    assert phone.taps == [[["tap", 207, 50]]] and not phone.frames
+    assert after["path"].endswith("after-hidden-navigation-reset.png") and after != shot
+    assert record["steps"] == [{"hidden_navigation": shot, "reset": [207, 50]}, {"after": after}]
+
+
+@pytest.mark.parametrize("screen", ["bar", "menu"])
+def test_visible_bar_or_menu_passes_untouched(hidden_bar, screen):
+    phone, shot, after, record = hidden_bar(screen)
+    assert after == shot and not phone.taps and not record["steps"]
+
+
+def test_still_hidden_after_reset_is_left_to_the_tab_check(hidden_bar):
+    # Four looks, one tap, never a second reset; require_tabs then refuses it.
+    phone, shot, after, record = hidden_bar(*["hidden"] * 5)
+    assert phone.taps == [[["tap", 207, 50]]] and phone.n == 5 and not phone.frames
+    assert record["steps"][-1] == {"after": after}
+
+
+def test_hidden_bar_exit_only_runs_in_the_heal(hidden_bar, tmp_path):
+    with pytest.raises(ValueError, match="wrong entry"):
+        hidden_bar("hidden", where=tmp_path / "elsewhere")

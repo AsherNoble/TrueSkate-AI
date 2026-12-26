@@ -62,19 +62,31 @@ if [ -x "$REPO/.venv/bin/modal" ] && [ -f "$HOME/.modal.toml" ]; then
   # Sum file sizes from a recursive listing via the Python API: the CLI's JSON
   # reports human-readable sizes ("4.0 KiB") and only the top level. A failed
   # check must stay VISIBLE, not silently read as "usage is fine".
-  USED_GB=$(MODAL_VOLUME="$MODAL_VOLUME" "$REPO/.venv/bin/python" -c "import os
+  # A single failed listing is usually a network or API blip: retry within this
+  # run, and alert only when two consecutive runs (about ten minutes) both fail.
+  FAILS="$HOME/.trueskate_storage_guard.modal_failures"
+  for TRY in 1 2 3; do
+    USED_GB=$(MODAL_VOLUME="$MODAL_VOLUME" "$REPO/.venv/bin/python" -c "import os
 try:
     import modal
     v = modal.Volume.from_name(os.environ['MODAL_VOLUME'])
     files = [e for e in v.listdir('/', recursive=True) if e.type == modal.volume.FileEntryType.FILE]
     print(int(sum(e.size for e in files) / 1e9))
-except Exception: print('ERROR')" 2>/dev/null || echo ERROR)
+except Exception as e: print('ERROR', type(e).__name__, str(e).splitlines()[0][:160] if str(e) else '')" 2>/dev/null || echo ERROR)
+    [[ "$USED_GB" =~ ^[0-9]+$ ]] && break
+    log "MODAL CHECK TRY $TRY FAILED: $USED_GB"
+    [ "$TRY" -lt 3 ] && sleep 20
+  done
   if ! [[ "$USED_GB" =~ ^[0-9]+$ ]]; then
-    [ "$(get_state)" != "MODAL_CHECK_FAILED" ] && notify "Modal volume usage check failed (CLI/auth/schema issue) — guard is blind to Modal usage until this is fixed." high
-    set_state MODAL_CHECK_FAILED
-    log "MODAL CHECK FAILED (usage unknown)"
+    N=$(( $(cat "$FAILS" 2>/dev/null || echo 0) + 1 )); echo "$N" > "$FAILS"
+    log "MODAL CHECK FAILED (usage unknown; consecutive runs $N)"
+    if [ "$N" -ge 2 ]; then
+      [ "$(get_state)" != "MODAL_CHECK_FAILED" ] && notify "Modal volume usage check failed (CLI/auth/schema issue) — guard is blind to Modal usage until this is fixed." high
+      set_state MODAL_CHECK_FAILED
+    fi
     exit 0
   fi
+  rm -f "$FAILS"
   if [ "$USED_GB" -gt "$MODAL_MAX_GB" ]; then
     MODAL_MSG="MODAL volume '$MODAL_VOLUME' near free-tier cap: ${USED_GB}GB / 1024GB. Prune old data or upgrade the plan."
     [ "$(get_state)" != "MODAL_HIGH" ] && notify "$MODAL_MSG" high

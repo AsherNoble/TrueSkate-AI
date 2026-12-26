@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ops"))
 import v4_identity_trial as trial
 import v4_runtime as rt
 from v4_identity_stage import DIAG_REVISION
-from v4_services import REVISION
+from v4_services import PREVIOUS_REVISION as REVISION
 
 
 class Interrupted(BaseException):

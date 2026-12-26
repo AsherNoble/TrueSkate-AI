@@ -60,6 +60,13 @@ def test_rate_preserves_a_long_recovery_and_is_repeatable():
     assert forecast(rows, [], total=292, now=END)["target"] is None
 
 
+DNS = (
+    "rclone lsjson failed (exit 1): 2026/12/16 10:03:02 CRITICAL: Failed to create file system for "
+    '"remote:archive/recordings/round4o-20261216/recursive-3m155-70384": couldn\'t find root directory ID: '
+    'Get "https://www.googleapis.com/drive/v3/files/root?alt=json": dial tcp: lookup www.googleapis.com: no such host\n'
+)
+
+
 @pytest.mark.parametrize(
     "message,ok",
     [
@@ -70,10 +77,61 @@ def test_rate_preserves_a_long_recovery_and_is_repeatable():
         ("identity differs", False),
         ("duplicate remote", False),
         ("permission denied", False),
+        (DNS, True),
+        (DNS.replace("no such host", "i/o timeout").replace("lookup www.googleapis.com", "lookup www.googleapis.com on [::1]:53"), True),
+        (DNS.replace("lookup www.googleapis.com: no such host", "dial tcp [2001:db8::1]:443: connect: no route to host").replace("dial tcp: dial tcp", "dial tcp"), True),
+        (DNS.replace("exit 1", "exit 3"), False),
+        (DNS.replace("CRITICAL: Failed to create file system", "ERROR : object: Failed to copy"), False),
+        (DNS.replace("no such host", "permission denied"), False),
+        (DNS + "2026/12/16 10:03:03 ERROR : quota exceeded\n", False),
     ],
 )
 def test_strict_transport_retry_only(message, ok):
     assert transient_upload(message) is ok
+
+
+def rclone_failed(stderr):
+    """drive_archive's own message: the last STDERR_TAIL characters of rclone's stderr."""
+    from v4_storage import STDERR_TAIL
+
+    return f"rclone lsjson failed (exit 1): {stderr[-STDERR_TAIL:]}"
+
+
+STDERR = DNS.removeprefix("rclone lsjson failed (exit 1): ")
+LONG = STDERR.replace("recursive-3m155-70384", "recursive-3m155-70384/" + "x" * 240).replace(
+    "root?alt=json", "root?alt=json&fields=id&prettyPrint=false&supportsAllDrives=true")
+RETRY = ("2026/12/16 10:03:01 ERROR : : error reading source root directory: Get "
+         '"https://www.googleapis.com/drive/v3/files": dial tcp: lookup www.googleapis.com: no such host\n')
+
+
+@pytest.mark.parametrize(
+    "stderr,ok",
+    [
+        (RETRY + STDERR, True),  # earlier retry lines, all failing to dial
+        (LONG, True),  # one fatal line longer than the kept tail
+        (RETRY * 3 + LONG, True),  # the cut first line is an earlier retry line
+        (RETRY + STDERR.replace("no such host", "i/o timeout"), True),
+        (RETRY.replace("no such host", "permission denied") + STDERR, False),
+        (STDERR + RETRY, False),  # the last line is not the fatal one
+        ("2026/12/16 10:03:01 ERROR : quota exceeded\n" + STDERR, False),
+        (("y" * 600) + ": dial tcp: lookup www.googleapis.com: no such host\n", False),
+        (LONG.replace("couldn't find root directory ID", "something else"), False),
+    ],
+)
+def test_unreached_drive_survives_the_cut_stderr_tail(stderr, ok):
+    """drive_archive keeps the last 500 characters of rclone's stderr, which can
+    cut the fatal line's start or hold earlier retry lines."""
+    assert len(LONG) > 500 and transient_upload(rclone_failed(STDERR)) is True
+    assert transient_upload(rclone_failed(stderr)) is ok
+
+
+def test_stderr_tail_matches_drive_archive():
+    from pathlib import Path
+
+    from v4_storage import STDERR_TAIL
+
+    source = Path(__file__).parents[1] / "src/trueskate_ai/data/drive_archive.py"
+    assert f"errors='replace')[-{STDERR_TAIL}:]" in source.read_text()
 
 
 @pytest.fixture
@@ -286,3 +344,31 @@ def test_controller_needs_the_temporary_runner_before_opening_a_run(cycle, monke
     with pytest.raises(rt.Blocked, match="absent"):
         r.run()
     assert not r.folder.exists()
+
+
+def test_launch_reserves_room_for_the_first_three_attempts(cycle, monkeypatch):
+    from v4_capture_space import SCRATCH, TAKE
+
+    first = rt.STORAGE_RESERVE + SCRATCH + TAKE
+    assert [vc.start_reserve(n) for n in (1, 2, 3, 6)] == [
+        first, first + TAKE + 640 * 2**20, *[first + 2 * (TAKE + 640 * 2**20)] * 2
+    ]
+    # The December 15 pilot began with 66.1 GiB and could try only one of three.
+    monkeypatch.setattr(rt.shutil, "disk_usage", lambda path: type("U", (), {"free": int(66.1 * 2**30)}))
+    cycle.rig.free(vc.start_reserve(1))
+    with pytest.raises(rt.Blocked, match="scratch"):
+        cycle.rig.free(vc.start_reserve(3))
+
+
+def test_last_cycle_leaves_time_to_close_before_the_deadline(cycle):
+    """Run d4115eeb's last cycle met its deadline mid-copy: closing took 36 min
+    after the physical cutoff, which left only 10. The cutoff now leaves 45."""
+    import time
+
+    assert vc.CLOSE_RESERVE_S >= 36 * 60
+    with pytest.raises(rt.Blocked, match="time too short"):
+        cycle.acquire({"owner": cycle.owner}, time.time() + vc.CLOSE_RESERVE_S + vc.MIN_PHYSICAL_S - 60)
+    deadline = time.time() + 3600
+    lease, pin = cycle.acquire({"owner": cycle.owner}, deadline)
+    book = rt.read(cycle.desk / "booking.json")
+    assert deadline - book["physical_deadline"] >= vc.CLOSE_RESERVE_S

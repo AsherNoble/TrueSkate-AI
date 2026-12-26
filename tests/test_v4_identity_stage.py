@@ -86,7 +86,7 @@ def setup(rig, monkeypatch):
     released = lease.release("fixture")
     rt.write(work / "test-profile.json", dict(status="present", sha256=tracked))
     working = dict(
-        signed=rt.write(old / "signed.json", signed), revision=vs.REVISION,
+        signed=rt.write(old / "signed.json", signed), revision=st.REVISION,
         token=row["v4_token"], xctest=tracked, check=work.name, released=released,
         checked=checked, replies=5, game=True, idle=True, expires=expires,
     )
@@ -141,11 +141,13 @@ def test_copy_signed_and_verified_under_active_lease(setup):
     assert st._tree(s.product) == original
     assert rt.sha(s.rig.runtime / vs.CURRENT) == pointer
     proof = rt.read(s.folder / st.RECEIPT)
-    assert proof["original"]["revision"] == vs.REVISION
-    assert proof["diagnostic"]["revision"] == st.DIAG_REVISION != vs.REVISION
+    assert proof["original"]["revision"] == st.REVISION
+    assert proof["diagnostic"]["revision"] == st.DIAG_REVISION != st.REVISION
     assert not (s.folder / "signed.json").exists()
+    # The staged runner fails the previous build check and passes the promoted one.
     with pytest.raises(rt.Blocked):
-        vs.wda_library(s.app)
+        vs.wda_library(s.app, st.REVISION)
+    assert vs.wda_library(s.app) == proof["diagnostic"]["timing_library"]
     with pytest.raises(rt.Blocked):
         st.stage(s.rig, s.folder, delivered, s.deadline)
     lease = rt.Lease(s.rig, s.folder)
@@ -155,7 +157,41 @@ def test_copy_signed_and_verified_under_active_lease(setup):
     assert st.validate(s.rig, s.folder, s.deadline) == s.old
     assert st.validate_original(s.rig, s.folder, s.deadline) == s.old
     lease.release("readback")
-    assert vs.last_verified(s.rig)[0] == s.old
+    assert vs.last_verified(s.rig, st.REVISION)[0] == s.old
+
+
+@pytest.mark.parametrize("change", ["ready", "tamper", "helper", "promoted", "ticket"])
+def test_promotion_signs_staged_runner_with_verified_helper(setup, monkeypatch, change):
+    s = setup
+    delivered = s.rig.home / "input"
+    rt.write(delivered, library())
+    st.stage(s.rig, s.folder, delivered, s.deadline)
+    calls = []
+    monkeypatch.setattr(v4_renew, "stage", lambda *args, **kw: calls.append((args, kw)) or "expires")
+    monkeypatch.setattr(s.rig, "free", lambda: 70 * 2**30)
+    ticket = s.folder.name.removeprefix("V4-IDENTITY-")
+    name = "V4-XR2-promoted"
+    if change == "tamper":
+        rt.replace(s.app / st.LIB, (s.app / st.LIB).read_bytes().replace(b"activeAppInfo", b"activeBadInfo"))
+    if change == "helper":
+        helper = s.old / st.APPS[1]
+        rt.replace(helper / helper.stem, b"changed")
+    if change == "promoted":
+        monkeypatch.setattr(v4_renew, "PREVIOUS_REVISION", vs.REVISION)
+    if change == "ticket":
+        ticket = "f" * 12
+    if change == "ready":
+        assert v4_renew.stage_promoted(s.rig, name, ticket, s.deadline) == "expires"
+        (args, kw), = calls
+        assert args == (s.rig, s.rig.evidence / name,
+                        {st.APPS[0]: s.app, st.APPS[1]: s.old / st.APPS[1]}, s.deadline)
+        assert kw["identities"] == {hashlib.sha1(b"cert").hexdigest().upper()}
+        with pytest.raises(rt.Blocked, match="signing target"):
+            kw["signer"](s.app, "identity")
+    else:
+        with pytest.raises((rt.Blocked, FileNotFoundError)):
+            v4_renew.stage_promoted(s.rig, name, ticket, s.deadline)
+        assert not calls and not (s.rig.evidence / name).exists()
 
 
 @pytest.mark.parametrize("fault", [

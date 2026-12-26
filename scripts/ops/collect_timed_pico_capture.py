@@ -166,10 +166,23 @@ def native_timeline(movie, ffprobe, *, include_codec=False):
                 **({'codec_name':stream.get('codec_name')} if include_codec else {})), pts
 
 
+def recording_limit(plan_seconds):
+    """The native recorder length of the profile a plan of this length belongs to.
+
+    One minute unless the plan is exactly a long continuous profile's length:
+    a one-minute plan is never stretched to a longer recording."""
+    for duration_ms,_,seconds,_ in sched.LONG_CONTINUOUS_PROFILES.values():
+        if round(plan_seconds*1000)==duration_ms:
+            return seconds
+    return sched.recording_seconds(None)
+
+
 def validate_duration(pts, min_seconds):
     duration = pts[-1]-pts[0]
-    # Upper bound: the longest native recording profile (one minute unless a long profile).
-    longest=max(sched.recording_seconds(p) for p in (None,*sched.LONG_CONTINUOUS_PROFILES))
+    # Upper bound: the plan's own recording profile. With no plan length (0), as
+    # when a stopped movie is only exported, the longest profile bounds it.
+    longest=(recording_limit(min_seconds) if min_seconds>0 else
+             max(sched.recording_seconds(p) for p in (None,*sched.LONG_CONTINUOUS_PROFILES)))
     if not min_seconds <= duration <= longest or len(pts) < .95*60*duration:
         raise ValueError(f'native clip duration or frame count failed: {duration:.3f}s/{len(pts)}')
     return dict(frames=len(pts), duration_s=duration, max_frame_gap_s=max(b-a for a,b in zip(pts,pts[1:])))
@@ -227,23 +240,8 @@ def menu_check_options(args):
     return {'menu_check':False} if (getattr(args,'advisory_menu_check',False) and args.park in PARKS) else {}
 
 
-def deck_approval(approvals, park, skateboard):
-    """Agent-approved deck appearance for this park and board (operator instruction 2026-12-08).
-
-    An agent writes an entry only after looking at a rejected screenshot and its
-    reference and seeing the same deck (e.g. respawned rotated 180 degrees).
-    """
-    if approvals is None or skateboard is None or not Path(approvals).is_file():
-        return None
-    source=load(approvals)
-    if source.get('schema')!='deck-check-agent-approval-v1':
-        raise ValueError('unknown deck approval schema')
-    return next((dict(e,approvals_sha256=file_hash(approvals)) for e in source.get('approvals',[])
-                 if e.get('park')==park and e.get('skateboard')==skateboard),None)
-
-
 def validate_scene(image, park_reference, park, deck_reference, deck, *, skateboard=None, skateboard_reference=None,
-                   allow_idle_navigation=False, menu_check=True, deck_approvals=None):
+                   allow_idle_navigation=False, menu_check=True):
     # Workshop has distinct closed-door landmarks; other settled park views
     # use four independently matched regions above the equipped skateboard.
     if allow_idle_navigation and park not in PARKS:
@@ -274,11 +272,12 @@ def validate_scene(image, park_reference, park, deck_reference, deck, *, skatebo
             a,b = patch(image),patch(reference)
             score = float(np.abs(a-b).mean())
             orientation={}
-        approval=deck_approval(deck_approvals,park,skateboard) if score > 12 else None
-        if score > 12 and approval is None:
-            raise ValueError('visible deck differs from the supplied deck reference')
-        if approval is not None:
-            deck_proof.update(deck_check='agent-approved',deck_approval=approval)
+        if score > 12:
+            if skateboard is None:
+                raise ValueError('visible deck differs from the supplied deck reference')
+            # Record only (operator, 2026-12-16): the selector's menu check proves the
+            # board; a turned or worn respawn must not stop collection.
+            deck_proof['deck_check']='recorded-mismatch'
         deck_proof.update(reference_sha256=file_hash(reference), grip_mean_abs_colour_error=score,
                           evidence='operator-identified reference and visible grip comparison',**orientation)
     else:
@@ -702,22 +701,9 @@ def restore_cadence_dispatch_start(args,phone,base,recording,deadline,expired,ev
 
 
 
-def queue_deck_review(args, rejected):
-    """Leave a failed deck check for an agent's visual review (approve-deck.py)."""
-    try:
-        queue=args.out.parent/'deck-review-queue'/args.out.name;queue.mkdir(parents=True,exist_ok=True)
-        shutil.copyfile(rejected,queue/rejected.name)
-        if getattr(args,'skateboard_reference',None):
-            shutil.copyfile(args.skateboard_reference,queue/'skateboard-reference.png')
-        (queue/'pending.json').write_text(json.dumps(dict(park=args.park,skateboard=getattr(args,'skateboard',None),take=args.out.name)))
-    except OSError:
-        pass
-
-
 def verify_dispatched_scene(args, phone, deadline, event):
     """Allow the iOS app switch animation to settle within the existing dispatch budget."""
     image = args.out/'before-dispatch.png'
-    approvals = args.out.parent/'deck-check-approvals.json'
     attempt = 0
     while (remaining := deadline - time.monotonic()) > 0:
         attempt += 1
@@ -727,19 +713,16 @@ def verify_dispatched_scene(args, phone, deadline, event):
         image.write_bytes(base64.b64decode(encoded,validate=True))
         timing = dict(attempt=attempt,request_start_host_s=started,reply_end_host_s=received)
         try:
-            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args),**idle_navigation_options(args),**menu_check_options(args),
-                                   **({'deck_approvals':approvals} if approvals.is_file() else {}))
+            proof = validate_scene(image,args.park_reference,args.park,args.deck_reference,args.deck, **skateboard_options(args),**idle_navigation_options(args),**menu_check_options(args))
         except ValueError as exc:
             rejected = args.out/f'before-dispatch-rejected-{attempt}.png'
             image.rename(rejected)
             event('dispatch-scene',**timing,screenshot=rejected.name,verified=False,error=str(exc))
-            if 'visible deck differs' in str(exc):
-                queue_deck_review(args,rejected)
             time.sleep(max(0.,min(.10,deadline-time.monotonic())))
         else:
             board=proof.get('skateboard',{})
             event('dispatch-scene',**timing,screenshot=image.name,verified=True,
-                  **({'deck_check':'agent-approved','deck_approval_sha256':board['deck_approval']['approved_screenshot_sha256'],
+                  **({'deck_check':board['deck_check'],
                       'grip_mean_abs_colour_error':board['grip_mean_abs_colour_error']} if board.get('deck_check') else {}))
             return proof
     raise ValueError('settled stock scene did not match before the motion dispatch deadline')
@@ -1151,7 +1134,7 @@ def run_player(args, plan, phone, unsafe, *, expected_boot=None, witness_worker=
     if reader is None and os.getenv('TRUESKATE_V4_GAME_RETURN') == '1':
         deadline = PlaybackDeadline(done, unsafe, time.monotonic)
         if os.getenv('TRUESKATE_V4_IDENTITY_CHECK') == '1':
-            # Only a booking bound to the temporary XR2 runner sets this.
+            # V4 bookings set this; the promoted XR2 runner serves the route.
             from v4_identity_reader import IdentityTiming
             timing = IdentityTiming(deadline, session)
         else:

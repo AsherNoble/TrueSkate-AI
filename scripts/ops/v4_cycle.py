@@ -88,6 +88,12 @@ def stop_reason(capture, status, book, *, error=None):
         from v4_predispatch import RID
         from v4_timing import events
 
+        txn = capture.parent / "batch-01/restore-transaction"
+        batches = sorted(txn.glob("tunnel-batch-*"))
+        link = batches[-1] / "link-check.json" if batches else None
+        if link and link.is_file() and not (batches[-1] / "result.json").exists():
+            if read(link).get("gave_up_after_s") is not None:
+                return "Wi-Fi link to XR2 stayed slow"
         manifest = read(capture.parent / "manifest.json", book["manifest_sha256"])
         for row in reversed(manifest["recordings"]):
             rid = row["id"]
@@ -159,6 +165,24 @@ def environment(rig):
         "TRUESKATE_NATIVE_DECODE_THREADS": "2",
         "TRUESKATE_SWSCALE_THREADS": "2",
     }
+
+
+# After the last take's cutoff a cycle still finishes and packs (7 min), copies
+# to Drive (19-26 min) and verifies (1.5-3 min): run d4115eeb's last cycle needed
+# 36 min and met the deadline mid-copy (2026-12-17). Its physical end leaves this.
+CLOSE_RESERVE_S = 45 * 60
+# Least recording window worth a cycle: one or two 155 s takes, one per tunnel.
+MIN_PHYSICAL_S = 10 * 60
+
+
+def start_reserve(plans):
+    """Space to attempt the first three plans, as v4_capture_space.batch_room counts it.
+
+    Two unproved movies can each hold a full 3 GiB take while the next one
+    needs its own. Finished takes kept about 610 MiB each in V4e to V4g.
+    """
+    takes = min(3, plans)
+    return (13 + 3 * (takes - 1)) * GIB + (takes - 1) * 640 * 2**20
 
 
 class Cycle:
@@ -296,7 +320,9 @@ class Cycle:
         if self.spec["reclamation"] == "reclaim":
             durable_auth(self.rig.home)
         self.rig.free(13 * GIB)
-        return self.candidate(prior)
+        chosen = self.candidate(prior)
+        self.rig.free(start_reserve(len(chosen[2])))
+        return chosen
 
     def stage(self, prior):
         require(
@@ -369,8 +395,8 @@ class Cycle:
             extra["rolling_pair"] = True
             if self.index == 0 and not exported and self.spec.get("previous_setup"):
                 extra["scene_retry"] = self.spec["previous_setup"]["scene_retry"]
-        if "identity" in self.spec:
-            extra["identity_check"] = True
+        # Every V4 runner now serves the light foreground read.
+        extra["identity_check"] = True
         if exported:
             extra["withheld"] = exported
         elif self.index == 0 and withheld_ids(self.spec):
@@ -397,7 +423,7 @@ class Cycle:
 
     def acquire(self, base, deadline):
         require(
-            deadline - time.time() >= 30 * 60,
+            deadline - time.time() >= CLOSE_RESERVE_S + MIN_PHYSICAL_S,
             "campaign time too short for another capture",
         )
         lease = Lease(self.rig, self.desk, self.holds)
@@ -406,7 +432,7 @@ class Cycle:
             self.owner, "V4 bounded capture, settlement and closure", 240
         )
         try:
-            end = min(time.time() + 120 * 60, deadline - 10 * 60)
+            end = min(time.time() + 120 * 60, deadline - CLOSE_RESERVE_S)
             if "withheld" in base:
                 end = min(end, base["withheld"]["physical_deadline"])
                 require(end - time.time() >= 600, "original physical window expired")

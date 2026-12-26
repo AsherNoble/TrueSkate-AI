@@ -72,6 +72,17 @@ def test_ambiguous_or_zero_time_does_not_count():
         ev.ScopedTrace(io.BytesIO(), CODES).write(b'bad')
 
 
+def test_header_word_size_tolerates_stale_bytes_but_not_32_bit():
+    stale = bytearray(header())
+    stale[20:24] = b'st00'
+    event = record(100000000, ON_GLASS, 1, 0, 1, 1)
+    assert ev.decode(bytes(stale)+event, CODES, BEFORE, AFTER)['on_glass']
+    narrow = bytearray(header())
+    struct.pack_into('<I', narrow, 20, 0)
+    with pytest.raises(ValueError, match='word size'):
+        ev.decode(bytes(narrow)+event, CODES, BEFORE, AFTER)
+
+
 def test_ownership_and_native_triggers(tmp_path):
     run = tmp_path/'native'; run.mkdir()
     (run/'capture-control').mkdir()
