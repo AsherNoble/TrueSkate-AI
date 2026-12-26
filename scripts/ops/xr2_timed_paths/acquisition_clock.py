@@ -25,8 +25,15 @@ def marker_id(frame, top_fraction=.12):
     """White pilot, sixteen unambiguous binary cells, black pilot."""
     h, w = frame.shape
     y = round(top_fraction*h + .75*w/20)
-    centers = [int((1.5+i)*w/20) for i in range(18)]
-    levels = np.asarray([np.median(frame[y-1:y+2, x-2:x+3]) for x in centers])
+    if w == 200 and frame.dtype == np.uint8 and 1 <= y < h-1:
+        # Same 18 cells, centres 15 through 185. For 15 bytes the median is
+        # element seven of a partition. Promote before subtracting black.
+        cells = frame[y-1:y+2, 13:193].reshape(3,18,10)[:,:,:5]
+        samples = cells.transpose(1,0,2).reshape(18,15)
+        levels = np.partition(samples,7,axis=1)[:,7].astype(np.float64)
+    else:
+        centers = [int((1.5+i)*w/20) for i in range(18)]
+        levels = np.asarray([np.median(frame[y-1:y+2, x-2:x+3]) for x in centers])
     white, black = levels[0], levels[-1]
     if white-black < 100:
         return None

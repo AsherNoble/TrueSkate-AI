@@ -7,10 +7,10 @@ import shutil
 
 from trueskate_ai.idm.timed_dataset import FRAME_SHAPE, episode_selection, episode_union, validate_episode_spans
 from trueskate_ai.idm.timed_recut import recut_episodes
+from v4_runtime import FLOOR, STORAGE_RESERVE
 
 
 GIB = 1024**3
-FLOOR = 50 * GIB
 SCRATCH = 2 * GIB
 TAKE = 3 * GIB
 SIDECARS = 16 * 1024**2
@@ -53,5 +53,7 @@ def reservation(capture):
 def batch_room(capture):
     """Count complete new three-minute takes, subject to the outer two-take cap."""
     reserved = reservation(capture)
-    usable = shutil.disk_usage(capture).free - FLOOR - SCRATCH - reserved
+    # Storage must start before it can reclaim anything. Keep its reserve
+    # even if the collector needs all its own scratch through handoff.
+    usable = shutil.disk_usage(capture).free - FLOOR - STORAGE_RESERVE - SCRATCH - reserved
     return max(0, min(2, usable // TAKE))

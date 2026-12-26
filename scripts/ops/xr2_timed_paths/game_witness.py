@@ -46,7 +46,8 @@ def clock_regions(pts, captures, model, max_time_us):
     return boundaries,regions
 
 
-def fit_bookends(folder,max_time_us,*,top_fraction=.12,observe_frame=None,decoded=None,record=None):
+def marker_inputs(folder):
+    """Bind both marker periods to the helper lifecycle and this exact recording."""
     from .workshop_bookends import lifecycle_windows
     manifest=load(folder/'marker-bookends.json')
     log_path,logs=phone_log(folder)
@@ -57,6 +58,63 @@ def fit_bookends(folder,max_time_us,*,top_fraction=.12,observe_frame=None,decode
     windows=lifecycle_windows(log_path,manifest['run'])
     if windows!=manifest.get('windows'):
         raise ValueError('helper bookends disagree with the phone lifecycle log')
+    return manifest,log_path,logs,recording,windows
+
+
+class MarkerFitError(ValueError):
+    """Keep the rejected fit's existing measurements for optional offline reporting."""
+
+    def __init__(self, logs, windows, marks, model):
+        super().__init__('marker presentation fit exceeds clock budget')
+        self.logs, self.windows, self.marks, self.model = logs, windows, marks, model
+
+    def diagnostic(self):
+        # A display-link target is a request. Never use it as a presentation
+        # timestamp for the fit or as evidence for gameplay labels.
+        targets = {}
+        shown = {}
+        for row in self.logs:
+            if row['kind'] == 'display_request':
+                code = row['frame_id']
+                target = row['link_target_s']
+                if code in targets or not math.isfinite(target):
+                    return None
+                targets[code] = target
+            elif row['kind'] == 'presented' and row['presented_uptime_s'] > 0:
+                shown[row['frame_id']] = row['presented_uptime_s']
+        if not shown.keys() <= targets.keys():
+            return None
+        period_ms = 1000 / 60
+        lag = {code: 1000 * (t - targets[code]) for code, t in shown.items()}
+        if not all(map(math.isfinite, lag.values())):
+            return None
+        double = {k for k, ms in lag.items() if abs(ms - 2*period_ms) < period_ms/2}
+        result = {k:self.model[k] for k in ('fit_codes','heldout_codes',
+                                            'heldout_max_absolute_ms','all_unique_max_absolute_ms')}
+        for window, block in zip(self.windows, self.marks, strict=True):
+            ids = {k for k, t in shown.items() if window['start_uptime_s'] <= t <= window['end_uptime_s']}
+            first = {}
+            for row in block:
+                first.setdefault(row[2], row)
+            unique = list(first.values())
+            jumps = []
+            for prev, cur in zip(unique, unique[1:]):
+                delta = 1000 * ((cur[1]-prev[1]) - (cur[3]-prev[3]))
+                if abs(delta) > period_ms/2:
+                    vs_target = 1000 * ((cur[1]-prev[1]) - (targets[cur[2]]-targets[prev[2]]))
+                    jumps.append(dict(frame=int(cur[0]), code=int(cur[2]),
+                                      pts_minus_display_interval_ms=round(delta,4),
+                                      pts_minus_target_interval_ms=round(vs_target,4),
+                                      target_to_display_ms=[round(lag[k],4) for k in (prev[2],cur[2])]))
+            result[window['role']] = dict(
+                presented=len(ids), matched=len(unique),
+                two_refresh_presentations=len(ids & double), two_refresh_matches=len(first.keys() & double),
+                jumps=len(jumps), first_jumps=jumps[:8])
+        return result
+
+
+def fit_bookends(folder,max_time_us,*,top_fraction=.12,observe_frame=None,decoded=None,record=None):
+    manifest,log_path,logs,recording,windows=marker_inputs(folder)
     pts,codes=read_movie(folder,top_fraction=top_fraction,observe_frame=observe_frame,decoded=decoded,record=record)
     frames,counts=matched_presentations(pts,codes,logs)
     # Numeric code equality in the game can arise by accident. Qualify only runs of
@@ -85,7 +143,7 @@ def fit_bookends(folder,max_time_us,*,top_fraction=.12,observe_frame=None,decode
     # Fit validation must include a presentation at each end even for short bookends.
     present={f[0]:f for f in bookends}
     if opening[-1][3]>=closing[0][3] or model['heldout_max_absolute_ms']*1000>max_time_us:
-        raise ValueError('marker presentation fit exceeds clock budget')
+        raise MarkerFitError(logs, windows, marks, model)
     report=dict(marker_fit=model,marker_counts=counts,marker_sha256=digest(log_path),
                 opening_matches=len(opening),closing_matches=len(closing),run=manifest['run'],
                 recording_uuid=recording['uuid'])

@@ -104,17 +104,114 @@ def physical_recording(folder,uid,windows,budget,*,include_bounds=False):
     return (*result,hold_bounds) if include_bounds else result
 
 
-def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
+def _dispatch_hint(folder):
+    """A bounded work hint only. No timing or phase decision uses these limits."""
+    try:
+        events=[json.loads(line) for line in (folder/'events.jsonl').read_text().splitlines()]
+        start,=[e['host_s'] for e in events if e['event']=='start-confirmed']
+        shot,=[e for e in events if e['event']=='dispatch-scene' and e.get('verified') is True]
+        pts=np.asarray(load(folder/'native_pts.json'),float)
+        lo=float(shot['request_start_host_s'])-start
+        hi=float(shot['reply_end_host_s'])-start
+        if pts.ndim!=1 or not len(pts) or not 0<=lo<hi:
+            return range(0)
+        a,b=np.searchsorted(pts-pts[0],(lo-.50,hi+.50))
+        return range(a,b) if 0<b-a<=180 else range(0)
+    except (OSError,ValueError,TypeError,KeyError,IndexError,OverflowError):
+        return range(0)
+
+
+def _scope_grid(image,xy):
+    if xy is None:
+        h,w=image.shape
+        xy=np.ix_((h*(.18+.70*(np.arange(128)+.5)/128)).astype(int),
+                  (w*(.08+.84*(np.arange(80)+.5)/80)).astype(int))
+    sums=image[xy].reshape(32,4,20,4).sum(axis=(1,3))
+    return ((sums+8)//16).astype(np.uint8).ravel(),xy
+
+
+def _decode_source_stamp(folder):
+    # Existing SHA and PTS checks still apply. Also reject transient rewrites
+    # restored to their original bytes before those checks run.
+    states=((folder/name).stat() for name in ('native.mp4','native_pts.json','export.json'))
+    return tuple((s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns) for s in states)
+
+
+class _SceneryDeltas:
+    """Exact per-neighbour four-region measurements for the stock absolute matcher."""
+    def __init__(self,values,count):
+        if (values.shape!=(count-1,4) or values.dtype!=np.float64 or count<2
+                or not np.isfinite(values).all() or np.any((values<0)|(values>255))):
+            raise ValueError('invalid scenery measurements')
+        self.values=values
+
+
+class _SceneryStream:
+    """Use the original 96-edge kernel with one boundary image shared by adjoining blocks."""
+    def __init__(self):
+        self.frames=np.empty((97,448,207),dtype=np.uint8)
+        self.used=0
+        self.count=0
+        self.blocks=[]
+
+    def append(self,image):
+        if image.shape!=(448,207) or image.dtype!=np.uint8:
+            raise ValueError('unexpected stock layout')
+        self.frames[self.used]=image
+        self.used+=1
+        self.count+=1
+        if self.used==len(self.frames):
+            self.blocks.append(scenery_differences(self.frames))
+            self.frames[0]=self.frames[-1]
+            self.used=1
+
+    def finish(self,count):
+        if count!=self.count or count<2:
+            raise ValueError('scenery count disagrees with decoded timeline')
+        if self.used>1:
+            self.blocks.append(scenery_differences(self.frames[:self.used]))
+            self.used=1
+        return _SceneryDeltas(np.concatenate(self.blocks),count)
+
+
+def read_cadence_movie(folder,max_time_us,*,include_bookends=False,prime_profile=None,source_stamp=None,stream_scenery=False):
     """Extract layout images and screenshot grids from the verified marker decode."""
     from trueskate_ai.collection.native_video import make_swscale_reformatter
     from trueskate_ai.collection import native_decode_cache as decode_cache
+    if source_stamp is None:source_stamp=_decode_source_stamp(folder)
+    def check_source():
+        if _decode_source_stamp(folder)!=source_stamp:
+            raise ValueError('native export changed during decode')
     small,grids=[],[]
+    # Only the two v3 stock profiles consume this derivative. All legacy
+    # layout matchers and moving diagnostic qualifications still get pixels.
+    if stream_scenery:
+        try:
+            small=_SceneryStream()
+        except MemoryError:
+            stream_scenery=False
     layout,full_gray=make_swscale_reformatter(),make_swscale_reformatter()
     lazy=os.environ.get('TRUESKATE_LAZY_SCOPE_GRIDS')=='1'
+    # This is a private in-memory optimization of the current full decode.
+    # Missing indices still use DeferredScopeGrids' original sequential decoder.
+    hint=_dispatch_hint(folder) if lazy and prime_profile in BOOKENDS_PROFILES else range(0)
+    direct=prime_profile==STOCK_BT709_BOOKENDS_PROFILE
+    primed={}
     xy=None;source_shape=None
+    # Allocate one layout array only when the optional writer knows a count.
+    buffer=None
+    filled=0
     def observe(frame):
-        nonlocal xy,source_shape
-        small.append(layout(frame,width=207,height=448,format='gray',interpolation='AREA').to_ndarray())
+        nonlocal xy,source_shape,hint,buffer,filled
+        image=layout(frame,width=207,height=448,format='gray',interpolation='AREA').to_ndarray()
+        if buffer is not None and (filled>=len(buffer) or image.shape!=buffer.shape[1:] or image.dtype!=buffer.dtype):
+            small.extend(buffer[:filled])
+            buffer=None
+        if buffer is None:
+            small.append(image)
+        else:
+            buffer[filled]=image
+        filled+=1
         if lazy:
             # Screenshot grids are only needed for the exact authenticated
             # screenshot-request windows of actual possible phases. The
@@ -122,6 +219,15 @@ def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
             shape=(frame.height,frame.width)
             if source_shape is None:source_shape=shape
             elif source_shape!=shape:raise ValueError('native frame size changed during phase verification')
+            index=filled-1
+            if index in hint:
+                try:
+                    image=_full_range_y(frame) if direct else full_gray(frame,format='gray').to_ndarray()
+                    primed[index],xy=_scope_grid(image,xy)
+                except (ValueError,TypeError,OSError,RuntimeError,IndexError,MemoryError):
+                    # A rejected hint can only force the usual checked decode.
+                    primed.clear()
+                    hint=range(0)
             if writer is not None:
                 writer.frame(frame)
             return
@@ -140,27 +246,51 @@ def read_cadence_movie(folder,max_time_us,*,include_bookends=False):
         # Lazy scope grids record no grids; their selected grids are rebuilt
         # from the movie exactly as after an ordinary decode.
         witness_modules=_decode_cache_modules()
-        cached=decode_cache.read(folder,need=('pts','codes','small') if lazy else ('pts','codes','small','grids'),
-                                 witness_modules=witness_modules)
+        if stream_scenery:
+            from . import cadence_pixels
+            witness_modules=(*witness_modules,cadence_pixels)
+        need=('pts','codes','scenery' if stream_scenery else 'small')
+        cached=decode_cache.read(folder,need=need if lazy else (*need,'grids'),witness_modules=witness_modules)
         if cached is not None:
             native,(pts,_,opening,closing,_)=fit_bookends(folder,max_time_us,
                 decoded=(cached.pts.tolist(),cached.marker_codes()))
             grids=(DeferredScopeGrids(folder,pts,(cached.height,cached.width)) if lazy else cached.grids)
-            result=native,pts,cached.small,grids
+            check_source()
+            layouts=_SceneryDeltas(cached.scenery,len(pts)) if stream_scenery else cached.small
+            result=native,pts,layouts,grids
             return (*result,(opening,closing)) if include_bookends else result
         try:
-            writer=decode_cache.Writer(folder,len(load(folder/'native_pts.json')),witness_modules)
+            count=len(load(folder/'native_pts.json'))
+            writer=decode_cache.Writer(folder,count,witness_modules)
         except (OSError,ValueError,KeyError,TypeError):
             writer=None
+        else:
+            if not stream_scenery and 2<=count<=10800:
+                try:
+                    buffer=np.empty((count,448,207),dtype=np.uint8)
+                except MemoryError:
+                    buffer=None
     codes=[]
     try:
         native,(pts,_,opening,closing,_)=fit_bookends(folder,max_time_us,observe_frame=observe,record=codes.extend)
+        scope=DeferredScopeGrids(folder,pts,source_shape,bt709=direct) if lazy else np.stack(grids)
+        if primed:
+            scope.cache.update(primed)
+        if stream_scenery:
+            layouts=small.finish(len(pts))
+        else:
+            layouts=buffer[:filled] if buffer is not None and filled else np.stack(small)
+        result=native,pts,layouts,scope
+        check_source()
+        if writer is not None:
+            if stream_scenery:
+                writer.commit(codes,None,None if lazy else scope,scenery=layouts.values,check_source=check_source)
+            else:
+                writer.commit(codes,layouts,None if lazy else scope,check_source=check_source)
+            check_source()
     except BaseException:
         if writer is not None:writer.abort()
         raise
-    result=native,pts,np.stack(small),DeferredScopeGrids(folder,pts,source_shape) if lazy else np.stack(grids)
-    if writer is not None:
-        writer.commit(codes,result[2],None if lazy else result[3])
     return (*result,(opening,closing)) if include_bookends else result
 
 
@@ -206,12 +336,7 @@ class DeferredScopeGrids:
                     raise ValueError('native frame size changed during phase verification')
                 if i in missing:
                     image=_full_range_y(frame) if self.bt709 else gray(frame,format='gray').to_ndarray()
-                    if xy is None:
-                        h,w=image.shape
-                        xy=np.ix_((h*(.18+.70*(np.arange(128)+.5)/128)).astype(int),
-                                  (w*(.08+.84*(np.arange(80)+.5)/80)).astype(int))
-                    sums=image[xy].reshape(32,4,20,4).sum(axis=(1,3))
-                    self.cache[i]=((sums+8)//16).astype(np.uint8).ravel()
+                    self.cache[i],xy=_scope_grid(image,xy)
                 if i==last:break
         if not missing<=self.cache.keys():
             raise ValueError('native decode ended before authenticated screenshot window')
@@ -334,7 +459,8 @@ def absolute_stock_match(folder,uid,native,pts,phys,hold_bounds,trace_error,smal
             finally:
                 cache.collect_only=False
             grids.prefetch(cache.pending_indices)
-    result=absolute_phase_match(pts,phys,hold_bounds,scenery_differences(small),scope,
+    differences=small.values if isinstance(small,_SceneryDeltas) else scenery_differences(small)
+    result=absolute_phase_match(pts,phys,hold_bounds,differences,scope,
                                budget-trace_error,trace_error,eligible_holds=eligible,allow_equal_pair=allow_equal_pair,
                                allow_single_hold=allow_single_hold,prepare_scope=prepare)
     cache.verify_unchanged()
@@ -426,14 +552,67 @@ def stock_profile(qualification):
     return STOCK_BT709_BOOKENDS_PROFILE
 
 
-def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
+def _phase_ruled_out(folder, uid, source_stamp, transfer):
+    """Time alone can sometimes rule out every alignment before a second pixel pass.
+
+    The caller has already verified the full acquisition, including the original
+    decoded frame timestamps, exact movie and cleanup. This path cannot admit
+    anything. Rebuild all ordinary proof on any uncertain or inconclusive input.
+    """
+    try:
+        from finalize_deferred_native import FINAL, RAW, SCHEMA as TRANSFER_SCHEMA
+        from ..game_witness import marker_inputs
+        from .cadence_pixels import phase_impossible
+
+        if (not isinstance(transfer,dict) or transfer.get('schema') != TRANSFER_SCHEMA
+                or UUID(transfer['recording_uuid']) != uid or load(folder/FINAL) != transfer
+                or load(folder/'capture.json') != transfer['capture']
+                or digest(folder/RAW) != transfer['raw_acquisition_sha256']):
+            return False
+        pins = transfer['evidence']
+        if any(digest(folder/name) != pins[name]
+               for name in ('native_pts.json', 'native-clock.json', 'export.json')):
+            return False
+        manifest, log_path, _, recording, windows = marker_inputs(folder)
+        raw = load(folder/RAW)['raw_sha256']
+        stock = load(folder/MANIFEST)
+        if (UUID(recording['uuid']) != uid or manifest['run'] != stock['run']
+                or UUID(stock['recording_uuid']) != uid):
+            return False
+        pts = load(folder/'native_pts.json')
+        physical, _, error, _, hashes, bounds = physical_recording(
+            folder, uid, windows, .005, include_bounds=True)
+        if not phase_impossible(pts, physical, bounds, .005-error):
+            return False
+        if hashes['display.ktrace'] == stock['moving_diagnostic']['display_sha256']:
+            return False
+        return (_decode_source_stamp(folder) == source_stamp
+                and digest(folder/RAW) == transfer['raw_acquisition_sha256']
+                and all(digest(folder/name) == raw[name] for name in (
+                    log_path.name, 'recording.json', MANIFEST, 'marker-bookends.json'))
+                and load(folder/'capture.json') == transfer['capture']
+                and digest(folder/'native-clock.json') == pins['native-clock.json']
+                and load(folder/MANIFEST) == stock
+                and load(folder/FINAL) == transfer
+                and load(folder/'marker-bookends.json') == manifest
+                and all(digest(folder/'switch-instruments'/name) == pin == raw['switch-instruments/'+name]
+                        for name, pin in hashes.items()))
+    except Exception:
+        # Only the ordinary verifier decides how malformed evidence is handled.
+        return False
+
+
+def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None,fresh_transfer=None):
     folder=Path(folder)
     profiles=((BIDIRECTIONAL_PROFILE,ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,*BOOKENDS_PROFILES)
               if stock else (DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE,DIAGNOSTIC_BT709_PROFILE))
     if alignment_profile is not None and alignment_profile not in profiles:
         raise ValueError('unsupported stock display alignment profile')
     uid=UUID(load(folder/'recording.json')['uuid'])
-    exp=load(folder/'export.json')
+    # Bind both phases and the final receipt to the bytes checked before decode.
+    source_stamp=_decode_source_stamp(folder)
+    export_bytes=(folder/'export.json').read_bytes()
+    exp=json.loads(export_bytes.decode('utf-8'))
     movie=folder/'native.mp4'
     if UUID(exp['uuid'])!=uid or movie.stat().st_size!=exp['bytes'] or digest(movie)!=exp['sha256']:
         raise ValueError('display-clock native movie identity or bytes changed')
@@ -453,14 +632,26 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
                            reference_sha256=scene['reference_sha256'])
     else:
         shot=folder/('game-coast-opening.png' if (folder/'game-coast.json').exists() else 'before-dispatch.png')
-    if bookends:
-        native,pts,small,grids,marker_blocks=read_cadence_movie(folder,max_time_us,include_bookends=True)
+    if (fresh_transfer is not None and stock and bookends and max_time_us==5000
+            and _phase_ruled_out(folder,uid,source_stamp,fresh_transfer)):
+        raise ValueError('independent display phase impossible from saved frame times and physical holds before motion checks')
+    prime=bookends and stock and os.environ.get('TRUESKATE_PRIME_DISPATCH_GRIDS')=='1'
+    stream=bookends and stock and os.environ.get('TRUESKATE_STREAM_SCENERY')=='1'
+    if prime or stream:
+        native,pts,small,grids,marker_blocks=read_cadence_movie(
+            folder,max_time_us,include_bookends=True,prime_profile=alignment_profile if prime else None,
+            stream_scenery=stream,source_stamp=source_stamp)
+    elif bookends:
+        native,pts,small,grids,marker_blocks=read_cadence_movie(folder,max_time_us,include_bookends=True,source_stamp=source_stamp)
     else:
-        native,pts,small,grids=read_cadence_movie(folder,max_time_us)
+        native,pts,small,grids=read_cadence_movie(folder,max_time_us,source_stamp=source_stamp)
     if bt709:
         # The old grayscale cache cannot supply direct luma. Retain the original
-        # small images for motion and apply identical time masks and grid positions.
-        grids=DeferredScopeGrids(folder,pts,source_shape,bt709=True)
+        # layout transform for motion and apply identical time masks and grid positions.
+        if not isinstance(grids,DeferredScopeGrids) or not grids.bt709 or grids.source_shape!=source_shape:
+            grids=DeferredScopeGrids(folder,pts,source_shape,bt709=True)
+    if isinstance(grids,DeferredScopeGrids) and grids.video_hash!=exp['sha256']:
+        raise ValueError('native export changed during phase verification')
     windows=load(folder/'marker-bookends.json')['windows']
     absolute=alignment_profile in (ABSOLUTE_PROFILE,ABSOLUTE_EQUAL_PAIR_PROFILE,*BOOKENDS_PROFILES,
                                    DIAGNOSTIC_ABSOLUTE_PROFILE,DIAGNOSTIC_EQUAL_PAIR_PROFILE,DIAGNOSTIC_BT709_PROFILE)
@@ -533,11 +724,13 @@ def measure(folder,max_time_us=5000,*,stock=False,alignment_profile=None):
     if not regions:
         raise ValueError('no supported continuous native gameplay interval')
     if isinstance(grids,DeferredScopeGrids):grids.verify_unchanged()
+    if (folder/'export.json').read_bytes()!=export_bytes or _decode_source_stamp(folder)!=source_stamp:
+        raise ValueError('native export changed during phase verification')
     longest=max(r['last_frame']-r['first_frame']+1 for r in regions)
     return dict(native,helper_marker_fit=native['marker_fit'],marker_fit=model,method=SOURCE,
                 match=match,matched_frames=b-a+1-len(excluded),game_frames=[lo,hi],regions=regions,
                 maximum_continuous_frames=longest,available_window_lengths=[n for n in (120,300,600) if n<=longest],
-                native_export_sha256=digest(folder/'export.json'),display_evidence_sha256=hashes,
+                native_export_sha256=hashlib.sha256(export_bytes).hexdigest(),display_evidence_sha256=hashes,
                 physical_helper_checks=checks,display_max_residual_ms=trace_error*1000)
 
 
@@ -740,7 +933,7 @@ def qualify_diagnostic(folder,*,park=None,reference=None,cache_dir=None):
     return result
 
 
-def verify_stock(folder,max_time_us):
+def verify_stock(folder,max_time_us,*,fresh_transfer=None):
     manifest=load(folder/MANIFEST)
     cap=load(folder/'capture.json')
     if (cap.get('status')!='captured' or cap.get('touch_anchors') is not True
@@ -761,7 +954,8 @@ def verify_stock(folder,max_time_us):
     profile=manifest.get('alignment_profile')
     if profile==STOCK_BT709_BOOKENDS_PROFILE and stock_profile(prior)!=profile:
         raise ValueError('BT.709 stock profile needs its matching moving diagnostic')
-    result=measure(folder,max_time_us,stock=True,alignment_profile=profile)
+    options={} if fresh_transfer is None else {'fresh_transfer':fresh_transfer}
+    result=measure(folder,max_time_us,stock=True,alignment_profile=profile,**options)
     if result['run']!=manifest['run'] or result['display_evidence_sha256']['display.ktrace']==prior['display_sha256']:
         raise ValueError('stock display witness identity mismatch')
     return dict(result,witness_sha256=digest(folder/MANIFEST))

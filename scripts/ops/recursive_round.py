@@ -102,6 +102,10 @@ def make_binding(manifest, summary, *, deep=True):
     summary = Path(summary).resolve()
     proof = qualify(summary, deep=deep)
     _check_rows(manifest, proof)
+    return _binding_record(summary, proof)
+
+
+def _binding_record(summary, proof):
     return dict(schema=SCHEMA, summary=str(summary), summary_sha256=file_hash(summary),
                 candidate_sha256=proof['base']['candidate_sha256'],
                 original_sha256=proof['base']['original_sha256'],
@@ -123,6 +127,33 @@ def validate_binding(manifest, root, state):
     import collect_timed_pico_capture, physical_profile_epoch, prior_pilot_smoke, round_binding_memo, run_timed_pico_campaign
     code = [Path(m.__file__).resolve() for m in (sys.modules[__name__], collect_timed_pico_capture, physical_profile_epoch,
                                                  prior_pilot_smoke, round_binding_memo, run_timed_pico_campaign)]
+    if (os.environ.get('TRUESKATE_SPLIT_ROUND_MEMO') == '1'
+            and os.environ.get(round_binding_memo.ENV)):
+        # The selector updates the manifest directory. Keep that parent in
+        # the row check while tracking all qualification dependencies in a
+        # separate memo. Both keys bind the full proof, manifest and code.
+        def check_qualification():
+            summary = Path(proof['summary']).resolve()
+            if _binding_record(summary, qualify(summary, deep=False)) != proof:
+                raise ValueError('round epoch qualification, receiver or smoke evidence changed')
+
+        def check_rows():
+            _check_rows(Path(manifest).resolve(), proof['qualification'])
+
+        # Recheck the qualification identities after a potentially slow row pass.
+        qualification = ('qualification', check_qualification)
+        for scope, action in (qualification, ('rows', check_rows), qualification):
+            if state['manifest_sha256'] != file_hash(manifest):
+                raise ValueError('round manifest changed during binding checks')
+            material = dict(round_epoch=proof, binding_scope=scope)
+            def verified(action=action, material=material):
+                action()
+                return material
+            if round_binding_memo.memoized(manifest, material, verified, code) != material:
+                raise ValueError('round binding check returned unexpected evidence')
+        if state['manifest_sha256'] != file_hash(manifest):
+            raise ValueError('round manifest changed during binding checks')
+        return proof
     return round_binding_memo.memoized(manifest, proof, check, code)
 
 

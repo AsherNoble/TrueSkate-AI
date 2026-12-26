@@ -5,6 +5,66 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-14 — XR2 foreground comparison (V4-147-20261214)
+
+- **Ran** Compared a shorter app check with the usual one on XR2. The robot and recorder stayed off. Restored the original signed runner and checked its live version.
+- **Result** All 215 idle replies named the game. Median time fell from 230 to 129 ms. Both methods stayed within two seconds. Including the earlier Paris stop gives 80.42 verified clips per service hour. [Evidence](experiments/V4-147-20261214.md)
+- **Decision** Keep collection off and the original runner installed. Test the shorter check under recording load only with separate approval. Keep the 5 ms and two-second limits.
+
+## 2026-12-14 — Paris connection failures (V4-147-20261214)
+
+- **Ran** Retried the empty scene setup via Inbound and ran three fresh Paris schedules. Replayed historical costs at two simultaneous Drive uploads.
+- **Result** Two foreground checks timed out during play and the last screenshot timed out before play. The controller released the rig with zero clips. The estimated clean rate rises from 106 to 160 per hour when two recordings share an archive. [Pilot and assumptions](experiments/V4-147-20261214.md)
+- **Decision** Leave the stopped packet closed to dispatch. Measure connection delays without recording. Keep the original timing and safety limits.
+
+## 2026-12-14 — V4 service clock (V4-147-20261214)
+
+- **Ran** Replayed the eight releases and three zero-yield attempts, excluding only the 69,934.609908 seconds between H02 release and H03 start.
+- **Result** The 2,705 archived clips took 32.806 service hours at 82.45 per hour. Resampling the eleven attempts puts the middle 80% at 149–226 hours for the remaining 14,656 clips.
+- **Decision** Keep 147 verified clips per hour fixed. Count failures and recovery. Preserve original calendar clocks and prior launch scores.
+
+## 2026-12-14 — V4 handback pricing and restart checks (V4-RELIABILITY-20261214)
+
+- **Ran** Priced storage for C–H and replayed the six overlapping release pairs B–C through G–H using only earlier history. Interrupted the two-cycle offline runner from launch through alert cleanup.
+- **Result** Keeping full storage time cut median absolute error from 20.75 to 17.07 minutes. The six pair forecasts missed by a median 3.32 hours at launch and 2.64 at the second start. Four of six fell inside each range. Failed alert registration blocked dispatch. [Evidence](experiments/V4-RELIABILITY-20261214.md)
+- **Decision** Keep measured storage time for new campaigns. Preserve recorded forecasts, suspend unsupported estimates and leave collection off. Two consecutive live releases remain unproven.
+
+## 2026-12-14 — Time between bookings explains much of V4 variability (V4-RELIABILITY-20261214)
+
+- **Ran** Reconciled 23 collector bookings for D–H with the five archive releases, then checked the interruption clocks for three stopped blocks.
+- **Result** Between-booking gaps inside D–H totaled 23.48 hours. The three stops added 1.72 interrupted hours. Together they account for 48.26% of the 52.23 campaign hours. The longest single gap was 19 hours 26 minutes before H03.
+- **Decision** Keep these costs in the estimate. Measure the transition from collection to storage on future releases. Do not assume that every gap can be removed.
+
+## 2026-12-14 — Newark validation spent the remaining three schedules (V4-RELIABILITY-20261214)
+
+- **Ran** Checked all three withheld movies and matched 30,185 native timestamps. Replayed the four completed Paris and Newark timing refusals from laptop backups.
+- **Result** One Newark fit missed 5 ms on all 67 held-out codes. The other two had no distinctive game display pattern. All four original refusals reproduced. The new early check found the three impossible alignments in about a second each. [Results](experiments/V4-RELIABILITY-20261214.md)
+- **Decision** Keep collection off. Both validation blocks yielded zero and the rig is released. Keep the nine spent IDs excluded. Resolve the timing and foreground issues before another launch.
+
+## 2026-12-14 — Paris validation withheld at the independent clock gate (V4-RELIABILITY-20261214)
+
+- **Ran** Checked all three stored movies against the released rig receipts. Independent decoding matched all 14,570 presentation timestamps. The final 168.365-second recording had three eligible holds and nine native gaps.
+- **Result** Twelve candidate pairs gave no qualifying pattern for an absolute display phase. Withholding the entire 73-clip block cost 41.14 minutes including 9.22 minutes interrupted. The hardware cap was clear. No archive was published. [Timing and recovery](experiments/V4-RELIABILITY-20261214.md)
+- **Decision** Keep all three movies and exclude all three schedules. Limit the remaining validation to the three original Newark schedules. Keep the 5 ms rule and count this time against throughput.
+
+## 2026-12-14 — XR2 foreground timeouts during Paris validation (V4-RELIABILITY-20261214)
+
+- **Ran** Used one persistent connection for the first scheduled Paris playback. The next fresh take used the original client. Both used the same two-second guard.
+- **Result** The first client completed 41 of 42 reads, with 178 ms median and 1,253 ms maximum completed latency. The two playbacks stopped after 34.54 and 11.00 seconds. Both exports cleared and remained withheld. The second stop recovered automatically.
+- **Decision** Leave the persistent client disabled for V4. An offline replay showed that two short reads could return a valid reply after 2.255 seconds. Check total elapsed time and keep the same limit and fault cap. Phone and link latency remain unresolved.
+
+## 2026-12-14 — Opening V4i attempt preserved after three stops (V4-RELIABILITY-20261214)
+
+- **Ran** Renewed the existing XR2 builds after a WDA refusal. Resumed twice after inspected opening calibrations. Verified disarm and stock firmware after each attempt.
+- **Result** Two schedules stopped before recording. The third failed all ten deck checks before gameplay. Export and cleanup passed, and an independent decode found 1,194 frames. The 114.91 minutes included 94.14 interrupted, with zero yield. Four separate incidents reached the notification provider.
+- **Decision** Preserve the blocked run, including the movie, and exclude all three IDs. With operator review, validate two 73-clip cycles on previously successful Paris and Newark boards within the original cutoff.
+
+## 2026-12-14 — V4h settled offline and archived (V4-RELIABILITY-20261214)
+
+- **Ran** Reconciled H03 without a new take. Reopened the closed bundle, restored 169 files for 70168, repeated deep admission and checked all 27 cloud objects from the laptop and rig.
+- **Result** Two recordings contributed 146 clips. The reversed deck, timing failure and pre-dispatch menu refusal contributed zero. Reclaiming four verified originals left 73.09 GiB free. A–H reached 2,705 clips in 48.87 active campaign hours including recovery.
+- **Decision** Keep the protected evidence. Run the controller from the rig with the 155-second V4 profile, three-minute recording cap, one take per tunnel and separate storage release.
+
 ## 2026-12-13 — Reusing the WDA connection during one playback
 
 - **Ran** Sent 300 fresh foreground reads through each client to a local mock server. Checked broken connections, late replies and app changes.
@@ -93,7 +153,7 @@ them. Link a record only when one exists. Current state lives in
 
 - **Ran** archived six admitted recordings and 438 clips. The laptop matched all 69 Drive objects. A full 190-file restore reproduced the admission digest on the rig. No model was scored.
 - **Result** publication took 20m23s at 41.4 GB/h of source data, deep restore took 12m23s, and handback took 44m18s overall. Reclaiming the 12 verified inactive original pixel files freed 6.36 GiB. The final check found 73.08 GiB free and matched all 13 preserved preflight files for 70464.
-- **Decision** use actual free space for the next batch. Keep the compact files, timestamps, proof files and withheld recordings. The October reservation blocked the optional overlap, so the sample check ran separately.
+- **Decision** use actual free space for the next batch. Keep the compact recording bundles, timestamps, proof files and withheld recordings. The October reservation blocked the optional overlap, so the sample check ran separately.
 
 ## 2026-12-13 — Double Infinity preflight and V4d archive (M1-RECURSIVE-ROUND4D-20261212)
 
@@ -124,63 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** collected four attempts with two takes per tunnel and two decode threads. Storage verified the admitted recording, restored it and replayed admission.
 - **Result** 73 validation clips passed. Two recordings lacked a unique supported timing phase and one hit a late USB completion. The first pair took 1,015 seconds. Closure through archive took another 21.9 minutes.
 - **Decision** Keep the three withholds. Measure the longer run across the other four new parks. The 1,099 verified clips span 18 distinct recordings and the combined corpus would contain 6,554 clips.
-
-## 2026-12-12 — Paris stock screenshot matching (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
-
-- **Ran** checked 50 synthetic colour pairs from park previews and a complete tagged stock recording fixture, including a deliberately wrong dispatch image.
-- **Result** The old conversion alone exceeded four intensity levels on all five Paris pairs. Matching BT.709 luma kept all five within 0.01. The wrong image still failed and both marker checks passed on the correct one.
-- **Decision** For future captures choose the conversion once from the independent park diagnostic. Only Paris has the new tag. Preserve the current release, historical receipts and 5 ms limit.
-
-## 2026-12-12 — Offline V4 recovery and native clip audits (IDM-DRIVE-RETENTION-20261212)
-
-- **Ran** reconciled 17 compact pairs and 12 withheld paths, tested recovery across two windows and interrupted cleanup on synthetic fixtures, and checked native clip review against 254 saved recording indexes.
-- **Result** each training member downloaded once. Recovery reproduced the loader digest, links and withheld bytes. The latest collector matched all 1,026 A+B windows. Storage passed 144 tests and the R4c overlay passed 216.
-- **Decision** use one compact proof per cleared set and separate movie proofs. Keep the full restore, exclusive booking, exact plan approval and fresh cloud checks before removal. Use `clip-audit` with the collector's final episode list.
-
-## 2026-12-12 — Verified R4b storage handback (IDM-DRIVE-TRANCHE-ROUND4B-20261212)
-
-- **Ran** archived the 15 settled admits and 880-clip bundle in bounded exclusive windows, checked 172 Drive objects from the laptop, and reproduced the original admission digest on a full 188-file restore with the pinned collector.
-- **Result** 13.25 GB in recording archives and 8.18 GB in the training bundle. Archive and commit checks took 40.66 min, restore and admission took 12.36 min, and total handback time was 60.35 min. Verified removal of 30 approved inactive pixel files raised free space from 72.08 to 86.16 GiB.
-- **Decision** preserve the independent bundle index for direct Modal staging. Size later windows from measured free space and packing reserve. Measure compact and per-recording retention by inode and keep withheld evidence pending separate authorization.
-
-## 2026-12-12 — Five new park display checks (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
-
-- **Ran** compared two withheld Paris recordings with swapped screenshot controls, then checked fresh timing in every new park.
-- **Result** All five passed with 2–5 anchors and 877–890 frames. Matching BT.709 luma resolved the Paris colour bias. New Jersey passed the same popup guard with the grey board.
-- **Decision** Keep the new brightness conversion specific to tagged diagnostics. Use the verified board for the last two V4c cells and retain all training gates. [Evidence](experiments/M1-ROUND4-PARK-ROUTES-20261211.md)
-
-## 2026-12-12 — Ten-park route review (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
-
-- **Ran** reviewed the 672 screenshots of fixed park and board selections, then verified every review against the completed report.
-- **Result** 154 park switches, 50 board switches, 18 setup moves and four combined cases passed. This covers all 100 ordered park pairs and 36 board pairs. The controller confirmed disarm and released the rig.
-- **Decision** use the [revised category routes](experiments/M1-ROUND4-PARK-ROUTES-20261211.md) and require separate display timing evidence for each additional park.
-
-## 2026-12-12 — First verified closed V4a storage handoff (IDM-DRIVE-TRANCHE-ROUND4A-20261211)
-
-- **Ran** archived the settled two-take tranche and 146-clip compact bundle in an exclusive storage booking, independently checked 25 cloud objects, and restored a full take through ordinary deep admission before approved pixel eviction.
-- **Result** 1.955 GB recording storage and 1.131 GB training bundle verified in 610 seconds; the 167-file restore reproduced its admission digest. Released with 97.38 GiB free after removing only the four matching inactive pixel files.
-- **Decision** retain both timing-withheld takes and local compact files pending separate evidence and dependency review. Pass exact manifest, ledger, bundle and independent index hashes to the next collector.
-
-## 2026-12-12 — Lost rig connection during menu qualification (M1-ROUND4-TEN-PARK-QUAL-20261212-R3)
-
-- **Ran** checked both VPN paths, verified SSH and uptime on return, compared wireless logs with the WDA timeout and checked the saved menu receipts against the rig.
-- **Result** Wi-Fi disconnected at 07:57:27 UTC. The Mac stayed up through 99 failed joins and rejoined at 08:57:49 UTC. The Real tab had opened before the timeout. All 93 completed transitions passed review. The interrupted Los Angeles to Berrics route passed on fresh execution after disarm and scene checks.
-- **Decision** resume only missing cases. Prioritize an independent wired route and test it on site. [Manual recovery](../docs/RIG_RECOVERY.md) worked for status. Network wake remains untested.
-
-## 2026-12-12 — Full verified synthetic IDM archive (IDM-DRIVE-FULL-20261211)
-
-- **Ran** kept a resumable loose-file catalog, verified each tar member and uploaded object, restored a 256-member tar directly, and rehashed all 263,119 eligible files still on the rig.
-- **Result** 237 recording archives and 425 referenced supplemental objects independently verified from the laptop. Catalog covers 267,277 paths, 404.49 GB original; 65.33 GB of source paths verified in the first full parallel supplemental hour, including deduplication. Zero transfer errors.
-- **Decision** released exclusive storage at 05:54 AEDT with 99.78 GiB available. Preserve the independent catalog and recording receipts. Round 4 uses exclusive closed-tranche storage windows.
-
-## 2026-12-12 — V4 disk reservations for admitted clips (M1-RECURSIVE-ROUND4-PLAN-POOLS-20261212)
-
-- **Ran** recomputed the training spans for the 17 closed V4a and V4b recordings using the original labels and timestamps. Compared the resulting file sizes with both verified Drive indexes.
-- **Result** all 1,026 clips matched. Reserving one compact copy with 16 MiB overhead per recording used 8.94 GiB of the space budget versus 17.61 GiB for full timelines. No change to admission or training bytes.
-- **Decision** reserve compact sizes after admission and 3 GiB per pending or new take. Retain 2 GiB of scratch space, the 50 GiB floor and checks on each recording. Require hard links at V4 closure to prevent a second full copy.
-
-## 2026-12-12 — Training bundle gates tranche eviction
-
-- **Ran** bound the supplied recut/compact bundle's loader digest and original label/video identities to its closed tranche, then tested interruption, exact restore and corrupted training-payload refusal.
-- **Result** queue completion requires independent recording and training bundle receipts; the exact restored bundle digest matches the Modal staging verifier. Eviction rejected a missing or corrupt bundle. All 40 targeted archive/queue tests passed.
-- **Decision** publish every tranche's ready training bundle before evicting its admitted frame arrays. Preserve takes omitted by recut for separate review.

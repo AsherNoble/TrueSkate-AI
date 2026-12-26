@@ -1,7 +1,9 @@
 import importlib.util
+import json
 import socket
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,8 +11,8 @@ import pytest
 HERE = Path(__file__).resolve().parents[1] / "scripts/ops/xr2_touch_timeline"
 
 
-def module(name):
-    spec = importlib.util.spec_from_file_location(name, HERE / (name + ".py"))
+def module(name, folder=HERE):
+    spec = importlib.util.spec_from_file_location(name, folder / (name + ".py"))
     result = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(result)
     return result
@@ -25,7 +27,47 @@ def test_foreground_loss_allows_player_cleanup():
         unsafe.set()
         with pytest.raises(RuntimeError, match="foreground"):
             port.fileno()
-        assert port.fileno() == actual.fileno()  # existing player sends CANCEL in finally
+        assert port.fileno() == actual.fileno()
+        assert port.cancel_fileno() == actual.fileno()
+
+
+@pytest.mark.parametrize("guarded,write_error", [(True, False), (True, True), (False, False)])
+def test_late_foreground_loss_cannot_interrupt_emergency_cancel(tmp_path, monkeypatch, guarded, write_error):
+    player = module("play_pico_kickflip", HERE.parent)
+    unsafe = threading.Event()
+    raw = SimpleNamespace(fileno=lambda: 91)
+    port = module("capture_utils").ForegroundPort(raw, unsafe) if guarded else raw
+    host = player.HostSession(nonce=9)
+    writes = []
+
+    def read(fd, size):
+        # Normal I/O already passed its foreground check. A separate failure
+        # now enters cleanup at the same time as the guard interrupts playback.
+        assert fd == 91
+        host.session = 44
+        unsafe.set()
+        raise ValueError("primary read error")
+
+    def write(fd, data):
+        writes.append((fd, data))
+        if write_error and len(writes) == 2:
+            raise OSError("cancel write failed")
+        return len(data)
+
+    monkeypatch.setattr(player, "HostSession", lambda **kw: host)
+    monkeypatch.setattr(player, "os", SimpleNamespace(read=read, write=write))
+    evidence = tmp_path / "receipts.json"
+    with pytest.raises(ValueError, match="primary read error"):
+        player.run(port, neutral_seconds=.1, evidence_path=evidence)
+    cancel = player.motion.Command(player.motion.Type.CANCEL, 44, 0)
+    assert len(writes) == 2 and writes[-1] == (91, b"\0" + player.motion.encode(cancel))
+    saved = json.loads(evidence.read_text())
+    assert saved["summary"]["status"] == "failed"
+    assert saved["summary"]["error"] == "primary read error"
+    assert saved["execution_receipts"] == []
+    if guarded:
+        with pytest.raises(RuntimeError, match="foreground"):
+            port.fileno()
 
 
 def test_standalone_receiver_bundle_ids():
@@ -54,7 +96,6 @@ def test_native_recording_rejects_short_sparse_or_corrupt_capture():
 
 
 def test_phone_clock_rejects_mismatched_nonce_and_reversed_times():
-    import json
     class Replies:
         def send(self, encoded):
             request = json.loads(encoded)
@@ -71,7 +112,6 @@ def test_phone_clock_rejects_mismatched_nonce_and_reversed_times():
 
 
 def test_recorder_can_name_the_recording_in_event_metadata(tmp_path):
-    import json
     event = module("capture_utils").event_logger(tmp_path / "events.jsonl")
     event("start-intent", name="helper")
     row = json.loads((tmp_path / "events.jsonl").read_text())

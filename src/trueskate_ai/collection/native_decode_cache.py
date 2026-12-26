@@ -94,6 +94,12 @@ def discard(folder):
         pass
 
 
+def _valid_scenery(values, n):
+    return (isinstance(values, np.ndarray) and n >= 2 and values.shape == (n-1, 4)
+            and values.dtype == np.float64 and np.isfinite(values).all()
+            and (values >= 0).all() and (values <= 255).all())
+
+
 class Writer:
     """Collect one decode's per-frame products; publish them atomically on success."""
 
@@ -149,23 +155,31 @@ class Writer:
         self.rgb = None
         shutil.rmtree(self.staging, ignore_errors=True)
 
-    def commit(self, codes, small, grids):
+    def commit(self, codes, small, grids, *, scenery=None, check_source=None):
         """Publish after the complete verified decode. Any failure leaves no entry.
 
         grids=None (lazy scope grids) records no screenshot grids: the entry
         then serves PTS, marker codes, layout images and RGB, and a later
         witness rebuilds only its selected grids from the movie as before.
+        For explicitly selected stock absolute capture, scenery holds the
+        exact four float64 differences per edge instead of layout pixels.
         """
         try:
             n = len(self.pts)
-            if (not self.valid or n < 2 or n != self.frames or len(codes) != n or len(small) != n
+            if (not self.valid or n < 2 or n != self.frames or len(codes) != n
+                    or (small is None) == (scenery is None)
+                    or (small is not None and len(small) != n)
+                    or (scenery is not None and not _valid_scenery(scenery, n))
                     or (grids is not None and len(grids) != n) or _movie(self.folder) != self.movie):
                 return self.abort()
             self.rgb.close()
             self.rgb = None
             arrays = dict(pts=np.asarray(self.pts, dtype=np.float64), ticks=np.asarray(self.ticks, dtype=np.int64),
-                          codes=np.asarray([-1 if c is None else c for c in codes], dtype=np.int64),
-                          small=small)
+                          codes=np.asarray([-1 if c is None else c for c in codes], dtype=np.int64))
+            if scenery is None:
+                arrays['small'] = small
+            else:
+                arrays['scenery'] = scenery
             if grids is not None:
                 arrays['grids'] = grids
             for name, value in arrays.items():
@@ -179,8 +193,12 @@ class Writer:
                         time_base=self.time_base, width=self.size[0], height=self.size[1], frames=n,
                         marker_top_fraction=MARKER_TOP_FRACTION, rgb_transform=self.transform_name, sha256=sha)
             (self.staging / 'meta.json').write_text(json.dumps(meta, sort_keys=True))
+            if check_source is not None:
+                check_source()
             if self.entry.exists():
                 shutil.rmtree(self.entry)
+            if check_source is not None:
+                check_source()
             self.staging.rename(self.entry)
             _evict(self.entry)
         except (OSError, ValueError, TypeError):
@@ -209,6 +227,7 @@ class Products:
         self.ticks = arrays.get('ticks')
         self.codes = arrays.get('codes')
         self.small = arrays.get('small')
+        self.scenery = arrays.get('scenery')
         self.grids = arrays.get('grids')
         self.rgb = arrays.get('rgb')
 
@@ -269,7 +288,10 @@ def read(folder, *, need, witness_modules=None):
             if not _trusted(path, stat.S_ISREG) or _digest(path) != meta['sha256'][name]:
                 return None
             arrays[name] = np.load(path, mmap_mode='r' if name == 'rgb' else None, allow_pickle=False)
-            if len(arrays[name]) != meta['frames']:
+            if name == 'scenery':
+                if not _valid_scenery(arrays[name], meta['frames']):
+                    return None
+            elif len(arrays[name]) != meta['frames']:
                 return None
         return Products(meta, arrays)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
