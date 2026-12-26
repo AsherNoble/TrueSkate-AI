@@ -97,19 +97,20 @@ def touch_index(batches):
 
 
 def _operator_touch(found, g, s):
+    """The operator's label for a replayed touch, and whether it names this exact detection."""
     key = (s["video_sha256"], g["source_down_us"], g["source_track"])
     if key in found:
-        return found[key]
+        return found[key], True
     # A later IDM can find a labelled touch again with a slightly different onset.
     start = (g["xs"][0], g["ys"][0])
     near = {v["touch"]: v for (video, down, _), v in found.items()
             if video == key[0] and abs(down-key[1]) <= SAME_TOUCH_US and math.dist(v["xy"], start) <= SAME_TOUCH_XY}
-    return next(iter(near.values())) if len(near) == 1 else None
+    return (next(iter(near.values())) if len(near) == 1 else None), False
 
 
 def resolve(labels, plan, reviewed, found):
     """One recording's touches: gesture id -> finger, reason and the distinct source touch."""
-    rows, problems = {}, []
+    rows, problems, nearby = {}, [], set()
     for c, g, s, origin in trace(labels, plan):
         finger, touch = UNDEFINED, None
         if origin == "random":
@@ -132,7 +133,9 @@ def resolve(labels, plan, reviewed, found):
             else:
                 reason = row["role"] or "unreviewed"
         else:
-            row = _operator_touch(found, g, s)
+            row, exact = _operator_touch(found, g, s)
+            if row and not exact:
+                nearby.add(c["gesture_id"])
             touch = row["touch"] if row else f"{s['video_sha256'][:16]}@{g['source_down_us']}/{g['source_track']}"
             if row and row["role"] in FINGERS:
                 finger, reason = row["role"], "manual"
@@ -141,6 +144,12 @@ def resolve(labels, plan, reviewed, found):
         rows[c["gesture_id"]] = dict(finger=finger, reason=reason, **({"touch": touch} if touch else {}))
     for group in clusters(labels["contacts"]):
         ids = [c["gesture_id"] for c in group]
+        # An IDM can split one touch into two that meet. The label belongs to the detection it
+        # names; the other fragment takes the other finger, as any overlapping touch does.
+        named = {rows[i].get("touch") for i in ids if i not in nearby and rows[i]["finger"] in FINGERS}
+        for i in nearby.intersection(ids):
+            if rows[i]["finger"] in FINGERS and rows[i]["touch"] in named:
+                rows[i].update(finger=UNDEFINED, reason="fragment")
         known = [i for i in ids if rows[i]["finger"] in FINGERS]
         try:
             orientation(group, lambda c: rows[c["gesture_id"]]["finger"])

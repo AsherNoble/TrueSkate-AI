@@ -155,6 +155,23 @@ def test_resolution_uses_reviews_only_and_shares_one_label_across_detections():
         fl.resolve(labels, p, reviewed, {})
 
 
+def test_a_fragment_beside_the_labelled_touch_takes_the_other_finger():
+    labels = execution([touch("bit", 0, 3_000, 9_000), touch("real", 1, 9_000, 27_000)])
+    where = dict(origin="human-derived", video_sha256="v", gesture_sha256="g", label_origin="model1-prediction")
+    p = plan([dict(gesture_id=k, sequence_id="s", finger=f, role="unknown", source_gesture_index=f,
+                   source_down_us=down, source_track=f) for k, f, down in (("bit", 0, 990_000), ("real", 1, 1_000_000))],
+             [dict(where, sequence_id="s")])
+    def resolve(role):
+        return fl.resolve(labels, p, {}, {("v", 1_000_000, 1): dict(role=role, touch="T", xy=[.4, .5])})
+    rows, problems = resolve("middle")
+    assert not problems and rows["real"] == dict(finger="middle", reason="manual", touch="T")
+    assert (rows["bit"]["finger"], rows["bit"]["reason"]) == ("undefined", "fragment")
+    for role, tracks in (("middle", {"bit": 0, "real": 1}), ("index", {"bit": 1, "real": 0})):
+        used = fl.apply(labels, dict(labels_sha256=SHA, touches=resolve(role)[0]), SHA)
+        assert {c["gesture_id"]: c["track"] for c in used["contacts"] if c["track"] < 2} == tracks
+        assert used["roles_known"] == [True, True]
+
+
 def test_loader_requires_every_recording_and_v4_requires_the_file(tmp_path):
     np.save(tmp_path/"frames.npy", np.zeros((300, 288, 128, 3), np.uint8))
     np.save(tmp_path/"pts.npy", np.arange(300)/60)
