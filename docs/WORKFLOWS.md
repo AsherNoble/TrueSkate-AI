@@ -1361,6 +1361,49 @@ Menu qualification is distinct from gameplay/timing qualification. Collection
 stays paused until explicitly authorized; all existing recording and timing
 admission gates continue to apply.
 
+### V4 cumulative timed IDM
+
+Set `TRUESKATE_IDM_DATA_VOLUME` to the volume holding the verified V3 compact bundle.
+Use one private `LEDGER` for **all** V4 Modal operations; the total reserve, including CPU staging,
+is US$25. Record the actual invoice and available credits separately. For each compact tranche
+the storage owner supplies its verified bundle digest and independent archive receipt.
+With the main checkout's Python, from the V4 training worktree:
+
+```sh
+export PYTHONPATH=src
+"$PYTHON" scripts/idm/v4_stage.py --ledger "$LEDGER" stage --storage-release "$STORAGE_WORKTREE" --bundle-hash "$TRANCHE_DIGEST" --expected-index "$INDEX_SHA"
+"$PYTHON" scripts/idm/v4_stage.py --ledger "$LEDGER" assemble "$V3_DIGEST" "${TRANCHE_DIGESTS[@]}"
+```
+
+Build the finger file from the final recordings before training. It marks each board touch
+`index`, `middle` or `undefined`; only operator reviews make a finger known. Rerun it after each
+labelling export or new tranche. Execution labels and bundle digests do not change.
+
+```sh
+"$PYTHON" scripts/idm/build_finger_labels.py --bundles "$V3_BUNDLE" "$V4_LABELS" --plans "${PLAN_ROOTS[@]}" \
+  --review "$ROLE_REVIEW/role-assignments.json" --touch-batches "$FINGERS"/batch-* \
+  --sources "${IDM_LABEL_ROOTS[@]}" --movies "$FOOTAGE/recordings.json" --paths "$V3_LABELS" --out "$FINGERS/finger-labels.json"
+"$PYTHON" -m trueskate_ai.policy.scene.finger_touches --catalogue "$FINGERS/catalogue.json" \
+  --previous "$FINGERS/batch-01" --out "$FINGERS/batch-02"
+"$PYTHON" -m trueskate_ai.policy.scene.finger_review --touches "$FINGERS/batch-02"
+```
+
+The second command picks a labelling batch and the third opens it. Validation touches hide the IDM's guess.
+With finger labels, event F1 ignores the finger, and `validation.fingers` reports the finger choice on
+reviewed touches. Do not compare that F1 with the older per-track numbers.
+
+Run the operator clip audit, record the return/export and compare the warm start against V3
+on the final validation set. Use the grown V3 epoch-15 checkpoint. Reserve the first L4
+segment with `train_trick_modal.py train --timed --unique-windows --finger-labels "$FINGERS/finger-labels.json"
+--approved-budget-usd 25
+--budget-ledger "$LEDGER" --epochs 60 --patience 10 --onoff-weight 10 --lr 1e-4
+--init "$INIT" --baseline "$V3_RUN/best.pt" --run "$RUN" --bundle-hash "$FINAL_DIGEST" --job-file "$JOB"
+--max-seconds "$SEGMENT_SECONDS"`. Each job runs at most 12 hours. For a further segment
+set a fresh job receipt, use the same ledger, run, flags and bundle, add `--resume`,
+and reserve only seconds that fit the remaining gross ceiling. Include prior CPU
+reservations and the per-call allowance. Epoch-level early stopping uses the entire resumed history.
+A run interrupted mid-epoch repeats that epoch from the latest complete checkpoint.
+
 ### V4 finite collection and Drive handoff
 
 Use the [bounded V4 campaign procedure](V4_CAMPAIGN.md) for a new approved run.

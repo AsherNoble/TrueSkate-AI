@@ -11,11 +11,35 @@ them. Link a record only when one exists. Current state lives in
 - **Result** No route loses a recording or trains on a refused one. Ordinary stops too often strand a run. The timing methods agree within 1.0 ms. The 25 December smoothing kept V3's stops and jumps, so the labeller would refuse 51% of moving replays; a 34 ms vertex gap cuts that to 19%. Across all 429 recordings, 62% of moving board gestures (11,860 of 19,022) have no label because they are too fast; still ones, 6%.
 - **Decision** Seven defects fixed in the merge; the rest are listed in the record and must be fixed before collection restarts. Rebuild the V3 replay pool. Settle fast-gesture labels before V4 training. Merge the finger-label line before training or labelling.
 
+## 2026-12-25 — V3's confidence is too weak to filter its touches (IDM-CONFIDENCE-20261225)
+
+- **Ran** V3 again on the stretches around the 301 touches the operator judged in finger batch 1, keeping its raw scores. Measures were fitted on 201 training touches and checked on 100 validation touches.
+- **Result** the operator found 38% of the validation touches usable. V3's confidence ranks usable above unusable 62% of the time (95% range 51-74%; 50% is chance), or 68% with duration and path added. The most confident 30 were 53% usable. With its guess hidden, V3 named the right finger on 28 of 30 middle and 5 of 8 index touches. The batch favoured V2/V3 disagreements, so 38% is not V3's overall rate.
+- **Decision** as agreed beforehand: don't build the rough policy on filtered V3 labels. Bring the operator the cost of training V4 on the clips already recorded.
+
+## 2026-12-25 — One side-camera recording ruled out of every corpus
+
+- **Ran** traced `RPReplay_Final1692488183.mp4` (an in-game replay filmed from the side) through labels, plans and datasets.
+- **Result** the V3 dataset holds one short rig sequence replayed from it, filmed with the normal camera. The rebuilt V3 replay pool never used it.
+- **Decision** operator: keep the file, never use it. `excluded_footage.py` recognises it by content; labelling, finger labels, replay planning and policy data all check it.
+
 ## 2026-12-25 — V3 replays now keep the operator's movement (IDM-REPLAY-MOVING-20261225)
 
 - **Ran** offline: smoothed V3's decoded paths before planning, rebuilt the V3 pool, and re-verified every plan. No phone run yet.
 - **Result** 1,971 of 3,119 replayed touches move (63%, as in V3's labels), against 453 of 2,010 before, and their lengths match the labels' spread. 128 training and 32 validation plans, no repeated excerpt or split leak. The line leaves V3's path by 0.2% of the screen (median), 3.6% at worst. A first version bounded same-instant error at 5% and rejected 56% of the longest gestures, because V3 moves in per-frame jumps.
 - **Decision** Retire the V2 and old V3 pools; the planner and tranche builder now refuse them. Next, with approval: one recording on the phone, then point the collector at the new pool and settle the mix without V2.
+
+## 2026-12-25 — Why IDM-derived replays are nearly all taps (IDM-REPLAY-TAPS-20261225)
+
+- **Ran** offline: tested V3's touches from 60 operator videos against the planner's per-touch checks, then ran the real planner on 10 templates with and without path smoothing.
+- **Result** recorded so far, 2,318 of 2,340 IDM-found replays move under 3% of the screen. V2 plans have no movement at all (IDM-PATH-DECODE-20261210): 0 of 4,165. V3 paths are decoded as a staircase of small holds, and the planner copies each step within 0.2% of the screen, which needs more vertices than the 5 ms report grid holds. It accepts 1 of 5,476 touches moving over 10%, and 81% of still ones. Fitting a line within about 1%, vertices at least 12 ms apart: 5,473 of 5,476. On the templates, moving touches rose from 4 of 22 to 43 of 66 (median fit error 1%, worst 3.6%).
+- **Decision** proposed, awaiting the operator: add the fit, rebuild the V3 pool, retire unused V2 plans, and refuse a pool whose movement does not match its source labels. Not yet tested: joining into 155 s plans, or the phone.
+
+## 2026-12-25 — Fingers are now labelled per touch, not per recording (IDM-FINGER-LABELS-20261225)
+
+- **Ran** Traced all 10,042 board touches in the 387 V3 and V4 recordings to their plans, and wrote one finger file beside the unchanged labels. V3 epoch 15 was rescored on its 38 validation recordings.
+- **Result** The old recording-wide flag enforced 2,121 random fingers and 182 IDM guesses, and ignored 1,921 of the operator's own. Now 4,181 touches are known (60 distinct index, 325 middle), 3,521 random are undefined and 2,340 await labels. V3 finds touches at event F1 0.473 with the finger ignored (0.418 before). On reviewed touches it picks the right finger 157 of 159 times, but only 2 of those are index.
+- **Decision** V4 training requires the finger file. The operator labels batch 1 (307 touches) next.
 
 ## 2026-12-19 — A park stop sat 7 hours behind a sleeping laptop (V4-147-20261214, run 2a1eca56)
 
@@ -160,27 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Replayed the new fallback rule on all 129 saved movies with a display timing log, each also with markers moved ±1, ±2 refreshes and at random. A first pass lacked the round-4 park list and was rerun for 17 movies.
 - **Result** All 555 shifted replays refused. On accepted movies it gave the same timing within 2 ms or none. It recovered 41 of 97 failures, including all 19 likely V4 ones, at 1.0–4.8 ms. Shifted end markers came from a three-buffer display state that also covers 4.1% of accepted gameplay, where the movie stops tracking the panel. [Evidence](experiments/V4-147-20261214.md)
 - **Decision** Cut three-buffer stretches from training windows before the pilot. Exclude 70000 after 65 s. Training data waits for the operator.
-
-## 2026-12-15 — Old rig media moved to Drive (RIG-MEDIA-OFFLOAD-20261215)
-
-- **Ran** `drive_media.py` hashed media under 57 rig folders, uploaded what Drive lacked and relisted every object before deleting.
-- **Result** 210,142 files (253.5 GB) left the rig; free space rose from 102 to 314 GiB. Eight sample restores matched. V4 inputs and timing-test folders stayed.
-- **Decision** Restore from the catalogue in the evidence folder. A second pass covers the kept timing-test folders.
-
-## 2026-12-15 — Marker check on failed timing (V4-147-20261214)
-
-- **Ran** Compared start and end marker offsets with the game display holds on 216 passing receipts and 129 saved movies. Read only.
-- **Result** The start markers agreed with all 216 accepted offsets within 1.02 ms. In the failed movies the video often kept recording game pictures while the panel repeated one, which the matching rule treats as impossible. Nineteen of 29 failed V4 movies have agreeing markers at both ends and at least two matching holds. [Evidence](experiments/V4-147-20261214.md)
-- **Decision** Propose a marker-confirmed profile within the same 5 ms limit. Change no admission until the operator approves it and it passes on fresh recordings.
-
-## 2026-12-15 — Faster app check during play (V4-147-20261214)
-
-- **Ran** One Paris recording on XR2 with the tested app and its shorter check. The rig then restored and verified the original app by itself.
-- **Result** All 285 checks during play returned, the slowest in 62 ms. The complete movie still failed display timing: four game holds, 13 video gaps and one contradicted match. Disk space allowed no second attempt. Zero clips, 79.7 per service hour. [Evidence](experiments/V4-147-20261214.md)
-- **Decision** Keep the faster check as the candidate. One recording does not prove it. Free rig space before another pilot and treat display timing as the main blocker.
-
-## 2026-12-14 — XR2 foreground comparison (V4-147-20261214)
-
-- **Ran** Compared a shorter app check with the usual one on XR2. The robot and recorder stayed off. Restored the original signed runner and checked its live version.
-- **Result** All 215 idle replies named the game. Median time fell from 230 to 129 ms. Both methods stayed within two seconds. Including the earlier Paris stop gives 80.42 verified clips per service hour. [Evidence](experiments/V4-147-20261214.md)
-- **Decision** Keep collection off and the original runner installed. Test the shorter check under recording load only with separate approval. Keep the 5 ms and two-second limits.

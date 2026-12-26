@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -73,10 +74,31 @@ def execute(args) -> dict:
                                                     "onoff_weight", "patience", "init")}
     recipe = {k: v for k, v in recipe.items() if v is not None}
     timed = getattr(args,"timed",False)
+    unique_windows = getattr(args, "unique_windows", False)
+    if unique_windows:
+        if not timed:
+            raise ValueError("unique windows require the timed teacher")
+        recipe["unique_windows"] = True
+    reference = getattr(args, "baseline", None)
+    if reference:
+        if not unique_windows or not recipe.get("init") or not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.pt", reference):
+            raise ValueError("baseline requires a V4 Net2Net init and a timed checkpoint path")
+        recipe["baseline"] = reference
+    fingers = getattr(args, "finger_labels", None)
+    if fingers and not timed:
+        raise ValueError("--finger-labels applies to the timed teacher only")
+    if unique_windows and not fingers:
+        raise ValueError("V4 training requires --finger-labels (build_finger_labels.py)")
+    finger_text = None
+    if fingers:
+        from trueskate_ai.idm.finger_labels import read
+        read(fingers)
+        finger_text = Path(fingers).read_text()
+        recipe["finger_labels"] = hashlib.sha256(finger_text.encode()).hexdigest()
     if recipe.keys() & {"lr","onoff_weight","patience","init"} and not timed:
         raise ValueError("--lr, --onoff-weight, --patience and --init apply to the timed teacher only")
-    if "init" in recipe and (not re.fullmatch(r"[a-zA-Z0-9_-]+/best\.pt", recipe["init"])):
-        raise ValueError("--init names <run>/best.pt under the timed runs folder")
+    if "init" in recipe and (not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.pt", recipe["init"])):
+        raise ValueError("--init names <run>/<name>.pt under the timed runs folder")
     if timed:
         if getattr(args,"test_after",False) or args.pico:
             raise ValueError("timed teacher uses a separate training run and explicit final test")
@@ -92,7 +114,7 @@ def execute(args) -> dict:
             if prior.get("timed_launch")!=job_identity:
                 raise ValueError("existing job file identifies a different timed launch; use a new path")
             return prior
-        reserve_timed_budget(args.budget_ledger,args.run,seconds,args.approved_budget_usd)
+        reserve_timed_budget(args.budget_ledger,args.run,seconds,args.approved_budget_usd, v4=unique_windows)
     import modal
     app = modal.App("trueskate-trick-model1")
     image = (modal.Image.debian_slim(python_version="3.11")
@@ -108,7 +130,7 @@ def execute(args) -> dict:
                   retries=0, max_containers=1, scaledown_window=2,
                   # Modal now rejects ephemeral disks under 512 GiB; the timed teacher reads the volume directly.
                   **({} if timed else dict(ephemeral_disk=512*1024)), volumes={"/data": data, "/models": models})
-    def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after, launch_token, stop_at, timed):
+    def worker(mode, bundle_hash, run, resume, recipe, pico, evaluate_after, launch_token, stop_at, timed, finger_text=None):
         if launch_token:
             # The same Modal input may restart on a new container after preemption.
             # Its reservation has a single wall-clock deadline across those incarnations.
@@ -131,12 +153,19 @@ def execute(args) -> dict:
                 raise TimeoutError("timed teacher runtime reservation expired")
             signal.alarm(left)
             from trueskate_ai.idm.timed_training import train as timed_train, test_once as timed_test
+            fingers=None
+            if finger_text is not None:
+                fingers=Path("/tmp/finger-labels.json")
+                fingers.write_text(finger_text)
             if mode=="test":
-                return timed_test(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,"cuda",
+                return timed_test(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,"cuda",fingers=fingers,
                                   commit=models.commit,expected_bundle=bundle_hash)
             return timed_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,
-                               width=recipe.get("base_channels",24),epochs=recipe.get("epochs",60),
+                               width=recipe.get("base_channels",None if "init" in recipe else 24),epochs=recipe.get("epochs",60),
                                device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash,
+                               unique_windows=recipe.get("unique_windows", False),fingers=fingers,
+                               baseline=(Path("/models")/TIMED_RUNS/recipe["baseline"] if "baseline" in recipe else None),
+                               stop_at=stop_at if recipe.get("unique_windows") else None,
                                **({"lr":recipe["lr"]} if "lr" in recipe else {}),
                                **({"onoff_weight":recipe["onoff_weight"]} if "onoff_weight" in recipe else {}),
                                **({"patience":recipe["patience"]} if "patience" in recipe else {}),
@@ -157,7 +186,8 @@ def execute(args) -> dict:
         return test_once(bundle, out, device="cuda", on_commit=models.commit, pico=pico)
 
     arguments = (args.command, args.bundle_hash, args.run, getattr(args, "resume", False), recipe,
-                 getattr(args, "pico", False), getattr(args, "test_after", False), getattr(args, "launch_token", None), min(time.time() + seconds, deadline) if deadline is not None else time.time() + seconds, timed)
+                 getattr(args, "pico", False), getattr(args, "test_after", False), getattr(args, "launch_token", None), min(time.time() + seconds, deadline) if deadline is not None else time.time() + seconds, timed,
+                 *([finger_text] if finger_text is not None else []))
     job_file = getattr(args, "job_file", None)
     if job_file and job_file.exists():
         return dict(job_id=json.loads(job_file.read_text())["job_id"])
@@ -217,10 +247,16 @@ def upload_pico(bundle: Path) -> dict:
     return dict(volume=DATA_VOLUME, bundle_hash=name, gib=round(gib, 3))
 
 
-def reserve_timed_budget(ledger,run,seconds,approved):
+def reserve_timed_budget(ledger,run,seconds,approved, *, v4=False):
     """Reserve every attempt in full before deployment, including interrupted launches."""
-    cap=min(19.99,approved)
     cost=math.ceil((hourly_usd()*seconds/3600+OVERHEAD_USD)*100)/100
+    reserve_cloud_cost(ledger, run, seconds, cost, min(25.00 if v4 else 19.99, approved))
+
+
+def reserve_cloud_cost(ledger, run, seconds, cost, cap):
+    """Shared ledger for V4 CPU staging, assembly and GPU segments, including retries."""
+    if not (math.isfinite(cost) and math.isfinite(cap) and 0 < cost <= cap <= 25):
+        raise ValueError("invalid cloud reservation")
     ledger=Path(ledger)
     ledger.parent.mkdir(parents=True,exist_ok=True)
     with ledger.with_suffix(ledger.suffix+".lock").open("a") as lock:
@@ -303,15 +339,19 @@ def main(argv=None):
         r.add_argument("--timed",action="store_true",help="three-track timed Pico teacher")
         r.add_argument("--budget-ledger",type=Path,help="same local ledger for every timed campaign GPU reservation")
         r.add_argument("--job-file", type=Path)
+        r.add_argument("--finger-labels", type=Path, help="timed: build_finger_labels.py output; required for V4")
         if mode == "train":
             r.add_argument("--epochs", type=int)
             r.add_argument("--base-channels", type=int)
             r.add_argument("--batch-size", type=int)
             r.add_argument("--resume", action="store_true")
+            r.add_argument("--baseline", help="score the parent of the V4 warm start on the final validation set")
+            r.add_argument("--unique-windows", action="store_true", help="V4: one loss per native query, rotating training boundaries")
             r.add_argument("--lr", type=float, help="timed teacher AdamW rate (default 1e-3)")
             r.add_argument("--onoff-weight", type=float, help="timed: scale of the contact on/off losses (default 1)")
             r.add_argument("--patience", type=int, help="timed: stop after N epochs without a better validation event F1")
-            r.add_argument("--init", help="timed: warm-start from <run>/best.pt on the models volume")
+            r.add_argument("--init", help="timed: warm-start from <run>/<name>.pt on the models volume; "
+                           "the architecture (e.g. a grow_checkpoint.py output) comes from that checkpoint")
             r.add_argument("--test-after", action="store_true")
             r.add_argument("--deadline-epoch",type=float,help="absolute UTC POSIX deadline, in addition to the runtime cap")
     s = sub.add_parser("summary")
