@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-26 — PyTorch stays below 2.16 (POLICY-WITHOUT-JIT-20261226)
+
+- **Ran** the live policy with and without `torch.jit.trace`, which 2.16 removes, on the laptop and the rig.
+- **Result** no difference on the laptop (19.6 against 19.5 ms). On the rig's Intel processor, dropping it took a decision from 24.4 to 28.8 ms. The rig can't go past 2.2.2, the last release with Intel Mac builds.
+- **Decision** operator: keep `torch.jit.trace` and the `<2.16` limit on the laptop, the rig and GitHub.
+
 ## 2026-12-26 — V3 replay pool rebuilt with the corrected smoothing (IDM-REPLAY-MOVING-20261226)
 
 - **Ran** offline: rebuilt the 25 December pool from `main` with the same seeds, re-verified every plan, then simulated labelling on every plan of both pools.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Promoted the XR2 runner with the light foreground read (fork e638c8da) in place of the temporary-swap route; service check passed. The first 6-hour run (f943f055) stopped selecting its park: the phone already showed Newark, the route's first stop, so selecting it did not reload and its check refused. Closed it with all 9 booked IDs spent. Relaunched as run 7a3b2880 on commit 55e82e26, which skips an unverified intermediate park and still requires the target's check.
 - **Result** On relaunch Newark refused as expected, Double Infinity verified on its first check and recording began. Its first take then refused board 1 before motion: the same drip grip, turned 180° and worn, scored 13.9 against 12. Approved under the standing deck fallback, shipped in every release (no wear ceiling, operator); closed with 9 IDs spent and relaunched as run 7def4a95 on bdbe6afb.
 - **Decision** Operator: exclude from training the 18 recordings with more than half a second of three-buffer state (kept on file, listed in each combined bundle) and record replacements; the 10 with under half a second stay. The 18 held 479 of IDM v3's 5,455 clips, plus one round-4 recording.
-
-## 2026-12-16 — Pilot 3 closed, fresh pilot on the overlay reset (V4-147-20261214)
-
-- **Ran** Closed pilot 3 (run db96b386), which stopped selecting Paris because the media offload had deleted two reference screenshots. A new `setup-stopped` closure verified that no recorder had started, retired IDs 100249, 100253 and 100258 and closed its alert. Launched run 759e691c on commit 5a92c2c1 with the overlay reset and tolerant display timing log reader.
-- **Result** Both cycles released: Paris 100266 and Newark 100278 each passed first time, 146 clips in 81 minutes, 0 of 19,379 game frames in three-buffer state, 10 of 10 overlay resets. The first app swap lost its Wi-Fi tunnel and was given back unchanged; a fresh stage worked. Original app restored.
-- **Decision** Keep the reset. Next, a longer approved run with larger cycles to measure the steady rate.
