@@ -279,7 +279,7 @@ def test_only_successful_stock_motion_is_bracketed_and_all_anchor_touches_are_ou
             assert result['frame_witness_source']==cadence.SOURCE
             assert cap.load(out/cadence.MANIFEST)==dict(schema=cadence.SCHEMA,run='bookends',
                 recording_uuid=recording_id,moving_diagnostic=prior,prelude='cadence-prelude',
-                alignment_profile=cadence.ABSOLUTE_BOOKENDS_PROFILE)
+                alignment_profile=cadence.MARKER_PROFILE)
 
 
 def test_helper_anchor_reuses_owner_session_and_standalone_can_start_one():

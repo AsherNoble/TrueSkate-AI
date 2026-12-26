@@ -15,7 +15,7 @@ import v4_runtime as rt
 from test_v4_identity_trial import owner
 from v4_exclusions import temporary_runner
 from v4_identity_stage import DIAG_REVISION
-from v4_services import REVISION
+from v4_services import PREVIOUS_REVISION as REVISION
 
 __all__ = ["owner"]
 

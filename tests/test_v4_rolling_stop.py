@@ -76,7 +76,7 @@ def paris_release(evidence, folder, batch, spec, key):
 
 @pytest.fixture
 def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
-    def make(i, retry=False, lost_finish=False):
+    def make(i, retry=False, lost_finish=False, setup=None, ordinary=False):
         run = "c" * 32
         folder = tmp_path / ("V4-RUN-" + run)
         tag = ("round4i", "round4j")[i]
@@ -90,9 +90,16 @@ def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
             hours=4, prepared=stamp(0), launch_before=stamp(5),
             indexes={}, teachers={}, parks={},
         )
+        big = None
+        if ordinary:
+            del spec["rolling_pair"]
+            cell = dict(park=PAIR[0][0], skateboard=2)
+            big = dict(quotas=[dict(cell, clips=365)],
+                       recordings=[dict(cell, id=f"recursive-v2-3m155-2010{n}") for n in range(9)])
+            spec["preview"] = big
         plans = {
             row["id"]: digest(encode(row)) for n in range(2)
-            for row in manifest(n)["recordings"]
+            for row in manifest(n)["recordings"] + (big["recordings"] if big else [])
         }
         spec["indexes"] = {k + ".json": p for k, p in plans.items()}
         old = dict(spec, commit="3" * 40)
@@ -123,7 +130,10 @@ def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
         monkeypatch.setattr(withheld, "disarmed", lambda path: None)
         monkeypatch.setattr(bulk, "restore_verified", lambda *args: "restored")
         monkeypatch.setattr(recovery, "released", lambda *args: stamp(29))
-        m, pins, held = recovery.rolling_plan(spec, packet, first)
+        if ordinary:
+            m, pins, held = big, {r["id"]: plans[r["id"]] for r in big["recordings"]}, []
+        else:
+            m, pins, held = recovery.rolling_plan(spec, packet, first)
         opening = stamp(11 if i else 1)
         book = dict(
             owner=c.owner, release_commit=spec["commit"], release_tar_sha256=spec["archive_sha256"],
@@ -132,6 +142,9 @@ def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
             prior_tranche=first["tranche"] if i else "round4h-20261213",
             physical_deadline=when(stamp(59)).timestamp(),
         )
+        if ordinary:
+            book.pop("rolling_pair")
+            book["target"] = 365
         put(c.root / "v4-owner.json", c.identity)
         put(phase / "dispatch.json", dict(booking=put(c.desk / "booking.json", book),
                                          token="token", utc=stamp(12)))
@@ -195,6 +208,8 @@ def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
         monkeypatch.setattr(ahead, "consecutive_fault_cap", lambda *a: False)
         monkeypatch.setattr(bulk, "quotas", lambda *a: {})
         monkeypatch.setattr(bulk, "campaign_progress", lambda *a: progress)
+        if setup:
+            setup(c, progress, ledger)
         saved = {p.name: digest(encode(tree(p))) for p in (folder, c.root)}
         status = dict(run=run, cycle=tag, next=None, delivered=1, seq=5,
                       incident=dict(id="s", sent=True), closed=False)
@@ -209,7 +224,7 @@ def stopped(tmp_path, monkeypatch, failed, withheld_video, batch):
             state=lambda: dict(sequence="s", status="sent"), pending=lambda: None))
 
         def preserve(apply=False):
-            published = recovery.published_first(tmp_path, spec, tag)
+            published = recovery.published_first(tmp_path, spec, tag) if spec.get("rolling_pair") else None
             return recovery.preserve(rig, packet, key, watch, saved, apply,
                 published_pin=digest(encode(published)) if published else None)
 
@@ -332,3 +347,346 @@ def test_lost_finish_keeps_only_the_current_arm_in_the_audit(stopped):
     assert receipt["delivered"] == 1
     assert read(folder / "state.json")["status"] == "blocked"
     assert not (folder / "finished.json").exists()
+
+
+def disk_closed(c, progress, ledger, recorded=1):
+    """Rewrite the stop as the collector's disk guard closing after `recorded` takes."""
+    ids = [p.name for p in sorted(c.capture.iterdir()) if p.is_dir()]
+    txn = c.root / "batch-01/restore-transaction"
+    for n, rid in enumerate(ids, 1):
+        if n > recorded:
+            shutil.rmtree(c.capture / rid)
+            shutil.rmtree(txn / f"tunnel-batch-{n:03d}")
+    ledger["recordings"] = {rid: ledger["recordings"][rid] for rid in ids[:recorded]}
+    replace(c.capture / "campaign.json", ledger)
+    progress["recordings"] = recorded
+    status = read(c.desk / "status.json")
+    status["progress"]["recordings"] = recorded
+    status["free_gib"] = 66.24
+    replace(c.desk / "status.json", status)
+    replace(c.desk / "result.json", dict(read(c.desk / "result.json"), status=status))
+    put(c.root / "batch-01/wrapper.log", (
+        f"Finalized stopped recording {ids[recorded - 1]}\n{recovery.DISK_CLOSE}\n"
+        "Original image verified and disarmed\n").encode())
+    return ids
+
+
+def test_disk_guard_close_spends_all_three_plans_and_counts_one_recording(stopped, monkeypatch):
+    ids = []
+    c, first, preserve = stopped(0, setup=lambda *a: ids.extend(disk_closed(*a)))
+    receipt, timing = preserve(True)
+    assert receipt["reason"] == "disk-closed"
+    assert receipt["recorders"] == receipt["gameplay"] == 1
+    assert receipt["unrecorded_ids"] == ids[1:]
+    assert set(receipt["spent_plans"]) == set(receipt["reserved_ids"]) == set(ids)
+    recovery.check_receipt(receipt, c.spec, c.identity["campaign"], package=c.package)
+    exclusions([*c.spec["failures"], receipt], set())
+    for change in (dict(unrecorded_ids=ids[:2]), dict(unrecorded_ids=[]), dict(recorders=3),
+                   dict(gameplay=2), dict(reason="timing-withheld"),
+                   dict(unrecorded_ids=ids[1:], recorders=2, gameplay=2)):
+        with pytest.raises(Blocked):
+            exclusions([*c.spec["failures"], dict(receipt, **change)], set())
+
+
+@pytest.mark.parametrize("wrong", ["no-log", "before-last", "twice", "gap"])
+def test_partial_block_without_a_disk_guard_close_stays_open(stopped, wrong):
+    def setup(c, progress, ledger):
+        ids = disk_closed(c, progress, ledger, recorded=2 if wrong == "gap" else 1)
+        log = c.root / "batch-01/wrapper.log"
+        if wrong == "no-log":
+            log.unlink()
+        if wrong == "before-last":
+            replace(log, f"{recovery.DISK_CLOSE}\nFinalized stopped recording {ids[0]}\n".encode())
+        if wrong == "twice":
+            replace(log, (log.read_text() + recovery.DISK_CLOSE + "\n").encode())
+        if wrong == "gap":
+            shutil.rmtree(c.capture / ids[0])
+
+    c, first, preserve = stopped(0, setup=setup)
+    reason = {"no-log": "attempt ledger", "before-last": "attempt ledger",
+              "twice": "attempt ledger", "gap": "attempt ledger"}[wrong]
+    with pytest.raises(Blocked, match=reason):
+        preserve(True)
+    assert c.root.exists() and not (c.directory.parent / "failed-cycle").exists()
+
+
+def setup_stop(c, progress, ledger, wrong=None):
+    """Rewrite the stop as the collector failing to select its park, before any recorder."""
+    ids = [p.name for p in sorted(c.capture.iterdir()) if p.is_dir()]
+    for rid in ids:
+        if wrong != "take" or rid != ids[0]:
+            shutil.rmtree(c.capture / rid)
+    for name in ("offline-label-worker.lock", "attachment-transition.lock"):
+        if wrong != "lock":
+            (c.capture / name).unlink()
+    if wrong != "transaction":
+        shutil.rmtree(c.root / "batch-01/restore-transaction")
+    put(c.root / "batch-01/heal.log", b"scene selection failed\n")
+    ledger.update(recordings={ids[0]: "admitted"} if wrong == "ledger" else {})
+    replace(c.capture / "campaign.json", ledger)
+    status = dict(stage="heal", status="blocked", progress=None,
+                  restoration="restored" if wrong == "restoration" else None)
+    replace(c.desk / "status.json", status)
+    error = "RuntimeError('no admitted clips for handoff')" if wrong == "error" else recovery.SETUP_ERROR
+    replace(c.desk / "result.json", dict(read(c.desk / "result.json"), status=status, error=error))
+    replace(c.desk / "events.jsonl", encode(dict(utc=stamp(13), phase="heal")))
+    folder = c.directory.parent
+    replace(folder / "state.json", dict(read(folder / "state.json"), incident="scene", phase="capture"))
+    return ids
+
+
+def test_setup_stop_spends_all_three_plans_without_a_recorder(stopped, tmp_path):
+    ids = []
+    c, first, preserve = stopped(0, setup=lambda *a: ids.extend(setup_stop(*a)))
+    preview, _ = preserve()
+    assert c.root.exists() and preview["reason"] == recovery.SETUP
+    receipt, timing = preserve(True)
+    assert (receipt, timing) == preserve(True)
+    assert not c.root.exists()
+    assert receipt["recorders"] == receipt["gameplay"] == receipt["clips"] == 0
+    assert receipt["unrecorded_ids"] == receipt["reserved_ids"] == ids
+    assert set(receipt["spent_plans"]) == set(ids) and timing["attempts"] == []
+    key = c.identity["campaign"]
+    recovery.check_receipt(receipt, c.spec, key, package=c.package)
+    failures = [*c.spec["failures"], receipt]
+    assert len(exclusions(failures, set())) == 6
+    on_rig(tmp_path, failures)
+    for change in (dict(unrecorded_ids=ids[1:]), dict(recorders=1), dict(gameplay=1),
+                   dict(rolling_cycle=1, previous_verified="b" * 64), dict(reason="disk-closed"),
+                   dict(failure_proofs=dict.fromkeys(ids, "9" * 64))):
+        with pytest.raises(Blocked):
+            exclusions([*c.spec["failures"], dict(receipt, **change)], set())
+
+
+@pytest.mark.parametrize("wrong", ["take", "lock", "transaction", "ledger", "restoration", "error"])
+def test_setup_stop_refuses_any_sign_of_a_recorder(stopped, wrong):
+    c, first, preserve = stopped(0, setup=lambda *a: setup_stop(*a, wrong=wrong))
+    with pytest.raises(Blocked, match="not a setup stop"):
+        preserve(True)
+    assert c.root.exists() and not (c.directory.parent / "failed-cycle").exists()
+
+
+def test_setup_stop_is_only_for_the_first_arm(stopped):
+    c, first, preserve = stopped(1, setup=setup_stop)
+    with pytest.raises(Blocked, match="setup stop"):
+        preserve(True)
+    assert c.root.exists()
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_setup_stop_closes_an_ordinary_cycle(stopped, tmp_path, index):
+    ids = []
+    c, first, preserve = stopped(index, setup=lambda *a: ids.extend(setup_stop(*a)), ordinary=True)
+    receipt, timing = preserve(True)
+    assert (receipt, timing) == preserve(True) and not c.root.exists()
+    assert receipt["tranche"] == c.spec["cycles"][index]["tranche"]
+    # A later cycle starts at its own opening, after the verified cycle's release.
+    opened = read(c.directory / "start.json")["utc"] if index else read(c.directory.parent / "started.json")["started"]
+    assert receipt["started"] == opened and timing["attempts"] == []
+    assert receipt["schema"] == "v4-failed-1" and receipt["reason"] == recovery.SETUP
+    assert receipt["unrecorded_ids"] == receipt["reserved_ids"] == ids and len(ids) == 9
+    assert receipt["recorders"] == receipt["gameplay"] == receipt["clips"] == 0
+    assert receipt["spent_plans"] == {rid: c.spec["indexes"][rid + ".json"] for rid in ids}
+    recovery.check_receipt(receipt, c.spec, c.identity["campaign"], package=c.package)
+    failures = [*c.spec["failures"], receipt]
+    assert exclusions(failures, set()) >= set(ids)
+    for change in (dict(unrecorded_ids=ids[1:]), dict(recorders=1), dict(gameplay=1),
+                   dict(spent_plans={}), dict(reason="deck-rejected"), dict(mode="other"),
+                   dict(validation_after="d" * 32), dict(reserved_ids=ids + ids[:1]),
+                   dict(reserved_ids=ids[:2], unrecorded_ids=ids[:2],
+                        spent_plans={rid: receipt["spent_plans"][rid] for rid in ids[:2]})):
+        with pytest.raises(Blocked):
+            exclusions([*c.spec["failures"], dict(receipt, **change)], set())
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("wrong", ["take", "ledger", "error"])
+def test_ordinary_setup_stop_refuses_any_sign_of_a_recorder(stopped, wrong, index):
+    c, first, preserve = stopped(index, setup=lambda *a: setup_stop(*a, wrong=wrong), ordinary=True)
+    with pytest.raises(Blocked, match="not a setup stop"):
+        preserve(True)
+    assert c.root.exists()
+
+
+def connection_stop(c, progress, ledger, wrong=None):
+    """Rewrite the stop as the wrapper failing to open the XR2 tunnel, before any take."""
+    ids = [p.name for p in sorted(c.capture.iterdir()) if p.is_dir()]
+    for rid in ids:
+        if wrong != "take" or rid != ids[0]:
+            shutil.rmtree(c.capture / rid)
+    for name in ("offline-label-worker.lock", "attachment-transition.lock"):
+        (c.capture / name).unlink(missing_ok=True)
+    txn = c.root / "batch-01/restore-transaction"
+    for p in list(txn.iterdir()):
+        if wrong != "batch" or not p.name.startswith("tunnel-batch-"):
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+    put(txn / "events.jsonl", encode(dict(utc=stamp(14), phase="install"))
+        + encode(dict(utc=stamp(15), phase="capture" if wrong == "capture" else "restore")))
+    put(txn / "phone/connection/wda.log", b"")
+    log = ["Traceback (most recent call last):", "  File \"run_comparison.py\", line 73, in connection",
+           "    raise RuntimeError(ready[\"error\"])", "RuntimeError: TimeoutError: "]
+    put(c.root / "batch-01/wrapper.log", ("\n".join(log[:-1] if wrong == "log" else log) + "\n").encode())
+    ledger.update(recordings={ids[0]: "admitted"} if wrong == "ledger" else {})
+    replace(c.capture / "campaign.json", ledger)
+    status = dict(stage="verify-stop", status="blocked", progress=None, restoration="restored")
+    replace(c.desk / "status.json", status)
+    replace(c.desk / "result.json", dict(read(c.desk / "result.json"), status=status,
+                                         error=recovery.CONNECT_ERROR))
+    replace(c.desk / "events.jsonl", encode(dict(utc=stamp(13), phase="collect"))
+            + encode(dict(utc=stamp(16), phase="verify-stop")))
+    folder = c.directory.parent
+    replace(folder / "state.json", dict(read(folder / "state.json"), incident="stop", phase="capture"))
+    return ids
+
+
+def test_connection_stop_closes_a_later_ordinary_cycle(stopped, tmp_path):
+    ids = []
+    c, first, preserve = stopped(1, setup=lambda *a: ids.extend(connection_stop(*a)), ordinary=True)
+    receipt, timing = preserve(True)
+    assert (receipt, timing) == preserve(True) and not c.root.exists()
+    assert receipt["tranche"] == c.spec["cycles"][1]["tranche"]
+    # It starts at its own cycle's opening, after the verified cycle's release.
+    assert receipt["started"] == read(c.directory / "start.json")["utc"] != read(c.directory.parent / "started.json")["started"]
+    assert receipt["reason"] == recovery.SETUP and receipt["setup"] == "connection"
+    assert receipt["unrecorded_ids"] == receipt["reserved_ids"] == ids
+    assert receipt["recorders"] == receipt["gameplay"] == receipt["clips"] == 0
+    assert receipt["spent_plans"] == {rid: c.spec["indexes"][rid + ".json"] for rid in ids}
+    # The one wrapper installed and restored the Pico image; it never captured.
+    assert len(timing["attempts"]) == 1 and timing["rejection"]["error"].startswith("RuntimeError:")
+    recovery.check_receipt(receipt, c.spec, c.identity["campaign"], package=c.package)
+    with pytest.raises(Blocked):
+        recovery.check_receipt(dict(receipt, tranche="round4z-20261214"), c.spec, c.identity["campaign"], package=c.package)
+    assert exclusions([*c.spec["failures"], receipt], set()) >= set(ids)
+
+
+@pytest.mark.parametrize("wrong", ["take", "ledger", "log", "batch", "capture"])
+def test_connection_stop_refuses_any_sign_of_a_take(stopped, wrong):
+    c, first, preserve = stopped(1, setup=lambda *a: connection_stop(*a, wrong=wrong), ordinary=True)
+    # A physical batch sends the stop to the ordinary closure, which then lacks its worker locks.
+    with pytest.raises(FileNotFoundError if wrong == "batch" else Blocked):
+        preserve(True)
+    assert c.root.exists()
+
+
+def before_take_stop(c, progress, ledger, wrong=None):
+    """The first tunnel opened and its link check passed, then the batch loop
+    failed before any capture command (run 733889bf)."""
+    ids = connection_stop(c, progress, ledger)
+    txn = c.root / "batch-01/restore-transaction"
+    batch = txn / "tunnel-batch-001"
+    put(batch / "connection/tunnel.log", b"")
+    put(batch / "connection/wda.log", b"")
+    put(batch / "timing.json", encode({"minutes": 3}))
+    put(batch / "link-check.json", encode({"status": "slow" if wrong == "link" else "ok"}))
+    if wrong == "result":
+        put(batch / "result.json", encode({"status": "blocked"}))
+    put(txn / "phone/named-usb.json", encode({}))
+    put(txn / "persistent-label-worker/worker-status.json", encode({"status": "stopped"}))
+    put(txn / "command-base.json", encode([]))
+    (c.capture / "offline-label-worker.lock").touch()
+    replace(txn / "events.jsonl", encode(dict(utc=stamp(14), phase="install"))
+        + encode(dict(utc=stamp(14), phase="capture" if wrong == "capture" else "tunnel", batch=1))
+        + encode(dict(utc=stamp(15), phase="restore")))
+    last = "RuntimeError: other" if wrong == "log" else recovery.BEFORE_TAKE_LOG
+    replace(c.root / "batch-01/wrapper.log", ("Traceback (most recent call last):\n" + last + "\n").encode())
+    replace(c.desk / "result.json", dict(read(c.desk / "result.json"), error=recovery.BEFORE_TAKE_ERROR))
+    return ids
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_fault_after_the_link_check_closes_with_no_take(stopped, index):
+    ids = []
+    c, first, preserve = stopped(index, setup=lambda *a: ids.extend(before_take_stop(*a)), ordinary=True)
+    receipt, timing = preserve(True)
+    assert (receipt, timing) == preserve(True) and not c.root.exists()
+    assert receipt["reason"] == recovery.SETUP and receipt["setup"] == "before-take"
+    assert receipt["unrecorded_ids"] == receipt["reserved_ids"] == ids
+    assert receipt["recorders"] == receipt["gameplay"] == receipt["clips"] == 0
+    assert timing["rejection"]["error"] == recovery.BEFORE_TAKE_LOG
+    recovery.check_receipt(receipt, c.spec, c.identity["campaign"], package=c.package)
+    assert exclusions([*c.spec["failures"], receipt], set()) >= set(ids)
+
+
+@pytest.mark.parametrize("wrong", ["link", "log", "capture", "result"])
+def test_fault_after_the_link_check_refuses_anything_else(stopped, wrong):
+    c, first, preserve = stopped(0, setup=lambda *a: before_take_stop(*a, wrong=wrong), ordinary=True)
+    # A batch with a result goes to the ordinary closure, which lacks its worker locks.
+    with pytest.raises(FileNotFoundError if wrong == "result" else Blocked):
+        preserve(True)
+    assert c.root.exists()
+
+
+def test_batch_loop_helpers_never_shadow_its_own_names():
+    """Run 733889bf stopped because a nested helper reused the disk-room count's name."""
+    import ast
+
+    path = Path(__file__).resolve().parents[1] / "scripts/ops/v4_device/transaction.py"
+    main = next(n for n in ast.parse(path.read_text()).body
+                if isinstance(n, ast.FunctionDef) and n.name == "main")
+    helpers = {n.name for n in ast.walk(main) if isinstance(n, ast.FunctionDef) and n is not main}
+    assigned = {t.id for n in ast.walk(main) if isinstance(n, ast.Assign)
+                for t in n.targets if isinstance(t, ast.Name)}
+    assert not helpers & assigned
+
+
+def test_no_whole_take_after_the_link_wait_ends_the_batch_cleanly():
+    """A slow reopen inside the link check can use the time fits_after left for a
+    take. The batch then closes as at the deadline, never on a ValueError."""
+    import ast
+
+    from round_batch_timing import batch_timing
+    from v4_device import transaction
+
+    finish = 10_000.0
+    assert transaction.take_timing(3, 1800, finish, now=lambda: 0.0) == batch_timing(
+        3, 1800, remaining_seconds=finish - 180)
+    assert transaction.take_timing(3, 1800, finish, now=lambda: finish - 300) is None
+    with pytest.raises(ValueError):
+        transaction.take_timing(4, 1800, finish, now=lambda: 0.0)
+    # Inside the link-checked block, timing comes only from take_timing.
+    path = Path(__file__).resolve().parents[1] / "scripts/ops/v4_device/transaction.py"
+    main = next(n for n in ast.parse(path.read_text()).body
+                if isinstance(n, ast.FunctionDef) and n.name == "main")
+    block = next(n for n in ast.walk(main) if isinstance(n, ast.With)
+                 and any(isinstance(i.context_expr, ast.Call) and getattr(i.context_expr.func, "id", "") == "linked"
+                         for i in n.items))
+    calls = {n.func.id for b in block.body for n in ast.walk(b)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    assert "take_timing" in calls and "batch_timing" not in calls
+
+
+def test_take_timing_counts_tunnel_time_already_spent():
+    """A slow link polled on one tunnel for minutes uses that tunnel's lifetime;
+    the take must still end inside it."""
+    from round_batch_timing import DRAIN_S, SAFETY_S, batch_timing
+    from v4_device import transaction
+
+    far = 1e9
+    fresh = transaction.take_timing(3, 1800, far, 0.0, now=lambda: 0.0, clock=lambda: 0.0)
+    assert fresh == batch_timing(3, 1800)
+    late = transaction.take_timing(3, 1800, far, 0.0, now=lambda: 0.0, clock=lambda: 540.0)
+    assert late == batch_timing(3, 1800, remaining_seconds=1800 - DRAIN_S - SAFETY_S - 540)
+    assert late["minutes"] == fresh["minutes"] - 9
+    assert transaction.take_timing(3, 1800, far, 0.0, now=lambda: 0.0, clock=lambda: 1500.0) is None
+    # The cycle deadline still applies when it is the nearer limit.
+    assert transaction.take_timing(3, 1800, 1000.0, 0.0, now=lambda: 0.0, clock=lambda: 540.0) == batch_timing(
+        3, 1800, remaining_seconds=1000 - 180)
+
+
+def test_a_batch_ended_after_its_link_check_leaves_the_tunnel_batch_series(tmp_path):
+    """Closures and settlement read result.json in the last tunnel-batch folder.
+    A batch that ran no capture moves to link-deadline-NNN once its tunnel closed,
+    so the cycle reads as one that met its deadline before a batch."""
+    path = Path(__file__).resolve().parents[1] / "scripts/ops/v4_device/transaction.py"
+    source = path.read_text()
+    branch = source[source.index("if timing is None:"):source.index("run = list(cmd)")]
+    assert "late_deadline = batchdir" in branch and branch.rstrip().endswith("break")
+    after = source[source.index('if worker["status"] == "complete":'):source.index("    finally:\n        try:")]
+    assert 'late_deadline.rename(txn / late_deadline.name.replace("tunnel-batch", "link-deadline"))' in after
+    # The readers' view: the series ends at the last batch with a capture result.
+    txn = tmp_path / "restore-transaction"
+    (txn / "tunnel-batch-001").mkdir(parents=True)
+    (txn / "tunnel-batch-001/result.json").write_text("{}")
+    (txn / "link-deadline-002/connection").mkdir(parents=True)
+    batches = sorted(txn.glob("tunnel-batch-*"))
+    assert batches == [txn / "tunnel-batch-001"] and (batches[-1] / "result.json").is_file()

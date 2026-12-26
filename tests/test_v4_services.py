@@ -198,13 +198,20 @@ def test_ready_requires_two_launch_proofs_and_real_release(rig, monkeypatch):
         {"replies": 4},
         {"game": False},
         {"idle": False},
-        {"revision": "unknown"},
         {"token": "other"},
         {"signed": "changed"},
     ):
         put(dict(body, **update))
         with pytest.raises(rt.Blocked):
             vs.ready(rig, deadline)
+    # A fully proven other build is not ready, and is ready only for its own build.
+    put(dict(body, revision=vs.PREVIOUS_REVISION))
+    assert not vs.ready(rig, deadline)
+    with pytest.raises(rt.Blocked, match="another build"):
+        vs.last_verified(rig)
+    put(dict(body, revision=vs.PREVIOUS_REVISION, replies=4))
+    with pytest.raises(rt.Blocked, match="missing XR2 service verification"):
+        vs.ready(rig, deadline)
     put(body)
     # Repeated service checks have their own immutable receipts.
     proof = rt.write(work / "working.json", body)
@@ -387,3 +394,17 @@ def test_gui_stages_only_the_last_unchanged_pair(rig, monkeypatch, change):
         with pytest.raises((rt.Blocked, FileExistsError)):
             renew.stage_current(rig, name, deadline)
         assert not calls
+
+
+def test_plain_profiles_read_the_signed_plist_without_security(rig):
+    import plistlib
+
+    import v4_renew as renew
+
+    catalog = rig.home / "Library/Developer/Xcode/UserData/Provisioning Profiles"
+    catalog.mkdir(parents=True)
+    doc = profile()
+    rt.write(catalog / "a.mobileprovision", b"\x30\x80cms" + plistlib.dumps(doc) + b"\x00sig")
+    rt.write(catalog / "ignored.txt", b"not a profile")
+    (found, parsed), = renew.plain_profiles(rig.home)
+    assert found.name == "a.mobileprovision" and parsed == plistlib.loads(plistlib.dumps(doc))

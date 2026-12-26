@@ -415,7 +415,12 @@ class Runner:
                 self.last_beat = self.last_ok = time.monotonic()
                 return
             except Exception as error:
-                self.log("monitor-failure", kind=type(error).__name__, operation=event)
+                self.log(
+                    "monitor-failure",
+                    kind=type(error).__name__,
+                    operation=event,
+                    detail=str(error)[:160],
+                )
                 if attempt < 2:
                     time.sleep(2**attempt)
         raise Blocked("monitor could not confirm " + event)
@@ -432,7 +437,8 @@ class Runner:
             self.watch.report("beat", self.phase, self.cycle.name)
             self.last_ok = time.monotonic()
         except Exception as error:
-            self.log("beat-failed", kind=type(error).__name__)
+            # The reason separates an ntfy refusal from a lost connection.
+            self.log("beat-failed", kind=type(error).__name__, detail=str(error)[:160])
             if required:
                 raise Blocked("monitor could not confirm capture protection") from None
             if time.monotonic() - self.last_ok > 150:

@@ -25,6 +25,7 @@ from v4_eta import when
 from v4_runtime import Rig, locked, read, regular, require, sha, utc, write
 from v4_services import (
     APPS,
+    PREVIOUS_REVISION,
     REVISION,
     config,
     coverage,
@@ -73,6 +74,15 @@ def profiles(home):
             yield profile, plistlib.loads(reply.stdout)
 
 
+def plain_profiles(home):
+    """Over SSH security cannot decode profiles. Read the signed plist; the phone checks it."""
+    from v4_identity_stage import _profile
+
+    catalog = home / "Library/Developer/Xcode/UserData/Provisioning Profiles"
+    for profile in sorted(catalog.glob("*.mobileprovision")):
+        yield profile, _profile(profile)
+
+
 def sign(path, identity, *flags):
     subprocess.run(
         [
@@ -90,14 +100,14 @@ def sign(path, identity, *flags):
     )
 
 
-def stage(rig, folder, originals, deadline):
+def stage(rig, folder, originals, deadline, *, signer=sign, identities=None, catalog=None):
     """Reuse the already measured, revision-stamped binaries, changing only signatures."""
     require(
         not list(folder.iterdir()) and when(utc()) < when(deadline),
         "nonempty staging or elapsed deadline",
     )
     cfg = config(rig)
-    identities = set(
+    identities = identities or set(
         re.findall(
             r"\b[A-F0-9]{40}\b",
             subprocess.run(
@@ -109,7 +119,7 @@ def stage(rig, folder, originals, deadline):
             ).stdout,
         )
     )
-    catalog = list(profiles(rig.home))
+    catalog = list(catalog or profiles(rig.home))
     entries = []
     for name, bundle in zip(APPS, (cfg.runner, cfg.helper), strict=True):
         source = Path(originals[name])
@@ -149,8 +159,8 @@ def stage(rig, folder, originals, deadline):
         ):
             for nested in sorted(app.glob(pattern)):
                 require(nested.resolve(strict=True) == nested, "aliased nested code")
-                sign(nested, identity, "--preserve-metadata=entitlements")
-        sign(
+                signer(nested, identity, "--preserve-metadata=entitlements")
+        signer(
             app,
             identity,
             "--entitlements",
@@ -195,12 +205,60 @@ def stage_current(rig, name, deadline):
         return stage(rig, location(rig, name), apps, deadline)
 
 
+def stage_promoted(rig, name, ticket, deadline):
+    """Sign the staged identity runner and the verified helper as the service pair.
+
+    One promotion from the previous runner. No device writes; install-services
+    then installs and proves the pair live. Runs over SSH: SSH cannot reach the
+    login keychain and the desktop session cannot read the rig board, so only
+    codesign runs on the desktop, with the signer of the verified pair.
+    """
+    from v4_identity_stage import RECEIPT, _signature, desktop_signer, validate
+
+    require(
+        re.fullmatch(r"V4-XR2-[a-zA-Z0-9-]{1,64}", name)
+        and re.fullmatch(r"[0-9a-f]{12}", ticket),
+        "invalid service directory or ticket",
+    )
+    with locked(rig.runtime / "tmp/v4-campaign.lock"):
+        rig.idle()
+        rig.free()
+        old, receipt = last_verified(rig, PREVIOUS_REVISION)
+        stamp = read(old / "signed.json", receipt["signed"])
+        staged = rig.evidence / ("V4-IDENTITY-" + ticket)
+        proof = read(staged / RECEIPT)
+        helper = old / APPS[1]
+        require(
+            stamp["revision"] == PREVIOUS_REVISION
+            and proof["diagnostic"]["revision"] == REVISION
+            and validate(rig, staged, proof["deadline"]) == old
+            and sha(regular(helper / helper.stem)) == stamp["executables"][APPS[1]],
+            "staged runner is not built on the last verified service",
+        )
+        destination = rig.evidence / name
+        destination.mkdir(mode=0o700)
+        rig.idle()
+        folder = location(rig, name)
+        identities = {
+            hashlib.sha1(_signature(old / app, folder)[0]).hexdigest().upper()
+            for app in APPS
+        }
+        apps = {APPS[0]: staged / APPS[0], APPS[1]: helper}
+        signer = desktop_signer(rig, folder, lambda package: package.is_relative_to(folder))
+        return stage(rig, folder, apps, deadline, signer=signer, identities=identities,
+                     catalog=list(plain_profiles(rig.home)))
+
+
 def main():
     from v4_release import campaign
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--service-folder", required=True)
     parser.add_argument("--key", required=True)
+    parser.add_argument(
+        "--promote", metavar="TICKET",
+        help="Once: sign the staged identity runner as the service runner",
+    )
     args = parser.parse_args()
     rig = Rig()
     os.umask(0o077)
@@ -226,7 +284,10 @@ def main():
     else:
         deadline = (datetime.now(UTC) + timedelta(hours=spec["hours"])).isoformat()
     require(when(utc()) < when(deadline), "expired service window")
-    expires = stage_current(rig, args.service_folder, deadline)
+    if args.promote:
+        expires = stage_promoted(rig, args.service_folder, args.promote, deadline)
+    else:
+        expires = stage_current(rig, args.service_folder, deadline)
     print("Staged all three profiles. Earliest expiry", min(expires.values()))
 
 

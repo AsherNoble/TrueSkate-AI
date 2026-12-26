@@ -198,6 +198,20 @@ def test_native_capture_requires_length_and_frame_density():
     assert capture.validate_duration(pts,52)['frames']==3170
 
 
+@pytest.mark.parametrize('plan_seconds,limit',[(42,60),(52,60),(95,120),(100,120),(155,180),(160,180)])
+def test_native_capture_is_bounded_by_its_own_plan_profile(plan_seconds,limit):
+    """A one-minute plan is never stretched: its movie may not run past one minute."""
+    assert capture.recording_limit(plan_seconds)==limit
+    fits=[i/60 for i in range(round(limit*60)+1)]
+    assert capture.validate_duration(fits,plan_seconds)['frames']==len(fits)
+    over=[i/60 for i in range(round((limit+2)*60)+1)]
+    with pytest.raises(ValueError,match='duration'):
+        capture.validate_duration(over,plan_seconds)
+    # An export with no plan length is bounded by the longest profile only.
+    long=[i/60 for i in range(170*60)]
+    assert capture.validate_duration(long,0)['frames']==len(long)
+
+
 def test_campaign_cannot_dispatch_past_smoke_without_independent_evidence(tmp_path,monkeypatch):
     import run_timed_pico_campaign as campaign
     root=tmp_path/'runs'
@@ -997,22 +1011,15 @@ def test_reciprocal_projective_grip_flip_retains_exact_threshold_and_rejects_wro
     monkeypatch.setattr(capture,'verify_workshop',lambda *a,**k:{})
     assert capture.validate_scene(live,ref,'Skatepark: Inbound',None,None,skateboard=0,
                                   skateboard_reference=ref)['skateboard']['grip_orientation']=='reversed'
-    with pytest.raises(ValueError,match='visible deck differs'):
-        capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
-                               skateboard_reference=ref)
+    # A board mismatch is recorded, never a stop (operator, 2026-12-16).
+    proof=capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
+                                 skateboard_reference=ref)['skateboard']
+    assert proof['deck_check']=='recorded-mismatch' and proof['grip_mean_abs_colour_error']>12
+    assert 'deck_check' not in capture.validate_scene(ref,ref,'Skatepark: Inbound',None,None,skateboard=0,
+                                                      skateboard_reference=ref)['skateboard']
     # Historical deck admissions do not silently adopt the new flip mapping.
     with pytest.raises(ValueError,match='visible deck differs'):
         capture.validate_scene(live,ref,'Skatepark: Inbound',ref,'legacy-deck')
-    # Agent-approved deck appearance: passes only for the approved park and board.
-    approvals=tmp_path/'deck-check-approvals.json'
-    approvals.write_text(json.dumps(dict(schema='deck-check-agent-approval-v1',approvals=[
-        dict(park='Skatepark: Inbound',skateboard=0,approved_screenshot_sha256='x')])))
-    proof=capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=0,
-                                 skateboard_reference=ref,deck_approvals=approvals)['skateboard']
-    assert proof['deck_check']=='agent-approved' and proof['grip_mean_abs_colour_error']>12
-    with pytest.raises(ValueError,match='visible deck differs'):
-        capture.validate_scene(wrong,ref,'Skatepark: Inbound',None,None,skateboard=1,
-                               skateboard_reference=ref,deck_approvals=approvals)
 
 
 def test_session_marker_reset_menu_requires_both_exact_fixed_glyphs(tmp_path):
@@ -1389,3 +1396,4 @@ def test_bookend_foreground_poll_treats_a_late_reply_as_unknown(monkeypatch,tmp_
     monkeypatch.setattr(wb,'http',http)
     b=object.__new__(wb.Bookends);b.phone='http://phone:8100'
     assert b.foreground() is None and b.foreground()=='helper'
+

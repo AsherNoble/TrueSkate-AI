@@ -50,6 +50,18 @@ def visible(sample, idle, me):
     raise ValueError("fixed park button is hidden or the screen changed")
 
 
+def references(profile):
+    """The approved idle and ME navigation views, checked against their hashes."""
+    base = profile.parents[2] / "qualification"
+    refs = []
+    for path, sha in REFS:
+        p = base / path
+        if not p.resolve().is_relative_to(base.resolve()) or file_hash(p) != sha:
+            raise ValueError("unreviewed navigation reference")
+        refs.append(view(p))
+    return refs
+
+
 def require_tabs(selector, profile, out, record, shot):
     current = out / shot["path"]
     if (
@@ -58,14 +70,7 @@ def require_tabs(selector, profile, out, record, shot):
         or current.resolve().parent != out.resolve() / "selector"
     ):
         raise ValueError("unreviewed button or changed screenshot")
-    base = profile.parents[2] / "qualification"
-    refs = []
-    for path, sha in REFS:
-        p = base / path
-        if not p.resolve().is_relative_to(base.resolve()) or file_hash(p) != sha:
-            raise ValueError("unreviewed navigation reference")
-        refs.append(view(p))
-    proof = visible(view(current), *refs)
+    proof = visible(view(current), *references(profile))
     selector.check_idle()
     record["steps"].append(
         {"park_tab": proof, "reference_sha256": [h for _, h in REFS]}
@@ -132,6 +137,30 @@ def reset_regions(path):
     ]
 
 
+# The option rows show the park through a translucent panel, so their raw
+# pixels follow the scenery: 408 of 443 reviewed Reset screens across parks
+# failed a raw match. Compare only the menu's light text there. Over those 443
+# (from 3,650 scene screenshots, 2026-12-17) text differs by at most 0.384 of
+# its pixels; options moved by 6 px differ by at least 0.68, missing ones by 1.
+TEXT_LIMIT = 0.5
+
+
+def text_mask(region):
+    return (region.min(-1) > 110) & ((region.max(-1) - region.min(-1)) < 40)
+
+
+def reset_match(regions, expected):
+    """Raw errors for the close glyph and title, text mismatch for the options."""
+    errors = score(regions[:2], expected[:2])
+    text = []
+    for x, y in zip(regions[2:], expected[2:], strict=True):
+        a, b = text_mask(x), text_mask(y)
+        text.append(float((a ^ b).sum() / max(1, (a | b).sum())))
+    if max(errors) >= 6 or max(text) >= TEXT_LIMIT:
+        raise ValueError("screen differs from the inspected reset menu")
+    return errors, text
+
+
 def reviewed_reset_exit(s, root, out, record, shot):
     """Dismiss only a twice-matched reviewed Reset screen. Never choose an item."""
     from trueskate_ai.collection.reset_menu import is_reset_menu, verify_reset_menu
@@ -171,14 +200,13 @@ def reviewed_reset_exit(s, root, out, record, shot):
             shot = s.shot("confirm-reviewed-reset")
         path = checked(shot)
         header = verify_reset_menu(path, header_only=True)
-        errors = score(reset_regions(path), expected)
-        if max(errors) >= 6:
-            raise ValueError("screen differs from the inspected reset menu")
+        errors, text = reset_match(reset_regions(path), expected)
         record["steps"].append(
             {
                 "reset_header": header,
                 "image": shot,
                 "errors": errors,
+                "text_mismatch": text,
                 "reference_sha256": REVIEWED_RESET,
             }
         )
@@ -188,6 +216,102 @@ def reviewed_reset_exit(s, root, out, record, shot):
     after = s.shot("after-reviewed-close")
     if is_reset_menu(checked(after)):
         raise ValueError("reset menu did not close")
+    record["steps"].append({"closed": [26, 40], "after": after})
+    return after
+
+
+# The SLS park list XR2 was left on after a foreground loss during park
+# selection (V4-147-20261214, run 9d26f72d). The next run's heal stopped on it.
+REVIEWED_PARK_LIST = "922942ddb2ca8f47da3c963297c0d29e5bff5828bcf994d8eca087286abc26e7"
+PARK_LIST_RUN = "V4-RUN-db936618c5336905f2331257795704e6"
+PARK_LIST_SHOT = "failed-cycle/collector/heals/before-batch/selector/00001-heal-before.png"
+# Checked on 204 heal and park-selection screenshots: the SKATEPARKS title
+# matches every park list exactly and differs by at least 28.8 elsewhere; the
+# selected SLS tab differs by at most 1.8, another selected tab by at least 15.5.
+PARK_LIST_LIMIT = 6
+
+
+def native(path):
+    with Image.open(path) as im:
+        if im.size != (828, 1792):
+            raise ValueError("unreviewed phone geometry")
+        return np.asarray(im.convert("RGB").resize((414, 896)), dtype=np.float32)
+
+
+def park_list_regions(a):
+    """Close glyph, SKATEPARKS title, SHOW: ALL, the SLS tab, still bottom bar.
+
+    Keys, coins and park cards change over time and are left out, as is the
+    animated Community icon.
+    """
+    return [
+        a[y0:y1, x0:x1]
+        for x0, y0, x1, y1 in (
+            (6, 19, 47, 59),
+            (8, 84, 170, 129),
+            (262, 90, 406, 124),
+            (210, 133, 310, 180),
+            (0, 828, 80, 880),
+            (85, 828, 165, 880),
+            (250, 828, 414, 880),
+        )
+    ]
+
+
+def red_title(a):
+    """Every full-screen menu has a red title bar; gameplay never does."""
+    b = a[84:129, 8:170]
+    return float((b[..., 0] - (b[..., 1] + b[..., 2]) / 2).mean()) > 60
+
+
+def reviewed_park_list_exit(s, root, out, record, shot):
+    """Close only a twice-matched reviewed SLS park list. Never choose a park."""
+    if out != root / "heals/before-batch":
+        raise ValueError("wrong entry")
+
+    def checked(photo):
+        path = out / photo["path"]
+        if (
+            path.resolve().parent != out.resolve() / "selector"
+            or path.is_symlink()
+            or file_hash(path) != photo["sha256"]
+        ):
+            raise ValueError("changed entry screen")
+        return native(path)
+
+    if not red_title(checked(shot)):
+        return shot
+    prior = root.parent / PARK_LIST_RUN
+    ref = prior / PARK_LIST_SHOT
+    if (
+        ref.resolve(strict=True) != ref
+        or file_hash(ref) != REVIEWED_PARK_LIST
+        or not (prior / "failed.json").is_file()
+    ):
+        raise ValueError("unreviewed park list reference")
+    expected = park_list_regions(native(ref))
+
+    def errors(a):
+        return score(park_list_regions(a), expected)
+
+    if errors(checked(shot))[1] >= PARK_LIST_LIMIT:
+        return shot  # another menu; the gameplay check refuses it as before
+    for i in range(2):
+        if i:
+            s.sleep(0.4)
+            shot = s.shot("confirm-reviewed-park-list")
+        found = errors(checked(shot))
+        if max(found) >= PARK_LIST_LIMIT:
+            raise ValueError("screen differs from the inspected park list")
+        record["steps"].append(
+            {"park_list": shot, "errors": found, "reference_sha256": REVIEWED_PARK_LIST}
+        )
+    s.check_idle()
+    s.execute([["tap", 26, 40]])
+    s.sleep(1)
+    after = s.shot("after-reviewed-park-list-close")
+    if errors(checked(after))[1] < PARK_LIST_LIMIT:
+        raise ValueError("park list did not close")
     record["steps"].append({"closed": [26, 40], "after": after})
     return after
 
@@ -285,3 +409,53 @@ def return_after_anchors(folder, phone, base, http):
     idle()
     require(current() == GAME, "game lost foreground during recheck")
     write(evidence / "verified.json", {"scene": scene, "sha256": sha(shot)})
+
+
+# GESTURES.md: reset_position() taps (0.5 w, 0.0558 h); on XR2's 414x896 view.
+RESET_TAP = [207, 50]
+
+
+def shown(a, refs):
+    try:
+        visible(regions(a), *refs)
+    except ValueError:
+        return False
+    return True
+
+
+def hidden_navigation_exit(s, root, out, record, shot, refs):
+    """Reset a board left mid-trick, once, when gameplay hides the navigation bar.
+
+    Run e024ec9b, cycle O (2026-12-16): cycle N's last take left the board
+    balanced on its edge with its trick text showing, so the game never brought
+    the bar back and the heal stopped. One tap on the game's own reset button
+    returned the board to its waypoint and the bar with it. Menus and a visible
+    bar pass through untouched; the mandatory tab check still judges the result.
+    """
+    if out != root / "heals/before-batch":
+        raise ValueError("wrong entry")
+
+    def checked(photo):
+        path = out / photo["path"]
+        if (
+            path.resolve().parent != out.resolve() / "selector"
+            or path.is_symlink()
+            or file_hash(path) != photo["sha256"]
+        ):
+            raise ValueError("changed entry screen")
+        return native(path)
+
+    a = checked(shot)
+    if red_title(a) or shown(a, refs):
+        return shot
+    s.check_idle()
+    s.execute([["tap", *RESET_TAP]])
+    record["steps"].append({"hidden_navigation": shot, "reset": RESET_TAP})
+    after = shot
+    for k in range(4):
+        s.sleep(1 if k else 2)
+        after = s.shot("after-hidden-navigation-reset")
+        if shown(checked(after), refs):
+            break
+    record["steps"].append({"after": after})
+    return after
