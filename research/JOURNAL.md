@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-26 — Leftover branches folded into main or archived
+
+- **Ran** compared every local and remote branch with `main` and the archive tags.
+- **Result** most were already merged. Kept from the rest: the seeded clip reviewer the V4 guide needs, the hand-filming tools with [their results](experiments/HAND-KICKFLIP-20261204.md), and three October research notes ([touch capture](protocols/direct_touch_telemetry.md), [imitation options](protocols/imitation_learning_options.md), [selected options](protocols/imitation_learning_selected.md)).
+- **Decision** [the held-frame filter](experiments/HELD-FRAMES-20261207.md) and the Open Skate transfer pilot are archived, not merged (ARCH-023, ARCH-024). Only `codex/assure-trial` and `research/colab-model1-benchmark` stay as unmerged branches, on GitHub only.
+
 ## 2026-12-26 — V4 collection code reviewed and merged; not ready to restart ([V4-REVIEW-20261226](experiments/V4-REVIEW-20261226.md))
 
 - **Ran** eight reviewers over the whole stack before merging, then compared both timing methods on 429 accepted recordings on the rig.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Isolated XR2 trials with the game idle: display timing logs, all-process scheduling logs, phone system logs, recordings of 55 s or less, WDA start/stop cycles and resets of iOS's automation overlay.
 - **Result** Each WDA launch leaves the overlay a stuck input connection that the phone's input and display process keeps servicing. Late frames rose with the count, from 0 a minute at one to 17–19 at 23–27, and recorder three-buffer share from 0 to 0.87. Ending the overlay cleared both. V4 launches WDA 3–4 times per recording. [Evidence](experiments/V4-147-20261214.md#source-of-the-late-frames)
 - **Decision** Propose ending the overlay before each fresh WDA launch and shipping the tolerant display-timing-log reader with it. Cutting three-buffer stretches is the fallback.
-
-## 2026-12-15 — Marker-confirmed timing on saved movies (V4-147-20261214)
-
-- **Ran** Replayed the new fallback rule on all 129 saved movies with a display timing log, each also with markers moved ±1, ±2 refreshes and at random. A first pass lacked the round-4 park list and was rerun for 17 movies.
-- **Result** All 555 shifted replays refused. On accepted movies it gave the same timing within 2 ms or none. It recovered 41 of 97 failures, including all 19 likely V4 ones, at 1.0–4.8 ms. Shifted end markers came from a three-buffer display state that also covers 4.1% of accepted gameplay, where the movie stops tracking the panel. [Evidence](experiments/V4-147-20261214.md)
-- **Decision** Cut three-buffer stretches from training windows before the pilot. Exclude 70000 after 65 s. Training data waits for the operator.

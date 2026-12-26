@@ -1,0 +1,81 @@
+{
+  "source": "XR1 Workshop candidate_19 trial_21 at 1996b27d",
+  "timing": "WDA request starts relative to push. Vertex times are encoded segment durations. Physical contact times are unknown.",
+  "screen_points": [
+    414,
+    896
+  ],
+  "gestures": [
+    {
+      "role": "push",
+      "finger": 0,
+      "onset_ms": 0.0,
+      "times_ms": [
+        0,
+        130
+      ],
+      "xs": [
+        0.8115942028985508,
+        0.7391304347826086
+      ],
+      "ys": [
+        0.2689732142857143,
+        0.5212053571428571
+      ]
+    },
+    {
+      "role": "pop",
+      "finger": 0,
+      "onset_ms": 559.744,
+      "times_ms": [
+        0,
+        75
+      ],
+      "xs": [
+        0.5048309178743962,
+        0.5531400966183575
+      ],
+      "ys": [
+        0.5591517857142857,
+        0.8147321428571429
+      ]
+    },
+    {
+      "role": "flick",
+      "finger": 0,
+      "onset_ms": 885.696,
+      "times_ms": [
+        0,
+        60,
+        100
+      ],
+      "xs": [
+        0.5362318840579711,
+        0.5676328502415459,
+        0.714975845410628
+      ],
+      "ys": [
+        0.5089285714285714,
+        0.5390625,
+        0.5591517857142857
+      ]
+    },
+    {
+      "role": "catch",
+      "finger": 0,
+      "onset_ms": 1498.327,
+      "times_ms": [
+        0,
+        520
+      ],
+      "xs": [
+        0.5,
+        0.5
+      ],
+      "ys": [
+        0.5044642857142857,
+        0.5044642857142857
+      ]
+    }
+  ]
+}

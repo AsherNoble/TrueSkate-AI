@@ -21,6 +21,7 @@ to test a refactor. `--help` on each entrypoint describes its existing flags.
 | Kickflip repeatability | Bounded diagnostic; operator review before 20 repeats | `scripts/collection/probe_kickflip_repeatability.py` ([procedure](../research/experiments/KICKFLIP-REPEATABILITY-20261009.md)) |
 | Kickflip position tolerance | Explore diagnostic; 40 jittered attempts on XR1, operator verdicts | `scripts/collection/probe_kickflip_tolerance.py` (`prepare`, `run` on the rig, then `admit`, `review`, `verdicts`, `report` on the laptop) |
 | Trick-speed batch (XR1, Workshop) | Explore; each rig run needs operator authorization | `scripts/collection/trick_speed_batch.py` ([protocol](../research/protocols/trick_speed_batch.md)) |
+| Admitted timed-episode spot check (native frames, OK/Fault/Unsure) | Laptop; copy capture folders first (`admitted-bundle/frames.npy` optional) | `python -m trueskate_ai.idm.timed_review <captures…> --out <run> --count 50 [--seed N]` (`--seed` picks uniformly across all captures given) |
 | Trick IDM MVP v0 (1–4 fast gestures per clip) | Explore; each Modal run needs an approved budget | `scripts/idm/train_trick_modal.py` (freeze, pack, upload, train, test once) |
 | Corpus preview/progress | Supported | `scripts/train_dashboard.py` |
 | Pi/Pico UART inventory | Read-only preparation; no port opens/settings changes | `scripts/ops/pico_pi_preflight.py` ([bench guide](PI_PICO_BENCH.md)) |
@@ -1516,7 +1517,6 @@ Repeat the same command with `--restored "$RESTORED_ROOT"` to check all the
 selected native inputs and reproduce each movie's full re-cut, including the
 25 ms same-finger rule. Use the resulting `admitted.txt` and `episodes.json`
 in the native timed reviewer with `--episodes` and the same count. The selection
-is already random. Omit the viewer's optional second draw. The viewer needs
-the re-cut list support from `review/idm-clip-audit` with this release's
-`timed_recut` module, ten-park catalogue and matching dataset loader.
+is already random. Omit the viewer's optional second draw. The viewer
+checks the re-cut list against each recording before opening.
 Save the operator's exported decisions before launching training.

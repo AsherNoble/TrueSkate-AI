@@ -202,3 +202,21 @@ To restore a whole historical environment without modifying the active checkout:
 - Paths: [spin reference frames](https://github.com/AsherNoble/TrueSkate-AI/tree/47c21977ded13740fd5a92467ac48226086ca3ce/notebooks/reference/spin_activation_reference_frames/)
 - Recovery: `git checkout 47c21977ded13740fd5a92467ac48226086ca3ce -- notebooks/reference/spin_activation_reference_frames`
 - Artifacts: None; the images exist only in Git history.
+
+## ARCH-023 — Held-frame filter for display timing proofs
+
+- Description: Unmerged branch `research/held-frames` (2026-12-07): a filter that ignores screen holds the recorder saw as new frames, a check that both marker bookends agree with the display match, tests and a shadow comparison script. The filter stayed off and was never deployed. Results and what to reuse: [HELD-FRAMES-20261207](experiments/HELD-FRAMES-20261207.md).
+- Commit: `d02f8500e6b2b0de8d07d7fada83a5a7b5e3d036`
+- Tag: `archive/unmerged-20261226/research/held-frames`
+- Paths: [branch files](https://github.com/AsherNoble/TrueSkate-AI/tree/d02f8500e6b2b0de8d07d7fada83a5a7b5e3d036/): `scripts/ops/shadow_compositor_hold_filter.py`, `scripts/ops/xr2_timed_paths/frame_witness/cadence.py`, `tests/test_xr2_game_cadence.py`
+- Recovery: `git worktree add --detach /absolute/new/arch-023 d02f8500e6b2b0de8d07d7fada83a5a7b5e3d036`
+- Artifacts: `/Users/ashernoble/TrueSkate-evidence/HELD-FRAMES-20261207/`, laptop only.
+
+## ARCH-024 — Open Skate Workshop transfer pilot
+
+- Description: Unmerged branch `research/open-skate-xr2-transfer-20261014` (14-15 October 2026): an exporter, attempt converter, bounded XR2 runner and synthetic pretraining for testing whether Open Skate simulation helps the old linear Model 1. It targets the linear model and the `model1` layout, both since replaced, so it was not ported. The aligned-clip exporter did reach `main` (#66). The tag holds the branch as one commit, including edits that had never been saved to Git. Its provisional manifest is left out because it exceeds the 2,000-line limit.
+- Commit: `10ffbb058abc1b4316e66da61174f1f96b0bf849`
+- Tag: `archive/unmerged-20261226/research/open-skate-xr2-transfer-20261014`
+- Paths: [branch files](https://github.com/AsherNoble/TrueSkate-AI/tree/10ffbb058abc1b4316e66da61174f1f96b0bf849/): `docs/OPEN_SKATE_TRANSFER.md`, `docs/WORKSHOP_CONFIRMATORY_EXPORT.md`, `scripts/collection/run_workshop_transfer_pilot.py`, `scripts/model1/`, `src/trueskate_ai/data/workshop_*.py`, `src/trueskate_ai/research/workshop_transfer_*.py` and their tests
+- Recovery: `git worktree add --detach /absolute/new/arch-024 10ffbb058abc1b4316e66da61174f1f96b0bf849`
+- Artifacts: `/Users/ashernoble/TrueSkate-evidence/branch-archive-20261226/` holds the nine original commits as a Git bundle and the provisional manifest, laptop only.

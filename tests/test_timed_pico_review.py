@@ -153,3 +153,70 @@ def test_integer_skateboard_is_provenance_only_and_visible_in_review(tmp_path):
     labels_path.write_text(json.dumps(labels))
     with pytest.raises(ValueError,match='condition'):
         load_bundle(manifest)
+
+
+def split_episodes(folder, episodes, *, drop_frames=False):
+    """Give a fixture capture several admitted episodes; optionally drop its training frames."""
+    bundle = folder/"admitted-bundle"
+    with (folder/"native.mp4").open("ab") as movie:  # a distinct recording of the same frames
+        movie.write(folder.name.encode())
+    labels = json.loads((bundle/"labels.json").read_text())
+    labels["source"]["video_sha256"] = file_hash(folder/"native.mp4")
+    (bundle/"labels.json").write_text(json.dumps(labels))
+    data = json.loads((bundle/"bundle.json").read_text())
+    data["recordings"][0]["episodes"] = episodes
+    (bundle/"bundle.json").write_text(json.dumps(data))
+    admission = json.loads((folder/"admission.json").read_text())
+    admission.update(episodes=episodes, labels_sha256=file_hash(bundle/"labels.json"),
+                     video_sha256=labels["source"]["video_sha256"])
+    if not drop_frames:
+        admission["bundle_digest"] = load_bundle(bundle/"bundle.json")[0]
+    (folder/"admission.json").write_text(json.dumps(admission))
+    if drop_frames:
+        (bundle/"frames.npy").unlink()
+    return folder
+
+
+def test_seeded_random_pick_spans_captures_and_needs_no_training_frames(tmp_path):
+    first = split_episodes(capture(tmp_path/"a"), [[0, 120], [120, 120], [240, 120]], drop_frames=True)
+    second = split_episodes(capture(tmp_path/"b"), [[0, 300]])
+    picked, population = timed_review.random_pick([first, second], 3, 7)
+    assert population == 4 and len(picked) == 3
+    assert picked == timed_review.random_pick([first, second], 3, 7)[0]
+    with pytest.raises(ValueError, match="requested 5 clips, found 4"):
+        timed_review.random_pick([first, second], 5, 7)
+    manifest, _ = timed_review.prepare([first, second], tmp_path/"review", 3, seed=7)
+    expected = [(name == "b", start) for name, start, _ in picked]
+    assert sorted((c["frames"] == 300, c["run"]) for c in review.load_selection(tmp_path/"review")["clips"]) == \
+        sorted(expected)
+    assert [s["code"] for s in manifest["samples"]] == ["01", "02", "03"]
+    assert [len(s["frame_times_s"]) for s in manifest["samples"]] == [c["frames"] for c in
+                                                                     review.load_selection(tmp_path/"review")["clips"]]
+    selection = review.load_selection(tmp_path/"review")
+    assert selection["seed"] == 7 and selection["population"] == 4
+    labels = first/"admitted-bundle"/"labels.json"
+    labels.write_text(labels.read_text() + " ")
+    with pytest.raises(ValueError, match="differ from the admitted labels"):
+        timed_review.prepare([first, second], tmp_path/"other", 4, seed=7)
+
+
+def test_recut_episode_override_is_bound_and_rechecked(tmp_path):
+    from trueskate_ai.idm.timed_recut import RECUT_SCHEMA
+    first = split_episodes(capture(tmp_path/"a"), [[0, 120], [120, 120], [240, 120]], drop_frames=True)
+    admission = json.loads((first/"admission.json").read_text())
+
+    def listing(name, **changes):
+        row = dict(id=admission["id"], old_episodes=admission["episodes"], labels_sha256=admission["labels_sha256"],
+                   video_sha256=admission["video_sha256"], bundle_digest=admission["bundle_digest"],
+                   episodes=[[0, 120]], episode_selection=None) | changes
+        path = tmp_path/name
+        path.write_text(json.dumps(dict(schema=RECUT_SCHEMA, fade_us=400_000, end_margin_us=200_000, recordings=[row])))
+        return timed_review.load_overrides(path)
+
+    picked, population = timed_review.random_pick([first], 1, 7, listing("ok.json"))
+    assert population == 1 and picked == {(first.name, 0, 120)}
+    with pytest.raises(ValueError, match="differs from its admission"):
+        timed_review.random_pick([first], 1, 7, listing("stale.json", old_episodes=[[0, 120]]))
+    # A first frame at the head of the valid interval breaks the trail rule.
+    with pytest.raises(ValueError, match="fails the clip rules"):
+        timed_review.prepare([first], tmp_path/"review", 1, seed=7, overrides=listing("ok.json"))

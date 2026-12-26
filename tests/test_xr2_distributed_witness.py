@@ -18,6 +18,11 @@ class SyntheticShots:
         self.shots = [dict(stage='opening')]
         self.persist()
 
+    def __setstate__(self, state):
+        # Only the spawned process unpickles this, so the file marks it as running.
+        self.__dict__.update(state)
+        (self.folder / 'worker-running').touch()
+
     def persist(self):
         self.path.write_text(json.dumps(dict(recording_uuid=self.uid, run=self.run, shots=self.shots)))
 
@@ -25,6 +30,14 @@ class SyntheticShots:
         assert stage == 'game' and count == 4
         self.shots.extend(dict(stage=stage) for _ in range(count))
         self.persist()
+
+
+def wait_until_running(shots):
+    """A busy machine can take seconds to start a process; time the slots from then."""
+    end = time.monotonic() + 60
+    while not (shots.folder / 'worker-running').exists():
+        assert time.monotonic() < end, 'the screenshot process never started'
+        time.sleep(.01)
 
 
 def test_targets_span_both_sides_and_inside_all_eligible_training_blocks():
@@ -40,9 +53,10 @@ def test_targets_span_both_sides_and_inside_all_eligible_training_blocks():
 def test_spawned_process_joins_original_run_with_measured_game_shots(tmp_path):
     shots = SyntheticShots(tmp_path)
     with during_playback(shots, 'phone', [(750, 751)], tmp_path / 'PAUSE') as (worker, send_origin):
+        wait_until_running(shots)
         # First slot is in the past and must not be replayed in a burst of catch-up requests.
         send_origin(time.monotonic() - 1)
-        worker.join(12)
+        worker.join(30)
     runs = json.loads((tmp_path / 'game-witness-schedule.json').read_text())
     assert runs['status'] == 'finished'
     assert runs['attempts'][0]['status'] == 'missed slot'
@@ -56,8 +70,9 @@ def test_failed_game_burst_prevents_closing_on_mixed_witness_evidence(tmp_path):
     pause.touch()
     with pytest.raises(RuntimeError, match='game screenshot process'):
         with during_playback(shots, 'phone', [(750, 751)], pause) as (worker, send_origin):
+            wait_until_running(shots)
             send_origin(time.monotonic())
-            worker.join(12)
+            worker.join(30)
     assert shots.shots == [dict(stage='opening')]
     report = json.loads((tmp_path / 'game-witness-schedule.json').read_text())
     assert report['status'] == 'failed' and 'paused' in report['error']
