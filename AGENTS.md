@@ -30,20 +30,23 @@ the arXiv preprint or another public claim.
 - **Certify:** the existing rigour (frozen protocol, blinded human judgement,
   untouched test data, pass rule stated in advance, red-team review, retained
   evidence). If you think something needs it, ask. Never escalate on your own.
-- **North star:** the intended trick lands when a predicted gesture or the policy
-  runs on the phone, through WDA or the robotic hand, with the whole project
-  working, even roughly, by 2026-11-20. IDM recovery % is a proxy. Every
+- **North star:** the policy plays like the operator. On the phone, through WDA or
+  the robotic hand, it makes the movements the operator would make for the trick
+  they would go for, reacting to the screen, with the whole project working, even
+  roughly, by 2026-11-20. Landing is a welcome side effect, not the goal or the
+  headline number: a landing with the wrong movements is worse than a miss with
+  the right ones. If landing were the point, this would still be the retired
+  reinforcement-learning project. IDM recovery % is a proxy. Every
   proposal names the link in the SYSTEM_MAP chain it unblocks and how that
   moves toward the north star. Near-term target: a rough curved IDM MVP, even a bad one, because
   the end-to-end loop is blocked on it.
 - **Thin slice:** one trick (kickflip), one park (Workshop), end to end, before
   widening. Don't polish a component past what the next link needs.
-- **Precision from outcomes:** before chasing timing or position accuracy, find
-  how much error the outcome tolerates (e.g. add 0/50/100/200 ms jitter or
-  position noise to a known-good kickflip and see where it stops landing).
-  Labels are accurate enough when their error is smaller than the smallest
-  gesture change that alters the outcome. That threshold is also the robotic
-  hand's spec. "Within one frame" is not a default target.
+- **Enough precision, not maximum:** labels are accurate enough when the replayed
+  gesture is recognisably the operator's. The operator's gestures are fast, so
+  fast gestures must stay in the data: accept a larger position error the faster
+  the finger moves, and never drop a gesture only for being fast. Don't set
+  tolerances from landing rates. "Within one frame" is not a default target.
 - **Proposals:** anything bigger than a quick check (offline, under about an
   hour, no rig time or spend) needs a short proposal the user approves or edits
   first: the question; the link it unblocks; a time/cost box; "if X then A,
@@ -77,6 +80,10 @@ scripts need none).
   `/Users/ashernoble/TrueSkate-evidence/<ID>/` on the laptop,
   `/Users/training-server/trueskate-evidence/<ID>/` on the rig. Each folder's
   `INDEX.md` maps old paths to new ones.
+- **Off-machine storage is Google Drive, through rclone, and nothing else.** The
+  project has never used Time Machine or Backblaze, or planned to, even if one is
+  installed on a machine. Don't look for them, recommend them, count on them as a
+  backup or report them as missing.
 - `tmp/` is scratch that may be cleared at any time. Remove your own `tmp/`
   output when your branch merges.
 - The repo is public. Never commit UDIDs, IP or email addresses, Apple Team IDs

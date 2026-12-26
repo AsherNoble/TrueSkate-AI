@@ -79,6 +79,10 @@ def execute(args) -> dict:
         if not timed:
             raise ValueError("unique windows require the timed teacher")
         recipe["unique_windows"] = True
+    if getattr(args, "augment", False):
+        if not timed:
+            raise ValueError("--augment applies to the timed teacher only")
+        recipe["augment"] = True
     reference = getattr(args, "baseline", None)
     if reference:
         if not unique_windows or not recipe.get("init") or not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.pt", reference):
@@ -164,6 +168,7 @@ def execute(args) -> dict:
                                width=recipe.get("base_channels",None if "init" in recipe else 24),epochs=recipe.get("epochs",60),
                                device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash,
                                unique_windows=recipe.get("unique_windows", False),fingers=fingers,
+                               augment=recipe.get("augment"),
                                baseline=(Path("/models")/TIMED_RUNS/recipe["baseline"] if "baseline" in recipe else None),
                                stop_at=stop_at if recipe.get("unique_windows") else None,
                                **({"lr":recipe["lr"]} if "lr" in recipe else {}),
@@ -297,7 +302,7 @@ def summary(run_dir: Path) -> dict:
         chosen=next(row for row in history if row["epoch"]==best["epoch"])
         result=dict(schema=CHECKPOINT,epochs=latest["epoch"],chosen_epoch=best["epoch"],
                     bundle=latest["config"]["bundle"],config=latest["config"],
-                    validation=chosen["validation"],epoch_seconds=[row["seconds"] for row in history])
+                    validation=chosen["validation"],training=chosen.get("training"),epoch_seconds=[row["seconds"] for row in history])
         if (run_dir/"test-results.json").exists():
             result["test"]=json.loads((run_dir/"test-results.json").read_text())
         return result
@@ -347,6 +352,7 @@ def main(argv=None):
             r.add_argument("--resume", action="store_true")
             r.add_argument("--baseline", help="score the parent of the V4 warm start on the final validation set")
             r.add_argument("--unique-windows", action="store_true", help="V4: one loss per native query, rotating training boundaries")
+            r.add_argument("--augment", action="store_true", help="timed: vary each training window's colours and position (always on with --unique-windows)")
             r.add_argument("--lr", type=float, help="timed teacher AdamW rate (default 1e-3)")
             r.add_argument("--onoff-weight", type=float, help="timed: scale of the contact on/off losses (default 1)")
             r.add_argument("--patience", type=int, help="timed: stop after N epochs without a better validation event F1")

@@ -613,7 +613,11 @@ Set `bundle_hash` to the compact copy's returned hash. Each run is launched only
 on explicit budget approval. The three-track teacher uses width 12 (97,723
 parameters), AdamW (learning rate 0.001, weight decay 0.01), one 120-frame
 window per batch, and 2 ms contact queries. Checkpoints are chosen by validation
-strict F1, then event F1. Each completed epoch commits `best.pt`, `latest.pt`
+strict F1, then event F1. V4 runs (`--unique-windows`) also vary each window's
+colours and position; add `--augment` for the same on other timed runs. Each
+epoch's `training` score, on a fixed sample of up to 100 training regions, sits
+beside `validation` in `validation.json`. A wide gap means the teacher is
+memorising. Each completed epoch commits `best.pt`, `latest.pt`
 and `validation.json` to the existing models volume.
 
 ```bash

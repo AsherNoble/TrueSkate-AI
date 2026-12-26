@@ -14,6 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # torch 2.16 has no torch.jit.trace, which policy/scene/runtime.py uses for live inference.
+# Keep the limit: without it the live policy is 18% slower on the rig (POLICY-WITHOUT-JIT-20261226).
 training = ["torch>=2,<2.16", "torchvision>=0.15", "matplotlib>=3.7"]
 cloud = ["modal>=1.5"]
 device = [

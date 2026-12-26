@@ -793,8 +793,11 @@ def test_v2_warm_start_scores_init_as_epoch_zero_and_stops_on_patience(synthetic
     train(manifest,first,epochs=1,width=4,device="cpu")
     scores=iter([.5,.2,.3,.1,.9])
     real=timed_training.evaluate
-    def scored(*a):
-        val=real(*a);val["event_f1"]=next(scores);val["strict_f1"]=0.
+    def scored(*a,**k):
+        val=real(*a,**k)
+        if k:  # the training score never selects a checkpoint
+            return val
+        val["event_f1"]=next(scores);val["strict_f1"]=0.
         return val
     monkeypatch.setattr(timed_training,"evaluate",scored)
     out=manifest.parent/"v2"
