@@ -1,6 +1,7 @@
 """Keyboard playback against original native frames in an isolated headless Chrome."""
 import base64
 from contextlib import ExitStack, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
 from pathlib import Path
@@ -43,6 +44,15 @@ def moving_source(root, ffmpeg, gestures=None):
     label.write_text(json.dumps(gestures))
     return dict(id='moving',video=video,label=label,gestures=gestures,
                 video_sha256=file_sha256(video),gesture_sha256=file_sha256(label))
+
+
+def debug_tab(port, timeout=2):
+    """Chrome's blank tab, or None while Chrome is still too busy to answer."""
+    try:
+        with urlopen(f'http://127.0.0.1:{port}/json/list',timeout=timeout) as listing:
+            return next((t for t in json.load(listing) if t['url']=='about:blank'),None)
+    except OSError:  # includes a timed-out or refused request
+        return None
 
 
 def eventually(read, timeout=10):
@@ -123,10 +133,8 @@ def isolated_review(tmp_path, gestures=None):
             lines = port_file.read_text().splitlines() if port_file.is_file() else []
             return lines[0] if lines else None
         port = eventually(debug_port, timeout=60)  # Chrome can start slowly on a busy CI machine
-        def tab():
-            with urlopen(f'http://127.0.0.1:{port}/json/list',timeout=2) as listing:
-                return next((t for t in json.load(listing) if t['url']=='about:blank'),None)
-        sock = websocket.create_connection(eventually(tab, timeout=60)['webSocketDebuggerUrl'],suppress_origin=True,timeout=5)
+        tab = eventually(lambda: debug_tab(port), timeout=60)
+        sock = websocket.create_connection(tab['webSocketDebuggerUrl'],suppress_origin=True,timeout=30)
         stack.callback(sock.close)
         page = ChromePage(sock)
         page.call('Emulation.setDeviceMetricsOverride',width=1000,height=900,deviceScaleFactor=1,mobile=False)
@@ -138,6 +146,30 @@ def isolated_review(tmp_path, gestures=None):
             };
         """)
         yield page, address
+
+
+def test_a_slow_first_answer_from_chrome_is_asked_again():
+    requests = []
+
+    class SlowStart(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            if len(requests) == 1:
+                time.sleep(.5)  # longer than the client waits
+                return
+            body = json.dumps([dict(url='about:blank', id='tab')]).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), SlowStart) as http:
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        assert debug_tab(http.server_port, timeout=.1) is None
+        assert eventually(lambda: debug_tab(http.server_port), timeout=5)['id'] == 'tab'
+        http.shutdown()
 
 
 def test_space_pauses_and_resumes_visible_native_frame(tmp_path):
