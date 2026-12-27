@@ -20,6 +20,7 @@ import numpy as np
 
 from trueskate_ai.collection.pico_training_schedule import SCHEMA as SCHEDULE
 from trueskate_ai.control.pico_timed_path import VERSION, physical_step, STEP_US, verify_retimed_source
+from trueskate_ai.idm.speed_scale import VERSION as SPEED_SCALE, allowed_error, sample_speeds
 from trueskate_ai.idm.timed_contacts import SCHEMA, validate_labels
 from .acquisition_clock import digest, load
 from .analyze import PHONE_XY_TOLERANCE, analyze_trace, completed, contacts, delta_ms, expected, phone_contacts
@@ -201,25 +202,6 @@ def merge(intervals):
     return result
 
 
-ONE_REPORT = 'one-report-v1'
-
-
-def position_budget(xy,receiver_error,max_xy,rule=None):
-    """Largest position error a contact's timing uncertainty may cause.
-
-    The Pico holds each position for one report. At 5 ms a contact faster than
-    about 4 screens/s moves more than 2% per report, so the fixed budget refuses
-    it however exact its timing is. ``one-report-v1`` also allows the contact's
-    own largest report-to-report move; confusing two reports is still refused.
-    """
-    if rule is None:
-        return max_xy
-    if rule!=ONE_REPORT:
-        raise ValueError('unknown position rule')
-    step=float(np.linalg.norm(np.diff(xy,axis=0),axis=1).max(initial=0))
-    return max(max_xy,step+receiver_error+1e-9)
-
-
 def project(actual,witness,board,phone,profiles,pts,max_time_us,max_xy,training_board_intervals,touch_clock=None,position_rule=None):
     model=witness['marker_fit']
     pts=np.rint(np.asarray(pts)*1e6).astype(np.int64)
@@ -290,12 +272,14 @@ def project(actual,witness,board,phone,profiles,pts,max_time_us,max_xy,training_
             else:
                 xy=np.asarray([[s[2]/10000,s[3]/10000] for s in samples])
                 # Compare held XY to every position allowed by the time interval.
-                loss=0.
+                error=np.zeros(len(xy))
                 for k in range(len(samples)):
                     a=max(0,np.searchsorted(centre[:-1],lower[k],side='right')-1)
                     b=min(len(xy),np.searchsorted(centre[:-1],upper[k],side='right'))
-                    loss=max(loss,float(np.linalg.norm(xy[a:b]-xy[k],axis=1).max(initial=0)))
-                if loss+profile['position_error']>position_budget(xy,profile['position_error'],max_xy,position_rule): reason='spatiotemporal uncertainty exceeds position budget'
+                    error[k]=np.linalg.norm(xy[a:b]-xy[k],axis=1).max(initial=0)
+                # The speed scale judges every position by the finger's speed there.
+                allowed=allowed_error(sample_speeds(centre[:-1],xy)) if position_rule else max_xy
+                if np.any(error+profile['position_error']>allowed): reason='spatiotemporal uncertainty exceeds position budget'
             if reason:
                 holes.append(window)
                 refused.append(dict(gesture=c['gesture']['gesture_id'],reason=reason))
@@ -342,7 +326,7 @@ def combine_profiles(captures):
 def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),*,_verified_stock_witness=None,fresh_transfer=None,position_rule=None):
     if not 0<max_time_us<=5000 or not 0<max_xy<=.02:
         raise ValueError('clock or spatial error budget exceeds admission limits')
-    if position_rule not in (None,ONE_REPORT):
+    if position_rule not in (None,SPEED_SCALE):
         raise ValueError('unknown position rule')
     if any((folder/p).is_dir() for p in ('broadcast','switch-instruments')) and not all((folder/name).is_file() for name in
             ('native.mp4','capture.json','plan.json','receipts.json')):
@@ -544,7 +528,7 @@ if __name__=='__main__':
                    help='signed helper capture; repeat for additional runs on the same setup')
     p.add_argument('--max-time-us',type=int,default=5000)
     p.add_argument('--max-position-error',type=float,default=.02)
-    p.add_argument('--position-rule',choices=(ONE_REPORT,),help='let fast contacts err by one Pico report of movement')
+    p.add_argument('--position-rule',choices=(SPEED_SCALE,),help='allow more position error the faster the finger moves (idm/speed_scale.py)')
     a=p.parse_args()
     receiver,*additional=[path.resolve() for path in a.receiver]
     result=publish(a.folder.resolve(),receiver,a.max_time_us,a.max_position_error,additional,position_rule=a.position_rule)

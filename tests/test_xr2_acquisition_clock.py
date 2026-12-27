@@ -146,31 +146,32 @@ def test_regions_drop_unqualified_components_and_preserve_edge_bounds():
     assert len(refusals)==4
 
 
-def test_one_report_rule_admits_a_fast_contact_but_not_confusion_between_reports():
+def test_speed_scale_admits_fast_contacts_but_not_confused_reports_or_jumps():
     class Clock:
         def covers(self,x): return True
         def bounds(self,x): return [x,x]
         def inverse(self,x): return [x,x]
-    # 3% of the screen per 5 ms report: 6 screens/s.
-    path=[(at-400,at,5000,4000+300*i) for i,at in enumerate(range(100000,130000,5000))]
-    fast=dict(finger=0,path=path,lift=(129600,130000,0,0),lift_xy=[.5,.55],
-              gesture=dict(purpose='training',gesture_id='fast',role='index'))
-    model=dict(native_origin_s=0,phone_origin_s=0,phone_seconds_per_video_second=1,all_unique_max_absolute_ms=.01)
-    witness=dict(marker_fit=model,regions=[dict(native_start_s=0,native_end_s=1,presentation_bound_s=.0001)])
-    def refusals(rule,delay_us=300,speed=6.1):
-        profile={(0,):dict(ok=True,max_speed={'0':speed},time_us=[-delay_us,delay_us],position_error=.001)}
-        _,_,labels,refused=export.project([fast],witness,Clock(),Clock(),profile,np.arange(60)/60,5000,.02,
+    def refusals(rule,delay_us=300,qualified=6.1,moves=(300,)*5):
+        ys=np.cumsum([1000,*moves]).tolist()
+        path=[(at-400,at,5000,y) for at,y in zip(range(100000,130000,5000),ys)]
+        contact=dict(finger=0,path=path,lift=(129600,130000,0,0),lift_xy=[.5,ys[-1]/1e4],
+                     gesture=dict(purpose='training',gesture_id='fast',role='index'))
+        model=dict(native_origin_s=0,phone_origin_s=0,phone_seconds_per_video_second=1,all_unique_max_absolute_ms=.01)
+        witness=dict(marker_fit=model,regions=[dict(native_start_s=0,native_end_s=1,presentation_bound_s=.0001)])
+        profile={(0,):dict(ok=True,max_speed={'0':qualified},time_us=[-delay_us,delay_us],position_error=.001)}
+        _,_,labels,refused=export.project([contact],witness,Clock(),Clock(),profile,np.arange(60)/60,5000,.02,
                                           [(1000,950000)],position_rule=rule)
         assert len(labels)+len(refused)==1
         return [r['reason'] for r in refused]
-    assert refusals(None)==['spatiotemporal uncertainty exceeds position budget']
-    assert refusals(export.ONE_REPORT)==[]
-    assert refusals(export.ONE_REPORT,speed=5.)==['motion exceeds speed qualified on this track']
-    # Slow contacts keep the 2% budget under either rule.
-    assert export.position_budget(np.array([[.5,.4],[.5,.43]]),.001,.02)==.02
-    assert export.position_budget(np.array([[.5,.4],[.5,.401]]),.001,.02,export.ONE_REPORT)==.02
-    with pytest.raises(ValueError,match='position rule'):
-        export.position_budget(np.zeros((2,2)),0,.02,'other')
+    position=['spatiotemporal uncertainty exceeds position budget']
+    # 3% of the screen per 5 ms report: 6 screens/s.
+    assert refusals(None)==position
+    assert refusals(export.SPEED_SCALE)==[]
+    assert refusals(export.SPEED_SCALE,qualified=5.)==['motion exceeds speed qualified on this track']
+    # Timing loose enough to confuse two reports is refused at any speed.
+    assert refusals(export.SPEED_SCALE,delay_us=5200)==['time uncertainty exceeds budget']
+    # An impossible jump (24 screens/s) fails without a written speed limit.
+    assert refusals(export.SPEED_SCALE,qualified=99.,moves=(100,100,1200,100,100))==position
 
 
 def test_helper_or_missing_game_evidence_never_publishes_training_labels(tmp_path):

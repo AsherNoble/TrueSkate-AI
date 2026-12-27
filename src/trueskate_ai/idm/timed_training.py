@@ -13,6 +13,7 @@ from trueskate_ai.collection.skateboards import condition_name
 import torch
 from torch.utils.data import DataLoader
 
+from . import speed_scale
 from .timed_augment import SETTINGS as AUGMENTATION, augment_window
 from .timed_contacts import SCHEMA, STEP_US, sample_states, validate_labels
 from .timed_dataset import (FRAME_SHAPE, WINDOW, TimedWindows, file_hash, load_bundle, query_grid,
@@ -66,6 +67,28 @@ def compare_contact(ref, p):
     return onset<=8000 and lift<=8000 and max_xy<=.02,(onset,lift,max_xy)
 
 
+def replayable(ref, p):
+    """Would replaying ``p`` be recognisably the gesture ``ref``? Landing plays no part."""
+    if ref.get("finger") in ("index","middle") and p["track"]!=("index","middle").index(ref["finger"]):
+        return False
+    if (abs(ref["down_us"]-p["down_us"])>speed_scale.REPLAY_START_US
+            or abs(ref["up_us"]-p["up_us"])>speed_scale.REPLAY_LIFT_US):
+        return False
+    if ref["track"]==2:
+        return True
+    lo,hi = max(ref["down_us"],p["down_us"]),min(ref["up_us"],p["up_us"])
+    if hi<=lo:
+        return False
+    ticks=np.unique([lo]+[s[0] for c in (ref,p) for s in c["samples"] if lo<=s[0]<hi])
+    k,slot=ref["track"],p["track"]
+    apart=np.linalg.norm(sample_states({"contacts":[ref]},ticks)[:,3*k+1:3*k+3]
+                         -sample_states({"contacts":[p]},ticks)[:,3*slot+1:3*slot+3],axis=1)
+    ends=[np.linalg.norm(np.subtract(ref["samples"][0][1:],p["samples"][0][1:])),
+          np.linalg.norm(np.subtract(ref["lift_xy"],p["lift_xy"]))]
+    speeds=speed_scale.speeds_near(ref,np.r_[ticks,ref["down_us"],ref["up_us"]])
+    return bool(np.all(np.r_[apart,ends]<=speed_scale.REPLAY_FACTOR*speed_scale.allowed_error(speeds)))
+
+
 def score_episode(true, guesses, first, last, *, contact_results=None, finger_results=None):
     """Match reference and predicted touches within one episode.
 
@@ -99,7 +122,7 @@ def score_episode(true, guesses, first, last, *, contact_results=None, finger_re
             strict,error=compare_contact(refs[i],preds[j])
             passed+=strict
             err.append(error)
-            matched_refs[(refs[i]["track"],refs[i]["down_us"])]=(strict,error)
+            matched_refs[(refs[i]["track"],refs[i]["down_us"])]=(strict,error,replayable(refs[i],preds[j]))
         if len(ref_tracks)>1 and finger_results is not None:
             for i,ref in enumerate(refs):
                 chosen=preds[match[i]]["track"] if i in match else None
@@ -153,6 +176,7 @@ def evaluate(model, records, split, device, regions=None):
     per_track={}
     groups={}
     detail=ContactBreakdown()
+    replay={"board":np.zeros(3,np.int64),"spin":np.zeros(3,np.int64)}
     clip_memberships=region_count=unique_frames=0
     used_overlap=False
     for row,frames,t,labels in records:
@@ -172,6 +196,10 @@ def evaluate(model, records, split, device, regions=None):
             detail.add(row,labels,pred,q,matched,t[a:a+n])
             totals+=counts
             errors+=err
+            for k,(count,_) in enumerate(tracks):
+                replay["spin" if names[k] in ("spin","track-2") else "board"][:2]+=count[:2]
+            for (track,_),result in matched.items():
+                replay["spin" if track==2 else "board"][2]+=result[2]
             for k,(_,track_errors) in enumerate(tracks):
                 per_track.setdefault(k,[]).extend(track_errors)
             for group,value in [(f"{row['park']}/{condition_name(row)}",counts)]+[(names[k],v[0]) for k,v in enumerate(tracks)]:
@@ -184,6 +212,9 @@ def evaluate(model, records, split, device, regions=None):
                     strict_f1=2*ok/max(1,r+p),event_f1=2*m/max(1,r+p))
     metrics=fmt(totals)
     metrics["by_condition_and_track"]={g:fmt(c) for g,c in groups.items()}
+    # Share of the operator's touches copied well enough to replay; F1 also counts invented ones.
+    metrics["replay"]=dict(version=speed_scale.VERSION,**{name:dict(reference=int(r),predicted=int(p),passed=int(ok),
+        share=ok/r if r else None,f1=2*ok/max(1,r+p)) for name,(r,p,ok) in replay.items()})
     metrics["matched_p90_down_us_lift_us_xy"]=np.quantile(errors,.9,axis=0).tolist() if errors else None
     metrics.update(detail.report())
     def spread(rows):
@@ -350,7 +381,7 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
             return None
         full=evaluate(model,records,"train",device,regions=score_regions)
         return dict(regions=len(score_regions),**{k:full[k] for k in (
-            "reference","predicted","matched","strict_pass","strict_f1","event_f1","matched_error_summary")})
+            "reference","predicted","matched","strict_pass","strict_f1","event_f1","replay","matched_error_summary")})
     def selection_key(val):
         return (val["event_f1"],val["strict_f1"]) if patience is not None else (val["strict_f1"],val["event_f1"])
     def best_epoch():

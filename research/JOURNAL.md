@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-27 — One line sets the allowed label error from finger speed (IDM-FAST-LABELS-20261226)
+
+- **Ran** measured label error and speed on 672 moving touches in 12 recordings, and speed on 4,610 distinct moving touches from the operator's footage. Fitted a line through 2% at the middle of their slowest quarter (1.03 screens/s) and the error 90% of recorded touches in their fastest-quarter range meet, 3.63%, at its middle (4.88).
+- **Result** allowed error = 1.56% + 0.42% per screen/s, with no written minimum or maximum. It would label 43% of moving touches at today's proven speed, 69% at 6 screens/s, 83% at 8 and 95% with no speed limit, against 37% now. Existing exports reproduce unchanged. On V3 validation, 64 of 422 index and middle touches are good enough to replay; it reported 926. Late or early lifts are the main fault.
+- **Decision** operator asked for a sliding scale; it is opt-in (`--position-rule speed-scale-v1`) until the phone tests at 6 and 8 pass. The replay score (start 17 ms, lift 33 ms, path 2.5 times the line, right finger where labelled) is reported every epoch. It replaces the flat 2% and 8 ms idea below.
+
 ## 2026-12-27 — A speed-scaled position limit would keep the operator's fast gestures (IDM-FAST-LABELS-20261226)
 
 - **Ran** offline on 676 moving touches in 12 rig recordings: allowed position error at each point is the larger of 2% of the screen or finger speed times a fixed time, instead of 2% at any speed.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Run db936618 stopped before any take: the earlier foreground loss had left XR2 on the SLS park list, and the heal refuses a menu. One close tap returned it to gameplay. Run 79becdb7 then completed cycle K and stopped at cycle L's start when the batch's Wi-Fi tunnel to XR2 timed out (first such timeout seen); XR2 answered normally right after.
 - **Result** Cycle K: 365 clips verified and archived in 1 h 43 min, **212 clips/hour**. New closure for a later ordinary cycle stopped before any take (connection stop; 20bf6081). Its first receipt used the run start and overlapped cycle K on the service clock; corrected to the cycle's own start, old files kept under `superseded-start`.
 - **Decision** Relaunched 3 hours from cycle L as run 15a9f326. Proposed: let the heal close a reviewed SLS park list itself, and retry a timed-out tunnel open a bounded number of times.
-
-## 2026-12-16 — Park-selection stop closed, Pico route documented (V4-147-20261214)
-
-- **Ran** Run 9d26f72d admitted 200241, 200245 and 70220 (219 clips) and recorded 100575, then stopped when True Skate briefly lost the foreground while 100317 selected New Jersey, before any recorder. XR2 answered over its per-batch Wi-Fi tunnel afterwards with True Skate in front.
-- **Result** I misread the normal Pico-route state (no USB phone, root tunnel 404) as a disconnect. AGENTS.md and DEPLOYMENT.md now say the Pico route is the standard; XR1 is unplugged until its own Pico. The partial closure now also accepts a take stopped in park selection, and a waiting take that display timing withheld (100575). Receipt `preflight-stopped`; all 9 plans spent.
-- **Decision** Relaunched 5 hours as run db936618 on 6e32ccdf, ending inside the rig window.

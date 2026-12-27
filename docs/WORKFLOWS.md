@@ -617,7 +617,8 @@ strict F1, then event F1. V4 runs (`--unique-windows`) also vary each window's
 colours and position; add `--augment` for the same on other timed runs. Each
 epoch's `training` score, on a fixed sample of up to 100 training regions, sits
 beside `validation` in `validation.json`. A wide gap means the teacher is
-memorising. Each completed epoch commits `best.pt`, `latest.pt`
+memorising. Read `replay` first in either score: it counts touches copied well
+enough to replay, with limits from `src/trueskate_ai/idm/speed_scale.py`. Each completed epoch commits `best.pt`, `latest.pt`
 and `validation.json` to the existing models volume.
 
 ```bash
