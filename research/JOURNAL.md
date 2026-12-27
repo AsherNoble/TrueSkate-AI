@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-27 — V3 memorised where touches happen instead of learning to see them (IDM-LIFT-STUDY-20261227)
+
+- **Ran** V3's raw output on all 167 validation regions; joined its fragments; measured the touch glow in its input; recoloured and nudged 40 regions it trained on.
+- **Result** of 926 reported touches, 186 are nowhere near a real one; 394 are extra fragments or doubles of real ones. It misses 35% of touched time on validation, 55% while a finger rests, and 3.5% on training. The glow stays bright throughout a rest. Moving a training clip by 4% of the screen cuts its event F1 from 0.85 to 0.32; recolouring, to 0.65. Joining fragments on held-out halves cut reports to 507 and raised event F1 from 0.45 to 0.62, but replayable touches stayed at 63 of 422.
+- **Decision** likely cause: the encoder averages the picture into an 8 by 4 grid, then learns each cell separately, and sees only about 0.2 s either way. Recommend an IDM that looks for the glow the same way everywhere and sees further in time, before any V4 training. Awaiting the operator.
+
 ## 2026-12-27 — One line sets the allowed label error from finger speed (IDM-FAST-LABELS-20261226)
 
 - **Ran** measured label error and speed on 672 moving touches in 12 recordings, and speed on 4,610 distinct moving touches from the operator's footage. Fitted a line through 2% at the middle of their slowest quarter (1.03 screens/s) and the error 90% of recorded touches in their fastest-quarter range meet, 3.63%, at its middle (4.88).
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** 3 h from cycle L. Added a bounded XR2 tunnel retry (8871b09b) and a reviewed SLS park-list close in the heal (b2ec7377); both start with the next launch.
 - **Result** Cycle L: 146 clips in 76 min (115/h). Its Berrics take lost one foreground read (no reply within 2 s) 78 s into playback and was withheld; the cycle then closed early. Cycle M kept 2 takes, then the same failure at 76 s stopped the run (pending export present). Campaign total: 8 such timeouts, 11–151 s into playback, one unanswered read in ~130.
 - **Decision** Cycle M held for a closure extension next session (evidence backed up). Propose finding why a single WDA foreground read stalls before any change to the guard.
-
-## 2026-12-16 — First full cycle above the goal, two early stops closed (V4-147-20261214)
-
-- **Ran** Run db936618 stopped before any take: the earlier foreground loss had left XR2 on the SLS park list, and the heal refuses a menu. One close tap returned it to gameplay. Run 79becdb7 then completed cycle K and stopped at cycle L's start when the batch's Wi-Fi tunnel to XR2 timed out (first such timeout seen); XR2 answered normally right after.
-- **Result** Cycle K: 365 clips verified and archived in 1 h 43 min, **212 clips/hour**. New closure for a later ordinary cycle stopped before any take (connection stop; 20bf6081). Its first receipt used the run start and overlapped cycle K on the service clock; corrected to the cycle's own start, old files kept under `superseded-start`.
-- **Decision** Relaunched 3 hours from cycle L as run 15a9f326. Proposed: let the heal close a reviewed SLS park list itself, and retry a timed-out tunnel open a bounded number of times.

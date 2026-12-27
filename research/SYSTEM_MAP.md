@@ -15,7 +15,7 @@ Paris screenshots and video use different brightness conversions by default. The
 
 V4 training rotates window boundaries between epochs so overlapping clips contribute each 2 ms training position once. On the V3 training split, every rotation preserved all 3,008,419 distinct positions and kept context inside the original spans. This reduces frame inputs by about 68%. Validation accuracy and wall time still need measuring.
 
-V3 memorised its training recordings: event F1 was 0.87 on a sample of them and 0.38 on validation. V4 training now varies each window's colours and position, and records a training score beside the validation score every epoch. Don't enlarge the model again until that gap shrinks. Whether the variation helps is untested.
+V3 memorised its training recordings: event F1 was 0.87 on a sample of them and 0.38 on validation. V4 training now varies each window's colours and position, and records a training score beside the validation score every epoch. Don't enlarge the model again until that gap shrinks. Whether the variation helps is untested. It learned where touches happened rather than how to see them: moving a training clip by 4% of the screen cuts event F1 from 0.85 to 0.32, and it misses 55% of the time a finger rests although the glow is plain. A redesigned picture reader is the open decision before V4 training.
 
 ## Where we are
 
