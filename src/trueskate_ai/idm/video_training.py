@@ -5,6 +5,7 @@ import json
 import math
 import random
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -13,22 +14,22 @@ import torch
 from .finger_labels import clusters
 from .timed_augment import SETTINGS as AUGMENTATION, augment_window
 from .timed_contacts import STEP_US, query_targets
-from .timed_dataset import (DIRECT_FRAME_TRANSFORM, evaluation_episodes, file_hash, load_bundle, query_grid,
-                            refuse_excluded)
+from .timed_dataset import evaluation_episodes, frame_transform_version, load_bundle, query_grid, refuse_excluded
 from .timed_teacher import loss_function
 from .timed_training import VIDEO_CHECKPOINT as CHECKPOINT, atomic_save, evaluate, training_score_regions
 from .video_model import VideoIDM
 
 CLIP_FRAMES = 480          # 8 s; shorter recordings are used whole
 TOGETHER_US = 33_000       # presses this close have no reliable order
+REST_US = 25_000           # an output this recently lifted is not reused, or two touches could merge
 SCORES = ("reference", "predicted", "matched", "strict_pass", "strict_f1", "event_f1", "matched_error_summary")
 
 
 def unnamed(labels):
     """Board touches as "first finger down" and "second finger down", never index or middle.
 
-    A touch takes the first output unless that one is still busy. When two
-    touches start together, either order counts as right.
+    A touch takes the first output unless that one is still busy or has only
+    just lifted. When two touches start together, either order counts as right.
     """
     board = sorted((c for c in labels["contacts"] if c["track"] < 2), key=lambda c: (c["down_us"], c["track"]))
     if labels["tracks_known"][0] != labels["tracks_known"][1]:
@@ -40,8 +41,10 @@ def unnamed(labels):
             free = [k for k in (0, 1) if busy[k] is None or busy[k] < c["down_us"]]
             if not free:
                 raise ValueError("more than two board fingers down together")
-            busy[free[0]] = c["up_us"]
-            placed.append(dict(c, track=free[0], finger="undefined", reason="unnamed"))
+            rested = [k for k in free if busy[k] is None or c["down_us"]-busy[k] >= REST_US]
+            k = rested[0] if rested else min(free, key=lambda k: busy[k])
+            busy[k] = c["up_us"]
+            placed.append(dict(c, track=k, finger="undefined", reason="unnamed"))
         together = any(b["down_us"]-a["down_us"] <= TOGETHER_US and b["down_us"] < a["up_us"]
                        for a, b in zip(group, group[1:]))
         spans.append([None if previous is None else (previous+group[0]["down_us"])//2, not together])
@@ -73,9 +76,13 @@ def load_clip(records, clip):
     i, a, b = clip
     _, frames, t, labels = records[i]
     q = query_grid(t[a], t[b-1])
+    target = query_targets(labels, q)
+    if any(c["track"] < 2 and c["down_us"] < q[0] < c["up_us"] for c in labels["contacts"]):
+        # The clip opens mid-touch: which finger came first is out of sight, so accept either.
+        target["finger_free"] = target["finger_free"] | (target["finger_span"] == target["finger_span"][0])
     return {k: torch.from_numpy(np.asarray(v))[None] for k, v in dict(
         video=np.array(frames[a:b]).transpose(0, 3, 1, 2), frame_s=((t[a:b]-t[a])/1e6).astype(np.float32),
-        query_s=((q-t[a])/1e6).astype(np.float32), **query_targets(labels, q)).items()}
+        query_s=((q-t[a])/1e6).astype(np.float32), **target).items()}
 
 
 def train_step(model, opt, item, *, lr, onoff_weight):
@@ -109,11 +116,15 @@ def train(manifest, out, *, epochs, device, seed=0, resume=False, commit=lambda:
     latest = out/"latest.pt"
     if latest.exists() != resume:
         raise ValueError("invalid resume state")
+    transforms = Counter(frame_transform_version(row) for row, *_ in records if row["split"] == "train")
+    if len(transforms) != 1:
+        raise ValueError("training recordings must share one frame transform")
     torch.manual_seed(seed)
     model = VideoIDM(**(shape or {})).to(device)
     config = dict(shape=model.shape, seed=seed, bundle=identity, step_us=STEP_US, epochs=epochs, lr=lr,
                   onoff_weight=onoff_weight, clip_frames=CLIP_FRAMES, augmentation=dict(AUGMENTATION),
-                  patience=patience, fingers="unnamed", select="event_f1", frame_transform=DIRECT_FRAME_TRANSFORM)
+                  patience=patience, fingers="unnamed", select="event_f1", frame_transform=next(iter(transforms)),
+                  training_frame_transforms=dict(transforms))
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=.05)
     first, best, history = 1, (-1., -1.), []
     if resume:

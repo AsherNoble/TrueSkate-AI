@@ -147,3 +147,79 @@ def test_final_test_uses_unnamed_fingers_once(synthetic_recursive_bundle):  # no
     assert set(score_test(manifest, run, "cpu")["test"]["by_condition_and_track"]) >= {"board", "spin"}
     with pytest.raises(FileExistsError):
         score_test(manifest, run, "cpu")
+
+
+def test_a_finger_landing_as_the_other_lifts_stays_a_separate_touch():
+    out = training.unnamed(touches((0, 0, 100_100), (1, 101_600, 200_000), (0, 240_000, 300_000)))
+    assert [c["track"] for c in out["contacts"]] == [0, 1, 0]
+
+
+def test_clip_opening_mid_touch_accepts_either_output_until_that_group_ends():
+    lab = training.unnamed(touches((0, 0, 150_000), (1, 100_000, 400_000), (0, 700_000, 800_000)))
+    lab["valid_intervals_us"] = [[0, 2_000_000]]
+    t = np.arange(120, dtype=np.int64)*16_667
+    records = [(dict(split="train"), np.zeros((120, 8, 8, 3), np.uint8), t, lab)]
+    whole, cut = (training.load_clip(records, (0, a, 120)) for a in (0, 12))   # 12 frames: 200 ms, second finger alone
+    assert not whole["finger_free"].any()
+    free, times = cut["finger_free"][0], cut["query_s"][0]+.2
+    assert free[times < .5].all() and not free[times > .6].any()
+
+
+def test_strong_nudges_never_leave_the_screen():
+    model = VideoIDM(**SMALL)
+    d, cells = SMALL["dim"], 36*16
+    for cell, bias in ((0, -99.), (cells-1, 99.)):
+        torch.nn.init.zeros_(model.nudge.weight)
+        torch.nn.init.constant_(model.nudge.bias, bias)
+        places = torch.zeros(2, cells, d)
+        places[:, cell] = 50.
+        xy = model._positions(places, torch.ones(1, 2, d), torch.tensor([0]), torch.tensor([1]), torch.tensor([.5]), (36, 16))
+        assert (xy >= 0).all() and (xy <= 1).all()
+
+
+@pytest.mark.parametrize("count", [30, 61, 200])
+def test_labelling_a_video_sees_the_same_context_as_scoring(count):
+    from trueskate_ai.idm.timed_training import StreamingInference
+    torch.manual_seed(1)
+    model = VideoIDM(**SMALL).eval()
+    model.window, model.context = 40, 20
+    seen = []
+    model.register_forward_pre_hook(lambda _, args: seen.append(args[0].shape[1]))
+    frames, t = np.random.default_rng(0).integers(0, 255, (count, 64, 32, 3), np.uint8), np.arange(count)*16_667
+    whole = infer_arrays(model, frames, t, "cpu")
+    clips, seen[:] = list(seen), []
+    stream = StreamingInference(model, "cpu")
+    for stamp, frame in zip(t, frames):
+        stream.push(int(stamp), frame)
+    q, contacts = stream.finish()
+    assert seen == clips and np.array_equal(q, whole[0]) and contacts == whole[1]
+    assert len(stream.frames) <= 40+2*20+1
+
+
+def test_every_scoring_route_ignores_finger_names(monkeypatch):
+    from trueskate_ai.idm import timed_training
+    lab = touches((1, 100_000, 200_000), (0, 400_000, 500_000), (2, 250_000, 300_000))
+    row = dict(id="a", split="validation", park="Workshop", skateboard=1, episodes=[[0, 60]])
+    perfect = training.unnamed(lab)["contacts"]
+    monkeypatch.setattr(timed_training, "infer_arrays", lambda *a: (np.arange(0, 980_000, 2_000), perfect))
+    record = (row, np.zeros((60, 2, 2, 3), np.uint8), np.arange(60)*16_667, lab)
+    assert timed_training.evaluate(VideoIDM(**SMALL), [record], "validation", "cpu")["event_f1"] == 1
+
+
+def test_only_the_same_cloud_launch_carries_on_after_a_restart(tmp_path):
+    from trueskate_ai.idm.timed_training import continues_launch
+    out = tmp_path/"run"
+    assert not continues_launch(out, "call-1")
+    assert not continues_launch(out, "call-1")   # restarted before the first epoch was saved
+    (out/"latest.pt").touch()
+    assert continues_launch(out, "call-1")
+    assert not continues_launch(out, "call-2")
+
+
+def test_checkpoint_records_how_its_frames_were_resized(synthetic_recursive_bundle):  # noqa: F811
+    from trueskate_ai.idm.timed_dataset import frame_transform_version, load_bundle
+    manifest = synthetic_recursive_bundle
+    training.train(manifest, manifest.parent/"made", epochs=1, device="cpu", shape=SMALL)
+    _, saved = load_model(manifest.parent/"made/best.pt", "cpu")
+    used = {frame_transform_version(r[0]) for r in load_bundle(manifest)[1] if r[0]["split"] == "train"}
+    assert {saved["config"]["frame_transform"]} == used == set(saved["config"]["training_frame_transforms"])

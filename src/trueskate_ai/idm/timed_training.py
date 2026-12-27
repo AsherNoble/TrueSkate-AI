@@ -145,6 +145,10 @@ def training_score_regions(records, seed):
 def evaluate(model, records, split, device, regions=None):
     """Score one split, or only its ``regions`` (recording ID, first frame)."""
     from .timed_metrics import ContactBreakdown, finger_report
+    if getattr(model,"unnamed_fingers",False):
+        # Index and middle mean nothing to this network, whichever route scores it.
+        from .video_training import unnamed
+        records=[(row,frames,t,unnamed(labels)) for row,frames,t,labels in records if row["split"]==split]
     pooled={'finger_spans' in labels for row,_,_,labels in records if row['split']==split}
     if len(pooled)>1:
         raise ValueError('finger labels must cover every scored recording')
@@ -211,6 +215,20 @@ def atomic_save(payload,path):
     temp = path.with_suffix(path.suffix+".tmp")
     torch.save(payload,temp)
     os.replace(temp,path)
+
+
+def continues_launch(out, launch):
+    """True when this cloud launch already saved an epoch, so a restarted container carries on.
+
+    A different launch still has to ask for ``--resume`` itself.
+    """
+    out=Path(out)
+    out.mkdir(parents=True,exist_ok=True)
+    marker=out/"launch.txt"
+    if marker.exists() and marker.read_text()==launch:
+        return (out/"latest.pt").exists()
+    marker.write_text(launch)
+    return False
 
 
 def bundle_preflight(manifest, *, width=12):
@@ -448,6 +466,7 @@ class StreamingInference:
     """
     def __init__(self,model,device):
         self.model,self.device=model,device
+        self.window,self.context=getattr(model,"window",WINDOW),getattr(model,"context",7)
         self.frames,self.pts=[],[]
         self.offset=0        # absolute index of self.frames[0]
         self.next=0          # absolute start of the next window to run
@@ -456,7 +475,7 @@ class StreamingInference:
         model.eval()
 
     def _run(self,a,b,last_us):
-        lo,hi=max(0,a-7),b+8
+        lo,hi=max(0,a-self.context),b+self.context+1
         frames=self.frames[lo-self.offset:hi-self.offset]
         pts=np.asarray(self.pts[lo-self.offset:hi-self.offset],np.int64)
         start,stop=self.pts[a-self.offset],self.pts[b-self.offset]
@@ -480,19 +499,19 @@ class StreamingInference:
         n=self.offset+len(self.frames)
         # A window is final only when it ends at the last frame; run earlier ones once
         # their right context exists and their end is not the segment's last frame.
-        while self.next+WINDOW+8 < n:
-            a=self.next;b=a+WINDOW
+        while self.next+self.window+self.context+1 < n:
+            a=self.next;b=a+self.window
             # Any q below pts[b] is far from the unknown segment end, so any later last_us gives the same cells.
-            self._run(a,b,self.pts[b-self.offset]+WINDOW*STEP_US)
+            self._run(a,b,self.pts[b-self.offset]+self.window*STEP_US)
             self.next=b
-            drop=max(0,self.next-7-self.offset)
+            drop=max(0,self.next-self.context-self.offset)
             del self.frames[:drop];del self.pts[:drop];self.offset+=drop
 
     def finish(self):
         n=self.offset+len(self.frames)
         last=self.pts[-1]
-        for a in range(self.next,n-1,WINDOW):
-            self._run(a,min(a+WINDOW,n-1),last)
+        for a in range(self.next,n-1,self.window):
+            self._run(a,min(a+self.window,n-1),last)
         if not self.parts:
             raise ValueError("video has no complete 2 ms intervals")
         q=query_grid(self.first,last)
@@ -538,9 +557,6 @@ def test_once(manifest,run_dir,device,*,commit=lambda:None,expected_bundle=None,
         raise ValueError("test requires this bundle's validation-selected best.pt")
     if info["config"].get("finger_labels")!=(file_hash(fingers) if fingers is not None else None):
         raise ValueError("test requires the finger labels this model trained with")
-    if info["schema"]==VIDEO_CHECKPOINT:
-        from .video_training import unnamed
-        records=[(row,frames,t,unnamed(labels)) for row,frames,t,labels in records]
     # One test per bundle, across runs: a second run on the same bundle never
     # re-scores its test split (as timed_teacher test-once's bundle marker).
     exposures=run_dir.parent/"test-exposure"

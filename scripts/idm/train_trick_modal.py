@@ -171,6 +171,10 @@ def execute(args) -> dict:
             if mode=="test":
                 return timed_test(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,"cuda",fingers=fingers,
                                   commit=models.commit,expected_bundle=bundle_hash)
+            from trueskate_ai.idm.timed_training import continues_launch
+            # Modal reruns the same call on a new container after preemption.
+            resume=continues_launch(Path("/models")/TIMED_RUNS/run,modal.current_function_call_id()) or resume
+            models.commit()
             if recipe.get("video"):
                 from trueskate_ai.idm.video_training import train as video_train
                 return video_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,epochs=recipe["epochs"],

@@ -74,6 +74,7 @@ class FingerBlock(nn.Module):
 
 
 class VideoIDM(nn.Module):
+    unnamed_fingers = True
     window, context = 360, 120   # inference: 6 s answered at a time, 2 s seen either side
 
     def __init__(self, dim=64, map_blocks=4, finger_dim=128, finger_blocks=3):
@@ -147,6 +148,7 @@ class VideoIDM(nn.Module):
         y, x = torch.meshgrid((torch.arange(h, device=places.device)+.5)/h,
                               (torch.arange(w, device=places.device)+.5)/w, indexing="ij")
         centres = torch.stack([x, y], -1).reshape(-1, 2).float()
-        inside = torch.tanh(self.nudge(places).float())*centres.new_tensor([1/w, 1/h])
+        # Half a place at most, so an answer can never leave the screen.
+        inside = torch.tanh(self.nudge(places).float())*centres.new_tensor([.5/w, .5/h])
         near = inside[left]*(1-frac)[:, None, None]+inside[right]*frac[:, None, None]
         return share@centres+torch.einsum("nkc,ncd->nkd", share, near)
