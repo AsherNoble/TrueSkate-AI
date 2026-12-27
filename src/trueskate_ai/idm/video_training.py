@@ -14,14 +14,15 @@ import torch
 from .finger_labels import clusters
 from .timed_augment import SETTINGS as AUGMENTATION, augment_window
 from .timed_contacts import STEP_US, query_targets
-from .timed_dataset import evaluation_episodes, frame_transform_version, load_bundle, query_grid, refuse_excluded
+from .timed_dataset import evaluation_episodes, frame_transform_version, load_bundle, query_grid, without_excluded
 from .timed_teacher import loss_function
 from .timed_training import VIDEO_CHECKPOINT as CHECKPOINT, atomic_save, evaluate, training_score_regions
 from .video_model import VideoIDM
 
 CLIP_FRAMES = 480          # 8 s; shorter recordings are used whole
-TOGETHER_US = 33_000       # presses this close have no reliable order
+TOGETHER_US = 33_000       # touch-downs this close have no reliable order
 REST_US = 25_000           # an output this recently lifted is not reused, or two touches could merge
+WEIGHT_DECAY = .05
 SCORES = ("reference", "predicted", "matched", "strict_pass", "strict_f1", "event_f1", "matched_error_summary")
 
 
@@ -51,7 +52,7 @@ def unnamed(labels):
         previous = max(c["up_us"] for c in group)
     contacts = placed+[c for c in labels["contacts"] if c["track"] == 2]
     return dict(labels, contacts=sorted(contacts, key=lambda c: (c["down_us"], c["track"])),
-                finger_spans=spans, roles_known=[False, False])
+                finger_spans=spans, roles_known=[False, False], fingers="unnamed")
 
 
 def training_clips(records, epoch, seed):
@@ -90,24 +91,32 @@ def train_step(model, opt, item, *, lr, onoff_weight):
         group["lr"] = lr
     opt.zero_grad(set_to_none=True)
     device = item["video"].device.type
+    if device == "mps":
+        raise ValueError("Apple's graphics chip computes wrong gradients for clips over 56 frames; use cpu or cuda")
     with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
         out = model(item["video"], item["frame_s"], item["query_s"])
     loss = loss_function(out, item, onoff_weight)
     if not torch.isfinite(loss):
         raise ValueError("nonfinite loss")
     loss.backward()
-    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
+    torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
     opt.step()
     return float(loss.detach())
+
+
+def best_epoch(history):
+    return max(history, key=lambda r: (r["validation"]["event_f1"], r["validation"]["strict_f1"]))["epoch"]
 
 
 def train(manifest, out, *, epochs, device, seed=0, resume=False, commit=lambda: None, expected_bundle=None,
           lr=5e-4, onoff_weight=3., patience=None, stop_at=None, shape=None):
     """Fit from scratch; keep the checkpoint with the best validation event F1 (strict F1 breaks ties)."""
-    refuse_excluded(manifest)
+    if epochs < 1 or (patience is not None and patience < 1):
+        raise ValueError("epochs and patience must be at least 1")
     identity, records = load_bundle(manifest)
     if expected_bundle is not None and identity != expected_bundle:
         raise ValueError("bundle contents changed after upload")
+    records, left_out = without_excluded(records)
     records = [(row, frames, t, unnamed(labels)) for row, frames, t, labels in records if row["split"] != "test"]
     if {row["split"] for row, *_ in records} != {"train", "validation"}:
         raise ValueError("train and validation recordings required")
@@ -124,8 +133,9 @@ def train(manifest, out, *, epochs, device, seed=0, resume=False, commit=lambda:
     config = dict(shape=model.shape, seed=seed, bundle=identity, step_us=STEP_US, epochs=epochs, lr=lr,
                   onoff_weight=onoff_weight, clip_frames=CLIP_FRAMES, augmentation=dict(AUGMENTATION),
                   patience=patience, fingers="unnamed", select="event_f1", frame_transform=next(iter(transforms)),
-                  training_frame_transforms=dict(transforms))
-    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=.05)
+                  training_frame_transforms=dict(transforms), excluded=left_out, together_us=TOGETHER_US,
+                  rest_us=REST_US, weight_decay=WEIGHT_DECAY, window=model.window, context=model.context)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=WEIGHT_DECAY)
     first, best, history = 1, (-1., -1.), []
     if resume:
         saved = torch.load(latest, map_location=device, weights_only=False)
@@ -134,12 +144,16 @@ def train(manifest, out, *, epochs, device, seed=0, resume=False, commit=lambda:
         model.load_state_dict(saved["model"])
         opt.load_state_dict(saved["optimizer"])
         first, best, history = saved["epoch"]+1, tuple(saved["best"]), saved["history"]
+        # latest.pt is saved first, so an interrupted save is finished here.
+        if best_epoch(history) == saved["epoch"]:
+            atomic_save({k: saved[k] for k in ("schema", "config", "model", "epoch")}, out/"best.pt")
+        (out/"validation.json").write_text(json.dumps(history, indent=2))
+        commit()
     regions = training_score_regions(records, seed)
     per_epoch = max(1, len(training_clips(records, 1, seed)))
     for epoch in range(first, epochs+1):
         if patience and history:
-            top = max(history, key=lambda r: (r["validation"]["event_f1"], r["validation"]["strict_f1"]))["epoch"]
-            if history[-1]["epoch"]-top >= patience:
+            if history[-1]["epoch"]-best_epoch(history) >= patience:
                 break
         if stop_at is not None and history and time.time()+1.1*max(r["seconds"] for r in history[-3:])+60 >= stop_at:
             print("Stopping at the committed epoch before the reservation expires", flush=True)
@@ -159,10 +173,10 @@ def train(manifest, out, *, epochs, device, seed=0, resume=False, commit=lambda:
                             seconds=time.monotonic()-began))
         payload = dict(schema=CHECKPOINT, config=config, model=model.state_dict(), epoch=epoch)
         key = (validation["event_f1"], validation["strict_f1"])
-        if key > best:
-            best = key
-            atomic_save(payload, out/"best.pt")
+        improved, best = key > best, max(key, best)
         atomic_save(dict(**payload, best=best, history=history, optimizer=opt.state_dict()), latest)
+        if improved:
+            atomic_save(payload, out/"best.pt")
         (out/"validation.json").write_text(json.dumps(history, indent=2))
         commit()
         print(json.dumps(dict(epoch=epoch, loss=history[-1]["loss"], seconds=history[-1]["seconds"],

@@ -108,6 +108,9 @@ def test_trains_resumes_reloads_and_never_opens_the_test_split(synthetic_recursi
     training.train(manifest, part, stop_at=0, **args)
     resumed = training.train(manifest, part, resume=True, **args)
     assert [r["loss"] for r in resumed] == [r["loss"] for r in history]
+    for name in ("latest.pt", "best.pt"):
+        a, b = (torch.load(folder/name, weights_only=False) for folder in (full, part))
+        assert a["epoch"] == b["epoch"] and all(torch.equal(a["model"][k], b["model"][k]) for k in a["model"])
     model, saved = load_model(full/"best.pt", "cpu")
     assert isinstance(model, VideoIDM) and saved["config"]["fingers"] == "unnamed"
     with pytest.raises(ValueError, match="configuration changed"):
@@ -133,7 +136,8 @@ def test_cloud_run_refuses_options_the_video_network_ignores(tmp_path):
     from scripts.idm.train_trick_modal import execute
     base = dict(command="train", run="v", bundle_hash="1"*64, video=True, timed=True, epochs=2, pico=False, max_seconds=1200,
                 approved_budget_usd=5., budget_ledger=tmp_path/"ledger.json", job_file=None)
-    for bad in (dict(timed=False), dict(base_channels=12), dict(init="a/b.pt"), dict(augment=True), dict(epochs=None)):
+    for bad in (dict(timed=False), dict(base_channels=12), dict(init="a/b.pt"), dict(augment=True), dict(epochs=None),
+                dict(epochs=0), dict(patience=0), dict(patience=-1)):
         with pytest.raises(ValueError, match="--video"):
             execute(SimpleNamespace(**{**base, **bad}))
     assert not (tmp_path/"ledger.json").exists()
@@ -206,14 +210,16 @@ def test_every_scoring_route_ignores_finger_names(monkeypatch):
     assert timed_training.evaluate(VideoIDM(**SMALL), [record], "validation", "cpu")["event_f1"] == 1
 
 
-def test_only_the_same_cloud_launch_carries_on_after_a_restart(tmp_path):
+def test_cloud_launch_recovers_itself_and_never_takes_over_a_run(tmp_path):
     from trueskate_ai.idm.timed_training import continues_launch
     out = tmp_path/"run"
     assert not continues_launch(out, "call-1")
     assert not continues_launch(out, "call-1")   # restarted before the first epoch was saved
     (out/"latest.pt").touch()
-    assert continues_launch(out, "call-1")
-    assert not continues_launch(out, "call-2")
+    assert not continues_launch(out, "call-2")   # the trainer refuses this one...
+    assert not continues_launch(out, "call-2")   # ...even when it is restarted
+    assert continues_launch(out, "call-1")       # and the first still recovers
+    assert continues_launch(out, "call-3", resume=True) and continues_launch(out, "call-3", resume=True)
 
 
 def test_checkpoint_records_how_its_frames_were_resized(synthetic_recursive_bundle):  # noqa: F811
@@ -223,3 +229,68 @@ def test_checkpoint_records_how_its_frames_were_resized(synthetic_recursive_bund
     _, saved = load_model(manifest.parent/"made/best.pt", "cpu")
     used = {frame_transform_version(r[0]) for r in load_bundle(manifest)[1] if r[0]["split"] == "train"}
     assert {saved["config"]["frame_transform"]} == used == set(saved["config"]["training_frame_transforms"])
+
+
+def test_excluded_recordings_are_never_trained_on_or_scored(synthetic_recursive_bundle, monkeypatch):  # noqa: F811
+    from trueskate_ai.idm import timed_dataset
+    manifest = synthetic_recursive_bundle
+    rows = [r[0] for r in timed_dataset.load_bundle(manifest)[1]]
+    banned = next(r["id"] for r in rows if r["split"] == "train")
+    monkeypatch.setattr(timed_dataset, "excluded_recordings", lambda: {banned: "operator"})
+    seen, real = [], training.training_clips
+    def spy(records, *a):
+        seen.extend(r[0]["id"] for r in records)
+        return real(records, *a)
+    monkeypatch.setattr(training, "training_clips", spy)
+    if sum(r["split"] == "train" for r in rows) > 1:
+        training.train(manifest, manifest.parent/"kept", epochs=1, device="cpu", shape=SMALL)
+        _, saved = load_model(manifest.parent/"kept/latest.pt", "cpu")
+        assert saved["config"]["excluded"] == [banned]
+    else:
+        with pytest.raises(ValueError, match="train and validation"):
+            training.train(manifest, manifest.parent/"kept", epochs=1, device="cpu", shape=SMALL)
+    assert banned not in seen
+
+
+def test_laptop_graphics_chip_is_refused():
+    from types import SimpleNamespace
+    opt = SimpleNamespace(param_groups=[], zero_grad=lambda **k: None)
+    with pytest.raises(ValueError, match="wrong gradients"):
+        training.train_step(None, opt, dict(video=SimpleNamespace(device=torch.device("mps"))), lr=0., onoff_weight=1.)
+
+
+def test_scores_show_two_fingers_at_once_without_naming_them(monkeypatch):
+    from trueskate_ai.idm import timed_training
+    lab = touches((1, 100_000, 400_000), (0, 200_000, 500_000))
+    row = dict(id="a", split="validation", park="Workshop", skateboard=1, episodes=[[0, 60]])
+    perfect = training.unnamed(lab)["contacts"]
+    monkeypatch.setattr(timed_training, "infer_arrays", lambda *a: (np.arange(0, 980_000, 2_000), perfect))
+    record = (row, np.zeros((60, 2, 2, 3), np.uint8), np.arange(60)*16_667, lab)
+    report = timed_training.evaluate(VideoIDM(**SMALL), [record], "validation", "cpu")
+    assert report["two_finger_identity"]["reference_overlap_bins"] == 100
+    assert report["reference_contact_breakdown"]["layout"]["first+second"]["matched"] == 2
+    assert "fingers" not in report
+
+
+def test_interrupted_save_is_finished_on_resume(synthetic_recursive_bundle):  # noqa: F811
+    manifest = synthetic_recursive_bundle
+    out, args = manifest.parent/"cut", dict(epochs=1, device="cpu", shape=SMALL)
+    history = training.train(manifest, out, **args)
+    (out/"best.pt").unlink()
+    (out/"validation.json").unlink()
+    training.train(manifest, out, resume=True, **args)
+    assert load_model(out/"best.pt", "cpu")[1]["epoch"] == 1
+    assert json.loads((out/"validation.json").read_text()) == history
+
+
+def test_one_step_dip_gives_two_touches_in_order():
+    from trueskate_ai.idm.timed_teacher import decode
+    q = np.arange(0, 60_000, 2_000)
+    level, edges, offsets = np.full((30, 3), -9.), np.full((30, 3, 2), -9.), np.zeros((30, 3, 2))
+    level[3:20, 0] = 9.
+    level[10, 0] = -9.                                   # one 2 ms dip holding both a touch-down and a lift
+    edges[3, 0, 0] = edges[10, 0, 0] = edges[10, 0, 1] = edges[20, 0, 1] = 9.
+    offsets[10, 0] = [.1, .9]                            # touch-down placed before the lift
+    found = decode(dict(level=level, edges=edges, offsets=offsets, xy=np.full((30, 2, 2), .5),
+                        edge_xy=np.full((30, 2, 2, 2), .5)), q)
+    assert len(found) == 2 and found[0]["up_us"] < found[1]["down_us"] == found[1]["samples"][0][0]

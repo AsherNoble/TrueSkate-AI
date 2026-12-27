@@ -629,18 +629,6 @@ and `validation.json` to the existing models volume.
 "$PYTHON" scripts/idm/train_trick_modal.py summary --run-dir "$fetched"
 ```
 
-The video attention network (`idm/video_model.py`) trains from scratch on the
-same bundle. It reports two unnamed board fingers and spin, so it takes no
-finger file. Its learning rate follows `--epochs`, so a resumed run keeps the
-same number:
-
-```bash
-TRUESKATE_IDM_DATA_VOLUME="$volume" "$PYTHON" scripts/idm/train_trick_modal.py train --timed --video \
-    --bundle-hash "$bundle_hash" --run "$run" --epochs 30 --patience 10 \
-    --approved-budget-usd "$budget" --max-seconds "$seconds" \
-    --budget-ledger "$ledger" --job-file "$job"
-```
-
 The benchmark's 4,500-second cap reserves $1.90 under the current L4 + four CPU
 + 16 GiB rate of $1.115712/h, including $0.50 launch allowance. For the
 24-hour/$20 campaign, 36,000 seconds of main training reserves $11.66 and
@@ -652,6 +640,22 @@ Launch each distinct reservation with a new job file, but the same ledger.
 Resume only the same run, width and exact bundle: specify `--resume` and the
 new total `--epochs`. For a larger corpus or recursive v2, use a new run name
 and bundle hash. Repeating the same job file returns its original launch ID.
+
+The video attention network (`idm/video_model.py`) trains from scratch on the
+same bundle, skipping any excluded recordings in it. It reports two unnamed
+board fingers and spin, so it takes no finger file, and it always varies the
+images. Resume a video run with exactly the same options, including `--epochs`
+and `--patience`: a benchmark cannot be extended.
+
+```bash
+TRUESKATE_IDM_DATA_VOLUME="$volume" "$PYTHON" scripts/idm/train_trick_modal.py train --timed --video \
+    --bundle-hash "$bundle_hash" --run "$run" --epochs 30 --patience 10 \
+    --approved-budget-usd "$budget" --max-seconds "$seconds" \
+    --budget-ledger "$ledger" --job-file "$job"
+```
+
+Its scores ignore which finger was used. Score an older checkpoint with
+`timed_teacher.py validate --ignore-fingers` before comparing the two.
 
 For the authorized 600-clip recursive campaign, the rig-local handoff can
 wait on the exact admission quotas without making any Modal calls. It assembles

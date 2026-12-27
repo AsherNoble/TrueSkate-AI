@@ -92,7 +92,7 @@ class VideoIDM(nn.Module):
         self.finger = nn.Parameter(torch.randn(3, finger_dim)*.02)
         self.finger_blocks = nn.ModuleList(FingerBlock(finger_dim, 4) for _ in range(finger_blocks))
         self.query = nn.Sequential(nn.Linear(2*finger_dim+2, finger_dim), nn.GELU(), nn.LayerNorm(finger_dim))
-        self.touch = nn.Linear(finger_dim, 5)       # down, press, lift and the two edge times
+        self.touch = nn.Linear(finger_dim, 5)       # down now, touch-down, lift and the two edge times
         self.spin_touch = nn.Linear(finger_dim, 5)
         self.point = nn.Linear(finger_dim, dim)     # which place on the map the finger is at
         self.nudge = nn.Linear(dim, 2)              # where inside that place
@@ -151,4 +151,5 @@ class VideoIDM(nn.Module):
         # Half a place at most, so an answer can never leave the screen.
         inside = torch.tanh(self.nudge(places).float())*centres.new_tensor([.5/w, .5/h])
         near = inside[left]*(1-frac)[:, None, None]+inside[right]*frac[:, None, None]
-        return share@centres+torch.einsum("nkc,ncd->nkd", share, near)
+        with torch.autocast(places.device.type, enabled=False):  # half precision would round positions by up to 0.4%
+            return (share@centres+torch.einsum("nkc,ncd->nkd", share, near)).clamp(0, 1)

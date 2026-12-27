@@ -142,13 +142,19 @@ def training_score_regions(records, seed):
 
 
 @torch.inference_mode()
-def evaluate(model, records, split, device, regions=None):
-    """Score one split, or only its ``regions`` (recording ID, first frame)."""
+def evaluate(model, records, split, device, regions=None, ignore_fingers=False):
+    """Score one split, or only its ``regions`` (recording ID, first frame).
+
+    The video network never names fingers, so it is always scored with
+    ``ignore_fingers``: finger choice is free and excluded recordings are left
+    out. Score V1-V4 the same way before comparing them with it.
+    """
     from .timed_metrics import ContactBreakdown, finger_report
-    if getattr(model,"unnamed_fingers",False):
-        # Index and middle mean nothing to this network, whichever route scores it.
+    ignore_fingers=ignore_fingers or getattr(model,"unnamed_fingers",False)
+    if ignore_fingers:
+        from .timed_dataset import without_excluded
         from .video_training import unnamed
-        records=[(row,frames,t,unnamed(labels)) for row,frames,t,labels in records if row["split"]==split]
+        records=[(row,frames,t,unnamed(labels)) for row,frames,t,labels in without_excluded(records)[0] if row["split"]==split]
     pooled={'finger_spans' in labels for row,_,_,labels in records if row['split']==split}
     if len(pooled)>1:
         raise ValueError('finger labels must cover every scored recording')
@@ -203,7 +209,8 @@ def evaluate(model, records, split, device, regions=None):
                     path_within_2pct=float(np.mean(e[:,2]<=.02)),path_within_5pct=float(np.mean(e[:,2]<=.05)))
     metrics["matched_error_summary"]=dict(all=spread(errors),**{names[k]:spread(v) for k,v in sorted(per_track.items())})
     if pooled=={True}:
-        metrics.update(finger_scoring='touch-pooled-v1',fingers=finger_report(finger_rows))
+        metrics.update(finger_scoring='ignored' if ignore_fingers else 'touch-pooled-v1',
+                       **({} if ignore_fingers else dict(fingers=finger_report(finger_rows))))
     if used_overlap:
         metrics.update(evaluation_scope='unique-native-overlap-union-v1',
                        clip_memberships=clip_memberships,unique_evaluation_regions=region_count,
@@ -217,18 +224,21 @@ def atomic_save(payload,path):
     os.replace(temp,path)
 
 
-def continues_launch(out, launch):
-    """True when this cloud launch already saved an epoch, so a restarted container carries on.
+def continues_launch(out, launch, resume=False):
+    """Whether to resume: asked for, or this same cloud launch already saved an epoch and was restarted.
 
-    A different launch still has to ask for ``--resume`` itself.
+    A launch the trainer is about to refuse never claims the run, so it cannot
+    stop the rightful one from recovering.
     """
     out=Path(out)
     out.mkdir(parents=True,exist_ok=True)
     marker=out/"launch.txt"
+    saved=(out/"latest.pt").exists()
     if marker.exists() and marker.read_text()==launch:
-        return (out/"latest.pt").exists()
-    marker.write_text(launch)
-    return False
+        return saved
+    if saved==resume:
+        marker.write_text(launch)
+    return resume
 
 
 def bundle_preflight(manifest, *, width=12):
@@ -542,6 +552,7 @@ def export_video(checkpoint,video,device):
     return validate_labels(dict(schema=SCHEMA,timebase="native-video-us",tracks_known=[True]*3,roles_known=[False]*2,
         source=dict(kind="model1-prediction",checkpoint=file_hash(checkpoint),epoch=info["epoch"],
                     training_bundle=info["config"]["bundle"],video_sha256=file_hash(video),
+                    **({"fingers":"unnamed"} if getattr(model,"unnamed_fingers",False) else {}),
                     **({"frame_transform":version} if "frame_transform" in info["config"] else {})),
         contacts=contacts,valid_intervals_us=intervals))
 

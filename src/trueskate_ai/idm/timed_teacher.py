@@ -225,4 +225,14 @@ def decode(pred, query_us, path="held", path_step=.01):
         for i in events[0].keys() & events[1].keys() - used:
             if not occupied[i]:
                 save(events[0][i],events[1][i],i,i,i,i)
-    return sorted(contacts,key=lambda c:(c["down_us"],c["track"]))
+    # A one-step dip can put a touch-down before the lift it follows; one finger cannot do both.
+    kept, lifted = [], {}
+    for c in sorted(contacts,key=lambda c:(c["down_us"],c["track"])):
+        down = max(c["down_us"],lifted.get(c["track"],-1)+1)
+        if down != c["down_us"]:
+            if c["up_us"] <= down:
+                continue
+            c = dict(c,down_us=down,samples=[[down,*c["samples"][0][1:]],*(s for s in c["samples"][1:] if s[0]>down)])
+        lifted[c["track"]] = c["up_us"]
+        kept.append(c)
+    return sorted(kept,key=lambda c:(c["down_us"],c["track"]))
