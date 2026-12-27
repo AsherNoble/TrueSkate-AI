@@ -1,0 +1,159 @@
+"""Train the video network on admitted recordings, without naming index or middle."""
+from __future__ import annotations
+
+import json
+import math
+import random
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from .finger_labels import clusters
+from .timed_augment import SETTINGS as AUGMENTATION, augment_window
+from .timed_contacts import STEP_US, query_targets
+from .timed_dataset import (DIRECT_FRAME_TRANSFORM, evaluation_episodes, file_hash, load_bundle, query_grid,
+                            refuse_excluded)
+from .timed_teacher import loss_function
+from .timed_training import VIDEO_CHECKPOINT as CHECKPOINT, atomic_save, evaluate, training_score_regions
+from .video_model import VideoIDM
+
+CLIP_FRAMES = 480          # 8 s; shorter recordings are used whole
+TOGETHER_US = 33_000       # presses this close have no reliable order
+SCORES = ("reference", "predicted", "matched", "strict_pass", "strict_f1", "event_f1", "matched_error_summary")
+
+
+def unnamed(labels):
+    """Board touches as "first finger down" and "second finger down", never index or middle.
+
+    A touch takes the first output unless that one is still busy. When two
+    touches start together, either order counts as right.
+    """
+    board = sorted((c for c in labels["contacts"] if c["track"] < 2), key=lambda c: (c["down_us"], c["track"]))
+    if labels["tracks_known"][0] != labels["tracks_known"][1]:
+        raise ValueError("both board fingers must be observed")
+    busy, placed, spans, previous = [None, None], [], [], None
+    for group in clusters(board):
+        group = sorted(group, key=lambda c: (c["down_us"], c["track"]))
+        for c in group:
+            free = [k for k in (0, 1) if busy[k] is None or busy[k] < c["down_us"]]
+            if not free:
+                raise ValueError("more than two board fingers down together")
+            busy[free[0]] = c["up_us"]
+            placed.append(dict(c, track=free[0], finger="undefined", reason="unnamed"))
+        together = any(b["down_us"]-a["down_us"] <= TOGETHER_US and b["down_us"] < a["up_us"]
+                       for a, b in zip(group, group[1:]))
+        spans.append([None if previous is None else (previous+group[0]["down_us"])//2, not together])
+        previous = max(c["up_us"] for c in group)
+    contacts = placed+[c for c in labels["contacts"] if c["track"] == 2]
+    return dict(labels, contacts=sorted(contacts, key=lambda c: (c["down_us"], c["track"])),
+                finger_spans=spans, roles_known=[False, False])
+
+
+def training_clips(records, epoch, seed):
+    """Cut every training stretch into clips of up to 8 s, at different places each epoch."""
+    rng = random.Random(f"{seed}/{epoch}")
+    clips = []
+    for i, (row, _, _, _) in enumerate(records):
+        if row["split"] != "train":
+            continue
+        for start, length in evaluation_episodes(row):
+            cuts = [start]
+            if length > CLIP_FRAMES:
+                cuts += range(start+rng.randint(CLIP_FRAMES//4, CLIP_FRAMES), start+length, CLIP_FRAMES)
+            for a, b in zip(cuts, [*cuts[1:], start+length]):
+                if b-a >= 30:
+                    clips.append((i, a, b))
+    rng.shuffle(clips)
+    return clips
+
+
+def load_clip(records, clip):
+    i, a, b = clip
+    _, frames, t, labels = records[i]
+    q = query_grid(t[a], t[b-1])
+    return {k: torch.from_numpy(np.asarray(v))[None] for k, v in dict(
+        video=np.array(frames[a:b]).transpose(0, 3, 1, 2), frame_s=((t[a:b]-t[a])/1e6).astype(np.float32),
+        query_s=((q-t[a])/1e6).astype(np.float32), **query_targets(labels, q)).items()}
+
+
+def train_step(model, opt, item, *, lr, onoff_weight):
+    for group in opt.param_groups:
+        group["lr"] = lr
+    opt.zero_grad(set_to_none=True)
+    device = item["video"].device.type
+    with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
+        out = model(item["video"], item["frame_s"], item["query_s"])
+    loss = loss_function(out, item, onoff_weight)
+    if not torch.isfinite(loss):
+        raise ValueError("nonfinite loss")
+    loss.backward()
+    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
+    opt.step()
+    return float(loss.detach())
+
+
+def train(manifest, out, *, epochs, device, seed=0, resume=False, commit=lambda: None, expected_bundle=None,
+          lr=5e-4, onoff_weight=3., patience=None, stop_at=None, shape=None):
+    """Fit from scratch; keep the checkpoint with the best validation event F1 (strict F1 breaks ties)."""
+    refuse_excluded(manifest)
+    identity, records = load_bundle(manifest)
+    if expected_bundle is not None and identity != expected_bundle:
+        raise ValueError("bundle contents changed after upload")
+    records = [(row, frames, t, unnamed(labels)) for row, frames, t, labels in records if row["split"] != "test"]
+    if {row["split"] for row, *_ in records} != {"train", "validation"}:
+        raise ValueError("train and validation recordings required")
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    latest = out/"latest.pt"
+    if latest.exists() != resume:
+        raise ValueError("invalid resume state")
+    torch.manual_seed(seed)
+    model = VideoIDM(**(shape or {})).to(device)
+    config = dict(shape=model.shape, seed=seed, bundle=identity, step_us=STEP_US, epochs=epochs, lr=lr,
+                  onoff_weight=onoff_weight, clip_frames=CLIP_FRAMES, augmentation=dict(AUGMENTATION),
+                  patience=patience, fingers="unnamed", select="event_f1", frame_transform=DIRECT_FRAME_TRANSFORM)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=.05)
+    first, best, history = 1, (-1., -1.), []
+    if resume:
+        saved = torch.load(latest, map_location=device, weights_only=False)
+        if saved["schema"] != CHECKPOINT or saved["config"] != config:
+            raise ValueError("resume bundle or configuration changed")
+        model.load_state_dict(saved["model"])
+        opt.load_state_dict(saved["optimizer"])
+        first, best, history = saved["epoch"]+1, tuple(saved["best"]), saved["history"]
+    regions = training_score_regions(records, seed)
+    per_epoch = max(1, len(training_clips(records, 1, seed)))
+    for epoch in range(first, epochs+1):
+        if patience and history:
+            top = max(history, key=lambda r: (r["validation"]["event_f1"], r["validation"]["strict_f1"]))["epoch"]
+            if history[-1]["epoch"]-top >= patience:
+                break
+        if stop_at is not None and history and time.time()+1.1*max(r["seconds"] for r in history[-3:])+60 >= stop_at:
+            print("Stopping at the committed epoch before the reservation expires", flush=True)
+            break
+        began, losses = time.monotonic(), []
+        model.train()
+        for step, clip in enumerate(training_clips(records, epoch, seed)):
+            done = min(1., (epoch-1+step/per_epoch)/epochs)
+            rate = lr*min(1., ((epoch-1)*per_epoch+step+1)/300)*(.02+.98*(1+math.cos(math.pi*done))/2)
+            item = {k: v.to(device) for k, v in load_clip(records, clip).items()}
+            item = augment_window(item, f"{seed}/{epoch}/{step}")
+            losses.append(train_step(model, opt, item, lr=rate, onoff_weight=onoff_weight))
+        validation = evaluate(model, records, "validation", device)
+        seen = evaluate(model, records, "train", device, regions=regions) if regions else None
+        history.append(dict(epoch=epoch, loss=float(np.mean(losses)), validation=validation,
+                            training=seen and dict(regions=len(regions), **{k: seen[k] for k in SCORES}),
+                            seconds=time.monotonic()-began))
+        payload = dict(schema=CHECKPOINT, config=config, model=model.state_dict(), epoch=epoch)
+        key = (validation["event_f1"], validation["strict_f1"])
+        if key > best:
+            best = key
+            atomic_save(payload, out/"best.pt")
+        atomic_save(dict(**payload, best=best, history=history, optimizer=opt.state_dict()), latest)
+        (out/"validation.json").write_text(json.dumps(history, indent=2))
+        commit()
+        print(json.dumps(dict(epoch=epoch, loss=history[-1]["loss"], seconds=history[-1]["seconds"],
+                              validation=validation["event_f1"], training=seen and seen["event_f1"])), flush=True)
+    return history

@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-27 — A video attention network replaces the V3 design (IDM-VIDEO-ATTENTION-20261227)
+
+- **Ran** built the network the operator asked for: long clips in, attention across the whole clip, two unnamed board fingers and spin out, each independent. No rules about the touch trail. Trained it on four short training clips on the laptop.
+- **Result** it learned them: 9 of 9 touches, none extra, paths within 0.2% of the screen, 781,000 weights (V3 has 788,000). This shows it can learn, not that it works on new recordings.
+- **Decision** train it from scratch on V3's existing recordings once the operator approves the cost. Compare with V3 on the same validation recordings, fingers ignored. Index and middle come later.
+
 ## 2026-12-27 — A speed-scaled position limit would keep the operator's fast gestures (IDM-FAST-LABELS-20261226)
 
 - **Ran** offline on 676 moving touches in 12 rig recordings: allowed position error at each point is the larger of 2% of the screen or finger speed times a fixed time, instead of 2% at any speed.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Run db936618 stopped before any take: the earlier foreground loss had left XR2 on the SLS park list, and the heal refuses a menu. One close tap returned it to gameplay. Run 79becdb7 then completed cycle K and stopped at cycle L's start when the batch's Wi-Fi tunnel to XR2 timed out (first such timeout seen); XR2 answered normally right after.
 - **Result** Cycle K: 365 clips verified and archived in 1 h 43 min, **212 clips/hour**. New closure for a later ordinary cycle stopped before any take (connection stop; 20bf6081). Its first receipt used the run start and overlapped cycle K on the service clock; corrected to the cycle's own start, old files kept under `superseded-start`.
 - **Decision** Relaunched 3 hours from cycle L as run 15a9f326. Proposed: let the heal close a reviewed SLS park list itself, and retry a timed-out tunnel open a bounded number of times.
-
-## 2026-12-16 — Park-selection stop closed, Pico route documented (V4-147-20261214)
-
-- **Ran** Run 9d26f72d admitted 200241, 200245 and 70220 (219 clips) and recorded 100575, then stopped when True Skate briefly lost the foreground while 100317 selected New Jersey, before any recorder. XR2 answered over its per-batch Wi-Fi tunnel afterwards with True Skate in front.
-- **Result** I misread the normal Pico-route state (no USB phone, root tunnel 404) as a disconnect. AGENTS.md and DEPLOYMENT.md now say the Pico route is the standard; XR1 is unplugged until its own Pico. The partial closure now also accepts a take stopped in park selection, and a waiting take that display timing withheld (100575). Receipt `preflight-stopped`; all 9 plans spent.
-- **Decision** Relaunched 5 hours as run db936618 on 6e32ccdf, ending inside the rig window.

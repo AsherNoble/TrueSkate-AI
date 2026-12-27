@@ -629,6 +629,18 @@ and `validation.json` to the existing models volume.
 "$PYTHON" scripts/idm/train_trick_modal.py summary --run-dir "$fetched"
 ```
 
+The video attention network (`idm/video_model.py`) trains from scratch on the
+same bundle. It reports two unnamed board fingers and spin, so it takes no
+finger file. Its learning rate follows `--epochs`, so a resumed run keeps the
+same number:
+
+```bash
+TRUESKATE_IDM_DATA_VOLUME="$volume" "$PYTHON" scripts/idm/train_trick_modal.py train --timed --video \
+    --bundle-hash "$bundle_hash" --run "$run" --epochs 30 --patience 10 \
+    --approved-budget-usd "$budget" --max-seconds "$seconds" \
+    --budget-ledger "$ledger" --job-file "$job"
+```
+
 The benchmark's 4,500-second cap reserves $1.90 under the current L4 + four CPU
 + 16 GiB rate of $1.115712/h, including $0.50 launch allowance. For the
 24-hour/$20 campaign, 36,000 seconds of main training reserves $11.66 and

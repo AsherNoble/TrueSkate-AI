@@ -1,0 +1,149 @@
+import json
+
+import numpy as np
+import pytest
+import torch
+
+from test_timed_teacher import labels, synthetic_recursive_bundle  # noqa: F401
+from trueskate_ai.idm import video_training as training
+from trueskate_ai.idm.timed_contacts import SCHEMA
+from trueskate_ai.idm.timed_training import infer_arrays, load_model, score_episode
+from trueskate_ai.idm.video_model import VideoIDM, rotate
+
+SMALL = dict(dim=16, map_blocks=1, finger_dim=16, finger_blocks=1)
+
+
+def touches(*rows):
+    contacts = [dict(track=k, down_us=a, up_us=b, samples=[[a, .3, .4]], lift_xy=[.3, .4]) for k, a, b in rows]
+    return dict(schema=SCHEMA, contacts=contacts, tracks_known=[True]*3, roles_known=[True]*2)
+
+
+def test_board_fingers_become_first_and_second_down_and_spin_is_untouched():
+    out = training.unnamed(touches((1, 0, 100_000), (2, 10_000, 90_000), (0, 50_000, 200_000), (1, 150_000, 300_000),
+                                   (1, 400_000, 500_000)))
+    assert [(c["track"], c["down_us"]) for c in out["contacts"]] == [
+        (0, 0), (2, 10_000), (1, 50_000), (0, 150_000), (0, 400_000)]
+    assert out["roles_known"] == [False, False]
+    assert out["finger_spans"] == [[None, True], [350_000, True]]
+
+
+def test_fingers_landing_together_may_take_either_output():
+    out = training.unnamed(touches((1, 0, 100_000), (0, 10_000, 100_000)))
+    assert out["finger_spans"] == [[None, False]]
+
+
+def test_three_fingers_can_be_down_at_once():
+    out = training.unnamed(touches((0, 0, 100_000), (1, 40_000, 90_000), (2, 50_000, 80_000)))
+    assert sorted(c["track"] for c in out["contacts"]) == [0, 1, 2]
+
+
+def test_clips_cover_every_frame_once_and_move_between_epochs():
+    row = dict(id="a", split="train", episodes=[[0, 1300], [1400, 200]])
+    records = [(row, None, None, None), (dict(row, id="b", split="validation"), None, None, None)]
+    one, again, two = (sorted(training.training_clips(records, e, 0)) for e in (1, 1, 2))
+    assert one == again != two
+    for clips in (one, two):
+        assert all(i == 0 and b-a <= training.CLIP_FRAMES for i, a, b in clips)
+        frames = np.concatenate([np.arange(a, b) for _, a, b in clips])
+        assert len(frames) == len(set(frames)) and set(range(1400, 1600)) <= set(frames)
+        assert len(set(range(1300))-set(frames)) < 30
+
+
+def forward(model, video, times):
+    q = torch.arange(0, float(times[0, -1])-.002, .002)[None]
+    return model(video, times, q)
+
+
+def test_outputs_are_independent_fingers_inside_the_screen():
+    model = VideoIDM(**SMALL)
+    out = forward(model, torch.randint(255, (1, 9, 3, 288, 128), dtype=torch.uint8), torch.arange(9)[None]/60)
+    n = out["level"].shape[1]
+    assert out["level"].shape == (1, n, 3) and out["xy"].shape == (1, n, 2, 2)
+    assert out["edges"].shape == out["offsets"].shape == (1, n, 3, 2) and out["edge_xy"].shape == (1, n, 2, 2, 2)
+    assert (out["xy"] >= 0).all() and (out["xy"] <= 1).all()
+
+
+def test_every_moment_can_use_the_whole_clip():
+    torch.manual_seed(0)
+    model = VideoIDM(**SMALL).eval()
+    video, times = torch.randint(255, (1, 120, 3, 64, 32), dtype=torch.uint8), torch.arange(120)[None]/60
+    changed = video.clone()
+    changed[:, 110:112] = 0
+    with torch.no_grad():
+        a, b = forward(model, video, times)["level"], forward(model, changed, times)["level"]
+    assert float((a-b)[:, :50].abs().max()) > 1e-6   # 1.7 seconds earlier
+
+
+def test_time_encoding_depends_only_on_the_distance_between_moments():
+    torch.manual_seed(0)
+    q, k = torch.randn(1, 1, 4, 8, dtype=torch.float64), torch.randn(1, 1, 4, 8, dtype=torch.float64)
+    t = torch.tensor([0., .1, .25, .7], dtype=torch.float64)
+    here, later = (rotate(q, t+s)@rotate(k, t+s).transpose(-1, -2) for s in (0., 3.))
+    torch.testing.assert_close(here, later, atol=1e-4, rtol=1e-4)
+
+
+def test_position_reads_the_frames_either_side_of_the_moment():
+    model = VideoIDM(**SMALL)
+    torch.nn.init.zeros_(model.nudge.weight)
+    torch.nn.init.zeros_(model.nudge.bias)
+    d, cells = SMALL["dim"], 36*16
+    places = torch.zeros(3, cells, d)
+    for frame, cell in enumerate((0, 5, cells-1)):
+        places[frame, cell] = 50.
+    left, frac = torch.tensor([0, 0, 1]), torch.tensor([0., 1., 1.])
+    xy = model._positions(places, torch.ones(3, 2, d), left, left+1, frac, (36, 16))
+    torch.testing.assert_close(xy[:, 0], torch.tensor([[.5/16, .5/36], [5.5/16, .5/36], [15.5/16, 35.5/36]]))
+
+
+def test_trains_resumes_reloads_and_never_opens_the_test_split(synthetic_recursive_bundle, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(training, "CLIP_FRAMES", 120)
+    manifest, seen = synthetic_recursive_bundle, []
+    real = training.evaluate
+    monkeypatch.setattr(training, "evaluate", lambda m, r, split, *a, **k: seen.append(split) or real(m, r, split, *a, **k))
+    full, part = (manifest.parent/name for name in ("video-full", "video-part"))
+    args = dict(epochs=2, device="cpu", shape=SMALL)
+    history = training.train(manifest, full, **args)
+    assert set(seen) == {"validation", "train"} and [r["epoch"] for r in history] == [1, 2]
+    assert json.loads((full/"validation.json").read_text()) == history
+    training.train(manifest, part, stop_at=0, **args)
+    resumed = training.train(manifest, part, resume=True, **args)
+    assert [r["loss"] for r in resumed] == [r["loss"] for r in history]
+    model, saved = load_model(full/"best.pt", "cpu")
+    assert isinstance(model, VideoIDM) and saved["config"]["fingers"] == "unnamed"
+    with pytest.raises(ValueError, match="configuration changed"):
+        training.train(manifest, full, resume=True, **dict(args, epochs=3))
+
+
+def test_perfect_answers_score_perfectly_whichever_finger_was_used():
+    lab = training.unnamed(labels())
+    counts, _, _ = score_episode(lab, lab["contacts"], 0, 34_000)
+    assert counts.tolist() == [4, 4, 4, 4, 0]
+
+
+def test_long_recordings_are_answered_once_per_moment():
+    model = VideoIDM(**SMALL).eval()
+    model.window, model.context = 40, 20
+    frames, t = np.random.default_rng(0).integers(0, 255, (101, 32, 32, 3), np.uint8), np.arange(101)*16_667
+    q, _ = infer_arrays(model, frames, t, "cpu")
+    assert len(q) == len(set(q.tolist())) and np.all(np.diff(q) == 2_000)
+
+
+def test_cloud_run_refuses_options_the_video_network_ignores(tmp_path):
+    from types import SimpleNamespace
+    from scripts.idm.train_trick_modal import execute
+    base = dict(command="train", run="v", bundle_hash="1"*64, video=True, timed=True, epochs=2, pico=False, max_seconds=1200,
+                approved_budget_usd=5., budget_ledger=tmp_path/"ledger.json", job_file=None)
+    for bad in (dict(timed=False), dict(base_channels=12), dict(init="a/b.pt"), dict(augment=True), dict(epochs=None)):
+        with pytest.raises(ValueError, match="--video"):
+            execute(SimpleNamespace(**{**base, **bad}))
+    assert not (tmp_path/"ledger.json").exists()
+
+
+def test_final_test_uses_unnamed_fingers_once(synthetic_recursive_bundle):  # noqa: F811
+    from trueskate_ai.idm.timed_training import test_once as score_test
+    manifest = synthetic_recursive_bundle
+    run = manifest.parent/"runs/video"
+    training.train(manifest, run, epochs=1, device="cpu", shape=SMALL)
+    assert set(score_test(manifest, run, "cpu")["test"]["by_condition_and_track"]) >= {"board", "spin"}
+    with pytest.raises(FileExistsError):
+        score_test(manifest, run, "cpu")

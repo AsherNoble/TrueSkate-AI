@@ -21,6 +21,7 @@ from .timed_dataset import (FRAME_SHAPE, WINDOW, TimedWindows, file_hash, load_b
 from .timed_teacher import TimedTeacher, architecture, decode, loss_function
 
 CHECKPOINT = "pico-timed-teacher-v1"
+VIDEO_CHECKPOINT = "video-idm-v1"  # video_model.py, trained by video_training.py
 # Enough regions for a steady score without a second full validation pass.
 TRAINING_SCORE_REGIONS = 100
 
@@ -31,9 +32,10 @@ def infer_arrays(model, frames, pts_us, device):
     q = query_grid(pts_us[0],pts_us[-1])
     parts = {}
     model.eval()
-    for a in range(0,len(frames)-1,WINDOW):
-        b = min(a+WINDOW,len(frames)-1)
-        lo, hi = max(0,a-7), min(b+8,len(frames))
+    window, context = getattr(model,"window",WINDOW), getattr(model,"context",7)
+    for a in range(0,len(frames)-1,window):
+        b = min(a+window,len(frames)-1)
+        lo, hi = max(0,a-context), min(b+context+1,len(frames))
         qi = q[(q>=pts_us[a]) & (q<pts_us[b])]
         if not len(qi):
             continue
@@ -421,7 +423,7 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
 
 def load_model(checkpoint,device):
     data=torch.load(checkpoint,map_location=device,weights_only=False)
-    if data.get("schema")!=CHECKPOINT or data["config"]["step_us"]!=STEP_US:
+    if data.get("schema") not in (CHECKPOINT,VIDEO_CHECKPOINT) or data["config"]["step_us"]!=STEP_US:
         raise ValueError("not a supported timed Pico teacher")
     transform=frame_transform_version(data["config"])
     if "training_frame_transforms" in data["config"]:
@@ -429,7 +431,11 @@ def load_model(checkpoint,device):
         if (not isinstance(mix,dict) or not mix or transform not in mix
                 or any(frame_transform_version({"frame_transform":key})!=key or type(n) is not int or n<=0 for key,n in mix.items())):
             raise ValueError("invalid teacher frame transform provenance")
-    model=TimedTeacher.from_config(data["config"]).to(device)
+    if data["schema"]==VIDEO_CHECKPOINT:
+        from .video_model import VideoIDM
+        model=VideoIDM(**data["config"]["shape"]).to(device)
+    else:
+        model=TimedTeacher.from_config(data["config"]).to(device)
     model.load_state_dict(data["model"])
     return model.eval(),data
 
@@ -532,6 +538,9 @@ def test_once(manifest,run_dir,device,*,commit=lambda:None,expected_bundle=None,
         raise ValueError("test requires this bundle's validation-selected best.pt")
     if info["config"].get("finger_labels")!=(file_hash(fingers) if fingers is not None else None):
         raise ValueError("test requires the finger labels this model trained with")
+    if info["schema"]==VIDEO_CHECKPOINT:
+        from .video_training import unnamed
+        records=[(row,frames,t,unnamed(labels)) for row,frames,t,labels in records]
     # One test per bundle, across runs: a second run on the same bundle never
     # re-scores its test split (as timed_teacher test-once's bundle marker).
     exposures=run_dir.parent/"test-exposure"

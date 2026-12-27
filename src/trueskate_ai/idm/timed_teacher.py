@@ -120,6 +120,8 @@ def _bin_loss(pred, target, index, swap, onoff_weight=1.):
     loss += masked(pos_err,(occupancy_known[:,:2] & levels[:,:2].bool())[...,None])
     end_err = F.smooth_l1_loss(pred["edge_xy"][index]/.03,target["edge_xy"][index][:,board]/.03,reduction="none")
     loss += masked(end_err,(known[:,:2,None] & edges[:,:2].bool())[...,None])
+    if "moves" not in pred:  # the video network reads paths from positions alone
+        return loss
     moves=target["moves"][index][:,board]
     move_known=known[:,:2,None] & target["move_known"][index][:,board]
     move_mask=known[:,:2,None] & target["move_identified"][index][:,board]
