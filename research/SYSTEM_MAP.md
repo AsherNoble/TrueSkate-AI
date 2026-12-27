@@ -2,6 +2,8 @@
 
 Updated 2026-12-14. The goal set for November 20 was a learned trick on a real phone through WDA or the robotic hand. The first slice is one plain kickflip in The Workshop. Explore mode is current.
 
+**What success means.** The policy makes the movements the operator would make for the trick they would go for. Landing is a side effect, so landing rates are not the headline number.
+
 Names: the **IDM** (inverse dynamics model, formerly Model 1) labels expert play offline from frames before and after each gesture. The **policy** (formerly Model 2) is trained on those labels and plays live from past frames. Older records and experiment IDs (`M1-…`) keep the old names.
 
 The V4 timed IDM starts from the widened V3 epoch-15 checkpoint. It trains once per eligible native query per epoch, rotating window boundaries; epoch-level checkpoints preserve the optimiser and sampler schedule. Cloud inputs combine the retained V3 bundle with verified V4 tranches. A separate finger file marks each board touch index, middle or undefined. Only operator reviews teach a finger; random gestures teach timing and path alone.
@@ -12,6 +14,8 @@ V3 labeled the 11.48 hours of human footage. Its moving paths can have bends too
 Paris screenshots and video use different brightness conversions by default. The [park diagnostic](../docs/WORKFLOWS.md) and stock collector now match the screenshot to the video's BT.709 luma. Two full Paris recordings passed the original 5 ms timing check and yielded 146 admitted clips in V4e.
 
 V4 training rotates window boundaries between epochs so overlapping clips contribute each 2 ms training position once. On the V3 training split, every rotation preserved all 3,008,419 distinct positions and kept context inside the original spans. This reduces frame inputs by about 68%. Validation accuracy and wall time still need measuring.
+
+V3 memorised its training recordings: event F1 was 0.87 on a sample of them and 0.38 on validation. V4 training now varies each window's colours and position, and records a training score beside the validation score every epoch. Don't enlarge the model again until that gap shrinks. Whether the variation helps is untested.
 
 ## Where we are
 
@@ -61,7 +65,7 @@ The earlier November 26 study used XR2 in Workshop with the Pico Debug Probe. Al
 
 ## Storage
 
-Keep expert originals on the laptop. The permanent synthetic archive is the operator's Google Drive. The rig holds active work and protected evidence. The earlier 237 recordings passed a full catalogue check. The first cleanup restored free space from 22.60 to 100.008 GiB. Budget for [exclusive storage](../docs/WORKFLOWS.md#archive-completed-synthetic-idm-recordings-to-google-drive), a complete sample restore and the 50 GiB floor on every cycle.
+Keep expert originals on the laptop. The permanent synthetic archive is the operator's Google Drive. Drive is the project's only off-machine storage: Time Machine and Backblaze are not used and never were. The rig holds active work and protected evidence. The earlier 237 recordings passed a full catalogue check. The first cleanup restored free space from 22.60 to 100.008 GiB. Budget for [exclusive storage](../docs/WORKFLOWS.md#archive-completed-synthetic-idm-recordings-to-google-drive), a complete sample restore and the 50 GiB floor on every cycle.
 
 Verify the closed manifest, ledger, exact admissions and training bundle. Restore a recording through the original collector and independently check all Drive objects before reclaiming any approved inactive synthetic pixels. A recording sample does not prove compact frame coverage. Restore each compact archive and its supplements separately and reproduce the loader digest and hard links before considering a reviewed pair. A–D and F compact pairs passed. E and G remain protected. Keep all withheld movies, timestamps, labels and evidence. [Retention checks](../docs/WORKFLOWS.md#fit-retention-work-into-a-closed-v4-handoff)
 

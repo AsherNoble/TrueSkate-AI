@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 import json
 import os
+import random
 import time
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from trueskate_ai.collection.skateboards import condition_name
 import torch
 from torch.utils.data import DataLoader
 
+from .timed_augment import SETTINGS as AUGMENTATION, augment_window
 from .timed_contacts import SCHEMA, STEP_US, sample_states, validate_labels
 from .timed_dataset import (FRAME_SHAPE, WINDOW, TimedWindows, file_hash, load_bundle, query_grid,
                             LEGACY_FRAME_TRANSFORM,DIRECT_FRAME_TRANSFORM,frame_transform_version,make_frame_transform,
@@ -19,6 +21,8 @@ from .timed_dataset import (FRAME_SHAPE, WINDOW, TimedWindows, file_hash, load_b
 from .timed_teacher import TimedTeacher, architecture, decode, loss_function
 
 CHECKPOINT = "pico-timed-teacher-v1"
+# Enough regions for a steady score without a second full validation pass.
+TRAINING_SCORE_REGIONS = 100
 
 
 @torch.inference_mode()
@@ -121,8 +125,23 @@ def score_episode(true, guesses, first, last, *, contact_results=None, finger_re
     return counts,errors,[(c,e) for c,e,_ in rows]
 
 
+def training_score_regions(records, seed):
+    """A fixed sample of training regions with touches, the same for every epoch."""
+    regions=[]
+    for row,_,t,labels in records:
+        if row["split"]!="train":
+            continue
+        for a,n in evaluation_episodes(row):
+            q=query_grid(t[a],t[a+n-1])
+            if len(q) and any(labels["tracks_known"][c["track"]] and q[0]<=c["down_us"]<c["up_us"]<=q[-1]+STEP_US
+                              for c in labels["contacts"]):
+                regions.append((row["id"],int(a)))
+    return set(random.Random(seed).sample(sorted(regions),min(len(regions),TRAINING_SCORE_REGIONS)))
+
+
 @torch.inference_mode()
-def evaluate(model, records, split, device):
+def evaluate(model, records, split, device, regions=None):
+    """Score one split, or only its ``regions`` (recording ID, first frame)."""
     from .timed_metrics import ContactBreakdown, finger_report
     pooled={'finger_spans' in labels for row,_,_,labels in records if row['split']==split}
     if len(pooled)>1:
@@ -139,9 +158,12 @@ def evaluate(model, records, split, device):
     for row,frames,t,labels in records:
         if row["split"]!=split:
             continue
-        clip_memberships+=len(row['episodes'])
+        if regions is None:
+            clip_memberships+=len(row['episodes'])
         used_overlap|=episode_selection(row) is not None
         for a,n in evaluation_episodes(row):
+            if regions is not None and (row["id"],int(a)) not in regions:
+                continue
             region_count+=1;unique_frames+=n
             q,pred=infer_arrays(model,frames[a:a+n],t[a:a+n],device)
             matched={}
@@ -238,7 +260,7 @@ def bundle_preflight(manifest, *, width=12):
 
 
 def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lambda:None,expected_bundle=None,lr=.001,
-          onoff_weight=1.,patience=None,init=None,unique_windows=False,stop_at=None,baseline=None,fingers=None):
+          onoff_weight=1.,patience=None,init=None,unique_windows=False,stop_at=None,baseline=None,fingers=None,augment=None):
     """Fit on the train split; keep the validation-selected best.pt.
 
     v2 options (absent from the config at their defaults, so v1 runs stay
@@ -252,7 +274,13 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
 
     ``fingers`` is the finger file (finger_labels.py). Its hash joins the config,
     and event F1 then ignores the finger choice, which is reported separately.
+
+    ``augment`` varies each training window's colours and position
+    (timed_augment.py). It is on for V4 (``unique_windows``) unless turned off.
+    Every epoch also records a score on a fixed sample of training regions; the
+    distance to the validation score shows memorising. It never selects a checkpoint.
     """
+    augment = unique_windows if augment is None else augment
     refuse_excluded(manifest)
     if unique_windows and fingers is None:
         raise ValueError("V4 training requires finger labels")
@@ -289,6 +317,8 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
         config["baseline"] = digest
     if unique_windows:
         config["window_sampler"]="unique-rotating-native-v1"
+    if augment:
+        config["augmentation"]=dict(AUGMENTATION)
     if arch["extra_temporal"] or arch["weighted_norm"]:
         config.update(extra_temporal=arch["extra_temporal"],weighted_norm=arch["weighted_norm"])
     if lr!=.001:
@@ -314,6 +344,13 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
     model=TimedTeacher(**arch).to(device)
     opt=torch.optim.AdamW(model.parameters(),lr=lr,weight_decay=.01)
     first,best,history=1,(-1.,-1.),[]
+    score_regions=training_score_regions(records,seed)
+    def training_score():
+        if not score_regions:
+            return None
+        full=evaluate(model,records,"train",device,regions=score_regions)
+        return dict(regions=len(score_regions),**{k:full[k] for k in (
+            "reference","predicted","matched","strict_pass","strict_f1","event_f1","matched_error_summary")})
     def selection_key(val):
         return (val["event_f1"],val["strict_f1"]) if patience is not None else (val["strict_f1"],val["event_f1"])
     def best_epoch():
@@ -336,7 +373,7 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
         model.load_state_dict(start["model"])
         began=time.monotonic()
         val=evaluate(model,records,"validation",device)
-        history.append(dict(epoch=0,validation=val,seconds=time.monotonic()-began,init_epoch=start["epoch"]))
+        history.append(dict(epoch=0,validation=val,training=training_score(),seconds=time.monotonic()-began,init_epoch=start["epoch"]))
         best=selection_key(val)
         payload=dict(schema=CHECKPOINT,config=config,model=model.state_dict(),epoch=0)
         atomic_save(payload,out/"best.pt")
@@ -357,8 +394,10 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
             dataset = TimedWindows(records, "train", unique_epoch=epoch, seed=seed)
         model.train()
         batches=DataLoader(dataset,batch_size=1,shuffle=True,generator=torch.Generator().manual_seed(seed+epoch))
-        for item in batches:
+        for step,item in enumerate(batches):
             item={k:v.to(device) for k,v in item.items()}
+            if augment:
+                item=augment_window(item,f"{seed}/{epoch}/{step}")
             opt.zero_grad(set_to_none=True)
             loss=loss_function(model(item["video"],item["frame_s"],item["query_s"]),item,onoff_weight)
             if not torch.isfinite(loss):
@@ -367,7 +406,7 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
             opt.step()
         val=evaluate(model,records,"validation",device)
         key=selection_key(val)
-        metrics=dict(epoch=epoch,validation=val,seconds=time.monotonic()-began)
+        metrics=dict(epoch=epoch,validation=val,training=training_score(),seconds=time.monotonic()-began)
         history.append(metrics)
         payload=dict(schema=CHECKPOINT,config=config,model=model.state_dict(),epoch=epoch)
         if key>best:

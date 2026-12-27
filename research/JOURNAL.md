@@ -5,6 +5,18 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-27 — A speed-scaled position limit would keep the operator's fast gestures (IDM-FAST-LABELS-20261226)
+
+- **Ran** offline on 676 moving touches in 12 rig recordings: allowed position error at each point is the larger of 2% of the screen or finger speed times a fixed time, instead of 2% at any speed.
+- **Result** today's rules label 37%. With 8 ms the formula labels 69% if the Pico's timing is proven to 6 screens/s and 83% to 8. With no speed ceiling and the error capped at 8% of the screen, 92%. With 5 ms it stalls near 50%. Above 3.6 screens/s the timing itself is still unproven.
+- **Decision** operator: fast gestures must be learnable, at some cost in accuracy. The formula and its 8 ms await their OK; the 6 and 8 screens/s phone tests still have to run.
+
+## 2026-12-27 — V3 memorised its training recordings (IDM-HUMAN-LABELS-V3-20261212)
+
+- **Ran** V3 epoch 15 on random samples of training and validation regions, then checked start, lift and path on every index and middle touch in validation.
+- **Result** event F1 0.87 on training (58 of 916 regions), 0.38 on validation. Typical lift error 9 against 175 ms. Of 422 validation touches, 304 were found but only 2 passed the strict check; with 17 ms, 33 ms and the larger of 5% or speed times 17 ms, 51.
+- **Decision** operator: record both scores every epoch and vary the training images, both now in the code and on by default for V4. Don't double the model until the gap shrinks. Landings are not the measure of success.
+
 ## 2026-12-26 — PyTorch stays below 2.16 (POLICY-WITHOUT-JIT-20261226)
 
 - **Ran** the live policy with and without `torch.jit.trace`, which 2.16 removes, on the laptop and the rig.
@@ -172,15 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Run 9d26f72d admitted 200241, 200245 and 70220 (219 clips) and recorded 100575, then stopped when True Skate briefly lost the foreground while 100317 selected New Jersey, before any recorder. XR2 answered over its per-batch Wi-Fi tunnel afterwards with True Skate in front.
 - **Result** I misread the normal Pico-route state (no USB phone, root tunnel 404) as a disconnect. AGENTS.md and DEPLOYMENT.md now say the Pico route is the standard; XR1 is unplugged until its own Pico. The partial closure now also accepts a take stopped in park selection, and a waiting take that display timing withheld (100575). Receipt `preflight-stopped`; all 9 plans spent.
 - **Decision** Relaunched 5 hours as run db936618 on 6e32ccdf, ending inside the rig window.
-
-## 2026-12-16 — Board check made record-only, partial-cycle closure (V4-147-20261214)
-
-- **Ran** Run 7def4a95 admitted 200227 and 200232 (146 clips) and recorded 70204, then refused board 2 at New Jersey: the same checker-plate grip, respawned turned and further away. Tested a feature match and a texture fingerprint on 196 saved takes plus this one; neither separates board 2's repeating grip safely.
-- **Result** Every board refusal so far (3 runs, 196 takes) was the right board. Closed the run with a new partial-cycle receipt that lists the kept takes and 70204 awaiting admission; all 9 plans spent, run counts zero.
-- **Decision** Operator: the board comparison is record-only (82477ad3); manage wear by repairing after a per-board gesture count the operator sets by eye. Relaunched 6 hours as run 9d26f72d on b97d2d7f. Next: archive the kept bundles and admit 70204.
-
-## 2026-12-16 — Light-read runner promoted, park route fix, 6-hour run (V4-147-20261214)
-
-- **Ran** Promoted the XR2 runner with the light foreground read (fork e638c8da) in place of the temporary-swap route; service check passed. The first 6-hour run (f943f055) stopped selecting its park: the phone already showed Newark, the route's first stop, so selecting it did not reload and its check refused. Closed it with all 9 booked IDs spent. Relaunched as run 7a3b2880 on commit 55e82e26, which skips an unverified intermediate park and still requires the target's check.
-- **Result** On relaunch Newark refused as expected, Double Infinity verified on its first check and recording began. Its first take then refused board 1 before motion: the same drip grip, turned 180° and worn, scored 13.9 against 12. Approved under the standing deck fallback, shipped in every release (no wear ceiling, operator); closed with 9 IDs spent and relaunched as run 7def4a95 on bdbe6afb.
-- **Decision** Operator: exclude from training the 18 recordings with more than half a second of three-buffer state (kept on file, listed in each combined bundle) and record replacements; the 10 with under half a second stay. The 18 held 479 of IDM v3's 5,455 clips, plus one round-4 recording.
