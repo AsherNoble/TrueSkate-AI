@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-28 — The first cloud run of the video network never looked at the video (IDM-VIDEO-ATTENTION-20261227)
+
+- **Ran** three epochs (about 3,600 steps, about 30 minutes) on an L4, then stopped it. Repeated the fault on the laptop with 48-frame clips, scored on recordings held out of training.
+- **Result** it reported no touches, and swapping the video for noise changed its answers by under 0.004. A touch covers a few places in 576, so its signal was averaged away. The four-clip check missed this: a network can memorise four clips. Also teaching where a finger is in each frame fixed it: touched against untouched moments 84-86% on held-out clips (50% is guessing), after about 700 steps.
+- **Decision** train again with the extra loss, once approved. A run that reports nothing for three epochs now stops itself. New designs must pass a check on held-out clips before paid training.
+
 ## 2026-12-27 — A video attention network replaces the V3 design (IDM-VIDEO-ATTENTION-20261227)
 
 - **Ran** built the network the operator asked for: long clips in, attention across the whole clip, two unnamed board fingers and spin out, each independent. No rules about the touch trail. Trained it on four short training clips on the laptop.
@@ -178,9 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** 3 h from cycle L. Added a bounded XR2 tunnel retry (8871b09b) and a reviewed SLS park-list close in the heal (b2ec7377); both start with the next launch.
 - **Result** Cycle L: 146 clips in 76 min (115/h). Its Berrics take lost one foreground read (no reply within 2 s) 78 s into playback and was withheld; the cycle then closed early. Cycle M kept 2 takes, then the same failure at 76 s stopped the run (pending export present). Campaign total: 8 such timeouts, 11–151 s into playback, one unanswered read in ~130.
 - **Decision** Cycle M held for a closure extension next session (evidence backed up). Propose finding why a single WDA foreground read stalls before any change to the guard.
-
-## 2026-12-16 — First full cycle above the goal, two early stops closed (V4-147-20261214)
-
-- **Ran** Run db936618 stopped before any take: the earlier foreground loss had left XR2 on the SLS park list, and the heal refuses a menu. One close tap returned it to gameplay. Run 79becdb7 then completed cycle K and stopped at cycle L's start when the batch's Wi-Fi tunnel to XR2 timed out (first such timeout seen); XR2 answered normally right after.
-- **Result** Cycle K: 365 clips verified and archived in 1 h 43 min, **212 clips/hour**. New closure for a later ordinary cycle stopped before any take (connection stop; 20bf6081). Its first receipt used the run start and overlapped cycle K on the service clock; corrected to the cycle's own start, old files kept under `superseded-start`.
-- **Decision** Relaunched 3 hours from cycle L as run 15a9f326. Proposed: let the heal close a reviewed SLS park list itself, and retry a timed-out tunnel open a bounded number of times.

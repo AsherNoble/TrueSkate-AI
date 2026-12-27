@@ -73,6 +73,13 @@ class FingerBlock(nn.Module):
         return x+self.mix(x)
 
 
+def centres(h, w, like):
+    """The middle of every map place as (x, y), in the order places are flattened."""
+    y, x = torch.meshgrid((torch.arange(h, device=like.device)+.5)/h,
+                          (torch.arange(w, device=like.device)+.5)/w, indexing="ij")
+    return torch.stack([x, y], -1).reshape(-1, 2).to(like.dtype)
+
+
 class VideoIDM(nn.Module):
     unnamed_fingers = True
     window, context = 360, 120   # inference: 6 s answered at a time, 2 s seen either side
@@ -89,6 +96,11 @@ class VideoIDM(nn.Module):
         self.look = nn.Linear(dim, 3)
         self.spin_place = nn.Parameter(torch.zeros(36, 16))  # the spin button never moves
         self.gather = nn.Linear(dim, finger_dim)
+        # Where any finger is in each frame. A touch covers a few places in 576, so
+        # without being taught this directly the network learns to ignore the video.
+        self.where = nn.Linear(dim, 1)
+        nn.init.constant_(self.where.bias, -6.)
+        self.found = nn.Linear(dim+3, 3*finger_dim)
         self.finger = nn.Parameter(torch.randn(3, finger_dim)*.02)
         self.finger_blocks = nn.ModuleList(FingerBlock(finger_dim, 4) for _ in range(finger_blocks))
         self.query = nn.Sequential(nn.Linear(2*finger_dim+2, finger_dim), nn.GELU(), nn.LayerNorm(finger_dim))
@@ -112,6 +124,11 @@ class VideoIDM(nn.Module):
         spin = F.interpolate(self.spin_place[None, None], (h, w), mode="bilinear", align_corners=False).reshape(-1)
         look = torch.cat([look[..., :2], look[..., 2:]+spin[:, None]], -1)
         fingers = self.gather(look.softmax(1).transpose(1, 2)@places)+self.finger  # (frames, 3, finger_dim)
+        where = self.where(places)[..., 0]
+        where = torch.cat([where, where.new_zeros(t, 1)], 1)  # the last entry means "no finger"
+        near = where.softmax(1)[:, :-1]
+        found = torch.cat([(near[:, None]@places)[:, 0], near.sum(1, keepdim=True), near@centres(h, w, near)], 1)
+        fingers = fingers+self.found(found).reshape(t, 3, -1)
         flat, flat_times = fingers.reshape(1, 3*t, -1), times.repeat_interleave(3)
         for block in self.finger_blocks:
             flat = block(flat, flat_times)
@@ -125,7 +142,7 @@ class VideoIDM(nn.Module):
         ctx = self.query(torch.cat([fingers[left], fingers[right], timing], -1))
         touch = torch.cat([self.touch(ctx[:, :2]), self.spin_touch(ctx[:, 2:])], 1).float()
         xy = self._positions(places, self.point(ctx[:, :2]), left, right, frac, (h, w))
-        return dict(level=touch[None, ..., 0], edges=touch[None, ..., 1:3], offsets=touch[None, ..., 3:].sigmoid(),
+        return dict(**({"where": where} if self.training else {}), level=touch[None, ..., 0], edges=touch[None, ..., 1:3], offsets=touch[None, ..., 3:].sigmoid(),
                     xy=xy[None], edge_xy=xy[None, :, :, None].expand(-1, -1, -1, 2, -1))
 
     def _positions(self, places, point, left, right, frac, size):
@@ -145,11 +162,9 @@ class VideoIDM(nn.Module):
             return score.reshape(t, slots, 2, cells)[left, order].float()/d**.5
         share = (take(here)*(1-frac)[:, None, None]+take(after)*frac[:, None, None]).softmax(-1)
         h, w = size
-        y, x = torch.meshgrid((torch.arange(h, device=places.device)+.5)/h,
-                              (torch.arange(w, device=places.device)+.5)/w, indexing="ij")
-        centres = torch.stack([x, y], -1).reshape(-1, 2).float()
+        middle = centres(h, w, places).float()
         # Half a place at most, so an answer can never leave the screen.
-        inside = torch.tanh(self.nudge(places).float())*centres.new_tensor([.5/w, .5/h])
+        inside = torch.tanh(self.nudge(places).float())*middle.new_tensor([.5/w, .5/h])
         near = inside[left]*(1-frac)[:, None, None]+inside[right]*frac[:, None, None]
         with torch.autocast(places.device.type, enabled=False):  # half precision would round positions by up to 0.4%
-            return (share@centres+torch.einsum("nkc,ncd->nkd", share, near)).clamp(0, 1)
+            return (share@middle+torch.einsum("nkc,ncd->nkd", share, near)).clamp(0, 1)

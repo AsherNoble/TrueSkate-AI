@@ -17,12 +17,13 @@ from .timed_contacts import STEP_US, query_targets
 from .timed_dataset import evaluation_episodes, frame_transform_version, load_bundle, query_grid, without_excluded
 from .timed_teacher import loss_function
 from .timed_training import VIDEO_CHECKPOINT as CHECKPOINT, atomic_save, evaluate, training_score_regions
-from .video_model import VideoIDM
+from .video_model import STRIDE, VideoIDM
 
 CLIP_FRAMES = 480          # 8 s; shorter recordings are used whole
 TOGETHER_US = 33_000       # touch-downs this close have no reliable order
 REST_US = 25_000           # an output this recently lifted is not reused, or two touches could merge
 WEIGHT_DECAY = .05
+BLIND_EPOCHS = 3           # stop paying for a network that still reports nothing
 SCORES = ("reference", "predicted", "matched", "strict_pass", "strict_f1", "event_f1", "matched_error_summary")
 
 
@@ -86,6 +87,21 @@ def load_clip(records, clip):
         query_s=((q-t[a])/1e6).astype(np.float32), **target).items()}
 
 
+def where_loss(where, item):
+    """Teach which map places hold a finger in each frame, or none; never which finger it is."""
+    h, w = (size//STRIDE for size in item["video"].shape[-2:])
+    q, frame = item["query_s"][0], item["frame_s"][0]
+    at = torch.searchsorted(q.contiguous(), frame.contiguous()).clamp(max=len(q)-1)
+    down = (item["level"][0, at, :2] > 0) & item["level_known"][0, at, :2]
+    xy = ((item["xy_lower"][0, at]+item["xy_upper"][0, at])/2).clamp(0, .9999)
+    place = (xy[..., 1]*h).long()*w+(xy[..., 0]*w).long()
+    target = where.new_zeros(len(frame), h*w+1, dtype=torch.float32).scatter_add_(1, place, down.float())
+    target[:, -1] = (~down.any(1)).float()
+    target = target/target.sum(1, keepdim=True)
+    known = item["level_known"][0, at, :2].all(1)
+    return (-(target*where.float().log_softmax(1)).sum(1)*known).sum()/known.sum().clamp(min=1)
+
+
 def train_step(model, opt, item, *, lr, onoff_weight):
     for group in opt.param_groups:
         group["lr"] = lr
@@ -95,7 +111,7 @@ def train_step(model, opt, item, *, lr, onoff_weight):
         raise ValueError("Apple's graphics chip computes wrong gradients for clips over 56 frames; use cpu or cuda")
     with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
         out = model(item["video"], item["frame_s"], item["query_s"])
-    loss = loss_function(out, item, onoff_weight)
+    loss = loss_function(out, item, onoff_weight)+where_loss(out["where"], item)
     if not torch.isfinite(loss):
         raise ValueError("nonfinite loss")
     loss.backward()
@@ -134,7 +150,7 @@ def train(manifest, out, *, epochs, device, seed=0, resume=False, commit=lambda:
                   onoff_weight=onoff_weight, clip_frames=CLIP_FRAMES, augmentation=dict(AUGMENTATION),
                   patience=patience, fingers="unnamed", select="event_f1", frame_transform=next(iter(transforms)),
                   training_frame_transforms=dict(transforms), excluded=left_out, together_us=TOGETHER_US,
-                  rest_us=REST_US, weight_decay=WEIGHT_DECAY, window=model.window, context=model.context)
+                  rest_us=REST_US, weight_decay=WEIGHT_DECAY, where_loss=1., window=model.window, context=model.context)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=WEIGHT_DECAY)
     first, best, history = 1, (-1., -1.), []
     if resume:
@@ -152,6 +168,10 @@ def train(manifest, out, *, epochs, device, seed=0, resume=False, commit=lambda:
     regions = training_score_regions(records, seed)
     per_epoch = max(1, len(training_clips(records, 1, seed)))
     for epoch in range(first, epochs+1):
+        if len(history) >= BLIND_EPOCHS and not any(
+                r["validation"]["predicted"] or (r["training"] or {}).get("predicted") for r in history):
+            print("Stopping: no touch reported yet, so the network is not reading the video", flush=True)
+            break
         if patience and history:
             if history[-1]["epoch"]-best_epoch(history) >= patience:
                 break

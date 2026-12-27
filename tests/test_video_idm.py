@@ -95,7 +95,16 @@ def test_position_reads_the_frames_either_side_of_the_moment():
     torch.testing.assert_close(xy[:, 0], torch.tensor([[.5/16, .5/36], [5.5/16, .5/36], [15.5/16, 35.5/36]]))
 
 
-def test_trains_resumes_reloads_and_never_opens_the_test_split(synthetic_recursive_bundle, monkeypatch):  # noqa: F811
+@pytest.fixture
+def one_thread():
+    """Sums split between threads can round differently on a busy machine."""
+    before = torch.get_num_threads()
+    torch.set_num_threads(1)
+    yield
+    torch.set_num_threads(before)
+
+
+def test_trains_resumes_reloads_and_never_opens_the_test_split(synthetic_recursive_bundle, monkeypatch, one_thread):  # noqa: F811
     monkeypatch.setattr(training, "CLIP_FRAMES", 120)
     manifest, seen = synthetic_recursive_bundle, []
     real = training.evaluate
@@ -294,3 +303,26 @@ def test_one_step_dip_gives_two_touches_in_order():
     found = decode(dict(level=level, edges=edges, offsets=offsets, xy=np.full((30, 2, 2), .5),
                         edge_xy=np.full((30, 2, 2, 2), .5)), q)
     assert len(found) == 2 and found[0]["up_us"] < found[1]["down_us"] == found[1]["samples"][0][0]
+
+
+def test_where_target_marks_the_finger_or_none():
+    lab = training.unnamed(touches((1, 200_000, 400_000)))
+    lab["valid_intervals_us"] = [[0, 2_000_000]]
+    t = np.arange(60, dtype=np.int64)*16_667
+    item = training.load_clip([(dict(split="train"), np.zeros((60, 288, 128, 3), np.uint8), t, lab)], (0, 0, 60))
+    x, y = lab["contacts"][0]["samples"][0][1:]
+    place = int(y*36)*16+int(x*16)
+    where = torch.full((60, 577), -20.)
+    where[:, -1] = 20.
+    down = (t > 210_000) & (t < 390_000)
+    assert training.where_loss(where, item) > 1          # "never a finger" is wrong while one is down
+    where[torch.as_tensor(down), -1] = -20.
+    where[torch.as_tensor(down), place] = 20.
+    assert training.where_loss(where, item) < training.where_loss(where.roll(1, 1), item)/10
+
+
+def test_a_run_that_reports_nothing_stops_itself(synthetic_recursive_bundle, monkeypatch):  # noqa: F811
+    manifest, real = synthetic_recursive_bundle, training.evaluate
+    monkeypatch.setattr(training, "evaluate", lambda *a, **k: dict(real(*a, **k), predicted=0))
+    history = training.train(manifest, manifest.parent/"blind", epochs=6, device="cpu", shape=SMALL)
+    assert len(history) == training.BLIND_EPOCHS
