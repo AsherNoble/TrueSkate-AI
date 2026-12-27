@@ -8,7 +8,7 @@ them. Link a record only when one exists. Current state lives in
 ## 2026-12-27 — A video attention network replaces the V3 design (IDM-VIDEO-ATTENTION-20261227)
 
 - **Ran** built the network the operator asked for: long clips in, attention across the whole clip, two unnamed board fingers and spin out, each independent. No rules about the touch trail. Trained it on four short training clips on the laptop.
-- **Result** it learned them: 9 of 9 touches, none extra, paths within 0.2% of the screen, 781,000 weights (V3 has 788,000). This shows it can learn, not that it works on new recordings.
+- **Result** it learned them: 9 of 9 touches with paths within 0.2% of the screen (777 steps), then 8 of 9 within 1.2% after review fixes (694 steps, still improving); none extra. Perfect answers recover all 2,466 touches in one epoch of V3's clips. 781,000 weights (V3 has 788,000). This shows it can learn, not that it works on new recordings.
 - **Decision** train it from scratch on V3's existing recordings once the operator approves the cost. Compare with V3 on the same validation recordings, fingers ignored. Index and middle come later.
 
 ## 2026-12-27 — A speed-scaled position limit would keep the operator's fast gestures (IDM-FAST-LABELS-20261226)
