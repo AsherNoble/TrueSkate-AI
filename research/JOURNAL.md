@@ -5,6 +5,30 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-27 — A speed-scaled position limit would keep the operator's fast gestures (IDM-FAST-LABELS-20261226)
+
+- **Ran** offline on 676 moving touches in 12 rig recordings: allowed position error at each point is the larger of 2% of the screen or finger speed times a fixed time, instead of 2% at any speed.
+- **Result** today's rules label 37%. With 8 ms the formula labels 69% if the Pico's timing is proven to 6 screens/s and 83% to 8. With no speed ceiling and the error capped at 8% of the screen, 92%. With 5 ms it stalls near 50%. Above 3.6 screens/s the timing itself is still unproven.
+- **Decision** operator: fast gestures must be learnable, at some cost in accuracy. The formula and its 8 ms await their OK; the 6 and 8 screens/s phone tests still have to run.
+
+## 2026-12-27 — V3 memorised its training recordings (IDM-HUMAN-LABELS-V3-20261212)
+
+- **Ran** V3 epoch 15 on random samples of training and validation regions, then checked start, lift and path on every index and middle touch in validation.
+- **Result** event F1 0.87 on training (58 of 916 regions), 0.38 on validation. Typical lift error 9 against 175 ms. Of 422 validation touches, 304 were found but only 2 passed the strict check; with 17 ms, 33 ms and the larger of 5% or speed times 17 ms, 51.
+- **Decision** operator: record both scores every epoch and vary the training images, both now in the code and on by default for V4. Don't double the model until the gap shrinks. Landings are not the measure of success.
+
+## 2026-12-26 — PyTorch stays below 2.16 (POLICY-WITHOUT-JIT-20261226)
+
+- **Ran** the live policy with and without `torch.jit.trace`, which 2.16 removes, on the laptop and the rig.
+- **Result** no difference on the laptop (19.6 against 19.5 ms). On the rig's Intel processor, dropping it took a decision from 24.4 to 28.8 ms. The rig can't go past 2.2.2, the last release with Intel Mac builds.
+- **Decision** operator: keep `torch.jit.trace` and the `<2.16` limit on the laptop, the rig and GitHub.
+
+## 2026-12-26 — V3 replay pool rebuilt with the corrected smoothing (IDM-REPLAY-MOVING-20261226)
+
+- **Ran** offline: rebuilt the 25 December pool from `main` with the same seeds, re-verified every plan, then simulated labelling on every plan of both pools.
+- **Result** 128 training and 32 validation plans. The labeller would refuse 21% of moving training replays (51% before) and 13% of validation ones (48% before). 61% of training touches move, as before. The cost is a looser fit: the line leaves V3's path by 0.5% of the screen (median) and 4.5% at worst, against 0.2% and 3.6%. No repeated excerpt, split leak or excluded footage.
+- **Decision** use this pool in place of the 25 December one. It is not wired into the collector and has not been played on the phone; V4 collection stays off.
+
 ## 2026-12-26 — Leftover branches folded into main or archived
 
 - **Ran** compared every local and remote branch with `main` and the archive tags.
@@ -160,27 +184,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Run 9d26f72d admitted 200241, 200245 and 70220 (219 clips) and recorded 100575, then stopped when True Skate briefly lost the foreground while 100317 selected New Jersey, before any recorder. XR2 answered over its per-batch Wi-Fi tunnel afterwards with True Skate in front.
 - **Result** I misread the normal Pico-route state (no USB phone, root tunnel 404) as a disconnect. AGENTS.md and DEPLOYMENT.md now say the Pico route is the standard; XR1 is unplugged until its own Pico. The partial closure now also accepts a take stopped in park selection, and a waiting take that display timing withheld (100575). Receipt `preflight-stopped`; all 9 plans spent.
 - **Decision** Relaunched 5 hours as run db936618 on 6e32ccdf, ending inside the rig window.
-
-## 2026-12-16 — Board check made record-only, partial-cycle closure (V4-147-20261214)
-
-- **Ran** Run 7def4a95 admitted 200227 and 200232 (146 clips) and recorded 70204, then refused board 2 at New Jersey: the same checker-plate grip, respawned turned and further away. Tested a feature match and a texture fingerprint on 196 saved takes plus this one; neither separates board 2's repeating grip safely.
-- **Result** Every board refusal so far (3 runs, 196 takes) was the right board. Closed the run with a new partial-cycle receipt that lists the kept takes and 70204 awaiting admission; all 9 plans spent, run counts zero.
-- **Decision** Operator: the board comparison is record-only (82477ad3); manage wear by repairing after a per-board gesture count the operator sets by eye. Relaunched 6 hours as run 9d26f72d on b97d2d7f. Next: archive the kept bundles and admit 70204.
-
-## 2026-12-16 — Light-read runner promoted, park route fix, 6-hour run (V4-147-20261214)
-
-- **Ran** Promoted the XR2 runner with the light foreground read (fork e638c8da) in place of the temporary-swap route; service check passed. The first 6-hour run (f943f055) stopped selecting its park: the phone already showed Newark, the route's first stop, so selecting it did not reload and its check refused. Closed it with all 9 booked IDs spent. Relaunched as run 7a3b2880 on commit 55e82e26, which skips an unverified intermediate park and still requires the target's check.
-- **Result** On relaunch Newark refused as expected, Double Infinity verified on its first check and recording began. Its first take then refused board 1 before motion: the same drip grip, turned 180° and worn, scored 13.9 against 12. Approved under the standing deck fallback, shipped in every release (no wear ceiling, operator); closed with 9 IDs spent and relaunched as run 7def4a95 on bdbe6afb.
-- **Decision** Operator: exclude from training the 18 recordings with more than half a second of three-buffer state (kept on file, listed in each combined bundle) and record replacements; the 10 with under half a second stay. The 18 held 479 of IDM v3's 5,455 clips, plus one round-4 recording.
-
-## 2026-12-16 — Pilot 3 closed, fresh pilot on the overlay reset (V4-147-20261214)
-
-- **Ran** Closed pilot 3 (run db96b386), which stopped selecting Paris because the media offload had deleted two reference screenshots. A new `setup-stopped` closure verified that no recorder had started, retired IDs 100249, 100253 and 100258 and closed its alert. Launched run 759e691c on commit 5a92c2c1 with the overlay reset and tolerant display timing log reader.
-- **Result** Both cycles released: Paris 100266 and Newark 100278 each passed first time, 146 clips in 81 minutes, 0 of 19,379 game frames in three-buffer state, 10 of 10 overlay resets. The first app swap lost its Wi-Fi tunnel and was given back unchanged; a fresh stage worked. Original app restored.
-- **Decision** Keep the reset. Next, a longer approved run with larger cycles to measure the steady rate.
-
-## 2026-12-15 — Source of late frames on XR2 (V4-147-20261214)
-
-- **Ran** Isolated XR2 trials with the game idle: display timing logs, all-process scheduling logs, phone system logs, recordings of 55 s or less, WDA start/stop cycles and resets of iOS's automation overlay.
-- **Result** Each WDA launch leaves the overlay a stuck input connection that the phone's input and display process keeps servicing. Late frames rose with the count, from 0 a minute at one to 17–19 at 23–27, and recorder three-buffer share from 0 to 0.87. Ending the overlay cleared both. V4 launches WDA 3–4 times per recording. [Evidence](experiments/V4-147-20261214.md#source-of-the-late-frames)
-- **Decision** Propose ending the overlay before each fresh WDA launch and shipping the tolerant display-timing-log reader with it. Cutting three-buffer stretches is the fallback.
