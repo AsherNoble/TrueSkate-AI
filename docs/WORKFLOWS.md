@@ -642,11 +642,15 @@ Resume only the same run, width and exact bundle: specify `--resume` and the
 new total `--epochs`. For a larger corpus or recursive v2, use a new run name
 and bundle hash. Repeating the same job file returns its original launch ID.
 
-The video attention network (`idm/video_model.py`) trains from scratch on the
+The video attention network (`idm/video_model.py`) trains on the
 same bundle, skipping any excluded recordings in it. It reports two unnamed
 board fingers and spin, so it takes no finger file, and it always varies the
 images. Resume a video run with exactly the same options, including `--epochs`
-and `--patience`: a benchmark cannot be extended.
+and `--patience`: a benchmark cannot be extended. `--init <run>/best.pt`
+carries on from an earlier video run's weights instead of starting from
+scratch. A bundle row's `frames` may name an `.mkv` written by
+`idm/packed_frames.py`: the same pixels, losslessly, at about a sixth of the
+size.
 
 ```bash
 TRUESKATE_IDM_DATA_VOLUME="$volume" "$PYTHON" scripts/idm/train_trick_modal.py train --timed --video \
