@@ -20,13 +20,12 @@ def speed_band(contact):
     return "peak_at_most_4_units_per_s" if peak <= 4 else "peak_over_4_units_per_s"
 
 
-def layouts(contact, others):
+def layouts(contact, others, names=("index", "middle", "spin")):
     """Each distinct simultaneous contact combination traversed by this stroke."""
     down, up = contact["down_us"], contact["up_us"]
     overlapping = [c for c in others if c["down_us"] < up and c["up_us"] > down]
     starts = {max(down, c["down_us"]) for c in overlapping}
     starts.update(c["up_us"] for c in overlapping if down <= c["up_us"] < up)
-    names = ("index", "middle", "spin")
     return {"+".join(names[k] for k in sorted(c["track"] for c in overlapping
                                              if c["down_us"] <= time < c["up_us"]))
             for time in starts}
@@ -35,7 +34,7 @@ def layouts(contact, others):
 def overlap_identity(labels, predictions, ticks):
     """Count identifiable correct/reversed assignments on the original 2 ms grid."""
     counts = Counter()
-    if not all(labels["roles_known"]):
+    if not (all(labels["roles_known"]) or labels.get("fingers") == "unnamed"):
         return counts
     # A new reference or predicted contact starts a new identity comparison,
     # even when both fingers lift and re-press between adjacent samples.
@@ -101,7 +100,10 @@ class ContactBreakdown:
             identity = condition(row)
             dimension, value = next(iter(identity.items()))
             strata = [("park", row["park"]), (dimension, str(value)), ("speed", speed_band(contact))]
-            if all(labels["tracks_known"]) and all(labels["roles_known"]):
+            if all(labels["tracks_known"]) and labels.get("fingers") == "unnamed":
+                strata.extend(("layout", name) for name in
+                              layouts(contact, labels["contacts"], ("first", "second", "spin")))
+            elif all(labels["tracks_known"]) and all(labels["roles_known"]):
                 strata.extend(("layout", name) for name in layouts(contact, labels["contacts"]))
             for key in strata:
                 self.groups[key].append((result, ambiguous))

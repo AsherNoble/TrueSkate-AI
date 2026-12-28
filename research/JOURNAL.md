@@ -5,6 +5,25 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-28 — The video network beats V3, except with two fingers down (IDM-VIDEO-ATTENTION-20261227)
+
+- **Ran** 30 epochs on an L4 (3.9 hours); epoch 25 is kept. Scored on V3's 34 validation recordings, fingers ignored, and around the 301 touches the operator labelled on their own footage.
+- **Result** with spin it finds 412 of 423 touches with 18 extra (V3: 305 with 572) and event F1 is 0.966 (0.469). Good enough to replay: 331 (80). One finger down: 271 of 304. Two down: 3 of 58; paths change fingers in 12 of 29 such moments, never near a section join. Only 166 training moments have two fingers down.
+- **Result, own footage** it reports a touch at 131 of 136 real touches. Drawn over the video, its paths follow the trail better than V3's in most of eight examples; two end early. It also reports a touch at 128 of 165 flunked labels, which may be real touches V3 drew badly.
+- **Decision** use it in place of V3 for one-finger touches. Next, teach two fingers with the V4 recordings already made (490 more moments), then recordings with varied landing gaps: nearly all so far are 140 ms.
+
+## 2026-12-28 — The first cloud run of the video network never looked at the video (IDM-VIDEO-ATTENTION-20261227)
+
+- **Ran** three epochs (about 3,600 steps, about 30 minutes) on an L4, then stopped it. Repeated the fault on the laptop with 48-frame clips, scored on recordings held out of training.
+- **Result** it reported no touches, and swapping the video for noise changed its answers by under 0.004. A touch covers a few places in 576, so its signal was averaged away. The four-clip check missed this: a network can memorise four clips. Also teaching where a finger is in each frame fixed it: touched against untouched moments 84-86% on held-out clips (50% is guessing), after about 700 steps.
+- **Decision** train again with the extra loss, once approved. A run that reports nothing for three epochs now stops itself. New designs must pass a check on held-out clips before paid training.
+
+## 2026-12-27 — A video attention network replaces the V3 design (IDM-VIDEO-ATTENTION-20261227)
+
+- **Ran** built the network the operator asked for: long clips in, attention across the whole clip, two unnamed board fingers and spin out, each independent. No rules about the touch trail. Trained it on four short training clips on the laptop.
+- **Result** it learned them: 8 of 8 touches, none extra, median path error 0.8% of the screen (800 steps on the CPU). Two earlier checks on the laptop's graphics chip don't count: it computes wrong gradients for clips over 56 frames, so training there is now refused. This shows it can learn, not that it works on new recordings.
+- **Decision** train it from scratch on V3's existing recordings once the operator approves the cost. 17 excluded recordings are skipped. V3's score to beat on the 34 left, fingers ignored: 256 of 362 board touches found, 784 reported, board event F1 0.447 (0.469 with spin). Index and middle come later.
+
 ## 2026-12-27 — A speed-scaled position limit would keep the operator's fast gestures (IDM-FAST-LABELS-20261226)
 
 - **Ran** offline on 676 moving touches in 12 rig recordings: allowed position error at each point is the larger of 2% of the screen or finger speed times a fixed time, instead of 2% at any speed.
@@ -166,21 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Lined up every take's foreground reply times (26 takes with timings, 8 timeouts campaign-wide) against movie pull speed, XR2 battery and heat, and rig load. Evidence: `V4-147-20261214/guard-timeouts/`.
 - **Result** At 06:04 UTC pulls fell from 5–6.5 to 1.5–1.9 MB/s and stayed there; from that take on, nearly every take had 1–1.5 s foreground replies, and two hit the 2 s limit. Earlier today, 13 takes had none over 0.35 s. XR2 was full, on power, cool; the rig was idle. Slow pulls also added about 170 s per take.
 - **Decision** Cause: at 05:59 UTC the rig roamed to a distant access point (−48 → −63 dBm) and stuck there. Rejoining the rig's Wi-Fi put it back beside XR2 (channel 108, −50 dBm); a 40 MB copy from XR2 then ran at 5.4 MB/s. Next: a pre-batch transfer check, since idle foreground polls do not separate good and bad links.
-
-## 2026-12-16 — Foreground read timeouts now the main loss (V4-147-20261214, run 15a9f326)
-
-- **Ran** 3 h from cycle L. Added a bounded XR2 tunnel retry (8871b09b) and a reviewed SLS park-list close in the heal (b2ec7377); both start with the next launch.
-- **Result** Cycle L: 146 clips in 76 min (115/h). Its Berrics take lost one foreground read (no reply within 2 s) 78 s into playback and was withheld; the cycle then closed early. Cycle M kept 2 takes, then the same failure at 76 s stopped the run (pending export present). Campaign total: 8 such timeouts, 11–151 s into playback, one unanswered read in ~130.
-- **Decision** Cycle M held for a closure extension next session (evidence backed up). Propose finding why a single WDA foreground read stalls before any change to the guard.
-
-## 2026-12-16 — First full cycle above the goal, two early stops closed (V4-147-20261214)
-
-- **Ran** Run db936618 stopped before any take: the earlier foreground loss had left XR2 on the SLS park list, and the heal refuses a menu. One close tap returned it to gameplay. Run 79becdb7 then completed cycle K and stopped at cycle L's start when the batch's Wi-Fi tunnel to XR2 timed out (first such timeout seen); XR2 answered normally right after.
-- **Result** Cycle K: 365 clips verified and archived in 1 h 43 min, **212 clips/hour**. New closure for a later ordinary cycle stopped before any take (connection stop; 20bf6081). Its first receipt used the run start and overlapped cycle K on the service clock; corrected to the cycle's own start, old files kept under `superseded-start`.
-- **Decision** Relaunched 3 hours from cycle L as run 15a9f326. Proposed: let the heal close a reviewed SLS park list itself, and retry a timed-out tunnel open a bounded number of times.
-
-## 2026-12-16 — Park-selection stop closed, Pico route documented (V4-147-20261214)
-
-- **Ran** Run 9d26f72d admitted 200241, 200245 and 70220 (219 clips) and recorded 100575, then stopped when True Skate briefly lost the foreground while 100317 selected New Jersey, before any recorder. XR2 answered over its per-batch Wi-Fi tunnel afterwards with True Skate in front.
-- **Result** I misread the normal Pico-route state (no USB phone, root tunnel 404) as a disconnect. AGENTS.md and DEPLOYMENT.md now say the Pico route is the standard; XR1 is unplugged until its own Pico. The partial closure now also accepts a take stopped in park selection, and a waiting take that display timing withheld (100575). Receipt `preflight-stopped`; all 9 plans spent.
-- **Decision** Relaunched 5 hours as run db936618 on 6e32ccdf, ending inside the rig window.

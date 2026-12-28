@@ -442,6 +442,12 @@ def refuse_excluded(manifest):
                          + ", ".join(found[:5]))
 
 
+def without_excluded(records):
+    """Loaded records minus the recordings the operator excluded, plus the IDs left out."""
+    banned = excluded_recordings()
+    return [r for r in records if r[0]["id"] not in banned], sorted(r[0]["id"] for r in records if r[0]["id"] in banned)
+
+
 def combine_bundles(manifests, out, *, expected_digests=None, require_hardlinks=False, exclude=None):
     """Join one-recording admitted bundles into one multi-recording bundle.
 
