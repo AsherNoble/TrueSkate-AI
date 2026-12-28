@@ -145,7 +145,7 @@ def test_cloud_run_refuses_options_the_video_network_ignores(tmp_path):
     from scripts.idm.train_trick_modal import execute
     base = dict(command="train", run="v", bundle_hash="1"*64, video=True, timed=True, epochs=2, pico=False, max_seconds=1200,
                 approved_budget_usd=5., budget_ledger=tmp_path/"ledger.json", job_file=None)
-    for bad in (dict(timed=False), dict(base_channels=12), dict(init="a/b.pt"), dict(augment=True), dict(epochs=None),
+    for bad in (dict(timed=False), dict(base_channels=12), dict(augment=True), dict(epochs=None),
                 dict(epochs=0), dict(patience=0), dict(patience=-1)):
         with pytest.raises(ValueError, match="--video"):
             execute(SimpleNamespace(**{**base, **bad}))
@@ -326,3 +326,39 @@ def test_a_run_that_reports_nothing_stops_itself(synthetic_recursive_bundle, mon
     monkeypatch.setattr(training, "evaluate", lambda *a, **k: dict(real(*a, **k), predicted=0))
     history = training.train(manifest, manifest.parent/"blind", epochs=6, device="cpu", shape=SMALL)
     assert len(history) == training.BLIND_EPOCHS
+
+
+def test_packed_frames_give_back_every_pixel_from_any_place(tmp_path):
+    from trueskate_ai.idm.packed_frames import PackedFrames, write_packed
+    frames = np.random.default_rng(0).integers(0, 255, (600, 32, 16, 3), np.uint8)
+    assert write_packed(tmp_path/"frames.mkv", frames) == 600
+    packed = PackedFrames(tmp_path/"frames.mkv")
+    assert packed.shape == frames.shape and packed.dtype == np.uint8
+    for a, b in ((0, 600), (0, 1), (249, 252), (251, 500), (597, 700), (5, 5)):
+        assert np.array_equal(packed[a:b], frames[a:b])
+    assert np.array_equal(packed[-1], frames[-1])
+
+
+def test_packed_bundle_trains_like_the_raw_one_and_can_start_from_a_checkpoint(
+        synthetic_recursive_bundle, monkeypatch, one_thread):  # noqa: F811
+    from trueskate_ai.idm.packed_frames import write_packed
+    monkeypatch.setattr(training, "CLIP_FRAMES", 120)
+    manifest = synthetic_recursive_bundle
+    args = dict(epochs=1, device="cpu", shape=SMALL)
+    raw = training.train(manifest, manifest.parent/"raw", **args)
+    data = json.loads(manifest.read_text())
+    for row in data["recordings"]:
+        old = manifest.parent/row["frames"]
+        write_packed(old.with_suffix(".mkv"), np.load(old))
+        row["frames"] = str(old.with_suffix(".mkv").relative_to(manifest.parent.resolve() if old.is_absolute() else manifest.parent))
+        row.pop("member_sha256", None)
+    manifest.write_text(json.dumps(data))
+    packed = training.train(manifest, manifest.parent/"packed", **args)
+    assert packed[0]["loss"] == raw[0]["loss"] and packed[0]["validation"] == raw[0]["validation"]
+    first = manifest.parent/"packed/best.pt"
+    more = training.train(manifest, manifest.parent/"more", epochs=1, device="cpu", init=first, lr=1e-9)
+    assert abs(more[0]["loss"]-packed[0]["loss"]) > 1e-6  # it did not start again from random weights
+    saved = torch.load(manifest.parent/"more/latest.pt", weights_only=False)
+    before = torch.load(first, weights_only=False)["model"]
+    assert saved["config"]["shape"] == VideoIDM(**SMALL).shape and len(saved["config"]["init"]) == 64
+    assert all(torch.allclose(saved["model"][k], before[k], atol=1e-5) for k in before)

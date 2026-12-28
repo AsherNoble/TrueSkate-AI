@@ -15,6 +15,7 @@ from torch.utils.data import Dataset
 
 from . import finger_labels
 from .timed_contacts import STEP_US, query_targets, validate_labels
+from .packed_frames import PackedFrames
 from .pico_clips import MARKERS
 from trueskate_ai.collection.skateboards import condition, CATALOGUE, catalogue
 
@@ -194,7 +195,8 @@ def load_bundle(manifest, *, member_hashes=None, fingers=None):
         if raw_id in sources or source.get("park",row["park"])!=row["park"] or (condition(source) != condition(row) if "skateboard" in row else source.get("deck",row["deck"])!=row["deck"]):
             raise ValueError("source or condition does not match its recording")
         sources.add(raw_id)
-        frames = np.load(paths["frames"],mmap_mode="r",allow_pickle=False)
+        frames = (PackedFrames(paths["frames"]) if paths["frames"].suffix==".mkv"
+                  else np.load(paths["frames"],mmap_mode="r",allow_pickle=False))
         t = np.load(paths["pts"],allow_pickle=False)
         if (t.ndim!=1 or len(t)<2 or not np.isfinite(t).all() or np.any(np.diff(t)<=0)
                 or frames.shape!=(len(t),*FRAME_SHAPE) or frames.dtype!=np.uint8):

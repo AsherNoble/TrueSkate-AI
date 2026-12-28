@@ -5,7 +5,8 @@ import json
 import math
 import random
 import time
-from collections import Counter
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +15,7 @@ import torch
 from .finger_labels import clusters
 from .timed_augment import SETTINGS as AUGMENTATION, augment_window
 from .timed_contacts import STEP_US, query_targets
-from .timed_dataset import evaluation_episodes, frame_transform_version, load_bundle, query_grid, without_excluded
+from .timed_dataset import evaluation_episodes, file_hash, frame_transform_version, load_bundle, query_grid, without_excluded
 from .timed_teacher import loss_function
 from .timed_training import VIDEO_CHECKPOINT as CHECKPOINT, atomic_save, evaluate, training_score_regions
 from .video_model import STRIDE, VideoIDM
@@ -87,6 +88,22 @@ def load_clip(records, clip):
         query_s=((q-t[a])/1e6).astype(np.float32), **target).items()}
 
 
+def read_ahead(records, clips, workers=3):
+    """Load clips in order, a few ahead of the training step: reading packed video takes time."""
+    with ThreadPoolExecutor(workers) as pool:
+        waiting = deque()
+        try:
+            for clip in clips:
+                waiting.append(pool.submit(load_clip, records, clip))
+                if len(waiting) > workers:
+                    yield waiting.popleft().result()
+            while waiting:
+                yield waiting.popleft().result()
+        finally:
+            for job in waiting:
+                job.cancel()
+
+
 def where_loss(where, item):
     """Teach which map places hold a finger in each frame, or none; never which finger it is."""
     h, w = (size//STRIDE for size in item["video"].shape[-2:])
@@ -125,8 +142,8 @@ def best_epoch(history):
 
 
 def train(manifest, out, *, epochs, device, seed=0, resume=False, commit=lambda: None, expected_bundle=None,
-          lr=5e-4, onoff_weight=3., patience=None, stop_at=None, shape=None):
-    """Fit from scratch; keep the checkpoint with the best validation event F1 (strict F1 breaks ties)."""
+          lr=5e-4, onoff_weight=3., patience=None, stop_at=None, shape=None, init=None):
+    """Fit from scratch, or carry on from the ``init`` checkpoint's weights; keep the checkpoint with the best validation event F1 (strict F1 breaks ties)."""
     if epochs < 1 or (patience is not None and patience < 1):
         raise ValueError("epochs and patience must be at least 1")
     identity, records = load_bundle(manifest)
@@ -145,12 +162,21 @@ def train(manifest, out, *, epochs, device, seed=0, resume=False, commit=lambda:
     if len(transforms) != 1:
         raise ValueError("training recordings must share one frame transform")
     torch.manual_seed(seed)
+    start = torch.load(init, map_location=device, weights_only=False) if init is not None else None
+    if start is not None:
+        if start["schema"] != CHECKPOINT or shape is not None:
+            raise ValueError("init needs a video network checkpoint, which sets the shape")
+        shape = start["config"]["shape"]
     model = VideoIDM(**(shape or {})).to(device)
+    if start is not None:
+        model.load_state_dict(start["model"])
     config = dict(shape=model.shape, seed=seed, bundle=identity, step_us=STEP_US, epochs=epochs, lr=lr,
                   onoff_weight=onoff_weight, clip_frames=CLIP_FRAMES, augmentation=dict(AUGMENTATION),
                   patience=patience, fingers="unnamed", select="event_f1", frame_transform=next(iter(transforms)),
                   training_frame_transforms=dict(transforms), excluded=left_out, together_us=TOGETHER_US,
                   rest_us=REST_US, weight_decay=WEIGHT_DECAY, where_loss=1., window=model.window, context=model.context)
+    if init is not None:
+        config["init"] = file_hash(init)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=WEIGHT_DECAY)
     first, best, history = 1, (-1., -1.), []
     if resume:
@@ -180,10 +206,10 @@ def train(manifest, out, *, epochs, device, seed=0, resume=False, commit=lambda:
             break
         began, losses = time.monotonic(), []
         model.train()
-        for step, clip in enumerate(training_clips(records, epoch, seed)):
+        for step, item in enumerate(read_ahead(records, training_clips(records, epoch, seed))):
             done = min(1., (epoch-1+step/per_epoch)/epochs)
             rate = lr*min(1., ((epoch-1)*per_epoch+step+1)/300)*(.02+.98*(1+math.cos(math.pi*done))/2)
-            item = {k: v.to(device) for k, v in load_clip(records, clip).items()}
+            item = {k: v.to(device) for k, v in item.items()}
             item = augment_window(item, f"{seed}/{epoch}/{step}")
             losses.append(train_step(model, opt, item, lr=rate, onoff_weight=onoff_weight))
         validation = evaluate(model, records, "validation", device)

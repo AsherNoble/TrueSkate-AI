@@ -84,9 +84,9 @@ def execute(args) -> dict:
             raise ValueError("--augment applies to the timed teacher only")
         recipe["augment"] = True
     if getattr(args, "video", False):
-        # Trains from scratch, without naming index or middle (idm/video_training.py).
-        if not timed or unique_windows or getattr(args, "finger_labels", None) or getattr(args, "augment", False) or recipe.keys() & {"base_channels", "init"}:
-            raise ValueError("--video needs --timed and takes no width, init, augment, unique windows or finger labels")
+        # Never names index or middle (idm/video_training.py).
+        if not timed or unique_windows or getattr(args, "finger_labels", None) or getattr(args, "augment", False) or "base_channels" in recipe:
+            raise ValueError("--video needs --timed and takes no width, augment, unique windows or finger labels")
         if "epochs" not in recipe:
             raise ValueError("--video needs --epochs, which sets its learning-rate schedule")
         if recipe["epochs"] < 1 or recipe.get("patience", 1) < 1:
@@ -133,7 +133,7 @@ def execute(args) -> dict:
     image = (modal.Image.debian_slim(python_version="3.11")
              .apt_install("ffmpeg", "libglib2.0-0")
              .pip_install("torch==2.12.0", "opencv-python-headless==4.13.0.92", "numpy==2.4.6", "scipy==1.17.1",
-                          "pillow==12.2.0")
+                          "pillow==12.2.0", "av==18.1.1")
              .env({"PYTHONPATH": "/root/src", "CUBLAS_WORKSPACE_CONFIG": ":4096:8"})
              .add_local_dir(str(ROOT/"src/trueskate_ai"), remote_path="/root/src/trueskate_ai"))
     data = modal.Volume.from_name(DATA_VOLUME)
@@ -181,7 +181,8 @@ def execute(args) -> dict:
                 from trueskate_ai.idm.video_training import train as video_train
                 return video_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,epochs=recipe["epochs"],
                                    device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash,stop_at=stop_at,
-                                   **{k:recipe[k] for k in ("lr","onoff_weight","patience") if k in recipe})
+                                   **{k:recipe[k] for k in ("lr","onoff_weight","patience") if k in recipe},
+                                   **({"init":Path("/models")/TIMED_RUNS/recipe["init"]} if "init" in recipe else {}))
             return timed_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,
                                width=recipe.get("base_channels",None if "init" in recipe else 24),epochs=recipe.get("epochs",60),
                                device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash,
@@ -370,7 +371,7 @@ def main(argv=None):
             r.add_argument("--resume", action="store_true")
             r.add_argument("--baseline", help="score the parent of the V4 warm start on the final validation set")
             r.add_argument("--unique-windows", action="store_true", help="V4: one loss per native query, rotating training boundaries")
-            r.add_argument("--video", action="store_true", help="timed: the video attention network, from scratch, fingers unnamed; needs --epochs")
+            r.add_argument("--video", action="store_true", help="timed: the video attention network, fingers unnamed; needs --epochs")
             r.add_argument("--augment", action="store_true", help="timed: vary each training window's colours and position (always on with --unique-windows)")
             r.add_argument("--lr", type=float, help="timed teacher AdamW rate (default 1e-3; 5e-4 with --video)")
             r.add_argument("--onoff-weight", type=float, help="timed: scale of the contact on/off losses (default 1; 3 with --video)")
