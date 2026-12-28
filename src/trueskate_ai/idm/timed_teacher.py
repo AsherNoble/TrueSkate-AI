@@ -120,6 +120,8 @@ def _bin_loss(pred, target, index, swap, onoff_weight=1.):
     loss += masked(pos_err,(occupancy_known[:,:2] & levels[:,:2].bool())[...,None])
     end_err = F.smooth_l1_loss(pred["edge_xy"][index]/.03,target["edge_xy"][index][:,board]/.03,reduction="none")
     loss += masked(end_err,(known[:,:2,None] & edges[:,:2].bool())[...,None])
+    if "moves" not in pred:  # the video network reads paths from positions alone
+        return loss
     moves=target["moves"][index][:,board]
     move_known=known[:,:2,None] & target["move_known"][index][:,board]
     move_mask=known[:,:2,None] & target["move_identified"][index][:,board]
@@ -223,4 +225,14 @@ def decode(pred, query_us, path="held", path_step=.01):
         for i in events[0].keys() & events[1].keys() - used:
             if not occupied[i]:
                 save(events[0][i],events[1][i],i,i,i,i)
-    return sorted(contacts,key=lambda c:(c["down_us"],c["track"]))
+    # A one-step dip can put a touch-down before the lift it follows; one finger cannot do both.
+    kept, lifted = [], {}
+    for c in sorted(contacts,key=lambda c:(c["down_us"],c["track"])):
+        down = max(c["down_us"],lifted.get(c["track"],-1)+1)
+        if down != c["down_us"]:
+            if c["up_us"] <= down:
+                continue
+            c = dict(c,down_us=down,samples=[[down,*c["samples"][0][1:]],*(s for s in c["samples"][1:] if s[0]>down)])
+        lifted[c["track"]] = c["up_us"]
+        kept.append(c)
+    return sorted(kept,key=lambda c:(c["down_us"],c["track"]))

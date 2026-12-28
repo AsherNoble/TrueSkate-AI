@@ -21,6 +21,7 @@ from .timed_dataset import (FRAME_SHAPE, WINDOW, TimedWindows, file_hash, load_b
 from .timed_teacher import TimedTeacher, architecture, decode, loss_function
 
 CHECKPOINT = "pico-timed-teacher-v1"
+VIDEO_CHECKPOINT = "video-idm-v1"  # video_model.py, trained by video_training.py
 # Enough regions for a steady score without a second full validation pass.
 TRAINING_SCORE_REGIONS = 100
 
@@ -31,9 +32,10 @@ def infer_arrays(model, frames, pts_us, device):
     q = query_grid(pts_us[0],pts_us[-1])
     parts = {}
     model.eval()
-    for a in range(0,len(frames)-1,WINDOW):
-        b = min(a+WINDOW,len(frames)-1)
-        lo, hi = max(0,a-7), min(b+8,len(frames))
+    window, context = getattr(model,"window",WINDOW), getattr(model,"context",7)
+    for a in range(0,len(frames)-1,window):
+        b = min(a+window,len(frames)-1)
+        lo, hi = max(0,a-context), min(b+context+1,len(frames))
         qi = q[(q>=pts_us[a]) & (q<pts_us[b])]
         if not len(qi):
             continue
@@ -140,9 +142,19 @@ def training_score_regions(records, seed):
 
 
 @torch.inference_mode()
-def evaluate(model, records, split, device, regions=None):
-    """Score one split, or only its ``regions`` (recording ID, first frame)."""
+def evaluate(model, records, split, device, regions=None, ignore_fingers=False):
+    """Score one split, or only its ``regions`` (recording ID, first frame).
+
+    The video network never names fingers, so it is always scored with
+    ``ignore_fingers``: finger choice is free and excluded recordings are left
+    out. Score V1-V4 the same way before comparing them with it.
+    """
     from .timed_metrics import ContactBreakdown, finger_report
+    ignore_fingers=ignore_fingers or getattr(model,"unnamed_fingers",False)
+    if ignore_fingers:
+        from .timed_dataset import without_excluded
+        from .video_training import unnamed
+        records=[(row,frames,t,unnamed(labels)) for row,frames,t,labels in without_excluded(records)[0] if row["split"]==split]
     pooled={'finger_spans' in labels for row,_,_,labels in records if row['split']==split}
     if len(pooled)>1:
         raise ValueError('finger labels must cover every scored recording')
@@ -197,7 +209,8 @@ def evaluate(model, records, split, device, regions=None):
                     path_within_2pct=float(np.mean(e[:,2]<=.02)),path_within_5pct=float(np.mean(e[:,2]<=.05)))
     metrics["matched_error_summary"]=dict(all=spread(errors),**{names[k]:spread(v) for k,v in sorted(per_track.items())})
     if pooled=={True}:
-        metrics.update(finger_scoring='touch-pooled-v1',fingers=finger_report(finger_rows))
+        metrics.update(finger_scoring='ignored' if ignore_fingers else 'touch-pooled-v1',
+                       **({} if ignore_fingers else dict(fingers=finger_report(finger_rows))))
     if used_overlap:
         metrics.update(evaluation_scope='unique-native-overlap-union-v1',
                        clip_memberships=clip_memberships,unique_evaluation_regions=region_count,
@@ -209,6 +222,23 @@ def atomic_save(payload,path):
     temp = path.with_suffix(path.suffix+".tmp")
     torch.save(payload,temp)
     os.replace(temp,path)
+
+
+def continues_launch(out, launch, resume=False):
+    """Whether to resume: asked for, or this same cloud launch already saved an epoch and was restarted.
+
+    A launch the trainer is about to refuse never claims the run, so it cannot
+    stop the rightful one from recovering.
+    """
+    out=Path(out)
+    out.mkdir(parents=True,exist_ok=True)
+    marker=out/"launch.txt"
+    saved=(out/"latest.pt").exists()
+    if marker.exists() and marker.read_text()==launch:
+        return saved
+    if saved==resume:
+        marker.write_text(launch)
+    return resume
 
 
 def bundle_preflight(manifest, *, width=12):
@@ -421,7 +451,7 @@ def train(manifest,out,*,epochs,width=None,device,seed=0,resume=False,commit=lam
 
 def load_model(checkpoint,device):
     data=torch.load(checkpoint,map_location=device,weights_only=False)
-    if data.get("schema")!=CHECKPOINT or data["config"]["step_us"]!=STEP_US:
+    if data.get("schema") not in (CHECKPOINT,VIDEO_CHECKPOINT) or data["config"]["step_us"]!=STEP_US:
         raise ValueError("not a supported timed Pico teacher")
     transform=frame_transform_version(data["config"])
     if "training_frame_transforms" in data["config"]:
@@ -429,7 +459,11 @@ def load_model(checkpoint,device):
         if (not isinstance(mix,dict) or not mix or transform not in mix
                 or any(frame_transform_version({"frame_transform":key})!=key or type(n) is not int or n<=0 for key,n in mix.items())):
             raise ValueError("invalid teacher frame transform provenance")
-    model=TimedTeacher.from_config(data["config"]).to(device)
+    if data["schema"]==VIDEO_CHECKPOINT:
+        from .video_model import VideoIDM
+        model=VideoIDM(**data["config"]["shape"]).to(device)
+    else:
+        model=TimedTeacher.from_config(data["config"]).to(device)
     model.load_state_dict(data["model"])
     return model.eval(),data
 
@@ -442,6 +476,7 @@ class StreamingInference:
     """
     def __init__(self,model,device):
         self.model,self.device=model,device
+        self.window,self.context=getattr(model,"window",WINDOW),getattr(model,"context",7)
         self.frames,self.pts=[],[]
         self.offset=0        # absolute index of self.frames[0]
         self.next=0          # absolute start of the next window to run
@@ -450,7 +485,7 @@ class StreamingInference:
         model.eval()
 
     def _run(self,a,b,last_us):
-        lo,hi=max(0,a-7),b+8
+        lo,hi=max(0,a-self.context),b+self.context+1
         frames=self.frames[lo-self.offset:hi-self.offset]
         pts=np.asarray(self.pts[lo-self.offset:hi-self.offset],np.int64)
         start,stop=self.pts[a-self.offset],self.pts[b-self.offset]
@@ -474,19 +509,19 @@ class StreamingInference:
         n=self.offset+len(self.frames)
         # A window is final only when it ends at the last frame; run earlier ones once
         # their right context exists and their end is not the segment's last frame.
-        while self.next+WINDOW+8 < n:
-            a=self.next;b=a+WINDOW
+        while self.next+self.window+self.context+1 < n:
+            a=self.next;b=a+self.window
             # Any q below pts[b] is far from the unknown segment end, so any later last_us gives the same cells.
-            self._run(a,b,self.pts[b-self.offset]+WINDOW*STEP_US)
+            self._run(a,b,self.pts[b-self.offset]+self.window*STEP_US)
             self.next=b
-            drop=max(0,self.next-7-self.offset)
+            drop=max(0,self.next-self.context-self.offset)
             del self.frames[:drop];del self.pts[:drop];self.offset+=drop
 
     def finish(self):
         n=self.offset+len(self.frames)
         last=self.pts[-1]
-        for a in range(self.next,n-1,WINDOW):
-            self._run(a,min(a+WINDOW,n-1),last)
+        for a in range(self.next,n-1,self.window):
+            self._run(a,min(a+self.window,n-1),last)
         if not self.parts:
             raise ValueError("video has no complete 2 ms intervals")
         q=query_grid(self.first,last)
@@ -517,6 +552,7 @@ def export_video(checkpoint,video,device):
     return validate_labels(dict(schema=SCHEMA,timebase="native-video-us",tracks_known=[True]*3,roles_known=[False]*2,
         source=dict(kind="model1-prediction",checkpoint=file_hash(checkpoint),epoch=info["epoch"],
                     training_bundle=info["config"]["bundle"],video_sha256=file_hash(video),
+                    **({"fingers":"unnamed"} if getattr(model,"unnamed_fingers",False) else {}),
                     **({"frame_transform":version} if "frame_transform" in info["config"] else {})),
         contacts=contacts,valid_intervals_us=intervals))
 

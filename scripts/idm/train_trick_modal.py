@@ -83,6 +83,15 @@ def execute(args) -> dict:
         if not timed:
             raise ValueError("--augment applies to the timed teacher only")
         recipe["augment"] = True
+    if getattr(args, "video", False):
+        # Trains from scratch, without naming index or middle (idm/video_training.py).
+        if not timed or unique_windows or getattr(args, "finger_labels", None) or getattr(args, "augment", False) or recipe.keys() & {"base_channels", "init"}:
+            raise ValueError("--video needs --timed and takes no width, init, augment, unique windows or finger labels")
+        if "epochs" not in recipe:
+            raise ValueError("--video needs --epochs, which sets its learning-rate schedule")
+        if recipe["epochs"] < 1 or recipe.get("patience", 1) < 1:
+            raise ValueError("--video needs --epochs and --patience of at least 1")
+        recipe["video"] = True
     reference = getattr(args, "baseline", None)
     if reference:
         if not unique_windows or not recipe.get("init") or not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.pt", reference):
@@ -164,6 +173,15 @@ def execute(args) -> dict:
             if mode=="test":
                 return timed_test(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,"cuda",fingers=fingers,
                                   commit=models.commit,expected_bundle=bundle_hash)
+            from trueskate_ai.idm.timed_training import continues_launch
+            # Modal reruns the same call on a new container after preemption.
+            resume=continues_launch(Path("/models")/TIMED_RUNS/run,modal.current_function_call_id(),resume)
+            models.commit()
+            if recipe.get("video"):
+                from trueskate_ai.idm.video_training import train as video_train
+                return video_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,epochs=recipe["epochs"],
+                                   device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash,stop_at=stop_at,
+                                   **{k:recipe[k] for k in ("lr","onoff_weight","patience") if k in recipe})
             return timed_train(bundle/"bundle.json",Path("/models")/TIMED_RUNS/run,
                                width=recipe.get("base_channels",None if "init" in recipe else 24),epochs=recipe.get("epochs",60),
                                device="cuda",resume=resume,commit=models.commit,expected_bundle=bundle_hash,
@@ -291,16 +309,16 @@ def upload_timed(bundle):
 def summary(run_dir: Path) -> dict:
     if not (run_dir/"latest.json").exists() and (run_dir/"latest.pt").is_file():
         import torch
-        from trueskate_ai.idm.timed_training import CHECKPOINT
+        from trueskate_ai.idm.timed_training import CHECKPOINT, VIDEO_CHECKPOINT
         latest=torch.load(run_dir/"latest.pt",map_location="cpu",weights_only=False)
         best=torch.load(run_dir/"best.pt",map_location="cpu",weights_only=False)
         history=json.loads((run_dir/"validation.json").read_text())
-        if (latest.get("schema")!=CHECKPOINT or best.get("schema")!=CHECKPOINT
+        if (latest.get("schema") not in (CHECKPOINT,VIDEO_CHECKPOINT) or best.get("schema")!=latest["schema"]
                 or latest["config"]!=best["config"] or latest["history"]!=history
                 or latest["epoch"]!=history[-1]["epoch"]):
             raise ValueError("inconsistent timed checkpoint or validation history")
         chosen=next(row for row in history if row["epoch"]==best["epoch"])
-        result=dict(schema=CHECKPOINT,epochs=latest["epoch"],chosen_epoch=best["epoch"],
+        result=dict(schema=latest["schema"],epochs=latest["epoch"],chosen_epoch=best["epoch"],
                     bundle=latest["config"]["bundle"],config=latest["config"],
                     validation=chosen["validation"],training=chosen.get("training"),epoch_seconds=[row["seconds"] for row in history])
         if (run_dir/"test-results.json").exists():
@@ -352,9 +370,10 @@ def main(argv=None):
             r.add_argument("--resume", action="store_true")
             r.add_argument("--baseline", help="score the parent of the V4 warm start on the final validation set")
             r.add_argument("--unique-windows", action="store_true", help="V4: one loss per native query, rotating training boundaries")
+            r.add_argument("--video", action="store_true", help="timed: the video attention network, from scratch, fingers unnamed; needs --epochs")
             r.add_argument("--augment", action="store_true", help="timed: vary each training window's colours and position (always on with --unique-windows)")
-            r.add_argument("--lr", type=float, help="timed teacher AdamW rate (default 1e-3)")
-            r.add_argument("--onoff-weight", type=float, help="timed: scale of the contact on/off losses (default 1)")
+            r.add_argument("--lr", type=float, help="timed teacher AdamW rate (default 1e-3; 5e-4 with --video)")
+            r.add_argument("--onoff-weight", type=float, help="timed: scale of the contact on/off losses (default 1; 3 with --video)")
             r.add_argument("--patience", type=int, help="timed: stop after N epochs without a better validation event F1")
             r.add_argument("--init", help="timed: warm-start from <run>/<name>.pt on the models volume; "
                            "the architecture (e.g. a grow_checkpoint.py output) comes from that checkpoint")
