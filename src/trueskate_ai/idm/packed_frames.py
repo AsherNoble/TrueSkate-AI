@@ -41,7 +41,8 @@ class PackedFrames:
         self.path = str(Path(path))
         with av.open(self.path) as video:
             stream = video.streams.video[0]
-            count = sum(1 for packet in video.demux(stream) if packet.size)
+            # From the file's header: counting packets would read all of it. A short file fails when read.
+            count = round(video.duration*RATE/av.time_base)
             self.shape = (count, stream.height, stream.width, 3)
 
     def __len__(self):
