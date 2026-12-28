@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 from trueskate_ai.excluded_footage import why_excluded
-from trueskate_ai.idm.timed_dataset import excluded_recordings,combine_bundles,compact_bundle,load_bundle,pack,FRAME_TRANSFORMS,LEGACY_FRAME_TRANSFORM
+from trueskate_ai.idm.timed_dataset import excluded_recordings,combine_bundles,compact_bundle,load_bundle,pack,refuse_excluded,FRAME_TRANSFORMS,LEGACY_FRAME_TRANSFORM
 from trueskate_ai.idm.timed_training import bundle_preflight, evaluate, export_video, file_hash, load_model, train
 
 
@@ -39,6 +39,8 @@ def main(argv=None):
     val.add_argument("manifest",type=Path)
     val.add_argument("--checkpoint",required=True,type=Path)
     val.add_argument("--device",default="cpu")
+    val.add_argument("--ignore-fingers",action="store_true",
+                     help="any finger counts and excluded recordings are left out, as the video network is always scored")
     test=sub.add_parser("test-once",help="score the validation-selected checkpoint on this bundle's fresh test split")
     test.add_argument("manifest",type=Path)
     test.add_argument("--checkpoint",required=True,type=Path)
@@ -58,6 +60,8 @@ def main(argv=None):
     elif args.action=="train":
         train(args.manifest,args.out,epochs=args.epochs,width=args.width,device=args.device,resume=args.resume,unique_windows=args.unique_windows)
     elif args.action=="check":
+        if args.require_trainable:
+            refuse_excluded(args.manifest)
         result=bundle_preflight(args.manifest,width=args.width)
         if args.require_trainable and not result["trainable"]:
             raise ValueError("qualified training and validation contacts required")
@@ -71,7 +75,7 @@ def main(argv=None):
                 raise ValueError("test requires this bundle's validation-selected best.pt")
             with (args.manifest.parent/"timed-test-exposure.json").open("x") as handle:
                 json.dump(dict(bundle=identity,checkpoint=file_hash(args.checkpoint)),handle)
-        result=evaluate(model,records,split,args.device)
+        result=evaluate(model,records,split,args.device,ignore_fingers=getattr(args,"ignore_fingers",False))
         if split=="test":
             (args.manifest.parent/"timed-test-results.json").write_text(json.dumps(result,indent=2))
         print(json.dumps(result,indent=2))

@@ -36,6 +36,8 @@ def main(argv=None):
     if args.out.exists():
         raise SystemExit(f"{args.out} exists")
     old_model, ckpt = load_model(args.source, "cpu")
+    if "width" not in ckpt["config"]:
+        raise SystemExit("only V1-V4 timed checkpoints can be grown, not the video network")
     grown = grow_checkpoint(ckpt, params_factor=args.params_factor, width=args.width, extra_depth=args.extra_depth,
                             noise=args.noise, seed=args.seed, source_sha256=file_hash(args.source))
     args.out.parent.mkdir(parents=True, exist_ok=True)

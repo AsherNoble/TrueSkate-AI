@@ -107,8 +107,8 @@ def catalogue(rows, plans, sources, movies, paths):
                 continue
             digest = s["gesture_sha256"]
             if digest not in loaded:
-                loaded[digest] = json.loads(files[digest].read_text())["contacts"]
-            c = loaded[digest][g["source_gesture_index"]]
+                loaded[digest] = json.loads(files[digest].read_text())
+            c = loaded[digest]["contacts"][g["source_gesture_index"]]
             if (c["down_us"], c["track"]) != (g["source_down_us"], g["source_track"]):
                 raise ValueError(f"source touch moved: {row['id']}/{g['gesture_id']}")
             video = s["video_sha256"]
@@ -117,7 +117,8 @@ def catalogue(rows, plans, sources, movies, paths):
             detections[video][(digest, g["source_gesture_index"])] = dict(
                 down_us=c["down_us"], up_us=c["up_us"], track=c["track"], xy=c["samples"][0][1:],
                 samples=c["samples"], lift_xy=c["lift_xy"], teacher=s["teacher"]["checkpoint"][:12],
-                epoch=s["teacher"]["epoch"])
+                epoch=s["teacher"]["epoch"],
+                **({"unnamed": True} if loaded[digest]["source"].get("fingers") == "unnamed" else {}))
     result = []
     for video, found in sorted(detections.items()):
         if why_excluded(sha256=video):
@@ -149,7 +150,7 @@ def stretches(movie, skip=(), *, points=False):
 def value(group):
     """Prefer touches where IDM versions disagree, then likely index touches, which are scarce."""
     def one(touch):
-        tracks = {m["track"] for m in touch["members"]}
+        tracks = {m["track"] for m in touch["members"] if not m.get("unnamed")}
         return 3*(len(tracks) > 1)+(0 in tracks)
     return sum(map(one, group))/len(group)+.1*min(len(group), 4)
 
@@ -215,7 +216,7 @@ def load_batch(folder):
             times = [(s[0]-first["down_us"])/1e3 for s in first["samples"]]+[(first["up_us"]-first["down_us"])/1e3]
             row = dict(onset_s=down, release_s=up, times_ms=times, points=points)
             if movie["split"] == "train":
-                row["guesses"] = sorted({fl.FINGERS[m["track"]] for m in touch["members"]})
+                row["guesses"] = sorted({fl.FINGERS[m["track"]] for m in touch["members"] if not m.get("unnamed")})
             gestures.append(row)
         sources.append(dict(id=movie["id"], video=video, label=label, gestures=gestures,
                             video_sha256=movie["video_sha256"], gesture_sha256=movie["gesture_sha256"],
