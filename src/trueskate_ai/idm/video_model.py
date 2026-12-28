@@ -73,29 +73,6 @@ class FingerBlock(nn.Module):
         return x+self.mix(x)
 
 
-class Follow(nn.Module):
-    """Each finger finds its own place in every frame and remembers where it was.
-
-    Without this a finger's memory holds what it saw but not where, so two
-    moving fingers can trade paths half way. It starts by changing nothing.
-    """
-    waves = 6
-
-    def __init__(self, dim, finger_dim):
-        super().__init__()
-        self.ask = nn.Sequential(nn.LayerNorm(finger_dim), nn.Linear(finger_dim, dim))
-        self.tell = nn.Linear(dim+2+4*self.waves, finger_dim)
-        nn.init.zeros_(self.tell.weight)
-        nn.init.zeros_(self.tell.bias)
-
-    def forward(self, fingers, places, size):
-        """``fingers`` is (frames, 3, finger_dim) and ``places`` (frames, cells, dim)."""
-        share = (self.ask(fingers)@places.transpose(1, 2)/places.shape[-1]**.5).float().softmax(-1).to(places.dtype)
-        xy = share@centres(*size, places)
-        angle = xy[..., None]*torch.pi*2**torch.arange(self.waves, device=xy.device)
-        return fingers+self.tell(torch.cat([share@places, xy, angle.sin().flatten(-2), angle.cos().flatten(-2)], -1))
-
-
 def centres(h, w, like):
     """The middle of every map place as (x, y), in the order places are flattened."""
     y, x = torch.meshgrid((torch.arange(h, device=like.device)+.5)/h,
@@ -105,13 +82,12 @@ def centres(h, w, like):
 
 class VideoIDM(nn.Module):
     unnamed_fingers = True
-    commit = 0.                  # inference: only average places this close to the favourite (0: all)
+    commit = .12                 # an answer averages only places this close to the favourite (0: all)
     window, context = 360, 120   # inference: 6 s answered at a time, 2 s seen either side
 
-    def __init__(self, dim=64, map_blocks=4, finger_dim=128, finger_blocks=3, follow=False):
+    def __init__(self, dim=64, map_blocks=4, finger_dim=128, finger_blocks=3):
         super().__init__()
-        self.shape = dict(dim=dim, map_blocks=map_blocks, finger_dim=finger_dim, finger_blocks=finger_blocks,
-                          **({"follow": True} if follow else {}))
+        self.shape = dict(dim=dim, map_blocks=map_blocks, finger_dim=finger_dim, finger_blocks=finger_blocks)
         self.stem = nn.Sequential(
             nn.Conv2d(6, dim//2, 5, stride=2, padding=2), nn.GroupNorm(4, dim//2), nn.GELU(),
             nn.Conv2d(dim//2, dim, 3, stride=2, padding=1), nn.GroupNorm(8, dim), nn.GELU(),
@@ -128,7 +104,6 @@ class VideoIDM(nn.Module):
         self.found = nn.Linear(dim+3, 3*finger_dim)
         self.finger = nn.Parameter(torch.randn(3, finger_dim)*.02)
         self.finger_blocks = nn.ModuleList(FingerBlock(finger_dim, 4) for _ in range(finger_blocks))
-        self.follow = nn.ModuleList(Follow(dim, finger_dim) for _ in range(finger_blocks if follow else 0))
         self.query = nn.Sequential(nn.Linear(2*finger_dim+2, finger_dim), nn.GELU(), nn.LayerNorm(finger_dim))
         self.touch = nn.Linear(finger_dim, 5)       # down now, touch-down, lift and the two edge times
         self.spin_touch = nn.Linear(finger_dim, 5)
@@ -156,9 +131,7 @@ class VideoIDM(nn.Module):
         found = torch.cat([(near[:, None]@places)[:, 0], near.sum(1, keepdim=True), near@centres(h, w, near)], 1)
         fingers = fingers+self.found(found).reshape(t, 3, -1)
         flat, flat_times = fingers.reshape(1, 3*t, -1), times.repeat_interleave(3)
-        for i, block in enumerate(self.finger_blocks):
-            if self.follow:
-                flat = self.follow[i](flat.reshape(t, 3, -1), places, (h, w)).reshape(1, 3*t, -1)
+        for block in self.finger_blocks:
             flat = block(flat, flat_times)
         fingers = flat.reshape(t, 3, -1)
         q = query_s[0]
@@ -169,8 +142,8 @@ class VideoIDM(nn.Module):
         timing = torch.stack([frac, gap*60], -1)[:, None].expand(-1, 3, -1)
         ctx = self.query(torch.cat([fingers[left], fingers[right], timing], -1))
         touch = torch.cat([self.touch(ctx[:, :2]), self.spin_touch(ctx[:, 2:])], 1).float()
-        xy, choice = self._positions(places, self.point(ctx[:, :2]), left, right, frac, (h, w))
-        return dict(**({"where": where, "choice": choice} if self.training else {}), level=touch[None, ..., 0], edges=touch[None, ..., 1:3], offsets=touch[None, ..., 3:].sigmoid(),
+        xy = self._positions(places, self.point(ctx[:, :2]), left, right, frac, (h, w))
+        return dict(**({"where": where} if self.training else {}), level=touch[None, ..., 0], edges=touch[None, ..., 1:3], offsets=touch[None, ..., 3:].sigmoid(),
                     xy=xy[None], edge_xy=xy[None, :, :, None].expand(-1, -1, -1, 2, -1))
 
     def _positions(self, places, point, left, right, frac, size):
@@ -191,14 +164,15 @@ class VideoIDM(nn.Module):
         score = take(here)*(1-frac)[:, None, None]+take(after)*frac[:, None, None]
         h, w = size
         middle = centres(h, w, places).float()
-        choice = score.log_softmax(-1) if self.training else None
         if self.commit and not self.training:
-            # Averaging two fingers' places would point at the empty space between them.
-            far = torch.cdist(middle, middle)[score.argmax(-1)] > self.commit
-            score = score.masked_fill(far, -torch.inf)
+            # Averaging two fingers' places would point at the empty space between them,
+            # so keep only the neighbourhood that holds the most weight.
+            close = torch.cdist(middle, middle) <= self.commit
+            favourite = (score.softmax(-1)@close.float()).argmax(-1)
+            score = score.masked_fill(~close[favourite], -torch.inf)
         share = score.softmax(-1)
         # Half a place at most, so an answer can never leave the screen.
         inside = torch.tanh(self.nudge(places).float())*middle.new_tensor([.5/w, .5/h])
         near = inside[left]*(1-frac)[:, None, None]+inside[right]*frac[:, None, None]
         with torch.autocast(places.device.type, enabled=False):  # half precision would round positions by up to 0.4%
-            return (share@middle+torch.einsum("nkc,ncd->nkd", share, near)).clamp(0, 1), choice
+            return (share@middle+torch.einsum("nkc,ncd->nkd", share, near)).clamp(0, 1)

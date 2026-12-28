@@ -186,7 +186,7 @@ def test_strong_nudges_never_leave_the_screen():
         torch.nn.init.constant_(model.nudge.bias, bias)
         places = torch.zeros(2, cells, d)
         places[:, cell] = 50.
-        xy = model._positions(places, torch.ones(1, 2, d), torch.tensor([0]), torch.tensor([1]), torch.tensor([.5]), (36, 16))[0]
+        xy = model._positions(places, torch.ones(1, 2, d), torch.tensor([0]), torch.tensor([1]), torch.tensor([.5]), (36, 16))
         assert (xy >= 0).all() and (xy <= 1).all()
 
 
@@ -364,19 +364,6 @@ def test_packed_bundle_trains_like_the_raw_one_and_can_start_from_a_checkpoint(
     assert all(torch.allclose(saved["model"][k], before[k], atol=1e-5) for k in before)
 
 
-def test_position_memory_starts_by_changing_nothing_then_learns(one_thread):
-    torch.manual_seed(0)
-    plain, follow = VideoIDM(**SMALL), VideoIDM(**SMALL, follow=True)
-    assert "follow" not in plain.shape and VideoIDM(**follow.shape).follow  # old checkpoints still load
-    left = follow.load_state_dict(plain.state_dict(), strict=False)
-    assert not left.unexpected_keys and all(k.startswith("follow.") for k in left.missing_keys)
-    video, times = torch.randint(255, (1, 9, 3, 288, 128), dtype=torch.uint8), torch.arange(9)[None]/60
-    a, b = forward(plain, video, times), forward(follow, video, times)
-    assert all(torch.equal(a[k], b[k]) for k in a)
-    b["xy"].sum().backward()
-    assert follow.follow[0].tell.weight.grad.abs().sum() > 0
-
-
 def two_peaks(model, first, second):
     """One output that slightly favours one place over a distant other."""
     d, cells = SMALL["dim"], 36*16
@@ -384,7 +371,7 @@ def two_peaks(model, first, second):
     places[:, first, 0], places[:, second, 0] = 40.4, 40.
     point = torch.zeros(1, 2, d)
     point[..., 0] = 4.
-    return model._positions(places, point, torch.tensor([0]), torch.tensor([1]), torch.tensor([.5]), (36, 16))[0]
+    return model._positions(places, point, torch.tensor([0]), torch.tensor([1]), torch.tensor([.5]), (36, 16))
 
 
 def test_an_unsure_output_picks_one_finger_instead_of_the_space_between():
@@ -393,21 +380,6 @@ def test_an_unsure_output_picks_one_finger_instead_of_the_space_between():
     torch.nn.init.zeros_(model.nudge.bias)
     first, second = 5*16+2, 30*16+13
     where = lambda cell: torch.tensor([(cell % 16+.5)/16, (cell//16+.5)/36])
-    halfway = two_peaks(model, first, second)[0, 0]
-    assert (halfway-where(first)).norm() > .1
-    model.commit = .12
     torch.testing.assert_close(two_peaks(model, first, second)[0, 0], where(first), atol=1e-3, rtol=0)
-
-
-def test_teaching_the_place_makes_hedging_cost_more_than_committing():
-    item = dict(video=torch.zeros(1, 2, 3, 288, 128), level=torch.ones(1, 1, 3), level_known=torch.ones(1, 1, 3, dtype=torch.bool),
-                finger_free=torch.zeros(1, 1, dtype=torch.bool))
-    item["xy_lower"] = item["xy_upper"] = torch.tensor([[[[.2, .2], [.8, .8]]]])
-    cell = lambda x, y: int(y*36)*16+int(x*16)
-    def cost(right):
-        share = torch.full((1, 2, 576), 1e-6)
-        for k, (mine, other) in enumerate(((cell(.2, .2), cell(.8, .8)), (cell(.8, .8), cell(.2, .2)))):
-            share[0, k, mine], share[0, k, other] = right, 1-right+1e-6
-        return float(training.choice_loss(share.log(), item))
-    assert cost(.99) < cost(.5) < cost(.01)
-    assert training.choice_loss(torch.zeros(1, 2, 576), dict(item, finger_free=~item["finger_free"])) == 0
+    model.commit = 0.
+    assert (two_peaks(model, first, second)[0, 0]-where(first)).norm() > .1
