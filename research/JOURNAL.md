@@ -5,6 +5,13 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-28 — The video network beats V3, except with two fingers down (IDM-VIDEO-ATTENTION-20261227)
+
+- **Ran** 30 epochs on an L4 (3.9 hours); epoch 25 is kept. Scored on V3's 34 validation recordings, fingers ignored, and around the 301 touches the operator labelled on their own footage.
+- **Result** with spin it finds 412 of 423 touches with 18 extra (V3: 305 with 572) and event F1 is 0.966 (0.469). Good enough to replay: 331 (80). One finger down: 271 of 304. Two down: 3 of 58; paths change fingers in 12 of 29 such moments, never near a section join. Only 166 training moments have two fingers down.
+- **Result, own footage** it reports a touch at 131 of 136 real touches. Drawn over the video, its paths follow the trail better than V3's in most of eight examples; two end early. It also reports a touch at 128 of 165 flunked labels, which may be real touches V3 drew badly.
+- **Decision** use it in place of V3 for one-finger touches. Next, teach two fingers with the V4 recordings already made (490 more moments), then recordings with varied landing gaps: nearly all so far are 140 ms.
+
 ## 2026-12-28 — The first cloud run of the video network never looked at the video (IDM-VIDEO-ATTENTION-20261227)
 
 - **Ran** three epochs (about 3,600 steps, about 30 minutes) on an L4, then stopped it. Repeated the fault on the laptop with 48-frame clips, scored on recordings held out of training.
@@ -178,9 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Lined up every take's foreground reply times (26 takes with timings, 8 timeouts campaign-wide) against movie pull speed, XR2 battery and heat, and rig load. Evidence: `V4-147-20261214/guard-timeouts/`.
 - **Result** At 06:04 UTC pulls fell from 5–6.5 to 1.5–1.9 MB/s and stayed there; from that take on, nearly every take had 1–1.5 s foreground replies, and two hit the 2 s limit. Earlier today, 13 takes had none over 0.35 s. XR2 was full, on power, cool; the rig was idle. Slow pulls also added about 170 s per take.
 - **Decision** Cause: at 05:59 UTC the rig roamed to a distant access point (−48 → −63 dBm) and stuck there. Rejoining the rig's Wi-Fi put it back beside XR2 (channel 108, −50 dBm); a 40 MB copy from XR2 then ran at 5.4 MB/s. Next: a pre-batch transfer check, since idle foreground polls do not separate good and bad links.
-
-## 2026-12-16 — Foreground read timeouts now the main loss (V4-147-20261214, run 15a9f326)
-
-- **Ran** 3 h from cycle L. Added a bounded XR2 tunnel retry (8871b09b) and a reviewed SLS park-list close in the heal (b2ec7377); both start with the next launch.
-- **Result** Cycle L: 146 clips in 76 min (115/h). Its Berrics take lost one foreground read (no reply within 2 s) 78 s into playback and was withheld; the cycle then closed early. Cycle M kept 2 takes, then the same failure at 76 s stopped the run (pending export present). Campaign total: 8 such timeouts, 11–151 s into playback, one unanswered read in ~130.
-- **Decision** Cycle M held for a closure extension next session (evidence backed up). Propose finding why a single WDA foreground read stalls before any change to the guard.
