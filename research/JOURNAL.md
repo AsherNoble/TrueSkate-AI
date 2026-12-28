@@ -5,6 +5,13 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-29 — Two-finger touches: unsure answers pointed between the fingers (IDM-V5-DATA-20261229)
+
+- **Ran** built the V3 + V4 training set with the new labels (369 recordings, 7.1 training hours; 1,000 two-finger moments against 166). On the laptop, trained the video network a little further from its best epoch and scored 376 two-finger validation touches in 168 windows. No cloud spend.
+- **Result** when unsure, an output averaged both fingers' places and pointed at the space between them. Answering with the one neighbourhood that holds the most weight needs no training: good enough to replay rose from 38 to 65, and time on the right path from 79% to 90%. One-finger touches did not change (491 and 492 of 627).
+- **Result** more practice helps: 48, 65, then 75 of 376 after none, 1,500 and 3,000 short laptop steps (the last gain may be chance); one-finger 488 to 499 of 627. A per-finger position memory and an extra place loss added nothing and were removed.
+- **Decision** ask to train once on the full set from the current best epoch. What remains is brief jumps to the other finger mid-gesture; extra data comes before any further design change.
+
 ## 2026-12-28 — XR2 follows the Pico at 8 screens/s, so most fast gestures get labels (IDM-FAST-LABELS-20261226)
 
 - **Ran** the receiver tests at 6 and 8 screens/s on XR2 (test Pico image, then the original restored and verified), relabelled 12 recordings with both results and the speed-scaled rule, and played the known kickflip routine 20 times.
@@ -179,9 +186,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Cycle O recorded six takes in 68 min, then the seventh batch's tunnel reported transport-lost. Ten link copies through it over 9.5 min found no route to host while XR2 answered ping, and the run stopped as "slow link".
 - **Result** Closed as the new `link-stopped`: 5 takes kept (365 clips, outside the run's count), 1 withheld by timing, 9 IDs retired. Two takes the stopped label worker had already admitted still read "waiting" in the ledger, which updates at the next batch.
 - **Decision** A failed link copy now opens a new tunnel, at most three per batch, inside the same 10-min budget. Relaunched as run c12b4927 (8 h, to the ntfy reset) from round4o.
-
-## 2026-12-16 — A board left mid-trick hid the park button (V4-147-20261214, run e024ec9b)
-
-- **Ran** Cycle N verified 365/365 clips in 93 min (234.8/h). Cycle O's heal then stopped before any take: cycle N's last take left the board balanced on its edge with its trick text showing, and the game kept the navigation bar hidden. Closed as `setup-stopped` (9 IDs retired); the setup closure now accepts a later cycle.
-- **Result** One tap on the game's reset button returned the board and the bar. Of 30 retained heal entry screens, only this one has a hidden bar.
-- **Decision** The heal now makes that one tap when the bar is hidden; the tab check still judges the result. Relaunched as run 4b4d6d20 (10 h, to the ntfy reset) from round4o.
