@@ -18,7 +18,7 @@ from .timed_contacts import STEP_US, query_targets
 from .timed_dataset import evaluation_episodes, file_hash, frame_transform_version, load_bundle, query_grid, without_excluded
 from .timed_teacher import loss_function
 from .timed_training import VIDEO_CHECKPOINT as CHECKPOINT, atomic_save, evaluate, training_score_regions
-from .video_model import STRIDE, VideoIDM
+from .video_model import STRIDE, VideoIDM, centres
 
 CLIP_FRAMES = 480          # 8 s; shorter recordings are used whole
 TOGETHER_US = 33_000       # touch-downs this close have no reliable order
@@ -86,6 +86,20 @@ def load_clip(records, clip):
     return {k: torch.from_numpy(np.asarray(v))[None] for k, v in dict(
         video=np.array(frames[a:b]).transpose(0, 3, 1, 2), frame_s=((t[a:b]-t[a])/1e6).astype(np.float32),
         query_s=((q-t[a])/1e6).astype(np.float32), **target).items()}
+
+
+def choice_loss(choice, item):
+    """Teach each output which map place its finger is at.
+
+    The distance loss alone lets an unsure output point half way between two
+    fingers for free. Skipped where either output may take either finger.
+    """
+    h, w = (size//STRIDE for size in item["video"].shape[-2:])
+    xy = ((item["xy_lower"][0]+item["xy_upper"][0])/2).clamp(0, 1)
+    gap = (xy[:, :, None]-centres(h, w, xy))*xy.new_tensor([w, h])      # in map places
+    target = (-(gap**2).sum(-1)).softmax(-1)
+    known = (item["level"][0, :, :2] > 0) & item["level_known"][0, :, :2] & ~item["finger_free"][0][:, None]
+    return (-(target*choice.float()).sum(-1)*known).sum()/known.sum().clamp(min=1)
 
 
 def read_ahead(records, clips, workers=3):

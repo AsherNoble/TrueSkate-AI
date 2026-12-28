@@ -105,6 +105,7 @@ def centres(h, w, like):
 
 class VideoIDM(nn.Module):
     unnamed_fingers = True
+    commit = 0.                  # inference: only average places this close to the favourite (0: all)
     window, context = 360, 120   # inference: 6 s answered at a time, 2 s seen either side
 
     def __init__(self, dim=64, map_blocks=4, finger_dim=128, finger_blocks=3, follow=False):
@@ -168,8 +169,8 @@ class VideoIDM(nn.Module):
         timing = torch.stack([frac, gap*60], -1)[:, None].expand(-1, 3, -1)
         ctx = self.query(torch.cat([fingers[left], fingers[right], timing], -1))
         touch = torch.cat([self.touch(ctx[:, :2]), self.spin_touch(ctx[:, 2:])], 1).float()
-        xy = self._positions(places, self.point(ctx[:, :2]), left, right, frac, (h, w))
-        return dict(**({"where": where} if self.training else {}), level=touch[None, ..., 0], edges=touch[None, ..., 1:3], offsets=touch[None, ..., 3:].sigmoid(),
+        xy, choice = self._positions(places, self.point(ctx[:, :2]), left, right, frac, (h, w))
+        return dict(**({"where": where, "choice": choice} if self.training else {}), level=touch[None, ..., 0], edges=touch[None, ..., 1:3], offsets=touch[None, ..., 3:].sigmoid(),
                     xy=xy[None], edge_xy=xy[None, :, :, None].expand(-1, -1, -1, 2, -1))
 
     def _positions(self, places, point, left, right, frac, size):
@@ -187,11 +188,17 @@ class VideoIDM(nn.Module):
         after = torch.cat([after, here[-1:]])
         def take(score):
             return score.reshape(t, slots, 2, cells)[left, order].float()/d**.5
-        share = (take(here)*(1-frac)[:, None, None]+take(after)*frac[:, None, None]).softmax(-1)
+        score = take(here)*(1-frac)[:, None, None]+take(after)*frac[:, None, None]
         h, w = size
         middle = centres(h, w, places).float()
+        choice = score.log_softmax(-1) if self.training else None
+        if self.commit and not self.training:
+            # Averaging two fingers' places would point at the empty space between them.
+            far = torch.cdist(middle, middle)[score.argmax(-1)] > self.commit
+            score = score.masked_fill(far, -torch.inf)
+        share = score.softmax(-1)
         # Half a place at most, so an answer can never leave the screen.
         inside = torch.tanh(self.nudge(places).float())*middle.new_tensor([.5/w, .5/h])
         near = inside[left]*(1-frac)[:, None, None]+inside[right]*frac[:, None, None]
         with torch.autocast(places.device.type, enabled=False):  # half precision would round positions by up to 0.4%
-            return (share@middle+torch.einsum("nkc,ncd->nkd", share, near)).clamp(0, 1)
+            return (share@middle+torch.einsum("nkc,ncd->nkd", share, near)).clamp(0, 1), choice
