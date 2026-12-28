@@ -73,6 +73,29 @@ class FingerBlock(nn.Module):
         return x+self.mix(x)
 
 
+class Follow(nn.Module):
+    """Each finger finds its own place in every frame and remembers where it was.
+
+    Without this a finger's memory holds what it saw but not where, so two
+    moving fingers can trade paths half way. It starts by changing nothing.
+    """
+    waves = 6
+
+    def __init__(self, dim, finger_dim):
+        super().__init__()
+        self.ask = nn.Sequential(nn.LayerNorm(finger_dim), nn.Linear(finger_dim, dim))
+        self.tell = nn.Linear(dim+2+4*self.waves, finger_dim)
+        nn.init.zeros_(self.tell.weight)
+        nn.init.zeros_(self.tell.bias)
+
+    def forward(self, fingers, places, size):
+        """``fingers`` is (frames, 3, finger_dim) and ``places`` (frames, cells, dim)."""
+        share = (self.ask(fingers)@places.transpose(1, 2)/places.shape[-1]**.5).float().softmax(-1).to(places.dtype)
+        xy = share@centres(*size, places)
+        angle = xy[..., None]*torch.pi*2**torch.arange(self.waves, device=xy.device)
+        return fingers+self.tell(torch.cat([share@places, xy, angle.sin().flatten(-2), angle.cos().flatten(-2)], -1))
+
+
 def centres(h, w, like):
     """The middle of every map place as (x, y), in the order places are flattened."""
     y, x = torch.meshgrid((torch.arange(h, device=like.device)+.5)/h,
@@ -84,9 +107,10 @@ class VideoIDM(nn.Module):
     unnamed_fingers = True
     window, context = 360, 120   # inference: 6 s answered at a time, 2 s seen either side
 
-    def __init__(self, dim=64, map_blocks=4, finger_dim=128, finger_blocks=3):
+    def __init__(self, dim=64, map_blocks=4, finger_dim=128, finger_blocks=3, follow=False):
         super().__init__()
-        self.shape = dict(dim=dim, map_blocks=map_blocks, finger_dim=finger_dim, finger_blocks=finger_blocks)
+        self.shape = dict(dim=dim, map_blocks=map_blocks, finger_dim=finger_dim, finger_blocks=finger_blocks,
+                          **({"follow": True} if follow else {}))
         self.stem = nn.Sequential(
             nn.Conv2d(6, dim//2, 5, stride=2, padding=2), nn.GroupNorm(4, dim//2), nn.GELU(),
             nn.Conv2d(dim//2, dim, 3, stride=2, padding=1), nn.GroupNorm(8, dim), nn.GELU(),
@@ -103,6 +127,7 @@ class VideoIDM(nn.Module):
         self.found = nn.Linear(dim+3, 3*finger_dim)
         self.finger = nn.Parameter(torch.randn(3, finger_dim)*.02)
         self.finger_blocks = nn.ModuleList(FingerBlock(finger_dim, 4) for _ in range(finger_blocks))
+        self.follow = nn.ModuleList(Follow(dim, finger_dim) for _ in range(finger_blocks if follow else 0))
         self.query = nn.Sequential(nn.Linear(2*finger_dim+2, finger_dim), nn.GELU(), nn.LayerNorm(finger_dim))
         self.touch = nn.Linear(finger_dim, 5)       # down now, touch-down, lift and the two edge times
         self.spin_touch = nn.Linear(finger_dim, 5)
@@ -130,7 +155,9 @@ class VideoIDM(nn.Module):
         found = torch.cat([(near[:, None]@places)[:, 0], near.sum(1, keepdim=True), near@centres(h, w, near)], 1)
         fingers = fingers+self.found(found).reshape(t, 3, -1)
         flat, flat_times = fingers.reshape(1, 3*t, -1), times.repeat_interleave(3)
-        for block in self.finger_blocks:
+        for i, block in enumerate(self.finger_blocks):
+            if self.follow:
+                flat = self.follow[i](flat.reshape(t, 3, -1), places, (h, w)).reshape(1, 3*t, -1)
             flat = block(flat, flat_times)
         fingers = flat.reshape(t, 3, -1)
         q = query_s[0]

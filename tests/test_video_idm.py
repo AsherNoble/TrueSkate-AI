@@ -362,3 +362,16 @@ def test_packed_bundle_trains_like_the_raw_one_and_can_start_from_a_checkpoint(
     before = torch.load(first, weights_only=False)["model"]
     assert saved["config"]["shape"] == VideoIDM(**SMALL).shape and len(saved["config"]["init"]) == 64
     assert all(torch.allclose(saved["model"][k], before[k], atol=1e-5) for k in before)
+
+
+def test_position_memory_starts_by_changing_nothing_then_learns(one_thread):
+    torch.manual_seed(0)
+    plain, follow = VideoIDM(**SMALL), VideoIDM(**SMALL, follow=True)
+    assert "follow" not in plain.shape and VideoIDM(**follow.shape).follow  # old checkpoints still load
+    left = follow.load_state_dict(plain.state_dict(), strict=False)
+    assert not left.unexpected_keys and all(k.startswith("follow.") for k in left.missing_keys)
+    video, times = torch.randint(255, (1, 9, 3, 288, 128), dtype=torch.uint8), torch.arange(9)[None]/60
+    a, b = forward(plain, video, times), forward(follow, video, times)
+    assert all(torch.equal(a[k], b[k]) for k in a)
+    b["xy"].sum().backward()
+    assert follow.follow[0].tell.weight.grad.abs().sum() > 0
