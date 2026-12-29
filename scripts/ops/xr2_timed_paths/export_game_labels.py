@@ -20,6 +20,7 @@ import numpy as np
 
 from trueskate_ai.collection.pico_training_schedule import SCHEMA as SCHEDULE
 from trueskate_ai.control.pico_timed_path import VERSION, physical_step, STEP_US, verify_retimed_source
+from trueskate_ai.idm.speed_scale import VERSION as SPEED_SCALE, allowed_error, sample_speeds
 from trueskate_ai.idm.timed_contacts import SCHEMA, validate_labels
 from .acquisition_clock import digest, load
 from .analyze import PHONE_XY_TOLERANCE, analyze_trace, completed, contacts, delta_ms, expected, phone_contacts
@@ -201,7 +202,7 @@ def merge(intervals):
     return result
 
 
-def project(actual,witness,board,phone,profiles,pts,max_time_us,max_xy,training_board_intervals,touch_clock=None):
+def project(actual,witness,board,phone,profiles,pts,max_time_us,max_xy,training_board_intervals,touch_clock=None,position_rule=None):
     model=witness['marker_fit']
     pts=np.rint(np.asarray(pts)*1e6).astype(np.int64)
     regions=[(math.ceil(r['native_start_s']*1e6),math.floor(r['native_end_s']*1e6),r['presentation_bound_s']*1e6)
@@ -271,12 +272,14 @@ def project(actual,witness,board,phone,profiles,pts,max_time_us,max_xy,training_
             else:
                 xy=np.asarray([[s[2]/10000,s[3]/10000] for s in samples])
                 # Compare held XY to every position allowed by the time interval.
-                loss=0.
+                error=np.zeros(len(xy))
                 for k in range(len(samples)):
                     a=max(0,np.searchsorted(centre[:-1],lower[k],side='right')-1)
                     b=min(len(xy),np.searchsorted(centre[:-1],upper[k],side='right'))
-                    loss=max(loss,float(np.linalg.norm(xy[a:b]-xy[k],axis=1).max(initial=0)))
-                if loss+profile['position_error']>max_xy: reason='spatiotemporal uncertainty exceeds position budget'
+                    error[k]=np.linalg.norm(xy[a:b]-xy[k],axis=1).max(initial=0)
+                # The speed scale judges every position by the finger's speed there.
+                allowed=allowed_error(sample_speeds(centre[:-1],xy)) if position_rule else max_xy
+                if np.any(error+profile['position_error']>allowed): reason='spatiotemporal uncertainty exceeds position budget'
             if reason:
                 holes.append(window)
                 refused.append(dict(gesture=c['gesture']['gesture_id'],reason=reason))
@@ -320,9 +323,11 @@ def combine_profiles(captures):
     return combined
 
 
-def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),*,_verified_stock_witness=None,fresh_transfer=None):
+def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),*,_verified_stock_witness=None,fresh_transfer=None,position_rule=None):
     if not 0<max_time_us<=5000 or not 0<max_xy<=.02:
         raise ValueError('clock or spatial error budget exceeds admission limits')
+    if position_rule not in (None,SPEED_SCALE):
+        raise ValueError('unknown position rule')
     if any((folder/p).is_dir() for p in ('broadcast','switch-instruments')) and not all((folder/name).is_file() for name in
             ('native.mp4','capture.json','plan.json','receipts.json')):
         return dict(schema='pico-independent-video-clock-v1',status='withheld',
@@ -330,6 +335,8 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),
     proof=dict(schema='pico-independent-video-clock-v1',status='withheld',
                receiver=os.path.relpath(receiver,folder),max_time_us=max_time_us,max_position_error=max_xy,
                video_sha256=digest(folder/'native.mp4'),receipts_sha256=digest(folder/'receipts.json'))
+    if position_rule:
+        proof['position_rule']=position_rule
     if additional_receivers:
         proof['additional_receivers']=[os.path.relpath(path,folder) for path in additional_receivers]
     plan=load(folder/'plan.json')
@@ -399,7 +406,7 @@ def compute(folder,receiver,max_time_us=5000,max_xy=.02,additional_receivers=(),
         if not spans or any(lo>=hi for lo,hi in spans):
             raise ValueError('no supported training span inside successful USB delivery')
         intervals,cal,rows,refused=project(actual,witness,board,phone,capabilities,load(folder/'native_pts.json'),
-                                            max_time_us,max_xy,spans,touch_clock)
+                                            max_time_us,max_xy,spans,touch_clock,position_rule)
         proof['raw_clock_sha256']={name:digest(folder/name) for name in (*clock_files,'plan.json','marker-bookends.json','native_pts.json')}
         proof['receiver_raw_sha256']={name:digest(receiver/name) for name in receiver_files}
         if additional_receivers:
@@ -467,7 +474,7 @@ def verify_export(folder):
     cache=stock_cache.context(folder,saved['max_time_us'])
     witness=stock_cache.read(cache,saved.get('witness'))
     proof,labels=compute(folder,(folder/saved['receiver']).resolve(),saved['max_time_us'],saved['max_position_error'],additional,
-                         _verified_stock_witness=witness)
+                         _verified_stock_witness=witness,position_rule=saved.get('position_rule'))
     if (not labels or (folder/'clock-evidence.json').read_bytes()!=serialize(proof) or
             (folder/'labels.json').read_bytes()!=serialize(labels)):
         raise ValueError('export does not reproduce independently verified game evidence')
@@ -478,14 +485,14 @@ def verify_export(folder):
     return labels
 
 
-def publish(folder,receiver,max_time_us,max_xy,additional_receivers=(),*,fresh_transfer=None):
+def publish(folder,receiver,max_time_us,max_xy,additional_receivers=(),*,fresh_transfer=None,position_rule=None):
     from .frame_witness import stock_cache
     cache=stock_cache.context(folder,max_time_us)
     options={}
     protected=('clock-evidence.json','labels.json','admission.json','worker-registration.json')
     if fresh_transfer and not any(os.path.lexists(folder/name) for name in protected):
         options['fresh_transfer']=fresh_transfer
-    proof,labels=compute(folder,receiver,max_time_us,max_xy,additional_receivers,**options)
+    proof,labels=compute(folder,receiver,max_time_us,max_xy,additional_receivers,position_rule=position_rule,**options)
     names=[('clock-evidence.json',proof)]+([('labels.json',labels)] if labels else [])
     with (folder/'.clock-export.lock').open('a') as lock, tempfile.TemporaryDirectory(dir=folder) as work:
         fcntl.flock(lock,fcntl.LOCK_EX)
@@ -521,8 +528,9 @@ if __name__=='__main__':
                    help='signed helper capture; repeat for additional runs on the same setup')
     p.add_argument('--max-time-us',type=int,default=5000)
     p.add_argument('--max-position-error',type=float,default=.02)
+    p.add_argument('--position-rule',choices=(SPEED_SCALE,),help='allow more position error the faster the finger moves (idm/speed_scale.py)')
     a=p.parse_args()
     receiver,*additional=[path.resolve() for path in a.receiver]
-    result=publish(a.folder.resolve(),receiver,a.max_time_us,a.max_position_error,additional)
+    result=publish(a.folder.resolve(),receiver,a.max_time_us,a.max_position_error,additional,position_rule=a.position_rule)
     print(json.dumps({k:result.get(k) for k in ('status','reason')}))
     raise SystemExit(0 if result['status']=='passed' else 2)

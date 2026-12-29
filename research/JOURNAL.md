@@ -5,6 +5,12 @@ six lines. Keep 30 entries and drop the oldest freely; main's history keeps
 them. Link a record only when one exists. Current state lives in
 [SYSTEM_MAP.md](SYSTEM_MAP.md).
 
+## 2026-12-28 — XR2 follows the Pico at 8 screens/s, so most fast gestures get labels (IDM-FAST-LABELS-20261226)
+
+- **Ran** the receiver tests at 6 and 8 screens/s on XR2 (test Pico image, then the original restored and verified), relabelled 12 recordings with both results and the speed-scaled rule, and played the known kickflip routine 20 times.
+- **Result** both tests passed: position within 0.06% of the screen, timing within 0.2 ms. Labelled moving gestures rose from 250 to 562 of 676 (37% to 83%); 85 of the rest are still too fast. All 20 plays delivered every touch, timing within one 2 ms report. Resets left the board in different spots, so what the board did is not comparable.
+- **Decision** the operator watched 20 of the new labels over the video and called them highly accurate. Relabel all V3 and V4 recordings this way, then train the video network once on everything, after approval of the cost.
+
 ## 2026-12-28 — The video network beats V3, except with two fingers down (IDM-VIDEO-ATTENTION-20261227)
 
 - **Ran** 30 epochs on an L4 (3.9 hours); epoch 25 is kept. Scored on V3's 34 validation recordings, fingers ignored, and around the 301 touches the operator labelled on their own footage.
@@ -17,6 +23,18 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** three epochs (about 3,600 steps, about 30 minutes) on an L4, then stopped it. Repeated the fault on the laptop with 48-frame clips, scored on recordings held out of training.
 - **Result** it reported no touches, and swapping the video for noise changed its answers by under 0.004. A touch covers a few places in 576, so its signal was averaged away. The four-clip check missed this: a network can memorise four clips. Also teaching where a finger is in each frame fixed it: touched against untouched moments 84-86% on held-out clips (50% is guessing), after about 700 steps.
 - **Decision** train again with the extra loss, once approved. A run that reports nothing for three epochs now stops itself. New designs must pass a check on held-out clips before paid training.
+
+## 2026-12-27 — V3 memorised where touches happen instead of learning to see them (IDM-LIFT-STUDY-20261227)
+
+- **Ran** V3's raw output on all 167 validation regions; joined its fragments; measured the touch glow in its input; recoloured and nudged 40 regions it trained on.
+- **Result** of 926 reported touches, 186 are nowhere near a real one; 394 are extra fragments or doubles of real ones. It misses 35% of touched time on validation, 55% while a finger rests, and 3.5% on training. The glow stays bright throughout a rest. Moving a training clip by 4% of the screen cuts its event F1 from 0.85 to 0.32; recolouring, to 0.65. Joining fragments on held-out halves cut reports to 507 and raised event F1 from 0.45 to 0.62, but replayable touches stayed at 63 of 422.
+- **Decision** likely cause: the encoder averages the picture into an 8 by 4 grid, then learns each cell separately, and sees only about 0.2 s either way. Recommend an IDM that looks for the glow the same way everywhere and sees further in time, before any V4 training. Awaiting the operator.
+
+## 2026-12-27 — One line sets the allowed label error from finger speed (IDM-FAST-LABELS-20261226)
+
+- **Ran** measured label error and speed on 672 moving touches in 12 recordings, and speed on 4,610 distinct moving touches from the operator's footage. Fitted a line through 2% at the middle of their slowest quarter (1.03 screens/s) and the error 90% of recorded touches in their fastest-quarter range meet, 3.63%, at its middle (4.88).
+- **Result** allowed error = 1.56% + 0.42% per screen/s, with no written minimum or maximum. It would label 43% of moving touches at today's proven speed, 69% at 6 screens/s, 83% at 8 and 95% with no speed limit, against 37% now. Existing exports reproduce unchanged. On V3 validation, 64 of 422 index and middle touches are good enough to replay; it reported 926. Late or early lifts are the main fault.
+- **Decision** operator asked for a sliding scale; it is opt-in (`--position-rule speed-scale-v1`) until the phone tests at 6 and 8 pass. The replay score (start 17 ms, lift 33 ms, path 2.5 times the line, right finger where labelled) is reported every epoch. It replaces the flat 2% and 8 ms idea below.
 
 ## 2026-12-27 — A video attention network replaces the V3 design (IDM-VIDEO-ATTENTION-20261227)
 
@@ -167,21 +185,3 @@ them. Link a record only when one exists. Current state lives in
 - **Ran** Cycle N verified 365/365 clips in 93 min (234.8/h). Cycle O's heal then stopped before any take: cycle N's last take left the board balanced on its edge with its trick text showing, and the game kept the navigation bar hidden. Closed as `setup-stopped` (9 IDs retired); the setup closure now accepts a later cycle.
 - **Result** One tap on the game's reset button returned the board and the bar. Of 30 retained heal entry screens, only this one has a hidden bar.
 - **Decision** The heal now makes that one tap when the bar is hidden; the tab check still judges the result. Relaunched as run 4b4d6d20 (10 h, to the ntfy reset) from round4o.
-
-## 2026-12-16 — Three stops after the relaunch, one cycle at 235.6 clips/h (V4-147-20261214)
-
-- **Ran** Runs 733889bf, 6dbe85b5 and c0c2e6ca from 09:57 UTC; each stop closed with `v4_failed.py`, adding a route where none fitted (stop before any take; timing-withheld take in a partial cycle; monitor stop, released first by `--release-lost-supervisor`).
-- **Result** 733889bf: my link-check helper hid the disk-room count, so batch 1 crashed before recording (fixed, test added). 6dbe85b5: 2 takes kept (146 clips), then a park-selection foreground loss. c0c2e6ca: cycle M verified 365/365 clips in 93 min (235.6/h); in N the scheduled ntfy alert could not be renewed for 2 min, so the runner stopped; N's one take awaits admission.
-- **Decision** Clean cycles beat 147/h; stops are the loss. Heartbeat failures now log their reason; if ntfy renewal fails again, propose refreshing earlier (same message count). Relaunched as e024ec9b from round4n.
-
-## 2026-12-16 — Cycle M closed after its foreground timeout (V4-147-20261214, run 15a9f326)
-
-- **Ran** New closure case for a later cycle that kept takes, then stopped on a foreground timeout (`v4_failed.py`, `v4_exclusions.py`); it also accepts a last read that never connected. Dry run, then applied.
-- **Result** Receipt `guard-timeout`: 100368 and 100372 kept (73 clips each); 200506 withheld by display timing; 70288's 5,240-frame movie withheld and deleted from the phone; all nine booked IDs retired.
-- **Decision** Cycle M contributes 146 kept clips outside the run's count. Next: a pre-batch transfer check so a slow link pauses collection instead of spending takes.
-
-## 2026-12-16 — The rig-to-XR2 Wi-Fi link slowed 3.5× at 06:05 UTC (V4-147-20261214)
-
-- **Ran** Lined up every take's foreground reply times (26 takes with timings, 8 timeouts campaign-wide) against movie pull speed, XR2 battery and heat, and rig load. Evidence: `V4-147-20261214/guard-timeouts/`.
-- **Result** At 06:04 UTC pulls fell from 5–6.5 to 1.5–1.9 MB/s and stayed there; from that take on, nearly every take had 1–1.5 s foreground replies, and two hit the 2 s limit. Earlier today, 13 takes had none over 0.35 s. XR2 was full, on power, cool; the rig was idle. Slow pulls also added about 170 s per take.
-- **Decision** Cause: at 05:59 UTC the rig roamed to a distant access point (−48 → −63 dBm) and stuck there. Rejoining the rig's Wi-Fi put it back beside XR2 (channel 108, −50 dBm); a 40 MB copy from XR2 then ran at 5.4 MB/s. Next: a pre-batch transfer check, since idle foreground polls do not separate good and bad links.
